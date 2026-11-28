@@ -17,7 +17,8 @@ import { SessionSynthetic } from "./synthetic.js"
 // openforge: questions don't block (the workspace's spec docs/specs/questions-dont-block.md). While a chat's question
 // waits and a subagent or background shell command of the chat ends, the question's call returns without an answer
 // and the question stays open: shown to the person, stored, and followed here, so that its answer or dismissal reaches
-// the chat as a message. A new question of the chat withdraws its open one.
+// the chat as a message. A new question of the chat withdraws its open one. A restart or a configuration reload
+// doesn't end it: it is shown again from where it is stored.
 
 export interface Interface {
   /**
@@ -99,11 +100,59 @@ export const layer = Layer.effect(
           forms.settled(form.id).pipe(
             Effect.flatMap((state) => deliver(form.id, state)),
             Effect.catchTag("Form.NotFoundError", () => Effect.sync(() => followed.delete(form.id))),
+            Effect.catchTag("Form.ClosedError", () => reshow(form.id)),
             Effect.forkIn(scope, { startImmediately: true }),
           ),
         ),
         Effect.asVoid,
       )
+
+    /**
+     * Shows a stored open question again where its chat's location is now, and follows it: after a restart, or once
+     * the location it was shown in closed. `gone` when its chat is; `unreadable` when the row holds no form.
+     */
+    const show = (request: SessionContinuity.PendingRequest) =>
+      Effect.gen(function* () {
+        const session = yield* store.get(request.sessionID)
+        if (!session) return "gone" as const
+        return yield* Effect.gen(function* () {
+          const forms = yield* Form.Service
+          const form = yield* forms.reopen(request)
+          if (!form) return "unreadable" as const
+          yield* watch(forms, form, SessionMessage.ID.make(request.messageID))
+          return "shown" as const
+        }).pipe(instances.provide(session))
+      })
+
+    // The location it was shown in closed (a configuration reload builds every location anew): shown again in the new
+    // one. When it can't be, it leaves the screen and the chat is told it was withdrawn, never that the person
+    // dismissed it; a chat that is gone is told nothing.
+    const reshow = (id: Form.ID): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const question = followed.get(id)
+        // Withdrawn meanwhile; or the process stops, and the next one shows it again.
+        if (!question || continuity.stopping()) return
+        const request = yield* continuity.requests.get(id)
+        const shown = request
+          ? yield* show(request).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("cannot show an open question again after a reload", { id, cause }).pipe(
+                  Effect.as("failed" as const),
+                ),
+              ),
+            )
+          : "unreadable"
+        if (shown === "shown") return
+        followed.delete(id)
+        // The closed location's form is still on clients' screens: its cancellation takes it off.
+        yield* question.forms.cancel(id).pipe(Effect.ignore)
+        yield* continuity.requests.remove(id)
+        if (shown === "gone") return
+        yield* synthetic({
+          sessionID: SessionSchema.ID.make(question.form.sessionID),
+          ...withdrawnMessage(question.form, "reload"),
+        }).pipe(Effect.ignore)
+      })
 
     const follow: Interface["follow"] = (forms, open) =>
       Effect.gen(function* () {
@@ -121,7 +170,7 @@ export const layer = Layer.effect(
             yield* question.forms.cancel(question.form.id).pipe(Effect.ignore)
             yield* continuity.requests.remove(question.form.id)
             // A fresh id: no other item has it.
-            yield* synthetic({ sessionID, ...withdrawnMessage(question.form) }).pipe(Effect.ignore)
+            yield* synthetic({ sessionID, ...withdrawnMessage(question.form, "new") }).pipe(Effect.ignore)
           }),
         { discard: true },
       ).pipe(Effect.uninterruptible)
@@ -130,16 +179,8 @@ export const layer = Layer.effect(
       yield* Effect.forEach(
         yield* continuity.requests.opened,
         (request) =>
-          Effect.gen(function* () {
-            const session = yield* store.get(request.sessionID)
-            if (!session) return yield* continuity.requests.remove(request.id)
-            yield* Effect.gen(function* () {
-              const forms = yield* Form.Service
-              const form = yield* forms.reopen(request)
-              if (!form) return yield* continuity.requests.remove(request.id)
-              yield* watch(forms, form, SessionMessage.ID.make(request.messageID))
-            }).pipe(instances.provide(session))
-          }).pipe(
+          show(request).pipe(
+            Effect.flatMap((shown) => (shown === "shown" ? Effect.void : continuity.requests.remove(request.id))),
             Effect.catchCause((cause) =>
               Effect.logWarning("cannot show an open question again after the restart", { id: request.id, cause }),
             ),
@@ -200,10 +241,15 @@ function dismissedMessage(form: Form.Info) {
   }
 }
 
-function withdrawnMessage(form: Form.Info) {
+/** Why an open question was withdrawn: the chat asked a new one, or a configuration reload couldn't show it again. */
+function withdrawnMessage(form: Form.Info, why: "new" | "reload") {
   const asked = questions(form)
+  const reason =
+    why === "new"
+      ? "you asked a new question while it was open, and one question is open at a time."
+      : "the configuration was reloaded. Ask again if you still need the answer."
   return {
-    text: `Your ${asked.length === 1 ? "question" : "questions"} ${quoted(asked)} ${asked.length === 1 ? "was" : "were"} withdrawn: you asked a new question while it was open, and one question is open at a time.`,
+    text: `Your ${asked.length === 1 ? "question" : "questions"} ${quoted(asked)} ${asked.length === 1 ? "was" : "were"} withdrawn: ${reason}`,
     description:
       asked.length === 1 ? `Question "${short(asked[0]!.text)}" withdrawn` : `${asked.length} questions withdrawn`,
     metadata: { source: "question", state: "withdrawn", formID: form.id },

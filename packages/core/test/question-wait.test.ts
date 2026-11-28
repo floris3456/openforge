@@ -226,7 +226,8 @@ const other = {
 }
 const subagent = { agent: "reviewer", description: "review", prompt: "check it", background: true }
 
-const OPEN = "No answer yet: the report of subagent \"review\" arrived while your question waited. Your question stays on the person's screen and the answer will reach you as a message. Go on with what doesn't depend on it; don't act on what it asks until the answer arrives."
+const OPEN =
+  "No answer yet: the report of subagent \"review\" arrived while your question waited. Your question stays on the person's screen and the answer will reach you as a message. Go on with what doesn't depend on it; don't act on what it asks until the answer arrives."
 const ANSWERED = 'The person answered your question "Continue?": Yes'
 const DISMISSED = 'The person dismissed your question "Continue?".'
 
@@ -348,46 +349,51 @@ describe("questions don't block", () => {
     }),
   )
 
-  it.effect("a second question while the first is open withdraws the first, which leaves the screen; the chat is told", () =>
-    Effect.gen(function* () {
-      const llm = yield* TestLLM.Test
-      const release = yield* Deferred.make<void>()
-      yield* script(
-        llm,
-        [
-          TestLLM.toolCall("call_sub", "subagent", subagent),
-          TestLLM.toolCall("call_question", "question", question),
-          TestLLM.toolCall("call_question2", "question", other),
-          TestLLM.text("read both", "p4"),
-        ],
-        [held(release, TestLLM.text("child done", "c1"))],
-      )
+  it.effect(
+    "a second question while the first is open withdraws the first, which leaves the screen; the chat is told",
+    () =>
+      Effect.gen(function* () {
+        const llm = yield* TestLLM.Test
+        const release = yield* Deferred.make<void>()
+        yield* script(
+          llm,
+          [
+            TestLLM.toolCall("call_sub", "subagent", subagent),
+            TestLLM.toolCall("call_question", "question", question),
+            TestLLM.toolCall("call_question2", "question", other),
+            TestLLM.text("read both", "p4"),
+          ],
+          [held(release, TestLLM.text("child done", "c1"))],
+        )
 
-      const first = yield* start()
-      const session = yield* createSession(first)
-      yield* first.sessions.prompt({ sessionID: session.id, text: "delegate, then ask" })
-      const asked = yield* first.events.waitFor(Form.Event.Created)
-      yield* Deferred.succeed(release, undefined)
-      const second = yield* first.events.waitFor(Form.Event.Created, (event) => event.data.form.id !== asked.data.form.id)
+        const first = yield* start()
+        const session = yield* createSession(first)
+        yield* first.sessions.prompt({ sessionID: session.id, text: "delegate, then ask" })
+        const asked = yield* first.events.waitFor(Form.Event.Created)
+        yield* Deferred.succeed(release, undefined)
+        const second = yield* first.events.waitFor(
+          Form.Event.Created,
+          (event) => event.data.form.id !== asked.data.form.id,
+        )
 
-      // The first left the screen; only the second is shown.
-      expect(first.events.of(Form.Event.Cancelled).map((event) => event.data.id)).toEqual([asked.data.form.id])
-      const form = yield* first.form(session.location)
-      expect((yield* form.list({ sessionID: session.id })).map((item) => item.id)).toEqual([second.data.form.id])
+        // The first left the screen; only the second is shown.
+        expect(first.events.of(Form.Event.Cancelled).map((event) => event.data.id)).toEqual([asked.data.form.id])
+        const form = yield* first.form(session.location)
+        expect((yield* form.list({ sessionID: session.id })).map((item) => item.id)).toEqual([second.data.form.id])
 
-      // Nothing runs in the background any more: the second waits for its answer, as a question did before.
-      yield* form.reply({ id: second.data.form.id, answer: { q0: "main" } })
-      yield* succeededTimes(first, session.id, 1)
-      const requests = yield* parentRequests(llm)
-      expect(requests).toHaveLength(4)
-      expect(requests[3]).toContain(quoted('"Which branch?"="main"'))
-      expect(requests[3]).toContain(quoted('Your question "Continue?" was withdrawn'))
-      expect(requests[3]).not.toContain(quoted(DISMISSED))
-      // A late answer to the withdrawn one is refused: it is no longer asked.
-      expect((yield* form.reply({ id: asked.data.form.id, answer: { q0: "Yes" } }).pipe(Effect.flip))._tag).toBe(
-        "Form.AlreadySettledError",
-      )
-    }),
+        // Nothing runs in the background any more: the second waits for its answer, as a question did before.
+        yield* form.reply({ id: second.data.form.id, answer: { q0: "main" } })
+        yield* succeededTimes(first, session.id, 1)
+        const requests = yield* parentRequests(llm)
+        expect(requests).toHaveLength(4)
+        expect(requests[3]).toContain(quoted('"Which branch?"="main"'))
+        expect(requests[3]).toContain(quoted('Your question "Continue?" was withdrawn'))
+        expect(requests[3]).not.toContain(quoted(DISMISSED))
+        // A late answer to the withdrawn one is refused: it is no longer asked.
+        expect((yield* form.reply({ id: asked.data.form.id, answer: { q0: "Yes" } }).pipe(Effect.flip))._tag).toBe(
+          "Form.AlreadySettledError",
+        )
+      }),
   )
 
   it.effect("without background work, a question waits for its answer as before", () =>

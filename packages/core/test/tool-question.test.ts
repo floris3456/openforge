@@ -2,11 +2,13 @@ import { describe, expect } from "bun:test"
 import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Config } from "@opencode/core/config"
 import { Form } from "@opencode/core/form"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
+import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -43,29 +45,34 @@ const permission = permissionLayer({
       ),
     ),
 })
-const form = Layer.mock(Form.Service, {
-  ask: (input: Form.CreateInput) =>
-    Effect.sync(() => {
-      captured = input
-    }).pipe(
-      Effect.andThen(
-        Effect.sync(
-          (): Form.TerminalState =>
-            reject ? { status: "cancelled" } : { status: "answered", answer: { q0: "Build", q1: ["Dev"] } },
-        ),
+const asked = (input: Form.CreateInput) =>
+  Effect.sync(() => {
+    captured = input
+  }).pipe(
+    Effect.andThen(
+      Effect.sync(
+        (): Form.TerminalState =>
+          reject ? { status: "cancelled" } : { status: "answered", answer: { q0: "Build", q1: ["Dev"] } },
       ),
     ),
+  )
+const form = Layer.mock(Form.Service, { ask: asked, askUntil: asked })
+// No background work of the chat ends while these questions wait.
+const openQuestions = Layer.mock(SessionOpenQuestions.Service, {
+  arrived: () => Effect.never,
+  withdraw: () => Effect.void,
 })
 const questionToolNode = makeLocationNode({
   name: "test/question-tool-plugin",
   layer: Layer.effectDiscard(registerToolPlugin(QuestionTool.Plugin)),
-  deps: [Tool.node, Permission.node, Form.node],
+  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node],
 })
 
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Tool.node, questionToolNode]), [
     ...toolNodeReplacements(permission),
     Form.node.replace(form),
+    SessionOpenQuestions.node.replace(openQuestions),
   ]),
 )
 

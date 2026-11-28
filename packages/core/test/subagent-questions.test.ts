@@ -29,6 +29,7 @@ import { SessionStore } from "@opencode/core/session/store"
 import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { Tool } from "@opencode/core/tool"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
+import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer, Schema, Stream } from "effect"
@@ -44,6 +45,11 @@ import { registerToolPlugin, toolIdentity } from "./lib/tool"
 const lead = Session.ID.make("ses_questions_lead")
 const helper = Session.ID.make("ses_questions_helper")
 const asked: Form.CreateInput[] = []
+const answer = (input: Form.CreateInput) =>
+  Effect.sync((): Form.TerminalState => {
+    asked.push(input)
+    return { status: "answered", answer: { q0: "Yes" } }
+  })
 
 const questionTool = makeLocationNode({
   name: "test/subagent-questions-tools",
@@ -63,7 +69,7 @@ const questionTool = makeLocationNode({
       )
     }),
   ),
-  deps: [Tool.node, Permission.node, Form.node],
+  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node],
 })
 
 const it = testEffect(
@@ -87,12 +93,12 @@ const it = testEffect(
       Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
       Form.node.replace(
         Layer.mock(Form.Service, {
-          ask: (input: Form.CreateInput) =>
-            Effect.sync((): Form.TerminalState => {
-              asked.push(input)
-              return { status: "answered", answer: { q0: "Yes" } }
-            }),
+          ask: answer,
+          askUntil: answer,
         }),
+      ),
+      SessionOpenQuestions.node.replace(
+        Layer.mock(SessionOpenQuestions.Service, { arrived: () => Effect.never, withdraw: () => Effect.void }),
       ),
       SessionRunnerModel.node.replace(
         Layer.mock(SessionRunnerModel.Service)({

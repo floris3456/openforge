@@ -27,6 +27,17 @@ export type When = Form.When
 export const State = Form.State
 export type State = typeof State.Type
 export type TerminalState = Exclude<State, { readonly status: "pending" }>
+/**
+ * openforge: what `askUntil` ends with when its `until` came first: the form stays pending, shown to the person, and
+ * `value` is what `until` gave.
+ */
+export interface Open<A> {
+  readonly status: "open"
+  readonly form: Info
+  /** Stored, so a restart shows it again and keeps its answer. */
+  readonly durable: boolean
+  readonly value: A
+}
 
 export const Answer = Form.Answer
 export type Answer = typeof Answer.Type
@@ -92,6 +103,23 @@ export interface Interface {
   readonly close: Effect.Effect<void>
   readonly create: (input: CreateInput) => Effect.Effect<Info, AlreadyExistsError | InvalidFormError>
   readonly ask: (input: CreateInput) => Effect.Effect<TerminalState, AlreadyExistsError | InvalidFormError>
+  /**
+   * openforge: `ask` until `until` succeeds first; the form then stays pending, shown, and its stored question is kept
+   * for `opened`, which runs before this returns, even when the caller is interrupted, and follows it (`settled`).
+   */
+  readonly askUntil: <A>(
+    input: CreateInput,
+    until: Effect.Effect<A>,
+    opened: (open: Open<A>) => Effect.Effect<void>,
+  ) => Effect.Effect<TerminalState | Open<A>, AlreadyExistsError | InvalidFormError>
+  /** openforge: resolves with how the form was settled: answered, or dismissed (also by `close` or a withdrawal). */
+  readonly settled: (id: ID) => Effect.Effect<TerminalState, NotFoundError>
+  /**
+   * openforge: shows a stored open question again in a new process (its call returned before the restart), with the
+   * same id; settled at once when it was answered or dismissed while no process showed it. Undefined for a row that
+   * holds no form.
+   */
+  readonly reopen: (request: SessionContinuity.PendingRequest) => Effect.Effect<Info | undefined>
   readonly get: (id: ID) => Effect.Effect<Info, NotFoundError>
   readonly list: (input?: ListInput) => Effect.Effect<ReadonlyArray<Info>>
   readonly state: (id: ID) => Effect.Effect<State, NotFoundError>
@@ -216,15 +244,20 @@ export const layer = Layer.effect(
 
     const create = Effect.fn("Form.create")((input: CreateInput) => createEntry(input, false))
 
-    const ask = Effect.fn("Form.ask")((input: CreateInput) =>
+    const asking = <A>(input: CreateInput, until: Effect.Effect<A>, opened: (open: Open<A>) => Effect.Effect<void>) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           // A question its tool can rerun after a stop is stored; the rerun finds it and its answer.
           const callID = toolSource(input.metadata)?.id
           const form = yield* createEntry(input, yield* continuity.survives(callID))
           const entry = yield* requireEntry(form.id).pipe(Effect.orDie)
-          return yield* restore(continuity.wait(callID, Deferred.await(entry.deferred))).pipe(
+          const open = until.pipe(
+            Effect.map((value): Open<A> => ({ status: "open", form, durable: entry.durable === true, value })),
+          )
+          return yield* restore(continuity.wait(callID, Effect.raceFirst(Deferred.await(entry.deferred), open))).pipe(
             Effect.onExit((exit) => {
+              // An open question stays shown, and stored, for whoever follows it.
+              if (Exit.isSuccess(exit) && exit.value.status === "open") return opened(exit.value)
               const interrupted = Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)
               // A stop keeps the question, and any answer or dismissal, for the next process.
               if (interrupted && continuity.stopping()) return Effect.void
@@ -233,6 +266,44 @@ export const layer = Layer.effect(
             }),
           )
         }),
+      )
+
+    const ask = Effect.fn("Form.ask")((input: CreateInput) =>
+      asking(input, Effect.never, () => Effect.void).pipe(
+        Effect.flatMap((state) =>
+          state.status === "open" ? Effect.die(new Error("Form.ask never leaves a form open")) : Effect.succeed(state),
+        ),
+      ),
+    )
+
+    const askUntil = Effect.fn("Form.askUntil")(
+      <A>(input: CreateInput, until: Effect.Effect<A>, opened: (open: Open<A>) => Effect.Effect<void>) =>
+        asking(input, until, opened),
+    )
+
+    const settled = Effect.fn("Form.settled")(function* (id: ID) {
+      return yield* Deferred.await((yield* requireEntry(id)).deferred)
+    })
+
+    const reopen = Effect.fn("Form.reopen")((request: SessionContinuity.PendingRequest) =>
+      restoring.withPermit(
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            const form = Option.getOrUndefined(decodeInfo(request.request))
+            if (!form) return undefined
+            if (Option.isSome(yield* Cache.getSuccess(forms, form.id))) return form
+            const state: State = settledBy(request.reply) ?? { status: "pending" }
+            const deferred = yield* Deferred.make<TerminalState>()
+            if (state.status !== "pending") yield* Deferred.succeed(deferred, state)
+            yield* Cache.set(forms, form.id, { form, state, deferred, durable: true })
+            if (state.status !== "pending") return form
+            yield* bus
+              .publish(Form.Event.Created, { form })
+              .pipe(Effect.onError(() => Cache.invalidate(forms, form.id)))
+            if (closed) yield* cancel(form.id).pipe(Effect.orDie)
+            return form
+          }),
+        ),
       ),
     )
 
@@ -256,7 +327,7 @@ export const layer = Layer.effect(
     const replyStored = (input: ReplyInput) =>
       Effect.gen(function* () {
         const row = yield* continuity.requests.get(input.id)
-        const form = row?.kind === "form" ? Option.getOrUndefined(decodeInfo(row.request)) : undefined
+        const form = row && row.kind !== "permission" ? Option.getOrUndefined(decodeInfo(row.request)) : undefined
         if (!row || !form || (input.sessionID !== undefined && form.sessionID !== input.sessionID))
           return yield* new NotFoundError({ id: input.id })
         if (row.reply !== undefined && row.reply !== null) {
@@ -311,7 +382,7 @@ export const layer = Layer.effect(
     const cancelStored = (id: ID, options?: CancelOptions) =>
       Effect.gen(function* () {
         const row = yield* continuity.requests.get(id)
-        const form = row?.kind === "form" ? Option.getOrUndefined(decodeInfo(row.request)) : undefined
+        const form = row && row.kind !== "permission" ? Option.getOrUndefined(decodeInfo(row.request)) : undefined
         if (!row || !form || (options?.sessionID !== undefined && form.sessionID !== options.sessionID))
           return yield* new NotFoundError({ id })
         if (row.reply !== undefined && row.reply !== null) {
@@ -371,7 +442,7 @@ export const layer = Layer.effect(
     )
     yield* Effect.addFinalizer(() => close)
 
-    return Service.of({ create, ask, get, list, state, reply, cancel, close })
+    return Service.of({ create, ask, askUntil, settled, reopen, get, list, state, reply, cancel, close })
   }),
 )
 

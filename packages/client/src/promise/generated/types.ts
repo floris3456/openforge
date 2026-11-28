@@ -2995,6 +2995,7 @@ export type ConfigEntry =
           keep?: { tokens?: number }
           buffer?: ConfigCompactionPercent | number
         }
+        question?: { wait?: "background" | "always" }
         skills?: Array<string>
         commands?: {
           [x: string]: {

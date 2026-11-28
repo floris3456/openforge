@@ -43,6 +43,7 @@ import { MemoryTask } from "@opencode/core/memory/task"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { Tool } from "@opencode/core/tool"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
+import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
 import { Global } from "@opencode/util/global"
 import { tempGlobalLayer } from "./fixture/global"
@@ -193,6 +194,7 @@ const plugins = makeLocationNode({
     Tool.node,
     PluginHooks.node,
     SessionContinuity.node,
+    SessionOpenQuestions.node,
   ],
 })
 

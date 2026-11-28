@@ -19928,6 +19928,16 @@
             },
             "additionalProperties": false
           },
+          "question": {
+            "type": "object",
+            "properties": {
+              "wait": {
+                "type": "string",
+                "enum": ["background", "always"]
+              }
+            },
+            "additionalProperties": false
+          },
           "skills": {
             "type": "array",
             "items": {

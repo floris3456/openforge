@@ -2,6 +2,7 @@ import { describe, expect } from "bun:test"
 import fs from "fs"
 import path from "path"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
+import { eq } from "drizzle-orm"
 import { Context, Deferred, Effect, Exit, Layer, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { LanguageModel, type LLMEvent, type LLMRequest } from "@opencode/ai/effect"
@@ -14,6 +15,7 @@ import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { SessionContinuity } from "@opencode/core/continuity"
+import { PendingRequestTable } from "@opencode/core/continuity/sql"
 import { ServiceClient } from "@opencode/core/service-client"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -156,6 +158,8 @@ const start = (options: { readonly paused?: boolean } = {}) =>
       continuity,
       sessions: Context.get(context, Session.Service),
       form: (location: Location.Ref) => Form.Service.use(Effect.succeed).pipe(Effect.provide(locations.get(location))),
+      /** What the TUI's "Reload configuration" and `openforge reload` do: every loaded location's services anew. */
+      reload: LocationServiceMap.reload().pipe(Effect.provideService(LocationServiceMap.Service, locations)),
       stop: continuity.stop.pipe(Effect.andThen(Scope.close(scope, Exit.void))),
     }
   })
@@ -230,6 +234,44 @@ const OPEN =
   "No answer yet: the report of subagent \"review\" arrived while your question waited. Your question stays on the person's screen and the answer will reach you as a message. Go on with what doesn't depend on it; don't act on what it asks until the answer arrives."
 const ANSWERED = 'The person answered your question "Continue?": Yes'
 const DISMISSED = 'The person dismissed your question "Continue?".'
+const RELOADED =
+  'Your question "Continue?" was withdrawn: the configuration was reloaded. Ask again if you still need the answer.'
+
+/** How many times `text` occurs in the chat's messages. */
+const occurrences = (generation: Generation, sessionID: Session.ID, text: string) =>
+  transcript(generation.sessions, sessionID).pipe(Effect.map((all) => all.split(quoted(text)).length - 1))
+
+/** A chat that started a background subagent, asked, and went on when the subagent ended: its question is open. */
+const openQuestion = Effect.gen(function* () {
+  const llm = yield* TestLLM.Test
+  const release = yield* Deferred.make<void>()
+  yield* script(
+    llm,
+    [
+      TestLLM.toolCall("call_sub", "subagent", subagent),
+      TestLLM.toolCall("call_question", "question", question),
+      TestLLM.text("went on", "p3"),
+      TestLLM.text("read what came", "p4"),
+    ],
+    [held(release, TestLLM.text("child done", "c1"))],
+  )
+  const first = yield* start()
+  const session = yield* createSession(first)
+  yield* first.sessions.prompt({ sessionID: session.id, text: "delegate, then ask" })
+  const asked = yield* first.events.waitFor(Form.Event.Created)
+  yield* Deferred.succeed(release, undefined)
+  yield* succeededTimes(first, session.id, 1)
+  return { llm, first, session, id: asked.data.form.id }
+})
+
+/** Resolves once the question has been shown `count` times (each a `form.created`). */
+const shownTimes = (generation: Generation, id: Form.ID, count: number) =>
+  generation.events.waitFor(
+    Form.Event.Created,
+    (event) =>
+      event.data.form.id === id &&
+      generation.events.of(Form.Event.Created).filter((item) => item.data.form.id === id).length === count,
+  )
 
 describe("questions don't block", () => {
   it.effect(
@@ -496,6 +538,95 @@ describe("questions don't block", () => {
       const requests = yield* parentRequests(llm)
       expect(requests).toHaveLength(4)
       expect(requests[3]).toContain(quoted(ANSWERED))
+    }),
+  )
+
+  // A reload (the TUI's "Reload configuration", `openforge reload`) builds every location's services anew; an open
+  // question outlives it as it outlives a restart.
+  it.effect("a configuration reload keeps an open question on screen, and its later answer reaches the chat once", () =>
+    Effect.gen(function* () {
+      const { llm, first, session, id } = yield* openQuestion
+      yield* first.reload
+      // Not ended by the reload: no dismissal on screen, none told to the chat.
+      expect(first.events.of(Form.Event.Cancelled)).toEqual([])
+      yield* shownTimes(first, id, 2)
+      const form = yield* first.form(session.location)
+      expect((yield* form.list({ sessionID: session.id })).map((item) => item.id)).toEqual([id])
+      expect((yield* parentRequests(llm)).length).toBe(3)
+
+      yield* form.reply({ id, answer: { q0: "Yes" } })
+      yield* succeededTimes(first, session.id, 2)
+      const requests = yield* parentRequests(llm)
+      expect(requests).toHaveLength(4)
+      expect(requests[3]).toContain(quoted(ANSWERED))
+      expect(requests[3]).not.toContain(quoted(DISMISSED))
+      expect(yield* occurrences(first, session.id, ANSWERED)).toBe(1)
+      expect(yield* form.list({ sessionID: session.id })).toEqual([])
+    }),
+  )
+
+  it.effect("his dismissal of an open question after a configuration reload reaches the chat as his dismissal", () =>
+    Effect.gen(function* () {
+      const { llm, first, session, id } = yield* openQuestion
+      yield* first.reload
+      expect(first.events.of(Form.Event.Cancelled)).toEqual([])
+      yield* shownTimes(first, id, 2)
+      const form = yield* first.form(session.location)
+      yield* form.cancel(id, { sessionID: session.id })
+      yield* succeededTimes(first, session.id, 2)
+      const requests = yield* parentRequests(llm)
+      expect(requests).toHaveLength(4)
+      expect(requests[3]).toContain(quoted(DISMISSED))
+      expect(yield* occurrences(first, session.id, DISMISSED)).toBe(1)
+    }),
+  )
+
+  it.effect(
+    "an open question that can't be shown again after a configuration reload is withdrawn, never told as dismissed",
+    () =>
+      Effect.gen(function* () {
+        const db = (yield* Database.Service).db
+        const { llm, first, session, id } = yield* openQuestion
+        // Its stored question no longer reads as a form.
+        yield* db
+          .update(PendingRequestTable)
+          .set({ request: { broken: true } })
+          .where(eq(PendingRequestTable.id, id))
+          .run()
+          .pipe(Effect.orDie)
+        yield* first.reload
+        yield* succeededTimes(first, session.id, 2)
+        const requests = yield* parentRequests(llm)
+        expect(requests).toHaveLength(4)
+        expect(requests[3]).toContain(quoted(RELOADED))
+        expect(requests[3]).not.toContain(quoted(DISMISSED))
+        // It left the screen, and nothing of it is kept.
+        expect(first.events.of(Form.Event.Cancelled).map((event) => event.data.id)).toEqual([id])
+        const form = yield* first.form(session.location)
+        expect(yield* form.list({ sessionID: session.id })).toEqual([])
+        expect(yield* first.continuity.requests.get(id)).toBeUndefined()
+      }),
+  )
+
+  // Unchanged by questions that don't block: a question its call still waits on ends with the reload, as before.
+  it.effect("a question still waiting inside its call during a configuration reload ends as before", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.toolCall("call_question", "question", question), TestLLM.text("after", "t2")])
+      const first = yield* start()
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "ask me" })
+      const asked = yield* first.events.waitFor(Form.Event.Created)
+      yield* first.reload
+      yield* succeededTimes(first, session.id, 1)
+      // It leaves the screen; its call ends as cut off by the location's shutdown, and the chat goes on with fresh
+      // services. Neither it nor the chat reads that the person dismissed it.
+      expect(first.events.of(Form.Event.Cancelled).map((event) => event.data.id)).toEqual([asked.data.form.id])
+      const requests = yield* parentRequests(llm)
+      expect(requests).toHaveLength(2)
+      expect(requests[1]).toContain("Interaction cancelled because the location shut down")
+      expect(requests[1]).not.toContain("dismissed")
+      expect(yield* transcript(first.sessions, session.id)).toContain("Step interrupted")
     }),
   )
 

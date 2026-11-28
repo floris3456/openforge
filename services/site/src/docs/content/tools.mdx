@@ -213,6 +213,15 @@ Before changing the API, ask me to choose between a breaking change and a compat
 Permission: `question` with `*` as its resource. A client must support the
 interactive form, and dismissing it cancels the question.
 
+A question doesn't hold the chat while its background work finishes. When one of
+the chat's subagents ends its turn, or one of its background shell commands ends,
+the call returns without an answer and the chat goes on with what arrived. The
+question stays on screen, also through a restart or a configuration reload, and the
+answer or dismissal reaches the chat later as a message. A new question withdraws an
+open one. Set
+[`question.wait`](/config#questions) to `"always"` to keep the chat waiting for
+the answer.
+
 ### Skill
 
 `skill` loads the instructions and bundled resources for one available skill

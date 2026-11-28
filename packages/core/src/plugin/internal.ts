@@ -80,6 +80,7 @@ import { Automation } from "../automation.js"
 import { Session } from "../session.js"
 import { SessionCompaction } from "../session/compaction.js"
 import { SessionInstructions } from "../session/instructions.js"
+import { SessionOpenQuestions } from "../session/open-questions.js"
 import { SubagentJob } from "../session/subagent-job.js"
 import { SessionContinuity } from "../continuity.js"
 import { SharedCache } from "../shared-cache.js"
@@ -197,6 +198,7 @@ const services = [
   SessionCompaction.Service,
   SessionInstructions.Service,
   SessionContinuity.Service,
+  SessionOpenQuestions.Service,
   SubagentJob.Service,
   SubagentEnded.Service,
   SharedCache.Service,
@@ -272,6 +274,7 @@ export const requirements = LayerNode.group([
   SessionCompaction.node,
   SessionInstructions.node,
   SessionContinuity.node,
+  SessionOpenQuestions.node,
   SubagentJob.node,
   SubagentEnded.node,
   SharedCache.node,

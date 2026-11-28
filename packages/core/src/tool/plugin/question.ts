@@ -3,9 +3,13 @@ export * as QuestionTool from "./question.js"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Schema } from "effect"
+import { Config } from "../../config.js"
 import { Form } from "../../form.js"
 import { Permission } from "../../permission.js"
+import { SessionOpenQuestions } from "../../session/open-questions.js"
 import { Question } from "@opencode/schema/question"
+import type { Tool } from "@opencode/schema/tool"
+import type { Document } from "@opencode/schema/config"
 
 export const name = "question"
 
@@ -50,6 +54,34 @@ export const Plugin = {
   effect: Effect.fn("QuestionTool.Plugin")(function* (ctx: Context) {
     const forms = yield* Form.Service
     const permission = yield* Permission.Service
+    const config = yield* Config.Service
+    const open = yield* SessionOpenQuestions.Service
+
+    // openforge: with `question.wait: background` (the default), the question stops holding the chat when one of its
+    // subagents or background commands ends; it stays open, and its answer reaches the chat as a message. A new
+    // question withdraws the chat's open one (the workspace's spec docs/specs/questions-dont-block.md).
+    const ask = (
+      context: Tool.Context,
+      fields: Form.Fields,
+    ): Effect.Effect<
+      Form.TerminalState | Form.Open<ReadonlyArray<string>>,
+      Form.AlreadyExistsError | Form.InvalidFormError
+    > =>
+      Effect.gen(function* () {
+        const request: Form.CreateInput = {
+          sessionID: context.sessionID,
+          title: "Questions",
+          metadata: { kind: "question", tool: { messageID: context.messageID, id: context.id } },
+          fields,
+        }
+        yield* open.withdraw(context.sessionID)
+        // The document that sets it last wins, as for the other settings.
+        const wait = (yield* config.entries()).findLast(
+          (entry): entry is Document => entry.type === "document" && entry.info.question?.wait !== undefined,
+        )?.info.question?.wait
+        if (wait === "always") return yield* forms.ask(request)
+        return yield* forms.askUntil(request, open.arrived(context.sessionID), (state) => open.follow(forms, state))
+      })
 
     yield* ctx.tool
       .transform((editor) =>
@@ -69,22 +101,18 @@ export const Plugin = {
               .pipe(
                 Effect.mapError((error) => new ToolFailure({ message: "Permission denied: question", error })),
                 Effect.andThen(
-                  forms
-                    .ask({
-                      sessionID: context.sessionID,
-                      title: "Questions",
-                      metadata: {
-                        kind: "question",
-                        tool: { messageID: context.messageID, id: context.id },
-                      },
-                      fields: [
-                        toField(input.questions[0], 0),
-                        ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
-                      ],
-                    })
-                    .pipe(Effect.orDie),
+                  ask(context, [
+                    toField(input.questions[0], 0),
+                    ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
+                  ]).pipe(Effect.orDie),
                 ),
-                Effect.flatMap((state) => {
+                Effect.flatMap((state): Effect.Effect<Tool.Result<typeof Output>, ToolFailure> => {
+                  if (state.status === "open")
+                    return Effect.succeed({
+                      output: { answers: [] },
+                      content: SessionOpenQuestions.waiting(state.value),
+                      metadata: { open: true },
+                    })
                   // Deliberate defect tunnel (see Permission.assert): a dismissal must dodge
                   // leaf `mapError` blankets so it never becomes model-facing tool output; it
                   // resurfaces as a typed failure at SessionModelRequest.executeTool.

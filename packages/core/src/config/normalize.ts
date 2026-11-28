@@ -220,6 +220,7 @@ export function normalize(input: unknown): Result {
     worktree: Info.fields.worktree,
     warming: Info.fields.warming,
     freeze_prompt: Info.fields.freeze_prompt,
+    question: Info.fields.question,
     sandbox: Info.fields.sandbox,
   }
   Object.entries(nativeAtomic).forEach(([key, schema]) => {

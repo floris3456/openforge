@@ -6,6 +6,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { Bus } from "@opencode/core/bus"
+import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
 import { Location } from "@opencode/core/location"
 import { Job } from "@opencode/core/job"
@@ -55,6 +56,7 @@ const it = testEffect(
             Bus.node,
             Job.node,
             LocationServiceMap.node,
+            SessionContinuity.node,
             SessionExecution.node,
             SessionStore.node,
             ShellRunner.node,

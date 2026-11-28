@@ -19,7 +19,7 @@ import { FinishReason } from "@opencode/schema/llm"
 import { SessionError } from "@opencode/schema/session-error"
 import { Snapshot } from "@opencode/schema/snapshot"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
-import { and, eq, or } from "drizzle-orm"
+import { and, eq, ne, or } from "drizzle-orm"
 import { Cause, Clock, Context, Deferred, Effect, Exit, Latch, Layer, Option, Schema, Scope, Stream } from "effect"
 import { Bus } from "./bus.js"
 import { PendingRequestTable, SessionRestTable } from "./continuity/sql.js"
@@ -177,7 +177,8 @@ export const Current = Context.Reference<Activity | undefined>("@opencode/Sessio
 export interface PendingRequest {
   readonly id: string
   readonly sessionID: SessionSchema.ID
-  readonly kind: "permission" | "form"
+  /** `question`: an open question, whose call returned without an answer (`messageID` is its answer's message). */
+  readonly kind: "permission" | "form" | "question"
   readonly messageID: string
   readonly callID: string
   readonly request: unknown
@@ -285,6 +286,13 @@ export interface Interface {
     readonly get: (id: string) => Effect.Effect<PendingRequest | undefined>
     /** What a tool call asked before the restart. */
     readonly find: (kind: PendingRequest["kind"], source: RequestSource) => Effect.Effect<PendingRequest | undefined>
+    /**
+     * openforge: a question whose call returned without an answer stays open, past its step and its turn, until the
+     * person answers it; `messageID` is the message its answer will be.
+     */
+    readonly open: (id: string, messageID: SessionMessage.ID) => Effect.Effect<void>
+    /** Every open question, of every Session. */
+    readonly opened: Effect.Effect<ReadonlyArray<PendingRequest>>
   }
 }
 
@@ -573,7 +581,13 @@ export const layer = (options: Options = {}) =>
             // Requests a rerun call did not ask again.
             db
               .delete(PendingRequestTable)
-              .where(and(eq(PendingRequestTable.session_id, sessionID), eq(PendingRequestTable.message_id, messageID)))
+              .where(
+                and(
+                  eq(PendingRequestTable.session_id, sessionID),
+                  eq(PendingRequestTable.message_id, messageID),
+                  ne(PendingRequestTable.kind, "question"),
+                ),
+              )
               .run(),
           ],
           { discard: true },
@@ -583,7 +597,11 @@ export const layer = (options: Options = {}) =>
         Effect.all(
           [
             db.delete(SessionRestTable).where(eq(SessionRestTable.session_id, sessionID)).run(),
-            db.delete(PendingRequestTable).where(eq(PendingRequestTable.session_id, sessionID)).run(),
+            // An open question outlives the turn that asked it.
+            db
+              .delete(PendingRequestTable)
+              .where(and(eq(PendingRequestTable.session_id, sessionID), ne(PendingRequestTable.kind, "question")))
+              .run(),
           ],
           { discard: true },
         ).pipe(Effect.orDie)
@@ -641,6 +659,22 @@ export const layer = (options: Options = {}) =>
               Effect.orDie,
               Effect.map((row) => (row === undefined ? undefined : pendingRequest(row))),
             ),
+        open: (id, messageID) =>
+          db
+            .update(PendingRequestTable)
+            .set({ kind: "question", message_id: messageID, time_updated: Date.now() })
+            .where(eq(PendingRequestTable.id, id))
+            .run()
+            .pipe(Effect.orDie, Effect.asVoid),
+        opened: db
+          .select()
+          .from(PendingRequestTable)
+          .where(eq(PendingRequestTable.kind, "question"))
+          .all()
+          .pipe(
+            Effect.orDie,
+            Effect.map((rows) => rows.map(pendingRequest)),
+          ),
       }
 
       return Service.of({
@@ -764,6 +798,8 @@ export const noopLayer = Layer.sync(Service, () => {
       remove: () => Effect.void,
       get: () => Effect.undefined,
       find: () => Effect.undefined,
+      open: () => Effect.void,
+      opened: Effect.succeed([]),
     },
   })
 })

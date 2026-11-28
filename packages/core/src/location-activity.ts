@@ -4,6 +4,7 @@ import { Clock, Context, Duration, Effect, Layer, Option, RcMap, Schema } from "
 import type { Document } from "@opencode/schema/config"
 import { Bus } from "./bus.js"
 import { Config } from "./config.js"
+import { SessionContinuity } from "./continuity.js"
 import { Job } from "./job.js"
 import { Location } from "./location.js"
 import { LocationLifecycle } from "./location-lifecycle.js"
@@ -29,6 +30,7 @@ export function layer(options: { readonly timeToLive?: Duration.Input; readonly 
       const jobs = yield* Job.Service
       const sessions = yield* SessionStore.Service
       const shells = yield* ShellRunner.Service
+      const continuity = yield* SessionContinuity.Service
       const timeToLive = Duration.fromInputUnsafe(options.timeToLive ?? "60 minutes")
       const entries = new Map<string, { readonly ref: Location.Ref; touchedAt: number }>()
       const key = (ref: Location.Ref) => `${LocationServiceMap.canonical(ref).directory}\0${ref.workspaceID ?? ""}`
@@ -92,9 +94,11 @@ export function layer(options: { readonly timeToLive?: Duration.Input; readonly 
           ),
         )
         if (expired.length === 0) return
-        // Waiting on a question, a long tool call, or a background job emits no durable activity.
+        // Waiting on a question, a long tool call, or a background job emits no durable activity; nor does a question
+        // left open for the person after its call returned.
         const owners = [
           ...(yield* execution.active),
+          ...(yield* continuity.requests.opened).map((request) => request.sessionID),
           ...(yield* jobs.runningBackground).flatMap((recovery) =>
             recovery.kind === "subagent" ? [recovery.childSessionID, recovery.parentSessionID] : [recovery.sessionID],
           ),
@@ -130,5 +134,13 @@ export function layer(options: { readonly timeToLive?: Duration.Input; readonly 
 export const node = makeGlobalNode({
   service: Service,
   layer: layer(),
-  deps: [Bus.node, Job.node, LocationServiceMap.node, SessionExecution.node, SessionStore.node, ShellRunner.node],
+  deps: [
+    Bus.node,
+    Job.node,
+    LocationServiceMap.node,
+    SessionContinuity.node,
+    SessionExecution.node,
+    SessionStore.node,
+    ShellRunner.node,
+  ],
 })

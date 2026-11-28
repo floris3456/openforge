@@ -19,6 +19,7 @@ import { ImageNotice } from "../../image/notice.js"
 import { ShellResult } from "../../shell/result.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 import { SubagentJob } from "../subagent-job.js"
+import { SessionOpenQuestions } from "../open-questions.js"
 
 const CONTINUE_AFTER_SERVER_RESTART =
   "The server restarted while you were working. Continue from where you left off without repeating completed work."
@@ -83,6 +84,8 @@ export const layer = (options?: Options) =>
       const sessions = yield* Session.Service
       const instances = yield* Instance.Service
       const continuity = yield* SessionContinuity.Service
+      // Optional for embedders that build the sweep without the question tool's service.
+      const openQuestions = yield* Effect.serviceOption(SessionOpenQuestions.Service)
       const scope = yield* Effect.scope
       const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
       const release = SessionExecution.release(store, continuity)
@@ -423,6 +426,9 @@ export const layer = (options?: Options) =>
             }),
             { discard: true },
           )
+          // Questions left open for the person, shown again; one answered meanwhile reaches its chat now, its attempt
+          // already counted.
+          if (Option.isSome(openQuestions)) yield* openQuestions.value.restore
           if (rested) yield* continuity.settleRested
         }).pipe(Effect.scoped),
       })
@@ -440,5 +446,6 @@ export const node = makeGlobalNode({
     Session.node,
     Instance.node,
     SessionContinuity.node,
+    SessionOpenQuestions.node,
   ],
 })

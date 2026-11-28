@@ -118,6 +118,7 @@ const it = testEffect(
       LocationActivity.node,
       ShellRunner.node,
       Global.node,
+      SessionContinuity.node,
     ]),
     [
       LocationServiceMap.node.replace(
@@ -268,6 +269,55 @@ describe("LocationActivity eviction", () => {
         expect(Array.from(yield* RcMap.keys(map.rcMap))).toEqual([])
       }),
     )
+
+  // Questions don't block (the workspace's spec docs/specs/questions-dont-block.md): a question whose call returned
+  // stays open for the person; its chat's Location stays loaded until it is answered, as for a question that waits.
+  it.effect("keeps a location while a chat of it has an open question", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const map = yield* LocationServiceMap.Service
+      const continuity = yield* SessionContinuity.Service
+      const sessionID = Session.ID.make("ses_open_question")
+      const ref = LocationServiceMap.canonical({ directory: AbsolutePath.make("/project") })
+      const idle = Location.Ref.make({ directory: ref.directory, workspaceID: Workspace.ID.make("wrk_idle") })
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: Project.ID.global, worktree: ref.directory, sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .insert(SessionTable)
+        .values({
+          id: sessionID,
+          project_id: Project.ID.global,
+          slug: "open-question",
+          directory: ref.directory,
+          title: "Open question",
+          version: "test",
+        })
+        .run()
+        .pipe(Effect.orDie)
+      yield* Location.Service.pipe(Effect.provide(map.get(ref)), Effect.scoped)
+      yield* Location.Service.pipe(Effect.provide(map.get(idle)), Effect.scoped)
+      yield* continuity.requests.add({
+        id: "frm_open_question",
+        sessionID,
+        kind: "question",
+        messageID: "msg_open_question",
+        callID: "call_question",
+        request: { id: "frm_open_question", sessionID, title: "Questions", fields: [] },
+      })
+
+      yield* TestClock.adjust("1 minute")
+      yield* TestClock.adjust("62 minutes")
+      // The idle sibling expired in the same sweep; the open question keeps its chat's location.
+      expect(Array.from(yield* RcMap.keys(map.rcMap))).toEqual([ref])
+
+      yield* continuity.requests.remove("frm_open_question")
+      yield* TestClock.adjust("62 minutes")
+      expect(Array.from(yield* RcMap.keys(map.rcMap))).toEqual([])
+    }),
+  )
 
   it.effect("keeps a location while one of its shell commands runs in the tool runner", () =>
     Effect.gen(function* () {

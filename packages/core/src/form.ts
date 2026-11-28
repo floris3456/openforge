@@ -27,6 +27,17 @@ export type When = Form.When
 export const State = Form.State
 export type State = typeof State.Type
 export type TerminalState = Exclude<State, { readonly status: "pending" }>
+/**
+ * openforge: what `askUntil` ends with when its `until` came first: the form stays pending, shown to the person, and
+ * `value` is what `until` gave.
+ */
+export interface Open<A> {
+  readonly status: "open"
+  readonly form: Info
+  /** Stored, so a restart shows it again and keeps its answer. */
+  readonly durable: boolean
+  readonly value: A
+}
 
 export const Answer = Form.Answer
 export type Answer = typeof Answer.Type
@@ -57,6 +68,18 @@ export class AlreadyExistsError extends Schema.TaggedError<AlreadyExistsError>()
 }) {
   override get message() {
     return `Form already exists: ${this.id}`
+  }
+}
+
+/**
+ * openforge: the location an open question was shown in closed (a configuration reload) while it waited for its answer.
+ * It is still pending, and stored when durable: its follower shows it again where the chat's location is now.
+ */
+export class ClosedError extends Schema.TaggedError<ClosedError>()("Form.ClosedError", {
+  id: ID,
+}) {
+  override get message() {
+    return `Form's location closed while it was open: ${this.id}`
   }
 }
 
@@ -92,6 +115,26 @@ export interface Interface {
   readonly close: Effect.Effect<void>
   readonly create: (input: CreateInput) => Effect.Effect<Info, AlreadyExistsError | InvalidFormError>
   readonly ask: (input: CreateInput) => Effect.Effect<TerminalState, AlreadyExistsError | InvalidFormError>
+  /**
+   * openforge: `ask` until `until` succeeds first; the form then stays pending, shown, and its stored question is kept
+   * for `opened`, which runs before this returns, even when the caller is interrupted, and follows it (`settled`).
+   */
+  readonly askUntil: <A>(
+    input: CreateInput,
+    until: Effect.Effect<A>,
+    opened: (open: Open<A>) => Effect.Effect<void>,
+  ) => Effect.Effect<TerminalState | Open<A>, AlreadyExistsError | InvalidFormError>
+  /**
+   * openforge: resolves with how an open form was settled: answered, or dismissed (also by a withdrawal). Fails with
+   * `ClosedError` when this location closes first: `close` leaves open forms pending, for their follower to show again.
+   */
+  readonly settled: (id: ID) => Effect.Effect<TerminalState, NotFoundError | ClosedError>
+  /**
+   * openforge: shows a stored open question again, with the same id, in a new process (its call returned before the
+   * restart) or a location built anew (a configuration reload); settled at once when it was answered or dismissed
+   * while no location showed it. Undefined for a row that holds no form.
+   */
+  readonly reopen: (request: SessionContinuity.PendingRequest) => Effect.Effect<Info | undefined>
   readonly get: (id: ID) => Effect.Effect<Info, NotFoundError>
   readonly list: (input?: ListInput) => Effect.Effect<ReadonlyArray<Info>>
   readonly state: (id: ID) => Effect.Effect<State, NotFoundError>
@@ -107,6 +150,8 @@ interface Entry {
   readonly deferred: Deferred.Deferred<TerminalState>
   /** Stored, so the rerun of the asking tool after a restart finds it, and its answer. */
   readonly durable?: boolean
+  /** openforge: left open by its asking call and followed; `close` leaves it pending for its follower. */
+  readonly open?: boolean
 }
 
 /** The tool call a question belongs to, as the question tool records it. */
@@ -142,6 +187,8 @@ export const layer = Layer.effect(
     // Serializes a rerun taking its stored question with an answer to that stored question.
     const restoring = Semaphore.makeUnsafe(1)
     let closed = false
+    // Done once `close` has run: an open form's follower learns that it must show it again elsewhere.
+    const shut = yield* Deferred.make<void>()
     const forms = yield* Cache.makeWith<ID, Entry>(
       () => Effect.die(new Error("Form cache must be used via set/getSuccess, never get")),
       {
@@ -216,15 +263,26 @@ export const layer = Layer.effect(
 
     const create = Effect.fn("Form.create")((input: CreateInput) => createEntry(input, false))
 
-    const ask = Effect.fn("Form.ask")((input: CreateInput) =>
+    const asking = <A>(input: CreateInput, until: Effect.Effect<A>, opened: (open: Open<A>) => Effect.Effect<void>) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           // A question its tool can rerun after a stop is stored; the rerun finds it and its answer.
           const callID = toolSource(input.metadata)?.id
           const form = yield* createEntry(input, yield* continuity.survives(callID))
           const entry = yield* requireEntry(form.id).pipe(Effect.orDie)
-          return yield* restore(continuity.wait(callID, Deferred.await(entry.deferred))).pipe(
+          const open = until.pipe(
+            Effect.map((value): Open<A> => ({ status: "open", form, durable: entry.durable === true, value })),
+          )
+          return yield* restore(continuity.wait(callID, Effect.raceFirst(Deferred.await(entry.deferred), open))).pipe(
             Effect.onExit((exit) => {
+              // An open question stays shown, and stored, for whoever follows it.
+              if (Exit.isSuccess(exit) && exit.value.status === "open")
+                return Cache.getSuccess(forms, form.id).pipe(
+                  Effect.flatMap((current) =>
+                    Option.isSome(current) ? Cache.set(forms, form.id, { ...current.value, open: true }) : Effect.void,
+                  ),
+                  Effect.andThen(opened(exit.value)),
+                )
               const interrupted = Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)
               // A stop keeps the question, and any answer or dismissal, for the next process.
               if (interrupted && continuity.stopping()) return Effect.void
@@ -233,6 +291,48 @@ export const layer = Layer.effect(
             }),
           )
         }),
+      )
+
+    const ask = Effect.fn("Form.ask")((input: CreateInput) =>
+      asking(input, Effect.never, () => Effect.void).pipe(
+        Effect.flatMap((state) =>
+          state.status === "open" ? Effect.die(new Error("Form.ask never leaves a form open")) : Effect.succeed(state),
+        ),
+      ),
+    )
+
+    const askUntil = Effect.fn("Form.askUntil")(
+      <A>(input: CreateInput, until: Effect.Effect<A>, opened: (open: Open<A>) => Effect.Effect<void>) =>
+        asking(input, until, opened),
+    )
+
+    const settled = Effect.fn("Form.settled")(function* (id: ID) {
+      const entry = yield* requireEntry(id)
+      return yield* Effect.raceFirst(
+        Deferred.await(entry.deferred),
+        Deferred.await(shut).pipe(Effect.andThen(new ClosedError({ id }))),
+      )
+    })
+
+    const reopen = Effect.fn("Form.reopen")((request: SessionContinuity.PendingRequest) =>
+      restoring.withPermit(
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            const form = Option.getOrUndefined(decodeInfo(request.request))
+            if (!form) return undefined
+            if (Option.isSome(yield* Cache.getSuccess(forms, form.id))) return form
+            const state: State = settledBy(request.reply) ?? { status: "pending" }
+            const deferred = yield* Deferred.make<TerminalState>()
+            if (state.status !== "pending") yield* Deferred.succeed(deferred, state)
+            yield* Cache.set(forms, form.id, { form, state, deferred, durable: true, open: true })
+            if (state.status !== "pending") return form
+            // Clients that still show it keep it (same id); its notification is not raised again.
+            yield* bus
+              .publish(Form.Event.Created, { form })
+              .pipe(Effect.onError(() => Cache.invalidate(forms, form.id)))
+            return form
+          }),
+        ),
       ),
     )
 
@@ -256,7 +356,7 @@ export const layer = Layer.effect(
     const replyStored = (input: ReplyInput) =>
       Effect.gen(function* () {
         const row = yield* continuity.requests.get(input.id)
-        const form = row?.kind === "form" ? Option.getOrUndefined(decodeInfo(row.request)) : undefined
+        const form = row && row.kind !== "permission" ? Option.getOrUndefined(decodeInfo(row.request)) : undefined
         if (!row || !form || (input.sessionID !== undefined && form.sessionID !== input.sessionID))
           return yield* new NotFoundError({ id: input.id })
         if (row.reply !== undefined && row.reply !== null) {
@@ -311,7 +411,7 @@ export const layer = Layer.effect(
     const cancelStored = (id: ID, options?: CancelOptions) =>
       Effect.gen(function* () {
         const row = yield* continuity.requests.get(id)
-        const form = row?.kind === "form" ? Option.getOrUndefined(decodeInfo(row.request)) : undefined
+        const form = row && row.kind !== "permission" ? Option.getOrUndefined(decodeInfo(row.request)) : undefined
         if (!row || !form || (options?.sessionID !== undefined && form.sessionID !== options.sessionID))
           return yield* new NotFoundError({ id })
         if (row.reply !== undefined && row.reply !== null) {
@@ -360,18 +460,20 @@ export const layer = Layer.effect(
       Effect.andThen(Cache.values(forms)),
       Effect.flatMap((entries) =>
         Effect.forEach(
-          // A stopping process keeps its stored questions for the rerun of their tools in the next one.
+          // A stopping process keeps its stored questions for the rerun of their tools in the next one. An open question
+          // is left pending for its follower, which shows it again where its chat's location is now.
           Array.from(entries).filter(
-            (entry) => entry.state.status === "pending" && !(entry.durable && continuity.stopping()),
+            (entry) => entry.state.status === "pending" && !entry.open && !(entry.durable && continuity.stopping()),
           ),
           (entry) => cancel(entry.form.id).pipe(Effect.ignore),
           { discard: true },
         ),
       ),
+      Effect.andThen(Deferred.succeed(shut, undefined)),
     )
     yield* Effect.addFinalizer(() => close)
 
-    return Service.of({ create, ask, get, list, state, reply, cancel, close })
+    return Service.of({ create, ask, askUntil, settled, reopen, get, list, state, reply, cancel, close })
   }),
 )
 

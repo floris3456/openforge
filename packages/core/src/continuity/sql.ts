@@ -23,7 +23,10 @@ export const SessionRestTable = sqliteTable(
   (table) => [primaryKey({ columns: [table.session_id, table.call_id] })],
 )
 
-/** Permission requests and questions a tool waits on, with the reply once one is given. */
+/**
+ * Permission requests and questions a tool waits on, with the reply once one is given; and, of kind `question`, open
+ * questions whose call returned without an answer (`message_id` is then the message their answer will be).
+ */
 export const PendingRequestTable = sqliteTable(
   "pending_request",
   {
@@ -32,7 +35,7 @@ export const PendingRequestTable = sqliteTable(
       .$type<SessionSchema.ID>()
       .notNull()
       .references(() => SessionTable.id, { onDelete: "cascade" }),
-    kind: text().$type<"permission" | "form">().notNull(),
+    kind: text().$type<"permission" | "form" | "question">().notNull(),
     message_id: text().notNull(),
     call_id: text().notNull(),
     request: text({ mode: "json" }).$type<unknown>().notNull(),

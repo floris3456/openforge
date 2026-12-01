@@ -218,8 +218,9 @@ async function subagentsTab(setup: Setup) {
   await setup.waitForFrame((frame) => frame.includes("General: Alpha subagent"), { maxPasses: 100 })
   return {
     place: () => at(setup, "Alpha subagent", middle, "General: Alpha subagent"),
+    // ↑ on its top row: in a top chat, Escape leaves the list open (workspace spec nested-agents, 3.3).
     async close() {
-      setup.mockInput.pressEscape()
+      setup.mockInput.pressArrow("up")
       await setup.waitForFrame((frame) => !frame.includes("General: Alpha subagent"), { maxPasses: 100 })
     },
   }

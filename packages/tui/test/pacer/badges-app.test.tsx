@@ -248,11 +248,14 @@ function contrast(one: RGBA, two: RGBA) {
 const hue = (color: RGBA) => rgbToOklch(color.r, color.g, color.b).h
 const near = (one: number, two: number) => Math.abs(((one - two + 540) % 360) - 180) <= 20
 
+/** Whether a place is drawn in its chat's scheme hue yet: each chat's badge can arrive a frame after another's. */
+const hued = (span: Span | undefined, chat: string) =>
+  span !== undefined && near(hue(span.fg), hue(RGBA.fromHex(BADGES[chat]!.background)))
+
 /** That `span` shows `chat`'s title in its scheme's colour, readable on what it is drawn on. */
 function inColour(span: Span | undefined, chat: string) {
   expect(span).toBeDefined()
-  const badge = BADGES[chat]!
-  expect({ chat, near: near(hue(span!.fg), hue(RGBA.fromHex(badge.background))) }).toEqual({ chat, near: true })
+  expect({ chat, near: hued(span, chat) }).toEqual({ chat, near: true })
   expect(contrast(span!.fg, span!.bg)).toBeGreaterThanOrEqual(4.5)
 }
 
@@ -299,7 +302,12 @@ test.each([
   await setup.waitForFrame(
     () => {
       const places = screenPlaces(setup)
-      return places.tabAlpha !== undefined && near(hue(places.tabAlpha.fg), 240)
+      return (
+        hued(places.tabAlpha, ALPHA.id) &&
+        hued(places.tabBeta, BETA.id) &&
+        hued(places.sidebar, ALPHA.id) &&
+        hued(places.row, SUB.id)
+      )
     },
     { maxPasses: 100 },
   )
@@ -309,11 +317,11 @@ test.each([
   inColour(places.sidebar, ALPHA.id)
   inColour(places.row, SUB.id)
   const tab = await subagentsTab(setup)
-  await setup.waitForFrame(() => tab.place() !== undefined && near(hue(tab.place()!.fg), 240), { maxPasses: 100 })
+  await setup.waitForFrame(() => hued(tab.place(), SUB.id), { maxPasses: 100 })
   inColour(tab.place(), SUB.id)
   await tab.close()
   const list = await listPlaces(setup)
-  await setup.waitForFrame(() => list().listAlpha !== undefined && near(hue(list().listAlpha!.fg), 240), {
+  await setup.waitForFrame(() => hued(list().listAlpha, ALPHA.id) && hued(list().listBeta, BETA.id), {
     maxPasses: 100,
   })
   inColour(list().listAlpha, ALPHA.id)

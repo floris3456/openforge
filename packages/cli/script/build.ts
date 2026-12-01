@@ -30,7 +30,8 @@ await rm(outdir, { recursive: true, force: true })
 
 const singleFlag = process.argv.includes("--single")
 const baselineFlag = process.argv.includes("--baseline")
-const requestedTarget = process.env.OPENCODE_TARGET
+// One target, or several separated by commas: one build installs the native packages and builds the web UI once.
+const requestedTargets = process.env.OPENCODE_TARGET?.split(",")
 const skipInstall = process.argv.includes("--skip-install")
 const skipWebUi = process.argv.includes("--skip-web-ui")
 const solidPlugin = createSolidTransformPlugin()
@@ -59,8 +60,8 @@ const allTargets: {
 ]
 
 const targets =
-  requestedTarget !== undefined
-    ? allTargets.filter((item) => targetName(item) === `${binary}-${requestedTarget}`)
+  requestedTargets !== undefined
+    ? allTargets.filter((item) => requestedTargets.some((target) => targetName(item) === `${binary}-${target}`))
     : singleFlag
       ? allTargets.filter((item) => {
           if (item.os !== process.platform || item.arch !== process.arch) return false
@@ -68,7 +69,8 @@ const targets =
           return item.abi === undefined
         })
       : allTargets
-if (!targets.length) throw new Error(`Unknown build target: ${requestedTarget}`)
+if (!targets.length || (requestedTargets !== undefined && targets.length !== requestedTargets.length))
+  throw new Error(`Unknown build target: ${process.env.OPENCODE_TARGET}`)
 
 // Bun 1.4.4 skips native packages for the other libc by default, but the musl targets need them.
 if (!skipInstall)

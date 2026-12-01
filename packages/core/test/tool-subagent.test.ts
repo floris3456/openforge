@@ -8,6 +8,7 @@ import { OpenAIChat } from "@opencode/ai/protocols"
 import { TestLLM } from "@opencode/ai/testing"
 import path from "path"
 import { Money } from "@opencode/schema/money"
+import type { ConfigAgent } from "@opencode/schema/config/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -42,6 +43,7 @@ import { MemoryClient } from "@opencode/core/memory/client"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
+import { PacerNews } from "@opencode/core/pacer/news"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { SessionTable } from "@opencode/core/session/sql"
 import { catalogOf, endpointAt, poll, startProxied } from "./memory/fixture"
@@ -72,6 +74,10 @@ const tokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 }
 
 const outputSessionID = (value: unknown) =>
   Schema.decodeUnknownSync(Schema.Struct({ sessionID: Session.ID }))(value).sessionID
+
+/** The chats the fake execution says are working now, and those it was asked to wake (the caps' tests). */
+const working = new Set<Session.ID>()
+const woken: Session.ID[] = []
 
 const executionNode = makeGlobalNode({
   service: SessionExecution.Service,
@@ -120,10 +126,10 @@ const executionNode = makeGlobalNode({
         })
       })
       return SessionExecution.Service.of({
-        active: Effect.succeed(new Set()),
+        active: Effect.sync(() => new Set(working)),
         isActive: () => Effect.succeed(false),
         resume: complete,
-        wake: () => Effect.void,
+        wake: (sessionID) => Effect.sync(() => void woken.push(sessionID)),
         interrupt: () => Effect.succeed(false),
         awaitIdle: (sessionID) => complete(sessionID).pipe(Effect.exit, Effect.asVoid),
       })
@@ -285,6 +291,23 @@ const withSubagent = (location: Location.Ref) =>
         editor.update(Agent.ID.make("primary"), (agent) => {
           agent.mode = "primary"
         })
+      }),
+    ).pipe(Effect.provide(locations.get(location)))
+  })
+
+/** The agents of a tree: a primary planner, a lead and a worker, and a stager, each with the given `subagents`. */
+const withTree = (location: Location.Ref, subagents: Partial<Record<string, ConfigAgent.Subagents>>) =>
+  Effect.gen(function* () {
+    const locations = yield* LocationServiceMap.Service
+    yield* Agent.Service.use((agents) =>
+      agents.transform((editor) => {
+        for (const id of ["planner", "lead", "worker", "stager"]) {
+          editor.update(Agent.ID.make(id), (agent) => {
+            agent.mode = id === "planner" ? "primary" : "subagent"
+            const own = subagents[id]
+            if (own) agent.subagents = { ...own, ...(own.roles ? { roles: { ...own.roles } } : {}) }
+          })
+        }
       }),
     ).pipe(Effect.provide(locations.get(location)))
   })
@@ -489,6 +512,94 @@ describe("SubagentTool", () => {
             status: "running",
           })
           expect((yield* sessions.get(outputSessionID(settled.metadata))).parentID).toBe(parent.id)
+        }),
+      ),
+    ),
+  )
+
+  // Workspace spec nested-agents, section 2: the depth is read from the tree's top chat's agent, and a subagent's own
+  // only lowers it. An agent without `subagents` keeps today's limit (the two tests above).
+  it.live("with a planner at depth 2, its lead starts a worker, and the worker can't start one", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const planner = yield* sessions.create({ location, agent: Agent.ID.make("planner"), model: parentModel })
+          const lead = yield* sessions.create({ parentID: planner.id, title: "lead", agent: Agent.ID.make("lead") })
+          yield* withSubagent(location)
+          yield* withTree(location, { planner: { depth: 2 } })
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+
+          const started = yield* executeTool(registry, {
+            sessionID: lead.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "call-lead-worker",
+              name: SubagentTool.name,
+              input: { background: true, agent: "worker", description: "worker", prompt: "build it" },
+            },
+          })
+          expect(started).toMatchObject({ status: "completed", output: { status: "running" } })
+          const worker = outputSessionID(started.metadata)
+          expect((yield* sessions.get(worker)).parentID).toBe(lead.id)
+
+          expect(
+            yield* executeTool(registry, {
+              sessionID: worker,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: "call-worker-helper",
+                name: SubagentTool.name,
+                input: { agent: "worker", description: "helper", prompt: "should fail" },
+              },
+            }),
+          ).toEqual({
+            status: "error",
+            error: {
+              type: "tool.execution",
+              message:
+                "Subagent depth limit reached (2): a subagent can't start its own subagents here. Do this work yourself, or tell your lead what needs another helper.",
+            },
+          })
+          expect((yield* sessions.list({ parentID: worker })).data).toHaveLength(0)
+        }),
+      ),
+    ),
+  )
+
+  it.live("a lead's own depth 0 stops it starting any, below a planner at depth 2", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const planner = yield* sessions.create({ location, agent: Agent.ID.make("planner") })
+          const lead = yield* sessions.create({ parentID: planner.id, title: "lead", agent: Agent.ID.make("lead") })
+          yield* withSubagent(location)
+          yield* withTree(location, { planner: { depth: 2 }, lead: { depth: 0 } })
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+
+          expect(
+            yield* executeTool(registry, {
+              sessionID: lead.id,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: "call-lead-none",
+                name: SubagentTool.name,
+                input: { agent: "worker", description: "worker", prompt: "should fail" },
+              },
+            }),
+          ).toMatchObject({
+            status: "error",
+            error: { message: expect.stringMatching(/^Subagent depth limit reached \(0\):/) },
+          })
+          expect((yield* sessions.list({ parentID: lead.id })).data).toHaveLength(0)
         }),
       ),
     ),
@@ -1629,6 +1740,132 @@ const reportingFixture = () =>
     })
     return { parent, sessions, call, notices }
   })
+
+// Workspace spec nested-agents, section 2: an agent's caps count its chat's children working now, and stop only its own
+// starts and follow-ups through the subagent tool.
+describe("SubagentTool caps", () => {
+  /** A lead with `subagents`, and its children `titles` as stagers; the first `busy` of them working. */
+  const capsFixture = (subagents: ConfigAgent.Subagents, titles: ReadonlyArray<string>, busy: number) =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+      const sessions = yield* Session.Service
+      const lead = yield* sessions.create({ location, agent: Agent.ID.make("lead"), model: parentModel })
+      yield* withSubagent(location)
+      yield* withTree(location, { lead: subagents })
+      const children = yield* Effect.forEach(titles, (title) =>
+        sessions.create({ parentID: lead.id, title, agent: Agent.ID.make("stager") }),
+      )
+      children.slice(0, busy).forEach((child) => working.add(child.id))
+      yield* Effect.addFinalizer(() => Effect.sync(() => working.clear()))
+      const locations = yield* LocationServiceMap.Service
+      const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+      const call = (id: string, input: Record<string, unknown>) =>
+        executeTool(registry, {
+          sessionID: lead.id,
+          ...toolIdentity,
+          call: {
+            type: "tool-call",
+            id,
+            name: SubagentTool.name,
+            input: { background: true, agent: "stager", description: "Stage more", prompt: "stage", ...input },
+          },
+        })
+      return { lead, children, sessions, call }
+    })
+
+  const full = (children: ReadonlyArray<Session.Info>) =>
+    `stager: 3 of 3 working (${children
+      .slice(0, 3)
+      .map((child) => `"${child.title}" (${child.id})`)
+      .join(", ")}): wait for one, or give the work to one that is idle.`
+
+  it.live("with stager: 3, a fourth start is refused naming the three, and a new one starts once one ends", () =>
+    Effect.gen(function* () {
+      const fixture = yield* capsFixture({ roles: { stager: 3 } }, ["Stage 1", "Stage 2", "Stage 3"], 3)
+      expect(yield* fixture.call("call-fourth", {})).toEqual({
+        status: "error",
+        error: { type: "tool.execution", message: full(fixture.children) },
+      })
+      expect((yield* fixture.sessions.list({ parentID: fixture.lead.id })).data).toHaveLength(3)
+
+      working.delete(fixture.children[0]!.id)
+      expect(yield* fixture.call("call-after", {})).toMatchObject({
+        status: "completed",
+        output: { status: "running" },
+      })
+      expect((yield* fixture.sessions.list({ parentID: fixture.lead.id })).data).toHaveLength(4)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("a follow-up to an idle stager while three work is refused; one to a working stager joins its run", () =>
+    Effect.gen(function* () {
+      const fixture = yield* capsFixture({ roles: { stager: 3 } }, ["Stage 1", "Stage 2", "Stage 3", "Idle stage"], 3)
+      const idle = fixture.children[3]!
+      expect(yield* fixture.call("call-idle", { sessionID: idle.id })).toEqual({
+        status: "error",
+        error: { type: "tool.execution", message: full(fixture.children) },
+      })
+      expect(yield* fixture.call("call-working", { sessionID: fixture.children[1]!.id })).toMatchObject({
+        status: "completed",
+        output: { sessionID: fixture.children[1]!.id },
+      })
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("news waking that idle stager runs it: the caps never hold a wake", () =>
+    Effect.gen(function* () {
+      const fixture = yield* capsFixture({ roles: { stager: 3 } }, ["Stage 1", "Stage 2", "Stage 3", "Idle stage"], 3)
+      const idle = fixture.children[3]!
+      woken.length = 0
+      yield* PacerNews.admit(fixture.sessions, idle.id, [
+        {
+          id: "news-caps",
+          kind: "denied",
+          task: "t1",
+          summary: "Your hand-in was denied",
+          text: "The board's news for this chat (CLIProxyPacer, not the person):\n- [t1] was denied.",
+        },
+      ])
+      expect(woken).toContain(idle.id)
+      expect((yield* fixture.sessions.inbox(idle.id)).map((item) => String(item.id))).toEqual([
+        "msg_pacer_news_news-caps",
+      ])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("two starts side by side while two of three work: one goes, one is refused", () =>
+    Effect.gen(function* () {
+      const fixture = yield* capsFixture({ roles: { stager: 3 } }, ["Stage 1", "Stage 2"], 2)
+      const results = yield* Effect.all(
+        [
+          fixture.call("call-side-a", { description: "Side A" }),
+          fixture.call("call-side-b", { description: "Side B" }),
+        ],
+        { concurrency: "unbounded" },
+      )
+      expect(results.map((result) => result.status).toSorted()).toEqual(["completed", "error"])
+      expect(results.find((result) => result.status === "error")).toMatchObject({
+        error: { message: expect.stringMatching(/^stager: 3 of 3 working \(/) },
+      })
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("max counts every role", () =>
+    Effect.gen(function* () {
+      const fixture = yield* capsFixture({ max: 2 }, ["Stage 1", "Stage 2"], 2)
+      expect(yield* fixture.call("call-max", { agent: "worker" })).toEqual({
+        status: "error",
+        error: {
+          type: "tool.execution",
+          message: `subagents: 2 of 2 working (${fixture.children
+            .map((child) => `stager "${child.title}" (${child.id})`)
+            .join(", ")}): wait for one, or give the work to one that is idle.`,
+        },
+      })
+    }).pipe(Effect.scoped),
+  )
+})
 
 describe("SubagentTool reporting", () => {
   completionIt.live("reports the child's final answer to the parent", () =>

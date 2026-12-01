@@ -17,7 +17,10 @@ export type ComposerProps = {
   sessionID: string
   open: boolean
   defaultTab?: string
+  /** ↑ on a tab's top row, and a tab done with: the composer closes. */
   onClose?: () => void
+  /** openforge: Escape, ctrl+c and its esc; `onClose` without it. */
+  onEscape?: () => void
   terminals?: boolean
   visibleTerminalID?: string
 }
@@ -56,6 +59,11 @@ export function Composer(props: ComposerProps) {
     props.onClose?.()
   }
 
+  function escape() {
+    if (props.onEscape) return props.onEscape()
+    close()
+  }
+
   const ctx = {
     register(tab: ComposerTab) {
       setStore("tabs", tab.id, tab)
@@ -92,8 +100,8 @@ export function Composer(props: ComposerProps) {
     commands: [
       { bind: "left", title: "Previous tab", group: "Composer", run: () => switchTab(-1) },
       { bind: "right", title: "Next tab", group: "Composer", run: () => switchTab(1) },
-      { bind: "escape", title: "Close composer", group: "Composer", run: close },
-      { bind: "ctrl+c", title: "Close composer", group: "Composer", run: close },
+      { bind: "escape", title: "Close composer", group: "Composer", run: escape },
+      { bind: "ctrl+c", title: "Close composer", group: "Composer", run: escape },
     ],
   }))
 
@@ -135,7 +143,7 @@ export function Composer(props: ComposerProps) {
                   </For>
                 </box>
               </Show>
-              <text fg={theme.text.muted} onMouseUp={close}>
+              <text fg={theme.text.muted} onMouseUp={escape}>
                 esc
               </text>
             </box>

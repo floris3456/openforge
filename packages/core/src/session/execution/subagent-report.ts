@@ -9,6 +9,7 @@ import { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
+import type { SubagentNote } from "./subagent-note.js"
 
 export type Outcome =
   | { readonly type: "succeeded" }
@@ -28,6 +29,12 @@ export type Deps = {
   readonly draining: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** openforge: what a completed child's answer carries in its report (`SubagentEnded`). */
   readonly ended?: (child: SessionSchema.ID, output: string) => Effect.Effect<string>
+  /** openforge: whether a child's turn since `afterSeq` reaches its parent as a quiet note (`SubagentNote`). */
+  readonly note?: (
+    child: SessionSchema.ID,
+    afterSeq: number | undefined,
+    person: boolean,
+  ) => Effect.Effect<SubagentNote.Note | undefined>
 }
 
 /** Narrow inbox admission so delivery does not depend on the full lifecycle service shape. */
@@ -131,7 +138,7 @@ export const make = (deps: Deps) => {
     )
     if (!delivered) return
     const parent = yield* deps.store.get(parentID)
-    if (parent && !parent.revert) yield* deps.wake(parentID)
+    if (parent && !parent.revert && report.recovery.note === undefined) yield* deps.wake(parentID)
   })
 
   const prepare = Effect.fnUntraced(function* (
@@ -154,6 +161,11 @@ export const make = (deps: Deps) => {
     const running = initial?.parentID
       ? yield* SessionBackground.outstanding(deps.jobs, deps.store, sessionID, yield* deps.draining)
       : []
+    // openforge: read before the commit, whose transaction takes only flat writes and reads of what it settles.
+    const note =
+      initial?.parentID && deps.note
+        ? yield* deps.note(sessionID, period?.startedSeq, jobState.mode === "none")
+        : undefined
 
     const box: { postCommit: PostCommit } = { postCommit: { type: "none" } }
 
@@ -186,7 +198,7 @@ export const make = (deps: Deps) => {
               }
         const report: Job.SubagentOutboxReport = {
           notificationID: jobState.mode === "background" ? jobState.notificationID : SessionMessage.ID.create(),
-          recovery: { ...recovery, outstanding: running },
+          recovery: { ...recovery, outstanding: running, ...(note ? { note } : {}) },
           status: resolved.status,
           ...(resolved.status === "completed" ? { output: resolved.body } : { error: resolved.body }),
           ...(jobState.mode === "background" ? { startedAt: jobState.startedAt } : {}),

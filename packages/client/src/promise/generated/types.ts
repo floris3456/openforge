@@ -39,6 +39,8 @@ export type PermissionEffect = "allow" | "deny" | "ask"
 
 export type ConfigSandboxMode = "write" | "read" | "off"
 
+export type ConfigAgentSubagents = { depth?: number; max?: number; roles?: { [x: string]: number } }
+
 export type PluginID = string
 
 export type PluginSource =
@@ -2913,6 +2915,7 @@ export type ConfigEntry =
             permissions?: PermissionRuleset
             sandbox?: ConfigSandbox
             codemode?: { pinned?: { [x: string]: boolean } }
+            subagents?: ConfigAgentSubagents
           }
         }
         snapshots?: boolean
@@ -3196,6 +3199,7 @@ export type AgentInfo = {
   permissions: PermissionRuleset
   sandbox?: ConfigSandbox
   codemode?: { pinned?: { [x: string]: boolean } }
+  subagents?: ConfigAgentSubagents
 }
 
 export type SessionsResponse = {

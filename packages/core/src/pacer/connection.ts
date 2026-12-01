@@ -1119,14 +1119,14 @@ export const layer = Layer.effect(
         )
       }),
     )
-    /** The chat's news, when this install holds it: claimed, each admitted, then acked. */
+    /** The chat's news, when this install holds it: claimed, admitted as one message, then acked. */
     const wakeNews = Effect.fnUntraced(function* (named: PacerNews.Named) {
       const uuid = named.session.toLowerCase()
       const sessionID = yield* PacerNews.holder(sessions, named, byUuid.get(uuid))
       if (!sessionID) return
       const path = `/pacer/v1/sessions/${encodeURIComponent(uuid)}/news`
       const claimed = yield* send("post", path, {}, PacerNews.Claimed)
-      for (const item of claimed.items) yield* PacerNews.admit(sessions, sessionID, item)
+      yield* PacerNews.admit(sessions, sessionID, claimed.items)
       for (let at = 0; at < claimed.items.length; at += PacerNews.ACKED)
         yield* send(
           "post",

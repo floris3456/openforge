@@ -2,13 +2,28 @@ export * as ConfigAgent from "./agent.js"
 
 import { Effect, Schema } from "effect"
 import { Permission } from "../permission.js"
-import { optional, PositiveInt } from "../schema.js"
+import { NonNegativeInt, optional, PositiveInt } from "../schema.js"
 import { ConfigCodeMode } from "./codemode.js"
 import { ConfigModel } from "./model.js"
 import { ConfigProvider } from "./provider.js"
 import { ConfigSandbox } from "./sandbox.js"
 
 export const Color = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/u))
+
+/** openforge (workspace spec `docs/specs/nested-agents.md`, section 2): the subagents an agent's chat may have. */
+export interface Subagents extends Schema.Schema.Type<typeof Subagents> {}
+export const Subagents = Schema.Struct({
+  depth: NonNegativeInt.pipe(optional).annotate({
+    description:
+      "How many levels of subagents may sit below this agent's chat. Read from the agent of a tree's top chat; a subagent's own only lowers it below itself. Without one, `experimental.subagent_depth`, then 1",
+  }),
+  max: NonNegativeInt.pipe(optional).annotate({
+    description: "At most this many of this agent's subagents working at once; an idle one doesn't count",
+  }),
+  roles: Schema.Record(Schema.String, NonNegativeInt).pipe(optional).annotate({
+    description: "At most this many working at once of each subagent, by its agent's name",
+  }),
+}).annotate({ identifier: "Config.Agent.Subagents" })
 
 export class Info extends Schema.Class<Info>("Config.Agent")({
   model: ConfigModel.Selection.pipe(optional),
@@ -29,5 +44,9 @@ export class Info extends Schema.Class<Info>("Config.Agent")({
   codemode: ConfigCodeMode.Info.pipe(optional).annotate({
     description:
       "This agent's Code Mode settings: its `pinned` lie over the config's `codemode.pinned`, its value winning per tool",
+  }),
+  subagents: Subagents.pipe(optional).annotate({
+    description:
+      "The subagents this agent's chat may have: how many levels below it (`depth`), and how many working at once, in all (`max`) and per agent (`roles`)",
   }),
 }) {}

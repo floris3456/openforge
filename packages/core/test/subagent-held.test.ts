@@ -387,14 +387,16 @@ describe("a lead's message to its helper", () => {
     withLead((h) =>
       Effect.gen(function* () {
         cpp.owed.set(h.helper, [round([1, 2])])
-        yield* PacerNews.admit(h.sessions, h.lead.id, {
-          id: "news-1",
-          kind: "through",
-          task: "t2",
-          blocked: "t3",
-          summary: "Blocker t2 is through",
-          text: "The board's news for this chat (CLIProxyPacer, not the person):\n- [t2] 'Fix it', which your [t3] 'Build it' waits for, is in review.",
-        })
+        yield* PacerNews.admit(h.sessions, h.lead.id, [
+          {
+            id: "news-1",
+            kind: "through",
+            task: "t2",
+            blocked: "t3",
+            summary: "Blocker t2 is through",
+            text: "The board's news for this chat (CLIProxyPacer, not the person):\n- [t2] 'Fix it', which your [t3] 'Build it' waits for, is in review.",
+          },
+        ])
         expect((yield* h.sessions.inbox(h.lead.id)).map((item) => String(item.id))).toContain("msg_pacer_news_news-1")
         expect((yield* h.follow("The fix is in: make the colours match too.")).error?.message).toBe(
           heldText("items 1 screen 1.png and 2 spec.md"),

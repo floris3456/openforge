@@ -3530,8 +3530,8 @@ describe("PacerConnection cache notices", () => {
 })
 
 // Blocker news (the workspace's spec docs/specs/blocker-tasks.md, section 4.2): CPP names a chat with news on its key's
-// stream, and lists them at each connect; the install holding the chat claims its news, admits each as a queued
-// synthetic message, which wakes an idle chat, then acks it.
+// stream, and lists them at each connect; the install holding the chat claims its news, admits what it claimed as one
+// queued synthetic message (spec nested-agents, section 5), which wakes an idle chat, then acks it.
 describe("PacerConnection news", () => {
   /** A news item as CPP's claim answers it (crates/cpa-server/src/memory/news.rs), with synthetic tasks. */
   const item = (id: string, fields: Json = {}): Json => ({
@@ -3560,35 +3560,42 @@ describe("PacerConnection news", () => {
   const listed = (h: Harness, installs = 1) =>
     until("the news listed", () => seen(h, "/pacer/v1/news").length === installs)
 
-  it.effect("wakes an idle chat CPP names: claims its news, admits each as a queued synthetic message, then acks", () =>
-    Effect.gen(function* () {
-      const h = yield* harness()
-      yield* withNews(h)
-      yield* online(h)
-      yield* listed(h)
-      const sessionID = yield* chat(h)
-      const uuid = PacerSessionID.make(sessionID)
-      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1"), item("news-2", { kind: "denied" })] })
-      // The ack waits, so the messages are seen admitted before it is answered.
-      h.cpp.holds.add(`${newsPath(uuid)}/told`)
+  it.effect(
+    "wakes an idle chat CPP names: claims its news, admits them as one queued synthetic message, then acks",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* withNews(h)
+        yield* online(h)
+        yield* listed(h)
+        const sessionID = yield* chat(h)
+        const uuid = PacerSessionID.make(sessionID)
+        h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1"), item("news-2", { kind: "denied" })] })
+        // The ack waits, so the messages are seen admitted before it is answered.
+        h.cpp.holds.add(`${newsPath(uuid)}/told`)
 
-      notice(h, { session: uuid, chat: sessionID })
-      yield* until("acked", () => acks(h, uuid).length === 1)
-      expect(claims(h, uuid)).toHaveLength(1)
-      expect(acks(h, uuid)).toEqual([["news-1", "news-2"]])
-      expect(yield* h.sessions.inbox(sessionID)).toMatchObject([
-        {
-          id: "msg_pacer_news_news-1",
-          type: "synthetic",
-          delivery: "queue",
-          payload: { text: item("news-1").text, description: "Blocker task-f is through" },
-        },
-        { id: "msg_pacer_news_news-2", type: "synthetic", delivery: "queue" },
-      ])
-      expect(h.execution.woken).toContain(sessionID)
-      h.cpp.release()
-      yield* until("told", () => h.cpp.told.size === 2)
-    }),
+        notice(h, { session: uuid, chat: sessionID })
+        yield* until("acked", () => acks(h, uuid).length === 1)
+        expect(claims(h, uuid)).toHaveLength(1)
+        expect(acks(h, uuid)).toEqual([["news-1", "news-2"]])
+        const second = String((item("news-2") as { text: string }).text).split("\n")[1]
+        expect(yield* h.sessions.inbox(sessionID)).toMatchObject([
+          {
+            id: expect.stringMatching(/^msg_pacer_news_[0-9a-f]{24}$/),
+            type: "synthetic",
+            delivery: "queue",
+            payload: {
+              // The heading both texts share is said once.
+              text: `${(item("news-1") as { text: string }).text}\n${second}`,
+              description: "Blocker task-f is through; Blocker task-f is through",
+              metadata: { source: "pacer.news", ids: ["news-1", "news-2"], kinds: ["through", "denied"] },
+            },
+          },
+        ])
+        expect(h.execution.woken).toContain(sessionID)
+        h.cpp.release()
+        yield* until("told", () => h.cpp.told.size === 2)
+      }),
   )
 
   it.effect("reads the chats with news at each connect, finding one CPP names by its UUID alone", () =>
@@ -3615,7 +3622,7 @@ describe("PacerConnection news", () => {
     }),
   )
 
-  it.effect("admits an item claimed again once: its message id is the item's", () =>
+  it.effect("admits a claim answered again once: its message id is made of the items'", () =>
     Effect.gen(function* () {
       const h = yield* harness()
       yield* withNews(h)
@@ -3623,7 +3630,7 @@ describe("PacerConnection news", () => {
       yield* listed(h)
       const sessionID = yield* chat(h)
       const uuid = PacerSessionID.make(sessionID)
-      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1"), item("news-2")] })
       // The ack is lost: CPP keeps the item untold, and the next claim answers it again.
       h.cpp.ackFails = true
       notice(h, { session: uuid, chat: sessionID })
@@ -3632,7 +3639,7 @@ describe("PacerConnection news", () => {
       notice(h, { session: uuid, chat: sessionID })
       yield* until("acked", () => h.cpp.told.has("news-1"))
       expect(claims(h, uuid)).toHaveLength(2)
-      expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_news-1"])
+      expect(yield* admitted(h, sessionID)).toEqual([expect.stringMatching(/^msg_pacer_news_[0-9a-f]{24}$/)])
     }),
   )
 

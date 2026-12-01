@@ -1,6 +1,7 @@
 export * as Agent from "./agent.js"
 
 import { Schema } from "effect"
+import { ConfigAgent } from "./config/agent.js"
 import { ConfigCodeMode } from "./config/codemode.js"
 import { ConfigSandbox } from "./config/sandbox.js"
 import { ephemeral, inventory } from "./event.js"
@@ -37,6 +38,8 @@ export const Info = Schema.Struct({
   sandbox: ConfigSandbox.Info.pipe(optional),
   /** Its Code Mode pins, laid over the config's when a session runs as it. */
   codemode: ConfigCodeMode.Info.pipe(optional),
+  /** openforge: the subagents its chat may have (`ConfigAgent.Subagents`). */
+  subagents: ConfigAgent.Subagents.pipe(optional),
 })
   .annotate({ identifier: "Agent.Info" })
   .pipe(

@@ -1,6 +1,7 @@
 export * as ConfigAgentV1 from "./agent.js"
 
 import { Schema, SchemaGetter } from "effect"
+import { ConfigAgent } from "@opencode/schema/config/agent"
 import { PositiveInt } from "../../schema.js"
 import { ConfigPermissionV1 } from "./permission.js"
 
@@ -36,6 +37,8 @@ const AgentSchema = Schema.StructWithRest(
     }),
     maxSteps: Schema.optional(PositiveInt).annotate({ description: "@deprecated Use 'steps' field instead." }),
     permission: Schema.optional(ConfigPermissionV1.Info),
+    // openforge: an agent's subagents (workspace spec nested-agents), never sent to the model as an option.
+    subagents: Schema.optional(ConfigAgent.Subagents),
   }),
   [Schema.Record(Schema.String, Schema.Any)],
 )

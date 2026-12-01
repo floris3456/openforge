@@ -25,6 +25,7 @@ const sessions = {
   "child-a": session("child-a", "First", "parent"),
   "child-b": session("child-b", "Second", "parent"),
   "child-c": session("child-c", "Third", "parent"),
+  "grand-a": session("grand-a", "Grand", "child-a"),
 }
 
 const state = await tmpdir()
@@ -47,7 +48,9 @@ async function renderComposer(
   let route!: ReturnType<typeof useRoute>
   const calls = createFetch((url, request) => {
     if (url.pathname === "/api/session/active")
-      return json({ data: { "child-a": { type: "running" }, "child-b": { type: "running" } } })
+      return json({
+        data: { "child-a": { type: "running" }, "child-b": { type: "running" }, "grand-a": { type: "running" } },
+      })
     const sessionID = url.pathname.match(/^\/api\/session\/([^/]+)$/)?.[1]
     if (sessionID && sessionID in sessions) return json({ data: sessions[sessionID as keyof typeof sessions] })
     const interruptID = url.pathname.match(/^\/api\/session\/([^/]+)\/interrupt$/)?.[1]
@@ -88,6 +91,7 @@ async function renderComposer(
         data.session.sync("child-a"),
         data.session.sync("child-b"),
         data.session.sync("child-c"),
+        data.session.sync("grand-a"),
         data.shell.sync(),
       ])
         .then(() => wait(() => data.session.status("child-a") === "running"))
@@ -198,14 +202,60 @@ test("the inactive subagent filter only changes with its toggle", async () => {
     composer.app.mockInput.pressEnter()
     expect(composer.route()).toMatchObject({ type: "session", sessionID: "child-c" })
     await composer.app.renderOnce()
-    expect(composer.app.captureCharFrame()).toContain("Third")
+    // The list now holds child-c's own subagents, still filtered to the inactive ones.
+    expect(composer.app.captureCharFrame()).toContain("No subagents")
     expect(composer.app.captureCharFrame()).toContain("show active")
+
+    composer.app.mockInput.pressBackspace()
+    await composer.app.renderOnce()
+    expect(composer.app.captureCharFrame()).toContain("Third")
     expect(composer.app.captureCharFrame()).not.toContain("First")
 
     composer.app.mockInput.pressKey("a", { ctrl: true })
     await composer.app.renderOnce()
     expect(composer.app.captureCharFrame()).toContain("First")
     expect(composer.app.captureCharFrame()).not.toContain("Third")
+  } finally {
+    composer.app.renderer.destroy()
+  }
+})
+
+// Workspace spec nested-agents, section 3: the list holds one level, Enter goes down and Backspace up, with the chat it
+// came from selected; in the top chat Backspace does nothing.
+test("the subagent list goes one level at a time: Enter down, Backspace up to the agent it came from", async () => {
+  const composer = await renderComposer("subagents", {})
+  try {
+    const frame = () => composer.app.captureCharFrame()
+    expect(frame()).toContain("First")
+    expect(frame()).toContain("Second")
+    expect(frame()).not.toContain("Grand")
+
+    composer.app.mockInput.pressBackspace()
+    await composer.app.renderOnce()
+    expect(composer.route()).toEqual({ type: "session", sessionID: "parent" })
+
+    composer.app.mockInput.pressEnter()
+    expect(composer.route()).toMatchObject({ type: "session", sessionID: "child-a" })
+    await composer.app.renderOnce()
+    expect(frame()).toContain("Grand")
+    expect(frame()).not.toContain("Second")
+
+    composer.app.mockInput.pressBackspace()
+    expect(composer.route()).toEqual({ type: "session", sessionID: "parent", subagent: "child-a" })
+    await composer.app.renderOnce()
+    composer.app.mockInput.pressArrow("down")
+    composer.app.mockInput.pressEnter()
+    expect(composer.route()).toMatchObject({ type: "session", sessionID: "child-b" })
+    await composer.app.renderOnce()
+    expect(frame()).toContain("No subagents")
+
+    composer.app.mockInput.pressBackspace()
+    expect(composer.route()).toEqual({ type: "session", sessionID: "parent", subagent: "child-b" })
+    await composer.app.renderOnce()
+    // The agent it came from is selected, so Enter goes back down into it.
+    composer.app.mockInput.pressEnter()
+    expect(composer.route()).toMatchObject({ type: "session", sessionID: "child-b" })
+    expect(composer.closed()).toBe(0)
   } finally {
     composer.app.renderer.destroy()
   }

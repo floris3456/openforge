@@ -251,9 +251,9 @@ const layer = Layer.effect(
         if (location.project.id !== owner.projectID)
           return yield* new InvalidError({ reason: "The creating session's location is no longer in its project" })
         const config = yield* Config.Service
-        const limit = yield* SubagentDepth.reached(owner, sessions, config)
-        if (limit !== undefined) return yield* new InvalidError({ reason: `Subagent depth limit reached (${limit})` })
         const agents = yield* Agent.Service
+        const limit = yield* SubagentDepth.reached(owner, sessions, config, agents)
+        if (limit !== undefined) return yield* new InvalidError({ reason: `Subagent depth limit reached (${limit})` })
         const agent = yield* agents.resolve(id)
         if (!agent) return yield* new InvalidError({ reason: `Unknown subagent: ${id}` })
         if (agent.hidden) return yield* new InvalidError({ reason: `Subagent ${id} is hidden` })

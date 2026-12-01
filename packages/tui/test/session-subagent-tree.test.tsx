@@ -43,6 +43,15 @@ async function window(sessionID: string) {
       const said = url.pathname.match(/^\/api\/session\/(ses_\w+)\/message$/)?.[1]
       if (said) return json({ data: [message(said)], cursor: {} })
       if (/^\/api\/session\/ses_\w+\/(inbox|permission|form)$/.test(url.pathname)) return json({ data: [], cursor: {} })
+      if (url.pathname === "/api/agent")
+        return json({
+          location: { directory, project: { id: "proj_test", directory } },
+          data: [
+            { id: "planner", mode: "primary", hidden: false, permissions: [] },
+            { id: "lead", mode: "subagent", hidden: false, permissions: [] },
+            { id: "worker", mode: "subagent", hidden: false, permissions: [] },
+          ],
+        })
       if (url.pathname === "/api/session/active")
         return json({ data: { [LEAD.id]: { type: "running" }, [WORKER.id]: { type: "running" } } })
       if (url.pathname === "/api/session" && url.searchParams.has("parentID"))
@@ -63,7 +72,9 @@ describe("talking to any agent in a subagent tree", () => {
 
     setup.mockInput.pressArrow("up")
     await shows(setup, (frame) => !frame.includes("Subagents") && !frame.includes("Build the hall"))
-    // The message box has the focus. What is sent from it is the session route's, as in any chat.
+    // The message box is the lead's own: its agent, which the primary agents to pick leave out, so a message sent
+    // from it never switches the lead to the planner. It has the focus.
+    await shows(setup, (frame) => /\bLead\b/.test(frame) && !frame.includes("Planner"))
     setup.mockInput.typeText("taller")
     await shows(setup, (frame) => frame.includes("taller"))
     for (const _ of "taller") setup.mockInput.pressBackspace()

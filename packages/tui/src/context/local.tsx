@@ -88,14 +88,20 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         },
         current() {
           const draft = route.data.type === "session" ? agentStore.draftBySession[route.data.sessionID] : undefined
+          const own = route.data.type === "session" ? data.session.get(route.data.sessionID)?.agent : undefined
           const selected =
             route.data.type === "session"
-              ? (draft?.agent ??
-                (draft ? undefined : args.agent) ??
-                data.session.get(route.data.sessionID)?.agent ??
-                agentStore.current)
+              ? (draft?.agent ?? (draft ? undefined : args.agent) ?? own ?? agentStore.current)
               : agentStore.current
-          return agents().find((agent) => agent.id === selected) ?? agents().at(0)
+          return (
+            agents().find((agent) => agent.id === selected) ??
+            // openforge (workspace spec nested-agents, section 3): a subagent's chat keeps its own agent, which the
+            // list of agents to pick leaves out, so that what the person writes there never switches it.
+            (selected !== undefined && selected === own
+              ? data.location.agent.list(location.ref)?.find((agent) => agent.id === own)
+              : undefined) ??
+            agents().at(0)
+          )
         },
         set(id: string) {
           if (!agents().some((agent) => agent.id === id))

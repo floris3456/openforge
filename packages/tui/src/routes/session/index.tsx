@@ -236,12 +236,18 @@ export function Session(props: {
       item.delivery === "queue" ? [{ id: item.id, text: item.payload.text, payload: item.payload }] : [],
     ),
   )
+  // openforge (workspace spec `docs/specs/nested-agents.md`, section 3): a chat reached by going up from a subagent opens
+  // with its subagent list, and a subagent's chat shows its message box in place of the list once ↑ on the list's top
+  // row asked for it (`prompt`).
   const [composer, setComposer] = createStore({
-    open: false,
-    tab: undefined as string | undefined,
+    open: route.subagent !== undefined,
+    tab: route.subagent !== undefined ? "subagents" : (undefined as string | undefined),
+    prompt: false,
   })
   const composerVisible = createMemo(
-    () => promptedPermissions().length === 0 && (composer.open || (!!session()?.parentID && forms().length === 0)),
+    () =>
+      promptedPermissions().length === 0 &&
+      (composer.open || (!!session()?.parentID && !composer.prompt && forms().length === 0)),
   )
   props.onTerminalPicker?.(() => setComposer({ open: true, tab: "terminals" }))
   onCleanup(() => props.onTerminalPicker?.(undefined))
@@ -1443,6 +1449,7 @@ export function Session(props: {
       group: "Session",
       run: (tab?: string) => {
         if (tab === "shell" || tab === "subagents") setComposer({ open: true, tab })
+        else if (session()?.parentID && composer.prompt) setComposer({ prompt: false, tab: "subagents" })
         else if (composer.open || session()?.parentID) setComposer("open", false)
         else setComposer({ open: true, tab: "subagents" })
         dialog.clear()
@@ -1460,7 +1467,8 @@ export function Session(props: {
       id: "session.parent",
       group: "Session",
       palette: undefined,
-      enabled: !!session()?.parentID,
+      // openforge: in a subagent's message box, ↑ acts as in any message box.
+      enabled: !!session()?.parentID && !composer.prompt,
       run: () => {
         const parentID = session()?.parentID
         if (parentID) {
@@ -1472,7 +1480,26 @@ export function Session(props: {
         dialog.clear()
       },
     },
+    {
+      title: "Go to top chat",
+      id: "session.top",
+      group: "Session",
+      enabled: !!session()?.parentID,
+      run: () => {
+        void topChat(route.sessionID).then((top) => navigate({ type: "session", sessionID: top }))
+        dialog.clear()
+      },
+    },
   ])
+
+  /** openforge: the top chat of `sessionID`'s tree, its ancestors read when this client has not seen them yet. */
+  const topChat = async (sessionID: string): Promise<string> => {
+    const parentID = data.session.get(sessionID)?.parentID
+    if (!parentID) return sessionID
+    if (!data.session.get(parentID)) await data.session.sync(parentID).catch(() => undefined)
+    if (!data.session.get(parentID)) return sessionID
+    return topChat(parentID)
+  }
 
   const commands = createMemo(() =>
     [...globalCommands, ...baseAndUnfocusedCommands, ...baseCommands()].map(
@@ -1494,7 +1521,7 @@ export function Session(props: {
   Keymap.createLayer(() => ({
     mode: "composer",
     enabled: () => renderer.currentFocusedEditor === null,
-    bindings: baseAndUnfocusedCommands.map((command) => command.id),
+    bindings: [...baseAndUnfocusedCommands.map((command) => command.id), "session.top"],
   }))
 
   Keymap.createLayer(() => ({
@@ -1645,11 +1672,12 @@ export function Session(props: {
                 open={composerVisible()}
                 defaultTab={composer.tab ?? (session()?.parentID ? "subagents" : undefined)}
                 onClose={() => {
+                  if (session()?.parentID) return setComposer({ open: false, prompt: true })
+                  setComposer("open", false)
+                }}
+                onEscape={() => {
                   const parent = session()?.parentID
-                  if (parent) {
-                    navigate({ type: "session", sessionID: parent })
-                    return
-                  }
+                  if (parent) return navigate({ type: "session", sessionID: parent, subagent: route.sessionID })
                   setComposer("open", false)
                 }}
                 terminals={props.terminals}

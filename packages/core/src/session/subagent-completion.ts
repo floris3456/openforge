@@ -2,6 +2,7 @@ export * as SubagentCompletion from "./subagent-completion.js"
 
 import { Effect } from "effect"
 import type { Job } from "../job.js"
+import { SubagentNote } from "./execution/subagent-note.js"
 import type { SessionBackground } from "./background.js"
 import type { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
@@ -18,6 +19,8 @@ export interface SyntheticSession<E = never> {
     readonly text: string
     readonly description?: string
     readonly metadata?: SessionSchema.Metadata
+    /** openforge: false for a quiet note, admitted without waking its chat (`SubagentNote`). */
+    readonly resume?: boolean
   }) => Effect.Effect<unknown, E>
 }
 
@@ -69,13 +72,24 @@ export const deliver = Effect.fnUntraced(function* <E>(
         : (input.output ?? input.error ?? "Subagent cancelled")
   // Older rows lack the snapshot. Replay their recorded job status and preserve the full report body.
   const state = input.status === "completed" && recovery.outstanding?.length ? "running" : input.status
-  const formatted = formatBody(body, recovery.childSessionID, recovery.outstanding)
+  const formatted = formatBody(
+    recovery.note ? SubagentNote.text(recovery.agent, recovery.note, input.status, body) : body,
+    recovery.childSessionID,
+    recovery.outstanding,
+  )
   yield* sessions.synthetic({
     ...(input.notificationID ? { id: input.notificationID } : {}),
     sessionID: recovery.parentSessionID,
-    description: recovery.description,
+    description: recovery.note ? SubagentNote.description(recovery.description, recovery.note) : recovery.description,
     text: `<subagent sessionID="${recovery.childSessionID}" state="${state}" description="${recovery.description}">\n${formatted}\n</subagent>`,
-    metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, state: input.status },
+    metadata: {
+      source: "subagent",
+      childID: recovery.childSessionID,
+      agent: recovery.agent,
+      state: input.status,
+      ...(recovery.note ? { quiet: recovery.note.kind } : {}),
+    },
+    ...(recovery.note ? { resume: false } : {}),
   })
   if (input.notificationID) yield* jobs.completeBackground(input.notificationID)
 })

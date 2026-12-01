@@ -18569,6 +18569,9 @@
               }
             },
             "additionalProperties": false
+          },
+          "subagents": {
+            "$ref": "#/components/schemas/Config.Agent.Subagents"
           }
         },
         "required": ["id", "name", "request", "mode", "hidden", "permissions"],
@@ -19408,6 +19411,30 @@
         "required": ["_tag", "command", "message"],
         "additionalProperties": false
       },
+      "Config.Agent.Subagents": {
+        "type": "object",
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "max": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "roles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "Config.AgentEncoded": {
         "type": "object",
         "properties": {
@@ -19495,6 +19522,9 @@
               }
             },
             "additionalProperties": false
+          },
+          "subagents": {
+            "$ref": "#/components/schemas/Config.Agent.Subagents"
           }
         },
         "additionalProperties": false

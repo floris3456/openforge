@@ -14,7 +14,6 @@ import { useComposerTab } from "./context"
 import { useDialog } from "../../../ui/dialog"
 import { openRowHelp } from "../../../ui/row-help"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
-import { sessionFamily } from "../../../util/session"
 import { useRetryWait } from "../../../util/retry-wait"
 import { useTitleColour } from "../../../pacer/title-colour"
 
@@ -23,9 +22,11 @@ interface SubagentEntry {
   agent: string
   title: string
   status: string
-  current: boolean
-  prefix: string
 }
+
+// openforge (workspace spec `docs/specs/nested-agents.md`, section 3): the list holds the shown chat's own children, one
+// level. Enter goes down into one, Backspace (and Escape, the session route's) goes up to the parent's list with the
+// chat it came from selected, and ↑ on the top row closes the list (`onClose`: in a subagent's chat, its message box).
 
 export function SubagentsTab(props: { sessionID: string }) {
   const renderer = useRenderer()
@@ -44,31 +45,27 @@ export function SubagentsTab(props: { sessionID: string }) {
   // The session route remounts on navigation, so the filter lives in TUI memory and only ctrl+a changes it.
   const [filter, updateFilter] = useStorage().memory("subagents-filter", { initial: { active: true } })
 
-  const entries = createMemo<SubagentEntry[]>(() => {
-    const current = session()
-    if (!current) return []
-
-    const result = sessionFamily<SessionInfo>(data.session.list(), current.id).map(
-      ({ session, prefix }): SubagentEntry => {
-        const title = withTimestampedFallback(session)
+  const children = createMemo(() =>
+    data.session.list().filter((child: SessionInfo) => child.parentID === props.sessionID),
+  )
+  const entries = createMemo<SubagentEntry[]>(() =>
+    children()
+      .map((child): SubagentEntry => {
+        const title = withTimestampedFallback(child)
         const agentMatch = title.match(/@(\w+) subagent/)
         return {
-          sessionID: session.id,
-          agent: session.agent
-            ? Locale.titlecase(session.agent)
+          sessionID: child.id,
+          agent: child.agent
+            ? Locale.titlecase(child.agent)
             : agentMatch
               ? Locale.titlecase(agentMatch[1])
               : "Subagent",
           title: agentMatch ? title.replace(agentMatch[0], "").trim() || title : title,
-          status: data.session.status(session.id),
-          current: session.id === route.sessionID,
-          prefix,
+          status: data.session.status(child.id),
         }
-      },
-    )
-
-    return result.filter((entry) => (filter.active ? entry.status === "running" : entry.status !== "running"))
-  })
+      })
+      .filter((entry) => (filter.active ? entry.status === "running" : entry.status !== "running")),
+  )
 
   let selectedSessionID = ""
   let wasActive = false
@@ -88,7 +85,7 @@ export function SubagentsTab(props: { sessionID: string }) {
     }
     const list = entries()
     if (selectedSessionID !== route.sessionID && list.length > 0) {
-      const currentIdx = list.findIndex((e) => e.current)
+      const currentIdx = list.findIndex((e) => e.sessionID === route.subagent)
       const next = currentIdx >= 0 ? currentIdx : 0
       selectedSessionID = route.sessionID
       setStore("selected", next)
@@ -135,6 +132,7 @@ export function SubagentsTab(props: { sessionID: string }) {
             label: `show ${filter.active ? "inactive" : "active"}`,
             shortcut: shortcuts.get("composer.subagent.toggle-activity") ?? "",
           },
+          ...(session()?.parentID ? [{ label: "up", shortcut: shortcuts.get("composer.subagent.back") ?? "" }] : []),
         ]
       },
     })
@@ -175,6 +173,15 @@ export function SubagentsTab(props: { sessionID: string }) {
         run() {
           const entry = entries()[store.selected]
           if (entry) navigate({ type: "session", sessionID: entry.sessionID })
+        },
+      },
+      {
+        id: "composer.subagent.back",
+        title: "Go up to the parent's subagent list",
+        group: "Composer",
+        run() {
+          const parentID = session()?.parentID
+          if (parentID) navigate({ type: "session", sessionID: parentID, subagent: props.sessionID })
         },
       },
       {
@@ -219,7 +226,11 @@ export function SubagentsTab(props: { sessionID: string }) {
       <scrollbox scrollbarOptions={{ visible: false }} maxHeight={5} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
         <Show
           when={entries().length > 0}
-          fallback={<text fg={theme.text.muted}> No {filter.active ? "active" : "inactive"} subagents</text>}
+          fallback={
+            <text fg={theme.text.muted}>
+              {children().length === 0 ? " No subagents" : ` No ${filter.active ? "active" : "inactive"} subagents`}
+            </text>
+          }
         >
           <For each={entries()}>
             {(entry, index) => {
@@ -231,11 +242,7 @@ export function SubagentsTab(props: { sessionID: string }) {
                 return wait() ?? "Running"
               })
               const background = () =>
-                active()
-                  ? theme.background.action.primary.focused
-                  : entry.current
-                    ? theme.background.action.primary.selected
-                    : theme.background.action.primary.base
+                active() ? theme.background.action.primary.focused : theme.background.action.primary.base
               return (
                 <box
                   flexDirection="row"
@@ -250,17 +257,10 @@ export function SubagentsTab(props: { sessionID: string }) {
                 >
                   <box flexGrow={1} minWidth={0} flexDirection="row">
                     <text
-                      fg={
-                        active()
-                          ? theme.text.action.primary.focused
-                          : entry.current
-                            ? theme.text.action.primary.selected
-                            : theme.text.action.primary.base
-                      }
+                      fg={active() ? theme.text.action.primary.focused : theme.text.action.primary.base}
                       attributes={active() ? TextAttributes.BOLD : undefined}
                       wrapMode="none"
                     >
-                      {entry.prefix}
                       {entry.agent}:{" "}
                       {/* openforge (workspace spec agent-badges, 3.3): the title in its chat's agent's colour. */}
                       <span style={{ fg: titleColour(entry.sessionID, background()) }}>{entry.title}</span>

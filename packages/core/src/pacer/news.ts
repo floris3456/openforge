@@ -1,5 +1,6 @@
 export * as PacerNews from "./news.js"
 
+import { createHash } from "node:crypto"
 import { Effect, Option, Schema } from "effect"
 import { SessionID } from "@opencode/schema/session-id"
 import type { Session } from "../session.js"
@@ -9,10 +10,10 @@ import { PacerSessionID } from "./session-id.js"
 // Blocker news (the workspace's spec `docs/specs/blocker-tasks.md`, section 4.2; CPP's capability `memory.news`): CPP
 // keeps one row per event and chat to tell, and names the chats with news on its key's change stream (`news`) and in
 // its pending list (`GET /pacer/v1/news`), which the connection reads at each connect. The install that holds a chat
-// claims its news, admits each item as a queued synthetic message, which starts a turn in an idle chat and reaches a
-// busy one when its turn would end, and then acks it. Every install of the key hears the notice; another's lookup finds
-// no such chat and claims nothing. An item claimed again (an ack lost) has the same message id, which the inbox takes
-// once. Nothing runs on a timer.
+// claims its news, admits what it claimed as one queued synthetic message (workspace spec `docs/specs/nested-agents.md`,
+// section 5: one message per burst), which starts a turn in an idle chat and reaches a busy one when its turn would end,
+// and then acks it. Every install of the key hears the notice; another's lookup finds no such chat and claims nothing.
+// A claim answered again (an ack lost) gives the same message id, which the inbox takes once. Nothing runs on a timer.
 
 /** A chat CPP names: its UUID (`sessions.ext`), and the client's own id of it when CPP knows it. */
 export const Named = Schema.Struct({ session: Schema.String, chat: Schema.optional(Schema.NullOr(Schema.String)) })
@@ -67,13 +68,39 @@ export const holder = Effect.fnUntraced(function* (sessions: Session.Interface, 
   return page.data.find((info) => PacerSessionID.make(info.id) === uuid)?.id
 })
 
-/** Admits the item into the chat's inbox as a queued synthetic message, under an id of its own, and wakes the chat. */
-export const admit = (sessions: Session.Interface, sessionID: SessionID, item: Item) =>
-  sessions.synthetic({
-    sessionID,
-    id: SessionMessage.ID.make(`msg_pacer_news_${item.id}`),
-    text: item.text,
-    description: item.summary,
-    metadata: { source: "pacer.news", id: item.id, kind: item.kind, task: item.task },
-    delivery: "queue",
-  })
+/**
+ * Admits a claim's items into the chat's inbox as one queued synthetic message, and wakes the chat. Its id is the
+ * item's for one, else made of all of theirs; a heading the items' texts share is said once.
+ */
+export const admit = (sessions: Session.Interface, sessionID: SessionID, items: ReadonlyArray<Item>) => {
+  const [first, ...rest] = items
+  if (first === undefined) return Effect.void
+  const heading = `${first.text.split("\n")[0]}\n`
+  return sessions
+    .synthetic({
+      sessionID,
+      id: SessionMessage.ID.make(
+        `msg_pacer_news_${
+          rest.length === 0
+            ? first.id
+            : createHash("sha256")
+                .update(items.map((item) => item.id).join("\n"))
+                .digest("hex")
+                .slice(0, 24)
+        }`,
+      ),
+      text: [
+        first.text,
+        ...rest.map((item) => (item.text.startsWith(heading) ? item.text.slice(heading.length) : item.text)),
+      ].join("\n"),
+      description: items.map((item) => item.summary).join("; "),
+      metadata: {
+        source: "pacer.news",
+        ids: items.map((item) => item.id),
+        kinds: items.map((item) => item.kind),
+        tasks: items.map((item) => item.task),
+      },
+      delivery: "queue",
+    })
+    .pipe(Effect.asVoid)
+}

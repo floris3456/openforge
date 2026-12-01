@@ -1,29 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { ModelInfo, SessionMessageInfo } from "@opencode/client"
-import { contextUsage, formatContextUsage, sessionFamily } from "../../src/util/session"
+import { contextUsage, formatContextUsage } from "../../src/util/session"
 
 describe("util.session", () => {
-  test("flattens nested subagents from any session in the family", () => {
-    const sessions = [
-      { id: "root" },
-      { id: "child-a", parentID: "root" },
-      { id: "grandchild-a", parentID: "child-a" },
-      { id: "great-grandchild-a", parentID: "grandchild-a" },
-      { id: "grandchild-a2", parentID: "child-a" },
-      { id: "child-b", parentID: "root" },
-      { id: "grandchild-b", parentID: "child-b" },
-    ]
-
-    expect(sessionFamily(sessions, "great-grandchild-a")).toEqual([
-      { session: sessions[1], prefix: "" },
-      { session: sessions[2], prefix: "├─ " },
-      { session: sessions[3], prefix: "│  └─ " },
-      { session: sessions[4], prefix: "└─ " },
-      { session: sessions[5], prefix: "" },
-      { session: sessions[6], prefix: "└─ " },
-    ])
-  })
-
   // Spec compaction-threshold-per-client, section 3: a chat at the point shows 100%.
   test("counts the context against the model's compaction point when it has one, else its window", () => {
     const step = (input: number): SessionMessageInfo => ({

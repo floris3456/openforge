@@ -484,6 +484,58 @@ permissions:
     ),
   )
 
+  // Workspace spec nested-agents, section 2: `subagents` from config documents, later ones over earlier ones and roles
+  // per role, from an agent file (read as V2 beside V1 fields), and from a V1 `agent` entry, never as a model option.
+  it.live("reads an agent's subagents from config documents, Markdown and V1 config", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.join(tmp.path, "agents"), { recursive: true })
+            await fs.writeFile(
+              path.join(tmp.path, "agents", "stager.md"),
+              "---\ntools:\n  shell: true\nsubagents:\n  depth: 0\n---\nStage the scene.",
+            )
+          })
+          const agents = yield* Agent.Service
+          const entries = [
+            new Document({
+              type: "document",
+              info: decode({
+                agents: {
+                  planner: { mode: "primary", subagents: { depth: 2, max: 4, roles: { lead: 2, stager: 3 } } },
+                },
+              }),
+            }),
+            new Document({
+              type: "document",
+              info: decode({ agents: { planner: { subagents: { max: 6, roles: { stager: 1 } } } } }),
+            }),
+            new Document({
+              type: "document",
+              info: decode(migrateV1({ agent: { lead: { mode: "subagent", subagents: { roles: { worker: 2 } } } } })),
+            }),
+            directoryEntry(tmp.path),
+          ]
+
+          yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+            Effect.provide(Config.testLayer(entries)),
+          )
+
+          expect((yield* agents.get(Agent.ID.make("planner")))?.subagents).toEqual({
+            depth: 2,
+            max: 6,
+            roles: { lead: 2, stager: 1 },
+          })
+          expect((yield* agents.get(Agent.ID.make("stager")))?.subagents).toEqual({ depth: 0 })
+          const lead = yield* agents.get(Agent.ID.make("lead"))
+          expect(lead?.subagents).toEqual({ roles: { worker: 2 } })
+          expect(lead?.request.body).toEqual({})
+        }),
+      ),
+    ),
+  )
+
   it.live("lays an agent's Code Mode pins, from config documents and Markdown, over the config's", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) =>

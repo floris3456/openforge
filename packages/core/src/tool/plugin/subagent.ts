@@ -15,6 +15,7 @@ import { PacerModels } from "../../pacer/models.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
+import { SubagentCaps } from "../../session/subagent-caps.js"
 import { SubagentCompletion } from "../../session/subagent-completion.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
 import { SubagentEnded } from "../../session/subagent-ended.js"
@@ -99,6 +100,7 @@ export const Plugin = {
     const continuity = yield* SessionContinuity.Service
     const held = yield* MemoryHeld.Service
     const catalogs = yield* PacerModels.Service
+    const caps = SubagentCaps.make({ sessions, jobs })
 
     // A foreground call starts the child as a job it waits for. The wait survives a stop: the child rests and resumes
     // itself, and the rerun of this call waits for it again.
@@ -180,8 +182,10 @@ export const Plugin = {
           description,
           input: Input,
           output: Output,
-          execute: (input, context) =>
-            Effect.gen(function* () {
+          execute: (input, context) => {
+            // openforge: the place this call holds against its parent's caps (SubagentCaps), given back when it ends.
+            const place: { slot?: SubagentCaps.Slot } = {}
+            return Effect.gen(function* () {
               const attached = Option.getOrUndefined(decodeAttached(yield* continuity.resumed(context.id)))
               if (attached) {
                 yield* context.progress({ sessionID: attached.childSessionID, status: "running" })
@@ -205,7 +209,7 @@ export const Plugin = {
                     (error) => new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
                   ),
                 )
-              const limit = yield* SubagentDepth.reached(parent, sessions, config).pipe(
+              const limit = yield* SubagentDepth.reached(parent, sessions, config, agents).pipe(
                 Effect.mapError(
                   (error) => new ToolFailure({ message: `Parent session not found: ${error.sessionID}`, error }),
                 ),
@@ -254,6 +258,13 @@ export const Plugin = {
                 }
                 yield* held.drop(existing.id)
               }
+              place.slot = yield* caps.reserve({
+                parent: parent.id,
+                caps: (yield* agents.resolve(parent.agent))?.subagents,
+                role: agent.id,
+                title: existing?.title ?? input.description,
+                target: existing,
+              })
               // Continuing with a different agent switches the child, mirroring create semantics
               // where an explicit model wins over the agent's configured model, which wins over the inherited one.
               if (existing !== undefined) {
@@ -290,6 +301,7 @@ export const Plugin = {
                     ),
                   ))
 
+              if (place.slot) place.slot.id = child.id
               // Known and left so: when setting the task active fails, the child session made above already exists.
               if (assigned) {
                 const metadata = yield* tasks.activate(assigned, child, agent.id)
@@ -335,6 +347,7 @@ export const Plugin = {
               yield* subagents.start(recovery)
               return backgroundResult(child.id)
             }).pipe(
+              Effect.ensuring(Effect.suspend(() => caps.release(place.slot))),
               Effect.map((output) => ({
                 output,
                 content:
@@ -343,7 +356,8 @@ export const Plugin = {
                     : output.output,
                 metadata: { sessionID: output.sessionID, status: output.status },
               })),
-            ),
+            )
+          },
         }),
       )
       .pipe(Effect.orDie)

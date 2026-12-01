@@ -362,7 +362,8 @@ export const layer = (options?: Options) =>
             synthetic: (input) =>
               sessions.synthetic({ ...input, resume: false }).pipe(
                 Effect.tap(() => {
-                  if (suspended.has(input.sessionID)) return Effect.void
+                  // openforge: a quiet note waits for its chat's next turn (`SubagentNote`).
+                  if (input.resume === false || suspended.has(input.sessionID)) return Effect.void
                   if (!state.defer) return wake(input.sessionID)
                   wakes.add(input.sessionID)
                   return Effect.void

@@ -15,6 +15,8 @@ export type SessionRoute = {
   type: "session"
   sessionID: string
   prompt?: PromptInfo
+  /** openforge: the subagent the chat's subagent list opens with, selected: the one the person came up from. */
+  subagent?: string
 }
 
 export type PluginRoute = {

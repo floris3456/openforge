@@ -35,6 +35,7 @@ writes the release assets to <dir>, by default ~/QuettaForge/releases/<x.y.z>.
 
 const root = path.resolve(import.meta.dir, "../..")
 const cli = path.join(root, "packages", "cli")
+const releaseDir = path.join(cli, "dist", "release")
 const installer = path.join(import.meta.dir, "install.sh")
 
 const { values } = parseArgs({
@@ -66,10 +67,8 @@ async function build(version: string) {
   if (dirty) console.warn("warning: the worktree has uncommitted changes; --publish will refuse this build")
   await fs.mkdir(out, { recursive: true })
 
-  const builds: Awaited<ReturnType<typeof buildTarget>>[] = []
-  // One at a time: each build runs the web UI build and bundles the whole CLI. Only the first installs the native
-  // packages of every platform.
-  for (const target of targets) builds.push(await buildTarget(version, target, builds.length === 0))
+  const seconds = await buildTargets(version)
+  const builds = await Promise.all(targets.map((target) => finishTarget(version, target)))
 
   await fs.copyFile(installer, path.join(out, "install.sh"))
   const files = repositoryInputs(
@@ -94,42 +93,45 @@ async function build(version: string) {
   await Bun.write(path.join(out, "build-info.json"), JSON.stringify(info, null, 2) + "\n")
 
   console.log(`\n${Product.name} ${version} (${commit.slice(0, 10)}${dirty ? ", uncommitted changes" : ""}) → ${out}`)
+  console.log(`  ${targets.join(" and ")} built in ${seconds.toFixed(1)}s`)
   for (const item of builds)
     console.log(
-      `  ${item.target.padEnd(13)} built in ${item.seconds.toFixed(1).padStart(6)}s  ${path.basename(item.archive)}  ${((await fs.stat(item.archive)).size / 1e6).toFixed(1)} MB`,
+      `  ${item.target.padEnd(13)} ${path.basename(item.archive)}  ${((await fs.stat(item.archive)).size / 1e6).toFixed(1)} MB`,
     )
 }
 
-async function buildTarget(version: string, target: Target, install: boolean) {
-  const outdir = path.join(cli, "dist", "release", target)
-  const log = `${outdir}.log`
-  await fs.mkdir(path.dirname(outdir), { recursive: true })
-  console.log(`building ${target}, log in ${log}`)
+// One build.ts for every target: it installs the native packages of every platform and builds the web UI once, then
+// bundles the CLI for each target. Its compressed web UI assets are kept between releases in
+// OPENCODE_APP_ASSET_CACHE when the caller gives one (packages/cli/script/asset-cache.ts).
+async function buildTargets(version: string) {
+  const log = path.join(cli, "dist", "release.log")
+  await fs.mkdir(path.dirname(log), { recursive: true })
+  console.log(`building ${targets.join(" and ")}, log in ${log}`)
   const started = performance.now()
   const descriptor = openSync(log, "w")
-  const child = Bun.spawn(
-    [process.execPath, "run", "script/build.ts", `--outdir=${outdir}`, ...(install ? [] : ["--skip-install"])],
-    {
-      cwd: cli,
-      env: { ...process.env, OPENCODE_TARGET: target, OPENCODE_VERSION: version, OPENCODE_CHANNEL: "latest" },
-      stdin: "ignore",
-      stdout: descriptor,
-      stderr: descriptor,
-    },
-  )
+  const child = Bun.spawn([process.execPath, "run", "script/build.ts", `--outdir=${releaseDir}`], {
+    cwd: cli,
+    env: { ...process.env, OPENCODE_TARGET: targets.join(","), OPENCODE_VERSION: version, OPENCODE_CHANNEL: "latest" },
+    stdin: "ignore",
+    stdout: descriptor,
+    stderr: descriptor,
+  })
   const code = await child.exited
   closeSync(descriptor)
   const seconds = (performance.now() - started) / 1000
   if (code !== 0) {
     console.error((await Bun.file(log).text()).split("\n").slice(-40).join("\n"))
-    throw new Error(`Building ${target} failed with exit code ${code} after ${seconds.toFixed(1)}s; full log in ${log}`)
+    throw new Error(`Building failed with exit code ${code} after ${seconds.toFixed(1)}s; full log in ${log}`)
   }
-  console.log(`built ${target} in ${seconds.toFixed(1)}s`)
+  console.log(`built ${targets.join(" and ")} in ${seconds.toFixed(1)}s`)
+  return seconds
+}
 
-  const binary = path.join(outdir, `cli-${target}`, "bin", Product.binary)
+async function finishTarget(version: string, target: Target) {
+  const binary = path.join(releaseDir, `cli-${target}`, "bin", Product.binary)
   if (target === `${process.platform}-${process.arch}`) await checkVersion(binary, version)
-  const inputs: string[] = await Bun.file(path.join(outdir, `cli-${target}.inputs.json`)).json()
-  return { target, seconds, inputs, archive: await pack(binary, target) }
+  const inputs: string[] = await Bun.file(path.join(releaseDir, `cli-${target}.inputs.json`)).json()
+  return { target, inputs, archive: await pack(binary, target) }
 }
 
 // The built binary must report the release's version ("openforge v1.2.3"). It runs in a throwaway home, since starting

@@ -69,7 +69,8 @@ describe("the sidebar in a subagent's chat", () => {
     const setup = fixture.setup
     await setup.ready
     // The composer, always open in a subagent's chat, at its Subagents tab.
-    const inChild = (frame: string) => frame.includes("No active subagents")
+    // A subagent without subagents of its own (workspace spec nested-agents: the list holds one level).
+    const inChild = (frame: string) => frame.includes("No subagents")
     await setup.waitForFrame(inChild)
     expect(sidebarShows(setup.captureCharFrame(), 100, "Subagent chat")).toBe(false)
     setup.mockInput.pressKey("x", { ctrl: true })
@@ -77,8 +78,9 @@ describe("the sidebar in a subagent's chat", () => {
     await setup.waitForFrame((frame) => sidebarShows(frame, 100, "Subagent chat"))
     setup.mockInput.pressEscape()
     await setup.waitForFrame((frame) => !sidebarShows(frame, 100, "Subagent chat") && inChild(frame))
+    // Up to the parent's chat and its subagent list, whose one child is idle (spec nested-agents, section 3).
     setup.mockInput.pressEscape()
-    await setup.waitForFrame((frame) => frame.includes("ctrl+p commands") && !inChild(frame))
+    await setup.waitForFrame((frame) => frame.includes("No active subagents") && !inChild(frame))
   })
 })
 

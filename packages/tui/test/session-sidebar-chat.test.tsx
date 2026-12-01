@@ -161,7 +161,8 @@ describe("the sidebar of each chat", () => {
   test("hiding it in one chat leaves another chat's, and the Sidebar setting", async () => {
     await using state = await tmpdir()
     await using setup = await window({ state: state.path, sessionID: CHILD.id })
-    const inChild = (frame: string) => frame.includes("No active subagents")
+    // A subagent without subagents of its own (workspace spec nested-agents: the list holds one level).
+    const inChild = (frame: string) => frame.includes("No subagents")
     await appears(setup, (frame) => sidebarText(setup, frame).includes("Subagent chat") && inChild(frame))
     toggle(setup)
     await appears(setup, (frame) => inChild(frame) && !sidebarText(setup, frame).includes("Subagent chat"))
@@ -215,7 +216,8 @@ describe("the sidebar of each chat", () => {
       await appears(parent, hidden(parent))
     }
     await using child = await window({ state: state.path, sessionID: CHILD.id })
-    const inChild = (frame: string) => frame.includes("No active subagents")
+    // A subagent without subagents of its own (workspace spec nested-agents: the list holds one level).
+    const inChild = (frame: string) => frame.includes("No subagents")
     await appears(child, inChild)
     await child.waitForVisualIdle({ quietFrames: 2 })
     expect(sidebarText(child).includes("Subagent chat")).toBe(false)

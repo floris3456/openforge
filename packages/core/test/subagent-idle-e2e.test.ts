@@ -460,8 +460,10 @@ describe("subagent idle reports end to end", () => {
     30_000,
   )
 
+  // openforge (workspace spec nested-agents, section 3): a turn prompted directly in the child's chat (the person's)
+  // reaches the parent as a quiet note, admitted without waking it, which it takes in at its next turn.
   e2e.live(
-    "reports every directly prompted busy period on a finished background child",
+    "reports every directly prompted busy period on a finished background child as a quiet note",
     () =>
       Effect.gen(function* () {
         const h = yield* harness()
@@ -484,26 +486,49 @@ describe("subagent idle reports end to end", () => {
           text,
           metadata: { source: "subagent", childID, agent: "reviewer", state: "completed" },
         })
+        const parentRequests = Effect.map(
+          h.llm.requests(),
+          (requests) => requests.filter((request) => request.model.id === "build").length,
+        )
         const parent = (yield* h.llm.requests()).find((request) => request.model.id === "build")
         expect(parent?.messages).toContainEqual(
-          expect.objectContaining({ content: expect.arrayContaining([expect.objectContaining({ type: "text", text })]) }),
+          expect.objectContaining({
+            content: expect.arrayContaining([expect.objectContaining({ type: "text", text })]),
+          }),
         )
         yield* h.sessions.wait(childID)
         yield* h.jobs.wait({ id: childID })
+        yield* h.sessions.wait(h.parent.id)
+        const asked = yield* parentRequests
+        const notes = h.sessions
+          .inbox(h.parent.id)
+          .pipe(Effect.map((items) => items.flatMap((item) => (item.type === "synthetic" ? [item.payload] : []))))
 
         yield* h.sessions.prompt({ sessionID: childID, text: "Follow up" })
-        yield* waitForReports(h, h.parent.id, 2)
-        const second = (yield* deliveredReports(h, h.parent.id))[1]!
-        expect(second.text).toContain("second answer")
-        expect(second.text).not.toContain(quote)
-
+        yield* notes.pipe(
+          Effect.repeat({ until: (items) => items.length >= 1, times: 500, schedule: Schedule.spaced(20) }),
+        )
         yield* h.sessions.prompt({ sessionID: childID, text: "Follow up again" })
+        const pending = yield* notes.pipe(
+          Effect.repeat({ until: (items) => items.length >= 2, times: 500, schedule: Schedule.spaced(20) }),
+        )
+        expect(pending.map((item) => item.text)).toEqual([
+          `<subagent sessionID="${childID}" state="completed" description="review">\nThe person wrote to reviewer: Follow up. It answered: second answer\n</subagent>`,
+          `<subagent sessionID="${childID}" state="completed" description="review">\nThe person wrote to reviewer: Follow up again. It answered: third answer\n</subagent>`,
+        ])
+        expect(pending.map((item) => item.metadata?.quiet)).toEqual(["person", "person"])
+        // Neither woke the parent.
+        expect(yield* parentRequests).toBe(asked)
+        expect((yield* deliveredReports(h, h.parent.id)).length).toBe(1)
+
+        yield* h.sessions.prompt({ sessionID: h.parent.id, text: "What is new?" })
         yield* waitForReports(h, h.parent.id, 3)
-        const third = (yield* deliveredReports(h, h.parent.id))[2]!
-        expect(third.text).toContain("third answer")
-        expect(third.text).not.toContain("second answer")
-        const ids = (yield* deliveredReports(h, h.parent.id)).map((report) => report.id)
-        expect(new Set(ids).size).toBe(3)
+        const reports = yield* deliveredReports(h, h.parent.id)
+        expect(reports[1]!.text).toContain("second answer")
+        expect(reports[1]!.text).not.toContain(quote)
+        expect(reports[2]!.text).toContain("third answer")
+        expect(new Set(reports.map((report) => report.id)).size).toBe(3)
+        expect(yield* parentRequests).toBe(asked + 1)
         expect(yield* h.jobs.pendingBackground).toEqual([])
       }),
     30_000,

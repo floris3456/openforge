@@ -1,0 +1,88 @@
+import { describe, expect, test } from "bun:test"
+import type { SessionInfo } from "@opencode/client"
+import { createAppFixture } from "./fixture/app"
+import { directory, json } from "./fixture/tui-client"
+import { shows } from "./fixture/wait"
+
+// Workspace spec nested-agents, section 3, with planner → lead → worker: the person talks to any agent in the tree. ↑ on
+// the subagent list's top row in a subagent's chat opens its message box, ↓ on the empty box shows the list again,
+// Escape goes up to the parent's list with the agent it came from selected, and ctrl+x p goes to the tree's top chat.
+
+const session = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo => ({
+  id,
+  projectID: "proj_test",
+  location: { directory },
+  cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  time: { created: 1, updated: 2 },
+  ...extra,
+})
+
+const PLANNER = session("ses_planner", { title: "Plan the scene", agent: "planner" })
+const LEAD = session("ses_lead", { title: "Lead the stage", parentID: PLANNER.id, agent: "lead" })
+const WORKER = session("ses_worker", { title: "Build the hall", parentID: LEAD.id, agent: "worker" })
+const SESSIONS = [PLANNER, LEAD, WORKER]
+
+/** Each chat's one message, which shows which chat is on screen. */
+const message = (sessionID: string) => ({
+  id: `msg_${sessionID}_said`,
+  type: "user",
+  text: `Said in ${sessionID}`,
+  time: { created: 1 },
+})
+
+async function window(sessionID: string) {
+  const setup = await createAppFixture({
+    width: 110,
+    height: 30,
+    config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide" } },
+    args: { sessionID },
+    fetch: (url) => {
+      const id = url.pathname.match(/^\/api\/session\/(ses_\w+)$/)?.[1]
+      if (id) return json({ data: SESSIONS.find((item) => item.id === id) })
+      const said = url.pathname.match(/^\/api\/session\/(ses_\w+)\/message$/)?.[1]
+      if (said) return json({ data: [message(said)], cursor: {} })
+      if (/^\/api\/session\/ses_\w+\/(inbox|permission|form)$/.test(url.pathname)) return json({ data: [], cursor: {} })
+      if (url.pathname === "/api/session/active")
+        return json({ data: { [LEAD.id]: { type: "running" }, [WORKER.id]: { type: "running" } } })
+      if (url.pathname === "/api/session" && url.searchParams.has("parentID"))
+        return json({ data: SESSIONS.filter((item) => item.parentID === url.searchParams.get("parentID")), cursor: {} })
+      return undefined
+    },
+  })
+  await setup.ready
+  return setup
+}
+
+describe("talking to any agent in a subagent tree", () => {
+  test("↑ on the list's top row opens a subagent's message box, ↓ shows its list again, Escape goes up", async () => {
+    await using setup = await window(LEAD.id)
+    await shows(setup, (frame) => frame.includes(`Said in ${LEAD.id}`) && frame.includes("Build the hall"))
+    // One level: the lead's own children, not its parent.
+    expect(setup.captureCharFrame()).not.toContain("Lead the stage")
+
+    setup.mockInput.pressArrow("up")
+    await shows(setup, (frame) => !frame.includes("Subagents") && !frame.includes("Build the hall"))
+    // The message box has the focus. What is sent from it is the session route's, as in any chat.
+    setup.mockInput.typeText("taller")
+    await shows(setup, (frame) => frame.includes("taller"))
+    for (const _ of "taller") setup.mockInput.pressBackspace()
+    await shows(setup, (frame) => !frame.includes("taller"))
+    setup.mockInput.pressArrow("down")
+    await shows(setup, (frame) => frame.includes("Subagents") && frame.includes("Build the hall"))
+
+    setup.mockInput.pressEscape()
+    await shows(setup, (frame) => frame.includes(`Said in ${PLANNER.id}`) && frame.includes("Lead the stage"))
+    // The lead is selected in the planner's list: Enter goes back down into it.
+    setup.mockInput.pressEnter()
+    await shows(setup, (frame) => frame.includes(`Said in ${LEAD.id}`) && frame.includes("Build the hall"))
+  })
+
+  test("ctrl+x p goes to the tree's top chat from anywhere in it", async () => {
+    await using setup = await window(WORKER.id)
+    await shows(setup, (frame) => frame.includes(`Said in ${WORKER.id}`) && frame.includes("No subagents"))
+    setup.mockInput.pressKey("x", { ctrl: true })
+    setup.mockInput.pressKey("p")
+    await shows(setup, (frame) => frame.includes(`Said in ${PLANNER.id}`))
+  })
+})

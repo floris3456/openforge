@@ -1778,7 +1778,7 @@ describe("SubagentTool caps", () => {
     `stager: 3 of 3 working (${children
       .slice(0, 3)
       .map((child) => `"${child.title}" (${child.id})`)
-      .join(", ")}): wait for one, or give the work to one that is idle.`
+      .join(", ")}): wait for one to end.`
 
   it.live("with stager: 3, a fourth start is refused naming the three, and a new one starts once one ends", () =>
     Effect.gen(function* () {
@@ -1860,7 +1860,7 @@ describe("SubagentTool caps", () => {
           type: "tool.execution",
           message: `subagents: 2 of 2 working (${fixture.children
             .map((child) => `stager "${child.title}" (${child.id})`)
-            .join(", ")}): wait for one, or give the work to one that is idle.`,
+            .join(", ")}): wait for one to end.`,
         },
       })
     }).pipe(Effect.scoped),

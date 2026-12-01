@@ -118,6 +118,12 @@ export function SubagentsTab(props: { sessionID: string }) {
     }
   }
 
+  /** One level up, to the parent's list with this agent selected; nothing in the top chat (spec nested-agents, 3.3). */
+  function up() {
+    const parentID = session()?.parentID
+    if (parentID) navigate({ type: "session", sessionID: parentID, subagent: props.sessionID })
+  }
+
   onMount(() => {
     const cleanup = composer.register({
       id: "subagents",
@@ -179,10 +185,7 @@ export function SubagentsTab(props: { sessionID: string }) {
         id: "composer.subagent.back",
         title: "Go up to the parent's subagent list",
         group: "Composer",
-        run() {
-          const parentID = session()?.parentID
-          if (parentID) navigate({ type: "session", sessionID: parentID, subagent: props.sessionID })
-        },
+        run: up,
       },
       {
         id: "row.help",
@@ -219,6 +222,13 @@ export function SubagentsTab(props: { sessionID: string }) {
         },
       },
     ],
+  }))
+  // Escape in the list does what Backspace does, before the composer's own Escape closes it.
+  Keymap.createLayer(() => ({
+    mode: "composer",
+    enabled: () => composer.active("subagents"),
+    priority: 2,
+    commands: [{ bind: "escape", title: "Go up to the parent's subagent list", group: "Composer", run: up }],
   }))
 
   return (

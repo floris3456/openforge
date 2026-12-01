@@ -99,4 +99,4 @@ export const make = (deps: { readonly sessions: Session.Interface; readonly jobs
 const named = (child: Working) => `"${child.title}" (${child.id ?? "starting"})`
 
 const text = (label: string, cap: number, names: ReadonlyArray<string>) =>
-  `${label}: ${names.length} of ${cap} working${names.length > 0 ? ` (${names.join(", ")})` : ""}: wait for one, or give the work to one that is idle.`
+  `${label}: ${names.length} of ${cap} working${names.length > 0 ? ` (${names.join(", ")})` : ""}: wait for one to end.`

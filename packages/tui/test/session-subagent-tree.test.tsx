@@ -6,7 +6,8 @@ import { shows } from "./fixture/wait"
 
 // Workspace spec nested-agents, section 3, with planner → lead → worker: the person talks to any agent in the tree. ↑ on
 // the subagent list's top row in a subagent's chat opens its message box, ↓ on the empty box shows the list again,
-// Escape goes up to the parent's list with the agent it came from selected, and ctrl+x p goes to the tree's top chat.
+// Escape goes up to the parent's list with the agent it came from selected (in the top chat it does nothing, as
+// Backspace), and ctrl+x p goes to the tree's top chat.
 
 const session = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo => ({
   id,
@@ -87,6 +88,22 @@ describe("talking to any agent in a subagent tree", () => {
     // The lead is selected in the planner's list: Enter goes back down into it.
     setup.mockInput.pressEnter()
     await shows(setup, (frame) => frame.includes(`Said in ${LEAD.id}`) && frame.includes("Build the hall"))
+  })
+
+  test("in the top chat's list, Escape and Backspace do nothing", async () => {
+    await using setup = await window(PLANNER.id)
+    await shows(setup, (frame) => frame.includes(`Said in ${PLANNER.id}`))
+    setup.mockInput.pressArrow("down")
+    await shows(setup, (frame) => frame.includes("Subagents") && frame.includes("Lead the stage"))
+
+    // ctrl+a, pressed after each, switches the list's filter only while the list is still open, so the frame it
+    // gives shows the key before it was taken without closing it.
+    setup.mockInput.pressEscape()
+    setup.mockInput.pressKey("a", { ctrl: true })
+    await shows(setup, (frame) => frame.includes("No inactive subagents") && frame.includes(`Said in ${PLANNER.id}`))
+    setup.mockInput.pressBackspace()
+    setup.mockInput.pressKey("a", { ctrl: true })
+    await shows(setup, (frame) => frame.includes("Lead the stage") && frame.includes(`Said in ${PLANNER.id}`))
   })
 
   test("ctrl+x p goes to the tree's top chat from anywhere in it", async () => {

@@ -63,7 +63,7 @@ export function SubagentBar(props: {
           </Switch>
         </span>
       </Show>
-      <div class="flex min-w-0 flex-1 items-center gap-1.5">
+      <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         <For each={parts()}>
           {(part, index) => (
             <>

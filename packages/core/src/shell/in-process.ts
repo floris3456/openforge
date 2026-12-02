@@ -171,11 +171,14 @@ const run = Effect.fnUntraced(function* (
     const [status] = yield* Effect.all(
       [
         handle.exitCode.pipe(
-          Effect.map((code): { code?: number; signal?: string } => ({ code })),
+          Effect.map((code): { code?: number; signal?: string; lost?: string } => ({ code })),
           Effect.catch((error) =>
-            Effect.succeed<{ code?: number; signal?: string }>({
-              signal: error.cause instanceof CrossSpawnSpawner.KilledBySignal ? error.cause.signal : undefined,
-            }),
+            Effect.succeed<{ code?: number; signal?: string; lost?: string }>(
+              error.cause instanceof CrossSpawnSpawner.KilledBySignal
+                ? { signal: error.cause.signal }
+                : // A host that cannot read its exit (a machine's worker that restarted) says why in its own words.
+                  { lost: error.cause instanceof Error ? error.cause.message : String(error.cause) },
+            ),
           ),
         ),
         handle.all.pipe(
@@ -197,7 +200,8 @@ const run = Effect.fnUntraced(function* (
       ),
     )
     yield* end({
-      status: reason ?? "exited",
+      status: reason ?? (status.lost !== undefined ? "killed" : "exited"),
+      ...(status.lost !== undefined && reason === undefined ? { error: status.lost } : {}),
       ...(status.code !== undefined ? { code: status.code } : {}),
       ...(status.signal !== undefined ? { signal: status.signal } : {}),
       ...(layout ? { layout } : {}),

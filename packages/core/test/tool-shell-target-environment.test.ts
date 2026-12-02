@@ -111,7 +111,11 @@ const run = (id: Environment.ID, workspaceID?: Workspace.ID) =>
             ...toolIdentity,
             call: { type: "tool-call", id: "call-shell", name: "shell", input: { command: "echo elsewhere" } },
           }),
-        ).toMatchObject({ status: "completed", output: { exitCode: 0, output: "elsewhere" } })
+          // The tool runner runs a real `echo` for a command on this machine, which ends its line.
+        ).toMatchObject({
+          status: "completed",
+          output: { exitCode: 0, output: expect.stringMatching(/^elsewhere\n?$/) },
+        })
         return { targetSpawns, sessionSpawns, shell }
       }).pipe(
         Effect.provide(

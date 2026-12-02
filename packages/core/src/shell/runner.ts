@@ -103,6 +103,8 @@ export interface Interface {
   readonly lines: (id: Shell.ID) => Effect.Effect<number, NotFoundError>
   /** What the result of a sandboxed command that failed says about the sandbox; undefined when unsandboxed. */
   readonly sandboxNote: (id: Shell.ID) => Effect.Effect<string | undefined, NotFoundError>
+  /** Why a killed command has no exit of its own, when its host said: a machine's worker that lost it, for example. */
+  readonly killed: (id: Shell.ID) => Effect.Effect<string | undefined, NotFoundError>
   /** Locations with a running command. */
   readonly running: Effect.Effect<ReadonlyArray<Location.Ref>>
   /**
@@ -708,6 +710,10 @@ const layer = (options: Options) =>
         }),
         sandboxNote: Effect.fnUntraced(function* (id) {
           return (yield* require(id)).sandboxNote
+        }),
+        killed: Effect.fnUntraced(function* (id) {
+          const exit = (yield* require(id)).exit
+          return exit?.status === "killed" ? exit.error : undefined
         }),
         running: Effect.sync(() =>
           [...entries.values()].flatMap((entry) => (!entry.exit && !entry.removed ? [entry.location] : [])),

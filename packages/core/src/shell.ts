@@ -221,7 +221,15 @@ const layer = () =>
         const sandboxNote = yield* runner
           .sandboxNote(info.id)
           .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
-        return { info, capture, ...(sandboxNote ? { sandboxNote } : {}) }
+        // A command whose exit its host could not read: the host's own sentence says why.
+        const killed = yield* runner
+          .killed(info.id)
+          .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
+        return {
+          info,
+          capture: capture && killed !== undefined ? { ...capture, killed } : capture,
+          ...(sandboxNote ? { sandboxNote } : {}),
+        }
       })
 
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(

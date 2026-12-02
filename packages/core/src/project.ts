@@ -69,6 +69,9 @@ export const root = Effect.fn("Project.root")(
 )
 
 export const ACTIVATE_INTERVAL = 60_000
+
+/** The ID of a project with no identity of its own (a repository without a commit, a folder outside one): its directory's. */
+export const directoryID = (directory: string) => ID.make(Hash.fast(`directory:${directory}`))
 const SWEEP_INTERVAL = Duration.hours(1)
 
 export interface Options {
@@ -146,7 +149,6 @@ const layer = Layer.effect(
     const host = yield* EnvironmentHost.Service
     const hostLocal = host.available
 
-    const directoryID = (directory: AbsolutePath) => ID.make(Hash.fast(`directory:${directory}`))
     const announcing = new Set<string>()
     const persist = Effect.fnUntraced(function* (project: Resolved, local = true) {
       const previous = local

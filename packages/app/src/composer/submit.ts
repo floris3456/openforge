@@ -898,6 +898,9 @@ async function applySelection(
   track?: ModelSelection["trackSessionCommit"],
   beforeModel?: () => Promise<void>,
 ) {
+  // A subagent's chat keeps the agent and model its parent gave it; the composer's choice is a top chat's.
+  if (session.current()?.parentID) return beforeModel?.()
+
   const cancel = track?.(session.id, selection)
 
   try {

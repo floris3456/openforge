@@ -49,6 +49,8 @@ import { resolveSessionComposerSelection } from "./selection"
 import { composerModelLabelKey, composerModelLabels, composerProviderName } from "@/composer/model-label"
 import { useProviders } from "@/providers/catalog/providers"
 import { SubagentBar } from "./subagent-bar"
+import { SessionSubagentList } from "./subagent-list"
+import { treeTop } from "./subagent-tree"
 import { createSessionRequestModel } from "../requests/model"
 import type { Region } from "@/runtime/plugin/panels"
 import { SessionLocationMissing } from "./location-missing"
@@ -229,7 +231,7 @@ export function createActiveSessionRegion(input: {
 
     if (event.key.length !== 1 || event.key === "Unidentified" || ((event.ctrlKey || event.metaKey) && !paste)) return
 
-    if (state.blocked() || input.session.data.isChild() || !promptRef) return
+    if (state.blocked() || !promptRef) return
     promptRef.focus()
     setCursorPosition(promptRef, prompt.cursor() ?? promptLength(prompt.current()))
   }
@@ -317,7 +319,7 @@ export function createActiveSessionRegion(input: {
     jumpToMessage: input.timeline.actions.jumpToMessage,
     revert,
     focusInput: () => {
-      if (promptRef && !input.session.data.isChild()) promptRef.focus()
+      if (promptRef) promptRef.focus()
     },
     model: () => {
       const selection = controls().model.selection
@@ -384,8 +386,8 @@ export function createActiveSessionRegion(input: {
     },
     quote: {
       source: () => prompt.capture().quoteSource,
-      // A child session has no composer to quote into, and a shell command takes no quotes.
-      available: () => !input.session.data.isChild() && prompt.capture().mode.current() !== "shell",
+      // A shell command takes no quotes.
+      available: () => prompt.capture().mode.current() !== "shell",
       add: (text: string, source: QuoteSource, anchor?: ComposerQuoteAnchor) => {
         const item = { type: "quote" as const, text, commentID: uuid() }
         prompt.context.add(item)
@@ -601,6 +603,35 @@ export function ActiveSessionComposerRegion(props: {
 
   const freeLimit = useFreeLimit(() => props.model.composer.model.paid)
 
+  // A parent this client has not seen yet loads, so the bar knows whether the top chat is further up.
+  createEffect(() => {
+    const id = props.session.data.parentID()
+
+    if (id && !data.session.get(id)) void data.session.sync(id).catch(() => undefined)
+  })
+
+  const openSession = (id: string) => {
+    const current = props.session.identity.params.id
+
+    if (current) openRoute(current, id)
+  }
+
+  // The tree's top chat, its ancestors read when this client has not loaded them yet (as the TUI's ctrl+x p).
+  const openTop = async () => {
+    const find = async (id: string): Promise<string | undefined> => {
+      const step = treeTop((sessionID) => data.session.get(sessionID), id)
+
+      if (step.type === "top") return step.sessionID
+      await data.session.sync(step.sessionID).catch(() => undefined)
+
+      return data.session.get(step.sessionID) ? find(step.sessionID) : undefined
+    }
+    const current = props.session.identity.params.id
+    const top = current ? await find(current) : undefined
+
+    if (top && top !== current) openSession(top)
+  }
+
   return (
     <SessionComposerRegion
       controller={props.model.region}
@@ -614,37 +645,48 @@ export function ActiveSessionComposerRegion(props: {
               started={info().time.created}
               ended={subagentStatus() === "running" ? undefined : (info().time.idle ?? info().time.updated)}
               onBack={props.model.region.openParent}
+              onTop={props.session.data.parent()?.parentID ? () => void openTop() : undefined}
             />
           )}
         </Show>
       }
       above={
-        <Show when={!missing() && !props.session.data.isChild()}>
-          <SessionComposerLane>
-            <SessionActivityChips
-              subagents={subagents()}
-              shells={shells()}
-              scripts={scripts()}
-              shell={shell}
-              onOpen={(item) => {
-                const current = props.session.identity.params.id
-
-                if (current) openRoute(current, item.sessionID)
-              }}
-              onStop={stop}
-              onEmpty={props.model.region.focusPrompt}
-            />
-            <Show when={todosVisible()}>
-              <SessionTodoPill todos={todos()} />
+        <>
+          <Show when={!missing()}>
+            <Show when={props.session.identity.params.id}>
+              {(id) => <SessionSubagentList sessionID={id()} onOpen={openSession} />}
             </Show>
-            <SessionPluginPills session={props.view()} screen={props.screen} alignment={alignment} />
-          </SessionComposerLane>
-          <SessionQueuePanel queue={props.model.queue} hidden={props.model.region.state.blocked()} />
-          <SessionGoLimitTray
-            sessionID={props.session.identity.params.id}
-            selection={() => props.model.composer.model.selection}
-          />
-        </Show>
+            <Show when={props.session.data.isChild()}>
+              <SessionQueuePanel queue={props.model.queue} hidden={props.model.region.state.blocked()} />
+            </Show>
+          </Show>
+          <Show when={!missing() && !props.session.data.isChild()}>
+            <SessionComposerLane>
+              <SessionActivityChips
+                subagents={subagents()}
+                shells={shells()}
+                scripts={scripts()}
+                shell={shell}
+                onOpen={(item) => {
+                  const current = props.session.identity.params.id
+
+                  if (current) openRoute(current, item.sessionID)
+                }}
+                onStop={stop}
+                onEmpty={props.model.region.focusPrompt}
+              />
+              <Show when={todosVisible()}>
+                <SessionTodoPill todos={todos()} />
+              </Show>
+              <SessionPluginPills session={props.view()} screen={props.screen} alignment={alignment} />
+            </SessionComposerLane>
+            <SessionQueuePanel queue={props.model.queue} hidden={props.model.region.state.blocked()} />
+            <SessionGoLimitTray
+              sessionID={props.session.identity.params.id}
+              selection={() => props.model.composer.model.selection}
+            />
+          </Show>
+        </>
       }
       composer={
         <Show

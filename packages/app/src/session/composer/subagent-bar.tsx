@@ -10,8 +10,8 @@ import { formatElapsed } from "./activity-chips"
 
 export type SubagentStatus = "running" | "succeeded" | "failed" | "interrupted"
 
-// A subagent session takes no prompts, so its composer slot is one quiet status line on the timeline's own surface:
-// the run's state and duration, the agent, model and variant, and the way back.
+// A quiet status line under a subagent's composer, on the timeline's own surface: the run's state and duration, the
+// agent, model and variant, and the way back: up to the parent, and to the tree's top chat when that is further up.
 export function SubagentBar(props: {
   agent?: string
   model?: { provider?: string; name: string; variant?: string }
@@ -19,6 +19,7 @@ export function SubagentBar(props: {
   started: number
   ended?: number
   onBack: () => void
+  onTop?: () => void
 }) {
   const language = useLanguage()
   const [now, setNow] = createSignal(Date.now())
@@ -42,7 +43,7 @@ export function SubagentBar(props: {
     // The timeline scrolls on underneath, so the line keeps its surface and fades the text passing into it.
     <div
       data-component="subagent-bar"
-      class="relative flex h-8 w-full min-w-0 items-center gap-2 bg-v2-background-bg-base ps-3 pe-1.5 text-[12px] font-[440] leading-4 tracking-[-0.04px] whitespace-nowrap tabular-nums text-v2-text-text-faint before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-[linear-gradient(to_top,var(--v2-background-bg-base),transparent)]"
+      class="relative flex h-10 sm:h-8 w-full min-w-0 items-center gap-2 bg-v2-background-bg-base ps-3 pe-1.5 text-[12px] font-[440] leading-4 tracking-[-0.04px] whitespace-nowrap tabular-nums text-v2-text-text-faint before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-[linear-gradient(to_top,var(--v2-background-bg-base),transparent)]"
     >
       <Show when={props.status}>
         <span class="flex size-4 shrink-0 items-center justify-center text-v2-icon-icon-faint">
@@ -62,7 +63,7 @@ export function SubagentBar(props: {
           </Switch>
         </span>
       </Show>
-      <div class="flex min-w-0 flex-1 items-center gap-1.5">
+      <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         <For each={parts()}>
           {(part, index) => (
             <>
@@ -92,7 +93,7 @@ export function SubagentBar(props: {
                       <Show when={model().variant !== "default" && model().variant}>
                         {(variant) => (
                           <>
-                            <span class="sr-only">{" "}</span>
+                            <span class="sr-only"> </span>
                             <span class="ms-1 shrink-0 capitalize opacity-[0.66]">{variant()}</span>
                           </>
                         )}
@@ -105,12 +106,31 @@ export function SubagentBar(props: {
           )}
         </For>
       </div>
-      <Button type="button" variant="ghost-faint" size="small" class="shrink-0 gap-1.5 px-1.5" onClick={props.onBack}>
-        {language.t("session.child.backToParent")}
+      <Button
+        type="button"
+        variant="ghost-faint"
+        size="small"
+        class="shrink-0 gap-1.5 px-1.5 max-sm:h-9 max-sm:px-2.5"
+        onClick={props.onBack}
+      >
+        {props.onTop ? language.t("session.child.up") : language.t("session.child.backToParent")}
         <span class="hidden sm:block">
           <Keybind keys={[formatKeybind("esc", language.t)]} variant="neutral" />
         </span>
       </Button>
+      <Show when={props.onTop}>
+        {(onTop) => (
+          <Button
+            type="button"
+            variant="ghost-faint"
+            size="small"
+            class="shrink-0 gap-1.5 px-1.5 max-sm:h-9 max-sm:px-2.5"
+            onClick={() => onTop()()}
+          >
+            {language.t("session.child.backToParent")}
+          </Button>
+        )}
+      </Show>
     </div>
   )
 }

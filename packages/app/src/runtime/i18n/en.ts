@@ -423,6 +423,10 @@ export const dict = {
   "session.child.status.succeeded": "Done",
   "session.child.status.failed": "Failed",
   "session.child.status.interrupted": "Interrupted",
+  "session.child.up": "Up",
+  "session.subagents.title": "Subagents",
+  "session.subagents.agent": "Subagent",
+  "session.subagents.nested": "Its own subagents",
 
   "prompt.action.attachFile": "Add files",
 

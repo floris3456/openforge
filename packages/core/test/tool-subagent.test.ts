@@ -1753,20 +1753,28 @@ const reportingFixture = () =>
     return { parent, sessions, call, notices }
   })
 
-// Workspace spec nested-agents, section 2: an agent's caps count its chat's children working now, and stop only its own
-// starts and follow-ups through the subagent tool.
+// Workspace spec nested-agents, section 2: an agent's caps count its chat's children working now, itself or through a
+// chat below it, and stop only its own starts and follow-ups through the subagent tool.
 describe("SubagentTool caps", () => {
-  /** A lead with `subagents`, and its children `titles` as stagers; the first `busy` of them working. */
-  const capsFixture = (subagents: ConfigAgent.Subagents, titles: ReadonlyArray<string>, busy: number) =>
+  /**
+   * A lead with `subagents`, and its children `titles` as stagers; the first `busy` of them working. `agents` names
+   * other agents for the parent and its children (a planner and its leads).
+   */
+  const capsFixture = (
+    subagents: ConfigAgent.Subagents,
+    titles: ReadonlyArray<string>,
+    busy: number,
+    agents = { parent: "lead", child: "stager" },
+  ) =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()
       const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
       const sessions = yield* Session.Service
-      const lead = yield* sessions.create({ location, agent: Agent.ID.make("lead"), model: parentModel })
+      const lead = yield* sessions.create({ location, agent: Agent.ID.make(agents.parent), model: parentModel })
       yield* withSubagent(location)
-      yield* withTree(location, { lead: subagents })
+      yield* withTree(location, { [agents.parent]: subagents })
       const children = yield* Effect.forEach(titles, (title) =>
-        sessions.create({ parentID: lead.id, title, agent: Agent.ID.make("stager") }),
+        sessions.create({ parentID: lead.id, title, agent: Agent.ID.make(agents.child) }),
       )
       children.slice(0, busy).forEach((child) => working.add(child.id))
       yield* Effect.addFinalizer(() => Effect.sync(() => working.clear()))
@@ -1780,7 +1788,7 @@ describe("SubagentTool caps", () => {
             type: "tool-call",
             id,
             name: SubagentTool.name,
-            input: { background: true, agent: "stager", description: "Stage more", prompt: "stage", ...input },
+            input: { background: true, agent: agents.child, description: "Stage more", prompt: "stage", ...input },
           },
         })
       return { lead, children, sessions, call }
@@ -1860,6 +1868,83 @@ describe("SubagentTool caps", () => {
       expect(results.find((result) => result.status === "error")).toMatchObject({
         error: { message: expect.stringMatching(/^stager: 3 of 3 working \(/) },
       })
+    }).pipe(Effect.scoped),
+  )
+
+  const planner = { parent: "planner", child: "lead" }
+  /** A worker of `lead`, working when `busy`. */
+  const worker = (sessions: Session.Interface, lead: Session.Info, busy: boolean) =>
+    sessions
+      .create({ parentID: lead.id, title: `Worker of ${lead.title}`, agent: Agent.ID.make("worker") })
+      .pipe(Effect.tap((child) => Effect.sync(() => busy && working.add(child.id))))
+  const leadsFull = (leads: ReadonlyArray<Session.Info>) =>
+    `lead: ${leads.length} of ${leads.length} working (${leads
+      .map((lead) => `"${lead.title}" (${lead.id})`)
+      .join(", ")}): wait for one to end.`
+
+  it.live("a lead idle while its worker, or its worker's helper, works counts toward lead: 2", () =>
+    Effect.gen(function* () {
+      const fixture = yield* capsFixture({ roles: { lead: 2 } }, ["Lead A", "Lead B"], 0, planner)
+      yield* worker(fixture.sessions, fixture.children[0]!, true)
+      const idleWorker = yield* worker(fixture.sessions, fixture.children[1]!, false)
+      yield* worker(fixture.sessions, idleWorker, true)
+      expect(yield* fixture.call("call-third-lead", {})).toEqual({
+        status: "error",
+        error: { type: "tool.execution", message: leadsFull(fixture.children) },
+      })
+      expect((yield* fixture.sessions.list({ parentID: fixture.lead.id })).data).toHaveLength(2)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("a lead idle while a background shell of its own runs (a render) counts", () =>
+    Effect.gen(function* () {
+      const fixture = yield* capsFixture({ roles: { lead: 1 } }, ["Lead A"], 0, planner)
+      const jobs = yield* Job.Service
+      const render = yield* jobs.start({
+        id: "shell_render",
+        type: "shell",
+        background: true,
+        recovery: {
+          kind: "shell",
+          sessionID: fixture.children[0]!.id,
+          shellID: "shell_render",
+          command: "blender -b scene.blend -a",
+        },
+        run: Effect.never,
+      })
+      yield* Effect.addFinalizer(() => jobs.cancel(render.id))
+      expect(yield* fixture.call("call-second-lead", {})).toEqual({
+        status: "error",
+        error: { type: "tool.execution", message: leadsFull(fixture.children) },
+      })
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("with lead: 2 full, a follow-up to the idle lead whose worker works joins its work", () =>
+    Effect.gen(function* () {
+      const fixture = yield* capsFixture({ roles: { lead: 2 } }, ["Lead A", "Lead B"], 1, planner)
+      const idle = fixture.children[1]!
+      yield* worker(fixture.sessions, idle, true)
+      expect(yield* fixture.call("call-third-lead", {})).toEqual({
+        status: "error",
+        error: { type: "tool.execution", message: leadsFull(fixture.children) },
+      })
+      expect(yield* fixture.call("call-follow-up", { sessionID: idle.id })).toMatchObject({
+        status: "completed",
+        output: { sessionID: idle.id },
+      })
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("a lead idle with nothing working below it doesn't count", () =>
+    Effect.gen(function* () {
+      const fixture = yield* capsFixture({ roles: { lead: 2 } }, ["Lead A", "Lead B"], 1, planner)
+      yield* worker(fixture.sessions, fixture.children[1]!, false)
+      expect(yield* fixture.call("call-third-lead", {})).toMatchObject({
+        status: "completed",
+        output: { status: "running" },
+      })
+      expect((yield* fixture.sessions.list({ parentID: fixture.lead.id })).data).toHaveLength(3)
     }).pipe(Effect.scoped),
   )
 

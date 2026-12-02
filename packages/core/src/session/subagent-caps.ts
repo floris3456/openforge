@@ -8,10 +8,11 @@ import type { Session } from "../session.js"
 import type { SessionSchema } from "./schema.js"
 
 // openforge (workspace spec `docs/specs/nested-agents.md`, section 2): an agent's `subagents.max` and `roles` cap the
-// children of its chat working at once, in all and per role (the child's agent). What counts is a child working now
-// (draining, or its job running) and one another call of the subagent tool is starting or sending work to. The caps
-// stop only the subagent tool's own starts and follow-ups: a child woken by the person, by news or by its own children
-// always runs. A follow-up to a child already working joins its run and adds none.
+// children of its chat working at once, in all and per role (the child's agent). What counts is a child that works, or
+// works through a chat below it (draining, its job running, or a background job of its own running, such as a render
+// in a shell), and one another call of the subagent tool is starting or sending work to. The caps stop only the
+// subagent tool's own starts and follow-ups: a child woken by the person, by news or by its own children always runs.
+// A follow-up to a child already working joins its run and adds none.
 
 /** A child counted against its parent's caps. */
 export interface Working {
@@ -50,6 +51,35 @@ export const make = (deps: { readonly sessions: Session.Interface; readonly jobs
     return (yield* deps.sessions.active).has(sessionID) || (yield* deps.jobs.get(sessionID))?.status === "running"
   })
 
+  /** The children of `parent` that work, each itself or through a chat below it: draining, or owning a running job. */
+  const busy = Effect.fnUntraced(function* (parent: SessionSchema.ID) {
+    const seen = new Map<SessionSchema.ID, Option.Option<SessionSchema.Info>>()
+    const lookup = (id: SessionSchema.ID) => {
+      const known = seen.get(id)
+      if (known !== undefined) return Effect.succeed(known)
+      return deps.sessions.get(id).pipe(
+        Effect.option,
+        Effect.tap((found) => Effect.sync(() => seen.set(id, found))),
+      )
+    }
+    const childOf = (id: SessionSchema.ID, levels: number): Effect.Effect<Option.Option<SessionSchema.Info>> =>
+      lookup(id).pipe(
+        Effect.flatMap((found) => {
+          if (Option.isNone(found) || found.value.parentID === undefined || levels === 0)
+            return Effect.succeed(Option.none())
+          if (found.value.parentID === parent) return Effect.succeed(found)
+          return childOf(found.value.parentID, levels - 1)
+        }),
+      )
+    const owners = (yield* deps.jobs.runningBackground).map((recovery) =>
+      recovery.kind === "subagent" ? recovery.childSessionID : recovery.sessionID,
+    )
+    const found = yield* Effect.forEach(new Set([...(yield* deps.sessions.active), ...owners]), (id) =>
+      childOf(id, LEVELS),
+    )
+    return new Map(found.flatMap((child) => (Option.isSome(child) ? [[child.value.id, child.value] as const] : [])))
+  })
+
   /**
    * Holds a place for one more `role` child of `parent` (`target` for a follow-up), or fails with the refusal when the
    * parent's agent's caps are full. Undefined when nothing needs holding: no caps, or a follow-up to a working child.
@@ -63,18 +93,13 @@ export const make = (deps: { readonly sessions: Session.Interface; readonly jobs
   }) {
     if (input.caps?.max === undefined && input.caps?.roles?.[input.role] === undefined) return undefined
     if (input.target !== undefined && (yield* running(input.target.id))) return undefined
-    const active = yield* deps.sessions.active
-    const background = (yield* deps.jobs.runningBackground).flatMap((recovery) =>
-      recovery.kind === "subagent" && recovery.parentSessionID === input.parent ? [recovery.childSessionID] : [],
-    )
-    const found = yield* Effect.forEach(new Set([...active, ...background]), (id) =>
-      deps.sessions.get(id).pipe(Effect.option),
-    )
-    const now = found.flatMap((child) =>
-      Option.isSome(child) && child.value.parentID === input.parent && child.value.id !== input.target?.id
-        ? [{ role: child.value.agent ?? "subagent", title: child.value.title ?? child.value.id, id: child.value.id }]
-        : [],
-    )
+    const children = yield* busy(input.parent)
+    if (input.target !== undefined && children.has(input.target.id)) return undefined
+    const now = [...children.values()].map((child) => ({
+      role: child.agent ?? "subagent",
+      title: child.title ?? child.id,
+      id: child.id,
+    }))
     // Synchronous from here, so that calls made side by side count each other's places.
     const held = [...slots].filter(
       (slot) =>
@@ -95,6 +120,9 @@ export const make = (deps: { readonly sessions: Session.Interface; readonly jobs
 
   return { reserve, release }
 }
+
+/** How many chats up from a working one to look for the parent's child. */
+const LEVELS = 8
 
 const named = (child: Working) => `"${child.title}" (${child.id ?? "starting"})`
 

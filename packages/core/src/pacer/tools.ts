@@ -332,6 +332,9 @@ export const layer = Layer.effect(
               Effect.map((value): Known => new Map(Object.entries(Option.getOrElse(decodeKnown(value), () => ({}))))),
             )
     const known = yield* SubscriptionRef.make<Known>(yield* load(yield* endpoints.get()))
+    // The names a list last taught, and what was known after: every chat holding one version of a list shares its
+    // names, which teach nothing new while nothing else changed what is known.
+    let taught: { readonly meta: Known; readonly known: Known } | undefined
     /**
      * Adds what a list or capabilities read from the current endpoint names; kept only when it changed something. A
      * Code Mode tool's definition is one for every chat: capabilities' replaces the held one, and a list's (whose bytes
@@ -340,6 +343,7 @@ export const layer = Layer.effect(
     const learn = (endpoint: PacerEndpoint.Endpoint | undefined, meta: Known, from: "capabilities" | "list") =>
       Effect.gen(function* () {
         const current = yield* SubscriptionRef.get(known)
+        if (from === "list" && taught?.meta === meta && taught.known === current) return
         const fresh = [...meta].flatMap(([name, item]): Array<[string, Meta]> => {
           const held = current.get(name)
           const next =
@@ -348,9 +352,14 @@ export const layer = Layer.effect(
               : item
           return held === undefined || JSON.stringify(held) !== JSON.stringify(next) ? [[name, next]] : []
         })
-        if (fresh.length === 0 || endpoint === undefined) return
+        if (fresh.length === 0) {
+          if (from === "list") taught = { meta, known: current }
+          return
+        }
+        if (endpoint === undefined) return
         const next: Known = new Map([...current, ...fresh])
         yield* SubscriptionRef.set(known, next)
+        if (from === "list") taught = { meta, known: next }
         yield* kv.set(knownKey(endpoint), Object.fromEntries(next))
       })
 

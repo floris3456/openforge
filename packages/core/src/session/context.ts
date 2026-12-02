@@ -234,25 +234,24 @@ const layer = Layer.effect(
      * openforge: Code Mode's catalog as the chat's step gets it. A tool CPP placed in Code Mode that the chat's list
      * leaves out (the memory tools of a chat in no project) is not in it. One CPP moved into Code Mode that the chat's
      * recorded start still holds as a direct tool stays out of it while that record holds, and comes with the next cold
-     * point.
+     * point. `resolved` is the step's model as `select` resolved it for its cold point, which is not resolved again.
      */
     const catalogOf = Effect.fnUntraced(function* (
       session: SessionSchema.Info,
       agent: Agent.ID,
       catalog: CodeModeCatalog.Inventory,
+      resolved: SessionRunnerModel.Resolved | undefined,
     ) {
       const known = yield* pacerTools.known()
       const moved = PacerOffer.codemode(known)
       if (moved.size === 0) return catalog
       const hidden = PacerOffer.unlisted(known, pacerTools.held(session.id))
-      if (Option.isNone(starts)) return PacerOffer.catalog(catalog, hidden)
-      const resolved = yield* resolveModel(session, { kind: "primary", agent }).pipe(Effect.option)
-      if (Option.isNone(resolved)) return PacerOffer.catalog(catalog, hidden)
+      if (Option.isNone(starts) || resolved === undefined) return PacerOffer.catalog(catalog, hidden)
       const recorded = yield* starts.value.recorded({
         sessionID: session.id,
         agent,
-        model: resolved.value.ref,
-        ...(resolved.value.cache?.ttl === undefined ? {} : { ttl: resolved.value.cache.ttl }),
+        model: resolved.ref,
+        ...(resolved.cache?.ttl === undefined ? {} : { ttl: resolved.cache.ttl }),
       })
       for (const tool of recorded ?? []) if (moved.has(tool.name)) hidden.add(tool.name)
       return PacerOffer.catalog(catalog, hidden)
@@ -357,7 +356,7 @@ const layer = Layer.effect(
         // the date and environment, which vary by day and directory.
         instructions: Instructions.combine([
           CodeModeInstructions.make(
-            tools.codeModeCatalog && (yield* catalogOf(session, agent.id, tools.codeModeCatalog)),
+            tools.codeModeCatalog && (yield* catalogOf(session, agent.id, tools.codeModeCatalog, point.resolved)),
           ),
           CodeModeAgents.instructions(codeModeAgents && tools.codeModeCatalog !== undefined),
           // CLIProxyPacer's, as the chat's list holds them: one text for every chat of one server, near the top.

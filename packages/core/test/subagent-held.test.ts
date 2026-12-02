@@ -38,6 +38,7 @@ import { Session } from "@opencode/core/session"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionMessage } from "@opencode/core/session/message"
+import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
@@ -589,6 +590,13 @@ describe("the subagent tool's text", () => {
         const offered = yield* described(h.lead.id)
         expect(offered).toBe(without.replace(listed, `\n${SubagentTool.HELD}${listed}`))
         expect(yield* described(h.helper)).toBe(without)
+        // Whether a chat is a lead is read at its first step only: a chat keeps its parent, or none, for life. Its row
+        // taken out behind the store's back, a later step still finds it a lead; read again, it would find no chat.
+        const other = yield* h.sessions.create({ location: h.lead.location, model: parentModel })
+        expect(yield* described(other.id)).toBe(offered)
+        const database = yield* Database.Service
+        yield* database.db.delete(SessionTable).where(eq(SessionTable.id, other.id)).run().pipe(Effect.orDie)
+        expect(yield* described(other.id)).toBe(offered)
       }),
     ),
   )

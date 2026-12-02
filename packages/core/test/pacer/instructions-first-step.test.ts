@@ -126,11 +126,14 @@ const testLLM = Layer.unwrap(
   }),
 )
 
+/** How many times a chat's model was resolved. */
+const resolutions = { count: 0 }
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: (session) =>
-    Effect.succeed(
-      SessionRunnerModel.resolved(
+    Effect.sync(() => {
+      resolutions.count++
+      return SessionRunnerModel.resolved(
         LanguageModel.make({
           id: session.model?.id ?? "fake-model",
           provider: session.model?.providerID ?? "fake",
@@ -141,8 +144,8 @@ const models = Layer.mock(SessionRunnerModel.Service)({
           cost: [],
           limit: { context: 200_000, output: 32_000 },
         },
-      ),
-    ),
+      )
+    }),
 })
 const none = { load: () => Effect.succeed(Instructions.empty) }
 const echo = {
@@ -412,6 +415,20 @@ describe("CLIProxyPacer's instructions in a chat's first step", () => {
       const switched = h.requests().at(-1)
       expect(section(switched)).toContain(planText)
       expect(section(switched)).not.toContain(text)
+    }),
+  )
+
+  // Code Mode's catalog takes the model the step resolved for its cold point: a resolution reads the catalog, the
+  // integrations and the credential, and ran twice a step on every chat on CPP (the workspace's task xt87kk3fnp0r).
+  it.live("resolve the chat's model once a step while CPP places a tool in Code Mode", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: cppRef })
+      yield* h.prompt("Make a task.")
+      expect((yield* h.pacerTools.known()).get("moon_phase")?.codemode).toBe(true)
+      const before = resolutions.count
+      yield* h.prompt("One more.")
+      expect(h.requests()).toHaveLength(2)
+      expect(resolutions.count - before).toBe(1)
     }),
   )
 })

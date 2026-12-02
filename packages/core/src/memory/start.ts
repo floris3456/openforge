@@ -93,15 +93,16 @@ const layer = Layer.effect(
       const catalog = yield* catalogs.get()
       // Not read yet, as right after a start: as the server was last known.
       if (!(catalog ? catalog.pacer?.memory?.tools === true : yield* MemoryKnown.read(kv, endpoint))) return
+      // A chat in no project has no memory: nothing of it is looked up, at any step.
+      const chat = yield* projects.session(input.session)
+      const project = chat.project
+      if (project === undefined) return
       const sessionID = input.session.id
       const last = yield* MemoryOffer.newestBlock(db, sessionID)
       if (last?.visible) return
       if (yield* MemoryOffer.stepped(db, sessionID)) return
       // A server that answers each prompt gives the block no entries: they come with the prompts.
       const limit = catalog?.pacer?.memory?.prompt === true ? 0 : LIMIT
-      const chat = yield* projects.session(input.session)
-      const project = chat.project
-      if (project === undefined) return
       const prompt = yield* newestPrompt(sessionID)
       if (!prompt) return
       const memory = client.withHeaders(

@@ -53,15 +53,16 @@ const layer = Layer.effect(
       if ((yield* endpoints.get()) === undefined) return
       const memoryOf = (yield* catalogs.get())?.pacer?.memory
       if (memoryOf?.prompt !== true || memoryOf.tools !== true) return
+      // A chat in no project has no memory: nothing of it is looked up, at any step.
+      const chat = yield* projects.session(input.session)
+      const project = chat.project
+      if (project === undefined) return
       const sessionID = input.session.id
       const prompts = yield* unasked(sessionID)
       if (!prompts.length) return
       // A chat has memory while its start block in view offers it; one built while memory was unreachable asks nothing.
       const block = yield* MemoryOffer.newestBlock(db, sessionID)
       if (!block?.visible || block.unavailable) return
-      const chat = yield* projects.session(input.session)
-      const project = chat.project
-      if (project === undefined) return
       const memory = client.withHeaders(
         PacerHeaders.chat({ sessionID, parentID: input.session.parentID, project: chat.headers, agent: input.agent }),
       )

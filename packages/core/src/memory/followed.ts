@@ -23,7 +23,8 @@ import { MemoryPromptTable } from "./prompt.sql.js"
 // which step followed which search, or which message of the person, is read from the order of the chat's messages. It
 // runs only while capabilities say `recalls`, beside the chat and never in its way; CPP takes out what looks like a
 // secret before it keeps them (workspace reference `docs/reference/cpp-tools-api.md`, "Calls"): each row gets one try in the
-// background, dropped on failure; a restart may lose some.
+// background, dropped on failure; a restart may lose some. A chat that never had a search has nothing for its steps and
+// messages to follow: it is looked up once, and then nothing of it is read until a search comes.
 
 /** How long one call may take. */
 const TIMEOUT = "2 seconds"
@@ -32,6 +33,8 @@ const STEP = 4_000
 const PERSON = 2_000
 /** How many searches since the person's message before get their next one. */
 const SEARCHES = 10
+/** Chats held with whether they had a search; past it the oldest goes, and is looked up again. */
+const CHATS = 1_000
 
 export interface Interface {}
 
@@ -62,6 +65,25 @@ const layer = Layer.effect(
     const scope = yield* Effect.scope
 
     const recalls = catalogs.get().pipe(Effect.map((catalog) => catalog?.pacer?.memory?.recalls === true))
+
+    // Whether each chat had a search, as this process knows it: looked up once (`searchedEver`), and marked as each
+    // search comes, by its message (a start block's or a prompt's, `metadata.memory` or `metadata.memoryPrompt`) or its
+    // `recall` call. A prompt's search kept only in `memory_prompt` comes after a start block (`MemoryPrompt`).
+    const searched = new Map<SessionSchema.ID, boolean>()
+    const hold = (sessionID: SessionSchema.ID, value: boolean) => {
+      searched.delete(sessionID)
+      searched.set(sessionID, value)
+      if (searched.size > CHATS) searched.delete(searched.keys().next().value!)
+    }
+    /** Whether the chat had a search; looked up while this process does not know. */
+    const known = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+      const held = searched.get(sessionID)
+      if (held !== undefined) return held
+      const found = yield* searchedEver(sessionID)
+      // A search marked while the lookup ran is newer than what it saw.
+      if (!searched.has(sessionID)) hold(sessionID, found)
+      return searched.get(sessionID) === true
+    })
 
     /**
      * The chat's parent, for a subagent's calls (none for a lead or a chat no longer there), and its project: a search
@@ -97,10 +119,9 @@ const layer = Layer.effect(
 
     /** After a step: its text and calls go to the searches it was the first to see. */
     const stepped = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, messageID: SessionMessage.ID) {
-      if (!(yield* recalls)) return
-      const message = (yield* store.message(messageID))?.message
+      if (!(yield* recalls) || !(yield* known(sessionID))) return
       const seq = yield* seqOf(messageID)
-      if (message?.type !== "assistant" || seq === undefined) return
+      if (seq === undefined) return
       const before = yield* db
         .select({ id: SessionMessageTable.id, seq: SessionMessageTable.seq })
         .from(SessionMessageTable)
@@ -121,6 +142,8 @@ const layer = Layer.effect(
         ...(yield* blocks(sessionID, before?.seq ?? -1, seq)).map((block) => block.searched),
       ]
       if (!searches.length) return
+      const message = (yield* store.message(messageID))?.message
+      if (message?.type !== "assistant") return
       const step = cut(
         [
           ...message.content.flatMap((part) => (part.type === "text" && part.text ? [part.text] : [])),
@@ -159,7 +182,7 @@ const layer = Layer.effect(
 
     /** When the person writes: their message goes to each search since their message before, the newest 10. */
     const answered = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, messageID: SessionMessage.ID) {
-      if (!(yield* recalls)) return
+      if (!(yield* recalls) || !(yield* known(sessionID))) return
       const row = yield* db
         .select({
           seq: SessionMessageTable.seq,
@@ -272,6 +295,32 @@ const layer = Layer.effect(
       ]
     })
 
+    /** Whether the chat has a start block's or a prompt's message, or a `recall` call: the marks every search leaves. */
+    const searchedEver = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+      const message = yield* db
+        .select({ seq: SessionMessageTable.seq })
+        .from(SessionMessageTable)
+        .where(
+          and(
+            eq(SessionMessageTable.session_id, sessionID),
+            eq(SessionMessageTable.type, "synthetic"),
+            sql`coalesce(json_extract(${SessionMessageTable.data}, '$.metadata.memory'), json_extract(${SessionMessageTable.data}, '$.metadata.memoryPrompt')) is not null`,
+          ),
+        )
+        .limit(1)
+        .get()
+        .pipe(Effect.orDie)
+      if (message) return true
+      const call = yield* db
+        .select({ seq: SessionMessageTable.seq })
+        .from(SessionMessageTable)
+        .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "assistant"), calledRecall))
+        .limit(1)
+        .get()
+        .pipe(Effect.orDie)
+      return call !== undefined
+    })
+
     /** The completed `recall` calls of one step, or of the steps after `from` and before `to`. */
     const recallParts = Effect.fnUntraced(function* (
       sessionID: SessionSchema.ID,
@@ -288,10 +337,7 @@ const layer = Layer.effect(
             ...("only" in where
               ? [eq(SessionMessageTable.id, where.only)]
               : [gt(SessionMessageTable.seq, where.from), lt(SessionMessageTable.seq, where.to)]),
-            sql`(exists (select 1 from json_each(${SessionMessageTable.data}, '$.content') as part
-                  where json_extract(part.value, '$.name') = 'recall')
-              or exists (select 1 from ${SessionPartTable} where ${SessionPartTable.message_id} = ${SessionMessageTable.id}
-                  and json_extract(${SessionPartTable.data}, '$.name') = 'recall'))`,
+            calledRecall,
           ),
         )
         .all()
@@ -320,18 +366,50 @@ const layer = Layer.effect(
         Effect.forkIn(scope, { startImmediately: true }),
         Effect.asVoid,
       )
-    yield* bus.subscribe([SessionEvent.Step.Ended, SessionEvent.InboxDelivered]).pipe(
-      Stream.runForEach((event) =>
-        event.type === "session.step.ended"
-          ? handle(stepped(event.data.sessionID, event.data.assistantMessageID))
-          : handle(answered(event.data.sessionID, event.data.inboxID)),
-      ),
-      Effect.forkScoped({ startImmediately: true }),
-    )
+    yield* bus
+      .subscribe([
+        SessionEvent.Step.Ended,
+        SessionEvent.InboxDelivered,
+        SessionEvent.Synthetic,
+        SessionEvent.Tool.Input.Started,
+        SessionEvent.Moved,
+        SessionEvent.Deleted,
+      ])
+      .pipe(
+        Stream.runForEach((event) => {
+          const sessionID = event.data.sessionID
+          if (event.type === "session.synthetic") {
+            const metadata = event.data.metadata
+            if (metadata?.memory !== undefined || metadata?.memoryPrompt !== undefined) hold(sessionID, true)
+            return Effect.void
+          }
+          if (event.type === "session.tool.input.started") {
+            if (event.data.name === "recall") hold(sessionID, true)
+            return Effect.void
+          }
+          // A chat that moved may have searched where it was: it is looked up again.
+          if (event.type === "session.moved" || event.type === "session.deleted") {
+            searched.delete(sessionID)
+            return Effect.void
+          }
+          // A chat known never to have searched: nothing to look up, and no fiber.
+          if (searched.get(sessionID) === false) return Effect.void
+          return event.type === "session.step.ended"
+            ? handle(stepped(sessionID, event.data.assistantMessageID))
+            : handle(answered(sessionID, event.data.inboxID))
+        }),
+        Effect.forkScoped({ startImmediately: true }),
+      )
 
     return Service.of({})
   }),
 )
+
+/** A step that called `recall`: in its row, or, once written as parts, in the part table. */
+const calledRecall = sql`(exists (select 1 from json_each(${SessionMessageTable.data}, '$.content') as part
+    where json_extract(part.value, '$.name') = 'recall')
+  or exists (select 1 from ${SessionPartTable} where ${SessionPartTable.message_id} = ${SessionMessageTable.id}
+    and json_extract(${SessionPartTable.data}, '$.name') = 'recall'))`
 
 function cut(text: string, most: number) {
   return [...text].slice(0, most).join("")

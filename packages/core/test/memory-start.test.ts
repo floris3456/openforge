@@ -56,7 +56,7 @@ import { TestClock } from "effect/testing"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { testEffect } from "./lib/effect"
 import { promptLocationNode } from "./fixture/prompt-location"
-import { gitBoundNode } from "./fixture/location"
+import { gitBoundNode, locationNode } from "./fixture/location"
 import { permissionLayer } from "./lib/permission"
 import { settle, until } from "./pacer/fake-tools"
 import { texts } from "./pacer/memory-harness"
@@ -825,6 +825,31 @@ describe("MemoryStart while the server's memory comes and goes", () => {
         yield* start.ensure(input)
         expect(lookups.count).toBeGreaterThan(0)
       }).pipe(Effect.provide(AppNodeBuilder.build(MemoryStart.node, replacements)))
+    }),
+  )
+
+  it.live("a step of a chat in no project looks nothing of it up, for its block or its prompts", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      const info = yield* h.session.get(h.sessionID).pipe(Effect.orDie)
+      const input = { session: info, agent: "build", recall: true, remember: true, task: true }
+      const ensure = (place: LayerNode.Replacements) =>
+        Effect.gen(function* () {
+          const start = yield* MemoryStart.Service
+          lookups.count = 0
+          yield* start.ensure(input)
+          return lookups.count
+        }).pipe(
+          // Built afresh: the file's own layers hold the git checkout's location.
+          Effect.provide(AppNodeBuilder.build(MemoryStart.node, [...replacements, ...place]), { local: true }),
+        )
+      // A server that builds blocks, and one that answers prompts too.
+      for (const catalog of [today(), catalogOf(true, { plans: false })]) {
+        pacer.catalog = catalog
+        // Outside git: 0.0.102 looked up the chat's block, its steps and its prompts first, at every step.
+        expect(yield* ensure([locationNode("/project")])).toBe(0)
+        expect(yield* ensure([])).toBeGreaterThan(0)
+      }
     }),
   )
 
@@ -1652,6 +1677,33 @@ describe("MemoryFollowed through the runner", () => {
         expect(people().filter((recall) => recall === second.recall)).toHaveLength(1)
         expect(people()).toHaveLength(11)
       }),
+  )
+
+  it.live("a chat that never searched is looked up once; then its steps and the person's messages look nothing up", () =>
+    Effect.gen(function* () {
+      // Memory that keeps recall logs and serves no tools: the chat gets no block and has no recall, so no search.
+      const quiet = (recalls: boolean) => {
+        const catalog = catalogOf(true, { prompt: false, plans: false, tools: false })
+        return { ...catalog, pacer: { ...catalog.pacer!, memory: { ...catalog.pacer!.memory!, recalls } } }
+      }
+      const lookedUp = (recalls: boolean) =>
+        Effect.gen(function* () {
+          const h = yield* setup({ catalog: quiet(recalls) })
+          yield* h.llm.push(TestLLM.text("Hello.", "hello"))
+          yield* h.prompt("hello?")
+          yield* Effect.sleep("30 millis")
+          lookups.count = 0
+          yield* h.llm.push(step("Looking.", ["echo", { text: "one" }]), TestLLM.text("Done.", "done"))
+          yield* h.prompt("zebra?")
+          yield* h.llm.push(TestLLM.text("Ok.", "ok"))
+          yield* h.prompt("Thanks.")
+          yield* Effect.sleep("30 millis")
+          expect(h.afters()).toEqual([])
+          return lookups.count
+        })
+      // With recall logs on, what followed adds no lookup to the chat's own: 0.0.102 made up to seven a step.
+      expect(yield* lookedUp(true)).toBe(yield* lookedUp(false))
+    }),
   )
 
   it.live("sends nothing while capabilities do not say recalls", () =>

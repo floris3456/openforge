@@ -39,7 +39,8 @@ import { catalogOf, endpointAt, key } from "../memory/fixture"
 
 // openforge's idle notice (workspace reference `docs/reference/goals-board-api.md`, "openforge's idle notice") through
 // the real session service, execution and runner: a fake CPP records each `POST /pacer/v1/chats/idle`, and can hold its
-// answer forever to show the chat never waits on it.
+// answer forever to show the chat never waits on it. CPP ends a chat's stretch itself at an answer that ends the turn,
+// so a notice goes only where it may still count the chat as working.
 
 const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer(), tempGlobalLayer))
 
@@ -77,20 +78,24 @@ const fakeCpp = Effect.acquireRelease(
   (cpp) => Effect.promise(() => cpp.server.stop(true)),
 )
 
-/** The chat's agent, as openforge's plugins leave it. */
-const agents = makeLocationNode({
-  name: "test/pacer-idle-agents",
-  layer: Layer.effectDiscard(
-    Agent.Service.use((agents) =>
-      agents.transform((editor) => {
-        editor.update(Agent.ID.make("build"), (agent) => {
-          agent.mode = "primary"
-        })
-      }),
+/** The chat's agent, as openforge's plugins leave it; with `steps`, its step allowance. */
+const agentsWith = (steps?: number) =>
+  makeLocationNode({
+    name: `test/pacer-idle-agents-${steps ?? "any"}`,
+    layer: Layer.effectDiscard(
+      Agent.Service.use((agents) =>
+        agents.transform((editor) => {
+          editor.update(Agent.ID.make("build"), (agent) => {
+            agent.mode = "primary"
+            if (steps !== undefined) agent.steps = steps
+          })
+        }),
+      ),
     ),
-  ),
-  deps: [Agent.node],
-})
+    deps: [Agent.node],
+  })
+const agents = agentsWith()
+const oneStep = agentsWith(1)
 
 const nodes = LayerNode.group([
   Database.node,
@@ -106,7 +111,13 @@ const nodes = LayerNode.group([
 ])
 
 /** The services over the shared database, with CPP at `origin` and the chat's model of `provider`. */
-const start = (input: { readonly origin: string; readonly provider: string; readonly catalog: PacerModels.Catalog }) =>
+const start = (input: {
+  readonly origin: string
+  readonly provider: string
+  readonly catalog: PacerModels.Catalog
+  /** Whether the chat's agent has one step, so that its first step is its last. */
+  readonly oneStep?: boolean
+}) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     const llm = yield* TestLLM.Test
@@ -120,7 +131,7 @@ const start = (input: { readonly origin: string; readonly provider: string; read
         Database.node.replace(Layer.succeed(Database.Service, database)),
         Global.node.replace(Layer.succeed(Global.Service, global)),
         LayerNodePlatform.llmClient.replace(ServiceClient.llm(Layer.succeed(LLMClient.Service, llm))),
-        PluginSupervisor.node.replace(agents),
+        PluginSupervisor.node.replace(input.oneStep ? oneStep : agents),
         offlineModels,
         SessionRunnerModel.node.replace(
           Layer.succeed(SessionRunnerModel.Service, {
@@ -193,14 +204,62 @@ const begun = (id: string) => [LLMEvent.textStart({ id }), LLMEvent.textDelta({ 
 
 const invalid = () => new AIError({ reason: new InvalidRequestError({ message: "Invalid request" }) })
 
+/**
+ * A turn whose last answer ends in a tool call: the agent's last allowed step asks for no tool, and the model calls one
+ * anyway. CPP still counts the chat as working after such an answer, until a notice or its next request.
+ */
+const lastStepCalls = (h: Effect.Success<ReturnType<typeof start>>, sessionID: Session.ID, text: string) =>
+  Effect.gen(function* () {
+    const ended = h.events.of(SessionEvent.Step.Ended).length
+    yield* h.llm.push(TestLLM.toolCall(`call-${text}`, "read", { path: "README.md" }))
+    yield* h.sessions.prompt({ sessionID, text, resume: false })
+    yield* h.sessions.resume(sessionID)
+    expect(h.events.of(SessionEvent.Step.Ended).slice(ended).map((event) => event.data.finish)).toEqual(["tool-calls"])
+  })
+
 describe("the idle notice", () => {
-  it.live(
-    "a turn that ended, a stop by the person and a failure each send one, in the chat's name, with the time",
-    () =>
-      Effect.gen(function* () {
-        const cpp = yield* fakeCpp
-        const h = yield* start({ origin: cpp.origin, provider: cppModel, catalog: goals() })
-        const chat = yield* h.create()
+  it.live("a turn whose answer ended it sends none: CLIProxyPacer ended the chat's stretch with that answer", () =>
+    Effect.gen(function* () {
+      const cpp = yield* fakeCpp
+      const h = yield* start({ origin: cpp.origin, provider: cppModel, catalog: goals() })
+      const chat = yield* h.create()
+      yield* h.llm.push(TestLLM.text("Done.", "done"))
+      yield* h.sessions.prompt({ sessionID: chat.id, text: "hello", resume: false })
+      yield* h.sessions.resume(chat.id)
+      yield* h.llm.push(TestLLM.toolCall("call-1", "read", { path: "README.md" }), TestLLM.text("Read it.", "read"))
+      yield* h.sessions.prompt({ sessionID: chat.id, text: "read it", resume: false })
+      yield* h.sessions.resume(chat.id)
+      expect(h.events.of(SessionEvent.Step.Ended).map((event) => event.data.finish)).toEqual([
+        "stop",
+        "tool-calls",
+        "stop",
+      ])
+      expect(h.events.of(SessionEvent.Execution.Succeeded)).toHaveLength(2)
+      yield* settle
+      expect(cpp.notices).toEqual([])
+    }),
+  )
+
+  it.live("a turn whose last answer ended in a tool call sends one: CLIProxyPacer still counts the chat as working", () =>
+    Effect.gen(function* () {
+      const cpp = yield* fakeCpp
+      const h = yield* start({ origin: cpp.origin, provider: cppModel, catalog: goals(), oneStep: true })
+      const chat = yield* h.create()
+      const before = Date.now()
+      yield* lastStepCalls(h, chat.id, "hello")
+      yield* arrived(cpp.notices, 1)
+      expect(cpp.notices[0]).toMatchObject({ session: PacerSessionID.make(chat.id), authorization: `Bearer ${key}` })
+      expect((cpp.notices[0]?.body as { at: number }).at).toBeGreaterThanOrEqual(before)
+      yield* settle
+      expect(cpp.notices).toHaveLength(1)
+    }),
+  )
+
+  it.live("a stop by the person and a failure each send one, in the chat's name, with the time", () =>
+    Effect.gen(function* () {
+      const cpp = yield* fakeCpp
+      const h = yield* start({ origin: cpp.origin, provider: cppModel, catalog: goals() })
+      const chat = yield* h.create()
         const expected = (at: { readonly before: number; readonly after: number }) => {
           const notice = cpp.notices.at(-1)!
           expect(notice).toMatchObject({
@@ -214,16 +273,8 @@ describe("the idle notice", () => {
           expect(sent).toBeLessThanOrEqual(at.after)
         }
 
-        // A turn that ended.
-        let before = Date.now()
-        yield* h.llm.push(TestLLM.text("Done.", "done"))
-        yield* h.sessions.prompt({ sessionID: chat.id, text: "hello", resume: false })
-        yield* h.sessions.resume(chat.id)
-        yield* arrived(cpp.notices, 1)
-        expected({ before, after: Date.now() })
-
         // The person stopped it, mid-answer.
-        before = Date.now()
+        let before = Date.now()
         yield* h.llm.push(TestLLM.hangAfter(...begun("working")))
         yield* h.sessions.prompt({ sessionID: chat.id, text: "go on", resume: false })
         const steps = h.events.of(SessionEvent.Step.Started).length
@@ -231,7 +282,7 @@ describe("the idle notice", () => {
         while (h.events.of(SessionEvent.Step.Started).length === steps) yield* Effect.promise(() => Bun.sleep(5))
         expect(yield* h.sessions.interrupt(chat.id)).toBe(true)
         yield* Fiber.await(running)
-        yield* arrived(cpp.notices, 2)
+        yield* arrived(cpp.notices, 1)
         expected({ before, after: Date.now() })
         expect(
           h.events.of(SessionEvent.Execution.Interrupted).map((event) => [event.data.sessionID, event.data.reason]),
@@ -242,13 +293,13 @@ describe("the idle notice", () => {
         yield* h.llm.push(TestLLM.failAfter(invalid(), ...begun("partial")))
         yield* h.sessions.prompt({ sessionID: chat.id, text: "once more", resume: false })
         expect((yield* h.sessions.resume(chat.id).pipe(Effect.exit))._tag).toBe("Failure")
-        yield* arrived(cpp.notices, 3)
+        yield* arrived(cpp.notices, 2)
         expected({ before, after: Date.now() })
         expect(h.events.of(SessionEvent.Execution.Failed)).toHaveLength(1)
 
         yield* settle
-        expect(cpp.notices).toHaveLength(3)
-      }),
+        expect(cpp.notices).toHaveLength(2)
+    }),
   )
 
   it.live("a subagent's chat sends its own, by its own id", () =>
@@ -257,9 +308,9 @@ describe("the idle notice", () => {
       const h = yield* start({ origin: cpp.origin, provider: cppModel, catalog: goals() })
       const lead = yield* h.create()
       const child = yield* h.create(lead.id)
-      yield* h.llm.push(TestLLM.text("Found it.", "found"))
+      yield* h.llm.push(TestLLM.failAfter(invalid(), ...begun("partial")))
       yield* h.sessions.prompt({ sessionID: child.id, text: "look", resume: false })
-      yield* h.sessions.resume(child.id)
+      yield* h.sessions.resume(child.id).pipe(Effect.exit)
       yield* arrived(cpp.notices, 1)
       expect(cpp.notices[0]?.session).toBe(PacerSessionID.make(child.id))
       yield* settle
@@ -271,16 +322,15 @@ describe("the idle notice", () => {
     Effect.gen(function* () {
       for (const input of [
         { provider: "anthropic", catalog: goals() },
-        { provider: cppModel, catalog: catalogOf(true) },
+        // This fake server has no tools list, as `goals` says.
+        { provider: cppModel, catalog: catalogOf(true, { tools: false }) },
         { provider: cppModel, catalog: catalogOf(false) },
         { provider: cppModel, catalog: catalogOf("no pacer") },
       ]) {
         const cpp = yield* fakeCpp
-        const h = yield* start({ origin: cpp.origin, ...input })
+        const h = yield* start({ origin: cpp.origin, ...input, oneStep: true })
         const chat = yield* h.create()
-        yield* h.llm.push(TestLLM.text("Done.", "done"))
-        yield* h.sessions.prompt({ sessionID: chat.id, text: "hello", resume: false })
-        yield* h.sessions.resume(chat.id)
+        yield* lastStepCalls(h, chat.id, "hello")
         yield* settle
         expect({ ...input, sent: cpp.notices.length }).toEqual({ ...input, sent: 0 })
       }
@@ -291,13 +341,11 @@ describe("the idle notice", () => {
     Effect.gen(function* () {
       const cpp = yield* fakeCpp
       cpp.state.hang = true
-      const h = yield* start({ origin: cpp.origin, provider: cppModel, catalog: goals() })
+      const h = yield* start({ origin: cpp.origin, provider: cppModel, catalog: goals(), oneStep: true })
       const chat = yield* h.create()
       for (const turn of ["one", "two"]) {
-        yield* h.llm.push(TestLLM.text("Done.", `done-${turn}`))
-        yield* h.sessions.prompt({ sessionID: chat.id, text: `turn ${turn}`, resume: false })
         const started = Date.now()
-        yield* h.sessions.resume(chat.id)
+        yield* lastStepCalls(h, chat.id, `turn ${turn}`)
         yield* h.sessions.wait(chat.id)
         expect(Date.now() - started).toBeLessThan(2_000)
       }

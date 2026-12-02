@@ -48,8 +48,11 @@ export function SubagentsTab(props: { sessionID: string }) {
   // The session route remounts on navigation, so the filter lives in TUI memory and only ctrl+a changes it.
   const [filter, updateFilter] = useStorage().memory("subagents-filter", { initial: { active: true } })
 
+  // A closed composer, or another tab, lists nothing, so it never reads every session (upstream 2.4).
   const children = createMemo(() =>
-    data.session.list().filter((child: SessionInfo) => child.parentID === props.sessionID),
+    composer.active("subagents")
+      ? data.session.list().filter((child: SessionInfo) => child.parentID === props.sessionID)
+      : [],
   )
   const entries = createMemo<SubagentEntry[]>(() => {
     const jobs = data.job.list(data.session.root(props.sessionID))

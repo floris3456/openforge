@@ -83,7 +83,8 @@ test("the shown project's own theme wins over the global one, which wins over th
 })
 
 test("with no global theme the default shows, and a project's own theme still wins", async () => {
-  await using view = await mount({ projects: { proj_a: { theme: { name: "nord" } } } })
+  // The test fixture gives every TUI the classic theme as its global one unless told otherwise; this one has none.
+  await using view = await mount({ theme: { name: undefined }, projects: { proj_a: { theme: { name: "nord" } } } })
   expect(view.themes.selected).toBe("opencode")
   view.themes.show({ project })
   expect(view.themes.selected).toBe("nord")

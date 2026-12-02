@@ -341,6 +341,16 @@ describe("ConfigNormalize", () => {
     ])
   })
 
+  test("maps the media tools' old experimental names in native rules", () => {
+    const rule = { action: "experimental_image_generate", resource: "*", effect: "deny" }
+    const result = normalized({
+      permissions: [rule],
+      agents: { build: { permissions: [{ ...rule, action: "experimental_video_generate" }] } },
+    }).encoded
+    expect(result.permissions).toEqual([{ ...rule, action: "generate_image" }])
+    expect(result.agents).toMatchObject({ build: { permissions: [{ ...rule, action: "generate_video" }] } })
+  })
+
   test.each(["agent", "mode"])("preserves legacy %s permission source order", (key) => {
     const build = {
       tools: { write: false, read: true },
@@ -475,6 +485,29 @@ describe("ConfigNormalize", () => {
     expect(Schema.decodeUnknownSync(Info)(result.encoded).mcp?.servers?.example?.codemode).toBeUndefined()
   })
 
+  test("reads snake_case oauth keys on legacy remote MCP servers (#55335)", () => {
+    const oauth = (value: Record<string, unknown>) =>
+      Schema.decodeUnknownSync(Info)(
+        normalized({ mcp: { example: { type: "remote", url: "https://example.com/mcp", oauth: value } } }).encoded,
+      ).mcp?.servers?.example
+    expect(
+      oauth({
+        client_id: "client",
+        client_secret: "secret",
+        callback_port: 19876,
+        redirect_uri: "http://127.0.0.1/cb",
+      }),
+    ).toMatchObject({
+      oauth: {
+        client_id: "client",
+        client_secret: "secret",
+        callback_port: 19876,
+        redirect_uri: "http://127.0.0.1/cb",
+      },
+    })
+    expect(oauth({ clientId: "camel", client_id: "snake" })).toMatchObject({ oauth: { client_id: "camel" } })
+  })
+
   test("expands numeric MCP timeouts to every phase", () => {
     const result = normalized({
       mcp: {
@@ -587,7 +620,7 @@ describe("ConfigNormalize", () => {
         experimental: {
           portable_shell_scanner: true,
           todo: true,
-          media_blob: true,
+          recommended_api: true,
           part_rows: true,
           image_generate: { model: "openai/gpt-image-2" },
           subagent_depth: 0,
@@ -599,7 +632,7 @@ describe("ConfigNormalize", () => {
       experimental: {
         portable_shell_scanner: true,
         todo: true,
-        media_blob: true,
+        recommended_api: true,
         part_rows: true,
         image_generate: { model: { providerID: "openai", model: "gpt-image-2" } },
         subagent_depth: 0,
@@ -634,14 +667,26 @@ describe("ConfigNormalize", () => {
     }
   })
 
-  test("normalizes every registered flag as a boolean", () => {
+  test("normalizes flag booleans and keeps automations at the top level", () => {
     const result = normalized({
-      experimental: { todo: true, video_generate: false, automations: "yes", full_codemode: true },
+      automations: false,
+      experimental: {
+        todo: true,
+        recommended_api: false,
+        artifacts: "yes",
+        full_codemode: true,
+        automations: false,
+        schedules: false,
+      },
     })
-    expect(result.encoded.experimental).toEqual({ todo: true, video_generate: false, full_codemode: true })
+    expect(result.encoded.automations).toBe(false)
+    expect(result.encoded.experimental).toEqual({ todo: true, recommended_api: false, full_codemode: true })
     expect(result.diagnostics.map((item) => [item.kind, item.path])).toEqual([
-      ["invalid", ["experimental", "automations"]],
+      ["removed", ["experimental", "automations"]],
+      ["removed", ["experimental", "schedules"]],
+      ["invalid", ["experimental", "artifacts"]],
     ])
+    expect(normalized({ experimental: { automations: false, schedules: false } }).encoded).toEqual({})
   })
 
   test("accepts deprecated codemode_vm and ignores retired codemodeVm without diagnostics", () => {

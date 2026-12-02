@@ -581,7 +581,8 @@ describe("settings (section 4)", () => {
     // → on the row it opened at: misses only, written to this TUI's config, and the partial reuse's card goes.
     await until(() => setup.app.renderer.currentFocusedRenderable !== null, 2_000, "the dialog's focus")
     setup.app.mockInput.pressArrow("right")
-    await setup.frame((frame) => /Cache notices for +misses only/.test(frame))
+    // The row being changed shows its value between ‹ ›, as upstream 2.4's settings rows do.
+    await setup.frame((frame) => /Cache notices for +(‹ )?misses only/.test(frame))
     expect(setup.config().cliproxypacer).toEqual({ notices: { kinds: "misses" } })
     setup.dialog.clear()
     await setup.frame((frame) => frame.includes("Cache miss · 152K") && !frame.includes("Partly reused"))

@@ -257,6 +257,7 @@ const replacements = [
   Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
   SessionRunnerModel.node.replace(
     Layer.mock(SessionRunnerModel.Service)({
+      select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
       resolve: (session) => {
         const found = session.model && byID.get(String(session.model.id))
         return found

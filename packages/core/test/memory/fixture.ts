@@ -353,7 +353,7 @@ export const codeModeList =
 export const codeModeRoots = (registry: Tool.Interface) =>
   Effect.runSync(
     registry
-      .snapshot([])
+      .snapshot()
       .pipe(
         Effect.map((set) =>
           (set.codeModeCatalog?.tools ?? []).flatMap((entry) => (entry.type === "tool" ? [entry.name] : [])),

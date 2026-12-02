@@ -1,8 +1,9 @@
+import { Permission } from "@opencode/core/permission"
 import { expect } from "bun:test"
 import { Automation } from "@opencode/core/automation"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
-import { Config } from "@opencode/core/config"
+import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -14,27 +15,19 @@ import { ArtifactTools } from "@opencode/core/tool/plugin/artifact"
 import { AutomationTools } from "@opencode/core/tool/plugin/automation"
 import { McpResourceTools } from "@opencode/core/tool/plugin/mcp-resource"
 import { OpenCodeTools } from "@opencode/core/tool/plugin/opencode"
-import { Document, Info } from "@opencode/schema/config"
-import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Model } from "@opencode/schema/model"
 import { Effect, Layer } from "effect"
 import { testEffect } from "./lib/effect"
 import { toolIdentity } from "./lib/tool"
 import { PluginTestLayer } from "./plugin/fixture"
 
-const it = testEffect(PluginTestLayer)
+// Flags read config once a config event reaches them, so the artifacts flag is turned on where the layer is built.
+const it = testEffect(PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "artifacts"))))
 
 // Google's Antigravity backend answers a fake 429 to a system instruction that names `tools.opencode.`; the names the
 // model sees say openforge (the owner's decision of 2026-11-05).
 it.effect("the model sees openforge's own tools under openforge, never opencode", () =>
   Effect.gen(function* () {
-    const config = yield* Config.Test
-    yield* config.setEntries([
-      new Document({
-        type: "document",
-        info: new Info({ experimental: new ConfigExperimental.Info({ artifacts: true, automations: true }) }),
-      }),
-    ])
     const plugins = yield* Plugin.Service
     const host = yield* PluginHost.make(plugins, "test")
     yield* OpenCodeTools.Plugin.effect(host)
@@ -56,7 +49,7 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
       messages: [],
       options: {},
       agent: toolIdentity.agent,
-      tools: {},
+      tools: { execute: { description: "execute", input: {} } },
     })
     const system = event.system.map((part) => part.text).join("\n")
     const rendered = CodeModeInstructions.render(catalog)
@@ -65,21 +58,21 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
     expect(catalog.namespaces.map((namespace) => namespace.name)).not.toContain("opencode")
     expect(catalog.namespaces.flatMap((namespace) => namespace.entries.map((entry) => entry.path))).toEqual(
       expect.arrayContaining([
-        "openforge.session_move",
+        "openforge.session.move",
         "openforge.models",
         "openforge.list_mcp_resources",
         "openforge.artifact_create",
-        "openforge.automation_create",
+        "automation.create",
       ]),
     )
     expect(rendered).toContain("- openforge (")
     expect(rendered).not.toMatch(/\bopencode\b/)
-    expect(system).toContain("tools.openforge.session_move")
+    expect(system).toContain("tools.openforge.session.move")
     expect(system).not.toContain("tools.opencode.")
     // Direct names, as a model without Code Mode gets them.
-    const direct = (yield* registry.snapshot([{ action: "execute", resource: "*", effect: "deny" }])).definitions.map(
-      (tool) => tool.name,
-    )
+    const direct = (yield* registry.snapshot(
+      Permission.Policy.fromRules([{ action: "execute", resource: "*", effect: "deny" }]),
+    )).definitions.map((tool) => tool.name)
     expect(direct).toContain("openforge_session_move")
     expect(direct.filter((name) => name.startsWith("opencode"))).toEqual([])
   }),

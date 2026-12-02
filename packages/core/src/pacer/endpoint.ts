@@ -22,6 +22,7 @@ import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
+import { App } from "../app.js"
 import { Bus } from "../bus.js"
 import { Config } from "../config.js"
 import { Credential } from "../credential.js"
@@ -395,6 +396,7 @@ export function configured(options?: Config.Options) {
       WellKnown.node,
       AppProcess.node,
       KV.node,
+      App.node,
       httpClient,
     ],
   })

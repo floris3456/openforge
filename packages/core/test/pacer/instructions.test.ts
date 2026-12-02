@@ -56,7 +56,10 @@ const model = SessionRunnerModel.resolved(
     limit: { context: 200_000, output: 32_000 },
   },
 )
-const models = Layer.mock(SessionRunnerModel.Service)({ resolve: () => Effect.succeed(model) })
+const models = Layer.mock(SessionRunnerModel.Service)({
+  select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
+  resolve: () => Effect.succeed(model),
+})
 const builtins = Layer.mock(InstructionBuiltIns.Service, { load: () => Effect.succeed(Instructions.empty) })
 const discovery = Layer.mock(InstructionDiscovery.Service, {
   project: false,

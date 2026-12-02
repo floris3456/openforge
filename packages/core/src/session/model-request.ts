@@ -112,6 +112,11 @@ export interface Input {
    * warm chat's changes calls so (`SessionPromptStart`).
    */
   readonly start?: string
+  /**
+   * openforge: a request outside the chat's history (Code Mode's llm()) keeps its own system and tools, never the chat's
+   * recorded start (`SessionPromptStart`).
+   */
+  readonly alone?: boolean
   readonly messages: Array<SessionRequestMessage>
   readonly toolChoice?: LLM.LLMRequestInput["toolChoice"]
   /** Only the durable runner may use a stateful WebSocket. */
@@ -446,7 +451,8 @@ export const layer = Layer.effect(
       }
       // A chat recorded before the system parts were builds this step's start as 0.0.50 did, from its record: the
       // bytes 0.0.50 sent, so the upgrade costs no cache (`SessionPromptStart.legacy`).
-      const legacy = Option.isSome(starts) ? yield* starts.value.legacy({ ...chat, kind }) : undefined
+      const legacy =
+        Option.isSome(starts) && input.alone !== true ? yield* starts.value.legacy({ ...chat, kind }) : undefined
       // Hooks change the parts list in place; the start as it is now takes it as it came.
       const parts = legacy === undefined ? input.system : [...input.system]
       // Hooks see the default output limit and may change or remove it. Titles and generate keep the provider default,
@@ -494,17 +500,18 @@ export const layer = Layer.effect(
             )
       // A warm chat sends its start as recorded at its latest cold point, every system part and tool definition as
       // they were sent then, whatever changed since (`SessionPromptStart`).
-      const start = Option.isSome(starts)
-        ? yield* starts.value.resolve({
-            kind,
-            ...chat,
-            system: shaped.system,
-            definitions: sending.sent,
-            prompt: input.start !== undefined,
-            moved: PacerOffer.codemode(yield* pacerTools.known()),
-            ...(current ? { now: { system: current.shaped.system, definitions: current.sent } } : {}),
-          })
-        : { system: shaped.system, definitions: sending.sent }
+      const start =
+        Option.isSome(starts) && input.alone !== true
+          ? yield* starts.value.resolve({
+              kind,
+              ...chat,
+              system: shaped.system,
+              definitions: sending.sent,
+              prompt: input.start !== undefined,
+              moved: PacerOffer.codemode(yield* pacerTools.known()),
+              ...(current ? { now: { system: current.shaped.system, definitions: current.sent } } : {}),
+            })
+          : { system: shaped.system, definitions: sending.sent }
       const reshaped = current?.reshaped ?? sending.reshaped
       // Calls run the current tools; a recorded one no longer offered is kept, so its call answers that it is
       // unavailable, or runs from Code Mode when it moved there.
@@ -567,10 +574,8 @@ export const layer = Layer.effect(
         cache: model.cache?.ttl === undefined ? undefined : { ttl: model.cache.ttl },
         system: [...start.system],
         messages: images ? ImageBudget.bound(supported, ImageFit.requestLimits(images)) : boundImages(supported),
-        tools: start.definitions.map((t) => ({
-          ...t,
-          freeform: t.freeform && model.capabilities.freeform?.includes(t.freeform.type) ? t.freeform : undefined,
-        })),
+        // The AI package decides each tool's freeform format from the model's capabilities.
+        tools: [...start.definitions],
         toolChoice: input.toolChoice,
         ...generation,
         providerOptions: Object.keys(providerOptions).length === 0 ? undefined : providerOptions,

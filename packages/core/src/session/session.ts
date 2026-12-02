@@ -12,7 +12,14 @@ import { Instance } from "../instance/service.js"
 import { KV } from "../kv.js"
 import { ShellResult } from "../shell/result.js"
 import type { Skill } from "../skill.js"
-import { BusyError, CompactionConflictError, InboxConflictError, NotFoundError, PromptConflictError } from "./error.js"
+import {
+  BusyError,
+  CompactionConflictError,
+  InboxConflictError,
+  NotFoundError,
+  PromptConflictError,
+  ShellStartError,
+} from "./error.js"
 import { SessionEvent } from "./event.js"
 import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
@@ -97,6 +104,10 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { agent: Agent.ID },
   ) {
     const session = yield* get(sessionID)
+    // Without a stored agent the Session runs as its Location's default, which its last step records.
+    const current =
+      session.agent ?? (yield* store.lastAssistantAfter({ sessionID }).pipe(Effect.orElseSucceed(() => undefined)))?.agent
+    if (current === input.agent) return
     yield* bus.publish(SessionEvent.AgentSelected, { sessionID, agent: input.agent, previous: session.agent })
   })
   const switchModel = Effect.fn("Session.switchModel")(function* (
@@ -207,9 +218,12 @@ export const make = Effect.fn("Session.make")(function* () {
             description: input.command,
             metadata: { source: "shell", state: "error" },
             resume: false,
-          }),
+          }).pipe(
+            Effect.catchTag("Session.NotFoundError", () => Effect.void),
+            Effect.orDie,
+          ),
         ),
-        Effect.orDie,
+        Effect.mapError((error) => new ShellStartError({ sessionID, message: error.message })),
       )
       const pending = { sessionID, notificationID: SessionMessage.ID.create(), shell: started.info }
       yield* bus.publish(

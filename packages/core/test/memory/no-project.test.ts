@@ -54,7 +54,7 @@ import { Snapshot } from "@opencode/core/snapshot"
 import { Tool } from "@opencode/core/tool"
 import { Node, makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Context, Duration, Effect, Layer, LayerMap, Schema, SubscriptionRef } from "effect"
+import { Context, Duration, Effect, Layer, Schema, SubscriptionRef } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { initRepo } from "../fixture/git"
 import { promptLocationNode } from "../fixture/prompt-location"
@@ -113,6 +113,7 @@ const testLLM = TestLLM.testLayer({
 })
 const model = LanguageModel.make({ id: "fake-model", provider: "fake", route: OpenAIChat.route })
 const models = Layer.mock(SessionRunnerModel.Service)({
+  select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: () =>
     Effect.succeed(
       SessionRunnerModel.resolved(model, {
@@ -164,7 +165,7 @@ const projectLocations = makeGlobalNode({
       const bus = yield* Bus.Service
       const store = yield* SessionStore.Service
       const projects = yield* Project.Service
-      const map: Context.Service.Shape<typeof LocationServiceMap.Service> = yield* LayerMap.make(
+      const map: Context.Service.Shape<typeof LocationServiceMap.Service> = yield* LocationServiceMap.make(
         (ref: Location.Ref) =>
           LayerNode.compile(
             LayerNode.group([PluginHooks.node, Image.node, Skill.node, Plugin.node, PacerProject.node]),
@@ -225,7 +226,7 @@ const layerAt = (
     Effect.gen(function* () {
       const runner = yield* SessionRunner.Service
       const drain = (sessionID: Session.ID, force: boolean): Effect.Effect<void, SessionRunner.RunError> =>
-        runner.drain({ sessionID, force }).pipe(Effect.asVoid)
+        runner.drain({ sessionID, at: { _tag: "Fresh", forced: force } }).pipe(Effect.asVoid)
       const coordinator = yield* SessionRunCoordinator.make<Session.ID, SessionRunner.RunError>({ drain })
       return SessionExecution.Service.of({
         active: coordinator.active,
@@ -320,7 +321,7 @@ const firstRequest = (directory: string) =>
     const started = requests.length
     yield* session.prompt({ sessionID, text: "hello", resume: false }).pipe(Effect.andThen(session.resume(sessionID)))
     const registry = yield* Tool.Service
-    const catalog = (yield* registry.snapshot([])).codeModeCatalog
+    const catalog = (yield* registry.snapshot()).codeModeCatalog
     return {
       git: location.vcs?.type === "git",
       request: requests[started],

@@ -69,7 +69,11 @@ describe("agents' identities and the tools", () => {
         Effect.provide(LocationServiceMap.Service.get(Location.Ref.make({ directory: AbsolutePath.make(repo) }))),
       )
       expect(lists.map((list) => list.agent)).toContain("build")
-      expect(lists.every((list) => list.definitions.length > 0)).toBe(true)
+      // The title and summary agents deny every tool, execute too since upstream 2.4's permission policies: they get none.
+      expect(lists.filter((list) => list.definitions.length === 0).map((list) => list.agent)).toEqual([
+        "title",
+        "summary",
+      ])
       for (const list of lists)
         for (const definition of list.definitions)
           expect({

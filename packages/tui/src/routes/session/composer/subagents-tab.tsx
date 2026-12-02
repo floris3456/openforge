@@ -16,12 +16,15 @@ import { openRowHelp } from "../../../ui/row-help"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
 import { useRetryWait } from "../../../util/retry-wait"
 import { useTitleColour } from "../../../pacer/title-colour"
+import { ownedJobs } from "../../../util/session"
 
 interface SubagentEntry {
   sessionID: string
   agent: string
   title: string
   status: string
+  // Running jobs in its tree. A subagent stays active while any of them runs.
+  jobs: string[]
 }
 
 // openforge (workspace spec `docs/specs/nested-agents.md`, section 3): the list holds the shown chat's own children, one
@@ -45,11 +48,15 @@ export function SubagentsTab(props: { sessionID: string }) {
   // The session route remounts on navigation, so the filter lives in TUI memory and only ctrl+a changes it.
   const [filter, updateFilter] = useStorage().memory("subagents-filter", { initial: { active: true } })
 
+  // A closed composer, or another tab, lists nothing, so it never reads every session (upstream 2.4).
   const children = createMemo(() =>
-    data.session.list().filter((child: SessionInfo) => child.parentID === props.sessionID),
+    composer.active("subagents")
+      ? data.session.list().filter((child: SessionInfo) => child.parentID === props.sessionID)
+      : [],
   )
-  const entries = createMemo<SubagentEntry[]>(() =>
-    children()
+  const entries = createMemo<SubagentEntry[]>(() => {
+    const jobs = data.job.list(data.session.root(props.sessionID))
+    return children()
       .map((child): SubagentEntry => {
         const title = withTimestampedFallback(child)
         const agentMatch = title.match(/@(\w+) subagent/)
@@ -62,10 +69,11 @@ export function SubagentsTab(props: { sessionID: string }) {
               : "Subagent",
           title: agentMatch ? title.replace(agentMatch[0], "").trim() || title : title,
           status: data.session.status(child.id),
+          jobs: ownedJobs(jobs, child.id, (id) => data.session.get(id)?.parentID).map((job) => job.id),
         }
       })
-      .filter((entry) => (filter.active ? entry.status === "running" : entry.status !== "running")),
-  )
+      .filter((entry) => filter.active === (entry.status === "running" || entry.jobs.length > 0))
+  })
 
   let selectedSessionID = ""
   let wasActive = false
@@ -131,7 +139,7 @@ export function SubagentsTab(props: { sessionID: string }) {
       hints: () => {
         const entry = selectedEntry()
         return [
-          ...(entry?.status === "running"
+          ...(entry && (entry.status === "running" || entry.jobs.length > 0)
             ? [{ label: "interrupt", shortcut: shortcuts.get("composer.subagent.interrupt") ?? "" }]
             : []),
           {
@@ -217,8 +225,9 @@ export function SubagentsTab(props: { sessionID: string }) {
         group: "Composer",
         run() {
           const entry = selectedEntry()
-          if (!entry || entry.status !== "running") return
-          void client.api.session.interrupt({ sessionID: entry.sessionID })
+          if (!entry) return
+          if (entry.status === "running") void client.api.session.interrupt({ sessionID: entry.sessionID })
+          entry.jobs.forEach((id) => void client.api.experimental.job.cancel({ id }))
         },
       },
     ],

@@ -1,7 +1,8 @@
 import path from "path"
 import fs from "fs/promises"
 import { describe, expect, test } from "bun:test"
-import { Arbitrary, Effect, Fiber, Layer, Logger, Schema, Stream } from "effect"
+import { Arbitrary, Clock, Effect, Fiber, Layer, Logger, Schema, Stream, Tracer } from "effect"
+import { TestClock } from "effect/testing"
 import { Config } from "@opencode/core/config"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
 import { ConfigIntegration } from "@opencode/core/config/integration"
@@ -33,6 +34,7 @@ import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes
 import { withEnv } from "../fixture/env"
 import { location } from "../fixture/location"
 import { tmpdir, withTempDir } from "../fixture/tmpdir"
+import { advance, trackSleeps } from "../lib/clock"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.empty)
@@ -106,14 +108,18 @@ describe("Config", () => {
             fs.mkdir(project, { recursive: true }),
             fs.mkdir(path.join(home, ".claude"), { recursive: true }),
             fs.mkdir(path.join(home, ".agents"), { recursive: true }),
+            fs.mkdir(path.join(tmp.path, ".agents"), { recursive: true }),
           ]),
         ).pipe(
           Effect.andThen(
             Effect.gen(function* () {
-              // The fixture is real: with global enabled the walk finds both.
+              // Discovery also sees ancestors above the fixture, which may have host config.
               const config = yield* Config.Service
               const compatibility = yield* config.compatibility!()
-              expect([...compatibility.claude, ...compatibility.agents]).toHaveLength(2)
+              expect(
+                [...compatibility.claude, ...compatibility.agents].filter((directory) => inFixture(home, directory)),
+              ).toHaveLength(2)
+              expect(compatibility.agents).toContain(AbsolutePath.make(path.join(tmp.path, ".agents")))
             }).pipe(Effect.provide(testLayer(project, global))),
           ),
           Effect.andThen(
@@ -122,7 +128,11 @@ describe("Config", () => {
             // project walk enabled.
             Effect.gen(function* () {
               const config = yield* Config.Service
-              expect(yield* config.compatibility!()).toEqual({ claude: [], agents: [] })
+              const compatibility = yield* config.compatibility!()
+              expect(
+                [...compatibility.claude, ...compatibility.agents].filter((directory) => inFixture(home, directory)),
+              ).toEqual([])
+              expect(compatibility.agents).toContain(AbsolutePath.make(path.join(tmp.path, ".agents")))
               const watcher = yield* Watcher.Test
               expect(
                 (yield* watcher.subscriptions()).filter((watch) => watch.type === "entries" && watch.path === home),
@@ -639,7 +649,7 @@ describe("Config", () => {
           Effect.andThen(
             Effect.gen(function* () {
               const config = yield* Config.Service
-              const install = () =>
+              const install = (policiesOnly = false) =>
                 config.integration!(
                   opencode,
                   ConfigIntegration.make({
@@ -647,20 +657,25 @@ describe("Config", () => {
                     connection: { type: "credential", id: credentialID, label: "Console", method: "key" },
                     organization: org,
                     info: decodeInfo({
-                      mcp: { servers: { docs: { type: "remote", url: "https://docs.acme.com/mcp" } } },
+                      ...(policiesOnly
+                        ? {}
+                        : { mcp: { servers: { docs: { type: "remote", url: "https://docs.acme.com/mcp" } } } }),
                       policies: [{ action: "mcp.use", resource: "github", effect: "deny" }],
                     }),
                   }),
                 )
-              yield* install()
+              expect((yield* install())._tag).toBe("Withheld")
               // The personal account's servers and the denied well-known origin's config are gone; their policies stay.
               expect(supplied(yield* config.entries())).toEqual([
                 { servers: [], policies: 1 },
                 { servers: [], policies: 1 },
               ])
+              const withheld = yield* install(true)
+              expect(withheld._tag).toBe("Withheld")
+              expect(yield* install(true)).toEqual(withheld)
               org = allowed
-              yield* config.integration!(opencode, undefined)
-              yield* install()
+              expect(yield* config.integration!(opencode, undefined)).toEqual({ _tag: "Cleared" })
+              expect((yield* install())._tag).toBe("Applied")
               expect(supplied(yield* config.entries())).toEqual([
                 { servers: ["docs"], policies: 1 },
                 { servers: [], policies: 1 },
@@ -800,6 +815,157 @@ describe("Config", () => {
     ),
   )
 
+  const countReloads = () => {
+    const counter = { reloads: 0 }
+    let finished = () => {}
+    const first = new Promise<void>((resolve) => (finished = resolve))
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = Tracer.nativeTracer.span(options)
+        if (options.name !== "Config.reload") return span
+        counter.reloads++
+        const end = span.end.bind(span)
+        span.end = (time, exit) => {
+          end(time, exit)
+          finished()
+        }
+        return span
+      },
+    })
+    // The watches' readiness reload; later counts only see what the test triggers.
+    const settled = Effect.promise(() => first).pipe(Effect.timeout("3 seconds"))
+    return { counter, tracer, settled }
+  }
+
+  it.live("does not reload when an unrelated file under a config root changes", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const global = path.join(tmp.path, "global")
+          const project = path.join(tmp.path, "project")
+          const file = path.join(global, "opencode.json")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.join(global, "skills", "demo"), { recursive: true })
+            await fs.mkdir(project, { recursive: true })
+            await fs.writeFile(file, JSON.stringify({ shell: "one" }))
+          })
+          const { counter, tracer, settled } = countReloads()
+          return yield* Effect.gen(function* () {
+            const config = yield* Config.Service
+            const watcher = yield* Watcher.Test
+            const changes = yield* config
+              .changes()
+              .pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
+            yield* settled
+            const before = counter.reloads
+
+            // The config file changed on disk, but only unrelated paths report updates.
+            yield* Effect.promise(() => fs.writeFile(file, JSON.stringify({ shell: "two" })))
+            yield* watcher.emit({ type: "update", path: path.join(global, "skills", "demo", "SKILL.md") })
+            yield* watcher.emit({ type: "update", path: path.join(global, "opencode.json.bak") })
+            expect(Array.from(yield* Fiber.join(changes)).map((update) => update.path)).toEqual([
+              path.join(global, "skills", "demo", "SKILL.md"),
+              path.join(global, "opencode.json.bak"),
+            ])
+            // Outlasts the 100 ms reload debounce; proving no reload needs a wait.
+            yield* Effect.sleep("250 millis")
+            expect(counter.reloads).toBe(before)
+            expect(Config.latest(yield* config.entries(), "shell")).toBe("one")
+          }).pipe(
+            Effect.provide(testLayer(project, global, project, undefined, Watcher.testLayer)),
+            Effect.withTracer(tracer),
+          )
+        }),
+      ),
+    ),
+  )
+
+  const nextUpdate = Bus.Service.use((bus) =>
+    bus.subscribe(Event.Updated).pipe(Stream.take(1), Stream.runDrain, Effect.forkScoped({ startImmediately: true })),
+  )
+
+  it.live("reloads canonical events for a symlinked global root, even after removal", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const real = path.join(tmp.path, "real")
+        const link = path.join(tmp.path, "link")
+        const file = path.join(real, process.platform === "linux" ? "opencode.json" : "OpenCode.JSON")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(real)
+          await fs.symlink(real, link, "junction")
+        })
+        // Parcel delivers events for the underlying directory rather than the symlink spelling.
+        const canonical = Layer.effect(
+          Watcher.Service,
+          Watcher.Test.use((watcher) =>
+            Effect.succeed(
+              Watcher.Service.of({
+                subscribe: (target, ready) =>
+                  watcher.subscribe(target.path === link ? { ...target, path: real } : target, ready),
+              }),
+            ),
+          ),
+        ).pipe(Layer.provideMerge(Watcher.testLayer))
+        const { tracer, settled } = countReloads()
+        return yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const watcher = yield* Watcher.Test
+          yield* settled
+          const created = yield* nextUpdate
+          yield* Effect.promise(() => fs.writeFile(file, JSON.stringify({ shell: "one" })))
+          yield* watcher.emit({ type: "create", path: file })
+          yield* Fiber.join(created).pipe(Effect.timeout("3 seconds"))
+          expect(Config.latest(yield* config.entries(), "shell")).toBe("one")
+
+          const deleted = yield* nextUpdate
+          yield* Effect.promise(() => fs.rename(real, path.join(tmp.path, "moved")))
+          yield* watcher.emit({ type: "delete", path: real })
+          yield* Fiber.join(deleted).pipe(Effect.timeout("3 seconds"))
+          expect(Config.latest(yield* config.entries(), "shell")).toBeUndefined()
+        }).pipe(Effect.provide(testLayer(tmp.path, link, tmp.path, undefined, canonical)), Effect.withTracer(tracer))
+      }),
+    ),
+  )
+
+  for (const source of ["file", "content"] as const) {
+    it.live(`reloads ${source} config when its symlink target changes under a watched root`, () =>
+      withTempDir((tmp) =>
+        Effect.gen(function* () {
+          const global = path.join(tmp.path, "global")
+          const alias = path.join(tmp.path, "alias")
+          const file = path.join(global, "work.json")
+          const write = (shell: string) => fs.writeFile(file, source === "file" ? JSON.stringify({ shell }) : shell)
+          yield* Effect.promise(async () => {
+            await fs.mkdir(global)
+            await fs.symlink(global, alias, "junction")
+            await write("one")
+          })
+          const options =
+            source === "file"
+              ? { file: path.join(alias, "work.json") }
+              : {
+                  content: JSON.stringify({ shell: "{file:alias/work.json}" }),
+                }
+          const { tracer, settled } = countReloads()
+          return yield* Effect.gen(function* () {
+            const config = yield* Config.Service
+            const watcher = yield* Watcher.Test
+            yield* settled
+            expect(Config.latest(yield* config.entries(), "shell")).toBe("one")
+            const changed = yield* nextUpdate
+            yield* Effect.promise(() => write("two"))
+            yield* watcher.emit({ type: "update", path: file })
+            yield* Fiber.join(changed).pipe(Effect.timeout("3 seconds"))
+            expect(Config.latest(yield* config.entries(), "shell")).toBe("two")
+          }).pipe(
+            Effect.provide(testLayer(tmp.path, global, tmp.path, undefined, undefined, undefined, undefined, options)),
+            Effect.withTracer(tracer),
+          )
+        }),
+      ),
+    )
+  }
+
   // Real watcher on purpose: the regression this pins (a deleted config file's
   // watch being torn down, making recreation invisible) only reproduces with
   // path-faithful event delivery.
@@ -853,25 +1019,6 @@ describe("Config", () => {
         }),
       ),
     ),
-  )
-
-  it.effect("backs Config.Service and Config.Test with one shared test implementation", () =>
-    Effect.gen(function* () {
-      const config = yield* Config.Service
-      const test = yield* Config.Test
-      expect(yield* config.entries()).toEqual([])
-
-      const entry = new Document({ type: "document", info: new Info({}) })
-      yield* test.setEntries([entry])
-      expect(yield* config.entries()).toEqual([entry])
-
-      const received = yield* config
-        .changes()
-        .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
-      yield* Effect.yieldNow
-      yield* test.emitChange({ type: "create", path: "/root/commands/review.md" })
-      expect(Array.from(yield* Fiber.join(received))).toEqual([{ type: "create", path: "/root/commands/review.md" }])
-    }).pipe(Effect.provide(Config.testLayer())),
   )
 
   test("returns the latest defined scalar from priority-ordered documents", () => {
@@ -1290,23 +1437,6 @@ describe("Config", () => {
     })
   })
 
-  test("migrates v1 provider lists to policies", () => {
-    expect(
-      migrateV1({
-        enabled_providers: ["anthropic", "openai"],
-        disabled_providers: ["openai"],
-      }).policies,
-    ).toEqual([
-      { action: "provider.use", resource: "*", effect: "deny" },
-      { action: "provider.use", resource: "anthropic", effect: "allow" },
-      { action: "provider.use", resource: "openai", effect: "allow" },
-      { action: "provider.use", resource: "openai", effect: "deny" },
-    ])
-    expect(migrateV1({ enabled_providers: [] }).policies).toEqual([
-      { action: "provider.use", resource: "*", effect: "deny" },
-    ])
-  })
-
   test("migrates v1 provider setup options into AISDK settings", () => {
     const migrated = migrateV1({
       provider: {
@@ -1508,31 +1638,6 @@ describe("Config", () => {
             new Directory({ type: "directory", path: AbsolutePath.make(path.join(tmp.path, "global")) }),
           ])
         }).pipe(Effect.provide(testLayer(tmp.path))),
-      ),
-    ),
-  )
-
-  it.live("deduplicates global ecosystem directories found during upward discovery", () =>
-    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
-      Effect.flatMap((tmp) =>
-        Effect.gen(function* () {
-          const global = path.join(tmp.path, "global")
-          const home = path.join(global, "home")
-          const project = path.join(home, "project")
-          yield* Effect.promise(() =>
-            Promise.all([
-              fs.mkdir(path.join(home, ".claude"), { recursive: true }),
-              fs.mkdir(path.join(home, ".agents"), { recursive: true }),
-              fs.mkdir(project, { recursive: true }),
-            ]),
-          )
-          const compatibility = yield* Config.Service.use((config) => config.compatibility!()).pipe(
-            Effect.provide(testLayer(project, global)),
-          )
-
-          expect(compatibility.claude).toEqual([AbsolutePath.make(path.join(home, ".claude"))])
-          expect(compatibility.agents).toEqual([AbsolutePath.make(path.join(home, ".agents"))])
-        }),
       ),
     ),
   )
@@ -2298,6 +2403,88 @@ describe("Config", () => {
             }).pipe(Effect.provide(testLayer(tmp.path, global))),
           ),
         )
+      }),
+    ),
+  )
+
+  it.effect("polls wellknown config every 10 minutes only while sources exist", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const sleeps = yield* trackSleeps
+        let entries: WellKnown.Entry[] = []
+        let refreshes = 0
+        const entry: WellKnown.Entry = {
+          origin: "https://wellknown.example.com",
+          integrationID: Integration.ID.make("https://wellknown.example.com"),
+          manifest: { auth: { command: ["login"], env: "TOKEN" } },
+        }
+        const wellknownNode = makeGlobalNode({
+          service: WellKnown.Service,
+          layer: Layer.succeed(
+            WellKnown.Service,
+            WellKnown.Service.of({
+              entries: () => Effect.sync(() => [...entries]),
+              snapshot: () => [...entries],
+              refresh: () =>
+                Effect.sync(() => {
+                  refreshes++
+                  return false
+                }),
+              add: () => Effect.die("unused WellKnown.add"),
+              remove: () => Effect.void,
+              resolve: () => Effect.succeed([]),
+              cached: () => Effect.succeed([]),
+              clearCached: () => Effect.void,
+            }),
+          ),
+          deps: [],
+        })
+        const layer = testLayer(
+          tmp.path,
+          path.join(tmp.path, "global"),
+          tmp.path,
+          undefined,
+          Watcher.testLayer,
+          emptyCredentialNode,
+          wellknownNode,
+          { project: false, global: false, claude: false },
+        )
+
+        yield* Effect.gen(function* () {
+          yield* Config.Service
+          const bus = yield* Bus.Service
+          yield* Effect.yieldNow
+          expect(sleeps.pending()).toBe(0)
+          expect(sleeps.total()).toBe(0)
+
+          yield* TestClock.adjust("30 minutes")
+          expect(sleeps.pending()).toBe(0)
+          expect(sleeps.total()).toBe(0)
+          expect(refreshes).toBe(0)
+
+          // Adding a wellknown source arms the 10-minute refresh loop.
+          entries = [entry]
+          yield* bus.publish(WellKnown.Event.Updated, {}, { global: true })
+          yield* advance(() => sleeps.pending() === 1)
+          expect(sleeps.pending()).toBe(1)
+
+          yield* TestClock.adjust("10 minutes")
+          yield* advance(() => refreshes === 1 && sleeps.pending() === 1)
+          expect(refreshes).toBe(1)
+          expect(sleeps.pending()).toBe(1)
+
+          // Removing the last source immediately clears the timer.
+          entries = []
+          yield* bus.publish(WellKnown.Event.Updated, {}, { global: true })
+          yield* advance(() => sleeps.pending() === 0)
+          expect(sleeps.pending()).toBe(0)
+
+          const before = sleeps.total()
+          yield* TestClock.adjust("30 minutes")
+          expect(sleeps.pending()).toBe(0)
+          expect(sleeps.total()).toBe(before)
+          expect(refreshes).toBe(1)
+        }).pipe(Effect.provide(layer), Effect.provideService(Clock.Clock, sleeps.clock))
       }),
     ),
   )

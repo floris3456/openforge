@@ -87,6 +87,9 @@ const plugins = makeLocationNode({
   ),
   deps: [
     PluginHooks.node,
+    Agent.node,
+    Bus.node,
+    Location.node,
     Config.node,
     Environment.node,
     FileAccess.node,

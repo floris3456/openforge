@@ -43,6 +43,8 @@ type CreateInput = Shell.CreateInput & {
   agent?: Agent.ID
   /** Runs an agent's command outside its sandbox; the shell tool asks the user first. */
   unsandboxed?: boolean
+  /** Where the working directory lives, and so where the command runs. The Location's own environment when unset. */
+  environment?: Environment.Interface
 }
 
 /**
@@ -133,6 +135,7 @@ const layer = () =>
       const hooks = yield* PluginHooks.Service
       const environments = yield* SessionEnvironment.Service
       const config = yield* Config.Service
+      const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
       const ref = Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID })
 
       const outputDir = path.join(global.data, DIRECTORY, location.project.id)
@@ -218,7 +221,15 @@ const layer = () =>
         const sandboxNote = yield* runner
           .sandboxNote(info.id)
           .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
-        return { info, capture, ...(sandboxNote ? { sandboxNote } : {}) }
+        // A command whose exit its host could not read: the host's own sentence says why.
+        const killed = yield* runner
+          .killed(info.id)
+          .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
+        return {
+          info,
+          capture: capture && killed !== undefined ? { ...capture, killed } : capture,
+          ...(sandboxNote ? { sandboxNote } : {}),
+        }
       })
 
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(
@@ -226,15 +237,20 @@ const layer = () =>
         before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
       ) {
         const sessionID = input.metadata?.sessionID
-        const baseEnv =
-          location.workspaceID !== undefined
-            ? undefined
-            : ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.get(sessionID) : undefined) ?? process.env)
+        const workingDirectory = yield* currentWorkingDirectory
+        // A command in another environment (a session's working directory on a machine) takes none of this server's
+        // variables or its sandbox, keeps its cwd as given and is spawned through that environment.
+        const target = input.environment ?? workingDirectory.environment
+        const here = target.local && location.workspaceID === undefined
+        const baseEnv = here
+          ? ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.get(sessionID) : undefined) ?? process.env)
+          : undefined
         const invocation: ShellCreateBefore = {
           command: input.command,
-          cwd: input.cwd ?? location.directory,
+          cwd: input.cwd ?? workingDirectory.absolute,
           timeout: input.timeout ?? 0,
-          shell: input.shell ?? (yield* shell.resolve({ priority: "config" })),
+          // An environment that names its shell runs every command under it.
+          shell: target.shell ?? input.shell ?? (yield* shell.resolve({ priority: "config" })),
           env: {
             ...baseEnv,
             TERM: "xterm-256color",
@@ -243,17 +259,18 @@ const layer = () =>
         }
         yield* hooks.trigger("shell", "create.before", invocation)
         if (before) yield* before(invocation)
+        if (target.local) invocation.cwd = path.resolve(workingDirectory.absolute, invocation.cwd)
 
-        const command = yield* wrap.wrap(
-          {
-            argv: [invocation.shell, ...ShellSelect.args(invocation.shell, invocation.command)],
-            cwd: invocation.cwd,
-            env: Object.fromEntries(
-              Object.entries(invocation.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])),
-            ),
-          },
-          { agent: input.agent, unsandboxed: input.unsandboxed },
-        )
+        const unwrapped: ShellWrap.Wrapped = {
+          argv: [invocation.shell, ...ShellSelect.args(invocation.shell, invocation.command)],
+          cwd: invocation.cwd,
+          env: Object.fromEntries(
+            Object.entries(invocation.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])),
+          ),
+        }
+        const command = target.local
+          ? yield* wrap.wrap(unwrapped, { agent: input.agent, unsandboxed: input.unsandboxed })
+          : unwrapped
         const id = Shell.ID.ascending()
         // Wall-clock time: the runner holds the deadline as a point in time, outside this service's clock.
         const started = Date.now()
@@ -269,7 +286,7 @@ const layer = () =>
         }
         const deadline = invocation.timeout > 0 ? started + invocation.timeout : undefined
         yield* annotate(info)
-        if (location.workspaceID !== undefined || process.platform === "win32")
+        if (!here || process.platform === "win32" || target.id !== environment.id)
           return yield* ShellInProcess.start({
             info,
             location: ref,
@@ -277,7 +294,7 @@ const layer = () =>
             deadline,
             sandboxNote: command.sandboxNote,
           }).pipe(
-            Effect.provideService(Environment.Service, environment),
+            Effect.provideService(Environment.Service, target),
             Effect.provideService(ShellRunner.Service, runner),
           )
         return yield* runner.start({

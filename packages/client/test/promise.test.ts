@@ -59,9 +59,11 @@ test("exposes every standard HTTP API group", () => {
     "integration",
     "mcp",
     "file",
+    "skill",
     "persistentPty",
     "media",
     "blob",
+    "browser",
     "automation",
     "artifacts",
     "job",
@@ -69,12 +71,17 @@ test("exposes every standard HTTP API group", () => {
     "attention",
     "pacer",
     "update",
+    "machine",
+    "push",
+    "space",
     "shell",
     "migration",
     "usage",
+    "flag",
     "config",
   ])
-  expect(Object.keys(client.experimental.job)).toEqual(["list"])
+  expect(Object.keys(client.experimental.job)).toEqual(["list", "cancel"])
+  expect(Object.keys(client.experimental.machine)).toEqual(["list", "add", "remove"])
   expect(Object.keys(client.experimental.service)).toEqual(["status", "pause", "resume"])
   expect(Object.keys(client.experimental.attention)).toEqual(["occurrence", "follow", "claim", "test"])
   expect(Object.keys(client.experimental.update)).toEqual(["get", "set"])
@@ -108,6 +115,7 @@ test("exposes every standard HTTP API group", () => {
   expect(Object.keys(client.experimental.integration.wellknown)).toEqual(["add"])
   expect(Object.keys(client.experimental.file)).toEqual(["write", "watch", "unwatch"])
   expect(Object.keys(client.experimental.media)).toEqual(["get"])
+  expect(Object.keys(client.experimental.browser)).toEqual(["tunnel"])
   expect(Object.keys(client.experimental.automation)).toEqual(["create", "list", "get", "pause", "resume", "delete"])
   expect(Object.keys(client.experimental.shell)).toEqual(["watch"])
   expect(client.experimental.persistentPty.read).toBeFunction()

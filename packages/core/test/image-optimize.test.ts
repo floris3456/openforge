@@ -17,6 +17,7 @@ import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionCompaction } from "@opencode/core/session/compaction"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionMessage } from "@opencode/core/session/message"
@@ -430,6 +431,7 @@ const it = testEffect(
       SessionStore.node,
       SessionCompaction.node,
       SessionModelRequest.node,
+      SessionInbox.node,
       PluginHooks.node,
     ]),
     [
@@ -650,12 +652,13 @@ describe("before a step", () => {
         yield* storeMessages(session.id, [...first, second])
         const compaction = yield* SessionCompaction.Service
         const bus = yield* Bus.Service
+        const inbox = yield* SessionInbox.Service
         const store = yield* SessionStore.Service
         const estimate = { measured: 0, estimated: 0 }
         // One image: room for two more, no warning.
-        expect(yield* ImageBudget.before({ loaded: loaded(session, first), estimate, compaction, bus })).toBe(false)
+        expect(yield* ImageBudget.before({ loaded: loaded(session, first), estimate, compaction, bus, inbox })).toBe(false)
         expect(
-          yield* ImageBudget.before({ loaded: loaded(session, [...first, second]), estimate, compaction, bus }),
+          yield* ImageBudget.before({ loaded: loaded(session, [...first, second]), estimate, compaction, bus, inbox }),
         ).toBe(true)
         const after = yield* store.context(session.id)
         expect(after.filter((message) => message.type === "synthetic")).toMatchObject([
@@ -663,7 +666,7 @@ describe("before a step", () => {
         ])
         expect(ImageBudget.WARNING).toBe("The next image will compact this chat first.")
         // Once: the next step's check sees the warning already there.
-        expect(yield* ImageBudget.before({ loaded: loaded(session, after), estimate, compaction, bus })).toBe(false)
+        expect(yield* ImageBudget.before({ loaded: loaded(session, after), estimate, compaction, bus, inbox })).toBe(false)
         expect((yield* store.context(session.id)).filter((message) => message.type === "synthetic")).toHaveLength(1)
       }),
     ),
@@ -683,6 +686,7 @@ describe("before a step", () => {
         yield* storeMessages(session.id, messages)
         const compaction = yield* SessionCompaction.Service
         const bus = yield* Bus.Service
+        const inbox = yield* SessionInbox.Service
         const store = yield* SessionStore.Service
         expect(
           yield* ImageBudget.before({
@@ -690,6 +694,7 @@ describe("before a step", () => {
             estimate: { measured: 0, estimated: 0 },
             compaction,
             bus,
+            inbox,
           }),
         ).toBe(true)
         // The summary is written from what was already sent: three images, the fourth a note.
@@ -731,18 +736,19 @@ describe("before a step, deepseek-v4.1-flash", () => {
         yield* storeMessages(session.id, [...first, second])
         const compaction = yield* SessionCompaction.Service
         const bus = yield* Bus.Service
+        const inbox = yield* SessionInbox.Service
         const store = yield* SessionStore.Service
         const estimate = { measured: 0, estimated: 0 }
-        expect(yield* ImageBudget.before({ loaded: loaded(session, first, chat), estimate, compaction, bus })).toBe(
+        expect(yield* ImageBudget.before({ loaded: loaded(session, first, chat), estimate, compaction, bus, inbox })).toBe(
           false,
         )
         // 270,000 left.
         expect(
-          yield* ImageBudget.before({ loaded: loaded(session, [...first, second], chat), estimate, compaction, bus }),
+          yield* ImageBudget.before({ loaded: loaded(session, [...first, second], chat), estimate, compaction, bus, inbox }),
         ).toBe(true)
         const after = yield* store.context(session.id)
         expect(after.filter((message) => message.type === "synthetic")).toMatchObject([{ text: ImageBudget.WARNING }])
-        expect(yield* ImageBudget.before({ loaded: loaded(session, after, chat), estimate, compaction, bus })).toBe(
+        expect(yield* ImageBudget.before({ loaded: loaded(session, after, chat), estimate, compaction, bus, inbox })).toBe(
           false,
         )
       }),
@@ -765,6 +771,7 @@ describe("before a step, deepseek-v4.1-flash", () => {
           yield* storeMessages(session.id, messages)
           const compaction = yield* SessionCompaction.Service
           const bus = yield* Bus.Service
+          const inbox = yield* SessionInbox.Service
           const store = yield* SessionStore.Service
           expect(
             yield* ImageBudget.before({
@@ -772,6 +779,7 @@ describe("before a step, deepseek-v4.1-flash", () => {
               estimate: { measured: 0, estimated: 0 },
               compaction,
               bus,
+              inbox,
             }),
           ).toBe(true)
           expect(requests).toHaveLength(1)
@@ -815,6 +823,7 @@ describe("before a step, a prompt no request carried", () => {
         yield* storeMessages(session.id, messages)
         const compaction = yield* SessionCompaction.Service
         const bus = yield* Bus.Service
+        const inbox = yield* SessionInbox.Service
         const store = yield* SessionStore.Service
         expect(
           yield* ImageBudget.before({
@@ -822,6 +831,7 @@ describe("before a step, a prompt no request carried", () => {
             estimate: { measured: 0, estimated: 0 },
             compaction,
             bus,
+            inbox,
           }),
         ).toBe(true)
         // The summary is written from what was sent: the three images, not the prompt.

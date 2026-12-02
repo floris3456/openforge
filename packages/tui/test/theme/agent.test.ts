@@ -61,9 +61,13 @@ describe("agent theme", () => {
         const a = colours(before)
         const b = colours(after)
         const changed = Object.keys(a).filter((key) => a[key] !== b[key])
-        // The background, the fields and feedback drawn on it, and text drawn in its colour on a highlighted row.
-        expect(changed.filter((key) => !/^background\.(base|formfield|feedback)|^text\.action\./.test(key))).toEqual([])
-        for (const key of changed.filter((key) => key.startsWith("text.action.")))
+        // The background, the fields and feedback drawn on it, and text drawn in its colour on a highlighted row: the
+        // selection's and the current find match's text too, which upstream 2.4 derives from it.
+        const onBackground = /^text\.action\.|^text\.selection$|^find\.text\.current$/
+        expect(
+          changed.filter((key) => !/^background\.(base|formfield|feedback)/.test(key) && !onBackground.test(key)),
+        ).toEqual([])
+        for (const key of changed.filter((key) => onBackground.test(key)))
           expect(b[key]).toBe(hex(after.background.base))
         expect(after.text.base.equals(before.text.base)).toBeTrue()
         expect(after.background.raised.base.equals(before.background.raised.base)).toBeTrue()

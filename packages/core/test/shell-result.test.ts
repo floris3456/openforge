@@ -26,13 +26,13 @@ describe("a ! command's notice", () => {
   test("reports a command that exited with its output", () => {
     const notice = ShellResult.userNotification(ended({ exit: 0 }))
     expect(notice.metadata.state).toBe("completed")
-    expect(notice.text).toContain('state="completed" command="make test">\nok\n</shell>')
+    expect(notice.text).toContain('state="completed" command="make test">\nok\n</background-result>')
   })
 
   test("reports a command that was stopped as cancelled", () => {
     const notice = ShellResult.userNotification(ended({ status: "killed" }))
     expect(notice.metadata.state).toBe("cancelled")
-    expect(notice.text).toContain("ok\n\nCancelled\n</shell>")
+    expect(notice.text).toContain("ok\n\nCancelled\n</background-result>")
   })
 
   test("reports a command whose tool runner died as failed, with why", () => {
@@ -44,7 +44,7 @@ describe("a ! command's notice", () => {
     )
     expect(notice.metadata.state).toBe("error")
     expect(notice.text).toContain(
-      'state="error" command="make test">\nFailed: the tool runner stopped unexpectedly\n</shell>',
+      'state="error" command="make test">\nFailed: the tool runner stopped unexpectedly\n</background-result>',
     )
     expect(notice.text).not.toContain("Cancelled")
   })

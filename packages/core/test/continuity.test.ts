@@ -202,6 +202,7 @@ const plugins = makeLocationNode({
 const fixedModel = (provider = "test") =>
   SessionRunnerModel.node.replace(
     Layer.succeed(SessionRunnerModel.Service, {
+      select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
       resolve: () =>
         Effect.succeed(
           SessionRunnerModel.resolved(LanguageModel.make({ id: "model", provider, route: OpenAIChat.route }), {

@@ -101,6 +101,7 @@ const plugins = makeLocationNode({
 
 const fixedModel = SessionRunnerModel.node.replace(
   Layer.succeed(SessionRunnerModel.Service, {
+    select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
     resolve: () =>
       Effect.succeed(
         SessionRunnerModel.resolved(LanguageModel.make({ id: "model", provider: "test", route: OpenAIChat.route }), {
@@ -159,7 +160,7 @@ const start = (options: { readonly paused?: boolean } = {}) =>
       sessions: Context.get(context, Session.Service),
       form: (location: Location.Ref) => Form.Service.use(Effect.succeed).pipe(Effect.provide(locations.get(location))),
       /** What the TUI's "Reload configuration" and `openforge reload` do: every loaded location's services anew. */
-      reload: LocationServiceMap.reload().pipe(Effect.provideService(LocationServiceMap.Service, locations)),
+      reload: locations.reload,
       stop: continuity.stop.pipe(Effect.andThen(Scope.close(scope, Exit.void))),
     }
   })

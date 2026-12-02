@@ -1,3 +1,4 @@
+import { Permission } from "@opencode/core/permission"
 import { describe, expect } from "bun:test"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Config } from "@opencode/core/config"
@@ -40,7 +41,7 @@ describe("CodeMode", () => {
           description: "Echo text",
           input: Schema.Struct({ text: Schema.String }),
           output: Schema.String,
-          options: { pinned: true },
+          options: { codemode: { pinned: true } },
           execute: ({ text }) => Effect.succeed({ output: text }),
         })
       })
@@ -175,7 +176,9 @@ describe("CodeMode", () => {
         expect(refused.message).toContain(`No tool named "${name}"`)
       }
       // Wholly denied by the rules in force: denied.
-      const denied = yield* tools.snapshot([{ action: "task", resource: "*", effect: "deny" }])
+      const denied = yield* tools.snapshot(
+        Permission.Policy.fromRules([{ action: "task", resource: "*", effect: "deny" }]),
+      )
       const refused = yield* denied
         .execute({
           sessionID: Session.ID.make("ses_codemode_direct"),
@@ -220,7 +223,7 @@ describe("CodeMode pins", () => {
     Effect.gen(function* () {
       const tools = yield* Tool.Service
       yield* register(tools)
-      expect(listed((yield* tools.snapshot(undefined, undefined, yield* configPins)).codeModeCatalog)).toEqual([
+      expect(listed((yield* tools.snapshot(undefined, { pins: yield* configPins })).codeModeCatalog)).toEqual([
         "context7.query-docs",
         "context7.resolve-library-id",
         "openforge.worktree_list",
@@ -233,7 +236,7 @@ describe("CodeMode pins", () => {
     Effect.gen(function* () {
       const tools = yield* Tool.Service
       yield* register(tools)
-      const catalog = (yield* tools.snapshot(undefined, undefined, yield* configPins)).codeModeCatalog!
+      const catalog = (yield* tools.snapshot(undefined, { pins: yield* configPins })).codeModeCatalog!
       // Nothing is pinned, though `openforge.worktree_list` is by its registration; the budget still shows it.
       expect(listed(catalog)).toEqual([])
       expect(
@@ -249,7 +252,7 @@ describe("CodeMode pins", () => {
       const tools = yield* Tool.Service
       yield* register(tools)
       // The person's pins stay, the project's add theirs and unpin openforge's exact path over the person's `openforge.*`.
-      expect(listed((yield* tools.snapshot(undefined, undefined, yield* configPins)).codeModeCatalog)).toEqual([
+      expect(listed((yield* tools.snapshot(undefined, { pins: yield* configPins })).codeModeCatalog)).toEqual([
         "context7.query-docs",
         "context7.resolve-library-id",
         "web_search",
@@ -268,12 +271,12 @@ describe("CodeMode pins", () => {
     Effect.gen(function* () {
       const tools = yield* Tool.Service
       yield* register(tools)
-      expect(listed((yield* tools.snapshot(undefined, undefined, yield* configPins)).codeModeCatalog)).toEqual([
+      expect(listed((yield* tools.snapshot(undefined, { pins: yield* configPins })).codeModeCatalog)).toEqual([
         "openforge.worktree_list",
       ])
       const config = yield* Config.Test
       yield* config.setEntries(pinned({ web_search: true }))
-      expect(listed((yield* tools.snapshot(undefined, undefined, yield* configPins)).codeModeCatalog)).toEqual([
+      expect(listed((yield* tools.snapshot(undefined, { pins: yield* configPins })).codeModeCatalog)).toEqual([
         "openforge.worktree_list",
         "web_search",
       ])

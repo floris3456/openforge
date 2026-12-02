@@ -9,6 +9,7 @@ import { Config } from "../config.js"
 import { Instance } from "../instance/service.js"
 import { Location } from "../location.js"
 import { MemoryClient } from "../memory/client.js"
+import { Project } from "../project.js"
 import { SessionEvent } from "../session/event.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SessionStore } from "../session/store.js"
@@ -96,6 +97,12 @@ export const layer = Layer.effect(
     const ancestors = yield* Ancestors
     const place = placeOf(location)
     const git = location.vcs?.type === "git"
+    // Since upstream 2.4 a repository without a commit or a remote has its directory's ID instead of the global one; it
+    // still has no identity, so no project (the owner's decision of 2026-11-24, spec cpp-projects).
+    const unnamed = new Set<string>([
+      Project.directoryID(location.project.canonical),
+      Project.directoryID(location.project.directory),
+    ])
     const named = new Map<string, Readonly<Record<string, string>>>()
     const chats = new Map<string, { readonly entries: unknown; readonly chat: Chat }>()
 
@@ -114,7 +121,9 @@ export const layer = Layer.effect(
         Effect.map((entries): Chat => {
           const found = chats.get(projectID)
           if (found?.entries === entries) return found.chat
-          const project = git ? MemoryClient.project(entries, projectID) : undefined
+          const project = git
+            ? MemoryClient.project(entries, unnamed.has(projectID) ? Project.ID.global : projectID)
+            : undefined
           const chat =
             project === undefined
               ? { project, headers: {}, why: git ? NO_IDENTITY : OUTSIDE_GIT }

@@ -36,7 +36,7 @@ const models = [
   model("opencode", "big-pickle", "Big Pickle", [rate(0, 0)]),
 ]
 
-async function picker(input: { newDesigns: boolean; connected: boolean }) {
+async function picker(input: { newDesigns: boolean; connected: boolean; listed?: boolean }) {
   const state = await tmpdir()
   const setup = await createAppFixture({
     width: 110,
@@ -54,7 +54,12 @@ async function picker(input: { newDesigns: boolean; connected: boolean }) {
             { id: "opencode", integrationID: "opencode", name: "OpenCode" },
           ],
         })
-      if (url.pathname === "/api/model") return json({ location, data: models })
+      // CLIProxyPacer lists its models once it has an address and a key, from a credential or from config alone.
+      if (url.pathname === "/api/model")
+        return json({
+          location,
+          data: input.listed === false ? models.filter((item) => item.providerID !== "cliproxypacer") : models,
+        })
       if (url.pathname === "/api/integration")
         return json({
           location,
@@ -144,8 +149,20 @@ test("the detail row leaves out a context window that is unknown", async () => {
 })
 
 test("the free picker, before anything is connected, offers no CLIProxyPacer model as free", async () => {
-  await using fixture = await picker({ newDesigns: true, connected: false })
+  await using fixture = await picker({ newDesigns: true, connected: false, listed: false })
   const frame = await fixture.setup.waitForFrame((frame) => line(frame, "Big Pickle") !== "")
   expect(line(frame, "Plain One")).toBe("")
   expect(line(frame, "Claude Test 1")).toBe("")
+})
+
+// Since upstream 2.4 a provider that lists models counts as connected (config-only providers such as Ollama), so a
+// CLIProxyPacer whose key comes from config alone gets the whole list, where none of its models is Free.
+test("a CLIProxyPacer that lists its models with no credential gets the whole list, none of its models Free", async () => {
+  await using fixture = await picker({ newDesigns: false, connected: false })
+  const frame = await fixture.setup.waitForFrame(
+    (frame) => frame.includes("Select model") && models.every((item) => line(frame, item.name) !== ""),
+  )
+  expect(line(frame, "Big Pickle")).toContain("Free")
+  expect(line(frame, "Plain One")).not.toContain("Free")
+  expect(line(frame, "Claude Test 1")).not.toContain("Free")
 })

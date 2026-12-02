@@ -9,7 +9,6 @@ import {
 } from "@opencode/theme/tui"
 import {
   allThemes,
-  getOpenCode2Theme,
   hasTheme,
   isThemeSource,
   parseTheme,
@@ -243,13 +242,12 @@ const themeContext = createSimpleContext({
       if (mode === "system" && store.lock !== undefined) free(false)
     })
 
-    const available = createMemo(
-      (): Record<string, ThemeDocumentSource> =>
-        newDesigns() ? { opencode2: getOpenCode2Theme(), ...themeSources() } : themeSources(),
-    )
-    const has = (name: string) => name === AGENT_THEME || (Boolean(name) && available()[name] !== undefined)
+    const available = themeSources
+    // "opencode2" was the new theme's name before it became "opencode".
+    const alias = (name: string) => (name === "opencode2" && !available().opencode2 ? "opencode" : name)
+    const has = (name: string) => name === AGENT_THEME || (Boolean(name) && available()[alias(name)] !== undefined)
     const usable = (name: string | undefined) => (name && has(name) && !store.failed[name] ? name : undefined)
-    const global = () => store.pending.global ?? config.theme?.name ?? "opencode"
+    const global = () => store.pending.global ?? (config.theme?.name || "opencode")
     const own = () => {
       const id = store.subject.project?.id
       if (!id) return undefined
@@ -258,8 +256,8 @@ const themeContext = createSimpleContext({
     }
     // A name this TUI doesn't have, or one that failed to load, passes to the next level. The global name is kept while
     // unavailable, as before project themes, so `selected` still names it.
-    const shown = createMemo(
-      () => usable(store.preview) ?? usable(own()) ?? (store.failed[global()] ? "opencode" : global()),
+    const shown = createMemo(() =>
+      alias(usable(store.preview) ?? usable(own()) ?? (store.failed[global()] ? "opencode" : global())),
     )
 
     function syncCustomThemes() {
@@ -297,6 +295,18 @@ const themeContext = createSimpleContext({
     let probing = false
     let queued = false
     let disposed = false
+    // OpenTUI emits palette for each query result and again for a reply that arrives after its query ended.
+    const handlePalette = (colors: TerminalColors) => {
+      if (disposed || !usablePalette(colors)) return
+      palette = colors
+      const mode = store.lock ?? terminalMode(colors) ?? store.mode
+      if (store.mode !== mode) setStore("mode", mode)
+      applyPalette()
+      void cache?.[1]((draft) => {
+        draft.colors = colors
+      }).catch(() => {})
+    }
+    renderer.on(CliRenderEvents.PALETTE, handlePalette)
     function refreshPalette() {
       if (shown() !== "system") return
       queued = true
@@ -309,16 +319,7 @@ const themeContext = createSimpleContext({
       renderer.clearPaletteCache()
       void renderer
         .getPalette({ size: 16 })
-        .then((colors) => {
-          if (disposed || !usablePalette(colors)) return
-          palette = colors
-          const mode = store.lock ?? terminalMode(colors) ?? store.mode
-          if (store.mode !== mode) setStore("mode", mode)
-          applyPalette()
-          void cache?.[1]((draft) => {
-            draft.colors = colors
-          }).catch(() => {})
-        })
+        .then(handlePalette)
         .catch(() => {})
         .finally(() => {
           probing = false
@@ -390,6 +391,7 @@ const themeContext = createSimpleContext({
     onCleanup(() => {
       disposed = true
       renderer.off(CliRenderEvents.THEME_MODE, handleMode)
+      renderer.off(CliRenderEvents.PALETTE, handlePalette)
       renderer.removeInputHandler(handleThemeNotification)
       unsubscribeRefresh?.()
       for (const timeout of themeRefreshTimeouts) clearTimeout(timeout)
@@ -452,6 +454,7 @@ const themeContext = createSimpleContext({
     const current = createComponentTheme(tokens)
 
     createEffect(() => renderer.setBackgroundColor(tokens().background.base))
+    createEffect(() => renderer.setSelectionColors(tokens().background.selection, tokens().text.selection))
 
     const currentSyntax = createSyntaxStyleMemo(() => generateSyntax(tokens(), renderer.nativeScene))
     // The choice shows at once; the pending entry goes once the config has it, or the write failed.
@@ -535,16 +538,16 @@ const themeContext = createSimpleContext({
         pin(requested, persist)
         return true
       },
-      set(theme: string) {
+      set(requested: string) {
         const project = store.subject.project
-        if (!project) return service.setGlobal(theme)
-        if (!choose(theme)) return false
-        writeProject(project.id, theme)
+        if (!project) return service.setGlobal(requested)
+        if (!choose(requested)) return false
+        writeProject(project.id, alias(requested))
         return true
       },
-      setGlobal(theme: string) {
-        if (!choose(theme)) return false
-        writeGlobal(theme)
+      setGlobal(requested: string) {
+        if (!choose(requested)) return false
+        writeGlobal(alias(requested))
         return true
       },
       useGlobal() {

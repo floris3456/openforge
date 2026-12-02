@@ -1,5 +1,5 @@
 import type { Headers } from "effect/http"
-import { AIError, InvalidRequestError } from "../schema/index.js"
+import { AIError, InvalidRequestError } from "../schema/errors.js"
 
 // Fetch and WebSocket strip spaces, tabs, CRs and LFs around a header value, then refuse one that still holds a NUL, a
 // CR or an LF, or a character above U+00FF, before they send anything (Bun: "Header '<name>' has invalid value").

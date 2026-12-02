@@ -92,6 +92,7 @@ const testLLM = Layer.unwrap(
 const point: { compact?: number } = {}
 // The chat's own model, as `switchModel` sets it.
 const models = Layer.mock(SessionRunnerModel.Service)({
+  select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: (session) =>
     Effect.succeed(
       SessionRunnerModel.resolved(
@@ -179,7 +180,7 @@ const execution = Layer.effect(
   Effect.gen(function* () {
     const runner = yield* SessionRunner.Service
     const drain = (sessionID: Session.ID, force: boolean): Effect.Effect<void, SessionRunner.RunError> =>
-      runner.drain({ sessionID, force }).pipe(Effect.asVoid)
+      runner.drain({ sessionID, at: { _tag: "Fresh", forced: force } }).pipe(Effect.asVoid)
     const coordinator = yield* SessionRunCoordinator.make<Session.ID, SessionRunner.RunError>({ drain })
     return SessionExecution.Service.of({
       active: coordinator.active,
@@ -671,11 +672,10 @@ describe("SessionPromptStart's record", () => {
         definitions: [],
       })
       expect(JSON.stringify(resolved.system)).toBe(JSON.stringify(first?.system))
-      // The request then drops a freeform format the model can't take (upstream's step after the start), as before
-      // the restart; the fake model takes none.
-      expect(JSON.stringify(resolved.definitions.map((tool) => ({ ...tool, freeform: undefined })))).toBe(
-        JSON.stringify(first?.tools),
-      )
+      // The request keeps the freeform format, as before the restart; since upstream 2.4 the ai package drops it when
+      // it lowers the request for a model that can't take one. The request lists each definition's fields in its
+      // schema's order, the record in the registry's: the same fields, which the provider's request is built from.
+      expect(JSON.parse(JSON.stringify(resolved.definitions))).toEqual(JSON.parse(JSON.stringify(first?.tools)))
     }),
   )
 })

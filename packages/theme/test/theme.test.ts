@@ -5,7 +5,8 @@ import type { ThemeV1Json } from "../src/tui/v1.js"
 
 const source: ThemeV1Json = await Bun.file(new URL("../../tui/src/theme/assets/opencode.json", import.meta.url)).json()
 const document = migrateV1(source)
-const opencode = await Bun.file(new URL("../../tui/src/theme/assets/v2/opencode.json", import.meta.url)).json()
+// The meter spec's numbers are the classic theme's, which upstream 2.4 renamed opencode-classic (opencode is its new one).
+const classic = await Bun.file(new URL("../../tui/src/theme/assets/v2/opencode-classic.json", import.meta.url)).json()
 const lucent: ThemeV1Json = await Bun.file(
   new URL("../../tui/src/theme/assets/lucent-orng.json", import.meta.url),
 ).json()
@@ -52,15 +53,15 @@ describe("background.meter", () => {
     },
   }
 
-  test("derives every tone of the opencode dark theme from its colors, mixed into background.raised.base", () => {
-    const theme = resolve(opencode, "dark")
+  test("derives every tone of the opencode-classic dark theme from its colors, mixed into background.raised.base", () => {
+    const theme = resolve(classic, "dark")
     expect(hex(theme.background.raised.base)).toBe("#141414ff")
     // The spec's numbers: a success fill of #38573e, alternate #304734, a track of #1f1f1f, alternate #191919.
     expect(tones(theme)).toEqual(dark)
   })
 
   test("derives the light tones by the same rule, the alternate row closer to the sidebar's background", () => {
-    const theme = resolve(opencode, "light")
+    const theme = resolve(classic, "light")
     expect(hex(theme.background.raised.base)).toBe("#fafafaff")
     expect(tones(theme)).toEqual({
       track: "#efefefff",
@@ -79,7 +80,7 @@ describe("background.meter", () => {
   })
 
   test("derives them for a v1 theme, from its panel, text and feedback colors", () => {
-    // The v1 opencode theme migrates to the same colors.
+    // The v1 opencode theme migrates to the classic colors.
     expect(tones(resolveThemeDocument(document, "dark"))).toEqual(dark)
     const custom = migrateV1({
       defs: source.defs,
@@ -113,11 +114,11 @@ describe("background.meter", () => {
   test("keeps the tones a custom theme sets and derives the others", () => {
     const theme = resolve(
       {
-        ...opencode,
+        ...classic,
         base: {
-          ...opencode.base,
+          ...classic.base,
           background: {
-            ...opencode.base.background,
+            ...classic.base.background,
             meter: { success: "#00ff00", alternate: { track: "$hue.neutral.600", error: "$text.feedback.error.base" } },
           },
         },
@@ -134,8 +135,8 @@ describe("background.meter", () => {
   test("resolves on each view, from the view's own surface", () => {
     const theme = resolve(
       {
-        ...opencode,
-        base: { ...opencode.base, "@dialog": { background: { raised: { base: "#282828" } } } },
+        ...classic,
+        base: { ...classic.base, "@dialog": { background: { raised: { base: "#282828" } } } },
       },
       "dark",
     )
@@ -148,10 +149,10 @@ describe("background.meter", () => {
     const raised = (base: string, background = "#202020") =>
       resolve(
         {
-          ...opencode,
+          ...classic,
           base: {
-            ...opencode.base,
-            background: { ...opencode.base.background, base: background, raised: { base, high: base, max: base } },
+            ...classic.base,
+            background: { ...classic.base.background, base: background, raised: { base, high: base, max: base } },
           },
         },
         "dark",

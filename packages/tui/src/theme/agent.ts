@@ -103,9 +103,10 @@ function recolour(document: ThemeDocument, mode: Mode, hue: number, settings: Om
     const own = rgbToOklch(color.r, color.g, color.b)
     const target = chroma[part][level]!
     const c = part === "headings" || part === "accents" ? Math.max(own.c, target) : target
-    // Pure white or black hold no colour: surfaces that near them are drawn a little further in, in the same order.
-    const surface = part === "background" || part === "panels" || part === "borders"
-    const l = !surface ? own.l : own.l > 0.94 ? 0.94 + (own.l - 0.94) / 2 : own.l < 0.16 ? 0.08 + own.l / 2 : own.l
+    // Pure white or black hold no colour: surfaces and text that near them are drawn a little further in, in the same
+    // order (the opencode theme's dark text is pure white since upstream 2.4).
+    const drawnIn = part === "background" || part === "panels" || part === "borders" || part === "text"
+    const l = !drawnIn ? own.l : own.l > 0.94 ? 0.94 + (own.l - 0.94) / 2 : own.l < 0.16 ? 0.08 + own.l / 2 : own.l
     const result = RGBA.fromHex(oklchToHex({ l, c, h: hue }))
     return color.a > 0 && color.a < 1 ? RGBA.fromValues(result.r, result.g, result.b, color.a) : result
   }

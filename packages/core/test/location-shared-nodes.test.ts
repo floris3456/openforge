@@ -18,8 +18,8 @@ import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
-// A shared (global) node that no root of the server's graph builds is built by the first Location whose graph needs
-// it, in the memo map every Location shares. It is the same for every Location, so what it sees while it is built
+// A shared (global) node that no root of the server's graph builds is built once for every Location, by the host the
+// Locations share (before upstream 2.4, by the first Location whose graph needed it). It is the same for every Location, so what it sees while it is built
 // must be no Location's: a Bus subscription made then would hear only that Location, and its publishes would carry
 // that Location's stamp. These tests boot Locations through the real LocationServiceMap and Instance graph.
 
@@ -97,23 +97,19 @@ describe("a shared node built while a Location boots", () => {
     }),
   )
 
-  it.live("sees no Location when another Location's fiber starts the boot", () =>
+  // Since upstream 2.4 (#66663) the host builds the shared nodes once for all its Locations, so closing every Location
+  // keeps them, and a boot that a fiber still carrying a closed Location's services starts takes the host's.
+  it.live("stays when every Location closes, and a boot from a closed Location's fiber reuses it", () =>
     Effect.gen(function* () {
       const { home, project } = yield* folders
       const locations = yield* LocationServiceMap.Service
       const inHome = yield* Location.Service.pipe(Effect.provide(locations.get(home)))
-      // With every Location closed the shared node goes, and the next boot builds it again.
       yield* locations.invalidate(home)
-      yield* Deferred.await(released.done)
-      // A fiber that still carries the closed Location's services (one it forked, say) boots the next one: the boot
-      // takes in the context of the fiber that asks for it.
       yield* Effect.void.pipe(Effect.provide(locations.get(project)), Effect.provideService(Location.Service, inHome))
 
-      expect(builds).toEqual([
-        { location: undefined, config: false },
-        { location: undefined, config: false },
-      ])
-      expect(seen.get(project.directory)).not.toBe(seen.get(home.directory))
+      expect(yield* Deferred.isDone(released.done)).toBe(false)
+      expect(builds).toEqual([{ location: undefined, config: false }])
+      expect(seen.get(project.directory)).toBe(seen.get(home.directory))
     }),
   )
 })

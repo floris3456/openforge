@@ -3,7 +3,7 @@ import { expect } from "bun:test"
 import { Automation } from "@opencode/core/automation"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
-import { Config } from "@opencode/core/config"
+import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -15,27 +15,19 @@ import { ArtifactTools } from "@opencode/core/tool/plugin/artifact"
 import { AutomationTools } from "@opencode/core/tool/plugin/automation"
 import { McpResourceTools } from "@opencode/core/tool/plugin/mcp-resource"
 import { OpenCodeTools } from "@opencode/core/tool/plugin/opencode"
-import { Document, Info } from "@opencode/schema/config"
-import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Model } from "@opencode/schema/model"
 import { Effect, Layer } from "effect"
 import { testEffect } from "./lib/effect"
 import { toolIdentity } from "./lib/tool"
 import { PluginTestLayer } from "./plugin/fixture"
 
-const it = testEffect(PluginTestLayer)
+// Flags read config once a config event reaches them, so the artifacts flag is turned on where the layer is built.
+const it = testEffect(PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "artifacts"))))
 
 // Google's Antigravity backend answers a fake 429 to a system instruction that names `tools.opencode.`; the names the
 // model sees say openforge (the owner's decision of 2026-11-05).
 it.effect("the model sees openforge's own tools under openforge, never opencode", () =>
   Effect.gen(function* () {
-    const config = yield* Config.Test
-    yield* config.setEntries([
-      new Document({
-        type: "document",
-        info: new Info({ experimental: new ConfigExperimental.Info({ artifacts: true }) }),
-      }),
-    ])
     const plugins = yield* Plugin.Service
     const host = yield* PluginHost.make(plugins, "test")
     yield* OpenCodeTools.Plugin.effect(host)

@@ -104,7 +104,7 @@ describe("PluginInternal flags", () => {
         Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),
       )
 
-      expect(registered).toContain("opencode_artifact_create")
+      expect(registered).toContain("openforge_artifact_create")
       expect(registered).toContain("shell")
       expect(registered).not.toContain(TodoTool.name)
       expect(direct).not.toContain("shell")
@@ -155,7 +155,7 @@ describe("Flag-driven tool reloads", () => {
       yield* drain
       expect(builds.count).toBe(initial + 1)
       expect((yield* tools.list()).map((tool) => tool.id)).toContain(TodoTool.name)
-      expect((yield* tools.list()).map((tool) => tool.id)).toContain("opencode_artifact_create")
+      expect((yield* tools.list()).map((tool) => tool.id)).toContain("openforge_artifact_create")
       expect((yield* toolDefinitions(tools)).map((tool) => tool.name)).not.toContain("websearch")
 
       yield* config.setEntries([])

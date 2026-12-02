@@ -561,11 +561,12 @@ describe("image.generate", () => {
         },
       })
       expect(result.status).toBe("completed")
-      const output = JSON.parse(text(result) ?? "") as { id: string; path: string; model: string }
-      expect(output.model).toBe("test/painter")
-      expect(output.id).toStartWith("image_")
+      // Since upstream 2.4 the tool answers in text, so the program returns the job's sentence.
+      const started = /Image job (image_\S+) started in the background with test\/painter\./.exec(text(result) ?? "")
+      expect(started).not.toBeNull()
+      const output = { id: started![1]! }
       expect(fixture.assertions.map((item) => [item.action, item.resources])).toEqual([
-        ["experimental_image_generate", ["test/painter"]],
+        ["generate_image", ["test/painter"]],
       ])
       expect(fixture.assertions[0]?.metadata).toMatchObject({ prompt: "a red square", model: "test/painter" })
       expect(yield* notice({ metadata: { jobID: output.id } })).toContain("Image request finished. Saved image: ")

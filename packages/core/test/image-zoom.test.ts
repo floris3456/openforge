@@ -554,7 +554,7 @@ const selecting = testEffect(
       Bus.node.replace(Bus.configured({ persist: true })),
       Config.node.replace(optimized),
       SessionRunnerModel.node.replace(
-        Layer.mock(SessionRunnerModel.Service)({ resolve: () => Effect.sync(() => current) }),
+        Layer.mock(SessionRunnerModel.Service)({ select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })), resolve: () => Effect.sync(() => current) }),
       ),
       InstructionBuiltIns.node.replace(
         Layer.mock(InstructionBuiltIns.Service, { load: () => Effect.succeed(Instructions.empty) }),

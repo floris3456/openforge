@@ -434,7 +434,10 @@ const layer = Layer.effect(
                 const inventory = cached?.inventory ?? {
                   tools: new Map(codemodeEntries),
                   namespaces: data.namespaces,
-                  definitions: data.definitions,
+                  // openforge: a variant's tools as it offers them, their definitions with them (spec image-zoom).
+                  definitions: variant
+                    ? new Map(codemodeEntries.map(([name, tool]) => [name, definitionOf(data, name, tool)] as const))
+                    : data.definitions,
                 }
                 const tool = CodeModeTool.create(
                   inventory,
@@ -490,12 +493,20 @@ const layer = Layer.effect(
               if (moved) return yield* executeTool(moved, name, event.input, context, reachable)
               // A tool this request only offers inside Code Mode, called by the model at the top level or renamed there by
               // a plugin, runs as a Code Mode call when the request offered execute.
-              const found =
-                codemode &&
-                name !== "execute" &&
-                !direct.has(name) &&
-                (!input.definitions || Array.from(input.definitions.values()).some((item) => item.name === "execute"))
+              const offersExecute =
+                !input.definitions || Array.from(input.definitions.values()).some((item) => item.name === "execute")
+              const candidate =
+                codemode && name !== "execute" && !direct.has(name)
                   ? CodeModeTool.find(codemode.inventory, name)
+                  : undefined
+              // openforge: a top-level Code Mode tool also runs by its name when the request did not offer execute, as if
+              // offered directly (CLIProxyPacer's `task`); a namespaced one stays unknown then.
+              const found =
+                candidate &&
+                (offersExecute ||
+                  (candidate.registration.options?.namespace === undefined &&
+                    CodeModeTool.qualifiedName(candidate.registration) === name))
+                  ? candidate
                   : undefined
               if (codemode && (name === "execute" || found)) {
                 // Like an execute program, it moves to the background when it runs long.

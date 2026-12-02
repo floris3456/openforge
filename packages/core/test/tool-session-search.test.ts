@@ -61,25 +61,25 @@ describe("SessionSearchTools", () => {
       yield* config.setEntries(documents(false))
       yield* SessionSearchTools.Plugin.effect(yield* PluginHost.make(plugins, "test"))
 
-      expect(yield* paths(tools)).not.toContain("opencode.session.search")
-      expect(yield* paths(tools)).not.toContain("opencode.session.read")
+      expect(yield* paths(tools)).not.toContain("openforge.session.search")
+      expect(yield* paths(tools)).not.toContain("openforge.session.read")
 
       yield* config.setEntries(documents(true))
       yield* bus.publish(Event.Updated, {})
       const deadline = Date.now() + 5_000
-      while (!(yield* paths(tools)).includes("opencode.session.search") && Date.now() < deadline) {
+      while (!(yield* paths(tools)).includes("openforge.session.search") && Date.now() < deadline) {
         yield* Effect.sleep("5 millis")
       }
 
-      expect(yield* paths(tools)).toContain("opencode.session.search")
-      expect(yield* paths(tools)).toContain("opencode.session.read")
+      expect(yield* paths(tools)).toContain("openforge.session.search")
+      expect(yield* paths(tools)).toContain("openforge.session.read")
 
       const listed = yield* tools.list()
       const searchTool = listed.find((def) => def.name === "search")
       const readTool = listed.find((def) => def.name === "read")
-      expect(searchTool?.options?.namespace).toBe("opencode.session")
+      expect(searchTool?.options?.namespace).toBe("openforge.session")
       expect(searchTool?.options?.codemode).toBe(true)
-      expect(readTool?.options?.namespace).toBe("opencode.session")
+      expect(readTool?.options?.namespace).toBe("openforge.session")
       expect(readTool?.options?.codemode).toBe(true)
     }),
   )

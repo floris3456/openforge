@@ -40,7 +40,7 @@ export const Plugin = {
           execute: (input, context) =>
             Effect.gen(function* () {
               yield* permission.assert({
-                action: "opencode_list_mcp_events",
+                action: "openforge_list_mcp_events",
                 resources: [input.server],
                 save: [input.server],
                 metadata: {},

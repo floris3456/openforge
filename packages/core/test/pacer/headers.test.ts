@@ -61,6 +61,29 @@ describe("PacerHeaders", () => {
     ).toEqual({})
   })
 
+  // The workspace's spec docs/specs/nested-agents.md, section 9: CPP keeps it from the chat's own steps only.
+  test("says on a step, and only there, that the chat's agent does not judge its subagents' rounds", () => {
+    const judges = (
+      kind: PacerHeaders.Input["kind"],
+      judges: boolean | undefined,
+      providerID: string = PacerEndpoint.id,
+    ) => PacerHeaders.make({ providerID, kind, sessionID, parentID, auto: true, agent: "planner", judges })
+    expect(judges("primary", false)).toEqual({
+      "X-Pacer-Session": chat,
+      "X-Pacer-Parent-Session": parent,
+      "X-Pacer-Agent": "planner",
+      "X-Pacer-Compact": "auto, cold, before-cold",
+      "X-Pacer-Judges": "false",
+    })
+    for (const kind of ["title", "generate", "compaction"] as const)
+      expect(judges(kind, false)).not.toHaveProperty("X-Pacer-Judges")
+    for (const kind of ["primary", "title", "generate", "compaction"] as const) {
+      expect(judges(kind, true)).not.toHaveProperty("X-Pacer-Judges")
+      expect(judges(kind, undefined)).not.toHaveProperty("X-Pacer-Judges")
+    }
+    expect(judges("primary", false, "anthropic")).toEqual({})
+  })
+
   test("adds nothing for another provider, its project's headers neither", () => {
     const project = PacerHeaders.project(identity, { name: "openforge" })
     for (const providerID of ["anthropic", "openai", "cliproxyapi", "CLIProxyPacer"])

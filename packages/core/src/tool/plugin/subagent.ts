@@ -80,12 +80,11 @@ export const description = [
 
 /**
  * openforge: what the description says while the connected CLIProxyPacer says what a lead owes its helper's rounds
- * (`review_owed`; `MemoryHeld`, the workspace's task khtzd8a7qje3), to a chat without a parent.
+ * (`review_owed`; `MemoryHeld`, the workspace's task khtzd8a7qje3), to a chat at any depth whose agent judges its
+ * subagents' rounds (the workspace's spec `docs/specs/nested-agents.md`, section 9).
  */
 export const HELD =
   "A follow-up to a child that handed in a review round you have not answered is held, and given back to you unsent once your task tool marks answer it."
-/** Chats held with whether each is a lead; past it the oldest goes, and is read again. */
-const LEADS = 1_000
 
 export const Plugin = {
   id: "opencode.tool.subagent",
@@ -391,26 +390,14 @@ export const Plugin = {
       }),
     )
 
-    // Whether each chat is a lead, one without a parent, which a chat keeps for life: read at its first step only.
-    const leads = new Map<SessionSchema.ID, boolean>()
-    const lead = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-      const known = leads.get(sessionID)
-      if (known !== undefined) return known
-      const session = Option.getOrUndefined(yield* sessions.get(sessionID).pipe(Effect.option))
-      if (session === undefined) return false
-      if (leads.size >= LEADS) leads.delete(leads.keys().next().value!)
-      leads.set(sessionID, session.parentID === undefined)
-      return session.parentID === undefined
-    })
-
     const hook = (event: SessionHooks["context"]) =>
       Effect.gen(function* () {
         const tool = event.tools[name]
         if (!tool) return
         const memory = (yield* catalogs.get())?.pacer?.memory
-        if (memory?.reviewOwed === true && memory.tools === true && (yield* lead(event.sessionID)))
-          tool.description = `${tool.description}\n${HELD}`
         const selected = yield* agents.resolve(event.agent)
+        if (memory?.reviewOwed === true && memory.tools === true && selected?.subagents?.judges !== false)
+          tool.description = `${tool.description}\n${HELD}`
         if (!selected) return
         const available = (yield* agents.list())
           .filter(

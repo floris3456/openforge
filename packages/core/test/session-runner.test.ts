@@ -4625,6 +4625,29 @@ describe("SessionRunnerLLM", () => {
     },
   )
 
+  // The workspace's spec docs/specs/nested-agents.md, section 9: a planner over leads judges none of their rounds.
+  scenario("tells CLIProxyPacer on a step that the chat's agent does not judge its subagents' rounds", function* (s) {
+    s.currentModel = pacedModel
+    yield* s.llm.push(TestLLM.text("Judged", "text-judges"))
+    yield* s.runPrompt("First")
+    expect(s.requests[0]?.headers).toMatchObject({ "X-Pacer-Session": PacerSessionID.make(sessionID) })
+    expect(s.requests[0]?.headers).not.toHaveProperty("X-Pacer-Judges")
+
+    const agents = yield* Agent.Service
+    yield* agents.transform((editor) =>
+      editor.update(Agent.ID.make("build"), (agent) => {
+        agent.subagents = { ...agent.subagents, judges: false }
+      }),
+    )
+    s.requests.length = 0
+    yield* s.llm.push(TestLLM.text("Planned", "text-judges-not"))
+    yield* s.runPrompt("Second")
+    expect(s.requests[0]?.headers).toMatchObject({
+      "X-Pacer-Session": PacerSessionID.make(sessionID),
+      "X-Pacer-Judges": "false",
+    })
+  })
+
   for (const [models, why] of [
     [["gone", "also-gone"], "none of whose models the chat can use"],
     [[], "that names no model"],

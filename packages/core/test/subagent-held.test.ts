@@ -521,7 +521,9 @@ describe("a lead's message to its helper", () => {
 })
 
 describe("what a lead owes", () => {
-  it.live("is never asked by a helper of its own helper, nor by a lead whose tools hold no task tool", () =>
+  // The workspace's spec docs/specs/nested-agents.md, section 9: a worker's round is the chat's that started it, at any
+  // depth, unless that chat's agent judges no subagent's round.
+  it.live("is asked by a helper of its own helper, its parent named; never by a lead without the task tool", () =>
     tmpdirScoped().pipe(
       Effect.tap((dir) =>
         Effect.promise(() =>
@@ -531,7 +533,7 @@ describe("what a lead owes", () => {
       Effect.flatMap(prepare),
       Effect.flatMap((h) =>
         Effect.gen(function* () {
-          // The helper runs a helper of its own, which hands in a round: a chat with a parent answers none.
+          // The helper runs a helper of its own, which hands in a round: the helper judges it, and its follow-up waits.
           const nested = outputSessionID(
             (yield* h.call(
               SubagentTool.name,
@@ -545,26 +547,59 @@ describe("what a lead owes", () => {
             { background: true, agent: "reviewer", description: "follow up", prompt: "Round it.", sessionID: nested },
             h.helper,
           )
-          expect(followed.status).toBe("completed")
-          expect(owedReads()).toEqual([])
+          expect(followed).toEqual({
+            status: "error",
+            error: { type: "tool.execution", message: heldText("item 1 screen 1.png") },
+          })
+          // Asked as the helper, by its own id and with its parent, as CPP's walk to a round's judge needs.
+          expect(owedReads()).toHaveLength(1)
+          const read = owedReads()[0]!
+          expect(read.search).toBe(`?helper=${nested}`)
+          expect(read.pacer["x-pacer-session"]).toBe(PacerSessionID.make(h.helper))
+          expect(read.pacer["x-pacer-chat"]).toBe(h.helper)
+          expect(read.pacer["x-pacer-parent-session"]).toBe(PacerSessionID.make(h.lead.id))
+          const inbox = yield* h.sessions.inbox(nested)
+          expect(inbox.flatMap((item) => (item.type === "user" ? [item.payload.text] : []))).toEqual([
+            "You are a subagent spawned by another session.\nDraw the badge.",
+          ])
           // A lead whose tools hold no task tool could never answer with marks.
           cpp.task = false
           cpp.owed.set(h.helper, [round([1])])
           expect((yield* h.follow("Make the colours match too.")).status).toBe("completed")
-          expect(owedReads()).toEqual([])
+          expect(owedReads()).toHaveLength(1)
           expect(yield* h.rows).toEqual([])
           // With it, the same follow-up is held.
           cpp.task = true
           expect((yield* h.follow("Make the colours match too.")).status).toBe("error")
-          expect(owedReads()).toHaveLength(1)
+          expect(owedReads()).toHaveLength(2)
         }),
       ),
+    ),
+  )
+
+  it.live("is never asked by a chat whose agent judges no subagent's round: its follow-up goes at once", () =>
+    withLead((h) =>
+      Effect.gen(function* () {
+        // A planner over leads: its leads' hand-ins wait for the person, and its word to a lead never waits on them.
+        yield* Agent.Service.use((agents) =>
+          agents.transform((editor) =>
+            editor.update(toolIdentity.agent, (agent) => {
+              agent.subagents = { ...agent.subagents, judges: false }
+            }),
+          ),
+        ).pipe(Effect.provide(h.services))
+        cpp.owed.set(h.helper, [round([1, 2])])
+        expect((yield* h.follow("Stage the hall next.")).status).toBe("completed")
+        expect(owedReads()).toEqual([])
+        expect(yield* h.rows).toEqual([])
+        expect((yield* h.inbox).slice(1)).toEqual(["Stage the hall next."])
+      }),
     ),
   )
 })
 
 describe("the subagent tool's text", () => {
-  it.live("says a lead's message may wait only while the server offers it, and only to a lead", () =>
+  it.live("says a message may wait only while the server offers it, and only to a chat whose agent judges", () =>
     withLead((h) =>
       Effect.gen(function* () {
         const hooks = yield* PluginHooks.Service.pipe(Effect.provide(h.services))
@@ -589,14 +624,24 @@ describe("the subagent tool's text", () => {
         cpp.offers = true
         const offered = yield* described(h.lead.id)
         expect(offered).toBe(without.replace(listed, `\n${SubagentTool.HELD}${listed}`))
-        expect(yield* described(h.helper)).toBe(without)
-        // Whether a chat is a lead is read at its first step only: a chat keeps its parent, or none, for life. Its row
-        // taken out behind the store's back, a later step still finds it a lead; read again, it would find no chat.
+        // A helper judges its own helpers' rounds as a lead does (the workspace's spec docs/specs/nested-agents.md,
+        // section 9). The chat's agent decides, never its place in the tree, so no chat's row is read: one taken out
+        // behind the store's back is told the same.
+        expect(yield* described(h.helper)).toBe(offered)
         const other = yield* h.sessions.create({ location: h.lead.location, model: parentModel })
-        expect(yield* described(other.id)).toBe(offered)
         const database = yield* Database.Service
         yield* database.db.delete(SessionTable).where(eq(SessionTable.id, other.id)).run().pipe(Effect.orDie)
         expect(yield* described(other.id)).toBe(offered)
+        // An agent that judges no subagent's round (a planner) is not told its messages may wait.
+        yield* Agent.Service.use((agents) =>
+          agents.transform((editor) =>
+            editor.update(toolIdentity.agent, (agent) => {
+              agent.subagents = { ...agent.subagents, judges: false }
+            }),
+          ),
+        ).pipe(Effect.provide(h.services))
+        expect(yield* described(h.lead.id)).toBe(without)
+        expect(yield* described(h.helper)).toBe(without)
       }),
     ),
   )

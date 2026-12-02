@@ -10,15 +10,26 @@ import { ImageBank } from "../image/bank.js"
 import type { ImageFit } from "../image/fit.js"
 import type { CodeModeCatalog } from "../codemode/catalog.js"
 import type { SessionRequestKind } from "@opencode/plugin/effect/session"
+import { CodeModeAgents } from "../codemode/agents.js"
+import { CodeModeApi } from "../codemode/api.js"
 import { CodeModeInstructions } from "../codemode/instructions.js"
 import { CodeModePins } from "../codemode/pins.js"
+import { CodeModeTool } from "../codemode/tool.js"
 import { Database } from "../database/database.js"
+import { Environment } from "../environment/index.js"
+import { FileAccess } from "../file-access.js"
+import { FileMutation } from "../file-mutation.js"
+import { FileWrite } from "../file-write.js"
+import { Flag } from "../flag.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Instructions } from "../instructions/index.js"
+import { AgentInstructions } from "../instructions/agent.js"
 import { InstructionBuiltIns } from "../instructions/builtins.js"
 import { Location } from "../location.js"
+import { MachineInstructions } from "../machine/instructions.js"
+import { Environments } from "../environment/environments.js"
 import { McpInstructions } from "../mcp/instructions.js"
 import { McpTool } from "../tool/mcp.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
@@ -31,6 +42,10 @@ import { ReferenceInstructions } from "../reference/instructions.js"
 import { SkillInstructions } from "../skill/instructions.js"
 import { Tool } from "../tool.js"
 import { ImageTool } from "../tool/plugin/image.js"
+import { modelTools } from "../tool/model-policy.js"
+import { WebSearch } from "../websearch.js"
+import { SessionCwd } from "./cwd.js"
+import { SessionCwdInstructions } from "./cwd-instructions.js"
 import { AgentNotFoundError } from "./error.js"
 import { SessionHistory } from "./history.js"
 import { InstructionEntry } from "./instruction-entry.js"
@@ -111,7 +126,12 @@ const layer = Layer.effect(
     const db = (yield* Database.Service).db
     const discovery = yield* InstructionDiscovery.Service
     const entries = yield* InstructionEntry.Service
+    const flags = yield* Flag.Service
+    const environment = yield* Environment.Service
     const location = yield* Location.Service
+    const sessionCwd = yield* SessionCwd.make
+    const cwdInstructions = yield* SessionCwdInstructions.Service
+    const machineInstructions = yield* MachineInstructions.Service
     const mcpInstructions = yield* McpInstructions.Service
     const mcpTools = yield* McpTool.Service
     const models = yield* SessionRunnerModel.Service
@@ -126,6 +146,10 @@ const layer = Layer.effect(
     const pacerProject = yield* PacerProject.Service
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
     const images = (model: SessionRunnerModel.Resolved) => ImageBank.applies(config, model)
+    const services = yield* CodeModeTool.services
+    const api = yield* CodeModeApi.Service
+    const agentRunner = yield* CodeModeAgents.Service
+    const websearch = yield* WebSearch.Service
 
     const resolveModel = (
       session: SessionSchema.Info,
@@ -264,6 +288,7 @@ const layer = Layer.effect(
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
       const permissions = Permission.merge(agent.info.permissions, session.permissions ?? [])
+      const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       // openforge: where the chat's start is recorded anew, its list is read again, so the start holds what CPP offers
       // now; and before the instructions, so they hold the text CPP writes for that list.
       const point = yield* coldPoint(session, agent.info.id)
@@ -281,16 +306,45 @@ const layer = Layer.effect(
         point.resolved ??
         Option.getOrUndefined(yield* resolveModel(session, { kind: "primary", agent: agent.info.id }).pipe(Effect.option))
       const variant = chatModel === undefined ? undefined : ImageTool.variant(yield* images(chatModel))
+      const [selected, hasWebSearch, fullCodeMode, opencodeApi, codeModeAgents] = yield* Effect.all(
+        [
+          models.select(session, model.available).pipe(Effect.orElseSucceed(() => undefined)),
+          websearch.available(),
+          flags.enabled("full_codemode"),
+          flags.enabled("opencode_api"),
+          flags.enabled("codemode_agents"),
+        ],
+        { concurrency: "unbounded" },
+      )
+      const fallbackRef = session.model ?? agent.info.model
+      const policyModel = selected?.info ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
+      const tools = yield* registry
+        .snapshot(policy, {
+          services,
+          api: Context.make(CodeModeApi.Service, opencodeApi ? api : CodeModeApi.disabled).pipe(
+            Context.add(Location.Service, location),
+          ),
+          ...(codeModeAgents ? { agents: Context.make(CodeModeAgents.Service, agentRunner) } : {}),
+          // An agent that can't run `execute` (such as explore) keeps every tool direct, so give it the flag-off policy.
+          tools: modelTools({
+            model: policyModel,
+            websearch: hasWebSearch,
+            fullCodeMode: fullCodeMode && Tool.codeModeAvailable(policy),
+          }),
+          pins,
+          ...(variant === undefined ? {} : { variant }),
+        })
+        .pipe(Effect.map((tools) => SubagentQuestions.tools(session, tools)))
+      const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
         {
-          tools: registry
-            .snapshot(permissions, location, pins, variant)
-            .pipe(Effect.map((tools) => SubagentQuestions.tools(session, tools))),
-          builtins: builtins.load(),
+          builtins: builtins.load({ cwd: cwd && SessionCwd.describe(cwd, environment.id) }),
+          cwd: cwdInstructions.load(cwd, session.id),
           discovery: discovery.load(),
-          skills: skillInstructions.load(permissions),
+          skills: skillInstructions.load(policy),
           references: referenceInstructions.load(),
-          mcp: mcpInstructions.load(permissions),
+          mcp: mcpInstructions.load(tools),
+          machines: machineInstructions.load(),
           entries: entries.load(sessionID),
         },
         { concurrency: "unbounded" },
@@ -303,19 +357,24 @@ const layer = Layer.effect(
         // the date and environment, which vary by day and directory.
         instructions: Instructions.combine([
           CodeModeInstructions.make(
-            loaded.tools.codeModeCatalog && (yield* catalogOf(session, agent.id, loaded.tools.codeModeCatalog)),
+            tools.codeModeCatalog && (yield* catalogOf(session, agent.id, tools.codeModeCatalog)),
           ),
+          CodeModeAgents.instructions(codeModeAgents && tools.codeModeCatalog !== undefined),
           // CLIProxyPacer's, as the chat's list holds them: one text for every chat of one server, near the top.
           PacerInstructions.make(pacerTools.held(session.id)),
           loaded.mcp,
           loaded.references,
           loaded.skills,
+          loaded.machines,
           loaded.discovery,
           loaded.builtins,
           SubagentQuestions.instructions(session),
+          loaded.cwd,
           loaded.entries,
+          // Last: it changes whenever the user switches agents, so the sources above stay cached.
+          AgentInstructions.make(agent.info),
         ]),
-        tools: loaded.tools,
+        tools,
         pins: reported,
       }
       coldFor.set(selection, point.cold)
@@ -379,22 +438,33 @@ export const node = makeLocationNode({
     Agent.node,
     Config.node,
     ConfigAgentSources.node,
+    CodeModeAgents.node,
+    CodeModeApi.node,
     Model.node,
     Database.node,
+    Environment.node,
+    FileAccess.node,
+    FileMutation.node,
+    FileWrite.node,
+    Flag.node,
     InstructionBuiltIns.node,
     InstructionDiscovery.node,
     InstructionEntry.node,
     Location.node,
+    MachineInstructions.node,
+    Environments.node,
     McpInstructions.node,
     McpTool.node,
     PacerProject.node,
     PacerTools.node,
     ReferenceInstructions.node,
+    SessionCwdInstructions.node,
     SessionRunnerModel.node,
     SessionModelRequest.node,
     SessionPromptStart.node,
     SessionStore.node,
     SkillInstructions.node,
     Tool.node,
+    WebSearch.node,
   ],
 })

@@ -28,7 +28,7 @@ const backgroundResult = (sessionID: SessionSchema.ID) => ({
   sessionID,
   status: "running" as const,
   output: [
-    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <subagent> message when it goes idle, and again after each later round of work.`,
+    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle, and again after each later round of work.`,
     "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
     "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
     "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.",
@@ -143,36 +143,7 @@ export const Plugin = {
       return { sessionID: child, status: "completed" as const, output }
     })
 
-    const resolveModel = Effect.fn("SubagentTool.resolveModel")(function* (input: string) {
-      const ref = yield* Effect.try({
-        try: () => Model.Ref.parse(input),
-        catch: () =>
-          new ToolFailure({
-            message: `Invalid model "${input}". Use "providerID/modelID" or "providerID/modelID#variant".`,
-          }),
-      })
-      const model = (yield* models.available()).find(
-        (model) => model.providerID === ref.providerID && model.id === ref.id,
-      )
-      if (model === undefined) {
-        const other = (yield* models.available(["image", "decision"])).find(
-          (model) => model.providerID === ref.providerID && model.id === ref.id,
-        )
-        return yield* new ToolFailure({
-          message: other
-            ? `Model "${ref.providerID}/${ref.id}" is ${other.type === "image" ? "an image" : "a decision"} model; subagents need a chat model. Use the models tool to find one.`
-            : `Model "${ref.providerID}/${ref.id}" is not available. Use the models tool to see what is available.`,
-        })
-      }
-      if (ref.variant !== undefined && !model.variants.some((variant) => variant.id === ref.variant))
-        return yield* new ToolFailure({
-          message:
-            model.variants.length === 0
-              ? `Model "${ref.providerID}/${ref.id}" has no variants. Omit the variant.`
-              : `Variant "${ref.variant}" is not available for "${ref.providerID}/${ref.id}". Available: ${model.variants.map((variant) => variant.id).join(", ")}.`,
-        })
-      return ref
-    })
+    const resolveModel = (input: string) => resolveModelRef(models, input)
 
     yield* ctx.tool
       .transform((editor) =>
@@ -453,3 +424,36 @@ export const Plugin = {
     yield* ctx.session.hook("generate", hook)
   }),
 }
+
+/** A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model. */
+export const resolveModelRef = Effect.fn("SubagentTool.resolveModel")(function* (
+  models: Model.Interface,
+  input: string,
+) {
+  const ref = yield* Effect.try({
+    try: () => Model.Ref.parse(input),
+    catch: () =>
+      new ToolFailure({
+        message: `Invalid model "${input}". Use "providerID/modelID" or "providerID/modelID#variant".`,
+      }),
+  })
+  const model = (yield* models.available()).find((model) => model.providerID === ref.providerID && model.id === ref.id)
+  if (model === undefined) {
+    const other = (yield* models.available(["image", "video", "decision"])).find(
+      (model) => model.providerID === ref.providerID && model.id === ref.id,
+    )
+    return yield* new ToolFailure({
+      message: other
+        ? `Model "${ref.providerID}/${ref.id}" is ${other.type === "image" ? "an image" : other.type === "video" ? "a video" : "a decision"} model; subagents need a chat model. Use the models tool to find one.`
+        : `Model "${ref.providerID}/${ref.id}" is not available. Use the models tool to see what is available.`,
+    })
+  }
+  if (ref.variant !== undefined && !model.variants.some((variant) => variant.id === ref.variant))
+    return yield* new ToolFailure({
+      message:
+        model.variants.length === 0
+          ? `Model "${ref.providerID}/${ref.id}" has no variants. Omit the variant.`
+          : `Variant "${ref.variant}" is not available for "${ref.providerID}/${ref.id}". Available: ${model.variants.map((variant) => variant.id).join(", ")}.`,
+    })
+  return ref
+})

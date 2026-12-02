@@ -6,6 +6,7 @@ import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { Config } from "../../config"
 import { Context, Effect, Exit, Fiber, FileSystem, Option, Queue, Scope } from "effect"
+import { CliError } from "effect/cli"
 import path from "node:path"
 import { ServerConnection } from "../../services/server-connection"
 import { ReleaseLayout } from "../../upgrade/layout"
@@ -24,7 +25,20 @@ export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
     const requestedDirectory = Option.getOrUndefined(input.directory)
     const requestedServer = Option.getOrUndefined(input.server)
-    if (requestedDirectory !== undefined) process.chdir(requestedDirectory)
+    if (requestedDirectory !== undefined) {
+      const isDirectory = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fileSystem) => fileSystem.stat(requestedDirectory)),
+        Effect.map((info) => info.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      )
+      // `opencode login` reads as a mistyped command more often than a directory, so answer with help, not ENOENT.
+      if (!isDirectory)
+        return yield* new CliError.ShowHelp({
+          commandPath: [Commands.name],
+          errors: [new CliError.ValidationError({ message: `No directory or command named "${requestedDirectory}"` })],
+        })
+      process.chdir(requestedDirectory)
+    }
     const preflight = UpdatePreflight.make()
     yield* Effect.addFinalizer(() => Effect.promise(() => preflight.close()))
     const serviceStarts = yield* Queue.unbounded<{

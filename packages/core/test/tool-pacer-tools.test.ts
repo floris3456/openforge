@@ -701,7 +701,9 @@ describe("PacerToolsPlugin in Code Mode", () => {
       expect(h.asked.map((item) => [item.action, item.resources])).toEqual([["astronomy", ["today"]]])
       expect(h.cpp.calls().map((item) => item.path)).toEqual(["/pacer/v1/tools/moon_phase"])
       // Wholly denied by the rules in force: denied, and CPP is not called.
-      const denied = yield* h.registry.snapshot([{ action: "astronomy", resource: "*", effect: "deny" }])
+      const denied = yield* h.registry.snapshot(
+        Permission.Policy.fromRules([{ action: "astronomy", resource: "*", effect: "deny" }]),
+      )
       const refused = yield* denied
         .execute({ sessionID, ...toolIdentity, call, definitions: new Map() })
         .pipe(Effect.flip)

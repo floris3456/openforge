@@ -197,7 +197,7 @@ const execution = Layer.effect(
   Effect.gen(function* () {
     const runner = yield* SessionRunner.Service
     const drain = (sessionID: Session.ID, force: boolean): Effect.Effect<void, SessionRunner.RunError> =>
-      runner.drain({ sessionID, force }).pipe(Effect.asVoid)
+      runner.drain({ sessionID, at: { _tag: "Fresh", forced: force } }).pipe(Effect.asVoid)
     const coordinator = yield* SessionRunCoordinator.make<Session.ID, SessionRunner.RunError>({ drain })
     return SessionExecution.Service.of({
       active: coordinator.active,

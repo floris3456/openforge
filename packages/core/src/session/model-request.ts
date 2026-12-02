@@ -567,10 +567,8 @@ export const layer = Layer.effect(
         cache: model.cache?.ttl === undefined ? undefined : { ttl: model.cache.ttl },
         system: [...start.system],
         messages: images ? ImageBudget.bound(supported, ImageFit.requestLimits(images)) : boundImages(supported),
-        tools: start.definitions.map((t) => ({
-          ...t,
-          freeform: t.freeform && model.capabilities.freeform?.includes(t.freeform.type) ? t.freeform : undefined,
-        })),
+        // The AI package decides each tool's freeform format from the model's capabilities.
+        tools: [...start.definitions],
         toolChoice: input.toolChoice,
         ...generation,
         providerOptions: Object.keys(providerOptions).length === 0 ? undefined : providerOptions,

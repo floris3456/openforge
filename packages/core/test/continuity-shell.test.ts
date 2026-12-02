@@ -79,6 +79,8 @@ const plugins = makeLocationNode({
   ),
   deps: [
     Agent.node,
+    Bus.node,
+    Location.node,
     Config.node,
     Environment.node,
     FileAccess.node,
@@ -97,6 +99,7 @@ const plugins = makeLocationNode({
 
 const fixedModel = SessionRunnerModel.node.replace(
   Layer.succeed(SessionRunnerModel.Service, {
+    select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
     resolve: () =>
       Effect.succeed(
         SessionRunnerModel.resolved(LanguageModel.make({ id: "model", provider: "test", route: OpenAIChat.route }), {

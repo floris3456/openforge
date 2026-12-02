@@ -18,19 +18,23 @@ import { applyCachePolicy, type StreamOptions } from "@opencode/ai/route"
 import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Clock, Context, DateTime, Effect, Exit, Fiber, Layer, Result, Scope, Stream } from "effect"
+import { Cause, Clock, Context, DateTime, Effect, Exit, Fiber, Layer, Result, Scope, Stream } from "effect"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { llmClient } from "../effect/app-node-platform.js"
 import { ImageBudget } from "../image/budget.js"
 import { ImageFit } from "../image/fit.js"
+import { Flag } from "../flag.js"
+import { Job } from "../job.js"
 import { Model } from "../model.js"
 import { PacerAnswers } from "../pacer/answers.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerSummaries } from "../pacer/summaries.js"
 import { State } from "../state.js"
 import { Token } from "../util/token.js"
+import { SessionCompactionBackground } from "./compaction-background.js"
+import { SessionCompactionSubagents } from "./compaction-subagents.js"
 import type { SessionContext } from "./context.js"
 import { SessionEvent } from "./event.js"
 import { SessionHistory } from "./history.js"
@@ -41,6 +45,7 @@ import { SessionRunnerRetry } from "./runner/retry.js"
 import { toLLMMessages } from "./runner/to-llm-message.js"
 import { SessionRecentText } from "./recent-text.js"
 import { SessionThinkingBudget } from "./thinking-budget.js"
+import { SessionStore } from "./store.js"
 import { contentFilterError, toSessionError } from "./to-session-error.js"
 import { SessionUsage } from "./usage.js"
 
@@ -280,9 +285,10 @@ const SUMMARY_RULES = `Rules:
 - Preserve consequential workflow state, including whether changes are uncommitted, committed, pushed, under review, or merged.
 - Do not mention the summary process or that context was compacted.`
 
-export const buildPrompt = (update: boolean, legacy = false) => {
+/** `jobs`: the `compaction_jobs` flag, under which the checkpoint lists the session's subagents and background jobs itself. */
+export const buildPrompt = (update: boolean, legacy = false, jobs = false) => {
   const shared = [
-    "Summarize only what the user and the assistant said and did. Leave out instructions and setup the assistant was given rather than told by the user: repository conventions, instruction files such as AGENTS.md, and environment details like the session ID. The next agent receives current versions of all of these separately.",
+    `Summarize only what the user and the assistant said and did. Leave out instructions and setup the assistant was given rather than told by the user: repository conventions, instruction files such as AGENTS.md, and environment details like ${jobs ? "this session's ID" : "the session ID"}. The next agent receives current versions of all of these separately.`,
     SUMMARY_TEMPLATE,
     SUMMARY_RULES,
     "Do not continue the task or call tools.",
@@ -308,7 +314,7 @@ export const buildPrompt = (update: boolean, legacy = false) => {
       : []),
     "Newer history always takes precedence over the existing checkpoint. Preserve previous information unless newer history clearly contradicts, supersedes, resolves, or makes it stale. If something is no longer relevant to continuing the work, you may remove it.",
     "Incorporate newer requirements, decisions, progress, and context. Reconcile Work State and Next Move: move completed work out of Active, remove resolved blockers and answered questions, and preserve unresolved or pending work.",
-    "Return only the updated Markdown sections. Do not reproduce the `<conversation-checkpoint>`, `<summary>`, or `<recent-context>` wrapper tags from the previous checkpoint.",
+    `Return only the updated Markdown sections. Do not reproduce the ${jobs ? "`<conversation-checkpoint>`, `<summary>`, `<recent-context>`, `<subagents>`, or `<background-work>`" : "`<conversation-checkpoint>`, `<summary>`, or `<recent-context>`"} wrapper tags from the previous checkpoint.`,
     ...shared,
   ].join("\n\n")
 }
@@ -324,6 +330,8 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const agents = yield* Agent.Service
     const bus = yield* Bus.Service
+    const flags = yield* Flag.Service
+    const jobs = yield* Job.Service
     const llm = yield* LLMClient.Service
     const catalog = yield* Model.Service
     const models = yield* SessionRunnerModel.Service
@@ -331,6 +339,7 @@ export const layer = Layer.effect(
     const requests = yield* SessionModelRequest.Service
     const summaries = yield* PacerSummaries.Service
     const endpoints = yield* PacerEndpoint.Service
+    const store = yield* SessionStore.Service
 
     const scope = yield* Scope.Scope
     const precomputed = new Map<SessionContext.Loaded["session"]["id"], Precomputed>()
@@ -605,6 +614,11 @@ export const layer = Layer.effect(
         if (index >= 0 && !failed && tailTokens(context, index) <= existing.tailLimit) return
         // Summarizing up to the same response again would repeat the same request.
         if (index >= 0 && (existing.keepID === anchor.id || failures >= PRECOMPUTE_MAX_FAILURES)) return
+        yield* Effect.logInfo("background compaction replaced", {
+          sessionID,
+          keepID: existing.keepID,
+          reason: index < 0 ? "history changed" : failed ? "failed" : "fell behind",
+        })
         yield* Fiber.interrupt(existing.fiber)
         precomputed.delete(sessionID)
       }
@@ -623,7 +637,17 @@ export const layer = Layer.effect(
       const fiber = yield* summarize({ reason: "auto", context: model.context }, model.cap, settings.keep, {
         messages: context.messages.slice(0, anchorIndex),
         usage: (recorded) => usage.push(recorded),
-      }).pipe(Effect.forkIn(scope))
+      }).pipe(
+        Effect.tapCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.logWarning("background compaction failed", { sessionID, keepID: anchor.id, cause }),
+        ),
+        Effect.withSpan("SessionCompaction.background", {
+          attributes: { "session.id": sessionID, "compaction.keep_id": anchor.id },
+        }),
+        Effect.forkIn(scope),
+      )
       precomputed.set(sessionID, {
         firstID: context.messages[0]?.id,
         keepID: anchor.id,
@@ -650,11 +674,23 @@ export const layer = Layer.effect(
       const context = trigger.context
       const index = heldIndex(held, context)
       if (native || index < 0 || tailTokens(context, index) > tailLimit(budget)) {
+        yield* Effect.logInfo("background compaction discarded", {
+          sessionID: context.session.id,
+          keepID: held.keepID,
+          reason: native ? "native compaction" : index < 0 ? "history changed" : "tail too long",
+        })
         yield* Fiber.interrupt(held.fiber)
         return undefined
       }
 
+      const pending = held.fiber.pollUnsafe() === undefined
+      const waitStarted = yield* Clock.currentTimeMillis
       const exit = yield* Fiber.await(held.fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(held.fiber)))
+      yield* Effect.annotateCurrentSpan({
+        "compaction.background.pending": pending,
+        "compaction.background.wait_ms": (yield* Clock.currentTimeMillis) - waitStarted,
+        "compaction.background.failed": Exit.isFailure(exit),
+      })
       if (Exit.isFailure(exit)) return undefined
       // Background calls were billed as they finished; the compaction's message still shows what it cost.
       held.usage.forEach((usage) => addSpent(context.session.id, usage))
@@ -732,7 +768,11 @@ export const layer = Layer.effect(
 
       const previous = previousCompaction(messages)
       const prompt = ImageBudget.summaryPrompt(
-        buildPrompt(previous !== undefined, previous?.summary.includes(LEGACY_HEADING) ?? false),
+        buildPrompt(
+          previous !== undefined,
+          previous?.summary.includes(LEGACY_HEADING) ?? false,
+          yield* flags.enabled("compaction_jobs"),
+        ),
         context.images !== undefined,
       )
       const headings = SUMMARY_TEMPLATE.split("\n").filter((line) => line.startsWith("##"))
@@ -964,8 +1004,9 @@ export const layer = Layer.effect(
           const step = SHRINK_STEPS[rejections]
           if (step === undefined) return yield* Effect.fail<Failure>({ error })
           rejected ??= size ? total(size) : estimateRequest(request)
-          // The characters can still say the rejected request fits, so it only goes out again as text.
-          if (size) asText = true
+          // The characters can still say a rejected request fits, so the conversation or the history before the tail
+          // only goes out again as text.
+          if (size || request === shrink.history) asText = true
           target = Math.floor(rejected * step)
           fit = target
           rejections++
@@ -1217,6 +1258,16 @@ export const layer = Layer.effect(
         return { status: "failed", error: outcome.error }
       }
 
+      // Read when the compaction lands, not when its summary was written: a background summary may predate them.
+      const lists = (yield* flags.enabled("compaction_jobs"))
+        ? {
+            subagents: yield* SessionCompactionSubagents.collect(store, jobs, sessionID),
+            background: yield* SessionCompactionBackground.collect(jobs, sessionID),
+          }
+        : {}
+      const listed = Object.fromEntries(Object.entries(lists).filter(([, items]) => items.length > 0))
+      const metadata = Object.keys(listed).length > 0 ? { ...listed, ...outcome.metadata } : outcome.metadata
+
       yield* bus.publish(
         SessionEvent.Compaction.Ended,
         {
@@ -1231,9 +1282,7 @@ export const layer = Layer.effect(
         {
           // History rebuilds a summary's recent part from `keepID` at every load, so whether it cuts tool inputs is
           // recorded here, once, when the compaction is written.
-          metadata: outcome.metadata?.keepID
-            ? { ...outcome.metadata, [SessionRecentText.CUT_INPUTS]: "cut" }
-            : outcome.metadata,
+          metadata: metadata?.keepID ? { ...metadata, [SessionRecentText.CUT_INPUTS]: "cut" } : metadata,
         },
       )
       return { status: "completed" }
@@ -1272,6 +1321,13 @@ export const node = makeLocationNode({
     SessionRunnerModel.node,
     PacerSummaries.node,
     PacerEndpoint.node,
+    Flag.node,
+    Job.node,
+    llmClient,
+    Model.node,
+    SessionModelRequest.node,
+    SessionRunnerModel.node,
+    SessionStore.node,
   ],
 })
 
@@ -1416,15 +1472,11 @@ const recentStart = (
   keep: number,
   previous: SessionMessage.CompactionCompleted | undefined,
 ) => {
-  // Drop the oldest entries until the rest fit the allowance, but always keep the newest one.
-  const dropped = Math.min(
-    oldestToDrop(entries, (entry) => Token.estimate(entry.text), keep),
-    entries.length - 1,
-  )
-
-  // Start at a user message so an assistant's tool calls and results stay together.
-  const userBoundary = entries.findLastIndex((entry, index) => index <= dropped && entry.message.type === "user")
-  if (userBoundary > 0) return userBoundary
+  // The tail is sent as text and each message carries its own tool calls and results, so it can start at any
+  // message. One token more per message covers the separator between them and rounding, so the joined text stays
+  // within `keep`. A newest message larger than `keep` on its own is summarized with the rest.
+  const start = oldestToDrop(entries, (entry) => Token.estimate(entry.text) + 1, keep)
+  if (start > 0) return start
 
   // Everything fits. Keep only the latest exchange rather than duplicating the whole conversation beside the summary.
   const latestUser = entries.findLastIndex((entry) => entry.message.type === "user")

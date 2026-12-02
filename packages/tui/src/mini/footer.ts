@@ -232,6 +232,7 @@ export class RunFooter implements FooterApi {
       },
       shellOutput: () => this.miniSettings().shell_output === "show",
       mono: this.miniSettings().mono,
+      markdown: this.options.tuiConfig.session?.markdown,
     })
   }
 

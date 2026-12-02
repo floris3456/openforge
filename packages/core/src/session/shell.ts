@@ -6,6 +6,7 @@ import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
 import { Shell } from "../shell.js"
 import { ShellResult } from "../shell/result.js"
+import { SessionCwd } from "./cwd.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 
@@ -27,18 +28,21 @@ export const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Pending))
 /** Starts a `!` command. Its caller runs it uninterruptibly up to its record; only the wait for plugins can be stopped. */
 export const start = Effect.fn("SessionShell.start")(function* (input: { session: Session.Info; command: string }) {
   const instances = yield* Instance.Service
-  const shell = yield* Plugin.awaitActivation.pipe(
-    Effect.andThen(Shell.Service),
-    instances.provide(input.session),
-    Effect.interruptible,
-  )
-  const info = yield* shell.create({
+  const context = yield* Effect.gen(function* () {
+    yield* Plugin.awaitActivation
+    return {
+      cwd: yield* SessionCwd.current(input.session.id),
+      shell: yield* Shell.Service,
+    }
+  }).pipe(instances.provide(input.session), Effect.interruptible)
+  const info = yield* context.shell.create({
     command: input.command,
-    cwd: input.session.location.directory,
+    cwd: context.cwd?.absolute ?? input.session.location.directory,
+    environment: context.cwd?.environment,
     timeout: 0,
     metadata: { sessionID: input.session.id, background: true },
   })
-  return follow(shell, info)
+  return follow(context.shell, info)
 })
 
 /** A `!` command an earlier service started, followed again: still running in the tool runner, or finished. */

@@ -187,6 +187,7 @@ export const before = Effect.fnUntraced(function* (input: {
   readonly estimate: SessionCompaction.Estimate
   readonly compaction: SessionCompaction.Interface
   readonly bus: Bus.Interface
+  readonly inbox: Pick<SessionInbox.Interface, "serialized">
 }) {
   const loaded = input.loaded
   const sessionID = loaded.session.id
@@ -207,7 +208,7 @@ export const before = Effect.fnUntraced(function* (input: {
       unsent < 0
         ? counted.held
         : ledger(loaded.messages.slice(0, unsent), loaded.images, ImageFit.requestLimits(loaded.images)).held
-    if (held.length > 0) yield* carry(input.bus, sessionID, held)
+    if (held.length > 0) yield* carry(input.bus, input.inbox, sessionID, held)
     return true
   }
   if (counted.held.length > 0 || !counted.warn || warned(loaded.messages)) return false
@@ -227,9 +228,14 @@ const warned = (messages: ReadonlyArray<SessionMessage.Info>) =>
   messages.some((message) => message.type === "synthetic" && message.metadata?.source === NOTICE_SOURCE)
 
 /** The held images, after the summary, as one message with each image's line, as they arrived. */
-const carry = (bus: Bus.Interface, sessionID: SessionContext.Loaded["session"]["id"], held: Ledger["held"]) => {
+const carry = (
+  bus: Bus.Interface,
+  inbox: Pick<SessionInbox.Interface, "serialized">,
+  sessionID: SessionContext.Loaded["session"]["id"],
+  held: Ledger["held"],
+) => {
   const inboxID = SessionMessage.ID.create()
-  return SessionInbox.serialized(
+  return inbox.serialized(
     sessionID,
     bus
       .publish(SessionEvent.InboxEnqueued, {

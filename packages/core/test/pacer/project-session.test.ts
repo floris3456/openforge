@@ -2,7 +2,7 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 import { afterAll, describe, expect } from "bun:test"
-import { Context, Duration, Effect, Layer, LayerMap } from "effect"
+import { Context, Duration, Effect, Layer } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
@@ -67,7 +67,7 @@ const locations = makeGlobalNode({
         ...store,
         get: (sessionID) => Effect.suspend(() => (reads.push(sessionID), store.get(sessionID))),
       })
-      const map: Context.Service.Shape<typeof LocationServiceMap.Service> = yield* LayerMap.make(
+      const map: Context.Service.Shape<typeof LocationServiceMap.Service> = yield* LocationServiceMap.make(
         (ref: Location.Ref) =>
           LayerNode.compile(PacerProject.node, {
             shared: Node.tags.values.global,

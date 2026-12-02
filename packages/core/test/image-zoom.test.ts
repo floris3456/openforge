@@ -1,3 +1,4 @@
+import { Permission } from "@opencode/core/permission"
 import { describe, expect, test } from "bun:test"
 import { LanguageModel, ToolDefinition } from "@opencode/ai/effect"
 import { AnthropicMessages, OpenAIChat, OpenAICompatibleResponses } from "@opencode/ai/protocols"
@@ -35,7 +36,7 @@ import { Document, Info } from "@opencode/schema/config"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer, Stream } from "effect"
 import { it, testEffect } from "./lib/effect"
-import { registerToolPlugin, toolIdentity } from "./lib/tool"
+import { noToolCalls, registerToolPlugin, toolIdentity } from "./lib/tool"
 
 // Spec image-zoom: for a model whose entry has `zoom`, image.show enlarges the region by the largest whole factor from
 // 4× down that keeps the zoom image, with the ruler's margin when it has one, within the model's box and visual tokens;
@@ -319,7 +320,7 @@ const show = Effect.fnUntraced(function* (
   const registry = yield* Tool.Service
   const tool = (yield* registry.list()).find((item) => item.id === "image_show")!
   const result = yield* tool
-    .execute(input, { ...toolIdentity, sessionID: bank.sessionID, id: Tool.CallID.make("call_zoom"), progress: () => Effect.void })
+    .execute(input, { ...toolIdentity, sessionID: bank.sessionID, id: Tool.CallID.make("call_zoom"), progress: () => Effect.void, tool: noToolCalls })
     .pipe(
       Effect.provideService(ImageBank.Current, { db: bank.db, sessionID: bank.sessionID, model }),
       Effect.result,
@@ -433,7 +434,7 @@ const TODAY_ZOOM =
 const listing = (variant: Tool.Variant | undefined) =>
   Effect.gen(function* () {
     const registry = yield* Tool.Service
-    const tools = yield* registry.snapshot(undefined, undefined, undefined, variant)
+    const tools = yield* registry.snapshot(undefined, { variant })
     return { tools, line: CodeModeCatalog.lookup(tools.codeModeCatalog!)("image.show")!.line }
   })
 
@@ -470,7 +471,7 @@ describe("the description per model", () => {
       yield* registerToolPlugin(ImageTool.Plugin)
       const registry = yield* Tool.Service
       const found = (variant: Tool.Variant | undefined) =>
-        registry.snapshot(undefined, undefined, undefined, variant).pipe(
+        registry.snapshot(undefined, { variant }).pipe(
           Effect.flatMap((tools) =>
             tools.execute({
               ...toolIdentity,
@@ -501,7 +502,7 @@ describe("the description per model", () => {
       const noCodeMode = [{ action: "execute", resource: "*", effect: "deny" as const }]
       const definition = (variant: Tool.Variant | undefined) =>
         registry
-          .snapshot(noCodeMode, undefined, undefined, variant)
+          .snapshot(Permission.Policy.fromRules(noCodeMode), { variant })
           .pipe(Effect.map((tools) => tools.definitions.find((item) => item.name === "image_show")!))
       const zoomOf = (item: ToolDefinition) =>
         (item.inputSchema as { properties: { zoom: { description: string } } }).properties.zoom.description
@@ -576,9 +577,9 @@ const selecting = testEffect(
       PluginSupervisor.node.replace(Layer.empty),
       Tool.node.replace(
         Layer.mock(Tool.Service, {
-          snapshot: (_permissions, _location, _pins, variant) =>
+          snapshot: (_policy, options) =>
             Effect.sync(() => {
-              variants.push(variant)
+              variants.push(options?.variant)
               return { definitions: [], execute: () => Effect.die(new Error("unused")) }
             }),
           transform: () => Effect.die(new Error("unused")),

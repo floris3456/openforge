@@ -25,7 +25,7 @@ import { Document, Info } from "@opencode/schema/config"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { noAncestors } from "./fixture/pacer-project"
 import { testEffect } from "./lib/effect"
-import { registerToolPlugin, toolIdentity } from "./lib/tool"
+import { noToolCalls, registerToolPlugin, toolIdentity } from "./lib/tool"
 import { catalogOf } from "./memory/fixture"
 import { endpointOf, fakeCpp, startTools } from "./pacer/fake-tools"
 
@@ -221,7 +221,7 @@ const show = Effect.fnUntraced(function* (
   const registry = yield* Tool.Service
   const tool = (yield* registry.list()).find((item) => item.id === "image_show")!
   const result = yield* tool
-    .execute(input, { ...toolIdentity, sessionID: bank.sessionID, id: Tool.CallID.make("call_review"), progress: () => Effect.void })
+    .execute(input, { ...toolIdentity, sessionID: bank.sessionID, id: Tool.CallID.make("call_review"), progress: () => Effect.void, tool: noToolCalls })
     .pipe(Effect.provideService(ImageBank.Current, { db: bank.db, sessionID: bank.sessionID, model }), Effect.result)
   if (result._tag === "Failure") return { error: result.failure.message }
   // the list's answer is a plain text

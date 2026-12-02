@@ -1,3 +1,4 @@
+import { Permission } from "@opencode/core/permission"
 import { expect } from "bun:test"
 import { Automation } from "@opencode/core/automation"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
@@ -32,7 +33,7 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
     yield* config.setEntries([
       new Document({
         type: "document",
-        info: new Info({ experimental: new ConfigExperimental.Info({ artifacts: true, automations: true }) }),
+        info: new Info({ experimental: new ConfigExperimental.Info({ artifacts: true }) }),
       }),
     ])
     const plugins = yield* Plugin.Service
@@ -56,7 +57,7 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
       messages: [],
       options: {},
       agent: toolIdentity.agent,
-      tools: {},
+      tools: { execute: { description: "execute", input: {} } },
     })
     const system = event.system.map((part) => part.text).join("\n")
     const rendered = CodeModeInstructions.render(catalog)
@@ -65,21 +66,21 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
     expect(catalog.namespaces.map((namespace) => namespace.name)).not.toContain("opencode")
     expect(catalog.namespaces.flatMap((namespace) => namespace.entries.map((entry) => entry.path))).toEqual(
       expect.arrayContaining([
-        "openforge.session_move",
+        "openforge.session.move",
         "openforge.models",
         "openforge.list_mcp_resources",
         "openforge.artifact_create",
-        "openforge.automation_create",
+        "automation.create",
       ]),
     )
     expect(rendered).toContain("- openforge (")
     expect(rendered).not.toMatch(/\bopencode\b/)
-    expect(system).toContain("tools.openforge.session_move")
+    expect(system).toContain("tools.openforge.session.move")
     expect(system).not.toContain("tools.opencode.")
     // Direct names, as a model without Code Mode gets them.
-    const direct = (yield* registry.snapshot([{ action: "execute", resource: "*", effect: "deny" }])).definitions.map(
-      (tool) => tool.name,
-    )
+    const direct = (yield* registry.snapshot(
+      Permission.Policy.fromRules([{ action: "execute", resource: "*", effect: "deny" }]),
+    )).definitions.map((tool) => tool.name)
     expect(direct).toContain("openforge_session_move")
     expect(direct.filter((name) => name.startsWith("opencode"))).toEqual([])
   }),

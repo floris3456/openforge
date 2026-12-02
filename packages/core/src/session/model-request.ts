@@ -104,6 +104,8 @@ export interface Prepared<Event = SessionRequest> {
 export interface Input {
   readonly session: SessionSchema.Info
   readonly agent: Agent.ID
+  /** openforge: whether the agent judges its subagents' review rounds (`subagents.judges`), which a step tells CPP. */
+  readonly judges?: boolean
   readonly model: SessionRunnerModel.Resolved
   readonly tools?: Tool.Snapshot
   readonly system: Array<SystemPart>
@@ -567,6 +569,7 @@ export const layer = Layer.effect(
             project,
             where: place,
             agent: input.agent,
+            judges: input.judges,
           }),
         },
         // TODO: Persist cache lineage so nested forks reuse the root session's cache key.

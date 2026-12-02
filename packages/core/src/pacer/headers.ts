@@ -26,12 +26,17 @@ export interface Input {
   readonly where?: string
   /** The agent the request runs as ({@link agent}). */
   readonly agent?: string
+  /** Whether that agent judges its subagents' review rounds (`subagents.judges`); a step says so only when it doesn't. */
+  readonly judges?: boolean
 }
 
 /**
  * CPP's request headers (its CLIENT-GUIDE, "Request headers"); none for another provider. The chat and its parent
  * by their UUIDs, and its project; `title` on titles and one-off generations, which then never bind, warm, move or ping the chat;
- * `compaction` on summaries; and the compaction asks a step acts on. upstream's `x-opencode-*` headers stay.
+ * `compaction` on summaries; and the compaction asks a step acts on. A step of an agent that doesn't judge its
+ * subagents' rounds says so (`X-Pacer-Judges: false`, the workspace's spec `docs/specs/nested-agents.md`, section 9):
+ * CPP keeps it from the chat's own steps, so titles and summaries, which may run as another agent, leave it out.
+ * upstream's `x-opencode-*` headers stay.
  */
 export function make(input: Input): Readonly<Record<string, string>> {
   if (input.providerID !== provider) return {}
@@ -40,7 +45,10 @@ export function make(input: Input): Readonly<Record<string, string>> {
     ...chat({ ...input, agent: undefined }),
     ...agent(input.agent),
     ...(kind === "primary"
-      ? { "X-Pacer-Compact": input.auto ? "auto, cold, before-cold" : "before-cold" }
+      ? {
+          "X-Pacer-Compact": input.auto ? "auto, cold, before-cold" : "before-cold",
+          ...(input.judges === false ? { "X-Pacer-Judges": "false" } : {}),
+        }
       : { "X-Pacer-Kind": kind }),
   }
 }

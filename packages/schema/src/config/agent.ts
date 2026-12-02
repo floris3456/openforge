@@ -23,6 +23,10 @@ export const Subagents = Schema.Struct({
   roles: Schema.Record(Schema.String, NonNegativeInt).pipe(optional).annotate({
     description: "At most this many working at once of each subagent, by its agent's name",
   }),
+  judges: Schema.Boolean.pipe(optional).annotate({
+    description:
+      "Whether this agent's chat judges the review rounds its subagents hand in. With `false` (a planner over leads), CLIProxyPacer gives such a round to the nearest chat above it that judges, or to the person, and never holds this chat's follow-ups to a subagent for one. Without one, it judges",
+  }),
 }).annotate({ identifier: "Config.Agent.Subagents" })
 
 export class Info extends Schema.Class<Info>("Config.Agent")({
@@ -47,6 +51,6 @@ export class Info extends Schema.Class<Info>("Config.Agent")({
   }),
   subagents: Subagents.pipe(optional).annotate({
     description:
-      "The subagents this agent's chat may have: how many levels below it (`depth`), and how many working at once, in all (`max`) and per agent (`roles`)",
+      "The subagents this agent's chat may have: how many levels below it (`depth`), how many working at once, in all (`max`) and per agent (`roles`), and whether it judges their review rounds (`judges`)",
   }),
 }) {}

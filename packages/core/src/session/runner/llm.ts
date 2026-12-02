@@ -385,6 +385,7 @@ const layer = Layer.effect(
           .primary({
             session: loaded.session,
             agent: loaded.agent.id,
+            judges: loaded.agent.info.subagents?.judges,
             model: loaded.model,
             tools: loaded.tools,
             system: transcript.system,

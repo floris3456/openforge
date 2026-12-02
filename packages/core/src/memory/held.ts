@@ -48,10 +48,13 @@ export interface Held {
 
 export interface Interface {
   /**
-   * What `lead` owes `helper`: the open rounds the helper handed in, on tasks the lead handled, with their pictures and
-   * texts that have neither the person's answer nor the lead's, as CPP answers it. None without `review_owed`, for a
-   * chat with a parent (only a lead answers a round) or one whose tools hold no `task`, outside a project, or when CPP
-   * does not answer (logged), so a message is never held for a read that failed. Never fails.
+   * What `lead` owes `helper`: the open rounds the helper handed in that the lead judges, with their pictures and texts
+   * that have neither the person's answer nor the lead's, as CPP answers it. The lead may be a chat with a parent: a
+   * worker's round is the chat's that started it, at any depth (the workspace's spec `docs/specs/nested-agents.md`,
+   * section 9). None without `review_owed`, for a chat whose tools hold no `task` or whose agent judges no subagent's
+   * round (`subagents.judges: false`, a planner, whose subagents' rounds go to the chat above it or to the person),
+   * outside a project, or when CPP does not answer (logged), so a message is never held for a read that failed. Never
+   * fails.
    */
   readonly owed: (
     lead: SessionSchema.Info,
@@ -79,14 +82,22 @@ const layer = Layer.effect(
 
     const owed = Effect.fn("MemoryHeld.owed")(function* (lead: SessionSchema.Info, helper: SessionSchema.Info) {
       const memory = (yield* catalogs.get())?.pacer?.memory
-      if (memory?.reviewOwed !== true || memory.tools !== true || lead.parentID !== undefined) return []
+      if (memory?.reviewOwed !== true || memory.tools !== true) return []
       // A lead without the task tool could never answer: its messages are never held.
       if (calls.holds(lead.id, "task") !== true) return []
+      const agent = yield* agents.select(lead.agent)
+      if (agent.info?.subagents?.judges === false) return []
       const chat = yield* projects.session(lead)
       if (chat.project === undefined) return []
-      const role = String((yield* agents.select(lead.agent)).id)
       return yield* client
-        .withHeaders(PacerHeaders.chat({ sessionID: lead.id, project: chat.headers, agent: role }))
+        .withHeaders(
+          PacerHeaders.chat({
+            sessionID: lead.id,
+            parentID: lead.parentID,
+            project: chat.headers,
+            agent: String(agent.id),
+          }),
+        )
         .owed(chat.project, helper.id, { timeout: READ })
         .pipe(
           Effect.catch((error) =>

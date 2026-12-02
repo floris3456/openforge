@@ -127,6 +127,7 @@ const testLLM = Layer.unwrap(
 )
 
 const models = Layer.mock(SessionRunnerModel.Service)({
+  select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: (session) =>
     Effect.succeed(
       SessionRunnerModel.resolved(

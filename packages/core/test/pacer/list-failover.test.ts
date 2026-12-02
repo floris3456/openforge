@@ -160,6 +160,7 @@ const catalogs = Layer.succeed(
 const cppRef = Model.Ref.make({ providerID: Provider.ID.make("cliproxypacer"), id: Model.ID.make("claude-cpp") })
 /** The chat's model as the provider pins it: at the set-up address, which `PacerRoute` maps to where CPP is now. */
 const models = Layer.mock(SessionRunnerModel.Service)({
+  select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: () =>
     Effect.sync(() =>
       SessionRunnerModel.resolved(

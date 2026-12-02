@@ -520,8 +520,8 @@ describe("subagent idle reports end to end", () => {
           Effect.repeat({ until: (items) => items.length >= 2, times: 500, schedule: Schedule.spaced(20) }),
         )
         expect(pending.map((item) => item.text)).toEqual([
-          `<subagent sessionID="${childID}" state="completed" description="review">\nThe person wrote to reviewer: Follow up. It answered: second answer\n</subagent>`,
-          `<subagent sessionID="${childID}" state="completed" description="review">\nThe person wrote to reviewer: Follow up again. It answered: third answer\n</subagent>`,
+          `<background-result kind="subagent" sessionID="${childID}" state="completed" description="review">\nThe person wrote to reviewer: Follow up. It answered: second answer\n</background-result>`,
+          `<background-result kind="subagent" sessionID="${childID}" state="completed" description="review">\nThe person wrote to reviewer: Follow up again. It answered: third answer\n</background-result>`,
         ])
         expect(pending.map((item) => item.metadata?.quiet)).toEqual(["person", "person"])
         // Neither woke the parent.

@@ -1665,7 +1665,7 @@ describe("SubagentTool", () => {
           const admission = Array.from(yield* Fiber.join(admitted))[0]
           if (admission?.data.item.type !== "synthetic") return yield* Effect.die("Expected synthetic inbox item")
           expect(admission.data.item.payload.text).toBe(
-            `<subagent sessionID="${childID}" state="completed" description="background work">\n${childText}\nTask ${task.id} is review (fake).\n</subagent>`,
+            `<background-result kind="subagent" sessionID="${childID}" state="completed" description="background work">\n${childText}\nTask ${task.id} is review (fake).\n</background-result>`,
           )
         }),
       ),

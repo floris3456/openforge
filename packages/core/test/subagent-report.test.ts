@@ -775,9 +775,9 @@ describe("SubagentReport quiet notes", () => {
           delivery: "steer",
           payload: {
             text: [
-              `<subagent sessionID="${child}" state="completed" description="Scene lead">`,
+              `<background-result kind="subagent" sessionID="${child}" state="completed" description="Scene lead">`,
               "The person wrote to lead: Make the door red. It answered: The door is red now.",
-              "</subagent>",
+              "</background-result>",
             ].join("\n"),
             description: "Scene lead: the person wrote to it",
             metadata: { source: "subagent", childID: child, agent: "lead", state: "completed", quiet: "person" },

@@ -55,7 +55,7 @@ export const Input = Schema.Struct({
   }),
   background: Schema.optionalKey(Schema.Boolean).annotate({
     description:
-      "Run the subagent in the background and return immediately. You will receive a <subagent> message when it goes idle. DO NOT sleep, poll, or proactively check on its progress.",
+      'Run the subagent in the background and return immediately. You will receive a <background-result kind="subagent"> message when it goes idle. DO NOT sleep, poll, or proactively check on its progress.',
   }),
   taskID: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -74,7 +74,7 @@ export const description = [
   "The output includes a sessionID you can pass back later to continue that specific conversation with the subagent.",
   "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
   "Foreground (default) runs the subagent to completion and returns its final response.",
-  "Background mode (background=true) launches it and returns immediately; you receive a `<subagent>` message each time the child goes idle, including after later work. Do not sleep, poll, or proactively check on it.",
+  'Background mode (background=true) launches it and returns immediately; you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work. Do not sleep, poll, or proactively check on it.',
   "Use background only for independent work that can run while you continue elsewhere. A follow-up to a running child joins its current run.",
 ].join("\n")
 

@@ -1010,9 +1010,9 @@ describe("SessionRestart background recovery", () => {
         expect(yield* Deferred.await(observed)).toEqual([
           // As upstream's shell tool reports them, each named by its shell; the timeout the call gave is not kept with
           // its job.
-          `<shell id="${finished.id}" state="completed" command="printf done; exit 3">\ndone\n\nExit code: 3\n</shell>`,
-          `<shell id="${timed.id}" state="completed" command="${timed.command}">\nslow\n\nCommand timed out. If it needs longer and isn't waiting for input, rerun with a larger timeout.\nExit code: 143 (SIGTERM)\n</shell>`,
-          `<shell id="${running.id}" state="completed" command="${running.command}">\nbeforeafter\n</shell>`,
+          `<background-result kind="shell" id="${finished.id}" state="completed" command="printf done; exit 3">\ndone\n\nExit code: 3\n</background-result>`,
+          `<background-result kind="shell" id="${timed.id}" state="completed" command="${timed.command}">\nslow\n\nCommand timed out. If it needs longer and isn't waiting for input, rerun with a larger timeout.\nExit code: 143 (SIGTERM)\n</background-result>`,
+          `<background-result kind="shell" id="${running.id}" state="completed" command="${running.command}">\nbeforeafter\n</background-result>`,
         ])
         yield* Context.get(context, SessionExecution.Service).awaitIdle(sessionID)
         expect(yield* restarted.pendingBackground).toEqual([])

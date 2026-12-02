@@ -2202,8 +2202,6 @@ describe("SessionRunnerLLM", () => {
     const plan = Agent.ID.make("plan")
     const build = Agent.ID.make("build")
     const orchestrator = Agent.ID.make("orchestrator")
-    const leftPlan =
-      "You are no longer the Plan agent. Stop following the instructions you were given as the Plan agent. Keep following anything the user asked for."
     const enteredPlan = "You are the Plan agent. Follow these instructions while you are the Plan agent:\n\nPlan rules"
 
     const defineAgents = Effect.fnUntraced(function* (rules = "Plan rules") {
@@ -2237,27 +2235,29 @@ describe("SessionRunnerLLM", () => {
       expect(systemTexts(s.requests.at(-1)!)).toEqual([])
     })
 
-    scenario("adds instructions before the next prompt when switching in, keeping the system prompt", function* (s) {
+    // openforge (workspace spec `docs/specs/frozen-prefix.md`): a switch of agent is a cold point, so the system prompt
+    // is built anew there with the new agent's instructions, and no update is sent (upstream keeps the system prompt
+    // and sends the instructions as an update before the next prompt).
+    scenario("puts the instructions in the system prompt when switching in, a cold point", function* (s) {
       yield* defineAgents()
       yield* s.runPrompt("First")
       yield* select(s, plan)
       yield* s.runPrompt("Second")
 
-      expect(s.requests[1]?.system).toEqual(s.requests[0]?.system)
-      expect(prompt(s.requests[1])).not.toContain("Plan rules")
-      expect(texts(s.requests[1]!)).toEqual(["First", enteredPlan, "Second"])
+      expect(prompt(s.requests[1])).toContain(enteredPlan)
+      expect(texts(s.requests[1]!)).toEqual(["First", "Second"])
     })
 
-    scenario("withdraws instructions when switching to an agent without any", function* (s) {
+    scenario("leaves the instructions out of the system prompt when switching to an agent without any", function* (s) {
       yield* defineAgents()
       yield* select(s, plan)
       yield* s.runPrompt("First")
       yield* select(s, build)
       yield* s.runPrompt("Second")
 
-      expect(s.requests[1]?.system).toEqual(s.requests[0]?.system)
-      expect(systemTexts(s.requests[1]!)).toEqual([expect.stringContaining(leftPlan)])
-      expect(messageRoles(s.requests[1])).toEqual(["user", "system", "user"])
+      expect(prompt(s.requests[1])).not.toContain("Plan rules")
+      expect(systemTexts(s.requests[1]!)).toEqual([])
+      expect(messageRoles(s.requests[1])).toEqual(["user", "user"])
     })
 
     scenario("sends nothing when switching away and back before the next step", function* (s) {
@@ -2271,17 +2271,16 @@ describe("SessionRunnerLLM", () => {
       expect(systemTexts(s.requests[1]!)).toEqual([])
     })
 
-    scenario("replaces one agent's instructions with another's in one update", function* (s) {
+    scenario("replaces one agent's instructions with another's in the system prompt", function* (s) {
       yield* defineAgents()
       yield* select(s, plan)
       yield* s.runPrompt("First")
       yield* select(s, orchestrator)
       yield* s.runPrompt("Second")
 
-      const updates = systemTexts(s.requests[1]!)
-      expect(updates).toHaveLength(1)
-      expect(updates[0]).toContain(leftPlan)
-      expect(updates[0]).toContain("Orchestrator rules")
+      expect(prompt(s.requests[1])).toContain("Orchestrator rules")
+      expect(prompt(s.requests[1])).not.toContain("Plan rules")
+      expect(systemTexts(s.requests[1]!)).toEqual([])
     })
 
     scenario("sends changed instructions when a plugin edits the selected agent", function* (s) {
@@ -2317,9 +2316,12 @@ describe("SessionRunnerLLM", () => {
       yield* s.runPrompt("Second")
       expect(systemTexts(s.requests[1]!)).toEqual([])
 
+      // openforge: the switch is a cold point, so the system prompt drops the selected text and no unselected text is
+      // sent.
       yield* select(s, build)
       yield* s.runPrompt("Third")
-      expect(systemTexts(s.requests[2]!)).toEqual(["You have left Plan mode"])
+      expect(systemTexts(s.requests[2]!)).toEqual([])
+      expect(prompt(s.requests[2])).not.toContain("Plan rules")
 
       // After compaction on build, neither text is shown: unselected is only for the switch itself.
       yield* s.llm.push(TestLLM.text("## Objective\n- summary", "custom-summary"))

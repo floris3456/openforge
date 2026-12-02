@@ -1276,9 +1276,11 @@ it.effect("a long run without user messages keeps only the newest messages withi
 it.effect("compaction keeps no tail when the newest message alone exceeds keep", () =>
   Effect.gen(function* () {
     requests = []
+    // openforge: a prompt no request carried is not summarized (`SessionRecentText.UNSENT`), so the oversized newest
+    // message is the reply.
     const stored = yield* compactStored(Session.ID.make("ses_compaction_oversized_latest"), [
       textUser("Earlier question"),
-      textUser(`Latest ${"x".repeat(80_000)}`),
+      reply(`Latest ${"x".repeat(80_000)}`),
     ])
     expect(stored.metadata?.keepID).toBeUndefined()
     expect(SessionRecentText.kept(stored)).toBe("")
@@ -2252,6 +2254,8 @@ test("compaction prompt mentions subagents only under the compaction_jobs flag",
   expect(SessionCompaction.buildPrompt(true)).not.toContain("<subagents>")
 })
 
+// openforge: each chat below has a reply, since a prompt no request carried is not summarized
+// (`SessionRecentText.UNSENT`).
 /** A direct child of `parentID`; a `time_busy` with no later `time_idle` marks it running. */
 const child = (
   parentID: Session.ID,
@@ -2278,7 +2282,13 @@ const runningShell = (sessionID: Session.ID, shellID: string, command = `run ${s
 
 /** Keeps a background subagent job for `childSessionID` running until the test ends. */
 const runningSubagent = (parentSessionID: Session.ID, childSessionID: Session.ID) =>
-  runningJob(childSessionID, { kind: "subagent", parentSessionID, childSessionID, agent: "explore", description: "Run" })
+  runningJob(childSessionID, {
+    kind: "subagent",
+    parentSessionID,
+    childSessionID,
+    agent: "explore",
+    description: "Run",
+  })
 
 const runningJob = (id: string, recovery: Job.Recovery) =>
   Effect.gen(function* () {
@@ -2298,7 +2308,7 @@ it.effect("compaction lists no subagents while the compaction_jobs flag is off",
   Effect.gen(function* () {
     const parent = yield* insertSession(Session.ID.make("ses_subagents_off"))
     yield* child(parent.id, "ses_subagents_off_child", 100)
-    const messages = [textUser("Question")]
+    const messages = [textUser("Question"), reply("Answer.")]
     yield* storeMessages(parent.id, messages)
     expect(yield* compactManually(parent, messages)).toEqual({ status: "completed" })
     expect(yield* subagentsOf(parent.id)).toBeUndefined()
@@ -2316,7 +2326,7 @@ flagged.effect("compaction lists running children first, then the newest idle di
     yield* Effect.forEach(idle, (id, index) => child(parent.id, id, 10 + index))
     yield* child(parent.id, "ses_sub_archived", 100, { time_archived: 100 })
     yield* child(Session.ID.make("ses_sub_idle_10"), "ses_sub_grandchild", 100)
-    const messages = [textUser("Question")]
+    const messages = [textUser("Question"), reply("Answer.")]
     yield* storeMessages(parent.id, messages)
     expect(yield* compactManually(parent, messages)).toEqual({ status: "completed" })
 
@@ -2336,7 +2346,7 @@ flagged.effect("compaction lists at most MAX subagents, even when more are runni
     yield* Effect.forEach(Array.from({ length: SessionCompactionSubagents.MAX + 1 }), (_, index) =>
       child(parent.id, `ses_sub_cap_${index}`, index, { time_busy: index }),
     )
-    const messages = [textUser("Question")]
+    const messages = [textUser("Question"), reply("Answer.")]
     yield* storeMessages(parent.id, messages)
     expect(yield* compactManually(parent, messages)).toEqual({ status: "completed" })
     expect(yield* subagentsOf(parent.id)).toHaveLength(SessionCompactionSubagents.MAX)
@@ -2351,7 +2361,7 @@ flagged.effect(
       yield* child(parent.id, "ses_background_child", 100)
       yield* runningShell(parent.id, "sh_background_parent")
       yield* runningShell(Session.ID.make("ses_background_child"), "sh_background_child")
-      const messages = [textUser("Question")]
+      const messages = [textUser("Question"), reply("Answer.")]
       yield* storeMessages(parent.id, messages)
       expect(yield* compactManually(parent, messages)).toEqual({ status: "completed" })
       const [checkpoint] = yield* SessionStore.Service.use((store) => store.context(parent.id))
@@ -2374,7 +2384,7 @@ flagged.effect("compaction lists an automation run's child only while the parent
     yield* runningShell(Session.ID.make("ses_aut_shell_1"), "sh_automation")
     yield* child(parent.id, "ses_aut_continued_1", 100)
     yield* runningSubagent(parent.id, Session.ID.make("ses_aut_continued_1"))
-    const messages = [textUser("Question")]
+    const messages = [textUser("Question"), reply("Answer.")]
     yield* storeMessages(parent.id, messages)
     expect(yield* compactManually(parent, messages)).toEqual({ status: "completed" })
     expect(yield* subagentsOf(parent.id)).toMatchObject([
@@ -2388,7 +2398,7 @@ flagged.effect("compaction cuts a long background shell command", () =>
   Effect.gen(function* () {
     const parent = yield* insertSession(Session.ID.make("ses_background_long"))
     yield* runningShell(parent.id, "sh_long", `python - <<'EOF'\n${"print(1)\n".repeat(500)}EOF`)
-    const messages = [textUser("Question")]
+    const messages = [textUser("Question"), reply("Answer.")]
     yield* storeMessages(parent.id, messages)
     expect(yield* compactManually(parent, messages)).toEqual({ status: "completed" })
     const [checkpoint] = yield* SessionStore.Service.use((store) => store.context(parent.id))
@@ -2424,7 +2434,7 @@ flagged.effect("a fork drops the subagents and background jobs its parent's chec
     const parent = yield* insertSession(Session.ID.make("ses_subagents_fork_parent"))
     yield* child(parent.id, "ses_sub_fork_child", 100)
     yield* runningShell(parent.id, "sh_fork_parent")
-    const messages = [textUser("Earlier question"), textUser("Kept question")]
+    const messages = [textUser("Earlier question"), textUser("Kept question"), reply("Kept answer")]
     yield* storeMessages(parent.id, messages)
     expect(yield* compactManually(parent, messages)).toEqual({ status: "completed" })
     const [checkpoint] = yield* SessionStore.Service.use((store) => store.context(parent.id))
@@ -2437,7 +2447,10 @@ flagged.effect("a fork drops the subagents and background jobs its parent's chec
       boundary: { type: "through", messageID: checkpoint.id },
     })
     const [forked] = yield* SessionStore.Service.use((store) => store.context(forkID))
-    expect(forked).toMatchObject({ type: "compaction", metadata: { recent: "[User]: Kept question" } })
+    expect(forked).toMatchObject({
+      type: "compaction",
+      metadata: { recent: "[User]: Kept question\n\n[Assistant]: Kept answer" },
+    })
     expect(forked?.metadata).not.toHaveProperty("subagents")
     expect(forked?.metadata).not.toHaveProperty("background")
   }),

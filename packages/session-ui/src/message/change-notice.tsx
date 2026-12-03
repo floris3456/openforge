@@ -148,10 +148,15 @@ function ChangeLine(props: { line: ChangeNotice.Line }) {
 
   return (
     <Switch>
-      <Match when={props.line.type === "gap"}>
-        <div data-slot="change-notice-gap" aria-hidden="true">
-          ⋯
-        </div>
+      <Match when={props.line.type === "gap" && props.line}>
+        {(gap) => (
+          <div data-slot="change-notice-gap">
+            <span aria-hidden="true">…</span>{" "}
+            <Show when={gap().skipped} fallback={i18n.t("ui.sessionTimeline.changeNotice.gapUnknown")}>
+              {(skipped) => i18n.plural("ui.sessionTimeline.changeNotice.gap", skipped())}
+            </Show>
+          </div>
+        )}
       </Match>
       <Match when={props.line.type === "note" && props.line}>
         {(note) => <div data-slot="change-notice-note">{i18n.t(NOTE[note().note])}</div>}
@@ -179,7 +184,10 @@ function ChangeLine(props: { line: ChangeNotice.Line }) {
   )
 }
 
-/** A line's text with its markdown rendered, as the transcript renders markdown, and its changed words marked. */
+/**
+ * A line's text with its markdown rendered, as the transcript renders markdown, and its changed words marked; a list
+ * item's marker shows as a bullet.
+ */
 function Segments(props: { text: string; marks: ReadonlyArray<ChangeNotice.Mark> }) {
   const segments = createMemo(() => ChangeNotice.segments(props.text, props.marks).filter((segment) => !segment.syntax))
 
@@ -199,6 +207,7 @@ function Segments(props: { text: string; marks: ReadonlyArray<ChangeNotice.Mark>
 function Styled(props: { segment: ChangeNotice.Segment }) {
   return (
     <Switch fallback={props.segment.text}>
+      <Match when={props.segment.bullet}>•</Match>
       <Match when={props.segment.code}>
         <code>{props.segment.text}</code>
       </Match>

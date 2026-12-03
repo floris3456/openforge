@@ -1,5 +1,5 @@
 import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js"
-import type { BoxRenderable } from "@opentui/core"
+import { TextAttributes, type BoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import type { SessionMessageInfo } from "@opencode/client"
 import { ChangeNotice } from "@opencode/util/change-notice"
@@ -48,7 +48,7 @@ export function ChangeNoticeLine(props: { message: SessionMessageInfo; icon: str
         {summary()}
       </InlineToolRow>
       <Show when={open()}>
-        <box paddingLeft={3 + INLINE_TOOL_ICON_WIDTH} flexDirection="column" gap={1}>
+        <box paddingLeft={3 + INLINE_TOOL_ICON_WIDTH} paddingTop={1} flexDirection="column" gap={1}>
           <For each={props.notice.changes}>
             {(change) => (
               <box flexDirection="column">
@@ -77,13 +77,20 @@ export function ChangeNoticeLine(props: { message: SessionMessageInfo; icon: str
   )
 }
 
-/** A line of a change: a removed or added line on the diff's colors with its sign, a line around them, a note, a gap. */
+/**
+ * A line of a change: a removed or added line on the diff's colors with its sign, a line around them, a note, a gap
+ * saying how many lines it skips.
+ */
 function ChangeLine(props: { line: ChangeNotice.Line }) {
   const theme = useTheme()
   return (
     <Switch>
-      <Match when={props.line.type === "gap"}>
-        <text fg={theme.text.muted}>⋯</text>
+      <Match when={props.line.type === "gap" && props.line}>
+        {(gap) => (
+          <text fg={theme.text.muted} wrapMode="word">
+            … {ChangeNotice.gap(gap())}
+          </text>
+        )}
       </Match>
       <Match when={props.line.type === "note" && props.line}>
         {(note) => (
@@ -97,7 +104,11 @@ function ChangeLine(props: { line: ChangeNotice.Line }) {
           const side = () => (line().type === "context" ? undefined : (line().type as "added" | "removed"))
           return (
             <box flexDirection="row" backgroundColor={side() ? theme.diff.background[side()!] : undefined}>
-              <text flexShrink={0} fg={side() ? theme.diff.highlight[side()!] : theme.text.muted}>
+              <text
+                flexShrink={0}
+                fg={side() ? theme.diff.text[side()!] : theme.text.muted}
+                attributes={side() ? TextAttributes.BOLD : undefined}
+              >
                 {side() === "removed" ? "− " : side() === "added" ? "+ " : "  "}
               </text>
               <Show when={line().input} fallback={<Segments text={line().text} marks={line().marks} side={side()} />}>
@@ -130,6 +141,7 @@ function Segments(props: {
     ),
   )
   const color = (segment: ChangeNotice.Segment) => {
+    if (segment.bullet) return theme.markdown.listItem
     if (segment.syntax) return theme.text.muted
     if (segment.code) return theme.markdown.code
     if (segment.link) return theme.markdown.linkText
@@ -150,7 +162,7 @@ function Segments(props: {
               underline: segment.link,
             }}
           >
-            {segment.text}
+            {segment.bullet && ctx.markdownMode() === "rendered" ? "•" : segment.text}
           </span>
         )}
       </For>

@@ -429,6 +429,9 @@ const source = {
   "ui.sessionTimeline.changeNotice.note.whole":
     "Its new description and input, given whole: this reminder keeps no earlier ones.",
   "ui.sessionTimeline.changeNotice.note.input": "Its input changed; its fields are the same.",
+  "ui.sessionTimeline.changeNotice.gap.one": "{{count}} unchanged line skipped",
+  "ui.sessionTimeline.changeNotice.gap.other": "{{count}} unchanged lines skipped",
+  "ui.sessionTimeline.changeNotice.gapUnknown": "Unchanged lines skipped",
   "ui.sessionTimeline.changeNotice.inputField": "Input field",
   "ui.sessionTimeline.changeNotice.inputFields": "Input:",
   "ui.sessionTimeline.changeNotice.removed": "Removed:",

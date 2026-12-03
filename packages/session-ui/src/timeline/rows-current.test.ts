@@ -560,6 +560,47 @@ describe("current session timeline rows", () => {
     ])
   })
 
+  // Workspace spec change-notices: a change of the prompt or the instructions opens to what changed.
+  test("shows a change of the chat's prompt or instructions as its own row where notices group", () => {
+    const source: SessionMessageInfo[] = [
+      { id: "msg_user", type: "user", text: "work", time: { created: 1 } },
+      {
+        id: "msg_update",
+        type: "system",
+        text: "The instructions from /repo/AGENTS.md changed. Here's the diff:\n```diff\n@@ -1,1 +1,1 @@\n-tabs\n+spaces\n```",
+        metadata: { notice: "instructions", instructionSources: ["core/instructions"] },
+        time: { created: 2 },
+      },
+      {
+        id: "msg_reminder",
+        type: "synthetic",
+        text: "The agent's prompt changed; the new passages apply from now on. Here's the diff:\n```diff\n@@ -1,1 +1,1 @@\n-short\n+brief\n```",
+        description: "What changed in the chat's prompt, from its next cold point",
+        metadata: { promptStart: true },
+        time: { created: 3 },
+      },
+      { id: "msg_date", type: "system", text: "Today's date is now: Thu Dec 03 2026", time: { created: 4 } },
+    ]
+
+    const rows = Timeline.constructSessionMessageRows(
+      source,
+      false,
+      { type: "idle" },
+      undefined,
+      false,
+      false,
+      undefined,
+      timelinePresets.find((preset) => preset.id === "compact")!.value,
+    ).rows
+
+    expect(rows.map(TimelineRow.key)).toEqual([
+      "user-message:msg_user",
+      "notice:msg_update",
+      "notice:msg_reminder",
+      "assistant-part:context:message:msg_date",
+    ])
+  })
+
   test.each([
     ["everything", ["msg_agent", "msg_shell"]],
     ["detailed", ["msg_agent", "msg_shell"]],
@@ -1224,7 +1265,12 @@ describe("current session timeline rows", () => {
     {
       name: "default",
       grouped: false,
-      groups: [["context", "read", "grep"], ["part", "agent_1"], ["part", "agent_2"], ["context", "glob", "read_2"]],
+      groups: [
+        ["context", "read", "grep"],
+        ["part", "agent_1"],
+        ["part", "agent_2"],
+        ["context", "glob", "read_2"],
+      ],
     },
     { name: "opted in", grouped: true, groups: [["context", "read", "grep", "agent_1", "agent_2", "glob", "read_2"]] },
   ])("gives each subagent its own row unless subagent grouping is enabled ($name)", (input) => {

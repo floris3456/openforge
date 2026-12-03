@@ -521,7 +521,8 @@ export namespace Timeline {
                 message.type === "compaction" ||
                 message.type === "model-switched" ||
                 message.type === "location-switched" ||
-                (message.type === "synthetic" && placeNotice(message, detail, "current") === "separate")
+                ((message.type === "synthetic" || message.type === "system") &&
+                  placeNotice(message, detail, "current") === "separate")
                   ? [message.id]
                   : [],
               ),

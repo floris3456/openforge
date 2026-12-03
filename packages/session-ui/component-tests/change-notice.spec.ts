@@ -37,9 +37,11 @@ story(
     await expect(prompt).toContainText("Reads a file or a directory.")
     await expect(removed.filter({ hasText: "Input field limit" })).toHaveCount(1)
     await expect(added.filter({ hasText: "Input field offset" })).toHaveCount(1)
+
     // No headers, fences or lines around the changes; a gap between the prompt's two changes.
     for (const text of ["@@", "```", "Rule twelve", "Rule twenty:", "While this chat's prompt cache"])
       await expect(prompt).not.toContainText(text)
+
     await expect(prompt.locator('[data-slot="change-notice-gap"]')).toHaveCount(1)
 
     await expect(file.locator('[data-slot="change-notice-heading"]')).toHaveText("packages/app/AGENTS.md")
@@ -48,7 +50,9 @@ story(
     // The changed words stand out from their line, red from green.
     const background = (locator: typeof prompt) =>
       locator.evaluate((element) => getComputedStyle(element).backgroundColor)
+
     const line = { removed: await background(removed.first()), added: await background(added.first()) }
+
     expect(line.removed).not.toBe(line.added)
     expect(await background(removed.first().locator('[data-slot="change-notice-word"]'))).not.toBe(line.removed)
     expect(await background(added.first().locator('[data-slot="change-notice-word"]'))).not.toBe(line.added)
@@ -60,6 +64,7 @@ story(
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
       const height = await removed.first().evaluate((element) => element.getBoundingClientRect().height)
       const lineHeight = await removed.first().evaluate((element) => parseFloat(getComputedStyle(element).lineHeight))
+
       if (width === 412) expect(height).toBeGreaterThan(lineHeight * 1.5)
     }
 

@@ -23,10 +23,21 @@ export type Level = "low" | "medium" | "high"
 export type Mark = { readonly start: number; readonly end: number }
 
 export type Line =
-  /** A line of the diff; `marks` are the words that changed against its pair, when it has one that is alike. */
-  | { readonly type: "removed" | "added" | "context"; readonly text: string; readonly marks: ReadonlyArray<Mark> }
-  /** A line that says something about the change rather than being part of it. */
-  | { readonly type: "note"; readonly text: string }
+  /**
+   * A line of the diff; `marks` are the words that changed against its pair, when it has one that is alike. With
+   * `input`, a tool's input field that came or went, or (as context) the fields it takes, by name.
+   */
+  | {
+      readonly type: "removed" | "added" | "context"
+      readonly text: string
+      readonly marks: ReadonlyArray<Mark>
+      readonly input?: true
+    }
+  /**
+   * What the text can't show of a tool's change: `whole`, its new description and input given whole by a reminder that
+   * keeps no earlier ones (0.0.5x); `input`, a change within its input that keeps the same fields.
+   */
+  | { readonly type: "note"; readonly note: "whole" | "input" }
   /** Lines left out between two changes. */
   | { readonly type: "gap" }
 
@@ -34,10 +45,8 @@ export type State = "changed" | "added" | "removed" | "rewritten" | "coming"
 
 export type Change = {
   readonly kind: "prompt" | "part" | "file" | "tool"
-  /** The agent's prompt, a part of the system prompt, the file's path (from `root` when it lies within it) or the tool. */
-  readonly heading: string
-  /** The heading as the line's summary names it. */
-  readonly name: string
+  /** The part's number, the file's path (from `root` when it lies within it) or the tool's name; empty for the prompt. */
+  readonly subject: string
   readonly state: State
   readonly lines: ReadonlyArray<Line>
   readonly added: number
@@ -123,6 +132,8 @@ export function parse(text: string, options: Options = {}): Notice | undefined {
   return notice
 }
 
+// The English words below are the TUI's; the web app says the same through its own translations.
+
 /**
  * The notice's line: what changed and how much, as `Prompt changed: the agent's prompt +4 −2, tool subagent` or
  * `tools/AGENTS.md changed +3 −1`.
@@ -131,10 +142,41 @@ export function summary(notice: Notice) {
   const more = notice.other.length > 0 ? ", other instructions" : ""
   if (notice.kind === "instructions" && notice.changes.length === 1) {
     const change = notice.changes[0]!
-    return `${change.name} ${FILE_STATE[change.state]}${counts(change)}${more}`
+    return `${name(change)} ${FILE_STATE[change.state]}${counts(change)}${more}`
   }
-  const items = notice.changes.map((change) => `${change.name}${state(change)}${counts(change)}`).join(", ")
+  const items = notice.changes.map((change) => `${name(change)}${state(change)}${counts(change)}`).join(", ")
   return `${notice.kind === "prompt" ? "Prompt changed" : "Instructions changed"}: ${items}${more}`
+}
+
+/** A change's heading: the agent's prompt, a part of the system prompt, the file's path or the tool. */
+export function heading(change: Change) {
+  if (change.kind === "prompt") return "The agent's prompt"
+  if (change.kind === "part") return `Part ${change.subject} of the system prompt`
+  if (change.kind === "tool") return `Tool ${change.subject}`
+  return change.subject
+}
+
+/** A change as the summary names it. */
+export function name(change: Change) {
+  const shown = heading(change)
+  return change.kind === "file" ? shown : shown[0]!.toLowerCase() + shown.slice(1)
+}
+
+/** A note's words. */
+export function note(line: Extract<Line, { readonly type: "note" }>) {
+  return line.note === "whole"
+    ? "Its new description and input, given whole: this reminder keeps no earlier ones."
+    : "Its input changed; its fields are the same."
+}
+
+/** How the change came, short, for the summary; a whole new text tells by its count. */
+export function state(change: Change) {
+  return { changed: "", added: " (new)", removed: " (gone)", rewritten: "", coming: " (new)" }[change.state]
+}
+
+/** `+4 −2`, with a space before it, for the lines a change adds and removes; empty for none. */
+export function counts(change: Change) {
+  return `${change.added > 0 ? ` +${change.added}` : ""}${change.removed > 0 ? ` −${change.removed}` : ""}`
 }
 
 /** What the heading adds about how the change came, empty for a change within it. */
@@ -236,15 +278,6 @@ const FILE_STATE: Record<State, string> = {
   coming: "changed",
 }
 
-/** How the change came, short, for the summary; a whole new text tells by its count. */
-function state(change: Change) {
-  return { changed: "", added: " (new)", removed: " (gone)", rewritten: "", coming: " (new)" }[change.state]
-}
-
-function counts(change: Change) {
-  return `${change.added > 0 ? ` +${change.added}` : ""}${change.removed > 0 ? ` −${change.removed}` : ""}`
-}
-
 function read(text: string, options: Options): Notice | undefined {
   const lines = text
     .trim()
@@ -307,7 +340,7 @@ function change(block: ReadonlyArray<string>, context: Context) {
   }
   if (heading === "fileRemoved")
     return { change: made({ ...fileOf(match[1]!, context.root), state: "removed", lines: [] }), rest: body }
-  const tool = { kind: "tool" as const, heading: `Tool ${match[1]}`, name: `tool ${match[1]}` }
+  const tool = { kind: "tool" as const, subject: match[1]! }
   if (heading === "toolRemoved") return { change: made({ ...tool, state: "removed", lines: [] }), rest: body }
   if (heading === "toolAdded") return { change: made({ ...tool, state: "coming", lines: [] }), rest: body }
   return toolChange(tool, body, context.tools?.[match[1]!])
@@ -318,17 +351,14 @@ function headingOf(line: string): Heading | undefined {
 }
 
 function partOf(label: string) {
-  return {
-    kind: label === "The agent's prompt" ? ("prompt" as const) : ("part" as const),
-    heading: label,
-    name: label[0]!.toLowerCase() + label.slice(1),
-  }
+  const part = /^Part (\d+)/.exec(label)?.[1]
+  return part === undefined ? { kind: "prompt" as const, subject: "" } : { kind: "part" as const, subject: part }
 }
 
 function fileOf(path: string, root: string | undefined) {
   const base = root?.replace(/\/+$/, "")
   const shown = base && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path
-  return { kind: "file" as const, heading: shown, name: shown }
+  return { kind: "file" as const, subject: shown }
 }
 
 /** A part or file given whole: each of its lines added or removed. */
@@ -345,7 +375,7 @@ function whole(
  * description shows as a diff and the input as the fields that came or went; without them, as the model got them.
  */
 function toolChange(
-  tool: Pick<Change, "kind" | "heading" | "name">,
+  tool: Pick<Change, "kind" | "subject">,
   body: ReadonlyArray<string>,
   previous: { readonly description: string; readonly fields: ReadonlyArray<string> } | undefined,
 ) {
@@ -362,9 +392,11 @@ function toolChange(
         ...tool,
         state: "changed",
         lines: [
-          { type: "note", text: "Its new description and input, given whole: this reminder keeps no earlier ones." },
+          { type: "note", note: "whole" },
           ...description.split("\n").map((text) => ({ type: "context" as const, text, marks: [] })),
-          ...(fields.length > 0 ? [{ type: "context" as const, text: `Input: ${fields.join(", ")}`, marks: [] }] : []),
+          ...(fields.length > 0
+            ? [{ type: "context" as const, text: fields.join(", "), marks: [], input: true as const }]
+            : []),
         ],
       }),
       rest,
@@ -373,12 +405,11 @@ function toolChange(
   const went = previous.fields.filter((field) => !fields.includes(field))
   const lines: Line[] = [
     ...(previous.description === description ? [] : descriptionLines(previous.description, description)),
-    ...went.map((field) => ({ type: "removed" as const, text: `Input field \`${field}\``, marks: [] })),
-    ...came.map((field) => ({ type: "added" as const, text: `Input field \`${field}\``, marks: [] })),
+    ...went.map((field) => ({ type: "removed" as const, text: field, marks: [], input: true as const })),
+    ...came.map((field) => ({ type: "added" as const, text: field, marks: [], input: true as const })),
   ]
   // Its description and fields the same, so what changed is within its input.
-  const within =
-    lines.length === 0 ? [{ type: "note" as const, text: "Its input changed; its fields are the same." }] : []
+  const within = lines.length === 0 ? [{ type: "note" as const, note: "input" as const }] : []
   return { change: made({ ...tool, state: "changed", lines: [...lines, ...within] }), rest }
 }
 

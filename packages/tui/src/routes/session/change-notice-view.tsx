@@ -52,7 +52,7 @@ export function ChangeNoticeLine(props: { message: SessionMessageInfo; icon: str
             {(change) => (
               <box flexDirection="column">
                 <text wrapMode="word">
-                  <span style={{ fg: theme.text.base, bold: true }}>{change.heading}</span>
+                  <span style={{ fg: theme.text.base, bold: true }}>{ChangeNotice.heading(change)}</span>
                   <Show when={ChangeNotice.stateLabel(change)}>
                     {(label) => <span style={{ fg: theme.text.muted }}> · {label()}</span>}
                   </Show>
@@ -85,7 +85,7 @@ function ChangeLine(props: { line: ChangeNotice.Line }) {
       <Match when={props.line.type === "note" && props.line}>
         {(note) => (
           <text fg={theme.text.muted} wrapMode="word">
-            <span style={{ italic: true }}>{note().text}</span>
+            <span style={{ italic: true }}>{ChangeNotice.note(note())}</span>
           </text>
         )}
       </Match>
@@ -97,7 +97,17 @@ function ChangeLine(props: { line: ChangeNotice.Line }) {
               <text flexShrink={0} fg={side() ? theme.diff.highlight[side()!] : theme.text.muted}>
                 {side() === "removed" ? "− " : side() === "added" ? "+ " : "  "}
               </text>
-              <Segments text={line().text} marks={line().marks} side={side()} />
+              <Show
+                when={line().input}
+                fallback={<Segments text={line().text} marks={line().marks} side={side()} />}
+              >
+                {/* A tool's input field that came or went, or the fields it takes. */}
+                <Segments
+                  text={side() ? `Input field \`${line().text}\`` : `Input: ${line().text}`}
+                  marks={[]}
+                  side={side()}
+                />
+              </Show>
             </box>
           )
         }}

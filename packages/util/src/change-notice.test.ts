@@ -36,6 +36,14 @@ const promptDiff = [
   "```",
 ].join("\n")
 
+/** A line as its type's initial and its text: `r` removed, `a` added, `c` context, `⋯` a gap, `note` a note. */
+const line = (item: ChangeNotice.Line) =>
+  item.type === "gap"
+    ? "⋯"
+    : item.type === "note"
+      ? `note ${ChangeNotice.note(item)}`
+      : `${item.type[0]}${item.input ? " input" : ""} ${item.text}`
+
 const toolChange = (name: string, description: string, input: unknown) =>
   [
     `The tool ${name} changed; its calls follow this from now on:`,
@@ -52,7 +60,7 @@ describe("ChangeNotice.parse", () => {
     const change = notice.changes[0]!
     expect(change).toMatchObject({
       kind: "prompt",
-      heading: "The agent's prompt",
+      subject: "",
       state: "changed",
       added: 2,
       removed: 1,
@@ -68,7 +76,8 @@ describe("ChangeNotice.parse", () => {
     expect(marked(added!)).toEqual(["first failing test"])
 
     const high = ChangeNotice.visible(change, "high")
-    expect(high.map((line) => (line.type === "gap" ? "⋯" : `${line.type[0]} ${line.text}`))).toEqual([
+    expect(ChangeNotice.heading(change)).toBe("The agent's prompt")
+    expect(high.map(line)).toEqual([
       "c Rule 12.",
       "c Rule 13.",
       "c Rule 14.",
@@ -103,7 +112,8 @@ describe("ChangeNotice.parse", () => {
       },
     })!
     const change = notice.changes[0]!
-    expect(change).toMatchObject({ kind: "tool", heading: "Tool read", state: "changed", added: 2, removed: 2 })
+    expect(change).toMatchObject({ kind: "tool", subject: "read", state: "changed", added: 2, removed: 2 })
+    expect(ChangeNotice.heading(change)).toBe("Tool read")
     expect(ChangeNotice.summary(notice)).toBe("Prompt changed: tool read +2 −2")
     const lines = ChangeNotice.visible(change, "medium")
     expect(lines).toEqual([
@@ -111,8 +121,8 @@ describe("ChangeNotice.parse", () => {
       { type: "added", text: "Reads a file or a directory.", marks: [{ start: 13, end: 27 }] },
       // The description's lines left out before its input's fields.
       { type: "gap" },
-      { type: "removed", text: "Input field `limit`", marks: [] },
-      { type: "added", text: "Input field `offset`", marks: [] },
+      { type: "removed", text: "limit", marks: [], input: true },
+      { type: "added", text: "offset", marks: [], input: true },
     ])
     // High adds the description's unchanged line, as the model got it.
     expect(ChangeNotice.visible(change, "high").at(2)).toEqual({
@@ -129,9 +139,7 @@ describe("ChangeNotice.parse", () => {
         metadata: { tools: { glob: { description: "Finds files.", fields: ["p"] } } },
       },
     )!
-    expect(ChangeNotice.visible(notice.changes[0]!, "medium")).toEqual([
-      { type: "note", text: "Its input changed; its fields are the same." },
-    ])
+    expect(ChangeNotice.visible(notice.changes[0]!, "medium")).toEqual([{ type: "note", note: "input" }])
   })
 
   test("a tool that went and one that comes, by name", () => {
@@ -142,7 +150,9 @@ describe("ChangeNotice.parse", () => {
         "A new tool, subagent, comes with this chat's next cold point (such as a compaction); until then it is in no list you have.",
       ].join("\n\n"),
     )!
-    expect(notice.changes.map((change) => [change.heading, change.state, ChangeNotice.stateLabel(change)])).toEqual([
+    expect(
+      notice.changes.map((change) => [ChangeNotice.heading(change), change.state, ChangeNotice.stateLabel(change)]),
+    ).toEqual([
       ["Tool question", "removed", "gone"],
       ["Tool subagent", "coming", "comes with the next cold point"],
     ])
@@ -160,9 +170,9 @@ describe("ChangeNotice.parse", () => {
     )!
     expect(
       notice.changes.map((change) => ({
-        heading: change.heading,
+        heading: ChangeNotice.heading(change),
         state: change.state,
-        lines: change.lines.map((line) => (line.type === "gap" ? "⋯" : `${line.type[0]} ${line.text}`)),
+        lines: change.lines.map(line),
       })),
     ).toEqual([
       {
@@ -195,7 +205,7 @@ describe("ChangeNotice.parse", () => {
     ].join("\n")
     const notice = ChangeNotice.parse(text, { root: "/repo" })!
     expect(notice.kind).toBe("instructions")
-    expect(notice.changes[0]).toMatchObject({ kind: "file", heading: "tools/AGENTS.md", added: 2, removed: 1 })
+    expect(notice.changes[0]).toMatchObject({ kind: "file", subject: "tools/AGENTS.md", added: 2, removed: 1 })
     expect(notice.other).toEqual(["Today's date is now: Thu Dec 03 2026"])
     expect(ChangeNotice.summary(notice)).toBe("tools/AGENTS.md changed +2 −1, other instructions")
     expect(ChangeNotice.visible(notice.changes[0]!, "medium").map((line) => line.type)).toEqual([
@@ -223,7 +233,7 @@ describe("ChangeNotice.parse", () => {
       ].join("\n\n"),
       { root: "/repo/" },
     )!
-    expect(notice.changes.map((change) => [change.heading, change.state, change.added, change.removed])).toEqual([
+    expect(notice.changes.map((change) => [change.subject, change.state, change.added, change.removed])).toEqual([
       ["old/AGENTS.md", "removed", 0, 0],
       ["new/AGENTS.md", "added", 2, 0],
       ["/elsewhere/AGENTS.md", "rewritten", 1, 0],
@@ -258,14 +268,12 @@ describe("ChangeNotice.parse", () => {
     const notice = ChangeNotice.parse(text, { metadata: { promptStart: true } })!
     expect(ChangeNotice.summary(notice)).toBe("Prompt changed: the agent's prompt +1 −1, tool recall")
     const tool = notice.changes[1]!
-    expect(ChangeNotice.visible(tool, "medium")).toEqual([
-      { type: "note", text: "Its new description and input, given whole: this reminder keeps no earlier ones." },
-    ])
-    expect(ChangeNotice.visible(tool, "high").flatMap((line) => (line.type === "gap" ? [] : [line.text]))).toEqual([
-      "Its new description and input, given whole: this reminder keeps no earlier ones.",
-      "Finds the entries in memory nearest to a query.",
-      "Without scope it looks in the project's global entries.",
-      "Input: query, scope",
+    expect(ChangeNotice.visible(tool, "medium")).toEqual([{ type: "note", note: "whole" }])
+    expect(ChangeNotice.visible(tool, "high").map(line)).toEqual([
+      "note Its new description and input, given whole: this reminder keeps no earlier ones.",
+      "c Finds the entries in memory nearest to a query.",
+      "c Without scope it looks in the project's global entries.",
+      "c input query, scope",
     ])
   })
 

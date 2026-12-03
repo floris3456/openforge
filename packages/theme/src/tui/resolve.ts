@@ -1,7 +1,7 @@
 import { RGBA } from "@opentui/core"
 import { Schema } from "effect"
 import { expandTheme, mergeTheme } from "./expand.js"
-import { meterTones } from "./meter.js"
+import { meterTones, mix } from "./meter.js"
 import {
   ActionState,
   ActionVariant,
@@ -146,8 +146,10 @@ function resolveView(
 ): ResolvedThemeTokens {
   const source: Record<string, unknown> = { hue, ...definition }
   const resolved = createResolver(source)(source, "theme") as ResolvedThemeTokens
-  // Themes may leave any find color unset.
+  // Themes may leave any find color unset, and the changed words' colors.
   const find: { text?: { current?: RGBA }; background?: { match?: RGBA; current?: RGBA } } | undefined = resolved.find
+  const word: { added?: RGBA; removed?: RGBA } | undefined = resolved.diff.word
+  const line = (color: RGBA) => (color.a > 0 ? color : resolved.background.base)
   return {
     ...resolved,
     hue,
@@ -162,6 +164,14 @@ function resolveView(
       action: statefulActions(resolved.background.action),
       formfield: statefulColor(resolved.background.formfield),
       meter: meterTones(resolved.text, resolved.background),
+    },
+    // A changed word stands out from its line by a step of the color its sign takes.
+    diff: {
+      ...resolved.diff,
+      word: {
+        added: word?.added ?? mix(line(resolved.diff.background.added), resolved.diff.highlight.added, 0.3),
+        removed: word?.removed ?? mix(line(resolved.diff.background.removed), resolved.diff.highlight.removed, 0.3),
+      },
     },
     // Other matches sit on the highest raised surface; the current match looks like a focused action.
     find: {

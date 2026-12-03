@@ -58,7 +58,7 @@ function surface(
 }
 
 /** `amount` of `ink` over `under`, in sRGB, opaque. */
-function mix(under: RGBA, ink: RGBA, amount: number) {
+export function mix(under: RGBA, ink: RGBA, amount: number) {
   const channel = (from: number, to: number) => Math.round((from + (to - from) * amount) * 255)
   return RGBA.fromInts(channel(under.r, ink.r), channel(under.g, ink.g), channel(under.b, ink.b))
 }

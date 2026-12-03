@@ -149,10 +149,10 @@ describe("change notices", () => {
       )
       expect(notice.other).toEqual([])
       const prompt = ChangeNotice.visible(notice.changes[0]!, "medium")
-      expect(prompt.map((line) => (line.type === "gap" ? "⋯" : `${line.type} ${line.text}`))).toEqual([
+      expect(prompt.map((line) => ("text" in line ? `${line.type} ${line.text}` : line.type))).toEqual([
         `removed ${before[14]}`,
         `added ${after[14]}`,
-        "⋯",
+        "gap",
         "added - Never push without the owner's go.",
       ])
       const words = prompt.flatMap((line) =>
@@ -181,7 +181,7 @@ describe("change notices", () => {
       expect(ChangeNotice.summary(notice)).toBe("tools/AGENTS.md changed +2 −1")
       expect(
         ChangeNotice.visible(notice.changes[0]!, "medium").map((line) =>
-          line.type === "gap" ? "⋯" : `${line.type} ${line.text}`,
+          "text" in line ? `${line.type} ${line.text}` : line.type,
         ),
       ).toEqual([
         "removed Indent with tabs in this folder.",

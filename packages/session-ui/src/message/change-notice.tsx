@@ -151,7 +151,7 @@ function ChangeLine(props: { line: ChangeNotice.Line }) {
       <Match when={props.line.type === "gap" && props.line}>
         {(gap) => (
           <div data-slot="change-notice-gap">
-            <span aria-hidden="true">⋯</span>{" "}
+            <span aria-hidden="true">…</span>{" "}
             <Show when={gap().skipped} fallback={i18n.t("ui.sessionTimeline.changeNotice.gapUnknown")}>
               {(skipped) => i18n.plural("ui.sessionTimeline.changeNotice.gap", skipped())}
             </Show>

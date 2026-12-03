@@ -183,7 +183,7 @@ test.each([100, 44])(
     // No headers, fences or lines around the changes; a gap between the prompt's two changes.
     for (const text of ["@@", "```", "Rule twelve.", "Rule twenty.", "# Tools", HEADER])
       expect(view.has(text)).toBe(false)
-    expect(frame).toContain("⋯")
+    expect(frame).toContain("… 7 unchanged lines skipped")
 
     // The changed words stand out from their line: a background of their own on the line's (checked where none wraps).
     if (width === 100) {
@@ -273,5 +273,5 @@ test("a list item's marker shows as the view's bullet, in the transcript's list 
 test.each(["medium", "high"] as const)("%s: a gap says how many unchanged lines it skips", async (verbosity) => {
   await using view = await render({ verbosity, width: 100 })
   // At medium the three lines after the first change, the one between the hunks and the three before the second.
-  expect(view.has(verbosity === "medium" ? "⋯ 7 unchanged lines skipped" : "⋯ 1 unchanged line skipped")).toBe(true)
+  expect(view.has(verbosity === "medium" ? "… 7 unchanged lines skipped" : "… 1 unchanged line skipped")).toBe(true)
 })

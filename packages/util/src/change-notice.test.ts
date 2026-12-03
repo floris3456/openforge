@@ -36,10 +36,10 @@ const promptDiff = [
   "```",
 ].join("\n")
 
-/** A line as its type's initial and its text: `r` removed, `a` added, `c` context, `⋯ n` a gap, `note` a note. */
+/** A line as its type's initial and its text: `r` removed, `a` added, `c` context, `… n` a gap, `note` a note. */
 const line = (item: ChangeNotice.Line) =>
   item.type === "gap"
-    ? `⋯ ${item.skipped ?? "?"}`
+    ? `… ${item.skipped ?? "?"}`
     : item.type === "note"
       ? `note ${ChangeNotice.note(item)}`
       : `${item.type[0]}${item.input ? " input" : ""} ${item.text}`
@@ -88,7 +88,7 @@ describe("ChangeNotice.parse", () => {
       "c Rule 16.",
       "c Rule 17.",
       "c Rule 18.",
-      "⋯ 1",
+      "… 1",
       "c Rule 20.",
       "c Rule 21.",
       "c Rule 22.",
@@ -149,11 +149,11 @@ describe("ChangeNotice.parse", () => {
     expect(ChangeNotice.visible(change, "medium").map(line)).toEqual([
       "r Rule 2.",
       "a Rule 2. Now stricter.",
-      "⋯ 8",
+      "… 8",
       "r Rule 11.",
       "a Rule 11. Now stricter.",
     ])
-    expect(ChangeNotice.visible(change, "high").map(line).slice(5, 8)).toEqual(["c Rule 5.", "⋯ 2", "c Rule 8."])
+    expect(ChangeNotice.visible(change, "high").map(line).slice(5, 8)).toEqual(["c Rule 5.", "… 2", "c Rule 8."])
     expect(ChangeNotice.gap({ type: "gap", skipped: 8 })).toBe("8 unchanged lines skipped")
     expect(ChangeNotice.gap({ type: "gap", skipped: 1 })).toBe("1 unchanged line skipped")
     // A hunk header without its numbers leaves the count unknown.
@@ -167,7 +167,7 @@ describe("ChangeNotice.parse", () => {
     expect(ChangeNotice.visible(notice.changes[0]!, "medium").map(line)).toEqual([
       "r one",
       "a One",
-      "⋯ ?",
+      "… ?",
       "r four",
       "a Four",
     ])

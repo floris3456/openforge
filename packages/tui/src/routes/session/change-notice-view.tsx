@@ -88,7 +88,7 @@ function ChangeLine(props: { line: ChangeNotice.Line }) {
       <Match when={props.line.type === "gap" && props.line}>
         {(gap) => (
           <text fg={theme.text.muted} wrapMode="word">
-            ⋯ {ChangeNotice.gap(gap())}
+            … {ChangeNotice.gap(gap())}
           </text>
         )}
       </Match>

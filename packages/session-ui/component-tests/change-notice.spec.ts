@@ -44,7 +44,7 @@ story(
 
     await expect(prompt.locator('[data-slot="change-notice-gap"]')).toHaveCount(1)
     // The gap says how many unchanged lines lie between the two changes.
-    await expect(prompt.locator('[data-slot="change-notice-gap"]')).toHaveText("⋯ 7 unchanged lines skipped")
+    await expect(prompt.locator('[data-slot="change-notice-gap"]')).toHaveText("… 7 unchanged lines skipped")
 
     // A list item's marker shows as the view's bullet.
     const text = (locator: typeof prompt) => locator.locator('[data-slot="change-notice-text"]')
@@ -72,6 +72,14 @@ story(
     const line = { removed: await background(removed.first()), added: await background(added.first()) }
 
     expect(line.removed).not.toBe(line.added)
+    // The signs in their red and green, bold.
+    const sign = (locator: typeof prompt) =>
+      locator
+        .locator('[data-slot="change-notice-sign"]')
+        .evaluate((element) => [getComputedStyle(element).color, getComputedStyle(element).fontWeight])
+    const signs = { removed: await sign(removed.first()), added: await sign(added.first()) }
+    expect(signs.removed[0]).not.toBe(signs.added[0])
+    expect([signs.removed[1], signs.added[1]]).toEqual(["600", "600"])
     expect(await background(removed.first().locator('[data-slot="change-notice-word"]'))).not.toBe(line.removed)
     expect(await background(added.first().locator('[data-slot="change-notice-word"]'))).not.toBe(line.added)
 

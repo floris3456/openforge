@@ -18,7 +18,8 @@
   );
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  /* The notice's line stands apart from its changes as they do from each other. */
+  gap: 12px;
   min-width: 0;
 
   [data-slot="change-notice-summary"] {

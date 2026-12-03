@@ -1,6 +1,6 @@
 export * as ChangeNotice from "./change-notice.js"
 
-import { diffWordsWithSpace, structuredPatch } from "diff"
+import { createPatch, diffWordsWithSpace } from "diff"
 import { Option, Schema } from "effect"
 
 /**
@@ -38,8 +38,8 @@ export type Line =
    * keeps no earlier ones (0.0.5x); `input`, a change within its input that keeps the same fields.
    */
   | { readonly type: "note"; readonly note: "whole" | "input" }
-  /** Lines left out between two changes. */
-  | { readonly type: "gap" }
+  /** Unchanged lines left out between two changes: `skipped` of them, unknown when a hunk header lacks its numbers. */
+  | { readonly type: "gap"; readonly skipped?: number }
 
 export type State = "changed" | "added" | "removed" | "rewritten" | "coming"
 
@@ -72,6 +72,8 @@ export type Segment = {
   readonly italic: boolean
   readonly code: boolean
   readonly link: boolean
+  /** A list item's marker (`-`, `*` or `+`), which rendered markdown shows as a bullet. */
+  readonly bullet: boolean
 }
 
 export type Options = {
@@ -172,6 +174,12 @@ export function note(line: Extract<Line, { readonly type: "note" }>) {
     : "Its input changed; its fields are the same."
 }
 
+/** A gap's words: how many unchanged lines it leaves out. */
+export function gap(line: Extract<Line, { readonly type: "gap" }>) {
+  if (line.skipped === undefined) return "Unchanged lines skipped"
+  return `${line.skipped} unchanged ${line.skipped === 1 ? "line" : "lines"} skipped`
+}
+
 /** How the change came, short, for the summary; a whole new text tells by its count. */
 export function state(change: Change) {
   return { changed: "", added: " (new)", removed: " (gone)", rewritten: "", coming: " (new)" }[change.state]
@@ -194,20 +202,32 @@ export function stateLabel(change: Change) {
 }
 
 /**
- * The lines a level shows: medium the changed lines and notes, a gap where lines were left out between two changes;
- * high every line the model got, the lines around each change among them. Low shows none until opened, as medium.
+ * The lines a level shows: medium the changed lines and notes, a gap where lines were left out between two changes,
+ * counting them; high every line the model got, the lines around each change among them. Low shows none until opened,
+ * as medium.
  */
 export function visible(change: Change, level: Level): ReadonlyArray<Line> {
   if (level === "high") return change.lines
-  const shown = change.lines.flatMap((line, index): Line[] => {
-    if (line.type !== "context" && line.type !== "gap") return [line]
-    const previous = change.lines[index - 1]
-    // One gap for each stretch left out, where the stretch begins.
-    return previous !== undefined && previous.type !== "context" && previous.type !== "gap" ? [{ type: "gap" }] : []
-  })
-  const first = shown.findIndex((line) => line.type !== "gap")
-  const last = shown.findLastIndex((line) => line.type !== "gap")
-  return first < 0 ? [] : shown.slice(first, last + 1)
+  const shown: Line[] = []
+  // The unchanged lines and gaps since the line shown last: between two shown lines, one gap that counts them.
+  const stretch: Line[] = []
+  for (const line of change.lines) {
+    if (line.type === "context" || line.type === "gap") {
+      stretch.push(line)
+      continue
+    }
+    if (stretch.length > 0 && shown.length > 0) {
+      const counts = stretch.map((left) => (left.type === "gap" ? left.skipped : 1))
+      shown.push(
+        counts.includes(undefined)
+          ? { type: "gap" }
+          : { type: "gap", skipped: counts.reduce<number>((sum, count) => sum + (count ?? 0), 0) },
+      )
+    }
+    shown.push(line)
+    stretch.length = 0
+  }
+  return shown
 }
 
 /** A line's text in runs: its markdown (bold, italics, inline code, links, a heading) and the words that changed. */
@@ -221,6 +241,8 @@ export function segments(text: string, marks: ReadonlyArray<Mark> = []): Readonl
     set(0, heading[1]!.length, SYNTAX)
     set(heading[1]!.length, text.length, BOLD)
   }
+  const item = /^(\s*)[-*+] /.exec(text)
+  if (item) set(item[1]!.length, item[1]!.length + 1, BULLET)
   for (const match of text.matchAll(INLINE)) {
     const start = match.index
     const end = start + match[0].length
@@ -257,6 +279,7 @@ export function segments(text: string, marks: ReadonlyArray<Mark> = []): Readonl
       italic: (flag & ITALIC) !== 0,
       code: (flag & CODE) !== 0,
       link: (flag & LINK) !== 0,
+      bullet: (flag & BULLET) !== 0,
     })
     start = index
   }
@@ -269,6 +292,7 @@ const BOLD = 4
 const ITALIC = 8
 const CODE = 16
 const LINK = 32
+const BULLET = 64
 // Inline code first, so nothing within it reads as markdown; then bold, italics and links.
 const INLINE =
   /(`+)([^`]|[^`].*?[^`])\1(?!`)|\*\*(?=\S)(.+?)(?<=\S)\*\*|__(?=\S)(.+?)(?<=\S)__|(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])|(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])|\[([^\]\n]+)\]\([^)\s]+\)/g
@@ -414,20 +438,27 @@ function toolChange(
 }
 
 function descriptionLines(before: string, after: string) {
-  const patch = structuredPatch("", "", `${before}\n`, `${after}\n`, "", "", { context: CONTEXT })
-  return diffLines(patch.hunks.flatMap((hunk, index) => [...(index > 0 ? ["@@"] : []), ...hunk.lines]))
+  const patch = createPatch("", `${before}\n`, `${after}\n`, "", "", { context: CONTEXT })
+  return diffLines(patch.slice(patch.indexOf("@@")).replace(/\n$/, "").split("\n"))
 }
 
 type DiffLine = Extract<Line, { readonly type: "removed" | "added" | "context" }>
 
 /**
- * A unified diff's lines (without its fence) as lines: `@@` headers as gaps between hunks, `\ No newline` left out,
- * and each run of removed lines paired, one by one, with the run of added lines right after it, their changed words
- * marked.
+ * A unified diff's lines (without its fence) as lines: `@@` headers as gaps between hunks, each counting the lines
+ * between its hunks, `\ No newline` left out, and each run of removed lines paired, one by one, with the run of added
+ * lines right after it, their changed words marked.
  */
 function diffLines(raw: ReadonlyArray<string>): ReadonlyArray<Line> {
+  const headers = raw.flatMap((line, index) => (line.startsWith("@@") ? [index] : []))
   const lines = raw.flatMap((line, index): Line[] => {
-    if (line.startsWith("@@")) return index === 0 ? [] : [{ type: "gap" }]
+    if (line.startsWith("@@")) {
+      const before = headers[headers.indexOf(index) - 1]
+      if (before === undefined) return []
+      const previous = hunkOf(raw[before]!)
+      const next = hunkOf(line)
+      return [previous && next ? { type: "gap", skipped: next.first - previous.end } : { type: "gap" }]
+    }
     if (line.startsWith("\\")) return []
     const text = line.slice(1)
     if (line.startsWith("-")) return [{ type: "removed", text, marks: [] }]
@@ -457,6 +488,18 @@ function diffLines(raw: ReadonlyArray<string>): ReadonlyArray<Line> {
     index = addedEnd + 1
   }
   return marked
+}
+
+/**
+ * A hunk header's lines of the earlier text: the first and the one after its last; undefined without its numbers. A
+ * hunk of no lines names the line before it, as unified diffs do.
+ */
+function hunkOf(header: string) {
+  const match = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/.exec(header)
+  if (!match) return undefined
+  const count = match[2] === undefined ? 1 : Number(match[2])
+  const first = count === 0 ? Number(match[1]) + 1 : Number(match[1])
+  return { first, end: first + count }
 }
 
 /** The words that changed between two alike lines, each side's; none for lines too unlike to compare by word. */

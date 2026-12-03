@@ -36,10 +36,10 @@ const promptDiff = [
   "```",
 ].join("\n")
 
-/** A line as its type's initial and its text: `r` removed, `a` added, `c` context, `⋯` a gap, `note` a note. */
+/** A line as its type's initial and its text: `r` removed, `a` added, `c` context, `⋯ n` a gap, `note` a note. */
 const line = (item: ChangeNotice.Line) =>
   item.type === "gap"
-    ? "⋯"
+    ? `⋯ ${item.skipped ?? "?"}`
     : item.type === "note"
       ? `note ${ChangeNotice.note(item)}`
       : `${item.type[0]}${item.input ? " input" : ""} ${item.text}`
@@ -69,6 +69,8 @@ describe("ChangeNotice.parse", () => {
 
     const medium = ChangeNotice.visible(change, "medium")
     expect(medium.map((line) => line.type)).toEqual(["removed", "added", "gap", "added"])
+    // Between the two changes: three lines after the first, the line between the hunks, three before the second.
+    expect(medium[2]).toEqual({ type: "gap", skipped: 7 })
     const [removed, added] = medium as Extract<ChangeNotice.Line, { marks: unknown }>[]
     const marked = (line: { text: string; marks: ReadonlyArray<ChangeNotice.Mark> }) =>
       line.marks.map((mark) => line.text.slice(mark.start, mark.end))
@@ -86,7 +88,7 @@ describe("ChangeNotice.parse", () => {
       "c Rule 16.",
       "c Rule 17.",
       "c Rule 18.",
-      "⋯",
+      "⋯ 1",
       "c Rule 20.",
       "c Rule 21.",
       "c Rule 22.",
@@ -119,8 +121,8 @@ describe("ChangeNotice.parse", () => {
     expect(lines).toEqual([
       { type: "removed", text: "Reads a file.", marks: [] },
       { type: "added", text: "Reads a file or a directory.", marks: [{ start: 13, end: 27 }] },
-      // The description's lines left out before its input's fields.
-      { type: "gap" },
+      // The description's line left out before its input's fields.
+      { type: "gap", skipped: 1 },
       { type: "removed", text: "limit", marks: [], input: true },
       { type: "added", text: "offset", marks: [], input: true },
     ])
@@ -130,6 +132,45 @@ describe("ChangeNotice.parse", () => {
       text: "Paths are absolute.",
       marks: [],
     })
+  })
+
+  test("a gap says how many unchanged lines it leaves out, in a tool's long description too", () => {
+    const rules = Array.from({ length: 12 }, (_, index) => `Rule ${index + 1}.`)
+    const before = rules.join("\n")
+    const after = rules.map((rule, index) => (index === 1 || index === 10 ? `${rule} Now stricter.` : rule)).join("\n")
+    const notice = ChangeNotice.parse(
+      [HEADER, toolChange("shell", after, { properties: { command: {} } })].join("\n\n"),
+      {
+        metadata: { tools: { shell: { description: before, fields: ["command"] } } },
+      },
+    )!
+    const change = notice.changes[0]!
+    // Rules 3 to 10 lie between the two changes; high shows the three lines around each, and leaves out rules 6 and 7.
+    expect(ChangeNotice.visible(change, "medium").map(line)).toEqual([
+      "r Rule 2.",
+      "a Rule 2. Now stricter.",
+      "⋯ 8",
+      "r Rule 11.",
+      "a Rule 11. Now stricter.",
+    ])
+    expect(ChangeNotice.visible(change, "high").map(line).slice(5, 8)).toEqual(["c Rule 5.", "⋯ 2", "c Rule 8."])
+    expect(ChangeNotice.gap({ type: "gap", skipped: 8 })).toBe("8 unchanged lines skipped")
+    expect(ChangeNotice.gap({ type: "gap", skipped: 1 })).toBe("1 unchanged line skipped")
+    // A hunk header without its numbers leaves the count unknown.
+    expect(ChangeNotice.gap({ type: "gap" })).toBe("Unchanged lines skipped")
+  })
+
+  test("a hunk header without its numbers makes a gap without a count", () => {
+    const notice = ChangeNotice.parse(
+      "The instructions from /a/AGENTS.md changed. Here's the diff:\n```diff\n@@ -1,2 +1,2 @@\n-one\n+One\n two\n@@\n three\n-four\n+Four\n```",
+    )!
+    expect(ChangeNotice.visible(notice.changes[0]!, "medium").map(line)).toEqual([
+      "r one",
+      "a One",
+      "⋯ ?",
+      "r four",
+      "a Four",
+    ])
   })
 
   test("a tool change whose description and fields stayed says its input changed within them", () => {
@@ -332,8 +373,27 @@ describe("ChangeNotice.segments", () => {
         ...(segment.code ? ["code"] : []),
         ...(segment.link ? ["link"] : []),
         ...(segment.mark ? ["mark"] : []),
+        ...(segment.bullet ? ["bullet"] : []),
       ].join(" "),
     )
+
+  test("a list item's marker is its bullet, nested too; a number, emphasis or a dash in a word is none", () => {
+    expect(shown(ChangeNotice.segments("- Wrap lines at **120** columns."))).toEqual([
+      "- bullet",
+      " Wrap lines at ",
+      "** syntax",
+      "120 bold",
+      "** syntax",
+      " columns.",
+    ])
+    expect(shown(ChangeNotice.segments("  * Nested item"))).toEqual(["  ", "* bullet", " Nested item"])
+    expect(shown(ChangeNotice.segments("+ Plus item"))).toEqual(["+ bullet", " Plus item"])
+    expect(shown(ChangeNotice.segments("1. First step"))).toEqual(["1. First step"])
+    expect(shown(ChangeNotice.segments("*Always* test"))).toEqual(["* syntax", "Always italic", "* syntax", " test"])
+    expect(shown(ChangeNotice.segments("-x and a - dash"))).toEqual(["-x and a - dash"])
+    // A marker that changed is marked as the words around it are.
+    expect(shown(ChangeNotice.segments("- Step", [{ start: 0, end: 1 }]))).toEqual(["- mark bullet", " Step"])
+  })
 
   test("bold, italics, inline code and links, their syntax apart", () => {
     expect(shown(ChangeNotice.segments("Run **all** of `bun test` per [the guide](docs/a.md), *always*."))).toEqual([

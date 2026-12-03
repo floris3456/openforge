@@ -43,6 +43,24 @@ story(
       await expect(prompt).not.toContainText(text)
 
     await expect(prompt.locator('[data-slot="change-notice-gap"]')).toHaveCount(1)
+    // The gap says how many unchanged lines lie between the two changes.
+    await expect(prompt.locator('[data-slot="change-notice-gap"]')).toHaveText("⋯ 7 unchanged lines skipped")
+
+    // A list item's marker shows as the view's bullet.
+    const text = (locator: typeof prompt) => locator.locator('[data-slot="change-notice-text"]')
+    await expect(text(removed.first())).toHaveText(/^• When tests fail/)
+    await expect(text(added.filter({ hasText: "Never" }))).toHaveText(/^• Never git push/)
+    await expect(prompt).not.toContainText("- Never")
+
+    // The notice's line stands apart from its first change's heading, as the changes stand apart from each other.
+    const box = (locator: typeof prompt) => locator.evaluate((element) => element.getBoundingClientRect().toJSON())
+    const summary = await box(prompt.locator('[data-slot="change-notice-summary"]'))
+    const headings = prompt.locator('[data-slot="change-notice-heading"]')
+    const first = await box(headings.first())
+    const lines = await box(prompt.locator('[data-slot="change-notice-lines"]').first())
+    const second = await box(headings.nth(1))
+    expect(first.top - summary.bottom).toBeGreaterThanOrEqual(12)
+    expect(first.top - summary.bottom).toBe(second.top - lines.bottom)
 
     await expect(file.locator('[data-slot="change-notice-heading"]')).toHaveText("packages/app/AGENTS.md")
     await expect(file.locator('[data-slot="change-notice-word"]')).toHaveText(["tabs", "two spaces"])

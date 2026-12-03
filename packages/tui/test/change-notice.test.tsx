@@ -1,13 +1,18 @@
 import { expect, test } from "bun:test"
+import { TextAttributes } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
 import { Effect, FileSystem } from "effect"
 import { Global } from "@opencode/util/global"
+import { resolveThemeDocument } from "@opencode/theme/tui"
+import { getOpenCodeTheme } from "../src/theme"
 import { createEventStream, createFetch, directory, json } from "./fixture/tui-client"
 import { tmpdir } from "./fixture/fixture"
 
 // Workspace spec change-notices: a change of the chat's prompt, a tool or an instruction file, by verbosity. Low shows
 // the line saying what changed; medium opens to the changed lines in red and green with the changed words marked; high
-// adds the lines around them. No `@@` headers or fences show at any level.
+// adds the lines around them. No `@@` headers or fences show at any level. A blank line parts the notice's line from its
+// changes; the signs take the diff's own colours; a gap says how many unchanged lines it skips; a list item's marker is
+// the view's bullet.
 
 const HEADER =
   "While this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:"
@@ -163,9 +168,9 @@ test.each([100, 44])(
     const frame = view.setup.captureCharFrame()
     for (const text of [
       "The agent's prompt",
-      `− ${OLD.replace("**tests**", "tests")}`,
-      `+ ${NEW.replace("**tests**", "tests")}`,
-      "+ - Never push without the owner's go.",
+      `− • ${OLD.slice(2).replace("**tests**", "tests")}`,
+      `+ • ${NEW.slice(2).replace("**tests**", "tests")}`,
+      "Never push without the owner's go.",
       "Tool read",
       "+ Reads a file or a directory.",
       "− Input field limit",
@@ -207,7 +212,66 @@ test.each([100, 44])(
 
 test("high: the lines around each change too, as the model got them, and markdown as source when so set", async () => {
   await using view = await render({ verbosity: "high", width: 100, markdown: "source" })
-  for (const text of ["Rule twelve.", "Rule eighteen.", "Rule twenty-five.", "# Tools", "Keep it short.", `− ${OLD}`])
+  for (const text of [
+    "Rule twelve.",
+    "Rule eighteen.",
+    "Rule twenty-five.",
+    "# Tools",
+    "Keep it short.",
+    `− ${OLD}`,
+    // As source, a list item keeps its marker.
+    "+ - Never push without the owner's go.",
+  ])
     expect(view.has(text)).toBe(true)
   for (const text of ["@@", "```diff"]) expect(view.has(text)).toBe(false)
+})
+
+test("a blank line parts each notice's line from its first change's heading", async () => {
+  await using view = await render({ verbosity: "medium", width: 100 })
+  const rows = view.setup.captureCharFrame().split("\n")
+  for (const [line, heading] of [
+    [PROMPT_LINE, "The agent's prompt"],
+    [FILE_LINE, "tools/AGENTS.md"],
+  ] as const) {
+    const y = rows.findIndex((row) => row.includes(line))
+    expect(y).toBeGreaterThanOrEqual(0)
+    expect(rows[y + 1]!.trim()).toBe("")
+    expect(rows[y + 2]!.trim()).toBe(heading)
+  }
+})
+
+test("the signs in the diff's own green and red, bold, as its counts show them", async () => {
+  await using view = await render({ verbosity: "medium", width: 100 })
+  const theme = resolveThemeDocument(getOpenCodeTheme(), "dark")
+  const spans = view.setup.captureSpans().lines.flatMap((line) => line.spans)
+  const signs = {
+    removed: spans.filter((span) => span.text === "− "),
+    added: spans.filter((span) => span.text === "+ "),
+  }
+  // The prompt's, the tool's and the file's lines.
+  expect(signs.removed.length).toBe(4)
+  expect(signs.added.length).toBe(5)
+  for (const span of signs.removed) expect(span.fg.toInts()).toEqual(theme.diff.text.removed.toInts())
+  for (const span of signs.added) expect(span.fg.toInts()).toEqual(theme.diff.text.added.toInts())
+  for (const span of [...signs.removed, ...signs.added]) expect(span.attributes & TextAttributes.BOLD).toBeTruthy()
+})
+
+test("a list item's marker shows as the view's bullet, in the transcript's list colour", async () => {
+  await using view = await render({ verbosity: "medium", width: 100 })
+  expect(view.has(`− • ${OLD.slice(2).replace("**tests**", "tests")}`)).toBe(true)
+  expect(view.has("+ • Never push without the owner's go.")).toBe(true)
+  expect(view.has("+ - Never push")).toBe(false)
+  const theme = resolveThemeDocument(getOpenCodeTheme(), "dark")
+  const bullets = view.setup
+    .captureSpans()
+    .lines.flatMap((line) => line.spans)
+    .filter((span) => span.text === "•")
+  expect(bullets.length).toBe(3)
+  for (const span of bullets) expect(span.fg.toInts()).toEqual(theme.markdown.listItem.toInts())
+})
+
+test.each(["medium", "high"] as const)("%s: a gap says how many unchanged lines it skips", async (verbosity) => {
+  await using view = await render({ verbosity, width: 100 })
+  // At medium the three lines after the first change, the one between the hunks and the three before the second.
+  expect(view.has(verbosity === "medium" ? "⋯ 7 unchanged lines skipped" : "⋯ 1 unchanged line skipped")).toBe(true)
 })

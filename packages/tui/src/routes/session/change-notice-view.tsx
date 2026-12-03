@@ -13,12 +13,12 @@ import { use } from "./render-context"
 // stored text through the parser the web app shares.
 
 /** The changes a notice's message holds, read once per message; undefined for a message that is no change notice. */
-export function changeNotice(message: SessionMessageInfo, root: string | undefined) {
+export function changeNotice(message: SessionMessageInfo) {
   const reminder = message.type === "synthetic" && message.metadata?.promptStart === true
   // Every system message is an instructions update; one mirrored live by the client lacks the projector's metadata.
   const update = message.type === "system"
   if (!reminder && !update) return undefined
-  return ChangeNotice.parse(message.text, { id: message.id, metadata: message.metadata, root })
+  return ChangeNotice.parse(message.text, { id: message.id, metadata: message.metadata })
 }
 
 export function ChangeNoticeLine(props: { message: SessionMessageInfo; icon: string; notice: ChangeNotice.Notice }) {
@@ -29,7 +29,7 @@ export function ChangeNoticeLine(props: { message: SessionMessageInfo; icon: str
   const open = () => ctx.noticeOpen(props.message.id) ?? ctx.verbosity() !== "low"
   // Low opens as medium.
   const level = (): ChangeNotice.Level => (ctx.verbosity() === "high" ? "high" : "medium")
-  const summary = createMemo(() => ChangeNotice.summary(props.notice))
+  const summary = createMemo(() => ChangeNotice.summary(props.notice, ctx.directory()))
   let row: BoxRenderable | undefined
   return (
     <box ref={(value: BoxRenderable) => (row = value)} flexDirection="column">
@@ -53,7 +53,9 @@ export function ChangeNoticeLine(props: { message: SessionMessageInfo; icon: str
             {(change) => (
               <box flexDirection="column">
                 <text wrapMode="word">
-                  <span style={{ fg: theme.text.base, bold: true }}>{ChangeNotice.heading(change)}</span>
+                  <span style={{ fg: theme.text.base, bold: true }}>
+                    {ChangeNotice.heading(change, ctx.directory())}
+                  </span>
                   <Show when={ChangeNotice.stateLabel(change)}>
                     {(label) => <span style={{ fg: theme.text.muted }}> · {label()}</span>}
                   </Show>
@@ -98,10 +100,7 @@ function ChangeLine(props: { line: ChangeNotice.Line }) {
               <text flexShrink={0} fg={side() ? theme.diff.highlight[side()!] : theme.text.muted}>
                 {side() === "removed" ? "− " : side() === "added" ? "+ " : "  "}
               </text>
-              <Show
-                when={line().input}
-                fallback={<Segments text={line().text} marks={line().marks} side={side()} />}
-              >
+              <Show when={line().input} fallback={<Segments text={line().text} marks={line().marks} side={side()} />}>
                 {/* A tool's input field that came or went, or the fields it takes. */}
                 <Segments
                   text={side() ? `Input field \`${line().text}\`` : `Input: ${line().text}`}

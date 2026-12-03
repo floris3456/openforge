@@ -1,5 +1,6 @@
 import type { SessionMessageAssistant, SessionMessageInfo } from "@opencode/client/promise"
 import { untrack } from "solid-js"
+import { changeNotice } from "../message/change-notice-message"
 import { timelineNoticeRequired, type TimelineDetail, type TimelinePlacement } from "./detail"
 import { placeFactOf, scriptChangePaths, scriptFilePartID, type Fact, type PlaceFact } from "./facts"
 
@@ -256,7 +257,9 @@ export function placeNotice(
 
   if (placement === "hidden") return timelineNoticeRequired(message) ? "separate" : "hidden"
 
-  return source === "subagent" || source === "shell" ? "separate" : placement
+  // A change of the chat's prompt or instructions opens to what changed, as the TUI shows it at medium (workspace spec
+  // change-notices), so no group closes over it.
+  return source === "subagent" || source === "shell" || changeNotice(message) ? "separate" : placement
 }
 
 /** What the user did and what changed the session: a goal, a switch of agent, model or place, and a compaction. */

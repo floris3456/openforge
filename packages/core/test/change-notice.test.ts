@@ -177,8 +177,8 @@ describe("change notices", () => {
       const text = (yield* readUpdate(yield* discovery.load(), initial)).text
       expect(text).toBe(INSTRUCTIONS)
 
-      const notice = ChangeNotice.parse(text, { root: "/repo" })!
-      expect(ChangeNotice.summary(notice)).toBe("tools/AGENTS.md changed +2 −1")
+      const notice = ChangeNotice.parse(text)!
+      expect(ChangeNotice.summary(notice, "/repo")).toBe("tools/AGENTS.md changed +2 −1")
       expect(
         ChangeNotice.visible(notice.changes[0]!, "medium").map((line) =>
           "text" in line ? `${line.type} ${line.text}` : line.type,

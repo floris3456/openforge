@@ -5,7 +5,6 @@ import { MemoryLines } from "@opencode/util/memory-lines"
 import { useTheme } from "../../context/theme"
 import { ChangeNoticeLine, changeNotice } from "./change-notice-view"
 import { INLINE_TOOL_ICON_WIDTH, InlineToolRow } from "./message-parts"
-import { use } from "./render-context"
 
 // openforge: a notice line opens to what its message gave the chat (spec notice-view). Only the view reads the stored
 // text; what the model gets is unchanged. The person's words and his rulings read as the dashboard labels them: his
@@ -24,8 +23,7 @@ type Block =
  * chat's prompt or instructions laid out by the transcript's verbosity.
  */
 export function NoticeLine(props: { message: SessionMessageInfo; icon: string; description: string }) {
-  const ctx = use()
-  const change = createMemo(() => changeNotice(props.message, ctx.directory()))
+  const change = createMemo(() => changeNotice(props.message))
   return (
     <Show when={change()} fallback={<TextNoticeLine {...props} />}>
       {(notice) => <ChangeNoticeLine message={props.message} icon={props.icon} notice={notice()} />}

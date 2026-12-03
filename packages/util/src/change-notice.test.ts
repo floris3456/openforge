@@ -203,11 +203,13 @@ describe("ChangeNotice.parse", () => {
       "",
       "Today's date is now: Thu Dec 03 2026",
     ].join("\n")
-    const notice = ChangeNotice.parse(text, { root: "/repo" })!
+    const notice = ChangeNotice.parse(text)!
     expect(notice.kind).toBe("instructions")
-    expect(notice.changes[0]).toMatchObject({ kind: "file", subject: "tools/AGENTS.md", added: 2, removed: 1 })
+    expect(notice.changes[0]).toMatchObject({ kind: "file", subject: "/repo/tools/AGENTS.md", added: 2, removed: 1 })
+    expect(ChangeNotice.heading(notice.changes[0]!, "/repo")).toBe("tools/AGENTS.md")
     expect(notice.other).toEqual(["Today's date is now: Thu Dec 03 2026"])
-    expect(ChangeNotice.summary(notice)).toBe("tools/AGENTS.md changed +2 −1, other instructions")
+    expect(ChangeNotice.summary(notice, "/repo")).toBe("tools/AGENTS.md changed +2 −1, other instructions")
+    expect(ChangeNotice.summary(notice, "/elsewhere")).toBe("/repo/tools/AGENTS.md changed +2 −1, other instructions")
     expect(ChangeNotice.visible(notice.changes[0]!, "medium").map((line) => line.type)).toEqual([
       "removed",
       "added",
@@ -231,14 +233,20 @@ describe("ChangeNotice.parse", () => {
         "New instructions apply from:\nInstructions from: /repo/new/AGENTS.md\nFirst rule.\nSecond rule.",
         "The instructions changed:\nInstructions from: /elsewhere/AGENTS.md\nnew",
       ].join("\n\n"),
-      { root: "/repo/" },
     )!
-    expect(notice.changes.map((change) => [change.subject, change.state, change.added, change.removed])).toEqual([
+    expect(
+      notice.changes.map((change) => [
+        ChangeNotice.heading(change, "/repo/"),
+        change.state,
+        change.added,
+        change.removed,
+      ]),
+    ).toEqual([
       ["old/AGENTS.md", "removed", 0, 0],
       ["new/AGENTS.md", "added", 2, 0],
       ["/elsewhere/AGENTS.md", "rewritten", 1, 0],
     ])
-    expect(ChangeNotice.summary(notice)).toBe(
+    expect(ChangeNotice.summary(notice, "/repo/")).toBe(
       "Instructions changed: old/AGENTS.md (gone), new/AGENTS.md (new) +2, /elsewhere/AGENTS.md +1",
     )
   })

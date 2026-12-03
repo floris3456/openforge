@@ -1,4 +1,3 @@
-import type { SessionMessageInfo } from "@opencode/client/promise"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { ChangeNotice } from "@opencode/util/change-notice"
 import { For, Match, Show, Switch, createMemo } from "solid-js"
@@ -8,19 +7,6 @@ import "./change-notice.css"
 // (workspace spec change-notices): the changed lines in red and green under a heading each, the changed words marked,
 // markdown rendered. The web app has no verbosity setting. The model's text is unchanged: this reads the stored text
 // through the parser the TUI shares.
-
-/** The changes a notice's message holds, read once per message; undefined for a message that is no change notice. */
-export function changeNotice(message: SessionMessageInfo | undefined, root: string | undefined) {
-  if (!message) return undefined
-
-  const reminder = message.type === "synthetic" && message.metadata?.promptStart === true
-  // Every system message is an instructions update; one mirrored live by the client lacks the projector's metadata.
-  const update = message.type === "system"
-
-  if (!reminder && !update) return undefined
-
-  return ChangeNotice.parse(message.text, { id: message.id, metadata: message.metadata, root })
-}
 
 const ITEM_STATE = {
   changed: undefined,
@@ -49,6 +35,8 @@ const HEADING_STATE = {
 /** The notice's line saying what changed, open below it to the changed lines; a click on the line opens or closes it. */
 export function ChangeNoticeView(props: {
   notice: ChangeNotice.Notice
+  /** The chat's directory, from which a file's path is shown. */
+  root?: string
   open: boolean
   onOpenChange: (open: boolean) => void
   class?: string
@@ -62,7 +50,7 @@ export function ChangeNoticeView(props: {
 
     if (change.kind === "tool") return i18n.t("ui.sessionTimeline.changeNotice.item.tool", { tool: change.subject })
 
-    return change.subject
+    return ChangeNotice.path(change.subject, props.root)
   }
 
   const item = (change: ChangeNotice.Change) => {
@@ -76,7 +64,8 @@ export function ChangeNoticeView(props: {
     const more = notice.other.length > 0 ? i18n.t("ui.sessionTimeline.changeNotice.more") : ""
     const only = notice.kind === "instructions" && notice.changes.length === 1 ? notice.changes[0] : undefined
 
-    if (only) return `${i18n.t(FILE_STATE[only.state], { path: only.subject })}${ChangeNotice.counts(only)}${more}`
+    if (only)
+      return `${i18n.t(FILE_STATE[only.state], { path: ChangeNotice.path(only.subject, props.root) })}${ChangeNotice.counts(only)}${more}`
 
     const key =
       notice.kind === "prompt"
@@ -93,7 +82,7 @@ export function ChangeNoticeView(props: {
 
     if (change.kind === "tool") return i18n.t("ui.sessionTimeline.changeNotice.heading.tool", { tool: change.subject })
 
-    return change.subject
+    return ChangeNotice.path(change.subject, props.root)
   }
 
   const state = (change: ChangeNotice.Change) => {

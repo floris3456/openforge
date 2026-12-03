@@ -45,7 +45,7 @@ export type State = "changed" | "added" | "removed" | "rewritten" | "coming"
 
 export type Change = {
   readonly kind: "prompt" | "part" | "file" | "tool"
-  /** The part's number, the file's path (from `root` when it lies within it) or the tool's name; empty for the prompt. */
+  /** The part's number, the file's path as written or the tool's name; empty for the agent's prompt. */
   readonly subject: string
   readonly state: State
   readonly lines: ReadonlyArray<Line>
@@ -77,8 +77,6 @@ export type Segment = {
 export type Options = {
   /** The message's metadata: a reminder's `tools` holds each changed tool's earlier description and input fields. */
   readonly metadata?: unknown
-  /** The chat's directory: a file's path within it is shown from it. */
-  readonly root?: string
   /** The message's id: a message parses once, while its text stays the same. */
   readonly id?: string
 }
@@ -121,13 +119,12 @@ const cache = new Map<string, { readonly text: string; readonly notice: Notice |
 
 /** The changes a stored reminder or instruction update holds; undefined for a text that holds none. */
 export function parse(text: string, options: Options = {}): Notice | undefined {
-  const key = options.id === undefined ? undefined : `${options.id}\0${options.root ?? ""}`
-  const held = key === undefined ? undefined : cache.get(key)
+  const held = options.id === undefined ? undefined : cache.get(options.id)
   if (held?.text === text) return held.notice
   const notice = read(text, options)
-  if (key === undefined) return notice
-  cache.delete(key)
-  cache.set(key, { text, notice })
+  if (options.id === undefined) return notice
+  cache.delete(options.id)
+  cache.set(options.id, { text, notice })
   if (cache.size > CACHE) cache.delete(cache.keys().next().value!)
   return notice
 }
@@ -136,30 +133,36 @@ export function parse(text: string, options: Options = {}): Notice | undefined {
 
 /**
  * The notice's line: what changed and how much, as `Prompt changed: the agent's prompt +4 −2, tool subagent` or
- * `tools/AGENTS.md changed +3 −1`.
+ * `tools/AGENTS.md changed +3 −1`; a file's path from `root`, the chat's directory, when it lies within it.
  */
-export function summary(notice: Notice) {
+export function summary(notice: Notice, root?: string) {
   const more = notice.other.length > 0 ? ", other instructions" : ""
   if (notice.kind === "instructions" && notice.changes.length === 1) {
     const change = notice.changes[0]!
-    return `${name(change)} ${FILE_STATE[change.state]}${counts(change)}${more}`
+    return `${name(change, root)} ${FILE_STATE[change.state]}${counts(change)}${more}`
   }
-  const items = notice.changes.map((change) => `${name(change)}${state(change)}${counts(change)}`).join(", ")
+  const items = notice.changes.map((change) => `${name(change, root)}${state(change)}${counts(change)}`).join(", ")
   return `${notice.kind === "prompt" ? "Prompt changed" : "Instructions changed"}: ${items}${more}`
 }
 
-/** A change's heading: the agent's prompt, a part of the system prompt, the file's path or the tool. */
-export function heading(change: Change) {
+/** A change's heading: the agent's prompt, a part of the system prompt, the file's path (from `root`) or the tool. */
+export function heading(change: Change, root?: string) {
   if (change.kind === "prompt") return "The agent's prompt"
   if (change.kind === "part") return `Part ${change.subject} of the system prompt`
   if (change.kind === "tool") return `Tool ${change.subject}`
-  return change.subject
+  return path(change.subject, root)
 }
 
 /** A change as the summary names it. */
-export function name(change: Change) {
-  const shown = heading(change)
+export function name(change: Change, root?: string) {
+  const shown = heading(change, root)
   return change.kind === "file" ? shown : shown[0]!.toLowerCase() + shown.slice(1)
+}
+
+/** A file's path from `root`, the chat's directory, when it lies within it; else as written. */
+export function path(file: string, root: string | undefined) {
+  const base = root?.replace(/\/+$/, "")
+  return base && file.startsWith(`${base}/`) ? file.slice(base.length + 1) : file
 }
 
 /** A note's words. */
@@ -294,7 +297,7 @@ function read(text: string, options: Options): Notice | undefined {
   const changes = starts.flatMap((start, index) => {
     const end = starts[index + 1] ?? lines.length
     const block = trimEnd(lines.slice(start, end))
-    const read = block.length > 0 ? change(block, { root: options.root, tools }) : undefined
+    const read = block.length > 0 ? change(block, { tools }) : undefined
     if (read?.rest.length) other.push(read.rest.join("\n"))
     return read ? [read.change] : []
   })
@@ -311,7 +314,6 @@ function metadataTools(metadata: unknown) {
 }
 
 type Context = {
-  readonly root?: string
   readonly tools?: Readonly<Record<string, { readonly description: string; readonly fields: ReadonlyArray<string> }>>
 }
 
@@ -323,7 +325,7 @@ function change(block: ReadonlyArray<string>, context: Context) {
   if (heading === "partDiff" || heading === "fileDiff") {
     const close = body.indexOf("```", 1)
     if (body[0] !== "```diff" || close < 0) return undefined
-    const part = heading === "partDiff" ? partOf(match[1]!) : fileOf(match[1]!, context.root)
+    const part = heading === "partDiff" ? partOf(match[1]!) : fileOf(match[1]!)
     return {
       change: made({ ...part, state: "changed", lines: diffLines(body.slice(1, close)) }),
       rest: trimStart(body.slice(close + 1)),
@@ -336,10 +338,10 @@ function change(block: ReadonlyArray<string>, context: Context) {
     const path = /^Instructions from: (.+)$/.exec(body[0] ?? "")?.[1]
     if (path === undefined) return undefined
     const state = heading === "fileAdded" ? "added" : "rewritten"
-    return whole({ ...fileOf(path, context.root), state }, body.slice(1), "added")
+    return whole({ ...fileOf(path), state }, body.slice(1), "added")
   }
   if (heading === "fileRemoved")
-    return { change: made({ ...fileOf(match[1]!, context.root), state: "removed", lines: [] }), rest: body }
+    return { change: made({ ...fileOf(match[1]!), state: "removed", lines: [] }), rest: body }
   const tool = { kind: "tool" as const, subject: match[1]! }
   if (heading === "toolRemoved") return { change: made({ ...tool, state: "removed", lines: [] }), rest: body }
   if (heading === "toolAdded") return { change: made({ ...tool, state: "coming", lines: [] }), rest: body }
@@ -355,10 +357,8 @@ function partOf(label: string) {
   return part === undefined ? { kind: "prompt" as const, subject: "" } : { kind: "part" as const, subject: part }
 }
 
-function fileOf(path: string, root: string | undefined) {
-  const base = root?.replace(/\/+$/, "")
-  const shown = base && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path
-  return { kind: "file" as const, subject: shown }
+function fileOf(path: string) {
+  return { kind: "file" as const, subject: path }
 }
 
 /** A part or file given whole: each of its lines added or removed. */

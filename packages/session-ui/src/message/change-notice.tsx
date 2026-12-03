@@ -14,7 +14,8 @@ export function changeNotice(message: SessionMessageInfo | undefined, root: stri
   if (!message) return undefined
 
   const reminder = message.type === "synthetic" && message.metadata?.promptStart === true
-  const update = message.type === "system" && message.metadata?.notice === "instructions"
+  // Every system message is an instructions update; one mirrored live by the client lacks the projector's metadata.
+  const update = message.type === "system"
 
   if (!reminder && !update) return undefined
 

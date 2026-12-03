@@ -87,7 +87,8 @@ async function render(input: { verbosity: "low" | "medium" | "high"; width: numb
       type: "system",
       description: "Instructions updated: core/instructions",
       text: update,
-      metadata: { notice: "instructions", instructionSources: ["core/instructions"] },
+      // As the client mirrors it live, without the projector's notice metadata.
+      metadata: {},
       time: { created: 2 },
     },
   ]

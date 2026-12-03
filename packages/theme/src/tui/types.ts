@@ -66,6 +66,8 @@ export type ResolvedThemeTokens = {
     }
     readonly background: { readonly added: RGBA; readonly removed: RGBA; readonly context: RGBA }
     readonly highlight: { readonly added: RGBA; readonly removed: RGBA }
+    /** Behind the words that changed within a pair of changed lines. */
+    readonly word: { readonly added: RGBA; readonly removed: RGBA }
     readonly lineNumber: {
       readonly text: RGBA
       readonly background: { readonly added: RGBA; readonly removed: RGBA }

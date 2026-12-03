@@ -1,0 +1,153 @@
+/* The colors are the patch view's (src/pierre/index.ts): a line tinted red or green, its changed words a step stronger. */
+[data-component="change-notice"] {
+  --change-notice-removed: light-dark(
+    rgb(from var(--v2-red-600) r g b / 0.05),
+    rgb(from var(--v2-red-600) r g b / 0.1)
+  );
+  --change-notice-added: light-dark(
+    rgb(from var(--v2-green-600) r g b / 0.05),
+    rgb(from var(--v2-green-800) r g b / 0.1)
+  );
+  --change-notice-removed-word: light-dark(
+    rgb(from var(--v2-red-600) r g b / 0.2),
+    rgb(from var(--v2-red-600) r g b / 0.4)
+  );
+  --change-notice-added-word: light-dark(
+    rgb(from var(--v2-green-600) r g b / 0.2),
+    rgb(from var(--v2-green-600) r g b / 0.4)
+  );
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+
+  [data-slot="change-notice-summary"] {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: start;
+    font-size: 13px;
+    font-weight: 530;
+    line-height: var(--line-height-compact);
+    color: var(--v2-text-text-faint);
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+      color: var(--v2-text-text-base);
+    }
+  }
+
+  [data-slot="change-notice-body"] {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  [data-slot="change-notice-change"] {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  [data-slot="change-notice-heading"] {
+    font-size: 13px;
+    font-weight: 530;
+    line-height: var(--line-height-compact);
+    color: var(--v2-text-text-base);
+    overflow-wrap: anywhere;
+  }
+
+  [data-slot="change-notice-state"] {
+    font-weight: 440;
+    color: var(--v2-text-text-faint);
+  }
+
+  [data-slot="change-notice-lines"] {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-radius: 6px;
+    overflow: hidden;
+    font-family: var(--v2-font-family-code);
+    font-size: 13px;
+    font-weight: 440;
+    letter-spacing: -0.04px;
+    line-height: var(--line-height-base);
+  }
+
+  [data-slot="change-notice-line"] {
+    display: grid;
+    grid-template-columns: 2ch minmax(0, 1fr);
+    padding-inline-end: 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--v2-text-text-base);
+
+    &[data-type="removed"] {
+      background: var(--change-notice-removed);
+    }
+
+    &[data-type="added"] {
+      background: var(--change-notice-added);
+    }
+
+    &[data-type="removed"] [data-slot="change-notice-sign"] {
+      color: light-dark(var(--v2-red-800), var(--v2-red-500));
+    }
+
+    &[data-type="added"] [data-slot="change-notice-sign"] {
+      color: light-dark(var(--v2-green-900), var(--v2-green-400));
+    }
+
+    &[data-type="removed"] [data-slot="change-notice-word"] {
+      background: var(--change-notice-removed-word);
+    }
+
+    &[data-type="added"] [data-slot="change-notice-word"] {
+      background: var(--change-notice-added-word);
+    }
+  }
+
+  [data-slot="change-notice-sign"] {
+    text-align: center;
+    user-select: none;
+  }
+
+  [data-slot="change-notice-word"] {
+    color: inherit;
+    border-radius: 2px;
+  }
+
+  [data-slot="change-notice-text"] code {
+    font-family: inherit;
+    color: var(--v2-text-text-muted);
+  }
+
+  [data-slot="change-notice-text"] strong {
+    font-weight: 600;
+  }
+
+  [data-slot="change-notice-gap"],
+  [data-slot="change-notice-note"],
+  [data-slot="change-notice-other"] {
+    padding-inline-start: 2ch;
+    color: var(--v2-text-text-faint);
+  }
+
+  [data-slot="change-notice-note"] {
+    font-style: italic;
+  }
+
+  [data-slot="change-notice-other"] {
+    margin: 0;
+    font-size: 13px;
+    line-height: var(--line-height-compact);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

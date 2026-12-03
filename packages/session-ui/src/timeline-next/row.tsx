@@ -28,6 +28,8 @@ import { springStyle } from "@opencode/ui/motion/solid"
 import { Dynamic } from "solid-js/web"
 import type { SessionUserActions, SessionUserAttachmentReference, SessionUserComment } from "../actions"
 import { useData } from "../context"
+import { ChangeNoticeView } from "../message/change-notice"
+import { changeNotice } from "../message/change-notice-message"
 import { useSources } from "../context/sources"
 import { turnSources } from "../sources/sources"
 import { SessionReadToolGroup, SessionUserMessage } from "../message/current-message"
@@ -916,10 +918,13 @@ export function createNextTimelineRowRenderer(input: {
       return value.description?.replace(/^Goal: /, "") || undefined
     })
 
+    // A change of the chat's prompt or instructions opens to what changed (workspace spec change-notices).
+    const change = createMemo(() => changeNotice(message()))
+
     const content = createMemo(() => {
       const value = message()
 
-      return value && !goal() ? notice(value) : undefined
+      return value && !goal() && !change() ? notice(value) : undefined
     })
 
     const childID = createMemo(() => {
@@ -999,6 +1004,17 @@ export function createNextTimelineRowRenderer(input: {
                 <CompactionMessage message={message()} error={compactionError()} />
               </div>
             </div>
+          )}
+        </Show>
+        <Show when={change()}>
+          {(notice) => (
+            <ChangeNoticeView
+              notice={notice()}
+              root={data.directory}
+              open={input.disclosure.value(`change-notice:${props.messageID}`) ?? true}
+              onOpenChange={(open) => input.disclosure.set(`change-notice:${props.messageID}`, open)}
+              class={`w-full ${props.grouped ? "py-1" : "py-2"} ${inset()}`}
+            />
           )}
         </Show>
         <Show

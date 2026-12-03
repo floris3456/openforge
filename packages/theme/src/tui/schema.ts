@@ -204,6 +204,9 @@ const DiffDefinition = Schema.Struct({
   highlight: Schema.optional(
     Schema.Struct({ added: Schema.optional(ColorValue), removed: Schema.optional(ColorValue) }),
   ),
+  // The words that changed within a pair of changed lines. Optional in every theme: unset, a step of `highlight` over
+  // the line's `background`.
+  word: Schema.optional(Schema.Struct({ added: Schema.optional(ColorValue), removed: Schema.optional(ColorValue) })),
   lineNumber: Schema.optional(
     Schema.Struct({
       text: Schema.optional(ColorValue),
@@ -295,6 +298,7 @@ const CompleteThemeTokensDefinition = Schema.Struct({
     text: Schema.Struct({ added: ColorValue, removed: ColorValue, context: ColorValue, hunkHeader: ColorValue }),
     background: Schema.Struct({ added: ColorValue, removed: ColorValue, context: ColorValue }),
     highlight: Schema.Struct({ added: ColorValue, removed: ColorValue }),
+    word: Schema.optional(Schema.Struct({ added: Schema.optional(ColorValue), removed: Schema.optional(ColorValue) })),
     lineNumber: Schema.Struct({
       text: ColorValue,
       background: Schema.Struct({ added: ColorValue, removed: ColorValue }),

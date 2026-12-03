@@ -319,6 +319,17 @@ const setup = Effect.fnUntraced(function* (input: { readonly parent?: Session.ID
             ),
           ),
         ),
+    /** The reminders' metadata, in order: for the person's view, what a changed tool's description and fields were. */
+    reminderMetadata: () =>
+      session
+        .messages({ sessionID, order: "asc" })
+        .pipe(
+          Effect.map((messages) =>
+            messages.flatMap((message) =>
+              message.type === "synthetic" && message.metadata?.promptStart === true ? [message.metadata] : [],
+            ),
+          ),
+        ),
   }
 })
 
@@ -416,6 +427,20 @@ describe("SessionPromptStart: a warm chat's start between two steps", () => {
         `${header}\n\nA new tool, extra, comes with this chat's next cold point (such as a compaction); until then it is in no list you have.`,
         `${header}\n\nThe tool echo changed; its calls follow this from now on:\nDescription: Echo text, loudly\nInput: ${schemaOf(requests[0], "echo")}`,
         `${header}\n\nThe tool echo is gone: its calls answer that it is unavailable.`,
+      ])
+      // The text gives only the new description and input; the person's view compares them with the earlier ones.
+      expect(yield* h.reminderMetadata()).toEqual([
+        { promptStart: true },
+        {
+          promptStart: true,
+          tools: {
+            echo: {
+              description: "Echo text",
+              fields: Object.keys(JSON.parse(schemaOf(requests[0], "echo")).properties),
+            },
+          },
+        },
+        { promptStart: true },
       ])
     }),
   )

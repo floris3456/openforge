@@ -275,6 +275,9 @@ export function Session(props: {
   const diffWrapMode = createMemo(() => config.diffs?.wrap ?? "word")
   const groupExploration = createMemo(() => config.session?.grouping !== "none")
   const verbosity = createMemo(() => config.session?.verbosity ?? defaultVerbosity)
+  // A notice the person opened or closed (spec change-notices), until the chat is reopened or the verbosity changes.
+  const [noticesOpen, setNoticesOpen] = createStore<Record<string, boolean>>({})
+  createEffect(on(verbosity, () => setNoticesOpen(reconcile({})), { defer: true }))
   // High opens exploration and instruction summaries by default; everything else starts collapsed.
   const groupExpanded = (groupID: string, kind: GroupKind) =>
     sessionTabs.groupExpanded(sessionID, groupID) ??
@@ -1708,6 +1711,14 @@ export function Session(props: {
           },
         },
         sessionID: route.sessionID,
+        directory: () => location().directory,
+        verbosity,
+        noticeOpen: (messageID) => noticesOpen[messageID],
+        setNoticeOpen: (messageID, open, anchor) => {
+          if (anchor && isAwayFromBottom()) afterLayout(scroll.anchor(anchor))
+          setNoticesOpen(messageID, open)
+          afterLayout(saveScrollAnchor)
+        },
         thinkingMode,
         markdownMode,
         groupExploration,

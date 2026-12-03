@@ -23,6 +23,7 @@ import {
   compactionFailedDocument,
   compactionManualDocument,
   compactionRunningDocument,
+  changeNoticesDocument,
   instructionsUpdatedMultipleDocument,
   instructionsUpdatedSingleDocument,
   requestHistoryDocument,
@@ -1039,6 +1040,17 @@ export const InstructionsUpdatedMultiple = {
       description="A system notice in the timeline showing multiple updated instruction sources."
       document={instructionsUpdatedMultipleDocument}
       width="600px"
+    />
+  ),
+}
+
+export const ChangeNotices = {
+  render: () => (
+    <CurrentSessionTimelineStory
+      title="Change notices"
+      description="A change of the chat's prompt, a tool and an instruction file: the changed lines in red and green, the changed words marked."
+      document={changeNoticesDocument}
+      width="100%"
     />
   ),
 }

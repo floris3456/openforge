@@ -6,7 +6,7 @@ import type { useConfig } from "../../config"
 import type { ThinkingMode } from "../../context/thinking"
 import type { createTimelineAnchors } from "./anchors"
 import type { FindMatch, FindPart } from "./find"
-import type { GroupKind } from "./grouping/session"
+import type { GroupKind, Verbosity } from "./grouping/session"
 
 export type PendingAction = "steer" | "queue" | "cancel"
 
@@ -25,6 +25,13 @@ export const context = createContext<{
   groupExpanded: (groupID: string, kind: GroupKind) => boolean
   /** An anchor keeps its viewport row through the layout change the toggle causes. */
   setGroupExpanded: (groupID: string, expanded: boolean, anchor?: Renderable | null) => void
+  /** The chat's directory, from which the paths a notice names are shown. */
+  directory: () => string | undefined
+  verbosity: () => Verbosity
+  /** A notice opened or closed by a click, until the chat is reopened or the verbosity changes; else undefined. */
+  noticeOpen: (messageID: string) => boolean | undefined
+  /** An anchor keeps its viewport row through the layout change the toggle causes. */
+  setNoticeOpen: (messageID: string, open: boolean, anchor?: Renderable | null) => void
   thinkingMode: () => ThinkingMode
   markdownMode: () => "source" | "rendered"
   groupExploration: () => boolean

@@ -985,6 +985,69 @@ export const instructionsUpdatedMultipleDocument = document([
   },
 ] satisfies SessionMessageInfo[])
 
+const CHANGE_NOTICE_HEADER =
+  "While this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:"
+
+/** A reminder of what changed in the chat's prompt and an instruction file's update, as core writes them (spec change-notices). */
+export const changeNoticesDocument = document([
+  user("msg_user_change_notices", "Carry on with the release notes.", 85_000),
+  {
+    id: "msg_change_notice_prompt",
+    type: "synthetic",
+    description: "What changed in the chat's prompt, from its next cold point",
+    text: [
+      CHANGE_NOTICE_HEADER,
+      "",
+      "The agent's prompt changed; the new passages apply from now on. Here's the diff:",
+      "```diff",
+      "@@ -12,7 +12,7 @@",
+      " Rule twelve: keep every answer short.",
+      " Rule thirteen: say what you checked.",
+      " Rule fourteen: name the files you changed.",
+      "-- When **tests** fail, read the whole output before you change any code, and fix the cause rather than the symptom you see.",
+      "+- When **tests** fail, read the first failing test before you change any code, and fix the cause rather than the symptom you see.",
+      " Rule sixteen: commit as you go.",
+      " Rule seventeen: keep the diff small.",
+      " Rule eighteen: ask only when stuck.",
+      "@@ -20,6 +20,7 @@",
+      " Rule twenty: report what you checked.",
+      " Rule twenty-one: end with the evidence.",
+      " Rule twenty-two: follow `AGENTS.md`.",
+      "+- Never `git push` without the owner's go; see [the runbook](docs/runbooks/publish-release.md).",
+      " Rule twenty-three: keep notes short.",
+      " Rule twenty-four: write for the person.",
+      " Rule twenty-five: test what you changed.",
+      "```",
+      "",
+      "The tool read changed; its calls follow this from now on:",
+      "Description: Reads a file or a directory.",
+      `Input: ${JSON.stringify({ type: "object", properties: { path: { type: "string" }, offset: { type: "number" } } })}`,
+      "",
+      "A new tool, subagent, comes with this chat's next cold point (such as a compaction); until then it is in no list you have.",
+    ].join("\n"),
+    metadata: { promptStart: true, tools: { read: { description: "Reads a file.", fields: ["path", "limit"] } } },
+    reminder: true,
+    time: { created: STORY_TIME + 86_000 },
+  },
+  {
+    id: "msg_change_notice_file",
+    type: "system",
+    text: [
+      "The instructions from C:/workspaces/opencode/packages/app/AGENTS.md changed. Here's the diff:",
+      "```diff",
+      "@@ -1,3 +1,3 @@",
+      " # App",
+      "-Indent with tabs in this package.",
+      "+Indent with two spaces in this package.",
+      " Keep components small.",
+      "```",
+    ].join("\n"),
+    description: "Instructions updated: core/instructions",
+    metadata: { notice: "instructions", instructionSources: ["core/instructions"] },
+    time: { created: STORY_TIME + 87_000 },
+  },
+] satisfies SessionMessageInfo[])
+
 export const permissionPendingDocument = document(
   [
     user("msg_user_permission_pending", "Publish the verified preview build to the canary channel.", 83_000),

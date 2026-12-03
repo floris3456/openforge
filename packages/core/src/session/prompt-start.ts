@@ -195,15 +195,17 @@ export const layer = Layer.effect(
       const systemHash = digest(systemValue)
       const toolsValue = json(input.definitions)
       const toolsHash = digest(toolsValue)
+      const told = (toldTools ?? input.definitions).filter(
+        (tool) => input.moved?.has(tool.name) !== true || input.definitions.some((now) => now.name === tool.name),
+      )
       const text = reminder({
         before: toldParts ?? input.system,
         after: input.system,
         prompt: input.prompt === true,
-        told: (toldTools ?? input.definitions).filter(
-          (tool) => input.moved?.has(tool.name) !== true || input.definitions.some((now) => now.name === tool.name),
-        ),
+        told,
         now: input.definitions,
       })
+      const previous = text === undefined ? {} : earlier(told, input.definitions)
       const published =
         text === undefined
           ? undefined
@@ -211,7 +213,7 @@ export const layer = Layer.effect(
               sessionID: input.sessionID,
               text,
               description: "What changed in the chat's prompt, from its next cold point",
-              metadata: { promptStart: true },
+              metadata: { promptStart: true, ...(Object.keys(previous).length > 0 ? { tools: previous } : {}) },
             })
       yield* store(db, parts, PromptSystemTable, systemHash, systemValue, input.system)
       yield* store(db, tools, PromptToolsTable, toolsHash, toolsValue, input.definitions)
@@ -437,14 +439,7 @@ export function reminder(input: {
   readonly told: ReadonlyArray<ToolDefinition>
   readonly now: ReadonlyArray<ToolDefinition>
 }) {
-  const tools = Instructions.diffByKey(
-    input.told,
-    input.now,
-    (tool) => tool.name,
-    (previous, current) =>
-      previous.description !== current.description ||
-      JSON.stringify(previous.inputSchema) !== JSON.stringify(current.inputSchema),
-  )
+  const tools = toolChanges(input.told, input.now)
   const parts = [
     ...systemChanges(input.before, input.after, input.prompt),
     ...tools.changed.map(({ current }) =>
@@ -462,6 +457,38 @@ export function reminder(input: {
   ]
   if (parts.length === 0) return undefined
   return [HEADER, ...parts].join("\n\n")
+}
+
+/**
+ * Each changed tool's description and input fields as the chat was told them, kept in the reminder's metadata for the
+ * person's view of it (the workspace's spec `docs/specs/change-notices.md`): its text holds only the new ones, which
+ * the view compares them with. The model gets the text alone.
+ */
+export function earlier(told: ReadonlyArray<ToolDefinition>, now: ReadonlyArray<ToolDefinition>) {
+  return Object.fromEntries(
+    toolChanges(told, now).changed.map(({ previous }) => [
+      previous.name,
+      {
+        description: previous.description,
+        fields: Object.keys(
+          typeof previous.inputSchema.properties === "object" && previous.inputSchema.properties !== null
+            ? previous.inputSchema.properties
+            : {},
+        ),
+      },
+    ]),
+  )
+}
+
+function toolChanges(told: ReadonlyArray<ToolDefinition>, now: ReadonlyArray<ToolDefinition>) {
+  return Instructions.diffByKey(
+    told,
+    now,
+    (tool) => tool.name,
+    (previous, current) =>
+      previous.description !== current.description ||
+      JSON.stringify(previous.inputSchema) !== JSON.stringify(current.inputSchema),
+  )
 }
 
 /**

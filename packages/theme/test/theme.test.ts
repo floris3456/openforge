@@ -7,6 +7,7 @@ const source: ThemeV1Json = await Bun.file(new URL("../../tui/src/theme/assets/o
 const document = migrateV1(source)
 // The meter spec's numbers are the classic theme's, which upstream 2.4 renamed opencode-classic (opencode is its new one).
 const classic = await Bun.file(new URL("../../tui/src/theme/assets/v2/opencode-classic.json", import.meta.url)).json()
+const oneDark: ThemeV1Json = await Bun.file(new URL("../../tui/src/theme/assets/one-dark.json", import.meta.url)).json()
 const lucent: ThemeV1Json = await Bun.file(
   new URL("../../tui/src/theme/assets/lucent-orng.json", import.meta.url),
 ).json()
@@ -179,5 +180,50 @@ describe("background.meter", () => {
       const all = [meter, meter.alternate].flatMap((set) => [set.track, set.success, set.warning, set.error, set.muted])
       expect(all.every((color) => color.a === 1)).toBeTrue()
     }
+  })
+})
+
+// Workspace spec change-notices: the words that changed within a pair of lines are marked more strongly than the line.
+describe("diff.word", () => {
+  const hex = (color: RGBA) =>
+    "#" +
+    color
+      .toInts()
+      .map((value) => value.toString(16).padStart(2, "0"))
+      .join("")
+  const word = (theme: ResolvedTheme) => ({
+    line: { added: hex(theme.diff.background.added), removed: hex(theme.diff.background.removed) },
+    word: { added: hex(theme.diff.word.added), removed: hex(theme.diff.word.removed) },
+    sign: { added: hex(theme.diff.highlight.added), removed: hex(theme.diff.highlight.removed) },
+  })
+  const resolve = (input: unknown, mode: "light" | "dark") => resolveThemeDocument(parseThemeDocument(input), mode)
+
+  test.each([
+    ["opencode-classic", "dark", () => resolve(classic, "dark")],
+    ["opencode-classic", "light", () => resolve(classic, "light")],
+    ["one-dark (v1)", "dark", () => resolveThemeDocument(migrateV1(oneDark), "dark")],
+    ["one-dark (v1)", "light", () => resolveThemeDocument(migrateV1(oneDark), "light")],
+  ] as const)("%s %s: a step of the sign's color over the line's background", (_name, _mode, theme) => {
+    const colors = word(theme())
+    expect(colors.word.added).not.toBe(colors.line.added)
+    expect(colors.word.removed).not.toBe(colors.line.removed)
+    // Each channel lies between the line's and the sign's, 30% of the way.
+    for (const side of ["added", "removed"] as const) {
+      const [line, sign, mark] = [colors.line[side], colors.sign[side], colors.word[side]].map((value) =>
+        [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16)),
+      )
+      mark!.forEach((channel, index) =>
+        expect(Math.abs(channel - (line![index]! + (sign![index]! - line![index]!) * 0.3))).toBeLessThanOrEqual(1),
+      )
+    }
+  })
+
+  test("keeps the colors a custom theme sets", () => {
+    const theme = resolve(
+      { ...classic, base: { ...classic.base, diff: { ...classic.base.diff, word: { added: "#00ff00" } } } },
+      "dark",
+    )
+    expect(hex(theme.diff.word.added)).toBe("#00ff00ff")
+    expect(hex(theme.diff.word.removed)).toBe(word(resolve(classic, "dark")).word.removed)
   })
 })

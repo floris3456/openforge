@@ -102,4 +102,21 @@ describe("placeNotice", () => {
     expect(placeNotice(switched, detail, "next")).toBe("separate")
     expect(placeNotice(switched, detail, "current")).toBe("hidden")
   })
+  // Workspace spec change-notices: opened to what changed, so no group closes over it.
+  test("a change of the chat's instructions stands alone where notices group, and hides where they hide", () => {
+    const update: SessionMessageInfo = {
+      id: "u",
+      type: "system",
+      text: "The instructions from /repo/AGENTS.md changed. Here's the diff:\n```diff\n@@ -1,1 +1,1 @@\n-tabs\n+spaces\n```",
+      description: "Instructions updated: core/instructions",
+      time: { created: 0 },
+    }
+    const date: SessionMessageInfo = { ...update, id: "d", text: "Today's date is now: Thu Dec 03 2026" }
+
+    for (const timeline of ["current", "next"] as const) {
+      expect(placeNotice(update, custom({ notices: { placement: "grouped" } }), timeline)).toBe("separate")
+      expect(placeNotice(update, custom({ notices: { placement: "hidden" } }), timeline)).toBe("hidden")
+      expect(placeNotice(date, custom({ notices: { placement: "grouped" } }), timeline)).toBe("grouped")
+    }
+  })
 })

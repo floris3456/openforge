@@ -40,9 +40,7 @@ const layer = Layer.effect(
     const rpc = yield* Rpc.Service
     const project = yield* Project.Service
     const scope = yield* Effect.scope
-    const self = LocationServiceMap.canonical(
-      Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
-    )
+    const self = LocationServiceMap.canonical(Location.ref(location))
     yield* project.activate(location.project.id)
     const unsubscribe = yield* bus.listen((event) => {
       if (!event.location || !durableSessionEventTypes.has(event.type)) return Effect.void
@@ -67,7 +65,7 @@ const layer = Layer.effect(
           LocationEvent.Shutdown,
           {},
           {
-            location: Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
+            location: Location.ref(location),
           },
         )
       }).pipe(Effect.ensuring(Deferred.succeed(done, undefined)))

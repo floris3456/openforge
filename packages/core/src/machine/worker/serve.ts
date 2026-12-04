@@ -1,0 +1,639 @@
+export * as WorkerServe from "./serve.js"
+
+import { type ChildProcess, spawn } from "node:child_process"
+import fs from "node:fs"
+import { realpath } from "node:fs/promises"
+import net from "node:net"
+import os from "node:os"
+import path from "node:path"
+import { RunnerLock } from "@opencode/runner/lock"
+import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
+import type { FileCall, Hello, Instance, ProcessID } from "../wire.js"
+import { WorkerFiles } from "./files.js"
+import { WorkerPaths } from "./paths.js"
+
+// The daemon a machine runs for a service elsewhere. It stays small, as the tool runner does: plain Node, no Effect and
+// no schemas, with what only some links need (terminals, recursive watches, globs) loaded the first time one asks.
+
+/** Output kept per process for an attach, counted back from the newest byte. */
+export const RETAIN = 8 * 1024 * 1024
+/** How long the daemon stays with no link and nothing running. */
+export const IDLE_EXIT = 60_000
+/** How long a process whose leader exited may still hold its pipes before they are closed, as in the tool runner. */
+const DRAIN = 1_000
+/** How long a watch gathers changes before sending them. */
+const WATCH_BATCH = 50
+/** Quiet time after work before the heap is collected and given back, so an idle daemon stays small. */
+const SETTLE = 3_000
+/** The largest frame either side sends (`Frames.MAX_MESSAGE`). */
+const MAX_FRAME = 160 * 1024 * 1024
+
+type Ended = { readonly code: number } | { readonly code: null; readonly signal: string }
+
+interface Terminal {
+  readonly write: (data: string) => void
+  readonly resize: (cols: number, rows: number) => void
+  readonly kill: (signal?: string) => void
+}
+
+interface Process {
+  readonly id: ProcessID
+  readonly pid: number
+  readonly child?: ChildProcess
+  readonly terminal?: Terminal
+  readonly chunks: Array<{ offset: number; data: Uint8Array; stream: "stdout" | "stderr" }>
+  /** The first byte still held: an attach from before it can't be served. */
+  kept: number
+  bytes: number
+  /** Bytes sent on the current link while attached; absent when not attached. */
+  sent?: number
+  ended?: Ended
+  released: boolean
+}
+
+/** One link's end, as the daemon's socket or a test's pipe gives it. */
+export interface Link {
+  readonly send: (message: FromWorkerAny | Hello) => void
+  readonly close: () => void
+}
+
+export interface Interface {
+  /** Serves a new link, replacing the current one, and says hello on it. */
+  readonly connect: (link: Link) => {
+    readonly receive: (message: ToWorkerAny) => void
+    readonly closed: () => void
+  }
+  /** No link, nothing running or unreleased, no watch. */
+  readonly idle: () => boolean
+  /** Stops every process (SIGTERM, then SIGKILL) and every watch. */
+  readonly stop: () => Promise<void>
+}
+
+/**
+ * The worker's side of the wire protocol, whatever carries it: files as the local environment does them, processes
+ * spawned as the tool runner spawns them (own process group, merged output with offsets), terminals through the TUI's
+ * PTY module, watches as the watcher's native subscriptions. `changed` is told whenever `idle` may have changed.
+ */
+export const make = (options: { readonly changed?: () => void } = {}): Interface => {
+  const instance = crypto.randomUUID() as Instance
+  const processes = new Map<ProcessID, Process>()
+  const watches = new Map<string, Promise<(() => Promise<void> | void) | undefined>>()
+  const changed = () => options.changed?.()
+  const settled = settler()
+  let link: Link | undefined
+
+  const emit = (message: FromWorkerAny) => link?.send(message)
+
+  const hello = (): Hello => ({
+    type: "hello",
+    protocol: 3,
+    os: process.platform,
+    arch: process.arch,
+    home: os.homedir(),
+    shell: shell(),
+    instance,
+    processes: [...processes.values()]
+      .filter((process) => !process.released)
+      .map((process) => {
+        const listed = { id: process.id, pid: process.pid, bytes: process.bytes }
+        if (!process.ended) return { ...listed, state: "running" as const }
+        if (process.ended.code === null)
+          return { ...listed, state: "exited" as const, code: null, signal: process.ended.signal }
+        return { ...listed, state: "exited" as const, code: process.ended.code }
+      }),
+  })
+
+  // Sends what the attachment has not seen, then the exit once everything is sent.
+  const flush = (process: Process) => {
+    if (process.sent === undefined) return
+    const from = process.sent
+    process.sent = process.bytes
+    for (const chunk of process.chunks) {
+      if (chunk.offset + chunk.data.length <= from) continue
+      const skip = Math.max(0, from - chunk.offset)
+      emit({
+        type: "output",
+        id: process.id,
+        offset: chunk.offset + skip,
+        stream: chunk.stream,
+        data: chunk.data.subarray(skip),
+      })
+    }
+    if (!process.ended) return
+    process.sent = undefined
+    emit({ type: "exit", id: process.id, bytes: process.bytes, ...process.ended })
+  }
+
+  const output = (process: Process, stream: "stdout" | "stderr", data: Uint8Array) => {
+    if (data.length === 0) return
+    process.chunks.push({ offset: process.bytes, data, stream })
+    process.bytes += data.length
+    while (process.chunks.length > 1 && process.bytes - process.chunks[1]!.offset >= RETAIN) {
+      process.chunks.shift()
+      process.kept = process.chunks[0]!.offset
+    }
+    flush(process)
+  }
+
+  const end = (process: Process, ended: Ended) => {
+    if (process.ended) return
+    process.ended = ended
+    if (process.released) processes.delete(process.id)
+    flush(process)
+    changed()
+  }
+
+  const signal = (entry: Process, name: string) => {
+    if (entry.ended) return
+    if (entry.terminal) return entry.terminal.kill(name)
+    // Its own process group, so a shell's children get the signal too, as in the tool runner.
+    try {
+      process.kill(-entry.pid, name as NodeJS.Signals)
+    } catch {
+      entry.child?.kill(name as NodeJS.Signals)
+    }
+  }
+
+  const start = (message: Extract<ToWorkerAny, { type: "start" }>) => {
+    const existing = processes.get(message.id)
+    if (existing) return emit({ type: "started", id: message.id, pid: existing.pid })
+    const failed = (cause: unknown) =>
+      emit({ type: "failed", id: message.id, request: "start", message: messageOf(cause) })
+    const spawned = attempt(() =>
+      spawn(message.argv[0] ?? "", message.argv.slice(1), {
+        cwd: message.cwd,
+        env: { ...process.env, ...message.env },
+        detached: process.platform !== "win32",
+        stdio: [message.stdin ? "pipe" : "ignore", "pipe", "pipe"],
+      }),
+    )
+    if (spawned instanceof Error) return failed(spawned)
+    spawned.once("error", (error) => {
+      if (spawned.pid === undefined) return failed(error)
+    })
+    if (spawned.pid === undefined) return
+    const entry: Process = {
+      id: message.id,
+      pid: spawned.pid,
+      child: spawned,
+      chunks: [],
+      kept: 0,
+      bytes: 0,
+      sent: 0,
+      released: false,
+    }
+    processes.set(message.id, entry)
+    changed()
+    emit({ type: "started", id: message.id, pid: spawned.pid })
+    let open = 2
+    let exit: Ended | undefined
+    const settle = () => {
+      if (exit && open === 0) end(entry, exit)
+    }
+    for (const stream of ["stdout", "stderr"] as const) {
+      const pipe = spawned[stream]
+      pipe?.on("data", (data: Buffer) => output(entry, stream, new Uint8Array(data)))
+      pipe?.once("close", () => {
+        open--
+        settle()
+      })
+    }
+    spawned.once("exit", (code, name) => {
+      exit = code === null ? { code: null, signal: name ?? "SIGKILL" } : { code }
+      settle()
+      // A child of the command may still hold its pipes: they are read a moment longer, then closed.
+      setTimeout(() => {
+        spawned.stdout?.destroy()
+        spawned.stderr?.destroy()
+        if (exit) end(entry, exit)
+      }, DRAIN).unref()
+    })
+  }
+
+  const terminal = (message: Extract<ToWorkerAny, { type: "pty" }>) =>
+    import("#pty").then(
+      (pty) => {
+        const existing = processes.get(message.id)
+        if (existing) return emit({ type: "started", id: message.id, pid: existing.pid })
+        const proc = attempt(() =>
+          pty.spawn(message.argv[0] ?? "", message.argv.slice(1), {
+            name: "xterm-256color",
+            cols: message.cols,
+            rows: message.rows,
+            cwd: message.cwd,
+            env: { ...stringEnv(process.env), ...message.env },
+          }),
+        )
+        if (proc instanceof Error)
+          return emit({ type: "failed", id: message.id, request: "start", message: messageOf(proc) })
+        const entry: Process = {
+          id: message.id,
+          pid: proc.pid,
+          terminal: proc,
+          chunks: [],
+          kept: 0,
+          bytes: 0,
+          sent: 0,
+          released: false,
+        }
+        processes.set(message.id, entry)
+        changed()
+        emit({ type: "started", id: message.id, pid: proc.pid })
+        const encoder = new TextEncoder()
+        proc.onData((data) => output(entry, "stdout", encoder.encode(data)))
+        proc.onExit((event) =>
+          end(
+            entry,
+            event.signal !== undefined && event.signal !== 0
+              ? { code: null, signal: String(event.signal) }
+              : { code: event.exitCode },
+          ),
+        )
+      },
+      (error) => emit({ type: "failed", id: message.id, request: "start", message: messageOf(error) }),
+    )
+
+  const stdin = (message: Extract<ToWorkerAny, { type: "stdin" }>) => {
+    const answer = (error?: unknown) =>
+      emit(
+        error === undefined || error === null
+          ? { type: "stdin", id: message.id, req: message.req, ok: true }
+          : { type: "stdin", id: message.id, req: message.req, ok: false, message: messageOf(error) },
+      )
+    const process = processes.get(message.id)
+    if (!process || process.ended) return answer(new Error("no such running process"))
+    if (process.terminal) {
+      if (message.data) process.terminal.write(new TextDecoder().decode(message.data))
+      return answer()
+    }
+    const pipe = process.child?.stdin
+    if (!pipe) return answer(new Error("the process was started without stdin"))
+    if (message.data === null) return pipe.end(() => answer())
+    pipe.write(message.data, (error) => answer(error))
+  }
+
+  const fileCall = (message: FileCall) => {
+    const run = (): Promise<unknown> => {
+      switch (message.call) {
+        case "stat":
+          return WorkerFiles.stat(message.path, false)
+        case "list":
+          return WorkerFiles.list(message.path)
+        case "read":
+          return WorkerFiles.read(message.path, message.range)
+        case "write":
+          return WorkerFiles.write(message.path, message.bytes)
+        case "append":
+          return WorkerFiles.append(message.path, message.bytes)
+        case "remove":
+          return WorkerFiles.remove(message.path)
+        case "mkdir":
+          return WorkerFiles.mkdir(message.path)
+        case "move":
+          return WorkerFiles.move(message.from, message.to)
+      }
+    }
+    void run().then(
+      (value) =>
+        emit({
+          type: "fs",
+          req: message.req,
+          ok: true,
+          result: (value ?? null) as Extract<FromWorkerAny, { type: "fs"; ok: true }>["result"],
+        }),
+      (error) =>
+        emit({
+          type: "fs",
+          req: message.req,
+          ok: false,
+          error: error instanceof WorkerFiles.Refused ? error.failure : { kind: "failed", message: messageOf(error) },
+        }),
+    )
+  }
+
+  const call = (message: Extract<ToWorkerAny, { type: "x-call" }>) => {
+    const reply = (result: Promise<string | ReadonlyArray<string>>) =>
+      result.then(
+        (value) => emit({ type: "x-reply", req: message.req, ok: true, result: value }),
+        (error) =>
+          emit({
+            type: "x-reply",
+            req: message.req,
+            ok: false,
+            kind: WorkerFiles.isMissing(error) ? "not_found" : "failed",
+            message: messageOf(error),
+          }),
+      )
+    if (message.call === "realpath") return void reply(realpath(message.path))
+    const options = message.options
+    return void reply(
+      import("@opencode/util/glob").then(({ Glob }) =>
+        Glob.scan(message.pattern, { ...options, ignore: options.ignore ? [...options.ignore] : undefined }),
+      ),
+    )
+  }
+
+  const watch = (message: Extract<ToWorkerAny, { type: "watch" }>) => {
+    unwatch(message.id)
+    let pending: WatchEvent[] = []
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const publish = (event: WatchEvent) => {
+      pending.push({ type: event.type, path: event.path })
+      timer ??= setTimeout(() => {
+        timer = undefined
+        const events = pending
+        pending = []
+        if (watches.has(message.id)) emit({ type: "watched", id: message.id, events })
+      }, WATCH_BATCH)
+    }
+    const subscription = subscribe(message, publish).then(
+      (unsubscribe) => {
+        if (!unsubscribe) emit({ type: "watch-failed", id: message.id, message: `cannot watch ${message.target}` })
+        return unsubscribe
+      },
+      (error) => {
+        emit({ type: "watch-failed", id: message.id, message: messageOf(error) })
+        return undefined
+      },
+    )
+    watches.set(message.id, subscription)
+    changed()
+  }
+
+  const unwatch = (id: string) => {
+    const subscription = watches.get(id)
+    if (!subscription) return
+    watches.delete(id)
+    void subscription.then((unsubscribe) => unsubscribe?.()).catch(() => undefined)
+    changed()
+  }
+
+  const receive = (message: ToWorkerAny) => {
+    if (message.type !== "ping") settled()
+    switch (message.type) {
+      case "start":
+        return start(message)
+      case "pty":
+        return void terminal(message)
+      case "stdin":
+        return stdin(message)
+      case "attach": {
+        const process = processes.get(message.id)
+        if (!process || process.released)
+          return emit({ type: "failed", id: message.id, request: "attach", message: "no such process" })
+        if (message.from < process.kept)
+          return emit({
+            type: "failed",
+            id: message.id,
+            request: "attach",
+            message: `its output before byte ${process.kept} is no longer kept`,
+          })
+        process.sent = message.from
+        return flush(process)
+      }
+      case "kill": {
+        const process = processes.get(message.id)
+        if (!process) return emit({ type: "failed", id: message.id, request: "kill", message: "no such process" })
+        return signal(process, message.signal)
+      }
+      case "release": {
+        const process = processes.get(message.id)
+        if (!process) return
+        process.released = true
+        process.sent = undefined
+        if (process.ended) processes.delete(message.id)
+        return changed()
+      }
+      case "resize":
+        return processes.get(message.id)?.terminal?.resize(message.cols, message.rows)
+      case "fs":
+        return fileCall(message)
+      case "x-call":
+        return call(message)
+      case "watch":
+        return watch(message)
+      case "unwatch":
+        return unwatch(message.id)
+      case "ping":
+        return emit({ type: "pong", n: message.n })
+      default:
+        // Peer links (Iroh between workers) are not part of this worker.
+        if ("req" in message)
+          return emit({ type: "peer", req: message.req, ok: false, message: "this worker has no peer links" })
+    }
+  }
+
+  return {
+    connect: (next) => {
+      const previous = link
+      link = next
+      previous?.close()
+      for (const process of processes.values()) process.sent = undefined
+      next.send(hello())
+      changed()
+      return {
+        receive: (message) => {
+          if (link === next) receive(message)
+        },
+        closed: () => {
+          if (link !== next) return
+          link = undefined
+          for (const process of processes.values()) process.sent = undefined
+          changed()
+        },
+      }
+    },
+    idle: () => link === undefined && processes.size === 0 && watches.size === 0,
+    stop: async () => {
+      for (const id of [...watches.keys()]) unwatch(id)
+      const running = [...processes.values()].filter((process) => !process.ended)
+      running.forEach((process) => signal(process, "SIGTERM"))
+      const deadline = Date.now() + 3_000
+      while (running.some((process) => !process.ended) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      running.forEach((process) => signal(process, "SIGKILL"))
+    },
+  }
+}
+
+/**
+ * `openforge worker serve`: the daemon of this user and release. Takes the release's lock (another daemon holding it
+ * means this one is not needed), listens on its socket, serves one link at a time and exits once it has been idle for
+ * `IDLE_EXIT`. It has no terminal: SIGHUP is ignored.
+ */
+export const main = async (input: { readonly version: string }) => {
+  const paths = WorkerPaths.files(input.version)
+  fs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: 0o700 })
+  fs.chmodSync(path.dirname(paths.socket), 0o700)
+  const lock = await RunnerLock.acquire(paths.lock)
+  if (!lock) return 0
+  process.on("SIGHUP", () => {})
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let finish: (code: number) => void = () => {}
+  const finished = new Promise<number>((resolve) => (finish = resolve))
+  const worker = make({
+    changed: () => {
+      if (timer) clearTimeout(timer)
+      timer = undefined
+      if (worker.idle()) timer = setTimeout(() => finish(0), IDLE_EXIT)
+    },
+  })
+  fs.rmSync(paths.socket, { force: true })
+  const server = net.createServer((socket) => serveSocket(worker, socket))
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(paths.socket, () => resolve())
+  })
+  fs.chmodSync(paths.socket, 0o600)
+  fs.writeFileSync(paths.pid, String(process.pid))
+  timer = setTimeout(() => finish(0), IDLE_EXIT)
+  for (const name of ["SIGTERM", "SIGINT"] as const) process.on(name, () => finish(0))
+  const code = await finished
+  // The socket goes first, so a link that races the exit starts a new daemon instead of reaching this one.
+  server.close()
+  fs.rmSync(paths.socket, { force: true })
+  fs.rmSync(paths.pid, { force: true })
+  await worker.stop()
+  lock.release()
+  return code
+}
+
+/** Serves the worker on one socket: 4-byte big-endian length-prefixed JSON frames, as `WorkerClient.stdio` speaks them. */
+export const serveSocket = (worker: Interface, socket: net.Socket) => {
+  const served = worker.connect({
+    send: (message) => {
+      if (!socket.destroyed) socket.write(encode(message))
+    },
+    close: () => socket.end(),
+  })
+  const frames = framer()
+  socket.on("data", (chunk: Buffer) => {
+    const received = frames(chunk)
+    if (!received) return socket.destroy()
+    for (const frame of received) {
+      const message = attempt(() => decode(frame))
+      if (message instanceof Error) return socket.destroy()
+      served.receive(message)
+    }
+  })
+  socket.on("error", () => socket.destroy())
+  socket.on("close", () => served.closed())
+}
+
+/** A message as a frame. Bytes travel as base64, as the protocol's schemas encode them. */
+export const encode = (message: FromWorkerAny | Hello) => {
+  const payload = Buffer.from(
+    JSON.stringify(message, (_key, value: unknown) =>
+      value instanceof Uint8Array
+        ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("base64")
+        : value,
+    ),
+  )
+  const frame = Buffer.allocUnsafe(4 + payload.length)
+  frame.writeUInt32BE(payload.length, 0)
+  payload.copy(frame, 4)
+  return frame
+}
+
+/** A frame as the home's message: its bytes (a write's, an append's, stdin's) back from base64. */
+export const decode = (frame: Uint8Array): ToWorkerAny => {
+  const message = JSON.parse(Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength).toString("utf8"))
+  if (message.type === "fs" && (message.call === "write" || message.call === "append"))
+    message.bytes = new Uint8Array(Buffer.from(message.bytes, "base64"))
+  if (message.type === "stdin" && typeof message.data === "string")
+    message.data = new Uint8Array(Buffer.from(message.data, "base64"))
+  return message
+}
+
+/** Splits a stream into frames; undefined once it is not one. */
+const framer = () => {
+  let buffered: Buffer = Buffer.alloc(0)
+  return (chunk: Buffer): Buffer[] | undefined => {
+    buffered = buffered.length === 0 ? chunk : Buffer.concat([buffered, chunk])
+    const frames: Buffer[] = []
+    while (buffered.length >= 4) {
+      const length = buffered.readUInt32BE(0)
+      if (length === 0 || length > MAX_FRAME) return undefined
+      if (buffered.length < 4 + length) break
+      frames.push(buffered.subarray(4, 4 + length))
+      buffered = buffered.subarray(4 + length)
+    }
+    return frames
+  }
+}
+
+/** A watch as the watcher's native subscriptions make it: fs.watch for a file or entries, Parcel for a directory. */
+const subscribe = async (
+  message: Extract<ToWorkerAny, { type: "watch" }>,
+  publish: (event: WatchEvent) => void,
+): Promise<(() => Promise<void> | void) | undefined> => {
+  if (message.kind === "file" || message.kind === "entries") {
+    const directory = message.kind === "file" ? path.dirname(message.target) : message.target
+    const names = new Set(message.kind === "file" ? [path.basename(message.target)] : message.names)
+    const watcher = attempt(() =>
+      fs.watch(directory, { recursive: false }, (_event, file) => {
+        if (file && !names.has(file)) return
+        for (const name of file ? [file] : names) publish({ path: path.join(directory, name), type: "update" })
+      }),
+    )
+    if (watcher instanceof Error) return undefined
+    watcher.on("error", () => undefined)
+    return () => watcher.close()
+  }
+  const backend =
+    process.platform === "linux"
+      ? "inotify"
+      : process.platform === "darwin"
+        ? "fs-events"
+        : process.platform === "win32"
+          ? "windows"
+          : undefined
+  if (!backend) return undefined
+  // @ts-ignore: the wrapper has no types of its own
+  const { createWrapper } = await import("@parcel/watcher/wrapper.js")
+  const { default: loadBinding } = await import("../../filesystem/watcher-binding.js")
+  const native = createWrapper(loadBinding()) as typeof import("@parcel/watcher")
+  const subscription = await native.subscribe(
+    message.target,
+    (error, events) => {
+      if (error) return
+      for (const event of events) publish({ type: event.type, path: event.path })
+    },
+    { ignore: [...message.ignore], backend },
+  )
+  return () => subscription.unsubscribe()
+}
+
+/** Collects the heap once the daemon has been quiet a moment, so what a burst of work held goes back to the system. */
+const settler = () => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = undefined
+      ;(globalThis as { Bun?: { gc: (force: boolean) => void } }).Bun?.gc(true)
+    }, SETTLE)
+    timer.unref()
+  }
+}
+
+// The shell a command on this machine runs under, as a service here would pick it: the user's own when it is one of
+// the POSIX shells, else bash, else sh.
+const shell = () => {
+  const preferred = process.env.SHELL
+  if (preferred && /\/(bash|zsh|ksh|dash|sh)$/.test(preferred) && fs.existsSync(preferred)) return preferred
+  return ["/bin/bash", "/usr/bin/bash"].find((candidate) => fs.existsSync(candidate)) ?? "sh"
+}
+
+const attempt = <A>(run: () => A): A | Error => {
+  try {
+    return run()
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error))
+  }
+}
+
+const stringEnv = (env: NodeJS.ProcessEnv) =>
+  Object.fromEntries(Object.entries(env).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])))
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))

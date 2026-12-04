@@ -31,8 +31,18 @@ const document = (experimental?: ConstructorParameters<typeof ConfigExperimental
   })
 
 // todo is opt-in only, so the build defaults and both wildcards leave it off.
-const every = (state: Flag.State, opencode_api: Flag.State = { enabled: false, source: "default" }): Record<Flag.Key, Flag.State> => ({
+const every = (
+  state: Flag.State,
+  opencode_api: Flag.State = { enabled: false, source: "default" },
+): Record<Flag.Key, Flag.State> => ({
   ...Record.map(ConfigFlag.registry, () => state),
+  // openforge: what our releases turn on stays on where nothing else decides.
+  ...Object.fromEntries(
+    [...ConfigFlag.onInReleases].map((key) => [
+      key,
+      state.source === "default" ? { enabled: true, source: "default" } : state,
+    ]),
+  ),
   todo: { enabled: false, source: "default" },
   opencode_api,
 })
@@ -73,7 +83,11 @@ describe("Flag.resolve", () => {
     expect(resolve("dev", "-opencode_api")).toEqual({ enabled: false, source: "env" })
     expect(resolve("dev", undefined, { opencode_api: false })).toEqual({ enabled: false, source: "config" })
     for (const channel of ["beta", "latest", "my-branch", "unknown"])
-      expect([resolve(channel), resolve(channel, "opencode_api"), resolve(channel, undefined, { opencode_api: true })]).toEqual([
+      expect([
+        resolve(channel),
+        resolve(channel, "opencode_api"),
+        resolve(channel, undefined, { opencode_api: true }),
+      ]).toEqual([
         { enabled: false, source: "default" },
         { enabled: false, source: "default" },
         { enabled: false, source: "default" },

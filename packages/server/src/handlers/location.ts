@@ -13,10 +13,7 @@ export const LocationHandler = HttpApiBuilder.group(Api, "server.location", (han
         "location.get",
         Effect.fn(function* () {
           const location = yield* Location.Service
-          return new Location.Info({
-            directory: location.directory,
-            project: location.project,
-          })
+          return Location.named(location)
         }),
       )
       .handle("location.reload", () =>

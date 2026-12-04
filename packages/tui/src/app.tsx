@@ -212,6 +212,8 @@ export type TuiInput = {
     }
   }
   args: Args
+  /** openforge: the folder the TUI opens when it is not the process's own, such as one on a machine (`devbox:/path`). */
+  directory?: string
   config: Config.Interface
   updater?: UpdateSource
   packages: PackageSource
@@ -248,9 +250,12 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     fetch,
   }
   const api = OpenCode.make(options)
-  const location = yield* Effect.tryPromise(() => api.file.list({ location: { directory: process.cwd() } })).pipe(
+  const location = yield* Effect.tryPromise(() =>
+    api.file.list({ location: { directory: input.directory ?? process.cwd() } }),
+  ).pipe(
     Effect.map((response) => response.location),
-    Effect.catch(() => Effect.tryPromise(() => api.location.get())),
+    // A folder asked for by name fails as itself rather than opening the service's own folder.
+    Effect.catch((error) => (input.directory ? Effect.fail(error) : Effect.tryPromise(() => api.location.get()))),
   )
   const directory = location.directory
   const pluginDirectories = yield* Effect.promise(() => localPluginDirectories(process.cwd(), global.config))

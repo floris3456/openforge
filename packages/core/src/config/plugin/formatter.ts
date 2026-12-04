@@ -12,6 +12,7 @@ import { Config } from "../../config.js"
 import { Formatter } from "../../formatter.js"
 import { make, type Info } from "../../formatter/builtins.js"
 import { Location } from "../../location.js"
+import { MachineFormatters } from "../../machine/formatters.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
 
 export const Plugin = define({
@@ -25,6 +26,16 @@ export const Plugin = define({
     const npm = yield* Npm.Service
     const processes = yield* AppProcess.Service
     const loaded = yield* ConfigEntryObserver.observe(config, ctx.event, formatter.reload())
+    // openforge: on a machine, formatters are found on that machine.
+    const machine = location.machine
+      ? yield* MachineFormatters.tools({
+          processes,
+          fs,
+          npm,
+          directory: location.directory,
+          worktree: location.project.directory,
+        })
+      : undefined
 
     yield* formatter.transform((editor) => {
       const configured = resolve(loaded.entries)
@@ -33,9 +44,10 @@ export const Plugin = define({
         directory: location.directory,
         worktree: location.project.directory,
         fs,
-        npm,
+        npm: machine?.npm ?? npm,
         processes,
         bin: global.bin,
+        ...(machine ? { which: machine.which } : {}),
       })
       builtIns.forEach(editor.set)
       if (configured === true) return

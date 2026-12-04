@@ -2925,6 +2925,7 @@ export type ExperimentalMachineListOutput = ReadonlyArray<{
         readonly arch: string
         readonly connection?:
           | { readonly type: "websocket" }
+          | { readonly type: "command" }
           | { readonly type: "iroh"; readonly route?: { readonly path: "direct" | "relayed"; readonly rtt: number } }
       }
     | {
@@ -2933,6 +2934,9 @@ export type ExperimentalMachineListOutput = ReadonlyArray<{
           | { readonly type: "protocol-mismatch"; readonly worker: number; readonly server: number }
           | { readonly type: "protocol-error" }
       }
+    | { readonly type: "connecting"; readonly since: number }
+    | { readonly type: "reconnecting"; readonly since: number; readonly reason: string }
+  readonly command?: string
 }>
 export type ExperimentalMachineListOperation<E = never> = () => Effect.Effect<ExperimentalMachineListOutput, E>
 
@@ -2950,6 +2954,35 @@ export type ExperimentalMachineAddOutput = {
 export type ExperimentalMachineAddOperation<E = never> = (
   input: ExperimentalMachineAddInput,
 ) => Effect.Effect<ExperimentalMachineAddOutput, E>
+
+export type ExperimentalMachineCommandInput = { readonly name: string; readonly command: string }
+export type ExperimentalMachineCommandOutput = {
+  readonly id: string
+  readonly status:
+    | { readonly type: "unpaired" }
+    | { readonly type: "offline" }
+    | {
+        readonly type: "online"
+        readonly os: string
+        readonly arch: string
+        readonly connection?:
+          | { readonly type: "websocket" }
+          | { readonly type: "command" }
+          | { readonly type: "iroh"; readonly route?: { readonly path: "direct" | "relayed"; readonly rtt: number } }
+      }
+    | {
+        readonly type: "incompatible"
+        readonly reason:
+          | { readonly type: "protocol-mismatch"; readonly worker: number; readonly server: number }
+          | { readonly type: "protocol-error" }
+      }
+    | { readonly type: "connecting"; readonly since: number }
+    | { readonly type: "reconnecting"; readonly since: number; readonly reason: string }
+  readonly command?: string
+}
+export type ExperimentalMachineCommandOperation<E = never> = (
+  input: ExperimentalMachineCommandInput,
+) => Effect.Effect<ExperimentalMachineCommandOutput, E>
 
 export type ExperimentalMachineRemoveInput = { readonly name: string }
 export type ExperimentalMachineRemoveOutput = void
@@ -3160,6 +3193,7 @@ export interface ExperimentalApi<E = never> {
   readonly machine: {
     readonly list: ExperimentalMachineListOperation<E>
     readonly add: ExperimentalMachineAddOperation<E>
+    readonly command: ExperimentalMachineCommandOperation<E>
     readonly remove: ExperimentalMachineRemoveOperation<E>
   }
   readonly push: {

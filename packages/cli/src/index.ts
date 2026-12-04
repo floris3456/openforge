@@ -9,4 +9,9 @@ if (process.argv[2] === "runner") {
   const { run } = await import("./runner")
   process.exit(await run(process.argv.slice(3)))
 }
+// A machine's worker, started over its command by a service elsewhere: small for the same reason.
+if (process.argv[2] === "worker") {
+  const { run } = await import("./worker")
+  process.exit(await run(process.argv.slice(3)))
+}
 await import("./cli")

@@ -20,6 +20,7 @@ import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
 import { useClient } from "../../context/client"
+import { MACHINE_PATH, useMachineNotice } from "../machine-notice"
 import { useRoute } from "../../context/route"
 import { usePromptRef } from "../../context/prompt"
 import { useSessionTabs } from "../../context/session-tabs"
@@ -286,10 +287,15 @@ export function Prompt(props: PromptProps) {
           const value = input.trim()
           const expanded =
             value === "~" ? paths.home : value.startsWith("~/") ? path.join(paths.home, value.slice(2)) : value
-          const directory = path.resolve(
-            session?.location.directory ?? currentLocation.current?.directory ?? data.location.default().directory,
-            expanded,
-          )
+          const base =
+            session?.location.directory ?? currentLocation.current?.directory ?? data.location.default().directory
+          // openforge: a folder on a machine (`devbox:/path`) is named as is; a path from one stays on that machine.
+          const onMachine = MACHINE_PATH.exec(value) ? undefined : MACHINE_PATH.exec(base)
+          const directory = MACHINE_PATH.test(value)
+            ? value
+            : onMachine
+              ? `${onMachine[1]}:${path.posix.resolve(onMachine[2]!, value)}`
+              : path.resolve(base, expanded)
           if (!sessionID) {
             setPendingDirectory(directory)
             const location = await client.api.location.get({ location: { directory } }).catch((error) => {
@@ -1750,6 +1756,11 @@ export function Prompt(props: PromptProps) {
     const branch = data.location.vcs.info(location)?.branch.current
     return branch ? `${directory}:${branch}` : directory
   })
+  const machineNotice = useMachineNotice(
+    () =>
+      (props.sessionID ? data.session.get(props.sessionID)?.location : (currentLocation.ref ?? data.location.default()))
+        ?.directory,
+  )
   const [locationWidth, setLocationWidth] = createSignal(dimensions().width)
   const locationLabelDisplay = createMemo(() => {
     const label = locationLabel()
@@ -2037,6 +2048,20 @@ export function Prompt(props: PromptProps) {
                 }}
               >
                 <Switch>
+                  <Match when={machineNotice()}>
+                    {(notice) => (
+                      <text
+                        id="prompt.footer.machine"
+                        marginLeft={1}
+                        fg={theme.text.feedback.warning.base}
+                        wrapMode="none"
+                        truncate
+                        flexShrink={1}
+                      >
+                        {notice()}
+                      </text>
+                    )}
+                  </Match>
                   <Match when={status() === "running"}>
                     <box flexDirection="row" gap={1} flexGrow={1} justifyContent="flex-start">
                       <box marginLeft={1}>

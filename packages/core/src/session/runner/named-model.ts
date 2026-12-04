@@ -45,7 +45,7 @@ const layer = Layer.effect(
     const location = yield* Location.Service
     const endpoints = yield* PacerEndpoint.Service
     const catalogs = yield* PacerModels.Service
-    const ref = Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID })
+    const ref = Location.ref(location)
     const told = new Set<string>()
     const key = (sessionID: SessionID, asked: Named) => `${sessionID} ${name(asked)}`
 

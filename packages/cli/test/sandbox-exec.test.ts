@@ -23,6 +23,7 @@ describe("sandbox-exec", () => {
     ])
     expect(imports.filter((item) => item.kind === "dynamic-import").map((item) => item.path)).toEqual([
       "./runner",
+      "./worker",
       "./cli",
     ])
   })

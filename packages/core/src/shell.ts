@@ -22,6 +22,7 @@ import { ToolOutput } from "./tool-output.js"
 import { ShellInProcess } from "./shell/in-process.js"
 import { ShellResult } from "./shell/result.js"
 import { ShellRunner } from "./shell/runner.js"
+import { MachineShell } from "./machine/shell.js"
 import { ShellWrap } from "./shell/wrap.js"
 
 export { NotFoundError, RunnerStoppedError } from "./shell/runner.js"
@@ -127,6 +128,7 @@ const layer = () =>
     Service,
     Effect.gen(function* () {
       const runner = yield* ShellRunner.Service
+      const machineShell = yield* MachineShell.Service
       const wrap = yield* ShellWrap.Service
       const location = yield* Location.Service
       const global = yield* Global.Service
@@ -136,7 +138,7 @@ const layer = () =>
       const environments = yield* SessionEnvironment.Service
       const config = yield* Config.Service
       const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
-      const ref = Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID })
+      const ref = Location.ref(location)
 
       const outputDir = path.join(global.data, DIRECTORY, location.project.id)
       yield* Effect.promise(() => mkdir(outputDir, { recursive: true }))
@@ -286,6 +288,12 @@ const layer = () =>
         }
         const deadline = invocation.timeout > 0 ? started + invocation.timeout : undefined
         yield* annotate(info)
+        // openforge: a command on a machine reached by a command outlives the link and this service (`MachineShell`).
+        if (machineShell.handles(target.id))
+          return yield* machineShell.start(
+            { info, location: ref, command, deadline, sandboxNote: command.sandboxNote },
+            target,
+          )
         if (!here || process.platform === "win32" || target.id !== environment.id)
           return yield* ShellInProcess.start({
             info,
@@ -329,6 +337,7 @@ export const node = makeLocationNode({
   layer: layer(),
   deps: [
     ShellRunner.node,
+    MachineShell.node,
     ShellWrap.node,
     Location.node,
     Global.node,

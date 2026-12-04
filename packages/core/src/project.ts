@@ -19,6 +19,7 @@ import { ProjectSchema } from "./project/schema.js"
 import { ProjectTable, upsertProject } from "./project/sql.js"
 import { ProjectIcon } from "./project/icon.js"
 import { WorktreeTable } from "./worktree/sql.js"
+import { MachinePlacePath } from "./machine/place-path.js"
 
 export const ID = ProjectSchema.ID
 export type ID = ProjectSchema.ID
@@ -136,7 +137,7 @@ function fromRow(row: typeof ProjectTable.$inferSelect): Info {
   }
 }
 
-const layer = Layer.effect(
+export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const now = yield* Now
@@ -504,8 +505,12 @@ const layer = Layer.effect(
         .all()
         .pipe(Effect.orDie)
       const worktrees = yield* db.select().from(WorktreeTable).all().pipe(Effect.orDie)
-      // Treat unreadable paths as present so transient filesystem errors never archive a Project.
-      const exists = (directory: AbsolutePath) => fs.exists(directory).pipe(Effect.orElseSucceed(() => true))
+      // Treat unreadable paths as present so transient filesystem errors never archive a Project. openforge: a folder on
+      // another machine (`devbox:/path`) is not looked for here.
+      const exists = (directory: AbsolutePath) =>
+        MachinePlacePath.isMachinePath(directory)
+          ? Effect.succeed(true)
+          : fs.exists(directory).pipe(Effect.orElseSucceed(() => true))
       yield* Effect.forEach(
         projects,
         Effect.fnUntraced(function* (project) {

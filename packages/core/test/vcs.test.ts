@@ -1420,7 +1420,7 @@ describe("Vcs", () => {
       expect(yield* vcs.initialize("git").pipe(Effect.flip)).toMatchObject({ kind: "unsupported" })
     }).pipe(
       Effect.provide(
-        LayerNode.compile(LayerNode.group([Vcs.node, Environment.node, Location.node, AppProcess.node]), {
+        LayerNode.compile(LayerNode.group([Vcs.node, Environment.node, Location.node, AppProcess.node, FSUtil.node]), {
           replacements: [
             Location.node.replace(
               Layer.succeed(

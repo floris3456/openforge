@@ -58,6 +58,8 @@ import { McpTool } from "./tool/mcp.js"
 import { Tool } from "./tool.js"
 import { ToolOutput } from "./tool-output.js"
 import { Vcs } from "./vcs.js"
+import { MachinePlace } from "./machine/place.js"
+import { MachinePlacePath } from "./machine/place-path.js"
 
 export * as Instance from "./instance.js"
 export { Service, node, type Interface } from "./instance/service.js"
@@ -153,7 +155,12 @@ export interface Options {
 /** The global nodes instances read from `hostContext`, which a host builds with its `replacements`. */
 export function globals(replacements: LayerNode.Replacements = []) {
   return LayerNode.group(
-    LayerNode.tagged(LayerNode.group([graph, ...Location.dependencies]), Node.tags.values.global, replacements),
+    LayerNode.tagged(
+      // openforge: what a Location on a machine stands on (`MachinePlace`).
+      LayerNode.group([graph, ...Location.dependencies, MachinePlace.node]),
+      Node.tags.values.global,
+      replacements,
+    ),
   )
 }
 
@@ -174,16 +181,26 @@ export function layer(ref: Location.Ref, options: Options = {}): Layer.Layer<Ser
   const startedAt = performance.now()
   // Ordered: vanilla defaults, then caller replacements (which win over the
   // defaults), then instance bindings (which win over everything).
+  // openforge: a Location on a machine (`devbox:/path`) stands on that machine's files, git and processes.
+  const machine = MachinePlacePath.isMachinePath(ref.directory)
   const replacements: LayerNode.Replacements = [
     ...(options.discovery === false ? vanillaReplacements : []),
     ...(options.replacements ?? []),
-    Location.node.replace(Location.boundNode(ref)),
+    Location.node.replace(machine ? MachinePlace.locationNode(ref) : Location.boundNode(ref)),
+    ...(machine ? [Environment.node.replace(MachinePlace.environmentNode)] : []),
     InstancePlugins.node.replace(InstancePlugins.bound(options.plugins ?? [])),
   ]
+  const host = options.host
 
   return (
-    options.host
-      ? LayerNode.compileChild(graph, { host: options.host, replacements })
+    host
+      ? machine
+        ? Layer.unwrap(
+            Effect.map(MachinePlace.host(ref, host), (placed) =>
+              LayerNode.compileChild(graph, { host: placed, replacements }),
+            ),
+          )
+        : LayerNode.compileChild(graph, { host, replacements })
       : LayerNode.compile(graph, { replacements, shared: Node.tags.values.global })
   ).pipe(
     // A missing directory is expected; other instance boot failures remain defects.

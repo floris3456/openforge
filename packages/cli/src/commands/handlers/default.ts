@@ -25,7 +25,9 @@ export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
     const requestedDirectory = Option.getOrUndefined(input.directory)
     const requestedServer = Option.getOrUndefined(input.server)
-    if (requestedDirectory !== undefined) {
+    // openforge: a folder on a machine (`devbox:/path`) opens there, once the service knows that machine.
+    const onMachine = requestedDirectory !== undefined ? machinePath(requestedDirectory) : undefined
+    if (requestedDirectory !== undefined && !onMachine) {
       const isDirectory = yield* FileSystem.FileSystem.pipe(
         Effect.flatMap((fileSystem) => fileSystem.stat(requestedDirectory)),
         Effect.map((info) => info.type === "Directory"),
@@ -68,6 +70,22 @@ export default Runtime.handler(Commands, (input) =>
         Effect.promise(() => preflight.fail(`${Product.name} update could not start the new background service`)),
       ),
     )
+    if (onMachine) {
+      const machines = yield* Effect.tryPromise({
+        try: () =>
+          OpenCode.make({
+            baseUrl: server.endpoint.url,
+            headers: Service.headers(server.endpoint),
+          }).experimental.machine.list(),
+        catch: (cause) => new Error(errorMessage(cause)),
+      })
+      if (!machines.some((machine) => machine.id === onMachine.machine))
+        return yield* Effect.fail(
+          new Error(
+            `No machine named "${onMachine.machine}". Add it first: ${Product.binary} machine add ${onMachine.machine} --command "ssh host"`,
+          ),
+        )
+    }
     const session = Option.getOrUndefined(input.session)
     // A missing --session ID becomes the ID of the session the first prompt creates.
     const sessionExists =
@@ -141,6 +159,7 @@ export default Runtime.handler(Commands, (input) =>
             }
           : undefined,
       },
+      ...(onMachine ? { directory: requestedDirectory } : {}),
       args: {
         continue: input.continue,
         sessionID: sessionExists ? session : undefined,
@@ -222,3 +241,9 @@ export default Runtime.handler(Commands, (input) =>
     )
   }),
 )
+
+/** A folder on a machine, `devbox:/root/x`, as Core's `MachinePlacePath` reads it. */
+const machinePath = (directory: string) => {
+  const match = /^((?!local:)[a-z][a-z0-9-]{1,62}):(\/.*)$/.exec(directory)
+  return match ? { machine: match[1]!, path: match[2]! } : undefined
+}

@@ -76,7 +76,7 @@ const sandboxed = (options: Options) =>
       const location = yield* Location.Service
       const global = yield* Global.Service
       const bus = yield* Bus.Service
-      const ref = Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID })
+      const ref = Location.ref(location)
       const resolve = (entries: readonly Entry[], agent: Agent.Info | undefined, env?: Command["env"]) =>
         Sandbox.resolve(
           Sandbox.merge(

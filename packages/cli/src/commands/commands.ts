@@ -748,9 +748,15 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       globalFlags: ServerFlags,
       commands: [
         Spec.make("add", {
-          description: "Add a machine and print a one-time join string",
+          description: "Add a machine, reached by a command or joined with a one-time join string",
           params: {
             name: Argument.String("name").pipe(Argument.withDescription("Name of the machine")),
+            command: Flag.String("command").pipe(
+              Flag.withDescription(
+                'The command that reaches it without a password prompt, such as "ssh host" or "docker exec -i box"; openforge brings its own worker there',
+              ),
+              Flag.optional,
+            ),
             url: serverURLFlag("Use an external HTTP(S) server URL in the join string"),
             replace: Flag.Boolean("replace").pipe(
               Flag.withDescription("Replace the key of an already-paired machine"),

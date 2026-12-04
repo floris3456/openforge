@@ -41,5 +41,8 @@ export const ui: readonly Key[] = ["full_codemode"]
 
 export const optInOnly: ReadonlySet<Key> = new Set(["todo"])
 
+/** openforge: flags our release builds turn on by default too (remote machines, spec remote-machines). */
+export const onInReleases: ReadonlySet<Key> = new Set(["machines"])
+
 /** Flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say. */
 export const localOnly: ReadonlySet<Key> = new Set(["opencode_api"])

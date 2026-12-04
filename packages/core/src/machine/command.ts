@@ -709,6 +709,7 @@ interface Facts {
 }
 
 // What the link needs to know before it starts the worker. Printed as `key=value` lines, read back by `parseFacts`.
+// Other releases' workers that no process runs from any more go: each is a whole openforge binary.
 const probe = (version: string) =>
   [
     `home=\${HOME:-$(cd ~ 2>/dev/null && pwd)}`,
@@ -720,6 +721,12 @@ const probe = (version: string) =>
     `rg=$(command -v rg 2>/dev/null || true)`,
     `[ -n "$rg" ] || { [ -x "$dir/rg" ] && rg="$dir/rg"; }`,
     `printf 'rg=%s\\n' "$rg"`,
+    `for old in "$home"/.local/share/openforge-worker/*/; do`,
+    `  old=\${old%/}; [ "$old" != "$dir" ] && [ -f "$old/openforge" ] || continue`,
+    `  running=$(ps -eo args 2>/dev/null) || continue`,
+    `  case "$running" in *"$old/openforge"*) ;; *) rm -rf "$old" ;; esac`,
+    `done`,
+    `true`,
   ].join("\n")
 
 const parseFacts = (output: string): Facts => {

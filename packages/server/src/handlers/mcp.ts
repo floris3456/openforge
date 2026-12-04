@@ -82,7 +82,7 @@ export const McpHandler = HttpApiBuilder.group(Api, "server.mcp", (handlers) =>
           return yield* response(
             tickets.issue({
               mcpClient: ctx.query.name,
-              directory: location.directory,
+              directory: Location.ref(location).directory,
               workspaceID: location.workspaceID,
             }),
           )

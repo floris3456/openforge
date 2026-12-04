@@ -279,7 +279,8 @@ const layer = Layer.effect(
     const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
-      if (session.location.directory !== location.directory || session.location.workspaceID !== location.workspaceID)
+      const here = Location.ref(location)
+      if (session.location.directory !== here.directory || session.location.workspaceID !== here.workspaceID)
         return yield* Effect.interrupt
 
       yield* mcpTools.flush

@@ -300,6 +300,26 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine", () =>
   )
 })
 
+describe.skipIf(!TestMachine.available)("moving a chat to a machine", () => {
+  it.live(
+    "finds the folder there, from its name or from a path on the machine the chat is on",
+    () =>
+      Effect.gen(function* () {
+        yield* onMachine(Effect.void)
+        const places = yield* MachinePlace.Service
+        const named = yield* places.destination("/home/someone/project", "box:/work/app/src")
+        expect(named).toMatchObject({ _tag: "found", directory: "box:/work/app/src", resolved: { machine: "box" } })
+        const relative = yield* places.destination("box:/work/app/src", "..")
+        expect(relative).toMatchObject({ _tag: "found", directory: "box:/work/app" })
+        expect(yield* places.destination("box:/work/app", "~")).toMatchObject({ _tag: "found", directory: "box:/root" })
+        expect(yield* places.destination("box:/work/app", "nowhere")).toMatchObject({ _tag: "missing" })
+        expect(yield* places.destination("box:/work/app", "AGENTS.md")).toMatchObject({ _tag: "file" })
+        expect(yield* places.destination("/home/someone/a", "/home/someone/b")).toBeUndefined()
+      }).pipe(Effect.provide(services())),
+    120_000,
+  )
+})
+
 describe.skipIf(!TestMachine.available)("a command on a machine", () => {
   it.live(
     "keeps running through a dropped link and a service restart, and its call gets all of its output",

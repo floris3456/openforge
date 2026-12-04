@@ -27,9 +27,7 @@ import { projectName } from "../util/project"
 const RECENT_LIMIT = 8
 export const DialogOpenKey = Symbol("DialogOpen")
 
-type OpenTarget =
-  | { type: "session"; sessionID: string }
-  | { type: "project"; directory: string; projectID?: string }
+type OpenTarget = { type: "session"; sessionID: string } | { type: "project"; directory: string; projectID?: string }
 
 type OpenView = { type: "projects" } | { type: "worktrees"; projectID: string }
 
@@ -240,7 +238,9 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
       .list()
       .filter((project) => project.canonical !== "/")
       // Historical project identities can share a checkout. The list is newest-active first.
-      .filter((project, index, projects) => projects.findIndex((item) => item.canonical === project.canonical) === index)
+      .filter(
+        (project, index, projects) => projects.findIndex((item) => item.canonical === project.canonical) === index,
+      )
       .map((project) => ({ directory: project.canonical, project }))
       .map((item) => {
         const title =
@@ -264,14 +264,29 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
           } as OpenTarget,
           category: "Projects",
           gutter:
-            item.directory === current.directory ||
-            item.directory === location.current?.project.canonical
+            item.directory === current.directory || item.directory === location.current?.project.canonical
               ? () => <text fg={theme.text.formfield.selected}>●</text>
               : undefined,
         }
       })
 
-    return [...sessionOptions, ...projectOptions]
+    // openforge: a folder on a machine, typed as `devbox:/root/x`, opens there.
+    const typed = filter().trim()
+    const machine = /^([a-z][a-z0-9-]{1,62}):\/\S*$/.exec(typed)?.[1]
+    const machineOptions =
+      machine && machine !== "local"
+        ? [
+            {
+              title: typed,
+              footer: `on ${machine}`,
+              searchText: typed,
+              value: { type: "project", directory: typed } as OpenTarget,
+              category: "Folder on a machine",
+            },
+          ]
+        : []
+
+    return [...machineOptions, ...sessionOptions, ...projectOptions]
   })
 
   const worktreeOptions = createMemo(() => {
@@ -316,8 +331,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
           title,
           footer: footer + " ".repeat(Math.max(0, width - stringWidth(footer))),
           value: { type: "project", directory } as OpenTarget,
-          gutter:
-            directory === current.directory ? () => <text fg={theme.text.formfield.selected}>●</text> : undefined,
+          gutter: directory === current.directory ? () => <text fg={theme.text.formfield.selected}>●</text> : undefined,
         }
       })
   })

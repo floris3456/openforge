@@ -11,6 +11,8 @@ import { Database } from "../database/database.js"
 import { FileAccess } from "../file-access.js"
 import { Instance } from "../instance/service.js"
 import { Location } from "../location.js"
+import { MachinePlace } from "../machine/place.js"
+import { MachinePlacePath } from "../machine/place-path.js"
 import { LocationServiceMap } from "../location-service-map.js"
 import { Project } from "../project.js"
 import { AbsolutePath, RelativePath } from "../schema.js"
@@ -65,6 +67,7 @@ const layer = Layer.effect(
     const admission = yield* SessionInbox.Service
     const database = yield* Database.Service
     const bus = yield* Bus.Service
+    const places = yield* MachinePlace.Service
 
     const get = Effect.fn("SessionMove.get")(function* (sessionID: Session.ID) {
       const session = yield* store.get(sessionID)
@@ -76,6 +79,32 @@ const layer = Layer.effect(
       session: Session.Info,
       input: Parameters<Interface["move"]>[0],
     ) {
+      // openforge: a folder on a machine is resolved, checked and given its project there (`MachinePlace`).
+      const placed = yield* places.destination(session.location.directory, input.directory.trim())
+      if (placed) {
+        if (placed._tag !== "found")
+          return yield* placed._tag === "missing"
+            ? new DestinationNotFoundError({ directory: placed.directory })
+            : placed._tag === "file"
+              ? new DestinationNotDirectoryError({ directory: placed.directory })
+              : new DestinationUnavailableError({ directory: placed.directory })
+        const moved: SessionInbox.MovePayload = {
+          location: Location.Ref.make({ directory: placed.directory, workspaceID: input.workspaceID }),
+          projectID: placed.resolved.project.id,
+          subpath: RelativePath.make(path.posix.relative(placed.resolved.project.directory, placed.resolved.directory)),
+        }
+        yield* locations.contextEffect(moved.location).pipe(
+          Effect.scoped,
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.failCause(Cause.fromReasons<never>(cause.reasons.filter(Cause.isInterruptReason)))
+              : Effect.logWarning("session move destination unavailable", { directory: placed.directory, cause }).pipe(
+                  Effect.andThen(Effect.fail(new DestinationUnavailableError({ directory: placed.directory }))),
+                ),
+          ),
+        )
+        return moved
+      }
       // Resolved like a tool's path: `~`, `~/` and, on Windows, `~\` expand to the home directory.
       const directory = AbsolutePath.make(
         FileAccess.resolvePath(session.location.directory, input.directory.trim(), global.home),
@@ -104,7 +133,9 @@ const layer = Layer.effect(
 
     const sourceUnavailable = Effect.fn("SessionMove.sourceUnavailable")(function* (session: Session.Info) {
       if (yield* execution.isActive(session.id)) return false
-      if (!(yield* fs.isDir(session.location.directory))) return true
+      // openforge: a chat on a machine is probed by starting its runner there.
+      if (!MachinePlacePath.isMachinePath(session.location.directory) && !(yield* fs.isDir(session.location.directory)))
+        return true
       return yield* SessionRunner.Service.pipe(
         instances.provide(session),
         Effect.as(false),
@@ -195,5 +226,6 @@ export const node = makeGlobalNode({
     Database.node,
     Bus.node,
     SessionProjector.node,
+    MachinePlace.node,
   ],
 })

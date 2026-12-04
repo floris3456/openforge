@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { readFile } from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
+import type { Duplex } from "node:stream"
 import { Cause, Data, Duration, Effect, Schema, Semaphore } from "effect"
 import type { Handoff } from "@opencode/schema/persistent-pty"
 
@@ -63,7 +64,37 @@ const Registration = Schema.Struct({
   token: Schema.String,
   features: Schema.Array(Schema.String),
 })
-type Registration = typeof Registration.Type
+export type Registration = typeof Registration.Type
+
+/**
+ * openforge: opens a connection to a daemon's socket. The service's own daemon is reached directly; a machine's through
+ * its link (`MachinePersistentPty`).
+ */
+export type Connect = (socket: string, signal?: AbortSignal) => Duplex
+
+const direct: Connect = (socket, signal) => net.createConnection({ path: socket, signal })
+
+/** openforge: a registration read elsewhere (a machine's daemon's), checked as one read from disk is. */
+export const checkRegistration = Effect.fn("PersistentPty.daemon.checkRegistration")(function* (
+  value: string,
+  connect: Connect,
+) {
+  const decoded = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Registration))(value).pipe(
+    Effect.mapError((cause) => failure("protocol", cause)),
+  )
+  if (decoded.protocol !== ProtocolVersion)
+    return yield* Effect.fail(
+      new DaemonError({
+        kind: "protocol",
+        message: `opencode-pty protocol mismatch: daemon=${decoded.protocol}, client=${ProtocolVersion}`,
+        pid: decoded.pid,
+      }),
+    )
+  const response = yield* oneShot(decoded, { op: "ping" }, connect)
+  if (response.type !== "pong" || response.instance_id !== decoded.instance_id)
+    return yield* Effect.fail(new DaemonError({ kind: "protocol", message: "opencode-pty registration mismatch" }))
+  return decoded
+})
 
 export const WireResponse = Schema.Union([
   Schema.Struct({
@@ -532,7 +563,11 @@ async function openOwner(registration: Registration, ticket: string | undefined,
   }
 }
 
-const oneShot = Effect.fn("PersistentPty.daemon.oneShot")(function* (registration: Registration, request: object) {
+export const oneShot = Effect.fn("PersistentPty.daemon.oneShot")(function* (
+  registration: Registration,
+  request: object,
+  connect: Connect = direct,
+) {
   const payload = yield* Effect.try({
     try: () => encode({ token: registration.token, request }),
     catch: (cause) => failure("protocol", cause),
@@ -541,8 +576,8 @@ const oneShot = Effect.fn("PersistentPty.daemon.oneShot")(function* (registratio
   return yield* Effect.acquireUseRelease(
     Effect.tryPromise({
       try: (signal) =>
-        new Promise<net.Socket>((resolve, reject) => {
-          const socket = net.createConnection({ path: registration.socket, signal })
+        new Promise<Duplex>((resolve, reject) => {
+          const socket = connect(registration.socket, signal)
           socket.once("connect", () => resolve(socket))
           socket.once("error", reject)
         }),
@@ -594,13 +629,14 @@ const oneShot = Effect.fn("PersistentPty.daemon.oneShot")(function* (registratio
   )
 })
 
-async function subscribePromise(
+export async function subscribePromise(
   registration: Registration,
   id: number,
   input: SubscribeInput,
   subscriptions: Set<() => void>,
+  connect: Connect = direct,
 ): Promise<DaemonAttachment> {
-  const socket = net.createConnection(registration.socket)
+  const socket = connect(registration.socket)
   const frames = decoder(socket)
   try {
     await new Promise<void>((resolve, reject) => {
@@ -710,8 +746,13 @@ async function subscribePromise(
   }
 }
 
-async function waitPromise(registration: Registration, id: number, signal: AbortSignal): Promise<Exited> {
-  const socket = net.createConnection({ path: registration.socket })
+export async function waitPromise(
+  registration: Registration,
+  id: number,
+  signal: AbortSignal,
+  connect: Connect = direct,
+): Promise<Exited> {
+  const socket = connect(registration.socket)
   const abort = () => socket.destroy()
   signal.addEventListener("abort", abort, { once: true })
   try {
@@ -742,7 +783,7 @@ function encode(value: unknown) {
   return output
 }
 
-async function* decoder(socket: net.Socket) {
+async function* decoder(socket: Duplex) {
   let pending = Buffer.alloc(0)
   for await (const value of socket) {
     const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value)

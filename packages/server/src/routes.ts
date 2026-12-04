@@ -28,6 +28,7 @@ import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { MachineCommand } from "@opencode/core/machine/command"
+import { MachinePersistentPty } from "@opencode/core/machine/persistent-pty"
 import { MachineShell } from "@opencode/core/machine/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellWrap } from "@opencode/core/shell/wrap"
@@ -217,7 +218,8 @@ function makeRoutes(
     ),
     Database.node.replace(Database.configured(options.database)),
     WorkspaceConnector.node.replace(Workspace.connectorNode),
-    PersistentPty.node.replace(PersistentPty.configured(options.pty)),
+    // openforge: a chat's terminals run where the chat works, on its machine when it is on one.
+    PersistentPty.node.replace(MachinePersistentPty.configured(options.pty)),
     Bus.node.replace(Bus.configured({ persist: options.events?.persist })),
     SessionContinuity.node.replace(SessionContinuity.configured({ paused: options.paused })),
     LayerNodePlatform.llmClient.replace(ServiceClient.llm()),

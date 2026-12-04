@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
-import { Effect, Fiber, Layer, Stream } from "effect"
+import path from "node:path"
+import { Context, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect"
 import { LanguageModel } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
 import { TestLLM } from "@opencode/ai/testing"
@@ -7,17 +8,21 @@ import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
+import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { Watcher } from "@opencode/core/filesystem/watcher"
+import { Environment } from "@opencode/core/environment/index"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
+import { MachinePersistentPty } from "@opencode/core/machine/persistent-pty"
 import { MachinePlace } from "@opencode/core/machine/place"
 import { MachineShell } from "@opencode/core/machine/shell"
 import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
+import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Provider } from "@opencode/core/provider"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -65,7 +70,7 @@ afterAll(async () => {
 
 const llm = TestLLM.testLayer({ fallback: TestLLM.text("On the box: done", "done") })
 
-const services = () =>
+const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, database?: string) =>
   Layer.merge(
     llm,
     AppNodeBuilder.build(
@@ -77,9 +82,13 @@ const services = () =>
         MachineCommand.node,
         MachineShell.node,
         MachinePlace.node,
+        PersistentPty.node,
       ]),
       [
-        Global.node.replace(tempGlobalLayer),
+        Global.node.replace(global),
+        ...(database ? [Database.node.replace(Database.configured({ path: database }))] : []),
+        // As the server has it: a chat's terminals run where the chat works.
+        PersistentPty.node.replace(MachinePersistentPty.node),
         offlineModels,
         Watcher.node.replace(Watcher.configured({ enabled: true })),
         LayerNodePlatform.llmClient.replace(llm),
@@ -170,6 +179,110 @@ describe.skipIf(!TestMachine.available)("a chat turn in a folder on a machine", 
             .every((dir) => dir === ref.directory),
         ).toBe(true)
       }).pipe(Effect.provide(services())),
+    180_000,
+  )
+})
+
+/** Waits up to 20 seconds for `check` to hold. */
+const eventually = <E>(check: Effect.Effect<boolean, E>, what: string) =>
+  Effect.gen(function* () {
+    const deadline = Date.now() + 20_000
+    while (!(yield* check)) {
+      if (Date.now() > deadline) return yield* Effect.die(new Error(`no ${what}`))
+      yield* Effect.sleep("100 millis")
+    }
+  })
+
+describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () => {
+  it.live(
+    "runs there, and keeps running through a dropped link and a service restart",
+    () =>
+      Effect.gen(function* () {
+        // Two services, one after the other, on the same database and folders: a restart.
+        const home = yield* Effect.acquireRelease(
+          Effect.promise(() => tmpdir()),
+          (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+        )
+        const global = Global.layerWith({
+          data: path.join(home.path, "data"),
+          cache: path.join(home.path, "cache"),
+          config: path.join(home.path, "config"),
+          state: path.join(home.path, "state"),
+          tmp: path.join(home.path, "tmp"),
+          bin: path.join(home.path, "cache", "bin"),
+          log: path.join(home.path, "data", "log"),
+          repos: path.join(home.path, "data", "repos"),
+        })
+        const database = path.join(home.path, "openforge.db")
+        const first = yield* Scope.make()
+        const before = yield* Layer.buildWithScope(services(global, database), first)
+        const machines = Context.get(before, Machines.Service)
+        const commands = Context.get(before, MachineCommand.Service)
+        const id = yield* machines.add("box")
+        yield* commands.set(id, machine!.command)
+        const session = yield* Context.get(before, Session.Service).create({
+          location: { directory: AbsolutePath.make("box:/tmp/chat") },
+          title: "Terminal",
+          agent: Agent.ID.make("build"),
+          model: Model.Ref.make({ id: Model.ID.make("box"), providerID: Provider.ID.make("test") }),
+        })
+
+        // The TUI's request: the chat's folder as it knows it, the default shell.
+        const pty = Context.get(before, PersistentPty.Service)
+        const terminal = yield* pty.create(session.id, {
+          args: [],
+          cwd: "box:/tmp/chat",
+          title: "Terminal",
+          env: {},
+        })
+        expect(terminal.id).toMatch(/^pty_persistent_box_\d+$/)
+        expect(terminal.cwd).toBe("box:/tmp/chat")
+        expect((yield* pty.list(session.id)).map((listed) => listed.id)).toEqual([terminal.id])
+
+        // Attached as the TUI attaches, what it types runs on the machine.
+        const output: Uint8Array[] = []
+        const seen = () => Buffer.concat(output).toString("utf8")
+        const attachment = yield* pty.attach(terminal.id, {
+          cursor: 0,
+          attachmentID: "tui",
+          role: "controller",
+          onEvent: (event) => {
+            if (event.type === "output") output.push(event.data)
+          },
+          onEnd: () => undefined,
+        })
+        attachment.activate()
+        yield* pty.write(terminal.id, "echo on-$(hostname) in $(pwd)\n", "tui")
+        yield* eventually(
+          Effect.sync(() => seen().includes(`on-${machine!.name} in /tmp/chat`)),
+          "output from the machine",
+        )
+        attachment.detach()
+        expect(yield* Effect.promise(() => machine!.sh("ps -eo args"))).toContain("opencode-pty daemon")
+
+        // The link drops; the terminal is still there once it is back.
+        yield* commands.drop(Environment.ID.make("box"))
+        yield* Effect.sleep("1 second")
+        expect((yield* pty.get(terminal.id)).status).toBe("running")
+
+        // The service stops; the next one finds the same terminal, with what it showed, and types into it.
+        yield* Scope.close(first, Exit.void)
+        expect(yield* Effect.promise(() => machine!.sh("ps -eo args"))).toContain("opencode-pty daemon")
+        const after = yield* Layer.build(services(global, database))
+        const next = Context.get(after, PersistentPty.Service)
+        const listed = yield* next.list(session.id)
+        expect(listed.map((found) => [found.id, found.status])).toEqual([[terminal.id, "running"]])
+        expect((yield* next.snapshot(terminal.id)).text).toContain(`on-${machine!.name} in /tmp/chat`)
+        yield* next.write(terminal.id, "echo again-$((40+2))\n")
+        yield* eventually(
+          next.snapshot(terminal.id).pipe(Effect.map((snapshot) => snapshot.text.includes("again-42"))),
+          "the next service's command output",
+        )
+
+        // Closing it ends it there.
+        yield* next.remove(terminal.id)
+        expect(yield* next.list(session.id)).toEqual([])
+      }),
     180_000,
   )
 })

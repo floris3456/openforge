@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
+import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect"
@@ -6,6 +7,7 @@ import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Agent } from "@opencode/core/agent"
 import { Command } from "@opencode/core/command"
+import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Environment } from "@opencode/core/environment/index"
@@ -73,6 +75,12 @@ beforeAll(async () => {
       "git add -A",
       "git -c user.name=t -c user.email=t@example.com commit -qm init",
       "mkdir -p /root/.claude && printf 'Remote user rules\\n' > /root/.claude/CLAUDE.md",
+      // The remote user's own openforge folder: its instructions, agents and skills count; its settings don't.
+      "mkdir -p /root/.config/openforge/agent /root/.config/openforge/skills/box-wide",
+      "printf 'Remote global rules\\n' > /root/.config/openforge/AGENTS.md",
+      "printf -- '---\\ndescription: Carries things on the box\\n---\\nCarry.\\n' > /root/.config/openforge/agent/porter.md",
+      "printf -- '---\\nname: box-wide\\ndescription: Known all over the box\\n---\\nKnow.\\n' > /root/.config/openforge/skills/box-wide/SKILL.md",
+      `printf '{"username": "remote-settings"}\\n' > /root/.config/openforge/opencode.json`,
     ].join("\n"),
   )
 }, 120_000)
@@ -125,6 +133,33 @@ const onMachine = <A, E, R>(body: Effect.Effect<A, E, R>, directory = "/work/app
       Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(`box:${directory}`) }))),
     )
   })
+
+/** The service's own folders, whose config folder holds instructions and an agent: on the machine the remote user's stand in. */
+const serviceGlobal = Layer.unwrap(
+  Effect.acquireRelease(
+    Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "machine-service-"))),
+    (home) => Effect.promise(() => fs.rm(home, { recursive: true, force: true })),
+  ).pipe(
+    Effect.flatMap((home) =>
+      Effect.promise(async () => {
+        const config = path.join(home, "config")
+        await fs.mkdir(path.join(config, "agent"), { recursive: true })
+        await fs.writeFile(path.join(config, "AGENTS.md"), "Service-wide rules\n")
+        await fs.writeFile(path.join(config, "agent", "local-only.md"), "---\ndescription: Local\n---\nL.\n")
+        return Global.layerWith({
+          data: path.join(home, "data"),
+          cache: path.join(home, "cache"),
+          config,
+          state: path.join(home, "state"),
+          tmp: path.join(home, "tmp"),
+          bin: path.join(home, "cache", "bin"),
+          log: path.join(home, "data", "log"),
+          repos: path.join(home, "data", "repos"),
+        })
+      }),
+    ),
+  ),
+)
 
 const sessionID = Session.ID.make("ses_machine_location_test")
 
@@ -181,13 +216,26 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine", () =>
             const instructions = yield* discovery.list()
             const files = Array.isArray(instructions) ? instructions : []
             expect(files.find((file) => file.path === "/work/app/AGENTS.md")?.content).toContain("Always say box.")
-            expect(files.some((file) => file.content.includes("Remote user rules"))).toBe(true)
-            expect((yield* agents.list()).map((agent) => String(agent.id))).toContain("helper")
+            expect(files.find((file) => file.path === "/root/.config/openforge/AGENTS.md")?.content).toBe(
+              "Remote global rules\n",
+            )
+            expect(files.some((file) => file.content.includes("Service-wide rules"))).toBe(false)
+            const agentIDs = (yield* agents.list()).map((agent) => String(agent.id))
+            expect(agentIDs).toEqual(expect.arrayContaining(["helper", "porter"]))
+            expect(agentIDs).not.toContain("local-only")
             expect((yield* commands.list()).map((command) => command.name)).toContain("hi")
-            expect((yield* skills.list()).map((skill) => String(skill.name))).toContain("hello")
+            expect((yield* skills.list()).map((skill) => String(skill.name))).toEqual(
+              expect.arrayContaining(["hello", "box-wide"]),
+            )
+            const config = yield* Config.Service
+            expect(
+              (yield* config.entries()).some(
+                (entry) => entry.type === "document" && (entry.path ?? "").startsWith("/root/.config/openforge"),
+              ),
+            ).toBe(false)
           }),
         )
-      }).pipe(Effect.provide(services())),
+      }).pipe(Effect.provide(services(serviceGlobal))),
     180_000,
   )
 

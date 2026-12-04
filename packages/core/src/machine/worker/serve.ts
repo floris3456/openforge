@@ -11,6 +11,7 @@ import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
 import type { FileCall, Hello, Instance, ProcessID } from "../wire.js"
 import { WorkerFiles } from "./files.js"
 import { WorkerPaths } from "./paths.js"
+import { WorkerPty } from "./pty.js"
 
 // The daemon a machine runs for a service elsewhere. It stays small, as the tool runner does: plain Node, no Effect and
 // no schemas, with what only some links need (terminals, recursive watches, globs) loaded the first time one asks.
@@ -63,7 +64,7 @@ export interface Interface {
     readonly receive: (message: ToWorkerAny) => void
     readonly closed: () => void
   }
-  /** No link, nothing running or unreleased, no watch. */
+  /** No link, nothing running or unreleased, no watch, no terminal program. */
   readonly idle: () => boolean
   /** Stops every process (SIGTERM, then SIGKILL) and every watch. */
   readonly stop: () => Promise<void>
@@ -80,6 +81,9 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
   const watches = new Map<string, Promise<(() => Promise<void> | void) | undefined>>()
   const changed = () => options.changed?.()
   const settled = settler()
+  const pty = WorkerPty.make({ changed })
+  // Connections to the terminal program, by the home's names; they end with their link.
+  const sockets = new Map<string, net.Socket>()
   let link: Link | undefined
 
   const emit = (message: FromWorkerAny) => link?.send(message)
@@ -326,6 +330,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
           }),
       )
     if (message.call === "realpath") return void reply(realpath(message.path))
+    if (message.call === "pty-daemon") return void reply(pty.registration(message.start))
     const options = message.options
     return void reply(
       import("@opencode/util/glob").then(({ Glob }) =>
@@ -367,6 +372,35 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
     watches.delete(id)
     void subscription.then((unsubscribe) => unsubscribe?.()).catch(() => undefined)
     changed()
+  }
+
+  const openSocket = (message: Extract<ToWorkerAny, { type: "x-socket" }>) => {
+    if (message.path !== pty.socket())
+      return emit({ type: "x-socket-closed", sid: message.sid, message: "not the terminal program's socket" })
+    const socket = net.createConnection({ path: message.path })
+    sockets.set(message.sid, socket)
+    let failure: string | undefined
+    socket.once("connect", () => emit({ type: "x-socket-open", sid: message.sid }))
+    socket.on("data", (data: Buffer) => emit({ type: "x-socket-data", sid: message.sid, data: new Uint8Array(data) }))
+    socket.on("error", (error) => {
+      failure = messageOf(error)
+      socket.destroy()
+    })
+    socket.once("close", () => {
+      if (sockets.get(message.sid) !== socket) return
+      sockets.delete(message.sid)
+      emit(
+        failure
+          ? { type: "x-socket-closed", sid: message.sid, message: failure }
+          : { type: "x-socket-closed", sid: message.sid },
+      )
+    })
+  }
+
+  const closeSockets = () => {
+    const open = [...sockets.values()]
+    sockets.clear()
+    open.forEach((socket) => socket.destroy())
   }
 
   const receive = (message: ToWorkerAny) => {
@@ -415,6 +449,12 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
         return watch(message)
       case "unwatch":
         return unwatch(message.id)
+      case "x-socket":
+        return openSocket(message)
+      case "x-socket-data":
+        return void sockets.get(message.sid)?.write(message.data)
+      case "x-socket-close":
+        return void sockets.get(message.sid)?.destroy()
       case "ping":
         return emit({ type: "pong", n: message.n })
       default:
@@ -430,6 +470,8 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
       link = next
       previous?.close()
       for (const process of processes.values()) process.sent = undefined
+      closeSockets()
+      pty.linked(true)
       next.send(hello())
       changed()
       return {
@@ -440,12 +482,16 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
           if (link !== next) return
           link = undefined
           for (const process of processes.values()) process.sent = undefined
+          closeSockets()
+          pty.linked(false)
           changed()
         },
       }
     },
-    idle: () => link === undefined && processes.size === 0 && watches.size === 0,
+    idle: () => link === undefined && processes.size === 0 && watches.size === 0 && !pty.running(),
     stop: async () => {
+      closeSockets()
+      pty.stop()
       for (const id of [...watches.keys()]) unwatch(id)
       const running = [...processes.values()].filter((process) => !process.ended)
       running.forEach((process) => signal(process, "SIGTERM"))
@@ -541,7 +587,7 @@ export const decode = (frame: Uint8Array): ToWorkerAny => {
   const message = JSON.parse(Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength).toString("utf8"))
   if (message.type === "fs" && (message.call === "write" || message.call === "append"))
     message.bytes = new Uint8Array(Buffer.from(message.bytes, "base64"))
-  if (message.type === "stdin" && typeof message.data === "string")
+  if ((message.type === "stdin" || message.type === "x-socket-data") && typeof message.data === "string")
     message.data = new Uint8Array(Buffer.from(message.data, "base64"))
   return message
 }

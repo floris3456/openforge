@@ -4,6 +4,7 @@ import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import fs from "node:fs"
 import { posix } from "node:path"
+import { Duplex } from "node:stream"
 import {
   Cause,
   Clock,
@@ -108,6 +109,11 @@ export interface Interface {
     process: Machine.ProcessID,
     owner: Owner,
   ) => Effect.Effect<void, never, Scope.Scope>
+  /**
+   * A connection to a socket on the machine (its terminal program's), carried by the link that is up: it fails at once
+   * when none is, and ends with that link.
+   */
+  readonly socket: (id: Environment.ID, path: string) => Duplex
   /** Watches on the machine until the scope closes, on every link that comes up, telling `listener` what changed. */
   readonly watch: (
     id: Environment.ID,
@@ -165,6 +171,51 @@ export const split = (command: string) => {
   return words
 }
 
+/** A connection to a socket on the machine, carried by the link (`x-socket`): what `net.Socket` gives for a local one. */
+class Tunnel extends Duplex {
+  /** Set once the machine side has gone: closing then sends nothing. */
+  private gone = false
+
+  constructor(
+    readonly sid: string,
+    private readonly send: (message: MachineExtension.ToWorkerAny) => void,
+    private readonly forget: () => void,
+  ) {
+    super({ allowHalfOpen: false })
+  }
+
+  /** The machine connected it. */
+  opened() {
+    this.emit("connect")
+  }
+
+  /** The machine side ended it, failing with `message` when given. */
+  ended(message?: string) {
+    this.gone = true
+    if (message !== undefined) return void this.destroy(new Error(message))
+    this.push(null)
+  }
+
+  /** As `net.Socket`'s: the link, not this connection, keeps the service running. */
+  unref() {
+    return this
+  }
+
+  override _read() {}
+
+  override _write(chunk: Buffer, _encoding: BufferEncoding, callback: (error?: Error | null) => void) {
+    if (!this.gone) this.send({ type: "x-socket-data", sid: this.sid, data: new Uint8Array(chunk) })
+    callback()
+  }
+
+  override _destroy(error: Error | null, callback: (error?: Error | null) => void) {
+    this.forget()
+    if (!this.gone) this.send({ type: "x-socket-close", sid: this.sid })
+    this.gone = true
+    callback(error)
+  }
+}
+
 interface Up {
   readonly hello: Machine.Hello
   readonly send: (message: MachineExtension.ToWorkerAny) => void
@@ -183,6 +234,8 @@ interface Entry {
   instance?: Machine.Instance
   readonly pending: Map<number, Deferred.Deferred<MachineExtension.Reply, Failed>>
   readonly owned: Map<Machine.ProcessID, Owner>
+  /** Connections to sockets on the machine, by their names on the link; they end with it. */
+  readonly sockets: Map<string, Tunnel>
   readonly watches: Map<
     string,
     {
@@ -217,6 +270,7 @@ const layer = (options: Options) =>
         next: Deferred.makeUnsafe(),
         pending: new Map(),
         owned: new Map(),
+        sockets: new Map(),
         watches: new Map(),
       })
 
@@ -394,6 +448,9 @@ const layer = (options: Options) =>
                   return
                 }
                 if (message.type === "watch-failed" || message.type === "pong") return
+                if (message.type === "x-socket-open") return current.sockets.get(message.sid)?.opened()
+                if (message.type === "x-socket-data") return void current.sockets.get(message.sid)?.push(message.data)
+                if (message.type === "x-socket-closed") return current.sockets.get(message.sid)?.ended(message.message)
                 const owner = "id" in message ? current.owned.get(message.id) : undefined
                 if (owner) return owner.receive(message)
                 // A lasting process no one has taken up yet is asked for again from where it was, once someone does.
@@ -463,6 +520,9 @@ const layer = (options: Options) =>
                   ),
                 )
                 current.pending.clear()
+                const sockets = [...current.sockets.values()]
+                current.sockets.clear()
+                sockets.forEach((socket) => socket.ended("the machine's link ended"))
               }),
             ),
           ),
@@ -540,7 +600,7 @@ const layer = (options: Options) =>
 
       const call: Interface["call"] = (id, request) =>
         Effect.gen(function* () {
-          const path = "path" in request ? request.path : (request.options.cwd ?? "")
+          const path = "path" in request ? request.path : "options" in request ? (request.options.cwd ?? "") : ""
           const up = yield* ready(id).pipe(Effect.mapError((cause) => new Failed({ path, cause })))
           const current = entries.get(id)!
           const sent = ++req
@@ -638,7 +698,12 @@ const layer = (options: Options) =>
             return
           if (previous?.supervisor) yield* Fiber.interrupt(previous.supervisor)
           // What is owned and watched there carries over to the new command, which may reach the same worker.
-          entries.set(id, previous ? { ...entry(argv), owned: previous.owned, watches: previous.watches } : entry(argv))
+          entries.set(
+            id,
+            previous
+              ? { ...entry(argv), owned: previous.owned, sockets: previous.sockets, watches: previous.watches }
+              : entry(argv),
+          )
         }),
         get: (id) => entries.get(id)?.argv,
         remove: Effect.fn("MachineCommand.remove")(function* (id) {
@@ -672,6 +737,24 @@ const layer = (options: Options) =>
             }),
             () => Effect.sync(() => entries.get(id)?.owned.delete(process)),
           ),
+        socket: (id, path) => {
+          const current = entries.get(id)
+          const sid = crypto.randomUUID()
+          const tunnel: Tunnel = new Tunnel(
+            sid,
+            (message) => current?.up?.send(message),
+            () => {
+              if (current?.sockets.get(sid) === tunnel) current.sockets.delete(sid)
+            },
+          )
+          if (!current?.up) {
+            process.nextTick(() => tunnel.ended(`${id} is not connected`))
+            return tunnel
+          }
+          current.sockets.set(sid, tunnel)
+          current.up.send({ type: "x-socket", sid, path })
+          return tunnel
+        },
         watch: (id, target, listener) =>
           Effect.acquireRelease(
             Effect.sync(() => {

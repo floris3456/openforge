@@ -5,7 +5,7 @@ import { Global } from "@opencode/util/global"
 import { Added, Removed, Updated, type ReadResult } from "@opencode/schema/persistent-pty"
 import { Pty } from "@opencode/schema/pty"
 import { Session } from "@opencode/schema/session"
-import { Context, Effect, Layer, Scope, Semaphore } from "effect"
+import { Context, Duration, Effect, FiberSet, Layer, Scope, Semaphore } from "effect"
 import { Bus } from "../bus.js"
 import { Environment } from "../environment/index.js"
 import { PersistentPty } from "../persistent-pty/index.js"
@@ -187,6 +187,72 @@ const layer = (options?: PersistentPty.Options) =>
       )
       const machines = new Map<string, PersistentPty.Interface>()
       const building = Semaphore.makeUnsafe(1)
+      const runFork = yield* FiberSet.makeRuntime()
+
+      /**
+       * A client's attachment to a machine's terminal that lasts through a dropped link, as the terminal does: when its
+       * connection ends with the link, it is taken up again from the last byte that arrived once the link is back, and
+       * what was printed meanwhile follows. The client sees a pause. It ends for good when the terminal exits or goes.
+       */
+      const lasting = (
+        service: PersistentPty.Interface,
+        id: Pty.ID,
+        input: Parameters<PersistentPty.Interface["attach"]>[1],
+      ) =>
+        Effect.gen(function* () {
+          let cursor = input.cursor
+          let exited = false
+          let detached = false
+          let current: PersistentPty.Attachment | undefined
+          const onEvent: typeof input.onEvent = (event) => {
+            if (event.type === "output") cursor = event.end
+            if (event.type === "exited") exited = true
+            input.onEvent(event)
+          }
+          const onEnd = () => {
+            if (detached) return
+            if (exited) return input.onEnd()
+            runFork(again)
+          }
+          const again: Effect.Effect<void> = Effect.gen(function* () {
+            while (!detached) {
+              const next = yield* service.attach(id, { ...input, cursor, onEvent, onEnd }).pipe(
+                Effect.map((attachment) => ({ attachment })),
+                Effect.catchTags({
+                  "PersistentPty.NotFoundError": () => Effect.succeed({ gone: true as const }),
+                  // The link isn't back yet: each try already waits for it as a call does.
+                  "PersistentPty.UnavailableError": () =>
+                    Effect.sleep(Duration.seconds(1)).pipe(Effect.as({ retry: true as const })),
+                }),
+              )
+              if ("gone" in next) return input.onEnd()
+              if (!("attachment" in next)) continue
+              const attachment = next.attachment
+              if (detached) return attachment.detach()
+              current = attachment
+              if (attachment.replay.data.length > 0)
+                onEvent({
+                  type: "output",
+                  start: Math.max(attachment.replay.requestedOffset, attachment.replay.availableOffset),
+                  end: attachment.replay.endOffset,
+                  data: attachment.replay.data,
+                })
+              cursor = Math.max(cursor, attachment.replay.endOffset)
+              attachment.activate()
+              return
+            }
+          })
+          const first = yield* service.attach(id, { ...input, onEvent, onEnd })
+          current = first
+          cursor = first.replay.endOffset
+          return {
+            ...first,
+            detach: () => {
+              detached = true
+              current?.detach()
+            },
+          }
+        })
 
       const on = (machine: string) =>
         Effect.suspend(() => {
@@ -296,7 +362,8 @@ const layer = (options?: PersistentPty.Options) =>
         attach: (id, input) =>
           byID(
             id,
-            (service, id) => service.attach(id, input),
+            // The service's own terminals end with their connection, as upstream's do.
+            (service, inner) => (service === local ? service.attach(inner, input) : lasting(service, inner, input)),
             (machine, attachment) => ({ ...attachment, info: outerInfo(machine, attachment.info) }),
           ),
         shutdown: local.shutdown,

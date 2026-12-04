@@ -242,6 +242,7 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
         // Attached as the TUI attaches, what it types runs on the machine.
         const output: Uint8Array[] = []
         const seen = () => Buffer.concat(output).toString("utf8")
+        let ended = 0
         const attachment = yield* pty.attach(terminal.id, {
           cursor: 0,
           attachmentID: "tui",
@@ -249,7 +250,7 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
           onEvent: (event) => {
             if (event.type === "output") output.push(event.data)
           },
-          onEnd: () => undefined,
+          onEnd: () => void ended++,
         })
         attachment.activate()
         yield* pty.write(terminal.id, "echo on-$(hostname) in $(pwd)\n", "tui")
@@ -257,13 +258,28 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
           Effect.sync(() => seen().includes(`on-${machine!.name} in /tmp/chat`)),
           "output from the machine",
         )
-        attachment.detach()
         expect(yield* Effect.promise(() => machine!.sh("ps -eo args"))).toContain("opencode-pty daemon")
 
-        // The link drops; the terminal is still there once it is back.
+        // The link drops while a command prints: the attachment lasts, and once the link is back it gets what was
+        // printed meanwhile and what is typed after, as the TUI's pane would.
+        yield* pty.write(terminal.id, "for i in 1 2 3 4; do echo tick-$i; sleep 1; done\n", "tui")
+        yield* eventually(
+          Effect.sync(() => seen().includes("tick-1")),
+          "the first tick",
+        )
         yield* commands.drop(Environment.ID.make("box"))
-        yield* Effect.sleep("1 second")
+        yield* eventually(
+          Effect.sync(() => seen().includes("tick-4")),
+          "the ticks printed while the link was down",
+        )
+        yield* pty.write(terminal.id, "echo after-$((6*7))\n", "tui")
+        yield* eventually(
+          Effect.sync(() => seen().includes("after-42")),
+          "output typed after the link came back",
+        )
+        expect(ended).toBe(0)
         expect((yield* pty.get(terminal.id)).status).toBe("running")
+        attachment.detach()
 
         // The service stops; the next one finds the same terminal, with what it showed, and types into it.
         yield* Scope.close(first, Exit.void)

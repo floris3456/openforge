@@ -258,8 +258,41 @@ export function TerminalPane(props: {
       // The removal event arrives separately; keep the terminal visible until then.
       if (!exited) setFailure("Terminal disconnected")
       if (focused) props.onDisconnect?.()
+      if (!exited) void reconnect()
     })
     socket = next
+  }
+
+  // openforge: the terminal outlives its connection (the service restarting, a machine's link dropping), so try again
+  // until the service has it, then restore it from a snapshot as on opening. A terminal that is gone takes its pane away.
+  let reconnecting = false
+  async function reconnect() {
+    if (reconnecting) return
+    reconnecting = true
+    try {
+      for (let wait = 1000; !disposed; wait = Math.min(wait * 2, 10_000)) {
+        await new Promise((resolve) => setTimeout(resolve, wait))
+        if (disposed) return
+        const found = await client.api.experimental.persistentPty.get({ ptyID: props.ptyID }).then(
+          () => true,
+          () => false,
+        )
+        if (!found || disposed) continue
+        attached = false
+        controller = false
+        restored = false
+        stream.length = 0
+        setFailure(undefined)
+        const failed = await connect().then(
+          () => undefined,
+          (error) => errorMessage(error),
+        )
+        if (!failed) return
+        setFailure(failed)
+      }
+    } finally {
+      reconnecting = false
+    }
   }
 
   return (

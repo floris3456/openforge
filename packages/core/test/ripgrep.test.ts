@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Effect } from "effect"
+import { Context, Effect, Layer } from "effect"
+import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Environment } from "@opencode/core/environment/index"
@@ -264,4 +265,52 @@ describe("RipgrepBinary.verify", () => {
       "ripgrep download ripgrep.tar.gz failed SHA-256 verification",
     )
   })
+})
+
+describe("RipgrepBinary.pinned", () => {
+  it.live("is the pinned release's own build even with another ripgrep on PATH: the one a machine is brought", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const name = process.platform === "win32" ? "rg.exe" : "rg"
+      const bin = path.join(tmp.path, "bin")
+      const elsewhere = path.join(tmp.path, "path")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(bin, { recursive: true })
+        await fs.mkdir(elsewhere, { recursive: true })
+        await fs.writeFile(path.join(bin, name), "pinned build")
+        await fs.writeFile(path.join(elsewhere, name), '#!/bin/sh\nexec /somewhere/rg "$@"\n', { mode: 0o755 })
+      })
+      // A system ripgrep first on PATH, as a distribution's (or a wrapper script) would be.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const before = process.env.PATH
+          process.env.PATH = [elsewhere, before].join(path.delimiter)
+          return before
+        }),
+        (before) => Effect.sync(() => void (process.env.PATH = before)),
+      )
+      // A memo map of its own: the file's other tests built RipgrepBinary over another Global.
+      const context = yield* Layer.buildWithMemoMap(
+        AppNodeBuilder.build(RipgrepBinary.node, [
+          Global.node.replace(
+            Global.layerWith({
+              data: tmp.path,
+              cache: tmp.path,
+              config: tmp.path,
+              state: tmp.path,
+              tmp: tmp.path,
+              bin,
+              log: tmp.path,
+              repos: tmp.path,
+            }),
+          ),
+        ]),
+        Layer.makeMemoMapUnsafe(),
+        yield* Effect.scope,
+      )
+      const ripgrep = Context.get(context, RipgrepBinary.Service)
+      expect(yield* ripgrep.filepath).toBe(path.join(elsewhere, name))
+      expect(yield* ripgrep.pinned!).toBe(path.join(bin, name))
+    }),
+  )
 })

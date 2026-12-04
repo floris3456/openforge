@@ -98,7 +98,7 @@ export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>
           return yield* response(
             tickets.issue({
               ptyID: ctx.params.ptyID,
-              directory: location.directory,
+              directory: Location.ref(location).directory,
               workspaceID: location.workspaceID,
             }),
           )

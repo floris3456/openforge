@@ -2,12 +2,15 @@ export * as MachineInstructions from "./instructions.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Schema } from "effect"
+import { Environment } from "../environment/index.js"
 import { Flag } from "../flag.js"
 import { Instructions } from "../instructions/index.js"
+import { MachineCommand } from "./command.js"
 import { Machines } from "./machines.js"
 
 // An online and an offline machine are one entry, so a connection that drops and returns appends nothing; a call on an
-// offline machine says so. Only a machine that needs someone to act, one not yet joined or refused, is listed apart.
+// offline machine says so. Only a machine that needs someone to act, one not yet joined or refused, is listed apart:
+// one reached by a command needs no join, so it is usable while its link reconnects.
 const Entry = Schema.Struct({ name: Schema.String, availability: Schema.Literals(["usable", "needs-you"]) })
 type Entry = typeof Entry.Type
 
@@ -24,7 +27,7 @@ const render = (entries: ReadonlyArray<Entry>) => {
       ? []
       : [
           `Other machines are available: ${usable.join(", ")}.`,
-          `Name one in a path, as in ${usable[0]}:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob cannot search another machine; run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.`,
+          `Name one in a path, as in ${usable[0]}:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob search a machine that has ripgrep; where they say search is unavailable, run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.`,
         ]),
     ...(blocked.length === 0 ? [] : [`These machines ${NEEDS_YOU}: ${blocked.join(", ")}.`]),
   ].join("\n")
@@ -66,6 +69,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const flags = yield* Flag.Service
     const machines = yield* Machines.Service
+    const commands = yield* MachineCommand.Service
 
     return Service.of({
       load: Effect.fn("MachineInstructions.load")(function* () {
@@ -74,7 +78,10 @@ const layer = Layer.effect(
             (machine): Entry => ({
               name: machine.id,
               availability:
-                machine.status.type === "unpaired" || machine.status.type === "incompatible" ? "needs-you" : "usable",
+                machine.status.type === "incompatible" ||
+                (machine.status.type === "unpaired" && commands.get(Environment.ID.make(machine.id)) === undefined)
+                  ? "needs-you"
+                  : "usable",
             }),
           )
           .toSorted((left, right) => left.name.localeCompare(right.name))
@@ -96,4 +103,4 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [Flag.node, Machines.node] })
+export const node = makeLocationNode({ service: Service, layer, deps: [Flag.node, Machines.node, MachineCommand.node] })

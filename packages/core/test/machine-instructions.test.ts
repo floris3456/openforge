@@ -7,6 +7,7 @@ import { Environment } from "@opencode/core/environment/index"
 import { Flag } from "@opencode/core/flag"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Join } from "@opencode/core/machine/join"
+import { MachineCommand } from "@opencode/core/machine/command"
 import { MachineInstructions } from "@opencode/core/machine/instructions"
 import { Machines } from "@opencode/core/machine/machines"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -19,10 +20,17 @@ const usable = (name: string) => ({ name, availability: "usable" })
 
 const flag = (overrides: string) => Flag.node.replace(Flag.testLayer([], { overrides }))
 
-const layer = (overrides: string, list: () => Machines.Info[]) =>
+const layer = (overrides: string, list: () => Machines.Info[], commanded: ReadonlyArray<string> = []) =>
   AppNodeBuilder.build(MachineInstructions.node, [
     flag(overrides),
     Machines.node.replace(Layer.mock(Machines.Service, { list: () => Effect.succeed(list()) })),
+    MachineCommand.node.replace(
+      Layer.mock(MachineCommand.Service, {
+        get: (id) => (commanded.includes(id) ? ["ssh", id] : undefined),
+        state: () => undefined,
+        send: () => false,
+      }),
+    ),
   ])
 
 const load = Effect.gen(function* () {
@@ -68,7 +76,7 @@ describe("MachineInstructions", () => {
       expect(initialized.text).toBe(
         [
           "Other machines are available: box, pro.",
-          "Name one in a path, as in box:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob cannot search another machine; run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.",
+          "Name one in a path, as in box:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob search a machine that has ripgrep; where they say search is unavailable, run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.",
         ].join("\n"),
       )
     }).pipe(Effect.provide(layer("machines", () => [machine("pro"), machine("box")]))),
@@ -99,6 +107,22 @@ describe("MachineInstructions", () => {
     }).pipe(Effect.provide(layer("machines", () => machines)))
   })
 
+  it.effect("counts a machine reached by a command as usable while its link is down: it needs no join", () => {
+    let status: Machines.Info["status"] = { type: "unpaired" }
+    return Effect.gen(function* () {
+      const initialized = yield* load.pipe(Effect.flatMap(readInitial))
+      expect(initialized.values).toEqual({ "core/machines/v2": [usable("box")] })
+      status = { type: "online", os: "linux", arch: "x64" }
+      expect((yield* readUpdate(yield* load, initialized)).changed).toBe(false)
+      status = { type: "unpaired" }
+      expect((yield* readUpdate(yield* load, initialized)).changed).toBe(false)
+    }).pipe(
+      Effect.provide(
+        layer("machines", () => [Machines.Info.make({ id: Environment.ID.make("box"), status })], ["box"]),
+      ),
+    )
+  })
+
   it.effect("lists the real machines and appends nothing when one connects or its connection is lost", () =>
     Effect.gen(function* () {
       const machines = yield* Machines.Service
@@ -116,7 +140,7 @@ describe("MachineInstructions", () => {
         [
           "The available machines have changed. This list supersedes the previous available machines list.",
           "Other machines are available: gpu.",
-          "Name one in a path, as in gpu:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob cannot search another machine; run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.",
+          "Name one in a path, as in gpu:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob search a machine that has ripgrep; where they say search is unavailable, run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.",
           "These machines can't be used until someone acts on that machine or this server: pro.",
         ].join("\n"),
       )

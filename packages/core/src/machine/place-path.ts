@@ -1,6 +1,5 @@
 export * as MachinePlacePath from "./place-path.js"
 
-import os from "node:os"
 import path from "node:path"
 
 // Kept free of other openforge modules: the Location, its environment and the database's path columns read it.
@@ -22,7 +21,8 @@ export const isMachinePath = (directory: string) => parse(directory) !== undefin
 
 /**
  * The service's own folders: on a Location on a machine, a path inside one stays on the service's disk (its config,
- * the shell output and tool output it keeps, its temp files), and every other path is the machine's.
+ * the shell output and tool output it keeps, its temp files), and every other path is the machine's. The system's
+ * temp folder isn't one: it is /tmp on both computers, and a folder there on the machine is the machine's.
  */
 export const roots = (global: {
   readonly data: string
@@ -32,7 +32,7 @@ export const roots = (global: {
   readonly tmp: string
   readonly bin: string
   readonly log: string
-}) => [global.data, global.cache, global.config, global.state, global.tmp, global.bin, global.log, os.tmpdir()]
+}) => [global.data, global.cache, global.config, global.state, global.tmp, global.bin, global.log]
 
 /**
  * The folder openforge keeps its own files in on a machine (the worker, ripgrep, snapshots, temp files): apart from

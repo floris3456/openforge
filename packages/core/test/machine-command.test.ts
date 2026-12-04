@@ -136,22 +136,31 @@ describe("machine command", () => {
   )
 
   it.live(
-    "brings this release's worker beside another release's",
+    "brings this release's worker, and removes another release's that nothing runs from any more",
     () =>
       Effect.gen(function* () {
         const machine = yield* setup()
-        const old = path.join(machine.home, ".local", "share", "openforge-worker", "test-0", "openforge")
+        const workers = path.join(machine.home, ".local", "share", "openforge-worker")
+        const unused = path.join(workers, "test-0", "openforge")
+        const busy = path.join(workers, "test-2", "openforge")
+        const kept = path.join(workers, "snapshot", "keep")
         yield* Effect.promise(async () => {
-          await fs.mkdir(path.dirname(old), { recursive: true })
-          await fs.writeFile(old, "#!/bin/sh\nexit 9\n", { mode: 0o755 })
+          for (const file of [unused, busy, kept]) await fs.mkdir(path.dirname(file), { recursive: true })
+          await fs.writeFile(unused, "#!/bin/sh\nexit 9\n", { mode: 0o755 })
+          await fs.writeFile(busy, "#!/bin/sh\nsleep 30\n", { mode: 0o755 })
+          await fs.writeFile(kept, "")
         })
+        // Another service's release, still running there (its daemon, or a command it started).
+        const running = Bun.spawn([busy], { stdout: "ignore", stderr: "ignore" })
+        yield* Effect.addFinalizer(() => Effect.sync(() => running.kill()))
         yield* machine.command.set(machine.id, standIn(machine.root))
         const environment = yield* machine.command.environment(machine.id)
         yield* environment!.files.mkdir(path.join(machine.home, "made"))
         expect(yield* Effect.promise(() => fs.exists(path.join(machine.home, "made")))).toBe(true)
-        // The other release's binary, which would fail, stays as it was beside this release's.
-        expect(yield* Effect.promise(() => fs.readFile(old, "utf8"))).toBe("#!/bin/sh\nexit 9\n")
-        expect(yield* Effect.promise(() => fs.exists(old.replace("test-0", "test-1")))).toBe(true)
+        expect(yield* Effect.promise(() => fs.exists(path.join(workers, "test-1", "openforge")))).toBe(true)
+        expect(yield* Effect.promise(() => fs.exists(path.dirname(unused)))).toBe(false)
+        expect(yield* Effect.promise(() => fs.readFile(busy, "utf8"))).toBe("#!/bin/sh\nsleep 30\n")
+        expect(yield* Effect.promise(() => fs.exists(kept))).toBe(true)
       }),
     60_000,
   )

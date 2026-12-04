@@ -283,7 +283,7 @@ const layer = Layer.effect(
         Model.Event.Updated,
         {},
         {
-          location: { directory: location.directory, workspaceID: location.workspaceID },
+          location: Location.ref(location),
         },
       )
     })

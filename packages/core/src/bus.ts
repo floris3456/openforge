@@ -530,10 +530,7 @@ export function configured(options?: Options) {
             const serviceLocation = Option.getOrUndefined(yield* Effect.serviceOption(Location.Service))
             const location = options?.global
               ? undefined
-              : (options?.location ??
-                (serviceLocation
-                  ? { directory: serviceLocation.directory, workspaceID: serviceLocation.workspaceID }
-                  : undefined))
+              : (options?.location ?? (serviceLocation ? Location.ref(serviceLocation) : undefined))
             return {
               id: options?.id ?? Event.ID.create(),
               created: yield* Clock.currentTimeMillis,
@@ -735,7 +732,8 @@ export function configured(options?: Options) {
               Effect.map((location) =>
                 Option.match(location, {
                   onNone: () => stream,
-                  onSome: (location) => {
+                  onSome: (service) => {
+                    const location = Location.ref(service)
                     const matches = (ref: Location.Ref) =>
                       ref.directory === location.directory && ref.workspaceID === location.workspaceID
                     return stream.pipe(

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
+import os from "node:os"
 import path from "node:path"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect"
 import { Global } from "@opencode/util/global"
@@ -110,8 +111,8 @@ const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, databas
     ],
   )
 
-/** The Location `box:/work/app`, its machine added with the container's command. */
-const onMachine = <A, E, R>(body: Effect.Effect<A, E, R>) =>
+/** The Location `box:/work/app` (or another folder there), its machine added with the container's command. */
+const onMachine = <A, E, R>(body: Effect.Effect<A, E, R>, directory = "/work/app") =>
   Effect.gen(function* () {
     const machines = yield* Machines.Service
     const commands = yield* MachineCommand.Service
@@ -121,7 +122,7 @@ const onMachine = <A, E, R>(body: Effect.Effect<A, E, R>) =>
     yield* commands.set(id, machine!.command)
     const locations = yield* LocationServiceMap.Service
     return yield* body.pipe(
-      Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make("box:/work/app") }))),
+      Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(`box:${directory}`) }))),
     )
   })
 
@@ -223,6 +224,32 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine", () =>
         )
       }).pipe(Effect.provide(services())),
     240_000,
+  )
+
+  it.live(
+    "acts there in a folder whose path is the service's temp folder's, such as one in /tmp",
+    () =>
+      Effect.gen(function* () {
+        // The service's temp folder is often /tmp, as the machine's is: the machine's folder is still the machine's.
+        const directory = path.posix.join(os.tmpdir(), `machine-scratch-${crypto.randomUUID()}`)
+        yield* Effect.promise(() =>
+          machine!.sh(`mkdir -p ${directory} && printf 'only on the box\\n' > ${directory}/a.txt`),
+        )
+        yield* onMachine(
+          Effect.gen(function* () {
+            const read = yield* tool("read", { path: "a.txt" })
+            expect(read).toMatchObject({ status: "completed" })
+            expect(output(read)).toContain("only on the box")
+            expect((yield* tool("write", { path: "b.txt", content: "written there\n" })).status).toBe("completed")
+            expect(yield* Effect.promise(() => machine!.sh(`cat ${directory}/b.txt`))).toBe("written there\n")
+            const shell = yield* tool("shell", { command: "hostname; pwd" })
+            expect(output(shell)).toContain(machine!.name)
+            expect(output(shell)).toContain(directory)
+          }),
+          directory,
+        )
+      }).pipe(Effect.provide(services())),
+    180_000,
   )
 
   it.live(

@@ -384,28 +384,28 @@ describe.skipIf(!PersistentPty.available)("PersistentPty resize", () => {
             yield* until(pty.snapshot(counting.id).pipe(Effect.map((snapshot) => snapshot.text.includes("n-40"))))
 
             const snapshot = yield* pty.snapshot(counting.id)
-            let checkpoint: Uint8Array | undefined
-            const after: Uint8Array[] = []
+            // What the pane draws: after each resize, a reset and its checkpoint, then the output after it.
+            let drawn: Uint8Array[] | undefined
             const attachment = yield* pty.attach(counting.id, {
               cursor: snapshot.info.output.tail,
               attachmentID: "pane",
               role: "observer",
               onEvent: (event) => {
-                if (event.type === "resized") checkpoint = event.checkpoint
-                if (event.type === "output" && checkpoint) after.push(event.data)
+                if (event.type === "resized") drawn = [event.checkpoint]
+                if (event.type === "output") drawn?.push(event.data)
               },
               onEnd: () => {},
             })
             attachment.activate()
             yield* pty.resize(counting.id, next.cols, next.rows)
-            yield* until(Effect.sync(() => checkpoint !== undefined))
+            yield* until(Effect.sync(() => drawn !== undefined))
             yield* Effect.promise(() => Bun.write(go, ""))
-            yield* until(Effect.sync(() => Buffer.concat(after).toString("utf8").includes("n-45")))
+            yield* until(Effect.sync(() => Buffer.concat(drawn!).toString("utf8").includes("n-45")))
             attachment.detach()
 
-            // What the pane draws: the resize's checkpoint, then the output after it, into a terminal of the new size.
+            // Played back into a terminal of the new size.
             const shown = path.join(directory.path, "shown")
-            yield* Effect.promise(() => Bun.write(shown, Buffer.concat([checkpoint!, ...after])))
+            yield* Effect.promise(() => Bun.write(shown, Buffer.concat(drawn!)))
             const pane = yield* pty.create(owner.id, {
               command: "/bin/sh",
               args: ["-c", `cat ${shown}; sleep 30`],
@@ -424,7 +424,7 @@ describe.skipIf(!PersistentPty.available)("PersistentPty resize", () => {
     )
 
   it.live(
-    "redraws a screen resized while its output goes on, every line once",
+    "redraws a screen resized while its output goes on, every line once, and passes every byte of that output on",
     () =>
       Effect.gen(function* () {
         const directory = yield* tmpdirScoped()
@@ -451,15 +451,19 @@ describe.skipIf(!PersistentPty.available)("PersistentPty resize", () => {
           yield* until(pty.snapshot(counting.id).pipe(Effect.map((snapshot) => snapshot.text.includes("n-40"))))
 
           const snapshot = yield* pty.snapshot(counting.id)
-          let checkpoint: Uint8Array | undefined
-          const after: Uint8Array[] = []
+          // What the pane draws, as above, and every piece of output as it came: each starts where the last ended.
+          let drawn: Uint8Array[] | undefined
+          const pieces: Array<{ start: number; end: number }> = []
           const attachment = yield* pty.attach(counting.id, {
             cursor: snapshot.info.output.tail,
             attachmentID: "pane",
             role: "observer",
             onEvent: (event) => {
-              if (event.type === "resized") checkpoint = event.checkpoint
-              if (event.type === "output" && checkpoint) after.push(event.data)
+              if (event.type === "resized") drawn = [event.checkpoint]
+              if (event.type === "output") {
+                drawn?.push(event.data)
+                pieces.push({ start: event.start, end: event.end })
+              }
             },
             onEnd: () => {},
           })
@@ -467,12 +471,14 @@ describe.skipIf(!PersistentPty.available)("PersistentPty resize", () => {
           yield* Effect.promise(() => Bun.write(go, ""))
           yield* Effect.sleep("200 millis")
           yield* pty.resize(counting.id, 60, 20)
-          yield* until(Effect.sync(() => checkpoint !== undefined))
-          yield* until(Effect.sync(() => Buffer.concat(after).toString("utf8").includes("n-100")))
+          yield* until(Effect.sync(() => drawn !== undefined))
+          yield* until(Effect.sync(() => Buffer.concat(drawn!).toString("utf8").includes("n-100")))
           attachment.detach()
+          expect(pieces[0]?.start).toBe(snapshot.info.output.tail)
+          expect(pieces.filter((piece, index) => index > 0 && piece.start !== pieces[index - 1]!.end)).toEqual([])
 
           const shown = path.join(directory.path, "shown")
-          yield* Effect.promise(() => Bun.write(shown, Buffer.concat([checkpoint!, ...after])))
+          yield* Effect.promise(() => Bun.write(shown, Buffer.concat(drawn!)))
           const pane = yield* pty.create(owner.id, {
             command: "/bin/sh",
             args: ["-c", `cat ${shown}; sleep 30`],

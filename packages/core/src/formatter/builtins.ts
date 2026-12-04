@@ -20,9 +20,11 @@ export function make(input: {
   readonly npm: Npm.Interface
   readonly processes: AppProcess.Interface
   readonly bin: string
+  /** openforge: finds an executable where the formatters run, when that is not the service's computer. */
+  readonly which?: (name: string) => string | null
 }) {
   const disabled = false as const
-  const findExecutable = (name: string) => which(name, undefined, input.bin)
+  const findExecutable = (name: string) => (input.which ? input.which(name) : which(name, undefined, input.bin))
   const findUp = (target: string) => input.fs.findUp(target, input.directory, input.worktree)
   const readText = (file: string) => input.fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""))
   const commandOutput = (command: string[]) =>

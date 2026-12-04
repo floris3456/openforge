@@ -65,6 +65,10 @@ beforeAll(async () => {
       "printf -- '---\\ndescription: Says hi on the box\\n---\\nSay hi.\\n' > .opencode/command/hi.md",
       "printf -- '---\\nname: hello\\ndescription: Greets from the box\\n---\\nGreet.\\n' > .opencode/skills/hello/SKILL.md",
       "printf 'export const needle = 1\\n' > src/a.ts",
+      // Formatting is on in the project's config, read there, with a formatter only the machine has.
+      `printf '{"formatter": true}\\n' > opencode.json`,
+      'printf \'#!/bin/sh\\n[ "$1" = -w ] && printf "formatted on the box\\\\n" > "$2"\\n\' > /usr/local/bin/shfmt',
+      "chmod +x /usr/local/bin/shfmt",
       "git add -A",
       "git -c user.name=t -c user.email=t@example.com commit -qm init",
       "mkdir -p /root/.claude && printf 'Remote user rules\\n' > /root/.claude/CLAUDE.md",
@@ -204,6 +208,9 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine", () =>
             const grep = yield* tool("grep", { pattern: "needle" })
             expect(grep).toMatchObject({ status: "completed" })
             expect(output(grep)).toContain("a.ts")
+            const write = yield* tool("write", { path: "run.sh", content: "echo   hi\n" })
+            expect(write).toMatchObject({ status: "completed" })
+            expect(yield* Effect.promise(() => machine!.sh("cat /work/app/run.sh"))).toBe("formatted on the box\n")
             const shell = yield* tool("shell", { command: "hostname; cat /etc/debian_version; pwd" })
             expect(shell).toMatchObject({ status: "completed" })
             expect(output(shell)).toContain(machine!.name)

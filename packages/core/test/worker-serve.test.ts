@@ -1,0 +1,309 @@
+import { describe, expect, test } from "bun:test"
+import fs from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { MachineExtension } from "../src/machine/extension"
+import { createStdioFrameDecoder, encodeStdioFrame } from "../src/machine/worker-client"
+import { type Hello, ProcessID } from "../src/machine/wire"
+import { WorkerPaths } from "../src/machine/worker/paths"
+import { WorkerServe } from "../src/machine/worker/serve"
+import { Result } from "effect"
+import { tmpdir } from "./fixture/tmpdir"
+
+type Message = MachineExtension.FromWorkerAny | Hello
+
+// Spec, section 2: the worker does the chat's file work, runs its commands and terminals, watches files, and keeps its
+// processes when the link drops. These drive it in-process through a link of plain callbacks.
+
+const link = () => {
+  const messages: Message[] = []
+  const state = { closed: false }
+  return {
+    messages,
+    state,
+    end: { send: (message: Message) => void messages.push(message), close: () => void (state.closed = true) },
+    /** Waits, by a deadline, for a message that `match` accepts after `from`. */
+    until: async <T extends Message>(match: (message: Message) => message is T, from = 0) => {
+      const deadline = Date.now() + 10_000
+      while (Date.now() < deadline) {
+        const found = messages.slice(from).find(match)
+        if (found) return found
+        await Bun.sleep(5)
+      }
+      throw new Error(`no matching message; got ${JSON.stringify(messages.map((message) => message.type))}`)
+    },
+  }
+}
+
+const is =
+  <K extends Message["type"]>(type: K, where: (message: Extract<Message, { type: K }>) => boolean = () => true) =>
+  (message: Message): message is Extract<Message, { type: K }> =>
+    message.type === type && where(message as Extract<Message, { type: K }>)
+
+const text = (messages: Message[], id: ProcessID) =>
+  Buffer.concat(
+    messages.flatMap((message) => (message.type === "output" && message.id === id ? [message.data] : [])),
+  ).toString()
+
+const id = () => ProcessID.make(crypto.randomUUID())
+
+describe("worker", () => {
+  test("says hello with protocol 3 and the machine it runs on", () => {
+    const worker = WorkerServe.make()
+    const wire = link()
+    worker.connect(wire.end)
+    const hello = wire.messages[0] as Hello
+    expect(hello).toMatchObject({ type: "hello", protocol: 3, os: process.platform, arch: process.arch })
+    expect(hello.home).toBe(os.homedir())
+    expect(hello.processes).toEqual([])
+  })
+
+  test("does the file calls with the local file code", async () => {
+    await using tmp = await tmpdir()
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    let req = 0
+    const call = async (message: object) => {
+      const sent = ++req
+      served.receive({ type: "fs", req: sent, ...message } as MachineExtension.ToWorkerAny)
+      return wire.until(is("fs", (reply) => reply.req === sent))
+    }
+    const file = path.join(tmp.path, "a", "b.txt")
+    expect(await call({ call: "write", path: file, bytes: new TextEncoder().encode("hello") })).toMatchObject({
+      ok: true,
+    })
+    expect(await call({ call: "append", path: file, bytes: new TextEncoder().encode(" there") })).toMatchObject({
+      ok: true,
+    })
+    const read = await call({ call: "read", path: file })
+    expect(read.ok && new TextDecoder().decode((read.result as { bytes: Uint8Array }).bytes)).toBe("hello there")
+    expect(await call({ call: "stat", path: file })).toMatchObject({ ok: true, result: { type: "file", size: 11 } })
+    expect(await call({ call: "list", path: path.dirname(file) })).toMatchObject({
+      ok: true,
+      result: [{ name: "b.txt", type: "file" }],
+    })
+    expect(await call({ call: "read", path: path.join(tmp.path, "missing") })).toMatchObject({
+      ok: false,
+      error: { kind: "not_found" },
+    })
+    expect(await call({ call: "list", path: file })).toMatchObject({
+      ok: false,
+      error: { kind: "wrong_kind", actual: "file" },
+    })
+    await call({ call: "move", from: file, to: path.join(tmp.path, "c.txt") })
+    expect(await fs.readFile(path.join(tmp.path, "c.txt"), "utf8")).toBe("hello there")
+    await call({ call: "remove", path: path.join(tmp.path, "a") })
+    expect(await fs.exists(path.join(tmp.path, "a"))).toBe(false)
+  })
+
+  test("answers realpath and glob on the machine", async () => {
+    await using tmp = await tmpdir()
+    await fs.mkdir(path.join(tmp.path, "src"))
+    await fs.writeFile(path.join(tmp.path, "src", "x.ts"), "")
+    await fs.symlink(path.join(tmp.path, "src"), path.join(tmp.path, "link"))
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    served.receive({ type: "x-call", req: 1, call: "realpath", path: path.join(tmp.path, "link") })
+    expect(await wire.until(is("x-reply", (reply) => reply.req === 1))).toMatchObject({
+      ok: true,
+      result: path.join(tmp.path, "src"),
+    })
+    served.receive({ type: "x-call", req: 2, call: "realpath", path: path.join(tmp.path, "nope") })
+    expect(await wire.until(is("x-reply", (reply) => reply.req === 2))).toMatchObject({ ok: false, kind: "not_found" })
+    served.receive({ type: "x-call", req: 3, call: "glob", pattern: "**/*.ts", options: { cwd: tmp.path } })
+    expect(await wire.until(is("x-reply", (reply) => reply.req === 3))).toMatchObject({
+      ok: true,
+      result: ["src/x.ts"],
+    })
+  })
+
+  test("runs a command, its output in order with offsets, then its exit", async () => {
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const run = id()
+    served.receive({
+      type: "start",
+      id: run,
+      argv: ["sh", "-c", "printf one; printf two >&2; printf three; exit 3"],
+      cwd: os.tmpdir(),
+      env: {},
+      stdin: false,
+    })
+    expect(await wire.until(is("started", (message) => message.id === run))).toMatchObject({ pid: expect.any(Number) })
+    const exit = await wire.until(is("exit", (message) => message.id === run))
+    expect(exit).toMatchObject({ code: 3, bytes: 11 })
+    // Two pipes: the order between them is the OS's, the order within each and the offsets are the worker's.
+    const chunks = wire.messages.flatMap((message) => (message.type === "output" && message.id === run ? [message] : []))
+    expect(chunks.map((chunk) => chunk.offset)).toEqual(
+      chunks.map((_, index) => chunks.slice(0, index).reduce((sum, chunk) => sum + chunk.data.length, 0)),
+    )
+    const stream = (name: string) =>
+      Buffer.concat(chunks.flatMap((chunk) => (chunk.stream === name ? [chunk.data] : []))).toString()
+    expect(stream("stdout")).toBe("onethree")
+    expect(stream("stderr")).toBe("two")
+  })
+
+  test("writes stdin and closes it", async () => {
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const run = id()
+    served.receive({ type: "start", id: run, argv: ["cat"], cwd: os.tmpdir(), env: {}, stdin: true })
+    await wire.until(is("started"))
+    served.receive({ type: "stdin", id: run, req: 1, data: new TextEncoder().encode("abc") })
+    expect(await wire.until(is("stdin", (message) => message.req === 1))).toMatchObject({ ok: true })
+    served.receive({ type: "stdin", id: run, req: 2, data: null })
+    expect(await wire.until(is("exit", (message) => message.id === run))).toMatchObject({ code: 0 })
+    expect(text(wire.messages, run)).toBe("abc")
+  })
+
+  test("keeps a process through a dropped link and gives it back to the next one", async () => {
+    await using tmp = await tmpdir()
+    const release = path.join(tmp.path, "go")
+    const worker = WorkerServe.make()
+    const first = link()
+    const served = worker.connect(first.end)
+    const run = id()
+    served.receive({
+      type: "start",
+      id: run,
+      argv: ["sh", "-c", `printf before; while [ ! -e ${release} ]; do sleep 0.02; done; printf after`],
+      cwd: tmp.path,
+      env: {},
+      stdin: false,
+    })
+    await first.until(is("output", (message) => message.id === run))
+    served.closed()
+    expect(worker.idle()).toBe(false)
+    await fs.writeFile(release, "")
+    await Bun.sleep(200)
+
+    const second = link()
+    const again = worker.connect(second.end)
+    const hello = second.messages[0] as Hello
+    expect(hello.instance).toBe((first.messages[0] as Hello).instance)
+    expect(hello.processes).toMatchObject([{ id: run, bytes: 11 }])
+    again.receive({ type: "attach", id: run, from: 6 })
+    expect(await second.until(is("exit", (message) => message.id === run))).toMatchObject({ code: 0, bytes: 11 })
+    expect(text(second.messages, run)).toBe("after")
+    again.receive({ type: "release", id: run })
+    again.closed()
+    expect(worker.idle()).toBe(true)
+  })
+
+  test("a new link replaces the one it served", () => {
+    const worker = WorkerServe.make()
+    const first = link()
+    worker.connect(first.end)
+    worker.connect(link().end)
+    expect(first.state.closed).toBe(true)
+  })
+
+  test("signals a command's process group", async () => {
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const run = id()
+    served.receive({ type: "start", id: run, argv: ["sh", "-c", "sleep 30"], cwd: os.tmpdir(), env: {}, stdin: false })
+    await wire.until(is("started"))
+    served.receive({ type: "kill", id: run, signal: "SIGTERM" })
+    expect(await wire.until(is("exit", (message) => message.id === run))).toMatchObject({
+      code: null,
+      signal: "SIGTERM",
+    })
+  })
+
+  test("runs a terminal", async () => {
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const run = id()
+    served.receive({
+      type: "pty",
+      id: run,
+      argv: ["sh", "-c", 'printf "%s %s" "$TERM" "$(stty size)"'],
+      cwd: os.tmpdir(),
+      env: {},
+      cols: 91,
+      rows: 17,
+    })
+    await wire.until(is("exit", (message) => message.id === run))
+    expect(text(wire.messages, run)).toContain("xterm-256color 17 91")
+  })
+
+  test("answers a ping and watches a folder", async () => {
+    await using tmp = await tmpdir()
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    served.receive({ type: "ping", n: 7 })
+    expect(await wire.until(is("pong"))).toEqual({ type: "pong", n: 7 })
+    served.receive({ type: "watch", id: "w", target: tmp.path, kind: "directory", names: [], ignore: [] })
+    // The subscription starts asynchronously; a file written until an event arrives proves it is live.
+    const deadline = Date.now() + 10_000
+    while (!wire.messages.some(is("watched")) && Date.now() < deadline) {
+      await fs.writeFile(path.join(tmp.path, "seen.txt"), String(Date.now()))
+      await Bun.sleep(50)
+    }
+    const watched = await wire.until(is("watched"))
+    expect(watched.events.some((event) => event.path === path.join(tmp.path, "seen.txt"))).toBe(true)
+    served.receive({ type: "unwatch", id: "w" })
+    await worker.stop()
+  })
+})
+
+describe("worker over its socket", () => {
+  test("a link's relay starts the daemon, and a second link finds the same daemon", async () => {
+    await using tmp = await tmpdir()
+    const entry = path.resolve(import.meta.dir, "../../cli/src/index.ts")
+    const env = { ...process.env, OPENFORGE_WORKER_DIR: path.join(tmp.path, "w") }
+    const open = async () => {
+      const child = Bun.spawn([process.execPath, entry, "worker", "stdio"], {
+        env,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const decoder = createStdioFrameDecoder()
+      const reader = child.stdout.getReader()
+      const frames: Message[] = []
+      const next = async () => {
+        while (frames.length === 0) {
+          const chunk = await reader.read()
+          if (chunk.done) throw new Error(`relay ended: ${await new Response(child.stderr).text()}`)
+          const decoded = decoder.push(chunk.value)
+          if (Result.isFailure(decoded)) throw new Error("bad frame")
+          frames.push(...decoded.success.map((frame) => JSON.parse(new TextDecoder().decode(frame)) as Message))
+        }
+        return frames.shift()!
+      }
+      return { child, next }
+    }
+    const first = await open()
+    const hello = (await first.next()) as Hello
+    expect(hello.type).toBe("hello")
+    first.child.kill()
+    await first.child.exited
+    const second = await open()
+    const again = (await second.next()) as Hello
+    expect(again.instance).toBe(hello.instance)
+    const frame = encodeStdioFrame(new TextEncoder().encode(JSON.stringify({ type: "ping", n: 1 })))
+    if (Result.isFailure(frame)) throw new Error("frame")
+    second.child.stdin.write(frame.success)
+    second.child.stdin.flush()
+    expect(await second.next()).toEqual({ type: "pong", n: 1 })
+    second.child.stdin.end()
+    await second.child.exited
+    // The daemon outlives its links until it has been idle a while; this one is stopped by the test.
+    const files = WorkerPaths.files("local")
+    const pid = Number(await fs.readFile(path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.pid)), "utf8"))
+    process.kill(pid, "SIGTERM")
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline && (await fs.exists(path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.socket)))))
+      await Bun.sleep(20)
+    expect(await fs.exists(path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.socket)))).toBe(false)
+  })
+})

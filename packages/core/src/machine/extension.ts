@@ -1,0 +1,134 @@
+export * as MachineExtension from "./extension.js"
+
+import { Effect, Schema } from "effect"
+import type { Frames } from "./frames.js"
+import { FromWorker, Hello, ProcessID, ToWorker } from "./wire.js"
+
+// openforge's messages beside upstream's wire protocol 3, spoken only between openforge and its own `openforge worker`,
+// which the command link brings in the same release. A side tells them from the protocol's by `type`, so upstream's
+// files stay as they are.
+
+/** A glob as `Glob.scan` takes it, run on the machine. */
+const GlobOptions = Schema.Struct({
+  cwd: Schema.optionalKey(Schema.String),
+  absolute: Schema.optionalKey(Schema.Boolean),
+  include: Schema.optionalKey(Schema.Literals(["file", "all"])),
+  dot: Schema.optionalKey(Schema.Boolean),
+  symlink: Schema.optionalKey(Schema.Boolean),
+  ignore: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+
+const call = { type: Schema.Literal("x-call"), req: Schema.Number }
+
+/** A call answered by one `x-reply` with the same `req`. */
+export const Call = Schema.Union([
+  /** The path with every symlink resolved, failing `not_found` when it does not exist. */
+  Schema.Struct({ ...call, call: Schema.Literal("realpath"), path: Schema.String }),
+  /** The paths matching `pattern`. */
+  Schema.Struct({ ...call, call: Schema.Literal("glob"), pattern: Schema.String, options: GlobOptions }),
+])
+export type Call = typeof Call.Type
+
+export const Reply = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("x-reply"),
+    req: Schema.Number,
+    ok: Schema.Literal(true),
+    result: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("x-reply"),
+    req: Schema.Number,
+    ok: Schema.Literal(false),
+    kind: Schema.Literals(["not_found", "failed"]),
+    message: Schema.String,
+  }),
+])
+export type Reply = typeof Reply.Type
+
+/** A change as the watcher reports it (`Watcher.Update`). */
+export const WatchEvent = Schema.Struct({
+  type: Schema.Literals(["create", "update", "delete"]),
+  path: Schema.String,
+})
+export type WatchEvent = typeof WatchEvent.Type
+
+export const ToWorkerExtension = Schema.Union([
+  Call,
+  /**
+   * Starts a process on a terminal of `cols` by `rows`. Its output arrives as protocol `output` frames on `stdout`, its
+   * end as `exit`; `stdin`, `attach`, `kill` and `release` work as for any process.
+   */
+  Schema.Struct({
+    type: Schema.Literal("pty"),
+    id: ProcessID,
+    argv: Schema.Array(Schema.String),
+    cwd: Schema.String,
+    env: Schema.Record(Schema.String, Schema.String),
+    cols: Schema.Int,
+    rows: Schema.Int,
+  }),
+  Schema.Struct({ type: Schema.Literal("resize"), id: ProcessID, cols: Schema.Int, rows: Schema.Int }),
+  /**
+   * Watches a file, some entries of a directory, or a directory and everything under it, as the watcher's native
+   * subscription does (`Watcher.Native`). A second watch with the same `id` replaces the first.
+   */
+  Schema.Struct({
+    type: Schema.Literal("watch"),
+    id: Schema.String,
+    target: Schema.String,
+    kind: Schema.Literals(["file", "entries", "directory"]),
+    names: Schema.Array(Schema.String),
+    ignore: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({ type: Schema.Literal("unwatch"), id: Schema.String }),
+  /** Answered with `pong` and the same `n`: how the link knows the machine still answers. */
+  Schema.Struct({ type: Schema.Literal("ping"), n: Schema.Number }),
+])
+export type ToWorkerExtension = typeof ToWorkerExtension.Type
+
+export const FromWorkerExtension = Schema.Union([
+  Reply,
+  Schema.Struct({ type: Schema.Literal("watched"), id: Schema.String, events: Schema.Array(WatchEvent) }),
+  /** A watch that could not start or stopped working, with the reason. */
+  Schema.Struct({ type: Schema.Literal("watch-failed"), id: Schema.String, message: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("pong"), n: Schema.Number }),
+])
+export type FromWorkerExtension = typeof FromWorkerExtension.Type
+
+/** Everything the home sends a worker of this release. */
+export const ToWorkerAny = Schema.Union([ToWorker, ToWorkerExtension])
+export type ToWorkerAny = typeof ToWorkerAny.Type
+
+/** Everything a worker of this release sends after its hello. */
+export const FromWorkerAny = Schema.Union([FromWorker, FromWorkerExtension])
+export type FromWorkerAny = typeof FromWorkerAny.Type
+
+const fromWorkerJson = Schema.fromJsonString(FromWorkerAny)
+const toWorkerJson = Schema.fromJsonString(ToWorkerAny)
+const helloOrFromWorkerJson = Schema.fromJsonString(Schema.Union([Hello, FromWorkerAny]))
+const encoder = new TextEncoder()
+const decoder = new TextDecoder("utf-8", { fatal: true })
+
+const bytes = (text: string) => encoder.encode(text)
+
+export class Unreadable extends Schema.TaggedError<Unreadable>()("MachineExtension.Unreadable", {}) {}
+
+/** The home's side: reads a worker's frames, sends the home's. */
+export const homeCodec: Frames.Codec<FromWorkerAny, ToWorkerAny> = {
+  decode: (frame) =>
+    Effect.try({ try: () => decoder.decode(frame), catch: () => new Unreadable() }).pipe(
+      Effect.flatMap((text) => Schema.decodeEffect(fromWorkerJson)(text)),
+      Effect.mapError(() => new Unreadable()),
+    ),
+  encode: (message) => Schema.encodeEffect(toWorkerJson)(message).pipe(Effect.map(bytes), Effect.orDie),
+}
+
+/** The worker's side: reads the home's frames, sends the worker's. */
+export const decodeToWorker = (frame: Uint8Array) => Schema.decodeUnknownSync(toWorkerJson)(decoder.decode(frame))
+export const encodeFromWorker = (message: FromWorkerAny | Hello) =>
+  bytes(Schema.encodeSync(helloOrFromWorkerJson)(message))
+
+/** Whether a message is one of ours rather than the wire protocol's. */
+export const isExtension = (message: FromWorkerAny): message is FromWorkerExtension =>
+  message.type === "x-reply" || message.type === "watched" || message.type === "watch-failed" || message.type === "pong"

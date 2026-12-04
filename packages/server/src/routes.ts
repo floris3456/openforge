@@ -28,6 +28,7 @@ import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { MachineCommand } from "@opencode/core/machine/command"
+import { MachineShell } from "@opencode/core/machine/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellWrap } from "@opencode/core/shell/wrap"
 import { Job } from "@opencode/core/job"
@@ -134,6 +135,7 @@ const applicationServiceNodes = [
   Machines.node,
   // openforge: machines reached by a command, and their links.
   MachineCommand.node,
+  MachineShell.node,
   // The home's key, which the link's handshake signs with.
   Identity.node,
   FileWatch.node,

@@ -45,9 +45,7 @@ export const VcsHandler = HttpApiBuilder.group(Api, "server.vcs", (handlers) =>
           const resolved = yield* project.resolve(directory, { local: location.workspaceID === undefined })
           if (!resolved.vcs)
             return yield* new ServiceUnavailableError({ service: providerID, message: "VCS initialization failed" })
-          yield* locations.invalidate(
-            Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
-          )
+          yield* locations.invalidate(Location.ref(location))
           yield* bus.publish(Worktree.Event.Updated, { projectID: resolved.id })
           return HttpApiSchema.NoContent.make()
         }),

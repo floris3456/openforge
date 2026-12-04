@@ -202,7 +202,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Git") {}
 
-const layer = Layer.effect(
+export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const fs = yield* FSUtil.Service

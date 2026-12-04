@@ -153,7 +153,7 @@ const layer = Layer.effect(
       }
     })
 
-    if (vcs && environment.local) {
+    if (vcs && Location.processesOn(location, environment)) {
       const store = yield* fs.realPath(vcs.store).pipe(Effect.orElseSucceed(() => vcs.store))
       const isBranchMetadata =
         vcs.type === "git"

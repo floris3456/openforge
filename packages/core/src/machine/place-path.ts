@@ -1,0 +1,47 @@
+export * as MachinePlacePath from "./place-path.js"
+
+import os from "node:os"
+import path from "node:path"
+
+// Kept free of other openforge modules: the Location, its environment and the database's path columns read it.
+
+/** A machine name, as `Machines.Name` checks it: never `local`, never a Windows drive. */
+const NAME = /^([a-z][a-z0-9-]{1,62}):(\/.*)$/
+
+/** A Location's directory on a machine, `devbox:/root/x`: the machine and the path there. */
+export const parse = (directory: string) => {
+  const match = NAME.exec(directory)
+  if (!match || match[1] === "local") return undefined
+  return { machine: match[1], path: match[2] }
+}
+
+export const format = (machine: string, directory: string) => `${machine}:${directory}`
+
+/** Whether a stored path names a folder on a machine rather than on this computer. */
+export const isMachinePath = (directory: string) => parse(directory) !== undefined
+
+/**
+ * The service's own folders: on a Location on a machine, a path inside one stays on the service's disk (its config,
+ * the shell output and tool output it keeps, its temp files), and every other path is the machine's.
+ */
+export const roots = (global: {
+  readonly data: string
+  readonly cache: string
+  readonly config: string
+  readonly state: string
+  readonly tmp: string
+  readonly bin: string
+  readonly log: string
+}) => [global.data, global.cache, global.config, global.state, global.tmp, global.bin, global.log, os.tmpdir()]
+
+/**
+ * The folder openforge keeps its own files in on a machine (the worker, ripgrep, snapshots, temp files): apart from
+ * the machine's own openforge, and from the service's folders even when both computers share a home path.
+ */
+export const workerData = (home: string) => path.posix.join(home, ".local", "share", "openforge-worker")
+
+export const inside = (folders: ReadonlyArray<string>, file: string) =>
+  folders.some((folder) => {
+    const relative = path.relative(folder, file)
+    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
+  })

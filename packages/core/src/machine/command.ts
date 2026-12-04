@@ -26,6 +26,7 @@ import { Failed, NotFound, type Files } from "../environment/files.js"
 import { KV } from "../kv.js"
 import { RipgrepBinary } from "../ripgrep/binary.js"
 import { MachineExtension } from "./extension.js"
+import { MachinePlacePath } from "./place-path.js"
 import { Machine } from "./index.js"
 import { Link } from "./link.js"
 import { Machines } from "./machines.js"
@@ -102,16 +103,27 @@ export interface Interface {
   /** Sends on the link that is up; false when there is none. */
   readonly send: (id: Environment.ID, message: MachineExtension.ToWorkerAny) => boolean
   /** Answers for `process` on every link until the scope closes, hiding it from the driver. */
-  readonly own: (id: Environment.ID, process: Machine.ProcessID, owner: Owner) => Effect.Effect<void, never, Scope.Scope>
-  /** Hears the changes a watch with this `id` reports, until the scope closes. */
-  readonly watched: (
+  readonly own: (
     id: Environment.ID,
-    watch: string,
+    process: Machine.ProcessID,
+    owner: Owner,
+  ) => Effect.Effect<void, never, Scope.Scope>
+  /** Watches on the machine until the scope closes, on every link that comes up, telling `listener` what changed. */
+  readonly watch: (
+    id: Environment.ID,
+    target: Omit<Extract<MachineExtension.ToWorkerExtension, { type: "watch" }>, "type" | "id">,
     listener: (events: ReadonlyArray<MachineExtension.WatchEvent>) => void,
   ) => Effect.Effect<void, never, Scope.Scope>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/MachineCommand") {}
+
+/**
+ * A process the service keeps through its own restart, a chat's shell command (`MachineShell`): named with this prefix,
+ * its record under `lastingKey`. A new service's driver leaves one with a record alone, for `MachineShell` to take up.
+ */
+export const LASTING = "shell-"
+export const lastingKey = (process: string) => `machine.lasting:${process}`
 
 /** The wait before attempt `n` after a lost link: at once, then 1, 2, 4 … up to 30 seconds. */
 export const delay = (attempt: number) => (attempt === 0 ? 0 : Math.min(30_000, 1000 * 2 ** (attempt - 1)))
@@ -171,7 +183,13 @@ interface Entry {
   instance?: Machine.Instance
   readonly pending: Map<number, Deferred.Deferred<MachineExtension.Reply, Failed>>
   readonly owned: Map<Machine.ProcessID, Owner>
-  readonly watchers: Map<string, Set<(events: ReadonlyArray<MachineExtension.WatchEvent>) => void>>
+  readonly watches: Map<
+    string,
+    {
+      readonly message: Extract<MachineExtension.ToWorkerExtension, { type: "watch" }>
+      readonly listener: (events: ReadonlyArray<MachineExtension.WatchEvent>) => void
+    }
+  >
 }
 
 const layer = (options: Options) =>
@@ -199,7 +217,7 @@ const layer = (options: Options) =>
         next: Deferred.makeUnsafe(),
         pending: new Map(),
         owned: new Map(),
-        watchers: new Map(),
+        watches: new Map(),
       })
 
       const stored = yield* kv.scan({ prefix: KEY_PREFIX, limit: 1000 })
@@ -297,7 +315,7 @@ const layer = (options: Options) =>
                 }),
               ),
             )
-            const worker = `${facts.home}/.local/share/openforge/worker/${version}/openforge`
+            const worker = posix.join(MachinePlacePath.workerData(facts.home), version, "openforge")
             if (!facts.worker) {
               if (!options.worker)
                 return yield* new Attempt({
@@ -372,12 +390,14 @@ const layer = (options: Options) =>
                   return
                 }
                 if (message.type === "watched") {
-                  current.watchers.get(message.id)?.forEach((listener) => listener(message.events))
+                  current.watches.get(message.id)?.listener(message.events)
                   return
                 }
                 if (message.type === "watch-failed" || message.type === "pong") return
                 const owner = "id" in message ? current.owned.get(message.id) : undefined
                 if (owner) return owner.receive(message)
+                // A lasting process no one has taken up yet is asked for again from where it was, once someone does.
+                if ("id" in message && message.id.startsWith(LASTING)) return
                 yield* Queue.offer(core, message)
               })
             const reader = Stream.fromPull(Effect.succeed(frames)).pipe(
@@ -396,8 +416,16 @@ const layer = (options: Options) =>
               }
             })
 
+            // Lasting processes with a record are left for `MachineShell`; the driver stops every other it doesn't know.
+            const lasting = new Set<string>()
+            for (const listed of hello.processes)
+              if (listed.id.startsWith(LASTING) && (yield* kv.get(lastingKey(listed.id))) !== undefined)
+                lasting.add(listed.id)
             const connection: Machine.Connection = {
-              hello: { ...hello, processes: hello.processes.filter((listed) => !current.owned.has(listed.id)) },
+              hello: {
+                ...hello,
+                processes: hello.processes.filter((listed) => !current.owned.has(listed.id) && !lasting.has(listed.id)),
+              },
               send,
               messages: Stream.fromQueue(core),
             }
@@ -413,6 +441,7 @@ const layer = (options: Options) =>
                 hello.processes.find((listed) => listed.id === process),
                 restarted,
               )
+            for (const watch of current.watches.values()) send(watch.message)
             Deferred.doneUnsafe(current.next, Exit.succeed(up))
             current.next = Deferred.makeUnsafe()
             const ended = yield* Effect.raceAll([
@@ -487,9 +516,7 @@ const layer = (options: Options) =>
               machine: id,
               since: current.state?.since ?? now,
               reason:
-                current.state?._tag === "Reconnecting"
-                  ? current.state.reason
-                  : "the link did not come up in time",
+                current.state?._tag === "Reconnecting" ? current.state.reason : "the link did not come up in time",
             }),
         )
 
@@ -501,20 +528,25 @@ const layer = (options: Options) =>
           ensure(id, current)
           if (current.up) return Effect.succeed(current.up)
           return Deferred.await(current.next).pipe(
-            Effect.timeoutOrElse({ duration: wait, orElse: () => Effect.flatMap(unreachable(id, current), Effect.fail) }),
+            Effect.timeoutOrElse({
+              duration: wait,
+              orElse: () => Effect.flatMap(unreachable(id, current), Effect.fail),
+            }),
           )
         })
 
       const call: Interface["call"] = (id, request) =>
         Effect.gen(function* () {
-          const path = "path" in request ? request.path : request.options.cwd ?? ""
+          const path = "path" in request ? request.path : (request.options.cwd ?? "")
           const up = yield* ready(id).pipe(Effect.mapError((cause) => new Failed({ path, cause })))
           const current = entries.get(id)!
           const sent = ++req
           const reply = Deferred.makeUnsafe<MachineExtension.Reply, Failed>()
           current.pending.set(sent, reply)
           up.send({ type: "x-call", req: sent, ...request } as MachineExtension.Call)
-          const answer = yield* Deferred.await(reply).pipe(Effect.ensuring(Effect.sync(() => current.pending.delete(sent))))
+          const answer = yield* Deferred.await(reply).pipe(
+            Effect.ensuring(Effect.sync(() => current.pending.delete(sent))),
+          )
           if (answer.ok) return answer.result
           if (answer.kind === "not_found") return yield* new NotFound({ path })
           return yield* new Failed({ path, cause: new Error(answer.message) })
@@ -599,8 +631,11 @@ const layer = (options: Options) =>
         set: Effect.fn("MachineCommand.set")(function* (id, argv) {
           yield* kv.set(`${KEY_PREFIX}${id}`, { argv: [...argv] })
           const previous = entries.get(id)
+          if (previous && previous.argv.length === argv.length && previous.argv.every((word, i) => word === argv[i]))
+            return
           if (previous?.supervisor) yield* Fiber.interrupt(previous.supervisor)
-          entries.set(id, entry(argv))
+          // What is owned and watched there carries over to the new command, which may reach the same worker.
+          entries.set(id, previous ? { ...entry(argv), owned: previous.owned, watches: previous.watches } : entry(argv))
         }),
         get: (id) => entries.get(id)?.argv,
         remove: Effect.fn("MachineCommand.remove")(function* (id) {
@@ -634,22 +669,24 @@ const layer = (options: Options) =>
             }),
             () => Effect.sync(() => entries.get(id)?.owned.delete(process)),
           ),
-        watched: (id, watch, listener) =>
+        watch: (id, target, listener) =>
           Effect.acquireRelease(
             Effect.sync(() => {
               const current = entries.get(id)
-              if (!current) return
-              const listeners = current.watchers.get(watch) ?? new Set()
-              listeners.add(listener)
-              current.watchers.set(watch, listeners)
+              if (!current) return undefined
+              const message = { type: "watch" as const, id: crypto.randomUUID(), ...target }
+              current.watches.set(message.id, { message, listener })
+              current.up?.send(message)
+              return message.id
             }),
-            () =>
+            (watch) =>
               Effect.sync(() => {
-                const listeners = entries.get(id)?.watchers.get(watch)
-                listeners?.delete(listener)
-                if (listeners?.size === 0) entries.get(id)?.watchers.delete(watch)
+                const current = entries.get(id)
+                if (!watch || !current) return
+                current.watches.delete(watch)
+                current.up?.send({ type: "unwatch", id: watch })
               }),
-          ),
+          ).pipe(Effect.asVoid),
       })
     }),
   )
@@ -678,7 +715,7 @@ const probe = (version: string) =>
     `printf 'os=%s\\n' "$(uname -s)"`,
     `printf 'arch=%s\\n' "$(uname -m)"`,
     `printf 'home=%s\\n' "$home"`,
-    `dir="$home/.local/share/openforge/worker/${version}"`,
+    `dir="$home/.local/share/openforge-worker/${version}"`,
     `if [ -x "$dir/openforge" ]; then echo worker=yes; else echo worker=no; fi`,
     `rg=$(command -v rg 2>/dev/null || true)`,
     `[ -n "$rg" ] || { [ -x "$dir/rg" ] && rg="$dir/rg"; }`,
@@ -703,8 +740,7 @@ const parseFacts = (output: string): Facts => {
 
 const systems: Record<string, string> = { Linux: "linux", Darwin: "darwin" }
 const machines: Record<string, string> = { x86_64: "x64", amd64: "x64", aarch64: "arm64", arm64: "arm64" }
-const sameSystem = (facts: Facts) =>
-  systems[facts.os] === process.platform && machines[facts.arch] === process.arch
+const sameSystem = (facts: Facts) => systems[facts.os] === process.platform && machines[facts.arch] === process.arch
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 

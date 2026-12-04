@@ -8,6 +8,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Environment } from "./environment/index.js"
 import { Git } from "./git.js"
 import { Global } from "@opencode/util/global"
+import { MachinePlacePath } from "./machine/place-path.js"
 import { Location } from "./location.js"
 import { AbsolutePath, RelativePath } from "./schema.js"
 import { ID } from "@opencode/schema/snapshot"
@@ -83,11 +84,11 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const environment = yield* Environment.Service
-    if (!environment.local) return Service.of(noop)
+    const location = yield* Location.Service
+    if (!Location.processesOn(location, environment)) return Service.of(noop)
     const fs = yield* FSUtil.Service
     const git = yield* Git.Service
     const global = yield* Global.Service
-    const location = yield* Location.Service
     const lifetime = yield* Scope.Scope
     const state = State.create<{ enabled: boolean }, Editor>({
       name: "snapshot",
@@ -104,9 +105,9 @@ const layer = Layer.effect(
         const source = yield* git.repo.discover(location.project.directory)
         if (!source) return yield* new Error({ operation: "capture", message: "Project is not a Git repository" })
         const worktree = AbsolutePath.make(yield* fs.realPath(source.worktree).pipe(Effect.orDie))
-        const gitDirectory = AbsolutePath.make(
-          path.join(global.data, "snapshot", location.project.id, Hash.fast(worktree)),
-        )
+        // openforge: a Location on a machine keeps its snapshots on that machine, where its git runs.
+        const data = location.machine ? MachinePlacePath.workerData(global.home) : global.data
+        const gitDirectory = AbsolutePath.make(path.join(data, "snapshot", location.project.id, Hash.fast(worktree)))
         const snapshotRepository = (yield* fs.existsSafe(path.join(gitDirectory, "HEAD")))
           ? new Git.Repository({ worktree, gitDirectory, commonDirectory: gitDirectory })
           : yield* git.repo

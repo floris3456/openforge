@@ -121,7 +121,7 @@ describe("machine command", () => {
         // The worker was brought to the machine's own home, under this release's version.
         expect(
           yield* Effect.promise(() =>
-            fs.exists(path.join(machine.home, ".local", "share", "openforge", "worker", "test-1", "openforge")),
+            fs.exists(path.join(machine.home, ".local", "share", "openforge-worker", "test-1", "openforge")),
           ),
         ).toBe(true)
         // Commands start from the machine's environment, not the service's.
@@ -140,7 +140,7 @@ describe("machine command", () => {
     () =>
       Effect.gen(function* () {
         const machine = yield* setup()
-        const old = path.join(machine.home, ".local", "share", "openforge", "worker", "test-0", "openforge")
+        const old = path.join(machine.home, ".local", "share", "openforge-worker", "test-0", "openforge")
         yield* Effect.promise(async () => {
           await fs.mkdir(path.dirname(old), { recursive: true })
           await fs.writeFile(old, "#!/bin/sh\nexit 9\n", { mode: 0o755 })
@@ -166,11 +166,9 @@ describe("machine command", () => {
         const go = path.join(machine.home, "go")
         const output = yield* environment.spawner
           .string(
-            ChildProcess.make(
-              "sh",
-              ["-c", `printf before; while [ ! -e ${go} ]; do sleep 0.02; done; printf after`],
-              { cwd: machine.home },
-            ),
+            ChildProcess.make("sh", ["-c", `printf before; while [ ! -e ${go} ]; do sleep 0.02; done; printf after`], {
+              cwd: machine.home,
+            }),
           )
           .pipe(Effect.forkChild({ startImmediately: true }))
         yield* Effect.sleep("300 millis")
@@ -189,7 +187,11 @@ describe("machine command", () => {
     () =>
       Effect.gen(function* () {
         const machine = yield* setup({ wait: "1500 millis" })
-        yield* machine.command.set(machine.id, ["sh", "-c", 'echo "ssh: connect to host box: Connection refused" >&2; exit 255'])
+        yield* machine.command.set(machine.id, [
+          "sh",
+          "-c",
+          'echo "ssh: connect to host box: Connection refused" >&2; exit 255',
+        ])
         const environment = (yield* machine.command.environment(machine.id))!
         const exit = yield* environment.files.read(path.join(machine.home, "x")).pipe(Effect.exit)
         expect(Exit.isFailure(exit)).toBe(true)

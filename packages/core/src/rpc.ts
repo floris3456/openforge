@@ -37,7 +37,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const location = yield* Location.Service
-    const ref = Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID })
+    const ref = Location.ref(location)
     const closed = yield* Deferred.make<void>()
     const callContext = {
       error: (type: string, message: string, data?: unknown) => new DeclaredError(type, message, data),

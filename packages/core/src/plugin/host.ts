@@ -94,12 +94,12 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
     input?.location === undefined
       ? undefined
       : Location.Ref.make({
-          directory: AbsolutePath.make(input.location.directory ?? location.directory),
+          directory: AbsolutePath.make(input.location.directory ?? Location.ref(location).directory),
           workspaceID:
             input.location.workspace === undefined ? location.workspaceID : Workspace.ID.make(input.location.workspace),
         })
   const isCurrentLocation = (ref: Location.Ref) =>
-    ref.directory === location.directory && ref.workspaceID === location.workspaceID
+    ref.directory === Location.ref(location).directory && ref.workspaceID === location.workspaceID
   const response = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.map((data) => ({ location: locationInfo(), data })))
   const atLocation = <A, E, R>(ref: Location.Ref, effect: Effect.Effect<A, E, R>) =>
@@ -593,9 +593,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
           permissions: input?.permissions,
           ...(input?.parentID === undefined
             ? {
-                location:
-                  input?.location ??
-                  Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
+                location: input?.location ?? Location.ref(location),
               }
             : { parentID: input.parentID }),
         }),

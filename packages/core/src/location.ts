@@ -5,6 +5,8 @@ import { EnvironmentHost } from "./environment/host.js"
 import { Project } from "./project.js"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { makeLocationNode, tags } from "@opencode/util/effect/app-node"
+import { MachinePlacePath } from "./machine/place-path.js"
+import { AbsolutePath } from "./schema.js"
 
 export * as Location from "./location.js"
 
@@ -14,7 +16,44 @@ export interface Interface extends Info {
   readonly vcs?: Project.Vcs
   /** The project's normalised `origin` remote (`Project.Resolved`), worked out once with the location. */
   readonly remote?: string
+  /**
+   * openforge: the machine the Location is on (`MachinePlace`); its `directory` and project paths are then that
+   * machine's own. Its ref names the machine (`devbox:/root/x`).
+   */
+  readonly machine?: string
 }
+
+/** What a client is told of a Location: on a machine, its paths are named on the machine (`devbox:/root/x`). */
+export const named = (location: Pick<Interface, "directory" | "machine" | "project">) => {
+  const name = (directory: AbsolutePath) =>
+    location.machine ? AbsolutePath.make(MachinePlacePath.format(location.machine, directory)) : directory
+  return new Info({
+    directory: name(location.directory),
+    project: {
+      id: location.project.id,
+      directory: name(location.project.directory),
+      canonical: name(location.project.canonical),
+    },
+  })
+}
+
+/** The ref a Location answers to: its directory, named on its machine when it is on one. */
+export const ref = (location: Pick<Interface, "directory" | "workspaceID" | "machine">) =>
+  Ref.make({
+    directory: location.machine
+      ? AbsolutePath.make(MachinePlacePath.format(location.machine, location.directory))
+      : location.directory,
+    workspaceID: location.workspaceID,
+  })
+
+/**
+ * Whether the Location's own processes (git, formatters, snapshots) run on `environment`'s computer: the service's for
+ * a local Location, its machine's for one on a machine.
+ */
+export const processesOn = (
+  location: Pick<Interface, "machine">,
+  environment: { readonly id: string; readonly local: boolean },
+) => (location.machine ? environment.id === location.machine : environment.local)
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Location") {}
 

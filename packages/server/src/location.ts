@@ -36,10 +36,8 @@ export function response<A, E, R>(data: Effect.Effect<A, E, R>) {
   return Effect.gen(function* () {
     const location = yield* Location.Service
     return {
-      location: new Location.Info({
-        directory: location.directory,
-        project: location.project,
-      }),
+      // openforge: a Location on a machine answers with its paths named on the machine (`devbox:/root/x`).
+      location: Location.named(location),
       data: yield* data,
     }
   })

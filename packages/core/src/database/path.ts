@@ -2,6 +2,7 @@ import nodePath from "path"
 import { customType } from "drizzle-orm/sqlite-core"
 import { Schema } from "effect"
 import { AbsolutePath } from "../schema.js"
+import { MachinePlacePath } from "../machine/place-path.js"
 
 function storagePath(input: string) {
   if (process.platform !== "win32") return input
@@ -14,8 +15,10 @@ function isWindowsStoragePath(input: string) {
 
 export function storedAbsolutePath(input: string) {
   const result = storagePath(input)
-  // Persisted projects and sessions can move between operating systems during migration.
-  if (nodePath.posix.isAbsolute(result) || isWindowsStoragePath(result)) return result
+  // Persisted projects and sessions can move between operating systems during migration. openforge: a folder on a
+  // machine is stored as `devbox:/path`.
+  if (nodePath.posix.isAbsolute(result) || isWindowsStoragePath(result) || MachinePlacePath.isMachinePath(input))
+    return result
 }
 
 function absolute(input: string) {

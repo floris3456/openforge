@@ -5,7 +5,9 @@ import type { Disp, Proc } from "#pty"
 import { Context, Effect, Layer, Schema, Types } from "effect"
 import { Pty } from "@opencode/schema/pty"
 import { Bus } from "./bus.js"
+import { Environment } from "./environment/index.js"
 import { Location } from "./location.js"
+import { MachineTerminal } from "./machine/terminal.js"
 import { ShellSelect } from "./shell/select.js"
 import { lazy } from "./util/lazy.js"
 
@@ -101,6 +103,7 @@ const layer = Layer.effect(
     const bus = yield* Bus.Service
     const location = yield* Location.Service
     const shell = yield* ShellSelect.Service
+    const terminals = yield* MachineTerminal.Service
     const context = yield* Effect.context()
     const runFork = Effect.runForkWith(context)
     const sessions = new Map<ID, Active>()
@@ -170,7 +173,15 @@ const layer = Layer.effect(
 
     const create = Effect.fn("Pty.create")(function* (input: CreateInput) {
       const id = ID.ascending()
-      const command = input.command || (yield* shell.resolve({ priority: "config" }))
+      // openforge: a terminal of a Location on a machine runs there, under the machine's shell (`MachineTerminal`).
+      const machine = location.machine ? Environment.ID.make(location.machine) : undefined
+      const command =
+        input.command ||
+        (machine
+          ? yield* terminals
+              .shell(machine)
+              .pipe(Effect.mapError((error) => new UnavailableError({ message: error.message })))
+          : yield* shell.resolve({ priority: "config" }))
       const args = ShellSelect.login(command) ? [...(input.args ?? []), "-l"] : [...(input.args ?? [])]
       const cwd = input.cwd || location.directory
       const env = {
@@ -185,8 +196,17 @@ const layer = Layer.effect(
         env.LANG = "C.UTF-8"
       }
       yield* Effect.logInfo("creating session", { id, cmd: command, args, cwd })
-      const { spawn } = yield* Effect.promise(() => pty())
-      const proc = yield* Effect.sync(() => spawn(command, args, { name: "xterm-256color", cwd, env }))
+      const proc = machine
+        ? yield* terminals
+            .open(machine, {
+              argv: [command, ...args],
+              cwd,
+              env: { ...input.env, TERM: "xterm-256color", OPENCODE_TERMINAL: "1" },
+            })
+            .pipe(Effect.mapError((error) => new UnavailableError({ message: error.message })))
+        : yield* Effect.promise(() => pty()).pipe(
+            Effect.map(({ spawn }) => spawn(command, args, { name: "xterm-256color", cwd, env })),
+          )
       const info: Info = {
         id,
         title: input.title || `Terminal ${id.slice(-4)}`,
@@ -326,5 +346,5 @@ export const unsupportedLayer = Layer.succeed(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node, Location.node, ShellSelect.node],
+  deps: [Bus.node, Location.node, ShellSelect.node, MachineTerminal.node],
 })

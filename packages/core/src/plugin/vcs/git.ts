@@ -1,17 +1,18 @@
 export * as VcsGitPlugin from "./git.js"
 
 import { randomUUID } from "crypto"
-import fs from "fs/promises"
 import os from "os"
 import path from "path"
 import { define } from "@opencode/plugin/effect/plugin"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { ChildProcess } from "effect/process"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { Base, BranchList, FileStatus, Info, Mode } from "@opencode/schema/vcs"
+import { FSUtil } from "@opencode/util/fs-util"
 import { AppProcess } from "@opencode/util/process"
 import { Environment } from "../../environment/index.js"
 import { Location } from "../../location.js"
+import { MachinePlacePath } from "../../machine/place-path.js"
 import type { Adapter, BranchOptions, DiffOptions, Untracked } from "../../vcs.js"
 import { DiffError } from "../../vcs.js"
 import { gitExecutable } from "../../util/git-executable.js"
@@ -29,15 +30,23 @@ export const Plugin = define({
   id: "opencode.vcs.git",
   effect: Effect.fn("VcsGitPlugin")(function* (ctx) {
     const environment = yield* Environment.Service
-    if (!environment.local) return
     const location = yield* Location.Service
+    if (!Location.processesOn(location, environment)) return
     // Markerless locations need this definition to initialize their first repository.
     if (location.vcs && location.vcs.type !== "git") return
 
     const processes = yield* AppProcess.Service
+    const files = yield* FSUtil.Service
+    // openforge: on a machine, git reads its temp files there.
+    const home =
+      location.machine && environment.home
+        ? yield* environment.home.pipe(Effect.orElseSucceed(() => undefined))
+        : undefined
     const adapter = make(processes, {
       directory: location.directory,
       worktree: location.project.directory,
+      files,
+      tmp: home ? path.posix.join(MachinePlacePath.workerData(home), "tmp") : os.tmpdir(),
     })
 
     yield* ctx.vcs.transform((editor) => {
@@ -67,10 +76,20 @@ export const Plugin = define({
  * batched through one `git diff` invocation where possible and capped by
  * per-file and total byte budgets, falling back to empty patches when capped.
  */
-function make(proc: AppProcess.Interface, input: { directory: string; worktree: string }) {
+function make(
+  proc: AppProcess.Interface,
+  input: { directory: string; worktree: string; files: FSUtil.Interface; tmp: string },
+) {
   // Listing commands scope pathspecs to the requested directory; per-file
   // commands run from the worktree root because git lists root-relative paths.
-  const ctx: Ctx = { proc, git: makeGit(proc), directory: input.directory, worktree: input.worktree }
+  const ctx: Ctx = {
+    proc,
+    git: makeGit(proc),
+    directory: input.directory,
+    worktree: input.worktree,
+    files: input.files,
+    tmp: input.tmp,
+  }
 
   return {
     info: Effect.fn("VcsGit.info")(function* () {
@@ -164,6 +183,8 @@ interface Ctx {
   readonly git: GitOps
   readonly directory: string
   readonly worktree: string
+  readonly files: FSUtil.Interface
+  readonly tmp: string
 }
 
 type GitOps = ReturnType<typeof makeGit>
@@ -539,26 +560,26 @@ const untrackedBatch = Effect.fnUntraced(function* (
   // Patches are only built when requested; status needs line counts alone.
   patches?: DiffOptions,
 ) {
-  const eligible = yield* Effect.promise(() =>
-    Promise.all(
-      files.map(async (file) => {
-        // Directories (nested repositories) and symlinks diff differently through an index.
-        if (file.endsWith("/")) return
-        const stat = await fs.lstat(path.join(ctx.worktree, file)).catch(() => undefined)
-        if (!stat?.isFile()) return
-        // A file this large could crowd every other file out of the batch's output budget.
-        if (stat.size > MAX_TOTAL_PATCH_BYTES / 2) return
-        return file
-      }),
-    ).then((list) => list.filter((file) => file !== undefined)),
-  )
+  const eligible = (yield* Effect.forEach(
+    files,
+    Effect.fnUntraced(function* (file) {
+      // Directories (nested repositories) and symlinks diff differently through an index.
+      if (file.endsWith("/")) return
+      const stat = yield* ctx.files.lstat(path.join(ctx.worktree, file)).pipe(Effect.option)
+      if (Option.isNone(stat) || stat.value.type !== "File") return
+      // A file this large could crowd every other file out of the batch's output budget.
+      if (Number(stat.value.size) > MAX_TOTAL_PATCH_BYTES / 2) return
+      return file
+    }),
+    { concurrency: "unbounded" },
+  )).filter((file) => file !== undefined)
   // The batch costs up to three processes; for a single file the per-file commands are cheaper.
   if (eligible.length < 2) return emptyUntracked()
 
   return yield* Effect.acquireUseRelease(
-    Effect.promise(async () => {
-      const base = path.join(os.tmpdir(), `opencode-untracked-${randomUUID()}`)
-      await fs.writeFile(`${base}.list`, eligible.map((file) => `${file}\0`).join(""))
+    Effect.gen(function* () {
+      const base = path.join(ctx.tmp, `opencode-untracked-${randomUUID()}`)
+      yield* ctx.files.writeWithDirs(`${base}.list`, eligible.map((file) => `${file}\0`).join("")).pipe(Effect.orDie)
       return base
     }),
     (base) =>
@@ -592,10 +613,8 @@ const untrackedBatch = Effect.fnUntraced(function* (
         }
       }),
     (base) =>
-      Effect.promise(() =>
-        Promise.all(
-          [`${base}.list`, `${base}.index`, `${base}.index.lock`].map((file) => fs.rm(file, { force: true })),
-        ),
+      Effect.forEach([`${base}.list`, `${base}.index`, `${base}.index.lock`], (file) =>
+        ctx.files.remove(file, { force: true }).pipe(Effect.ignore),
       ),
   )
 })
@@ -623,7 +642,7 @@ const statusItems = Effect.fnUntraced(function* (ctx: Ctx, untracked: Untracked 
   )
     return { list, more: undefined }
 
-  const names = yield* Effect.promise(() => fs.readdir(ctx.directory).then((items) => items.toSorted()))
+  const names = (yield* ctx.files.readDirectory(ctx.directory).pipe(Effect.orDie)).toSorted()
   // Ignored entries do not list, so check entries a batch at a time until the listing fills, the folder runs out, or
   // the scan budget does.
   const entries: Item[] = []

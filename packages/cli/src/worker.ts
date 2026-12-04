@@ -6,18 +6,20 @@ declare const OPENCODE_VERSION: string
 const version = typeof OPENCODE_VERSION === "string" ? OPENCODE_VERSION : "local"
 
 /**
- * `openforge worker stdio`: one link to this release's worker daemon on this machine, started over a machine's command
- * (ssh, docker exec) by an openforge service elsewhere. `openforge worker serve`: the daemon itself.
+ * `openforge worker stdio --for <service>`: one link to the worker daemon of this release and that service on this
+ * machine, started over a machine's command (ssh, docker exec) by an openforge service elsewhere, which names itself.
+ * `openforge worker serve --for <service>`: the daemon itself.
  */
 export async function run(args: ReadonlyArray<string>) {
-  if (args[0] === "stdio") {
+  const service = args[1] === "--for" ? args[2] : undefined
+  if (service && args[0] === "stdio") {
     const { WorkerStdio } = await import("@opencode/server/worker-stdio")
-    return WorkerStdio.main({ version, self: selfCommand() })
+    return WorkerStdio.main({ version, service, self: selfCommand() })
   }
-  if (args[0] === "serve") {
+  if (service && args[0] === "serve") {
     const { WorkerServe } = await import("@opencode/server/worker-serve")
-    return WorkerServe.main({ version })
+    return WorkerServe.main({ version, service })
   }
-  process.stderr.write("usage: openforge worker stdio|serve\n")
+  process.stderr.write("usage: openforge worker stdio|serve --for <service>\n")
   return 2
 }

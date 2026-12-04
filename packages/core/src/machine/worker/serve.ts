@@ -504,12 +504,12 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
 }
 
 /**
- * `openforge worker serve`: the daemon of this user and release. Takes the release's lock (another daemon holding it
- * means this one is not needed), listens on its socket, serves one link at a time and exits once it has been idle for
- * `IDLE_EXIT`. It has no terminal: SIGHUP is ignored.
+ * `openforge worker serve --for <service>`: the daemon of this user, release and service. Takes their lock (another
+ * daemon holding it means this one is not needed), listens on its socket, serves one link at a time (its service's)
+ * and exits once it has been idle for `IDLE_EXIT`. It has no terminal: SIGHUP is ignored.
  */
-export const main = async (input: { readonly version: string }) => {
-  const paths = WorkerPaths.files(input.version)
+export const main = async (input: { readonly version: string; readonly service: string }) => {
+  const paths = WorkerPaths.files(input.version, input.service)
   fs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: 0o700 })
   fs.chmodSync(path.dirname(paths.socket), 0o700)
   const lock = await RunnerLock.acquire(paths.lock)

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Database } from "@opencode/core/database/database"
+import { Environment } from "@opencode/core/environment/index"
 import { Identity } from "@opencode/core/machine/identity"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
@@ -79,6 +80,19 @@ const setup = Effect.fnUntraced(function* (options?: Partial<MachineCommand.Opti
   const id = yield* machines.add("box")
   return { tmp, root, home: path.join(root, "home"), machines, command, id }
 })
+
+/** Waits until the link is up after `since`: the state of that link. */
+const connectedAfter = (command: MachineCommand.Interface, id: Environment.ID, since: number) =>
+  Effect.gen(function* () {
+    const deadline = Date.now() + 30_000
+    while (true) {
+      const state = command.state(id)
+      if (state?._tag === "Connected" && state.since > since) return state
+      if (Date.now() > deadline)
+        return yield* Effect.die(new Error(`${id} not connected after ${since}: ${JSON.stringify(state)}`))
+      yield* Effect.sleep("20 millis")
+    }
+  })
 
 describe("machine command", () => {
   test("splits the command as a shell would", () => {
@@ -187,6 +201,63 @@ describe("machine command", () => {
         yield* Effect.promise(() => fs.writeFile(go, ""))
         expect(yield* Fiber.join(output)).toBe("beforeafter")
         expect(machine.command.state(machine.id)).toMatchObject({ _tag: "Connected" })
+      }),
+    60_000,
+  )
+
+  it.live(
+    "lets two services reach it as the same user, each keeping its link and its command through the other's reconnects",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        // A second service, with a database and folders of its own, on the same machine as the same user.
+        const context = yield* Layer.build(
+          services(path.join(machine.tmp.path, "other"), {
+            worker: { file: path.join(machine.tmp.path, "openforge-worker"), version: "test-1" },
+          }),
+        )
+        const other = {
+          machines: Context.get(context, Machines.Service),
+          command: Context.get(context, MachineCommand.Service),
+        }
+        const otherID = yield* other.machines.add("box")
+        const go = path.join(machine.home, "go")
+        const start = (command: MachineCommand.Interface, id: Environment.ID, name: string) =>
+          Effect.gen(function* () {
+            yield* command.set(id, standIn(machine.root))
+            const environment = (yield* command.environment(id))!
+            return yield* environment.spawner
+              .string(
+                ChildProcess.make(
+                  "sh",
+                  ["-c", `printf ${name}-before; while [ ! -e ${go} ]; do sleep 0.02; done; printf ${name}-after`],
+                  { cwd: machine.home },
+                ),
+              )
+              .pipe(Effect.forkChild({ startImmediately: true }))
+          })
+
+        const first = yield* start(machine.command, machine.id, "first")
+        yield* connectedAfter(machine.command, machine.id, 0)
+        const second = yield* start(other.command, otherID, "second")
+        const otherLink = yield* connectedAfter(other.command, otherID, 0)
+        const firstLink = machine.command.state(machine.id)!
+
+        // The second service's link drops and comes back: the first one's link and command are left alone.
+        yield* other.command.drop(otherID)
+        const otherAgain = yield* connectedAfter(other.command, otherID, otherLink.since)
+        yield* Effect.sleep("1 second")
+        expect(machine.command.state(machine.id)).toEqual(firstLink)
+
+        // And the other way round.
+        yield* machine.command.drop(machine.id)
+        yield* connectedAfter(machine.command, machine.id, firstLink.since)
+        yield* Effect.sleep("1 second")
+        expect(other.command.state(otherID)).toEqual(otherAgain)
+
+        yield* Effect.promise(() => fs.writeFile(go, ""))
+        expect(yield* Fiber.join(first)).toBe("first-beforefirst-after")
+        expect(yield* Fiber.join(second)).toBe("second-beforesecond-after")
       }),
     60_000,
   )

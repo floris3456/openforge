@@ -8,6 +8,7 @@ import path, { dirname, join } from "path"
 import { Effect, FiberMap, PubSub, Semaphore, Stream } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Config } from "../../config.js"
+import { ConfigDiscovery } from "../discovery.js"
 import { Watcher } from "../../filesystem/watcher.js"
 import { InstructionDiscovery } from "../../instruction-discovery.js"
 import { Instructions } from "../../instructions/index.js"
@@ -38,7 +39,10 @@ export const Plugin = define({
       const home = yield* fs.resolve(global.home)
       const project = discovery.project && FSUtil.contains(root, start)
       const stop = FSUtil.contains(home, start) ? home : root
-      const globalFile = yield* fs.resolve(join(global.config, "AGENTS.md"))
+      // openforge: on a machine the remote user's AGENTS.md is the global one, as for openforge run there.
+      const globalFile = yield* fs.resolve(
+        join(location.machine ? ConfigDiscovery.remoteDirectory(global.home) : global.config, "AGENTS.md"),
+      )
       // ~/.claude/CLAUDE.md stands in for the global AGENTS.md when it is missing.
       const claudeGlobalFile = yield* fs.resolve(join(home, ".claude", "CLAUDE.md"))
       const names = InstructionDiscovery.filenames(discovery)

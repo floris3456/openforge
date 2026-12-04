@@ -24,7 +24,15 @@ export interface Sources {
   readonly project: readonly { readonly path: AbsolutePath; readonly present: boolean }[]
   readonly claude: readonly AbsolutePath[]
   readonly agents: readonly AbsolutePath[]
+  /**
+   * openforge: on a Location on a machine, the remote user's own config folder. Its agents, skills, commands and plugins
+   * stand in for the global folder's, as they would for openforge run there; the global folder's settings stay.
+   */
+  readonly remote?: AbsolutePath
 }
+
+/** The config folder of a machine's user, by their home there. */
+export const remoteDirectory = (home: string) => AbsolutePath.make(path.posix.join(home, ".config", Product.folder))
 
 /** Platform system configuration directory (`/Library/Application Support/openforge`, `/etc/openforge`, `%ProgramData%\openforge`). */
 export function systemDirectory(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) {
@@ -147,7 +155,13 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
         )).at(0)
       : undefined
 
+  // The same path as the service's folder (both computers' homes alike) reads as the service's: paths name one computer.
+  const remote =
+    globalEnabled && location.machine && remoteDirectory(global.home) !== globalDirectory
+      ? remoteDirectory(global.home)
+      : undefined
   return {
+    ...(remote ? { remote } : {}),
     system: globalEnabled && system ? { path: system, present: yield* fs.isDir(system) } : undefined,
     preferences,
     global: globalEnabled ? globalDirectory : undefined,

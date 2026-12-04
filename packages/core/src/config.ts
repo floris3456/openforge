@@ -354,9 +354,13 @@ export const layer = (options?: Options) =>
         // Integration documents load right after managed policies: every remote, user, and project layer overrides
         // their settings, and since policies evaluate earliest-loaded first, only managed policies outrank theirs.
         // Global entries sit below explicit and direct files; project directories rank above them.
-        const globalSupplementary = sources.global
-          ? yield* loadDirectory(sources.global, references).pipe(Effect.orDie)
-          : []
+        // openforge: on a machine the remote user's folder gives the global folder's directories; its settings stay.
+        const globalSupplementary = [
+          ...(sources.global ? yield* loadDirectory(sources.global, references).pipe(Effect.orDie) : []).filter(
+            (entry) => !sources.remote || entry.type !== "directory",
+          ),
+          ...(sources.remote ? [new Directory({ type: "directory", path: sources.remote })] : []),
+        ]
         const projectSupplementary = yield* Effect.forEach(
           sources.project.filter((root) => root.present),
           (root) => loadDirectory(root.path, references),

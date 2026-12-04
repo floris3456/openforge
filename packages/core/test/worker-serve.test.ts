@@ -344,12 +344,12 @@ const ptyFrame = (value: unknown) => {
 }
 
 describe("worker over its socket", () => {
-  test("a link's relay starts the daemon, and a second link finds the same daemon", async () => {
+  test("a link's relay starts its service's daemon, a second link finds it, and another service's gets its own", async () => {
     await using tmp = await tmpdir()
     const entry = path.resolve(import.meta.dir, "../../cli/src/index.ts")
     const env = { ...process.env, OPENFORGE_WORKER_DIR: path.join(tmp.path, "w") }
-    const open = async () => {
-      const child = Bun.spawn([process.execPath, entry, "worker", "stdio"], {
+    const open = async (service: string) => {
+      const child = Bun.spawn([process.execPath, entry, "worker", "stdio", "--for", service], {
         env,
         stdin: "pipe",
         stdout: "pipe",
@@ -368,31 +368,46 @@ describe("worker over its socket", () => {
         }
         return frames.shift()!
       }
-      return { child, next }
+      const ping = async (n: number) => {
+        const frame = encodeStdioFrame(new TextEncoder().encode(JSON.stringify({ type: "ping", n })))
+        if (Result.isFailure(frame)) throw new Error("frame")
+        child.stdin.write(frame.success)
+        child.stdin.flush()
+        expect(await next()).toEqual({ type: "pong", n })
+      }
+      return { child, next, ping }
     }
-    const first = await open()
+    const first = await open("service-a")
     const hello = (await first.next()) as Hello
     expect(hello.type).toBe("hello")
+    // Another service's link while the first is up: a daemon of its own, and the first link stays.
+    const other = await open("service-b")
+    const theirs = (await other.next()) as Hello
+    expect(theirs.instance).not.toBe(hello.instance)
+    await first.ping(1)
     first.child.kill()
     await first.child.exited
-    const second = await open()
+    const second = await open("service-a")
     const again = (await second.next()) as Hello
     expect(again.instance).toBe(hello.instance)
-    const frame = encodeStdioFrame(new TextEncoder().encode(JSON.stringify({ type: "ping", n: 1 })))
-    if (Result.isFailure(frame)) throw new Error("frame")
-    second.child.stdin.write(frame.success)
-    second.child.stdin.flush()
-    expect(await second.next()).toEqual({ type: "pong", n: 1 })
-    second.child.stdin.end()
-    await second.child.exited
-    // The daemon outlives its links until it has been idle a while; this one is stopped by the test.
-    const files = WorkerPaths.files("local")
-    const pid = Number(await fs.readFile(path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.pid)), "utf8"))
-    process.kill(pid, "SIGTERM")
-    const deadline = Date.now() + 10_000
-    while (Date.now() < deadline && (await fs.exists(path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.socket)))))
-      await Bun.sleep(20)
-    expect(await fs.exists(path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.socket)))).toBe(false)
+    await second.ping(2)
+    await other.ping(3)
+    for (const link of [second, other]) {
+      link.child.stdin.end()
+      await link.child.exited
+    }
+    // A daemon outlives its links until it has been idle a while; these are stopped by the test.
+    for (const service of ["service-a", "service-b"]) {
+      const files = WorkerPaths.files("local", service)
+      const socket = path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.socket))
+      process.kill(
+        Number(await fs.readFile(path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.pid)), "utf8")),
+        "SIGTERM",
+      )
+      const deadline = Date.now() + 10_000
+      while (Date.now() < deadline && (await fs.exists(socket))) await Bun.sleep(20)
+      expect(await fs.exists(socket)).toBe(false)
+    }
   })
 })
 

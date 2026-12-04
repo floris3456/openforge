@@ -2,6 +2,8 @@ export * as MachineCommand from "./command.js"
 
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import { Global } from "@opencode/util/global"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import { posix } from "node:path"
 import { Duplex } from "node:stream"
@@ -40,6 +42,7 @@ const PING = { interval: Duration.seconds(15), timeout: Duration.seconds(45) }
 const PROBE_DEADLINE = Duration.seconds(60)
 const HELLO_DEADLINE = Duration.seconds(30)
 const KEY_PREFIX = "machine.command:"
+const SERVICE_KEY = "machine.worker-service"
 /** Bytes of a link's stderr kept for the reason it ended. */
 const STDERR_TAIL = 4096
 const UPLOAD_CHUNK = 256 * 1024
@@ -251,8 +254,15 @@ const layer = (options: Options) =>
     Effect.gen(function* () {
       const machines = yield* Machines.Service
       const kv = yield* KV.Service
+      const global = yield* Global.Service
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
       const ripgrep = yield* RipgrepBinary.Service
+      // This service's own worker on every machine: from an id it keeps and the folder of its data, so another
+      // service, or a copy of this one's database in another home, reaches a worker of its own.
+      const kept = yield* kv.get(SERVICE_KEY)
+      const named = typeof kept === "string" ? kept : crypto.randomUUID()
+      if (kept !== named) yield* kv.set(SERVICE_KEY, named)
+      const service = crypto.createHash("sha256").update(`${named}\0${global.data}`).digest("hex").slice(0, 12)
       const scope = yield* Effect.scope
       const context = yield* Effect.context<never>()
       const wait = Duration.fromInputUnsafe(options.wait ?? WAIT)
@@ -380,7 +390,7 @@ const layer = (options: Options) =>
             const rg = facts.rg || (yield* bringRipgrep(argv, facts, posix.join(posix.dirname(worker), "rg")))
 
             const input = yield* Queue.unbounded<Uint8Array, Cause.Done>()
-            yield* Queue.offer(input, new TextEncoder().encode(`exec ${quote(worker)} worker stdio\n`))
+            yield* Queue.offer(input, new TextEncoder().encode(`exec ${quote(worker)} worker stdio --for ${service}\n`))
             const handle = yield* spawner
               .spawn(
                 ChildProcess.make(argv[0] ?? "", [...argv.slice(1), "sh"], {
@@ -781,7 +791,7 @@ export const configured = (options: Options = {}) =>
   makeGlobalNode({
     service: Service,
     layer: layer(options),
-    deps: [Machines.node, KV.node, CrossSpawnSpawner.node, RipgrepBinary.node],
+    deps: [Machines.node, KV.node, Global.node, CrossSpawnSpawner.node, RipgrepBinary.node],
   })
 
 export const node = configured()

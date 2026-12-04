@@ -280,6 +280,84 @@ const layer = (daemon: { readonly options: PersistentPty.Options }) =>
     ],
   )
 
+// A pane opens a terminal, or takes it up again after a restart, from a snapshot: its checkpoint, then the output
+// from the snapshot's tail. Played back into a terminal of the same size, the two must show every line printed.
+describe.skipIf(!PersistentPty.available)("PersistentPty snapshot", () => {
+  it.live(
+    "restores a screen whose history fills more than its rows, so the output after it follows its last line",
+    () =>
+      Effect.gen(function* () {
+        const directory = yield* tmpdirScoped()
+        yield* Effect.gen(function* () {
+          const session = yield* Session.Service
+          const pty = yield* PersistentPty.Service
+          const owner = yield* session.create({
+            location: Location.Ref.make({ directory: AbsolutePath.make(directory.path) }),
+          })
+          const size = { cols: 60, rows: 24 }
+          const go = path.join(directory.path, "go")
+          const numbers = (text: string) => [...text.matchAll(/n-(\d+)/g)].map((match) => Number(match[1]))
+          const counting = yield* pty.create(owner.id, {
+            command: "/bin/sh",
+            args: [
+              "-c",
+              `for i in $(seq 1 40); do echo n-$i; done; while [ ! -e ${go} ]; do sleep 0.02; done; for i in $(seq 41 45); do echo n-$i; done; sleep 30`,
+            ],
+            cwd: directory.path,
+            title: "counting",
+            env: {},
+            ...size,
+          })
+          yield* until(pty.snapshot(counting.id).pipe(Effect.map((snapshot) => snapshot.text.includes("n-40"))))
+
+          const snapshot = yield* pty.snapshot(counting.id)
+          const after: Uint8Array[] = []
+          const attachment = yield* pty.attach(counting.id, {
+            cursor: snapshot.info.output.tail,
+            attachmentID: "pane",
+            role: "observer",
+            onEvent: (event) => {
+              if (event.type === "output") after.push(event.data)
+            },
+            onEnd: () => {},
+          })
+          after.push(attachment.replay.data)
+          attachment.activate()
+          yield* Effect.promise(() => Bun.write(go, ""))
+          yield* until(Effect.sync(() => Buffer.concat(after).toString("utf8").includes("n-45")))
+          attachment.detach()
+
+          // What the pane draws: the checkpoint, then that output, into a terminal of the same size.
+          const shown = path.join(directory.path, "shown")
+          yield* Effect.promise(() => Bun.write(shown, Buffer.concat([snapshot.checkpoint, ...after])))
+          const pane = yield* pty.create(owner.id, {
+            command: "/bin/sh",
+            args: ["-c", `cat ${shown}; sleep 30`],
+            cwd: directory.path,
+            title: "pane",
+            env: {},
+            ...size,
+          })
+          yield* until(pty.snapshot(pane.id).pipe(Effect.map((drawn) => drawn.text.includes("n-45"))))
+          expect(numbers((yield* pty.snapshot(pane.id)).text)).toEqual(Array.from({ length: 45 }, (_, i) => i + 1))
+          yield* pty.remove(counting.id)
+          yield* pty.remove(pane.id)
+        }).pipe(Effect.provide(layer({ options: { root: path.join(directory.path, "pty") } })))
+      }),
+    60_000,
+  )
+})
+
+/** Waits up to 20 seconds for `check` to hold. */
+const until = <E>(check: Effect.Effect<boolean, E>) =>
+  Effect.gen(function* () {
+    const deadline = Date.now() + 20_000
+    while (!(yield* check)) {
+      if (Date.now() > deadline) return yield* Effect.die(new Error("timed out"))
+      yield* Effect.sleep("50 millis")
+    }
+  })
+
 describe("PersistentPty handoff", () => {
   it.live("prepares a handoff more than once on the same owner connection", () =>
     Effect.gen(function* () {

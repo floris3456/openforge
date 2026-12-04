@@ -401,28 +401,48 @@ describe.skipIf(!TestMachine.available)("moving a chat to a machine", () => {
   )
 })
 
+/** A service's own folders and database, which a restart keeps. */
+const serviceHome = Effect.gen(function* () {
+  const home = yield* Effect.acquireRelease(
+    Effect.promise(() => tmpdir()),
+    (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+  )
+  return {
+    global: Global.layerWith({
+      data: path.join(home.path, "data"),
+      cache: path.join(home.path, "cache"),
+      config: path.join(home.path, "config"),
+      state: path.join(home.path, "state"),
+      tmp: path.join(home.path, "tmp"),
+      bin: path.join(home.path, "cache", "bin"),
+      log: path.join(home.path, "data", "log"),
+      repos: path.join(home.path, "data", "repos"),
+    }),
+    database: path.join(home.path, "openforge.db"),
+  }
+})
+
+const counting = (name: string) =>
+  Effect.gen(function* () {
+    const shell = yield* Shell.Service
+    return yield* shell.create({ command: `for i in 1 2 3 4 5 6 7 8; do echo ${name}-$i; sleep 1; done` })
+  })
+
+const finished = (id: Shell.ID) =>
+  Effect.gen(function* () {
+    const shell = yield* Shell.Service
+    const done = yield* shell.wait(id).pipe(Effect.timeout("60 seconds"))
+    return { done, lines: (yield* shell.output(id)).output.split("\n").filter(Boolean) }
+  })
+
 describe.skipIf(!TestMachine.available)("a command on a machine", () => {
   it.live(
     "keeps running through a dropped link and a service restart, and its call gets all of its output",
     () =>
       Effect.gen(function* () {
         // Two services, one after the other, on the same database and folders: a restart.
-        const home = yield* Effect.acquireRelease(
-          Effect.promise(() => tmpdir()),
-          (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
-        )
-        const global = Global.layerWith({
-          data: path.join(home.path, "data"),
-          cache: path.join(home.path, "cache"),
-          config: path.join(home.path, "config"),
-          state: path.join(home.path, "state"),
-          tmp: path.join(home.path, "tmp"),
-          bin: path.join(home.path, "cache", "bin"),
-          log: path.join(home.path, "data", "log"),
-          repos: path.join(home.path, "data", "repos"),
-        })
+        const { global, database } = yield* serviceHome
         const first = yield* Scope.make()
-        const database = path.join(home.path, "openforge.db")
         const before = yield* Layer.buildWithScope(services(global, database), first)
         const info = yield* onMachine(
           Effect.gen(function* () {
@@ -450,6 +470,47 @@ describe.skipIf(!TestMachine.available)("a command on a machine", () => {
         ).pipe(Effect.provide(services(global, database)))
         expect(result.done).toMatchObject({ status: "exited", exit: 0 })
         expect(result.output.output.split("\n").filter(Boolean)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `line-${n}`))
+      }),
+    180_000,
+  )
+
+  it.live(
+    "keeps running while another service works on the machine as the same user, through either one's reconnects and a restart",
+    () =>
+      Effect.gen(function* () {
+        // Two services at once, each with its own database and folders, both reaching the container as root.
+        const mine = yield* serviceHome
+        const theirs = yield* serviceHome
+        const first = yield* Scope.make()
+        const before = yield* Layer.buildWithScope(services(mine.global, mine.database), first)
+        const other = yield* Layer.build(services(theirs.global, theirs.database))
+        const box = Environment.ID.make("box")
+        const own = yield* onMachine(counting("own")).pipe(Effect.provide(before))
+        const their = yield* onMachine(counting("their")).pipe(Effect.provide(other))
+
+        // Each one's link drops while both commands run, then this service restarts on its database.
+        yield* Effect.sleep("1500 millis")
+        yield* Context.get(other, MachineCommand.Service).drop(box)
+        yield* Effect.sleep("1 second")
+        yield* Context.get(before, MachineCommand.Service).drop(box)
+        yield* Effect.sleep("1 second")
+        yield* Scope.close(first, Exit.void)
+        const after = services(mine.global, mine.database)
+
+        const results = yield* Effect.all(
+          [
+            onMachine(finished(own.id)).pipe(Effect.provide(after)),
+            onMachine(finished(their.id)).pipe(Effect.provide(other)),
+          ],
+          { concurrency: 2 },
+        )
+        expect(results.map((result) => result.done)).toMatchObject([
+          { status: "exited", exit: 0 },
+          { status: "exited", exit: 0 },
+        ])
+        expect(results.map((result) => result.lines)).toEqual(
+          ["own", "their"].map((name) => [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `${name}-${n}`)),
+        )
       }),
     180_000,
   )

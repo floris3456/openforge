@@ -11,12 +11,16 @@ const START_DEADLINE = 10_000
 const RETRY = 20
 
 /**
- * `openforge worker stdio`: one link's process. Connects its stdin and stdout to this release's daemon, starting the
- * daemon detached when none answers, and ends when either side does: the daemon, and what it runs, outlive it.
- * `self` starts this openforge (`[binary]`, or `[bun, entrypoint]` from source).
+ * `openforge worker stdio --for <service>`: one link's process. Connects its stdin and stdout to the daemon of this
+ * release and that service, starting it detached when none answers, and ends when either side does: the daemon, and
+ * what it runs, outlive it. `self` starts this openforge (`[binary]`, or `[bun, entrypoint]` from source).
  */
-export const main = async (input: { readonly version: string; readonly self: ReadonlyArray<string> }) => {
-  const paths = WorkerPaths.files(input.version)
+export const main = async (input: {
+  readonly version: string
+  readonly service: string
+  readonly self: ReadonlyArray<string>
+}) => {
+  const paths = WorkerPaths.files(input.version, input.service)
   const socket = (await connect(paths.socket)) ?? (await launch(input, paths))
   if (!socket) {
     process.stderr.write(`openforge worker: the daemon did not start; see ${paths.log}\n`)
@@ -47,7 +51,10 @@ const launch = async (input: Parameters<typeof main>[0], paths: ReturnType<typeo
   if ((fs.statSync(paths.log, { throwIfNoEntry: false })?.size ?? 0) > 1024 * 1024) fs.rmSync(paths.log)
   const log = fs.openSync(paths.log, "a", 0o600)
   const [command, ...args] = input.self
-  spawn(command, [...args, "worker", "serve"], { detached: true, stdio: ["ignore", log, log] }).unref()
+  spawn(command, [...args, "worker", "serve", "--for", input.service], {
+    detached: true,
+    stdio: ["ignore", log, log],
+  }).unref()
   fs.closeSync(log)
   const deadline = Date.now() + START_DEADLINE
   while (Date.now() < deadline) {

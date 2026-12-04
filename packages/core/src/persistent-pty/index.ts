@@ -332,13 +332,21 @@ const makeLayer = (options: Options = {}, host?: Host) =>
 
       const snapshot = Effect.fn("PersistentPty.snapshot")(function* (id: Pty.ID) {
         yield* get(id)
-        const response = yield* request(daemon, { op: "snapshot", id: fromID(id) })
-        if (response.type !== "snapshot") return yield* unexpected(response)
-        return {
-          info: toInfo(response.process),
-          text: response.text,
-          checkpoint: Buffer.from(response.checkpoint_base64, "base64"),
-          cursor: { x: response.cursor_x, y: response.cursor_y },
+        // openforge: the checkpoint leaves out the blank rows at the bottom of the screen, while its cursor stays below
+        // them. Played back with a history longer than the screen, it would draw everything that many rows lower, and
+        // the output after it would overwrite its last line. The screen's rows, read at the same output, give them back.
+        for (let attempt = 1; ; attempt++) {
+          const response = yield* request(daemon, { op: "snapshot", id: fromID(id) })
+          if (response.type !== "snapshot") return yield* unexpected(response)
+          const screen = yield* request(daemon, { op: "read_rows", id: fromID(id) })
+          if (screen.type !== "rows") return yield* unexpected(screen)
+          if (screen.process.output_tail !== response.process.output_tail && attempt < 5) continue
+          return {
+            info: toInfo(response.process),
+            text: response.text,
+            checkpoint: withBlankRows(Buffer.from(response.checkpoint_base64, "base64"), screen.lines),
+            cursor: { x: response.cursor_x, y: response.cursor_y },
+          }
         }
       })
 
@@ -598,6 +606,19 @@ const pipeError = (error: DaemonError) =>
 
 const unexpectedPipe = (response: WireResponse) =>
   Effect.fail(new RequestError({ message: `unexpected opencode-pty response: ${response.type}` }))
+
+/** A line break for each blank row at the bottom of `screen`, put before the checkpoint's closing cursor move. */
+function withBlankRows(checkpoint: Buffer, screen: ReadonlyArray<string>) {
+  const last = screen.findLastIndex((line) => line.trim() !== "")
+  const move = checkpoint.lastIndexOf("\x1b[")
+  if (last < 0 || last === screen.length - 1 || move < 0) return checkpoint
+  if (!/^\x1b\[\d+;\d+H$/.test(checkpoint.subarray(move).toString())) return checkpoint
+  return Buffer.concat([
+    checkpoint.subarray(0, move),
+    Buffer.from("\r\n".repeat(screen.length - 1 - last)),
+    checkpoint.subarray(move),
+  ])
+}
 
 function toInfo(value: ProcessInfo): Info {
   if (!value.pty) throw new Error(`opencode-pty process ${value.id} is not a terminal`)

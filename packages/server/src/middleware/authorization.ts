@@ -33,9 +33,24 @@ function decodeCredential(input: string) {
   )
 }
 
+function queryParam(url: string, name: string) {
+  const start = url.indexOf("?")
+  if (start === -1) return undefined
+  const end = url.indexOf("#", start + 1)
+  const value = new URLSearchParams(end === -1 ? url.slice(start + 1) : url.slice(start + 1, end)).get(name)
+  return value || undefined
+}
+
+export function singleSearchParam(
+  params: Readonly<Record<string, string | ReadonlyArray<string> | undefined>>,
+  key: string,
+) {
+  const value = params[key]
+  return typeof value === "string" && value !== "" ? value : undefined
+}
+
 function credentialFromRequest(request: HttpServerRequest.HttpServerRequest) {
-  const url = new URL(request.url, "http://localhost")
-  const token = url.searchParams.get(AUTH_TOKEN_QUERY)
+  const token = queryParam(request.url, AUTH_TOKEN_QUERY)
   if (token) return decodeCredential(token)
   const match = /^Basic\s+(.+)$/i.exec(request.headers.authorization ?? "")
   if (match) return decodeCredential(match[1])
@@ -93,15 +108,16 @@ export const authorizationLayer = Layer.effect(
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         const route = yield* HttpRouter.RouteContext
+        const params = yield* HttpServerRequest.ParsedSearchParams
         // Ticketed PTY and client MCP connects (browsers cannot set headers on WebSocket upgrades) and pairing links
-        // skip credential checks here; their handlers consume and validate the ticket or code. Use the
-        // route selected by Effect so authorization and dispatch cannot disagree about the request path.
-        const url = new URL(request.url, "http://localhost")
+        // skip credential checks here; their handlers consume and validate the ticket or code. Use the route and
+        // ParsedSearchParams selected by Effect so authorization and handlers cannot disagree about the path or query.
         if (
-          ((route.route.path === PTY_CONNECT_PATH ||
-            route.route.path === PERSISTENT_PTY_CONNECT_PATH ||
-            route.route.path === MCP_CLIENT_PATH) &&
-            !!url.searchParams.get(PTY_CONNECT_TICKET_QUERY)) ||
+          (request.method === "GET" &&
+            (route.route.path === PTY_CONNECT_PATH ||
+              route.route.path === PERSISTENT_PTY_CONNECT_PATH ||
+              route.route.path === MCP_CLIENT_PATH) &&
+            singleSearchParam(params, PTY_CONNECT_TICKET_QUERY) !== undefined) ||
           route.route.path === PAIRING_CONNECT_PATH
         )
           return yield* effect

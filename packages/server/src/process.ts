@@ -248,24 +248,26 @@ function dispatch(
   const auth = ServerAuth.Config.of({ password: Option.some(password), username: ServerAuth.USERNAME })
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
-    const url = new URL(request.url, "http://localhost")
+    const url = rawRequestURL(request.url)
     const state = yield* status.current
     const app = yield* Ref.get(application)
     const machines = yield* Ref.get(machinesFlag)
     const ready = state.type === "ready" && Option.isSome(app)
-    if (request.method === "GET" && url.pathname === "/api/info" && !ready) {
+    if (request.method === "GET" && url?.pathname === "/api/info" && !ready) {
       if (!(yield* authorizedRequest(request, auth))) return unauthorizedResponse(request)
       return yield* infoResponse(status, version, urls, tmp)
     }
+    const ticket =
+      request.method === "GET" &&
+      url !== undefined &&
+      (hasPtyConnectTicketURL(url) || hasPersistentPtyConnectTicketURL(url) || hasMcpClientTicketURL(url))
     // openforge: an inspection route's token is checked by the application's Authorization, which holds it; while the
     // service starts, such a request gets the same 503 as any other.
     if (
-      !isPairingConnectURL(url) &&
-      inspectToken(request, url.pathname) === undefined &&
+      !(url !== undefined && isPairingConnectURL(url)) &&
+      (url === undefined || inspectToken(request, url.pathname) === undefined) &&
       (!ready ||
-        (!hasPtyConnectTicketURL(url) &&
-          !hasPersistentPtyConnectTicketURL(url) &&
-          !hasMcpClientTicketURL(url) &&
+        (!ticket &&
           !hasBrowserTunnelUpgrade(request) &&
           // With machines off the link's path is an unknown route, and gets this 401 like one.
           !(isMachineLinkUpgrade(request) && (yield* machines)))) &&
@@ -275,6 +277,17 @@ function dispatch(
     if (ready) return yield* app.value
     return unavailable(state)
   })
+}
+
+// Pre-router URL parsing must not normalize `..` or `//host`, nor allow `;` / `#` in the path portion before `?`,
+// where FindMyWay splits query parameters differently from WHATWG URL.
+function rawRequestURL(raw: string) {
+  if (!raw.startsWith("/") || raw.startsWith("//")) return undefined
+  const query = raw.indexOf("?")
+  const pathname = query === -1 ? raw : raw.slice(0, query)
+  if (/[;#\\]/.test(pathname) || pathname.split("/").some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment)))
+    return undefined
+  return URL.parse(raw, "http://localhost") ?? undefined
 }
 
 /**

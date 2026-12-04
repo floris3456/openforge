@@ -20,14 +20,13 @@ import { OpenCode, type UpgradeState } from "@opencode/client/promise"
 import { findSession } from "../../session-target"
 import { errorMessage } from "../../util/error"
 import { TuiDrafts } from "../../tui-drafts"
-import { MachinePlacePath } from "@opencode/core/machine/place-path"
 
 export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
     const requestedDirectory = Option.getOrUndefined(input.directory)
     const requestedServer = Option.getOrUndefined(input.server)
     // openforge: a folder on a machine (`devbox:/path`) opens there, once the service knows that machine.
-    const onMachine = requestedDirectory !== undefined ? MachinePlacePath.parse(requestedDirectory) : undefined
+    const onMachine = requestedDirectory !== undefined ? machinePath(requestedDirectory) : undefined
     if (requestedDirectory !== undefined && !onMachine) {
       const isDirectory = yield* FileSystem.FileSystem.pipe(
         Effect.flatMap((fileSystem) => fileSystem.stat(requestedDirectory)),
@@ -242,3 +241,9 @@ export default Runtime.handler(Commands, (input) =>
     )
   }),
 )
+
+/** A folder on a machine, `devbox:/root/x`, as Core's `MachinePlacePath` reads it. */
+const machinePath = (directory: string) => {
+  const match = /^((?!local:)[a-z][a-z0-9-]{1,62}):(\/.*)$/.exec(directory)
+  return match ? { machine: match[1]!, path: match[2]! } : undefined
+}

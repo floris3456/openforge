@@ -11,11 +11,11 @@ const version = typeof OPENCODE_VERSION === "string" ? OPENCODE_VERSION : "local
  */
 export async function run(args: ReadonlyArray<string>) {
   if (args[0] === "stdio") {
-    const { WorkerStdio } = await import("@opencode/core/machine/worker/stdio")
+    const { WorkerStdio } = await import("@opencode/server/worker-stdio")
     return WorkerStdio.main({ version, self: selfCommand() })
   }
   if (args[0] === "serve") {
-    const { WorkerServe } = await import("@opencode/core/machine/worker/serve")
+    const { WorkerServe } = await import("@opencode/server/worker-serve")
     return WorkerServe.main({ version })
   }
   process.stderr.write("usage: openforge worker stdio|serve\n")

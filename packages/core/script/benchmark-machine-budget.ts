@@ -178,18 +178,6 @@ const program = Effect.gen(function* () {
     .filter(Boolean)
     .map((line) => ({ pid: line.split(" ")[0]!, args: line.slice(line.indexOf(" ") + 1) }))
     .filter((entry) => !entry.args.startsWith("sh -c "))
-  const memory = (yield* sh(
-    pids
-      .map((entry) => `awk '/^Pss:|^Rss:/ {print "${entry.pid}", $1, $2}' /proc/${entry.pid}/smaps_rollup`)
-      .join("; ") || "true",
-  ))
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-  const pss =
-    memory.filter((line) => line.includes("Pss:")).reduce((sum, line) => sum + Number(line.split(" ")[2]), 0) / 1024
-  const rss =
-    memory.filter((line) => line.includes("Rss:")).reduce((sum, line) => sum + Number(line.split(" ")[2]), 0) / 1024
   const ticks = (output: string) =>
     output
       .trim()
@@ -215,8 +203,28 @@ const program = Effect.gen(function* () {
     )
   const first = each(before)
   const second = each(after)
+  // Read once the quiet spell is over, as an idle worker is.
+  const memory = (yield* sh(
+    pids
+      .map(
+        (entry) =>
+          `awk '/^Pss:|^Rss:|^Pss_Anon:|^Pss_File:/ {print "${entry.pid}", $1, $2}' /proc/${entry.pid}/smaps_rollup`,
+      )
+      .join("; ") || "true",
+  ))
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+  const pss =
+    memory.filter((line) => line.includes("Pss:")).reduce((sum, line) => sum + Number(line.split(" ")[2]), 0) / 1024
+  const rss =
+    memory.filter((line) => line.includes("Rss:")).reduce((sum, line) => sum + Number(line.split(" ")[2]), 0) / 1024
   const processes = pids.map((entry) => ({
     ...entry,
+    memory: memory
+      .filter((line) => line.startsWith(`${entry.pid} `))
+      .map((line) => `${line.split(" ")[1]} ${(Number(line.split(" ")[2]) / 1024).toFixed(1)} MB`)
+      .join(", "),
     cpu: (((second.get(entry.pid) ?? 0) - (first.get(entry.pid) ?? 0)) / hertz / idleSeconds) * 100,
   }))
 
@@ -277,7 +285,7 @@ console.log(
   `| idle worker | ${result.idle.pss.toFixed(1)} MB PSS (${result.idle.rss.toFixed(1)} MB RSS), ${result.idle.cpu.toFixed(3)} % of a core over ${result.idleSeconds} s | | ≤ 60 MB, < 0.1 % | ${result.idle.pass ? "pass" : "FAIL"} |`,
 )
 for (const entry of result.idle.processes)
-  console.log(`  ${entry.pid} ${entry.args}: ${entry.cpu.toFixed(3)} % of a core`)
+  console.log(`  ${entry.pid} ${entry.args}: ${entry.cpu.toFixed(3)} % of a core; ${entry.memory}`)
 const out = option("--out")
 if (out) await writeFile(out, JSON.stringify(result, null, 2) + "\n")
 if (!result.budgets.every((budget) => budget.pass) || !result.idle.pass) process.exitCode = 1

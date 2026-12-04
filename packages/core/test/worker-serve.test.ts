@@ -7,7 +7,11 @@ import { createStdioFrameDecoder, encodeStdioFrame } from "../src/machine/worker
 import { type Hello, ProcessID } from "../src/machine/wire"
 import { WorkerPaths } from "../src/machine/worker/paths"
 import { WorkerServe } from "../src/machine/worker/serve"
-import { Result } from "effect"
+import { Cause, Effect, Exit, Queue, Result, Scope, Stream } from "effect"
+import { Environment } from "../src/environment/index"
+import { Machine } from "../src/machine/index"
+import { Link } from "../src/machine/link"
+import { environmentConformance } from "./lib/environment-conformance"
 import { tmpdir } from "./fixture/tmpdir"
 
 type Message = MachineExtension.FromWorkerAny | Hello
@@ -136,7 +140,9 @@ describe("worker", () => {
     const exit = await wire.until(is("exit", (message) => message.id === run))
     expect(exit).toMatchObject({ code: 3, bytes: 11 })
     // Two pipes: the order between them is the OS's, the order within each and the offsets are the worker's.
-    const chunks = wire.messages.flatMap((message) => (message.type === "output" && message.id === run ? [message] : []))
+    const chunks = wire.messages.flatMap((message) =>
+      message.type === "output" && message.id === run ? [message] : [],
+    )
     expect(chunks.map((chunk) => chunk.offset)).toEqual(
       chunks.map((_, index) => chunks.slice(0, index).reduce((sum, chunk) => sum + chunk.data.length, 0)),
     )
@@ -307,3 +313,55 @@ describe("worker over its socket", () => {
     expect(await fs.exists(path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.socket)))).toBe(false)
   })
 })
+
+// The worker's file calls keep the environment's contract, through the real frames and the home's own decoding.
+environmentConformance("worker environment", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make()
+    const machine = Machine.make(Environment.ID.make("box"))
+    const worker = WorkerServe.make()
+    const messages = yield* Queue.unbounded<Exclude<Machine.FromWorker, Hello>, Cause.Done>()
+    const frames: Uint8Array[] = []
+    const served = worker.connect({
+      send: (message) => {
+        const frame = WorkerServe.encode(message).subarray(4)
+        if (message.type === "hello") return void frames.push(frame)
+        Effect.runFork(
+          MachineExtension.homeCodec
+            .decode(frame)
+            .pipe(
+              Effect.flatMap((decoded) =>
+                MachineExtension.isExtension(decoded) || decoded.type === "hello"
+                  ? Effect.void
+                  : Queue.offer(messages, decoded),
+              ),
+            ),
+        )
+      },
+      close: () => undefined,
+    })
+    const parsed = Link.parseHello(frames[0]!)
+    if (parsed._tag === "Rejected") throw new Error("the worker's hello was refused")
+    yield* machine
+      .connect({
+        hello: parsed.hello,
+        send: (message) =>
+          Effect.runFork(
+            MachineExtension.homeCodec
+              .encode(message)
+              .pipe(Effect.map((bytes) => served.receive(WorkerServe.decode(bytes)))),
+          ),
+        messages: Stream.fromQueue(messages),
+      })
+      .pipe(Effect.forkIn(scope, { startImmediately: true }))
+    const root = yield* Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "worker-conformance-")))
+    return {
+      files: machine.environment.files,
+      root: path.join(root, "root"),
+      symlink: (target: string, link: string) => Effect.promise(() => fs.symlink(target, link)),
+      dispose: Scope.close(scope, Exit.void).pipe(
+        Effect.andThen(Effect.promise(() => fs.rm(root, { recursive: true, force: true }))),
+      ),
+    }
+  }),
+)

@@ -7,17 +7,13 @@ import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { RunnerLock } from "@opencode/runner/lock"
-import { Glob } from "@opencode/util/glob"
-import { Cause, Context, Effect, Exit, Layer, Result, Scope } from "effect"
-import { makeLocalDriver } from "../../environment/local.js"
-import { EnvironmentUnavailable } from "../../environment/unavailable.js"
-import type { Files } from "../../environment/files.js"
-import { Watcher } from "../../filesystem/watcher.js"
-import { MachineExtension } from "../extension.js"
-import type { FromWorkerAny, ToWorkerAny } from "../extension.js"
-import { createStdioFrameDecoder, encodeStdioFrame } from "../worker-client.js"
-import { type FileCall, type Hello, Instance, type ProcessID } from "../wire.js"
+import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
+import type { FileCall, Hello, Instance, ProcessID } from "../wire.js"
+import { WorkerFiles } from "./files.js"
 import { WorkerPaths } from "./paths.js"
+
+// The daemon a machine runs for a service elsewhere. It stays small, as the tool runner does: plain Node, no Effect and
+// no schemas, with what only some links need (terminals, recursive watches, globs) loaded the first time one asks.
 
 /** Output kept per process for an attach, counted back from the newest byte. */
 export const RETAIN = 8 * 1024 * 1024
@@ -27,6 +23,10 @@ export const IDLE_EXIT = 60_000
 const DRAIN = 1_000
 /** How long a watch gathers changes before sending them. */
 const WATCH_BATCH = 50
+/** Quiet time after work before the heap is collected and given back, so an idle daemon stays small. */
+const SETTLE = 3_000
+/** The largest frame either side sends (`Frames.MAX_MESSAGE`). */
+const MAX_FRAME = 160 * 1024 * 1024
 
 type Ended = { readonly code: number } | { readonly code: null; readonly signal: string }
 
@@ -70,19 +70,17 @@ export interface Interface {
 }
 
 /**
- * The worker's side of the wire protocol, whatever carries it: files through the local file code, processes spawned as
- * the tool runner spawns them (own process group, merged output with offsets), terminals through the TUI's PTY module,
- * watches through the watcher's native subscriptions. `changed` is told whenever `idle` may have changed.
+ * The worker's side of the wire protocol, whatever carries it: files as the local environment does them, processes
+ * spawned as the tool runner spawns them (own process group, merged output with offsets), terminals through the TUI's
+ * PTY module, watches as the watcher's native subscriptions. `changed` is told whenever `idle` may have changed.
  */
 export const make = (options: { readonly changed?: () => void } = {}): Interface => {
-  const instance = Instance.make(crypto.randomUUID())
-  const files = makeLocalDriver(EnvironmentUnavailable.spawner).overrides as Files
+  const instance = crypto.randomUUID() as Instance
   const processes = new Map<ProcessID, Process>()
-  const watches = new Map<string, Promise<(() => Promise<void>) | undefined>>()
+  const watches = new Map<string, Promise<(() => Promise<void> | void) | undefined>>()
   const changed = () => options.changed?.()
+  const settled = settler()
   let link: Link | undefined
-  let native: Promise<Watcher.NativeInterface> | undefined
-  const scope = Effect.runSync(Scope.make())
 
   const emit = (message: FromWorkerAny) => link?.send(message)
 
@@ -130,9 +128,9 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
     if (data.length === 0) return
     process.chunks.push({ offset: process.bytes, data, stream })
     process.bytes += data.length
-    while (process.chunks.length > 1 && process.bytes - process.chunks[1].offset >= RETAIN) {
+    while (process.chunks.length > 1 && process.bytes - process.chunks[1]!.offset >= RETAIN) {
       process.chunks.shift()
-      process.kept = process.chunks[0].offset
+      process.kept = process.chunks[0]!.offset
     }
     flush(process)
   }
@@ -161,7 +159,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
     if (existing) return emit({ type: "started", id: message.id, pid: existing.pid })
     const failed = (cause: unknown) =>
       emit({ type: "failed", id: message.id, request: "start", message: messageOf(cause) })
-    const child = Result.try(() =>
+    const spawned = attempt(() =>
       spawn(message.argv[0] ?? "", message.argv.slice(1), {
         cwd: message.cwd,
         env: { ...process.env, ...message.env },
@@ -169,8 +167,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
         stdio: [message.stdin ? "pipe" : "ignore", "pipe", "pipe"],
       }),
     )
-    if (Result.isFailure(child)) return failed(child.failure)
-    const spawned = child.success
+    if (spawned instanceof Error) return failed(spawned)
     spawned.once("error", (error) => {
       if (spawned.pid === undefined) return failed(error)
     })
@@ -218,7 +215,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
       (pty) => {
         const existing = processes.get(message.id)
         if (existing) return emit({ type: "started", id: message.id, pid: existing.pid })
-        const opened = Result.try(() =>
+        const proc = attempt(() =>
           pty.spawn(message.argv[0] ?? "", message.argv.slice(1), {
             name: "xterm-256color",
             cols: message.cols,
@@ -227,9 +224,8 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
             env: { ...stringEnv(process.env), ...message.env },
           }),
         )
-        if (Result.isFailure(opened))
-          return emit({ type: "failed", id: message.id, request: "start", message: messageOf(opened.failure) })
-        const proc = opened.success
+        if (proc instanceof Error)
+          return emit({ type: "failed", id: message.id, request: "start", message: messageOf(proc) })
         const entry: Process = {
           id: message.id,
           pid: proc.pid,
@@ -277,45 +273,45 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
   }
 
   const fileCall = (message: FileCall) => {
-    const run = (): Effect.Effect<unknown, unknown> => {
+    const run = (): Promise<unknown> => {
       switch (message.call) {
         case "stat":
-          return files.stat(message.path)
+          return WorkerFiles.stat(message.path, false)
         case "list":
-          return files.list(message.path)
+          return WorkerFiles.list(message.path)
         case "read":
-          return files.read(message.path, message.range)
+          return WorkerFiles.read(message.path, message.range)
         case "write":
-          return files.write(message.path, message.bytes)
+          return WorkerFiles.write(message.path, message.bytes)
         case "append":
-          return files.append(message.path, message.bytes)
+          return WorkerFiles.append(message.path, message.bytes)
         case "remove":
-          return files.remove(message.path)
+          return WorkerFiles.remove(message.path)
         case "mkdir":
-          return files.mkdir(message.path)
+          return WorkerFiles.mkdir(message.path)
         case "move":
-          return files.move(message.from, message.to)
+          return WorkerFiles.move(message.from, message.to)
       }
     }
-    void Effect.runPromiseExit(run()).then((exit) => {
-      if (Exit.isSuccess(exit)) return emit({ type: "fs", req: message.req, ok: true, result: fsResult(exit.value) })
-      const error = Cause.squash(exit.cause)
-      const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : undefined
-      if (tag === "Environment.NotFound")
-        return emit({ type: "fs", req: message.req, ok: false, error: { kind: "not_found", message: "not found" } })
-      if (tag === "Environment.WrongKind" && typeof error === "object" && error !== null && "actual" in error)
-        return emit({
+    void run().then(
+      (value) =>
+        emit({
+          type: "fs",
+          req: message.req,
+          ok: true,
+          result: (value ?? null) as Extract<FromWorkerAny, { type: "fs"; ok: true }>["result"],
+        }),
+      (error) =>
+        emit({
           type: "fs",
           req: message.req,
           ok: false,
-          error: { kind: "wrong_kind", message: "wrong kind", actual: error.actual as "file" },
-        })
-      const cause = typeof error === "object" && error !== null && "cause" in error ? error.cause : error
-      emit({ type: "fs", req: message.req, ok: false, error: { kind: "failed", message: messageOf(cause) } })
-    })
+          error: error instanceof WorkerFiles.Refused ? error.failure : { kind: "failed", message: messageOf(error) },
+        }),
+    )
   }
 
-  const call = (message: MachineExtension.Call) => {
+  const call = (message: Extract<ToWorkerAny, { type: "x-call" }>) => {
     const reply = (result: Promise<string | ReadonlyArray<string>>) =>
       result.then(
         (value) => emit({ type: "x-reply", req: message.req, ok: true, result: value }),
@@ -324,28 +320,25 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
             type: "x-reply",
             req: message.req,
             ok: false,
-            kind: isMissing(error) ? "not_found" : "failed",
+            kind: WorkerFiles.isMissing(error) ? "not_found" : "failed",
             message: messageOf(error),
           }),
       )
     if (message.call === "realpath") return void reply(realpath(message.path))
+    const options = message.options
     return void reply(
-      Glob.scan(message.pattern, {
-        ...message.options,
-        ignore: message.options.ignore ? [...message.options.ignore] : undefined,
-      }),
+      import("@opencode/util/glob").then(({ Glob }) =>
+        Glob.scan(message.pattern, { ...options, ignore: options.ignore ? [...options.ignore] : undefined }),
+      ),
     )
   }
 
   const watch = (message: Extract<ToWorkerAny, { type: "watch" }>) => {
     unwatch(message.id)
-    native ??= Effect.runPromise(
-      Layer.buildWithScope(Watcher.nativeLayer, scope).pipe(Effect.map((context) => Context.get(context, Watcher.Native))),
-    )
-    let pending: MachineExtension.WatchEvent[] = []
+    let pending: WatchEvent[] = []
     let timer: ReturnType<typeof setTimeout> | undefined
-    const publish = (update: Watcher.Update) => {
-      pending.push({ type: update.type, path: update.path })
+    const publish = (event: WatchEvent) => {
+      pending.push({ type: event.type, path: event.path })
       timer ??= setTimeout(() => {
         timer = undefined
         const events = pending
@@ -353,20 +346,15 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
         if (watches.has(message.id)) emit({ type: "watched", id: message.id, events })
       }, WATCH_BATCH)
     }
-    const subscription = native.then((service) =>
-      Effect.runPromise(
-        service.subscribe(
-          message.kind === "entries"
-            ? { target: message.target, ignore: message.ignore, type: "entries", names: message.names, publish }
-            : { target: message.target, ignore: message.ignore, type: message.kind, publish },
-        ),
-      ).then((subscribed) => {
-        if (!subscribed) {
-          emit({ type: "watch-failed", id: message.id, message: `cannot watch ${message.target}` })
-          return undefined
-        }
-        return subscribed.unsubscribe
-      }),
+    const subscription = subscribe(message, publish).then(
+      (unsubscribe) => {
+        if (!unsubscribe) emit({ type: "watch-failed", id: message.id, message: `cannot watch ${message.target}` })
+        return unsubscribe
+      },
+      (error) => {
+        emit({ type: "watch-failed", id: message.id, message: messageOf(error) })
+        return undefined
+      },
     )
     watches.set(message.id, subscription)
     changed()
@@ -381,6 +369,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
   }
 
   const receive = (message: ToWorkerAny) => {
+    if (message.type !== "ping") settled()
     switch (message.type) {
       case "start":
         return start(message)
@@ -429,7 +418,8 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
         return emit({ type: "pong", n: message.n })
       default:
         // Peer links (Iroh between workers) are not part of this worker.
-        return emit({ type: "peer", req: message.req, ok: false, message: "this worker has no peer links" })
+        if ("req" in message)
+          return emit({ type: "peer", req: message.req, ok: false, message: "this worker has no peer links" })
     }
   }
 
@@ -462,7 +452,6 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
       while (running.some((process) => !process.ended) && Date.now() < deadline)
         await new Promise((resolve) => setTimeout(resolve, 50))
       running.forEach((process) => signal(process, "SIGKILL"))
-      await Effect.runPromise(Scope.close(scope, Exit.void))
     },
   }
 }
@@ -509,27 +498,123 @@ export const main = async (input: { readonly version: string }) => {
   return code
 }
 
-/** Serves the worker on one socket: 4-byte length-prefixed JSON frames, as `WorkerClient.stdio` speaks them. */
+/** Serves the worker on one socket: 4-byte big-endian length-prefixed JSON frames, as `WorkerClient.stdio` speaks them. */
 export const serveSocket = (worker: Interface, socket: net.Socket) => {
-  const decoder = createStdioFrameDecoder()
   const served = worker.connect({
     send: (message) => {
-      const frame = encodeStdioFrame(MachineExtension.encodeFromWorker(message))
-      if (Result.isSuccess(frame) && !socket.destroyed) socket.write(frame.success)
+      if (!socket.destroyed) socket.write(encode(message))
     },
     close: () => socket.end(),
   })
+  const frames = framer()
   socket.on("data", (chunk: Buffer) => {
-    const frames = decoder.push(new Uint8Array(chunk))
-    if (Result.isFailure(frames)) return socket.destroy()
-    for (const frame of frames.success) {
-      const message = Result.try(() => MachineExtension.decodeToWorker(frame))
-      if (Result.isFailure(message)) return socket.destroy()
-      served.receive(message.success)
+    const received = frames(chunk)
+    if (!received) return socket.destroy()
+    for (const frame of received) {
+      const message = attempt(() => decode(frame))
+      if (message instanceof Error) return socket.destroy()
+      served.receive(message)
     }
   })
   socket.on("error", () => socket.destroy())
   socket.on("close", () => served.closed())
+}
+
+/** A message as a frame. Bytes travel as base64, as the protocol's schemas encode them. */
+export const encode = (message: FromWorkerAny | Hello) => {
+  const payload = Buffer.from(
+    JSON.stringify(message, (_key, value: unknown) =>
+      value instanceof Uint8Array
+        ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("base64")
+        : value,
+    ),
+  )
+  const frame = Buffer.allocUnsafe(4 + payload.length)
+  frame.writeUInt32BE(payload.length, 0)
+  payload.copy(frame, 4)
+  return frame
+}
+
+/** A frame as the home's message: its bytes (a write's, an append's, stdin's) back from base64. */
+export const decode = (frame: Uint8Array): ToWorkerAny => {
+  const message = JSON.parse(Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength).toString("utf8"))
+  if (message.type === "fs" && (message.call === "write" || message.call === "append"))
+    message.bytes = new Uint8Array(Buffer.from(message.bytes, "base64"))
+  if (message.type === "stdin" && typeof message.data === "string")
+    message.data = new Uint8Array(Buffer.from(message.data, "base64"))
+  return message
+}
+
+/** Splits a stream into frames; undefined once it is not one. */
+const framer = () => {
+  let buffered: Buffer = Buffer.alloc(0)
+  return (chunk: Buffer): Buffer[] | undefined => {
+    buffered = buffered.length === 0 ? chunk : Buffer.concat([buffered, chunk])
+    const frames: Buffer[] = []
+    while (buffered.length >= 4) {
+      const length = buffered.readUInt32BE(0)
+      if (length === 0 || length > MAX_FRAME) return undefined
+      if (buffered.length < 4 + length) break
+      frames.push(buffered.subarray(4, 4 + length))
+      buffered = buffered.subarray(4 + length)
+    }
+    return frames
+  }
+}
+
+/** A watch as the watcher's native subscriptions make it: fs.watch for a file or entries, Parcel for a directory. */
+const subscribe = async (
+  message: Extract<ToWorkerAny, { type: "watch" }>,
+  publish: (event: WatchEvent) => void,
+): Promise<(() => Promise<void> | void) | undefined> => {
+  if (message.kind === "file" || message.kind === "entries") {
+    const directory = message.kind === "file" ? path.dirname(message.target) : message.target
+    const names = new Set(message.kind === "file" ? [path.basename(message.target)] : message.names)
+    const watcher = attempt(() =>
+      fs.watch(directory, { recursive: false }, (_event, file) => {
+        if (file && !names.has(file)) return
+        for (const name of file ? [file] : names) publish({ path: path.join(directory, name), type: "update" })
+      }),
+    )
+    if (watcher instanceof Error) return undefined
+    watcher.on("error", () => undefined)
+    return () => watcher.close()
+  }
+  const backend =
+    process.platform === "linux"
+      ? "inotify"
+      : process.platform === "darwin"
+        ? "fs-events"
+        : process.platform === "win32"
+          ? "windows"
+          : undefined
+  if (!backend) return undefined
+  // @ts-ignore: the wrapper has no types of its own
+  const { createWrapper } = await import("@parcel/watcher/wrapper.js")
+  const { default: loadBinding } = await import("../../filesystem/watcher-binding.js")
+  const native = createWrapper(loadBinding()) as typeof import("@parcel/watcher")
+  const subscription = await native.subscribe(
+    message.target,
+    (error, events) => {
+      if (error) return
+      for (const event of events) publish({ type: event.type, path: event.path })
+    },
+    { ignore: [...message.ignore], backend },
+  )
+  return () => subscription.unsubscribe()
+}
+
+/** Collects the heap once the daemon has been quiet a moment, so what a burst of work held goes back to the system. */
+const settler = () => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = undefined
+      ;(globalThis as { Bun?: { gc: (force: boolean) => void } }).Bun?.gc(true)
+    }, SETTLE)
+    timer.unref()
+  }
 }
 
 // The shell a command on this machine runs under, as a service here would pick it: the user's own when it is one of
@@ -540,15 +625,15 @@ const shell = () => {
   return ["/bin/bash", "/usr/bin/bash"].find((candidate) => fs.existsSync(candidate)) ?? "sh"
 }
 
-const fsResult = (value: unknown) => {
-  if (value === undefined) return null
-  return value as Extract<FromWorkerAny, { type: "fs"; ok: true }>["result"]
+const attempt = <A>(run: () => A): A | Error => {
+  try {
+    return run()
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error))
+  }
 }
 
 const stringEnv = (env: NodeJS.ProcessEnv) =>
   Object.fromEntries(Object.entries(env).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])))
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
-const isMissing = (error: unknown) =>
-  typeof error === "object" && error !== null && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")

@@ -34,15 +34,16 @@ const testMachine = args.includes("--test-machine")
 
 const root = await mkdtemp(path.join(process.env.TMPDIR ?? os.tmpdir(), "machine-budget-"))
 const container = testMachine ? await TestMachine.start() : undefined
+// `--exec-env K=V` (a test machine's only): a variable the worker runs with, to compare settings.
+const execEnv = args.flatMap((value, index) => (args[index - 1] === "--exec-env" ? ["-e", value] : []))
 const command = container
-  ? [...container.command]
+  ? [...container.command.slice(0, -1), ...execEnv, container.command.at(-1)!]
   : MachineCommand.split(option("--command") ?? fail("--command or --test-machine is required"))
-const worker = container
-  ? { file: await TestMachine.workerScript(root), version: "budget-test" }
-  : {
-      file: option("--worker") ?? fail("--worker is required"),
-      version: option("--version") ?? fail("--version is required"),
-    }
+const worker = option("--worker")
+  ? { file: option("--worker")!, version: option("--version") ?? fail("--version is required") }
+  : container
+    ? { file: await TestMachine.workerScript(root), version: "budget-test" }
+    : fail("--worker is required")
 const grepDirectory = option("--grep")
 // The ripgrep brought to a machine that has none, when it is of this computer's system.
 const ripgrep = option("--rg") ?? (await TestMachine.ripgrep())

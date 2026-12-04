@@ -173,13 +173,17 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine", () =>
           Effect.gen(function* () {
             const plugins = yield* Plugin.Service
             yield* plugins.awaitActivation
-            const instructions = yield* (yield* InstructionDiscovery.Service).list()
+            const discovery = yield* InstructionDiscovery.Service
+            const agents = yield* Agent.Service
+            const commands = yield* Command.Service
+            const skills = yield* Skill.Service
+            const instructions = yield* discovery.list()
             const files = Array.isArray(instructions) ? instructions : []
             expect(files.find((file) => file.path === "/work/app/AGENTS.md")?.content).toContain("Always say box.")
             expect(files.some((file) => file.content.includes("Remote user rules"))).toBe(true)
-            expect((yield* (yield* Agent.Service).list()).map((agent) => String(agent.id))).toContain("helper")
-            expect((yield* (yield* Command.Service).list()).map((command) => command.name)).toContain("hi")
-            expect((yield* (yield* Skill.Service).list()).map((skill) => String(skill.name))).toContain("hello")
+            expect((yield* agents.list()).map((agent) => String(agent.id))).toContain("helper")
+            expect((yield* commands.list()).map((command) => command.name)).toContain("hi")
+            expect((yield* skills.list()).map((skill) => String(skill.name))).toContain("hello")
           }),
         )
       }).pipe(Effect.provide(services())),
@@ -228,7 +232,8 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine", () =>
         yield* onMachine(
           Effect.gen(function* () {
             yield* Effect.promise(() => machine!.sh("printf 'export const needle = 2\\n' > /work/app/src/a.ts"))
-            const status = yield* (yield* Vcs.Service).status()
+            const vcs = yield* Vcs.Service
+            const status = yield* vcs.status()
             expect(status.map((file) => file.file)).toContain("src/a.ts")
             const snapshot = yield* Snapshot.Service
             const before = yield* snapshot.capture()
@@ -276,7 +281,8 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine", () =>
             expect(screen.text).toContain("/work/app")
             expect(screen.text).toContain("got-typed")
             // The watcher a Location on the machine stands on.
-            const placed = yield* (yield* MachinePlace.Service).services(Environment.ID.make("box"))
+            const places = yield* MachinePlace.Service
+            const placed = yield* places.services(Environment.ID.make("box"))
             const watcher = Context.get(placed, Watcher.Service)
             const changes = yield* watcher.subscribe({ path: "/work/app", type: "directory" })
             const seen = yield* changes.pipe(

@@ -73,6 +73,17 @@ export const MachineEndpoints = [
       "Add a machine by name if it does not exist, then create a single-use join string carrying the given reach addresses.",
     ),
   ),
+  HttpApiEndpoint.post("machine.command", "/api/experimental/machine/command", {
+    payload: Machine.CommandPayload,
+    success: Schema.Struct({ data: Machine.Info }),
+    error: [InvalidRequestError, ForbiddenError],
+  }).annotateMerge(
+    annotations(
+      "command",
+      "Add a machine reached by a command",
+      "Add a machine, or change one, reached by a command that runs without a password prompt, such as `ssh host` or `docker exec -i box`. The server brings its own worker there over that command and keeps a link up while the machine is in use.",
+    ),
+  ),
   HttpApiEndpoint.delete("machine.remove", "/api/experimental/machine/:name", {
     params: { name: Schema.String },
     success: HttpApiSchema.NoContent,

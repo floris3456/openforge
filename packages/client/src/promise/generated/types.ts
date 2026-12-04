@@ -498,6 +498,7 @@ export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; 
 
 export type MachineTransport =
   | { type: "websocket" }
+  | { type: "command" }
   | { type: "iroh"; route?: { path: "direct" | "relayed"; rtt: number } }
 
 export type MachineRefusal = { type: "protocol-mismatch"; worker: number; server: number } | { type: "protocol-error" }
@@ -1301,6 +1302,8 @@ export type MachineStatus =
   | { type: "offline" }
   | { type: "online"; os: string; arch: string; connection?: MachineTransport }
   | { type: "incompatible"; reason: MachineRefusal }
+  | { type: "connecting"; since: number }
+  | { type: "reconnecting"; since: number; reason: string }
 
 export type MachineInvite = {
   name: string
@@ -2869,7 +2872,7 @@ export type PacerIdentities = { items: Array<PacerIdentity>; current?: string }
 
 export type PacerIdentityLinked = { identity: PacerIdentity; changed: boolean }
 
-export type MachineInfo = { id: string; status: MachineStatus }
+export type MachineInfo = { id: string; status: MachineStatus; command?: string }
 
 export type PushDevice = {
   id: PushDeviceID
@@ -5686,6 +5689,10 @@ export type ExperimentalMachineAddInput = {
 }
 
 export type ExperimentalMachineAddOutput = { data: MachineInvite }["data"]
+
+export type ExperimentalMachineCommandInput = { readonly name: string; readonly command: string }
+
+export type ExperimentalMachineCommandOutput = { data: MachineInfo }["data"]
 
 export type ExperimentalMachineRemoveInput = { readonly name: string }
 

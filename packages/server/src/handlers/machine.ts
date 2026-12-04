@@ -9,6 +9,7 @@ import { Identity } from "@opencode/core/machine/identity"
 import { Iroh } from "@opencode/core/machine/iroh"
 import { Join } from "@opencode/core/machine/join"
 import { Link } from "@opencode/core/machine/link"
+import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ConflictError, ForbiddenError, InvalidRequestError, MachineNotFoundError } from "@opencode/protocol/errors"
@@ -275,6 +276,19 @@ export const makeMachineLink = Effect.gen(function* () {
 export const makeMachine = Effect.gen(function* () {
   const enabled = yield* machinesEnabled
   const machines = yield* Machines.Service
+  const commands = yield* MachineCommand.Service
+  // openforge: a machine reached by a command says how its link is, and with which command.
+  const describe = (info: Machine.Info): Machine.Info => {
+    const argv = commands.get(Environment.ID.make(info.id))
+    if (!argv) return info
+    const command = argv.join(" ")
+    const state = commands.state(Environment.ID.make(info.id))
+    if (info.status.type === "online") return { ...info, status: { ...info.status, connection: { type: "command" } }, command }
+    if (state?._tag === "Reconnecting")
+      return { ...info, status: { type: "reconnecting", since: state.since, reason: state.reason }, command }
+    if (state?._tag === "Connecting") return { ...info, status: { type: "connecting", since: state.since }, command }
+    return { ...info, status: { type: "offline" }, command }
+  }
   const requireEnabled = Effect.gen(function* () {
     if (yield* enabled) return
     return yield* new ForbiddenError({ message: "Machines are disabled; enable experimental.machines" })
@@ -302,7 +316,22 @@ export const makeMachine = Effect.gen(function* () {
   return {
     list: Effect.fn("MachineHandler.list")(function* () {
       yield* requireEnabled
-      return { data: yield* machines.list() }
+      return { data: (yield* machines.list()).map(describe) }
+    }),
+    command: Effect.fn("MachineHandler.command")(function* (payload: Machine.CommandPayload) {
+      yield* requireEnabled
+      const argv = MachineCommand.split(payload.command)
+      if (argv.length === 0)
+        return yield* new InvalidRequestError({ message: "The command is empty.", kind: "invalid_command", field: "command" })
+      const id = yield* machines.add(payload.name).pipe(
+        Effect.catchTag("Machines.AlreadyExists", (error) => Effect.succeed(error.machine)),
+        Effect.catchTag("Machines.InvalidName", (error) =>
+          Effect.fail(new InvalidRequestError({ message: error.message, kind: "invalid_name", field: "name" })),
+        ),
+      )
+      yield* commands.set(id, argv)
+      const info = (yield* machines.list()).find((entry) => entry.id === id)
+      return { data: describe(info ?? { id, status: { type: "offline" } }) }
     }),
     add: Effect.fn("MachineHandler.add")(function* (payload: Machine.AddPayload) {
       yield* requireEnabled
@@ -329,6 +358,7 @@ export const makeMachine = Effect.gen(function* () {
     }),
     remove: Effect.fn("MachineHandler.remove")(function* (name: string) {
       yield* requireEnabled
+      yield* commands.remove(Environment.ID.make(name))
       if (!(yield* machines.remove(Environment.ID.make(name))))
         return yield* new MachineNotFoundError({ machine: name, message: `No machine named ${JSON.stringify(name)}.` })
       return HttpApiSchema.NoContent.make()

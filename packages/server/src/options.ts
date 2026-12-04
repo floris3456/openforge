@@ -73,6 +73,15 @@ export const AppOptions = Schema.Struct({
       command: Schema.optional(Schema.NonEmptyArray(Schema.String)),
     }),
   ),
+  machines: Schema.optional(
+    Schema.Struct({
+      /**
+       * The worker this server brings to a machine of its own system over the machine's command: its own binary and
+       * the release it is. Without it, a machine must already have this release's worker.
+       */
+      worker: Schema.optional(Schema.Struct({ file: Schema.String, version: Schema.String })),
+    }),
+  ),
 })
 export type AppOptions = typeof AppOptions.Type
 

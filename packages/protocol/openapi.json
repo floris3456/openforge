@@ -16591,6 +16591,75 @@
         }
       }
     },
+    "/api/experimental/machine/command": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.machine.command",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Machine.Info"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Add a machine, or change one, reached by a command that runs without a password prompt, such as `ssh host` or `docker exec -i box`. The server brings its own worker there over that command and keeps a link up while the machine is in use. Behind the machines flag. Experimental: may change without compatibility guarantees.",
+        "summary": "Add a machine reached by a command",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Machine.CommandPayload"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/machine/{name}": {
       "delete": {
         "tags": ["experimental"],
@@ -25828,6 +25897,19 @@
         "required": ["name", "reach"],
         "additionalProperties": false
       },
+      "Machine.CommandPayload": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": ["name", "command"],
+        "additionalProperties": false
+      },
       "Machine.Info": {
         "type": "object",
         "properties": {
@@ -25836,6 +25918,9 @@
           },
           "status": {
             "$ref": "#/components/schemas/Machine.Status"
+          },
+          "command": {
+            "type": "string"
           }
         },
         "required": ["id", "status"],
@@ -25987,6 +26072,53 @@
             },
             "required": ["type", "reason"],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["connecting"]
+              },
+              "since": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              }
+            },
+            "required": ["type", "since"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["reconnecting"]
+              },
+              "since": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["type", "since", "reason"],
+            "additionalProperties": false
           }
         ]
       },
@@ -25998,6 +26130,17 @@
               "type": {
                 "type": "string",
                 "enum": ["websocket"]
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["command"]
               }
             },
             "required": ["type"],

@@ -1,0 +1,735 @@
+export * as MachineCommand from "./command.js"
+
+import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
+import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import fs from "node:fs"
+import { posix } from "node:path"
+import {
+  Cause,
+  Clock,
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  PlatformError,
+  Queue,
+  Schema,
+  Scope,
+  Stream,
+} from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { Environment } from "../environment/index.js"
+import { Failed, NotFound, type Files } from "../environment/files.js"
+import { KV } from "../kv.js"
+import { RipgrepBinary } from "../ripgrep/binary.js"
+import { MachineExtension } from "./extension.js"
+import { Machine } from "./index.js"
+import { Link } from "./link.js"
+import { Machines } from "./machines.js"
+import { createStdioFrameDecoder, encodeStdioFrame } from "./worker-client.js"
+
+/** How long a call waits for a machine's link before it fails. */
+const WAIT = Duration.minutes(2)
+const PING = { interval: Duration.seconds(15), timeout: Duration.seconds(45) }
+/** How long the machine has to answer the probe, and the worker to say hello. */
+const PROBE_DEADLINE = Duration.seconds(60)
+const HELLO_DEADLINE = Duration.seconds(30)
+const KEY_PREFIX = "machine.command:"
+/** Bytes of a link's stderr kept for the reason it ended. */
+const STDERR_TAIL = 4096
+const UPLOAD_CHUNK = 256 * 1024
+
+export interface Options {
+  /** The worker this service brings to a machine of its own system: its own binary, and the release it is. */
+  readonly worker?: { readonly file: string; readonly version: string }
+  /** How long a call waits for the link; 2 minutes. */
+  readonly wait?: Duration.Input
+  /** How often the link is pinged, and how long it may go unanswered; 15 and 45 seconds. */
+  readonly ping?: { readonly interval: Duration.Input; readonly timeout: Duration.Input }
+}
+
+/** A machine's link as the TUI and the API show it. */
+export type State =
+  | { readonly _tag: "Connecting"; readonly since: number }
+  | { readonly _tag: "Connected"; readonly since: number }
+  /** Lost at `since` (or never up since then), for `reason`; tried again after the backoff. */
+  | { readonly _tag: "Reconnecting"; readonly since: number; readonly reason: string }
+
+export class Unreachable extends Schema.TaggedError<Unreachable>()("Machine.Unreachable", {
+  machine: Environment.ID,
+  since: Schema.Number,
+  reason: Schema.String,
+}) {
+  override get message() {
+    return `${this.machine} unreachable since ${clock(this.since)}: ${this.reason}`
+  }
+}
+
+/** Why one attempt at a link failed, in the words the person sees. */
+class Attempt extends Schema.TaggedError<Attempt>()("MachineCommand.Attempt", { reason: Schema.String }) {}
+
+/** The process of a link that this module, not the driver, answers for: a terminal, a command that outlives the service. */
+export interface Owner {
+  /** The link is up: `listed` is what its hello says of the process, `restarted` whether the worker is a new one. */
+  readonly connected: (listed: Machine.Hello["processes"][number] | undefined, restarted: boolean) => void
+  readonly receive: (message: Exclude<Machine.FromWorker, Machine.Hello>) => void
+}
+
+export interface Interface {
+  /** Makes `id` a machine reached by `argv`, kept across restarts. */
+  readonly set: (id: Environment.ID, argv: ReadonlyArray<string>) => Effect.Effect<void>
+  readonly get: (id: Environment.ID) => ReadonlyArray<string> | undefined
+  /** Forgets the command and ends its link. */
+  readonly remove: (id: Environment.ID) => Effect.Effect<void>
+  /**
+   * The machine's environment when it is reached by a command, undefined otherwise. Its calls start the link when it
+   * is not up and wait for it for up to `wait`; one that only reads is sent again after a link lost under it.
+   */
+  readonly environment: (id: Environment.ID) => Effect.Effect<Environment.Interface | undefined>
+  readonly state: (id: Environment.ID) => State | undefined
+  /** Ends the current link, as a dropped connection would. */
+  readonly drop: (id: Environment.ID) => Effect.Effect<void>
+  /** Waits for the link as a call does: the hello of the link that is up. */
+  readonly ready: (id: Environment.ID) => Effect.Effect<Machine.Hello, Unreachable>
+  /** One of openforge's calls on the machine (`realpath`, `glob`). */
+  readonly call: (
+    id: Environment.ID,
+    call: MachineExtension.Call extends infer C ? (C extends unknown ? Omit<C, "type" | "req"> : never) : never,
+  ) => Effect.Effect<string | ReadonlyArray<string>, Unreachable | NotFound | Failed>
+  /** Sends on the link that is up; false when there is none. */
+  readonly send: (id: Environment.ID, message: MachineExtension.ToWorkerAny) => boolean
+  /** Answers for `process` on every link until the scope closes, hiding it from the driver. */
+  readonly own: (id: Environment.ID, process: Machine.ProcessID, owner: Owner) => Effect.Effect<void, never, Scope.Scope>
+  /** Hears the changes a watch with this `id` reports, until the scope closes. */
+  readonly watched: (
+    id: Environment.ID,
+    watch: string,
+    listener: (events: ReadonlyArray<MachineExtension.WatchEvent>) => void,
+  ) => Effect.Effect<void, never, Scope.Scope>
+}
+
+export class Service extends Context.Service<Service, Interface>()("@opencode/MachineCommand") {}
+
+/** The wait before attempt `n` after a lost link: at once, then 1, 2, 4 … up to 30 seconds. */
+export const delay = (attempt: number) => (attempt === 0 ? 0 : Math.min(30_000, 1000 * 2 ** (attempt - 1)))
+
+/** Splits a command as a POSIX shell would: words, quotes and backslashes; nothing is expanded. */
+export const split = (command: string) => {
+  const words: string[] = []
+  let word: string | undefined
+  let quote: "'" | '"' | undefined
+  for (let index = 0; index < command.length; index++) {
+    const char = command[index]
+    if (quote === "'") {
+      if (char === "'") quote = undefined
+      else word += char
+      continue
+    }
+    if (char === "\\" && index + 1 < command.length && (quote === undefined || /["\\$`]/.test(command[index + 1]))) {
+      word = (word ?? "") + command[++index]
+      continue
+    }
+    if (quote === '"') {
+      if (char === '"') quote = undefined
+      else word += char
+      continue
+    }
+    if (char === "'" || char === '"') {
+      quote = char
+      word ??= ""
+      continue
+    }
+    if (/\s/.test(char)) {
+      if (word !== undefined) words.push(word)
+      word = undefined
+      continue
+    }
+    word = (word ?? "") + char
+  }
+  if (word !== undefined) words.push(word)
+  return words
+}
+
+interface Up {
+  readonly hello: Machine.Hello
+  readonly send: (message: MachineExtension.ToWorkerAny) => void
+  readonly lost: Deferred.Deferred<void>
+  readonly rg?: string
+}
+
+interface Entry {
+  argv: ReadonlyArray<string>
+  state: State | undefined
+  supervisor?: Fiber.Fiber<void>
+  up?: Up
+  /** Settles with the next link that comes up; replaced each time one does. */
+  next: Deferred.Deferred<Up>
+  environment?: Environment.Interface
+  instance?: Machine.Instance
+  readonly pending: Map<number, Deferred.Deferred<MachineExtension.Reply, Failed>>
+  readonly owned: Map<Machine.ProcessID, Owner>
+  readonly watchers: Map<string, Set<(events: ReadonlyArray<MachineExtension.WatchEvent>) => void>>
+}
+
+const layer = (options: Options) =>
+  Layer.effect(
+    Service,
+    Effect.gen(function* () {
+      const machines = yield* Machines.Service
+      const kv = yield* KV.Service
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const ripgrep = yield* RipgrepBinary.Service
+      const scope = yield* Effect.scope
+      const context = yield* Effect.context<never>()
+      const wait = Duration.fromInputUnsafe(options.wait ?? WAIT)
+      const ping = {
+        interval: Duration.fromInputUnsafe(options.ping?.interval ?? PING.interval),
+        timeout: Duration.fromInputUnsafe(options.ping?.timeout ?? PING.timeout),
+      }
+      const entries = new Map<Environment.ID, Entry>()
+      let req = 0
+      let pings = 0
+
+      const entry = (argv: ReadonlyArray<string>): Entry => ({
+        argv,
+        state: undefined,
+        next: Deferred.makeUnsafe(),
+        pending: new Map(),
+        owned: new Map(),
+        watchers: new Map(),
+      })
+
+      const stored = yield* kv.scan({ prefix: KEY_PREFIX, limit: 1000 })
+      for (const item of stored.entries) {
+        const argv = decodeArgv(item.value)
+        if (argv) entries.set(Environment.ID.make(item.key.slice(KEY_PREFIX.length)), entry(argv))
+      }
+
+      // Runs `<command> sh` with `script` on its stdin, then `after` once the script has printed `ready`: arguments after
+      // the command are one plain word, so they pass unchanged through docker exec, ssh and the remote login shell.
+      const shell = (argv: ReadonlyArray<string>, script: string, after?: Stream.Stream<Uint8Array>) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const input = yield* Queue.unbounded<Uint8Array, Cause.Done>()
+            yield* Queue.offer(input, new TextEncoder().encode(`${script}\n`))
+            if (!after) yield* Queue.end(input)
+            const handle = yield* spawner.spawn(
+              ChildProcess.make(argv[0] ?? "", [...argv.slice(1), "sh"], {
+                stdin: Stream.fromQueue(input),
+                stdout: "pipe",
+                stderr: "pipe",
+              }),
+            )
+            const stderr = yield* collect(handle.stderr).pipe(Effect.forkScoped)
+            const seen = { text: "", sent: false }
+            // What follows the script waits until the shell has read all of it: `dash` reads ahead on a pipe.
+            const stdout = yield* handle.stdout.pipe(
+              Stream.decodeText(),
+              Stream.runForEach((chunk) =>
+                Effect.gen(function* () {
+                  seen.text += chunk
+                  if (!after || seen.sent || !seen.text.includes("ready\n")) return
+                  seen.sent = true
+                  yield* Stream.runForEach(after, (bytes) => Queue.offer(input, bytes)).pipe(
+                    Effect.andThen(Queue.end(input)),
+                    Effect.forkScoped,
+                  )
+                }),
+              ),
+              Effect.forkScoped,
+            )
+            const code = yield* handle.exitCode
+            yield* Fiber.join(stdout).pipe(Effect.ignore)
+            const errors = yield* Fiber.join(stderr).pipe(Effect.orElseSucceed(() => ""))
+            if (code !== 0)
+              return yield* new Attempt({ reason: lastLine(errors) || `${argv.join(" ")} exited with code ${code}` })
+            return seen.text
+          }),
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.fail(error instanceof Attempt ? error : new Attempt({ reason: error.message })),
+          ),
+        )
+
+      // Brings this release's worker (or ripgrep) to `target` on the machine, unless it runs another system.
+      const bring = (argv: ReadonlyArray<string>, facts: Facts, file: string, target: string) =>
+        Effect.gen(function* () {
+          if (!sameSystem(facts))
+            return yield* new Attempt({
+              reason: `the machine runs ${facts.os} ${facts.arch}, and this service can bring only its own system's worker (${process.platform} ${process.arch})`,
+            })
+          const size = fs.statSync(file).size
+          const part = `${target}.${crypto.randomUUID()}.part`
+          yield* shell(
+            argv,
+            `umask 022; mkdir -p ${quote(posix.dirname(target))} && echo ready && exec cat > ${quote(part)}`,
+            Stream.fromAsyncIterable(fs.createReadStream(file, { highWaterMark: UPLOAD_CHUNK }), (cause) =>
+              PlatformError.systemError({ _tag: "Unknown", module: "MachineCommand", method: "bring", cause }),
+            ).pipe(
+              Stream.map((chunk) => new Uint8Array(chunk as Buffer)),
+              Stream.orDie,
+            ),
+          )
+          yield* shell(
+            argv,
+            [
+              `p=${quote(part)}`,
+              `[ "$(wc -c < "$p" | tr -d ' ')" = "${size}" ] || { rm -f "$p"; echo "the upload of ${posix.basename(target)} was cut short" >&2; exit 1; }`,
+              `chmod 755 "$p" && mv -f "$p" ${quote(target)}`,
+            ].join("\n"),
+          )
+        })
+
+      // One link, from the probe until it is lost. Fails with why it could not come up, or ends with why it went down.
+      const attempt = (id: Environment.ID, current: Entry) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const argv = current.argv
+            const version = options.worker?.version ?? "local"
+            const facts = parseFacts(
+              yield* shell(argv, probe(version)).pipe(
+                Effect.timeoutOrElse({
+                  duration: PROBE_DEADLINE,
+                  orElse: () => Effect.fail(new Attempt({ reason: "the machine did not answer within 60 seconds" })),
+                }),
+              ),
+            )
+            const worker = `${facts.home}/.local/share/openforge/worker/${version}/openforge`
+            if (!facts.worker) {
+              if (!options.worker)
+                return yield* new Attempt({
+                  reason: `${worker} is missing and this service, run from source, has no worker binary to bring`,
+                })
+              yield* bring(argv, facts, options.worker.file, worker)
+            }
+            const rg = facts.rg || (yield* bringRipgrep(argv, facts, posix.join(posix.dirname(worker), "rg")))
+
+            const input = yield* Queue.unbounded<Uint8Array, Cause.Done>()
+            yield* Queue.offer(input, new TextEncoder().encode(`exec ${quote(worker)} worker stdio\n`))
+            const handle = yield* spawner
+              .spawn(
+                ChildProcess.make(argv[0] ?? "", [...argv.slice(1), "sh"], {
+                  stdin: Stream.fromQueue(input),
+                  stdout: "pipe",
+                  stderr: "pipe",
+                }),
+              )
+              .pipe(Effect.mapError((error) => new Attempt({ reason: error.message })))
+            const stderr = { text: "" }
+            yield* handle.stderr.pipe(
+              Stream.decodeText(),
+              Stream.runForEach((chunk) =>
+                Effect.sync(() => {
+                  stderr.text = (stderr.text + chunk).slice(-STDERR_TAIL)
+                }),
+              ),
+              Effect.ignore,
+              Effect.forkScoped,
+            )
+            const reason = (fallback: string) => lastLine(stderr.text) || fallback
+            const decoder = createStdioFrameDecoder()
+            const frames = yield* handle.stdout.pipe(
+              Stream.mapError(() => new Link.Refused()),
+              Stream.flatMap((chunk) => Stream.fromArrayEffect(Effect.fromResult(decoder.push(chunk)))),
+              Stream.toPull,
+            )
+            const first = yield* frames.pipe(
+              Effect.timeoutOrElse({
+                duration: HELLO_DEADLINE,
+                orElse: () => Effect.fail(new Link.Refused()),
+              }),
+              Effect.mapError(() => new Attempt({ reason: reason("the worker did not say hello") })),
+            )
+            const parsed = Link.parseHello(first[0] ?? new Uint8Array())
+            if (parsed._tag === "Rejected") {
+              yield* machines.refuse(id, parsed.reason)
+              return yield* new Attempt({ reason: Machine.describeRefusal(parsed.reason) })
+            }
+            const hello = parsed.hello
+            const restarted = current.instance !== undefined && current.instance !== hello.instance
+            current.instance = hello.instance
+            const send = (message: MachineExtension.ToWorkerAny) =>
+              Effect.runSync(
+                MachineExtension.homeCodec.encode(message).pipe(
+                  Effect.flatMap((bytes) => Effect.fromResult(encodeStdioFrame(bytes))),
+                  Effect.flatMap((frame) => Queue.offer(input, frame)),
+                  Effect.ignore,
+                ),
+              )
+            const up: Up = { hello, send, lost: yield* Deferred.make<void>(), rg: rg || undefined }
+            const core = yield* Queue.unbounded<Exclude<Machine.FromWorker, Machine.Hello>, Cause.Done>()
+            let heard = yield* Clock.currentTimeMillis
+            const route = (message: MachineExtension.FromWorkerAny) =>
+              Effect.gen(function* () {
+                heard = yield* Clock.currentTimeMillis
+                if (message.type === "hello") return
+                if (message.type === "x-reply") {
+                  const waiting = current.pending.get(message.req)
+                  if (waiting) Deferred.doneUnsafe(waiting, Exit.succeed(message))
+                  return
+                }
+                if (message.type === "watched") {
+                  current.watchers.get(message.id)?.forEach((listener) => listener(message.events))
+                  return
+                }
+                if (message.type === "watch-failed" || message.type === "pong") return
+                const owner = "id" in message ? current.owned.get(message.id) : undefined
+                if (owner) return owner.receive(message)
+                yield* Queue.offer(core, message)
+              })
+            const reader = Stream.fromPull(Effect.succeed(frames)).pipe(
+              Stream.prepend(first.slice(1)),
+              Stream.mapEffect((bytes) => MachineExtension.homeCodec.decode(bytes)),
+              Stream.runForEach(route),
+              Effect.exit,
+              Effect.map(() => reason("the link ended")),
+            )
+            const pinger = Effect.gen(function* () {
+              while (true) {
+                yield* Effect.sleep(ping.interval)
+                const now = yield* Clock.currentTimeMillis
+                if (now - heard > Duration.toMillis(ping.timeout)) return "the machine stopped answering"
+                send({ type: "ping", n: ++pings })
+              }
+            })
+
+            const connection: Machine.Connection = {
+              hello: { ...hello, processes: hello.processes.filter((listed) => !current.owned.has(listed.id)) },
+              send,
+              messages: Stream.fromQueue(core),
+            }
+            // Started at once, so the driver serves the connection before any call is told the link is up.
+            const served = yield* machines
+              .connect(id, connection)
+              .pipe(Effect.ignore, Effect.forkScoped({ startImmediately: true }))
+            const now = yield* Clock.currentTimeMillis
+            current.up = up
+            current.state = { _tag: "Connected", since: now }
+            for (const [process, owner] of current.owned)
+              owner.connected(
+                hello.processes.find((listed) => listed.id === process),
+                restarted,
+              )
+            Deferred.doneUnsafe(current.next, Exit.succeed(up))
+            current.next = Deferred.makeUnsafe()
+            const ended = yield* Effect.raceAll([
+              reader,
+              pinger,
+              Deferred.await(up.lost).pipe(Effect.as("the link was dropped")),
+            ])
+            yield* Queue.end(core)
+            yield* Fiber.join(served)
+            return ended
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                current.up = undefined
+                current.pending.forEach((waiting) =>
+                  Deferred.doneUnsafe(
+                    waiting,
+                    Exit.fail(new Failed({ path: "", cause: new Machine.Unknown({ machine: id }) })),
+                  ),
+                )
+                current.pending.clear()
+              }),
+            ),
+          ),
+        )
+
+      const bringRipgrep = (argv: ReadonlyArray<string>, facts: Facts, target: string) =>
+        Effect.gen(function* () {
+          if (!sameSystem(facts)) return ""
+          const local = yield* ripgrep.filepath.pipe(Effect.orElseSucceed(() => ""))
+          if (!local) return ""
+          yield* bring(argv, facts, local, target)
+          return target
+        }).pipe(Effect.orElseSucceed(() => ""))
+
+      // Keeps the machine's link up for the life of the service once something has used it.
+      const supervise = (id: Environment.ID, current: Entry) =>
+        Effect.gen(function* () {
+          let tries = 0
+          while (entries.get(id) === current) {
+            const started = yield* Clock.currentTimeMillis
+            if (current.state === undefined) current.state = { _tag: "Connecting", since: started }
+            const exit = yield* attempt(id, current).pipe(Effect.exit)
+            const now = yield* Clock.currentTimeMillis
+            const reason = Exit.isSuccess(exit)
+              ? exit.value
+              : Cause.squash(exit.cause) instanceof Attempt
+                ? (Cause.squash(exit.cause) as Attempt).reason
+                : String(Cause.squash(exit.cause))
+            const wasUp = current.state?._tag === "Connected"
+            if (wasUp) tries = 0
+            current.state = {
+              _tag: "Reconnecting",
+              since: current.state?._tag === "Reconnecting" ? current.state.since : wasUp ? now : started,
+              reason,
+            }
+            yield* Effect.logWarning("machine link down", { machine: id, reason })
+            yield* Effect.sleep(Duration.millis(delay(tries++)))
+          }
+        })
+
+      const ensure = (id: Environment.ID, current: Entry) => {
+        if (current.supervisor) return
+        current.supervisor = Effect.runSyncWith(context)(supervise(id, current).pipe(Effect.forkIn(scope)))
+      }
+
+      const unreachable = (id: Environment.ID, current: Entry) =>
+        Effect.map(
+          Clock.currentTimeMillis,
+          (now) =>
+            new Unreachable({
+              machine: id,
+              since: current.state?.since ?? now,
+              reason:
+                current.state?._tag === "Reconnecting"
+                  ? current.state.reason
+                  : "the link did not come up in time",
+            }),
+        )
+
+      const ready = (id: Environment.ID) =>
+        Effect.suspend((): Effect.Effect<Up, Unreachable> => {
+          const current = entries.get(id)
+          if (!current)
+            return Effect.fail(new Unreachable({ machine: id, since: Date.now(), reason: "no command reaches it" }))
+          ensure(id, current)
+          if (current.up) return Effect.succeed(current.up)
+          return Deferred.await(current.next).pipe(
+            Effect.timeoutOrElse({ duration: wait, orElse: () => Effect.flatMap(unreachable(id, current), Effect.fail) }),
+          )
+        })
+
+      const call: Interface["call"] = (id, request) =>
+        Effect.gen(function* () {
+          const path = "path" in request ? request.path : request.options.cwd ?? ""
+          const up = yield* ready(id).pipe(Effect.mapError((cause) => new Failed({ path, cause })))
+          const current = entries.get(id)!
+          const sent = ++req
+          const reply = Deferred.makeUnsafe<MachineExtension.Reply, Failed>()
+          current.pending.set(sent, reply)
+          up.send({ type: "x-call", req: sent, ...request } as MachineExtension.Call)
+          const answer = yield* Deferred.await(reply).pipe(Effect.ensuring(Effect.sync(() => current.pending.delete(sent))))
+          if (answer.ok) return answer.result
+          if (answer.kind === "not_found") return yield* new NotFound({ path })
+          return yield* new Failed({ path, cause: new Error(answer.message) })
+        })
+
+      const environment = (id: Environment.ID, current: Entry) =>
+        Effect.gen(function* () {
+          if (current.environment) return current.environment
+          const raw = yield* machines.get(id)
+          const waitFor = (path: string) => ready(id).pipe(Effect.mapError((cause) => new Failed({ path, cause })))
+          // A read lost with its link is asked again once a link is back; anything else reports the loss.
+          const read = <A, E>(path: string, run: () => Effect.Effect<A, E | Failed>) =>
+            waitFor(path).pipe(
+              Effect.andThen(Effect.suspend(run)),
+              Effect.retry({
+                times: 1,
+                while: (error) =>
+                  error instanceof Failed &&
+                  (error.cause instanceof Machine.Unknown || error.cause instanceof Machine.NotSent),
+              }),
+            )
+          const write = <A, E>(path: string, run: () => Effect.Effect<A, E | Failed>) =>
+            waitFor(path).pipe(Effect.andThen(Effect.suspend(run)))
+          const overrides: Files = {
+            read: (path, range) => read(path, () => raw.files.read(path, range)),
+            stat: (path) => read(path, () => raw.files.stat(path)),
+            list: (path) => read(path, () => raw.files.list(path)),
+            realpath: (path) =>
+              read(path, () =>
+                call(id, { call: "realpath", path }).pipe(
+                  Effect.map(String),
+                  Effect.catchTag("Machine.Unreachable", (cause) => Effect.fail(new Failed({ path, cause }))),
+                ),
+              ),
+            write: (path, bytes) => write(path, () => raw.files.write(path, bytes)),
+            append: (path, bytes) => write(path, () => raw.files.append(path, bytes)),
+            remove: (path) => write(path, () => raw.files.remove(path)),
+            mkdir: (path) => write(path, () => raw.files.mkdir(path)),
+            move: (from, to) => write(from, () => raw.files.move(from, to)),
+            stream: raw.files.stream,
+          }
+          const spawn = ChildProcessSpawner.make((command) =>
+            ready(id).pipe(
+              Effect.mapError((cause) =>
+                PlatformError.systemError({
+                  _tag: "Unknown",
+                  module: "Machine",
+                  method: "spawn",
+                  description: cause.message,
+                  cause,
+                }),
+              ),
+              Effect.andThen(raw.spawner.spawn(command)),
+            ),
+          )
+          const made = Environment.make(id, {
+            spawner: spawn,
+            overrides,
+            options: {
+              home: ready(id).pipe(Effect.map((up) => up.hello.home)),
+              rg: ready(id).pipe(
+                Effect.flatMap((up) =>
+                  up.rg ? Effect.succeed(up.rg) : Effect.fail(new Error(`${id} has no ripgrep`)),
+                ),
+              ),
+            },
+          })
+          const wrapped: Environment.Interface = {
+            ...made,
+            get path() {
+              return raw.path
+            },
+            get shell() {
+              return raw.shell
+            },
+          }
+          current.environment = wrapped
+          return wrapped
+        })
+
+      return Service.of({
+        set: Effect.fn("MachineCommand.set")(function* (id, argv) {
+          yield* kv.set(`${KEY_PREFIX}${id}`, { argv: [...argv] })
+          const previous = entries.get(id)
+          if (previous?.supervisor) yield* Fiber.interrupt(previous.supervisor)
+          entries.set(id, entry(argv))
+        }),
+        get: (id) => entries.get(id)?.argv,
+        remove: Effect.fn("MachineCommand.remove")(function* (id) {
+          yield* kv.remove(`${KEY_PREFIX}${id}`)
+          const previous = entries.get(id)
+          entries.delete(id)
+          if (previous?.supervisor) yield* Fiber.interrupt(previous.supervisor)
+        }),
+        environment: Effect.fn("MachineCommand.environment")(function* (id) {
+          const current = entries.get(id)
+          if (!current) return undefined
+          return yield* environment(id, current).pipe(Effect.orElseSucceed(() => undefined))
+        }),
+        state: (id) => entries.get(id)?.state,
+        drop: Effect.fn("MachineCommand.drop")(function* (id) {
+          const up = entries.get(id)?.up
+          if (up) yield* Deferred.succeed(up.lost, undefined)
+        }),
+        ready: (id) => Effect.map(ready(id), (up) => up.hello),
+        call,
+        send: (id, message) => {
+          const up = entries.get(id)?.up
+          if (!up) return false
+          up.send(message)
+          return true
+        },
+        own: (id, process, owner) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              entries.get(id)?.owned.set(process, owner)
+            }),
+            () => Effect.sync(() => entries.get(id)?.owned.delete(process)),
+          ),
+        watched: (id, watch, listener) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              const current = entries.get(id)
+              if (!current) return
+              const listeners = current.watchers.get(watch) ?? new Set()
+              listeners.add(listener)
+              current.watchers.set(watch, listeners)
+            }),
+            () =>
+              Effect.sync(() => {
+                const listeners = entries.get(id)?.watchers.get(watch)
+                listeners?.delete(listener)
+                if (listeners?.size === 0) entries.get(id)?.watchers.delete(watch)
+              }),
+          ),
+      })
+    }),
+  )
+
+export const configured = (options: Options = {}) =>
+  makeGlobalNode({
+    service: Service,
+    layer: layer(options),
+    deps: [Machines.node, KV.node, CrossSpawnSpawner.node, RipgrepBinary.node],
+  })
+
+export const node = configured()
+
+interface Facts {
+  readonly os: string
+  readonly arch: string
+  readonly home: string
+  readonly worker: boolean
+  readonly rg: string
+}
+
+// What the link needs to know before it starts the worker. Printed as `key=value` lines, read back by `parseFacts`.
+const probe = (version: string) =>
+  [
+    `home=\${HOME:-$(cd ~ 2>/dev/null && pwd)}`,
+    `printf 'os=%s\\n' "$(uname -s)"`,
+    `printf 'arch=%s\\n' "$(uname -m)"`,
+    `printf 'home=%s\\n' "$home"`,
+    `dir="$home/.local/share/openforge/worker/${version}"`,
+    `if [ -x "$dir/openforge" ]; then echo worker=yes; else echo worker=no; fi`,
+    `rg=$(command -v rg 2>/dev/null || true)`,
+    `[ -n "$rg" ] || { [ -x "$dir/rg" ] && rg="$dir/rg"; }`,
+    `printf 'rg=%s\\n' "$rg"`,
+  ].join("\n")
+
+const parseFacts = (output: string): Facts => {
+  const values = new Map(
+    output.split("\n").flatMap((line) => {
+      const at = line.indexOf("=")
+      return at > 0 ? [[line.slice(0, at), line.slice(at + 1)] as const] : []
+    }),
+  )
+  return {
+    os: values.get("os") ?? "",
+    arch: values.get("arch") ?? "",
+    home: values.get("home") ?? "",
+    worker: values.get("worker") === "yes",
+    rg: values.get("rg") ?? "",
+  }
+}
+
+const systems: Record<string, string> = { Linux: "linux", Darwin: "darwin" }
+const machines: Record<string, string> = { x86_64: "x64", amd64: "x64", aarch64: "arm64", arm64: "arm64" }
+const sameSystem = (facts: Facts) =>
+  systems[facts.os] === process.platform && machines[facts.arch] === process.arch
+
+const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+
+const lastLine = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .at(-1) ?? ""
+
+const collect = <E>(stream: Stream.Stream<Uint8Array, E>) =>
+  stream.pipe(
+    Stream.decodeText(),
+    Stream.runFold(
+      () => "",
+      (text, chunk) => (text + chunk).slice(-STDERR_TAIL),
+    ),
+  )
+
+const decodeArgv = (value: unknown) => {
+  const decoded = Schema.decodeUnknownOption(Schema.Struct({ argv: Schema.Array(Schema.String) }))(value)
+  return decoded._tag === "Some" && decoded.value.argv.length > 0 ? decoded.value.argv : undefined
+}
+
+const clock = (time: number) => {
+  const date = new Date(time)
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
+}

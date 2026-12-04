@@ -4,6 +4,7 @@ import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer } from "effect"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
+import { MachineCommand } from "../machine/command.js"
 import { Machines } from "../machine/machines.js"
 import { Workspace } from "../workspace.js"
 import { EnvironmentHost } from "./host.js"
@@ -45,6 +46,7 @@ const layer = Layer.effect(
     const host = yield* EnvironmentHost.Service
     const spawner = yield* ChildProcessSpawner
     const machines = yield* Machines.Service
+    const commands = yield* MachineCommand.Service
     const workspaces = yield* Workspace.Service
     const local = host.available ? Environment.local(spawner) : Environment.bare(spawner)
 
@@ -56,6 +58,9 @@ const layer = Layer.effect(
       get: Effect.fn("Environments.get")(function* (id: Environment.ID) {
         if (id === Environment.localID) return local
         if (Workspace.isID(id)) return yield* sandbox(id)
+        // openforge: a machine reached by its command waits for its link.
+        const reached = yield* commands.environment(id)
+        if (reached) return reached
         return yield* machines
           .get(id)
           .pipe(Effect.catchTag("Machines.NotFound", (error) => Effect.succeed(Environment.unavailable(id, error))))
@@ -66,7 +71,7 @@ const layer = Layer.effect(
           if (!(yield* workspaces.exists(id))) return yield* new Workspace.NotFound({ workspaceID: id })
           return yield* sandbox(id)
         }
-        return yield* machines.get(id)
+        return (yield* commands.environment(id)) ?? (yield* machines.get(id))
       }),
       has: Effect.fn("Environments.has")(function* (id: Environment.ID) {
         if (id === Environment.localID || Workspace.isID(id)) return true
@@ -75,6 +80,9 @@ const layer = Layer.effect(
       availability: Effect.fn("Environments.availability")(function* (id: Environment.ID) {
         if (id === Environment.localID) return ready
         if (Workspace.isID(id)) return (yield* workspaces.connected(id)) ? ready : cold
+        // A machine reached by its command is cold until its link is up: its first call brings it up.
+        const state = commands.state(id)
+        if (commands.get(id) && state?._tag !== "Reconnecting") return state?._tag === "Connected" ? ready : cold
         return yield* machines.ready(id).pipe(
           Effect.as(ready),
           Effect.catch((error) => Effect.succeed<Availability>({ _tag: "Unavailable", error })),
@@ -87,5 +95,5 @@ const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [EnvironmentHost.node, CrossSpawnSpawner.node, Machines.node, Workspace.node],
+  deps: [EnvironmentHost.node, CrossSpawnSpawner.node, Machines.node, MachineCommand.node, Workspace.node],
 })

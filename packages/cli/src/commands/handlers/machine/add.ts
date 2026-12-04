@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { serverURLs } from "../../../services/service-urls"
@@ -8,6 +8,15 @@ const handler = Effect.fn("cli.machine.add")(function* (
   input: Runtime.Input<typeof Commands.commands.machine.commands.add>,
 ) {
   const client = yield* ensureMachineClient()
+  const command = Option.getOrUndefined(input.command)
+  if (command !== undefined) {
+    const added = yield* Effect.tryPromise({
+      try: (signal) => client.experimental.machine.command({ name: input.name, command }, { signal }),
+      catch: (cause) => cause,
+    })
+    process.stdout.write(`Machine ${added.id}, reached by: ${added.command ?? command}\n`)
+    return
+  }
   const urls = yield* serverURLs(client, input.url)
   const reach = machineReach(urls)
   const invited = yield* Effect.tryPromise({

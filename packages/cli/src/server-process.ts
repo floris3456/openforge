@@ -163,6 +163,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           },
           runner: { command: [...selfCommand(), "runner"] },
           sandbox: { command: selfCommand() },
+          // A release binary is what a machine's worker runs; from source there is none to bring.
+          ...(selfCommand().length === 1 ? { machines: { worker: { file: selfCommand()[0], version: OPENCODE_VERSION } } } : {}),
         },
         registrationFile === undefined
           ? undefined

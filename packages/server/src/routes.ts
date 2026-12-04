@@ -27,6 +27,7 @@ import { Instance } from "@opencode/core/instance/service"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { ShellRunner } from "@opencode/core/shell/runner"
+import { MachineCommand } from "@opencode/core/machine/command"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellWrap } from "@opencode/core/shell/wrap"
 import { Job } from "@opencode/core/job"
@@ -131,6 +132,8 @@ const applicationServiceNodes = [
   Workspace.node,
   // The machine list: where a carrier hands over the workers dialing in from other computers.
   Machines.node,
+  // openforge: machines reached by a command, and their links.
+  MachineCommand.node,
   // The home's key, which the link's handshake signs with.
   Identity.node,
   FileWatch.node,
@@ -248,6 +251,7 @@ function makeRoutes(
         options.runner?.command?.length ? { launch: ShellRunner.detached(options.runner.command) } : {},
       ),
     ),
+    MachineCommand.node.replace(MachineCommand.configured({ worker: options.machines?.worker })),
     ...(options.sandbox?.command?.length
       ? [
           ShellWrap.node.replace(

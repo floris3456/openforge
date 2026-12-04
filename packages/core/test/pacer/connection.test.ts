@@ -586,6 +586,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp) {
       Pacer.Event.ChatUpdated,
       Pacer.Event.RequestsUpdated,
       Pacer.Event.AttentionRaised,
+      Pacer.Event.BadgeUpdated,
     ])
     .pipe(
       Stream.runForEach((event) => Effect.sync(() => void published.push({ type: event.type, data: event.data }))),
@@ -1315,6 +1316,50 @@ describe("PacerConnection notices", () => {
       expect(seen(h, viewPath(id))).toHaveLength(1)
       expect(seen(h, viewPath(other))).toHaveLength(0)
     }),
+  )
+
+  // The owner's moved chat, 2026-12-04 (spec agent-badges, section 7): CPP gives a chat its identity at its first request
+  // in a project, after openforge held it as without one, and tells the key with a `session` notice.
+  it.effect(
+    "a chat held as without an identity takes the badge the next session notice's list names, and it is told",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* SubscriptionRef.set(h.catalog, memoryCatalog(0, false, true))
+        yield* online(h)
+        const id = yield* chat(h)
+        const uuid = PacerSessionID.make(id)
+        h.cpp.views.set(uuid, {
+          ...chatView(uuid, h.cpp.time(), { pings: { active: false, pings_left: 0 } }),
+          agent_identity: null,
+          agent_badge: null,
+        })
+        yield* step(h, id)
+        yield* ask(h, id)
+        expect(yield* h.badges.get([id])).toEqual({ items: [{ sessionID: id, badge: null }] })
+        h.published.length = 0
+        const scheme = { hue: 150, level: 1, opposite: false, background: "#2f8a52", subject: "#e6ffef" }
+        h.cpp.listed = [
+          {
+            id: uuid,
+            session_id: 7,
+            warm: true,
+            warm_until: h.cpp.time() + 300_000,
+            pings: chatView(uuid, h.cpp.time()).pings,
+            agent_identity: "k3m9x2v7p0qa",
+            agent_badge: { scheme },
+          },
+        ]
+        h.cpp.notice("session", { keys: [1], at: 1 })
+        yield* until("told", () => h.published.some((event) => event.type === "pacer.badge.updated"))
+        const badge = { background: "#2f8a52", hue: 150 }
+        expect(h.published.filter((event) => event.type === "pacer.badge.updated").map((event) => event.data)).toEqual([
+          { sessionID: id, badge },
+        ])
+        expect(yield* h.badges.get([id])).toEqual({ items: [{ sessionID: id, badge }] })
+        // The list named it: no view read for it.
+        expect(seen(h, viewPath(id))).toHaveLength(1)
+      }),
   )
 
   // Found live on 2026-11-08 (run/evidence/cpp-usage-meters/live-2): a chat switched to another model without a step

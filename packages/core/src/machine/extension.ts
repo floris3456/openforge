@@ -26,6 +26,11 @@ export const Call = Schema.Union([
   Schema.Struct({ ...call, call: Schema.Literal("realpath"), path: Schema.String }),
   /** The paths matching `pattern`. */
   Schema.Struct({ ...call, call: Schema.Literal("glob"), pattern: Schema.String, options: GlobOptions }),
+  /**
+   * The registration (JSON) of the machine's terminal program, which its daemon runs and owns for the TUI's terminals;
+   * started first when `start`, else "" when none runs.
+   */
+  Schema.Struct({ ...call, call: Schema.Literal("pty-daemon"), start: Schema.Boolean }),
 ])
 export type Call = typeof Call.Type
 
@@ -82,6 +87,10 @@ export const ToWorkerExtension = Schema.Union([
     ignore: Schema.Array(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literal("unwatch"), id: Schema.String }),
+  /** Opens a connection to the terminal program's socket, named `sid` by the home; answered by `x-socket-open`. */
+  Schema.Struct({ type: Schema.Literal("x-socket"), sid: Schema.String, path: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("x-socket-data"), sid: Schema.String, data: Schema.Uint8ArrayFromBase64 }),
+  Schema.Struct({ type: Schema.Literal("x-socket-close"), sid: Schema.String }),
   /** Answered with `pong` and the same `n`: how the link knows the machine still answers. */
   Schema.Struct({ type: Schema.Literal("ping"), n: Schema.Number }),
 ])
@@ -93,6 +102,14 @@ export const FromWorkerExtension = Schema.Union([
   /** A watch that could not start or stopped working, with the reason. */
   Schema.Struct({ type: Schema.Literal("watch-failed"), id: Schema.String, message: Schema.String }),
   Schema.Struct({ type: Schema.Literal("pong"), n: Schema.Number }),
+  Schema.Struct({ type: Schema.Literal("x-socket-open"), sid: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("x-socket-data"), sid: Schema.String, data: Schema.Uint8ArrayFromBase64 }),
+  /** The connection ended, with why when it failed. Every connection ends with its link. */
+  Schema.Struct({
+    type: Schema.Literal("x-socket-closed"),
+    sid: Schema.String,
+    message: Schema.optionalKey(Schema.String),
+  }),
 ])
 export type FromWorkerExtension = typeof FromWorkerExtension.Type
 
@@ -131,4 +148,10 @@ export const encodeFromWorker = (message: FromWorkerAny | Hello) =>
 
 /** Whether a message is one of ours rather than the wire protocol's. */
 export const isExtension = (message: FromWorkerAny): message is FromWorkerExtension =>
-  message.type === "x-reply" || message.type === "watched" || message.type === "watch-failed" || message.type === "pong"
+  message.type === "x-reply" ||
+  message.type === "watched" ||
+  message.type === "watch-failed" ||
+  message.type === "pong" ||
+  message.type === "x-socket-open" ||
+  message.type === "x-socket-data" ||
+  message.type === "x-socket-closed"

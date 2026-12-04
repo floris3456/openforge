@@ -259,7 +259,89 @@ describe("worker", () => {
     served.receive({ type: "unwatch", id: "w" })
     await worker.stop()
   })
+
+  test("runs the terminal program for the TUI's terminals, carries connections to it and keeps it through a lost link", async () => {
+    await using tmp = await tmpdir()
+    const before = process.env.OPENFORGE_WORKER_DIR
+    process.env.OPENFORGE_WORKER_DIR = path.join(tmp.path, "w")
+    const worker = WorkerServe.make()
+    try {
+      let req = 0
+      const call = async (wire: ReturnType<typeof link>, served: ReturnType<typeof worker.connect>, start: boolean) => {
+        const sent = ++req
+        served.receive({ type: "x-call", req: sent, call: "pty-daemon", start })
+        const reply = await wire.until(is("x-reply", (reply) => reply.req === sent))
+        if (!reply.ok) throw new Error(reply.message)
+        return reply.result as string
+      }
+      const ping = async (
+        wire: ReturnType<typeof link>,
+        served: ReturnType<typeof worker.connect>,
+        sid: string,
+        registration: { socket: string; token: string },
+      ) => {
+        served.receive({ type: "x-socket", sid, path: registration.socket })
+        await wire.until(is("x-socket-open", (message) => message.sid === sid))
+        served.receive({
+          type: "x-socket-data",
+          sid,
+          data: ptyFrame({ token: registration.token, request: { op: "ping" } }),
+        })
+        const answer = await wire.until(is("x-socket-data", (message) => message.sid === sid))
+        return JSON.parse(Buffer.from(answer.data).subarray(4).toString("utf8"))
+      }
+
+      const first = link()
+      const served = worker.connect(first.end)
+      // None runs until a terminal is asked for.
+      expect(await call(first, served, false)).toBe("")
+      const text = await call(first, served, true)
+      const registration = JSON.parse(text)
+      expect(registration.protocol).toBe(9)
+      expect(await call(first, served, false)).toBe(text)
+      // A link opens the program's socket and no other.
+      served.receive({ type: "x-socket", sid: "elsewhere", path: path.join(tmp.path, "other.sock") })
+      expect(await first.until(is("x-socket-closed", (message) => message.sid === "elsewhere"))).toMatchObject({
+        message: "not the terminal program's socket",
+      })
+      expect(await ping(first, served, "a", registration)).toMatchObject({
+        type: "pong",
+        instance_id: registration.instance_id,
+      })
+
+      // The daemon owns it, not the link: it outlives the link and the seconds an unowned one gets.
+      served.closed()
+      await Bun.sleep(6_500)
+      expect(worker.idle()).toBe(false)
+      const second = link()
+      const again = worker.connect(second.end)
+      expect(await call(second, again, false)).toBe(text)
+      expect(await ping(second, again, "b", registration)).toMatchObject({
+        type: "pong",
+        instance_id: registration.instance_id,
+      })
+
+      // Stopping the daemon stops it.
+      await worker.stop()
+      const deadline = Date.now() + 10_000
+      while (Date.now() < deadline && (await fs.exists(registration.socket))) await Bun.sleep(20)
+      expect(await fs.exists(registration.socket)).toBe(false)
+    } finally {
+      await worker.stop()
+      if (before === undefined) delete process.env.OPENFORGE_WORKER_DIR
+      else process.env.OPENFORGE_WORKER_DIR = before
+    }
+  }, 30_000)
 })
+
+/** A request frame of the terminal program's protocol. */
+const ptyFrame = (value: unknown) => {
+  const payload = Buffer.from(JSON.stringify(value))
+  const frame = Buffer.alloc(4 + payload.length)
+  frame.writeUInt32BE(payload.length)
+  payload.copy(frame, 4)
+  return new Uint8Array(frame)
+}
 
 describe("worker over its socket", () => {
   test("a link's relay starts the daemon, and a second link finds the same daemon", async () => {

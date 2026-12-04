@@ -195,7 +195,17 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PersistentPty") {}
 
-const makeLayer = (options: Options = {}) =>
+/**
+ * openforge: the computer terminals run on when it isn't the service's (a machine's, `MachinePersistentPty`): its
+ * daemon's transport, whether a path there is a folder, and the shell a terminal starts with.
+ */
+export interface Host {
+  readonly transport: DaemonTransport
+  readonly directory: (cwd: string) => Effect.Effect<boolean>
+  readonly shell: Effect.Effect<string>
+}
+
+const makeLayer = (options: Options = {}, host?: Host) =>
   Layer.effect(
     Service,
     Effect.gen(function* () {
@@ -203,16 +213,18 @@ const makeLayer = (options: Options = {}) =>
       const global = yield* Global.Service
       const runFork = yield* FiberSet.makeRuntime()
       let binary: Promise<string> | undefined
-      const daemon = yield* makeDaemonTransport(
-        options.root ?? path.join(global.state, "pty"),
-        crypto.randomUUID(),
-        () =>
-          (binary ??= resolveBinary(global.bin).catch((error) => {
-            binary = undefined
-            throw error
-          })),
-        options.handoff,
-      ).pipe(Effect.mapError(unavailable))
+      const daemon = host
+        ? host.transport
+        : yield* makeDaemonTransport(
+            options.root ?? path.join(global.state, "pty"),
+            crypto.randomUUID(),
+            () =>
+              (binary ??= resolveBinary(global.bin).catch((error) => {
+                binary = undefined
+                throw error
+              })),
+            options.handoff,
+          ).pipe(Effect.mapError(unavailable))
       const removing = new Set<Pty.ID>()
       // Controller activity selects a terminal; observer reads and pane visibility do not.
       const current = new Map<Session.ID, Pty.ID>()
@@ -239,20 +251,22 @@ const makeLayer = (options: Options = {}) =>
         sessionID: Session.ID,
         input: Parameters<Interface["create"]>[1],
       ) {
-        const cwd = path.resolve(input.cwd ?? "/")
+        const cwd = (host ? path.posix : path).resolve(input.cwd ?? "/")
         // opencode-pty's PTY library silently falls back to $HOME when the cwd is not a directory.
-        const directory = yield* Effect.promise(() =>
-          stat(cwd).then(
-            (info) => info.isDirectory(),
-            () => false,
-          ),
-        )
+        const directory = host
+          ? yield* host.directory(cwd)
+          : yield* Effect.promise(() =>
+              stat(cwd).then(
+                (info) => info.isDirectory(),
+                () => false,
+              ),
+            )
         if (!directory) return yield* new InvalidCwdError({ cwd, message: `cwd is not a directory: ${cwd}` })
         const response = yield* request(
           daemon,
           {
             op: "create_pty",
-            program: input.command ?? ShellSelect.environment(global.bin),
+            program: input.command ?? (host ? yield* host.shell : ShellSelect.environment(global.bin)),
             args: input.args,
             cwd,
             title: input.title,
@@ -539,6 +553,8 @@ const makeLayer = (options: Options = {}) =>
 
 export const layer = makeLayer()
 export const layerWith = (options: Options) => makeLayer(options)
+/** openforge: terminals on another computer, through its daemon's transport. */
+export const layerOn = (host: Host) => makeLayer({}, host)
 export const configured = (options?: Options) =>
   makeGlobalNode({
     service: Service,

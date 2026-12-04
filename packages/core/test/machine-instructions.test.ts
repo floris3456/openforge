@@ -29,6 +29,9 @@ const layer = (overrides: string, list: () => Machines.Info[], commanded: Readon
         get: (id) => (commanded.includes(id) ? ["ssh", id] : undefined),
         state: () => undefined,
         send: () => false,
+        socket: () => {
+          throw new Error("no machine socket in this test")
+        },
       }),
     ),
   ])

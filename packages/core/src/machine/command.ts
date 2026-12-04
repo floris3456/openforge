@@ -471,7 +471,10 @@ const layer = (options: Options) =>
       const bringRipgrep = (argv: ReadonlyArray<string>, facts: Facts, target: string) =>
         Effect.gen(function* () {
           if (!sameSystem(facts)) return ""
-          const local = yield* ripgrep.filepath.pipe(Effect.orElseSucceed(() => ""))
+          const local = yield* (ripgrep.pinned ?? ripgrep.filepath).pipe(
+            Effect.catch(() => ripgrep.filepath),
+            Effect.orElseSucceed(() => ""),
+          )
           if (!local) return ""
           yield* bring(argv, facts, local, target)
           return target

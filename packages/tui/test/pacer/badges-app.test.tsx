@@ -357,6 +357,37 @@ test("a chat without an identity keeps the colour it has without badges, beside 
     expect({ name, same: shown[name]!.join() === plain[name]!.join() }).toEqual({ name, same: false })
 })
 
+// The owner's moved chat, 2026-12-04 (spec agent-badges, section 7): a chat held as without an identity gets one later,
+// at its first request in a project; its badge comes as `pacer.badge.updated`, and its title takes the colour at once.
+test("a chat held as without an identity takes its colour when its badge comes, without a restart", async () => {
+  await using setup = await app({ badges: BADGES })
+  await setup.waitForFrame(
+    () => {
+      const places = screenPlaces(setup)
+      return places.tabAlpha !== undefined && near(hue(places.tabAlpha.fg), 240)
+    },
+    { maxPasses: 100 },
+  )
+  const before = screenPlaces(setup).tabGamma
+  expect(before).toBeDefined()
+  expect(near(hue(before!.fg), 150)).toBeFalse()
+  setup.events.emit({
+    id: "evt_gamma_badge",
+    created: 1,
+    type: "pacer.badge.updated",
+    data: { sessionID: GAMMA.id, badge: { background: "#2f8a52", hue: 150 } },
+  } as unknown as Parameters<typeof setup.events.emit>[0])
+  await setup.waitForFrame(
+    () => {
+      const tab = screenPlaces(setup).tabGamma
+      return tab !== undefined && near(hue(tab.fg), 150)
+    },
+    { maxPasses: 100 },
+  )
+  const after = screenPlaces(setup).tabGamma!
+  expect(contrast(after.fg, after.bg)).toBeGreaterThanOrEqual(4.5)
+})
+
 test("a subagent's row whose call failed keeps the error's colour for its title", async () => {
   await using setup = await app({ badges: BADGES, failed: true })
   // Its family's colour is known: the sidebar shows Alpha's.

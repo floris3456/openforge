@@ -29,6 +29,7 @@ import {
   type ProcessInfo,
   type Role,
   type Signal,
+  type StreamEvent,
   type SubscribeInput,
   type WireResponse,
 } from "./daemon.js"
@@ -456,12 +457,25 @@ const makeLayer = (options: Options = {}, host?: Host) =>
         input: Parameters<Interface["attach"]>[1],
       ) {
         yield* get(id)
+        const events = redrawn(input.onEvent, (done) =>
+          runFork(
+            snapshot(id).pipe(
+              Effect.map((fresh) => ({
+                ...fresh.info.size,
+                tail: fresh.info.output.tail,
+                checkpoint: fresh.checkpoint,
+              })),
+              Effect.catchCause(() => Effect.succeed(undefined)),
+              Effect.flatMap((fresh) => Effect.sync(() => done(fresh))),
+            ),
+          ),
+        )
         const attachment = yield* daemon
           .subscribe(fromID(id), {
             ...input,
             onEvent: (event) => {
               if (event.type === "exited") removeVisibleExit(id)
-              input.onEvent(event)
+              events.push(event)
             },
           })
           .pipe(Effect.mapError(unavailable))
@@ -473,7 +487,10 @@ const makeLayer = (options: Options = {}, host?: Host) =>
           generation: attachment.generation,
           replay: attachment.replay,
           activate: attachment.activate,
-          detach: attachment.detach,
+          detach: () => {
+            events.stop()
+            attachment.detach()
+          },
         }
       })
 
@@ -618,6 +635,57 @@ function withBlankRows(checkpoint: Buffer, screen: ReadonlyArray<string>) {
     Buffer.from("\r\n".repeat(screen.length - 1 - last)),
     checkpoint.subarray(move),
   ])
+}
+
+type Redraw = { readonly cols: number; readonly rows: number; readonly tail: number; readonly checkpoint: Uint8Array }
+
+/**
+ * openforge: a terminal's events in their order, each `resized` event's checkpoint replaced by a snapshot's taken
+ * right after it. That checkpoint leaves out the blank rows at the bottom of the screen, as a snapshot's did before
+ * `withBlankRows`: a pane drawing it after a resize, with a history longer than the screen, drew everything lower and
+ * the output after it overwrote its last line. Output the snapshot already holds is left out; when the snapshot fails
+ * or has another size (a later resize follows), the event stays as it came.
+ */
+function redrawn(onEvent: (event: StreamEvent) => void, redraw: (done: (fresh: Redraw | undefined) => void) => void) {
+  const waiting: StreamEvent[] = []
+  let busy = false
+  let stopped = false
+  let shown = 0
+  const emit = (event: StreamEvent) => {
+    if (event.type !== "output" || event.start >= shown) return onEvent(event)
+    if (event.end <= shown) return
+    onEvent({ ...event, start: shown, data: event.data.subarray(shown - event.start) })
+  }
+  const drain = () => {
+    while (!busy && !stopped && waiting.length > 0) {
+      const event = waiting.shift()!
+      if (event.type !== "resized") {
+        emit(event)
+        continue
+      }
+      busy = true
+      redraw((fresh) => {
+        busy = false
+        if (stopped) return
+        if (fresh && fresh.cols === event.cols && fresh.rows === event.rows) {
+          shown = Math.max(shown, fresh.tail)
+          onEvent({ ...event, checkpoint: fresh.checkpoint })
+        } else onEvent(event)
+        drain()
+      })
+    }
+  }
+  return {
+    push: (event: StreamEvent) => {
+      if (stopped) return
+      waiting.push(event)
+      drain()
+    },
+    stop: () => {
+      stopped = true
+      waiting.length = 0
+    },
+  }
 }
 
 function toInfo(value: ProcessInfo): Info {

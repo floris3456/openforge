@@ -348,6 +348,150 @@ describe.skipIf(!PersistentPty.available)("PersistentPty snapshot", () => {
   )
 })
 
+// A pane that is resized draws the `resized` event's checkpoint after a reset, then the output after it, in a terminal
+// of the new size. The two must show every line printed, whether the screen lost rows, gained rows or got wider.
+describe.skipIf(!PersistentPty.available)("PersistentPty resize", () => {
+  for (const next of [
+    { cols: 60, rows: 20 },
+    { cols: 60, rows: 30 },
+    { cols: 80, rows: 24 },
+  ])
+    it.live(
+      `redraws a screen whose history fills more than its rows at ${next.cols}x${next.rows}, so the output after it follows its last line`,
+      () =>
+        Effect.gen(function* () {
+          const directory = yield* tmpdirScoped()
+          yield* Effect.gen(function* () {
+            const session = yield* Session.Service
+            const pty = yield* PersistentPty.Service
+            const owner = yield* session.create({
+              location: Location.Ref.make({ directory: AbsolutePath.make(directory.path) }),
+            })
+            const go = path.join(directory.path, "go")
+            const numbers = (text: string) => [...text.matchAll(/n-(\d+)/g)].map((match) => Number(match[1]))
+            const counting = yield* pty.create(owner.id, {
+              command: "/bin/sh",
+              args: [
+                "-c",
+                `for i in $(seq 1 40); do echo n-$i; done; while [ ! -e ${go} ]; do sleep 0.02; done; for i in $(seq 41 45); do echo n-$i; done; sleep 30`,
+              ],
+              cwd: directory.path,
+              title: "counting",
+              env: {},
+              cols: 60,
+              rows: 24,
+            })
+            yield* until(pty.snapshot(counting.id).pipe(Effect.map((snapshot) => snapshot.text.includes("n-40"))))
+
+            const snapshot = yield* pty.snapshot(counting.id)
+            let checkpoint: Uint8Array | undefined
+            const after: Uint8Array[] = []
+            const attachment = yield* pty.attach(counting.id, {
+              cursor: snapshot.info.output.tail,
+              attachmentID: "pane",
+              role: "observer",
+              onEvent: (event) => {
+                if (event.type === "resized") checkpoint = event.checkpoint
+                if (event.type === "output" && checkpoint) after.push(event.data)
+              },
+              onEnd: () => {},
+            })
+            attachment.activate()
+            yield* pty.resize(counting.id, next.cols, next.rows)
+            yield* until(Effect.sync(() => checkpoint !== undefined))
+            yield* Effect.promise(() => Bun.write(go, ""))
+            yield* until(Effect.sync(() => Buffer.concat(after).toString("utf8").includes("n-45")))
+            attachment.detach()
+
+            // What the pane draws: the resize's checkpoint, then the output after it, into a terminal of the new size.
+            const shown = path.join(directory.path, "shown")
+            yield* Effect.promise(() => Bun.write(shown, Buffer.concat([checkpoint!, ...after])))
+            const pane = yield* pty.create(owner.id, {
+              command: "/bin/sh",
+              args: ["-c", `cat ${shown}; sleep 30`],
+              cwd: directory.path,
+              title: "pane",
+              env: {},
+              ...next,
+            })
+            yield* until(pty.snapshot(pane.id).pipe(Effect.map((drawn) => drawn.text.includes("n-45"))))
+            expect(numbers((yield* pty.snapshot(pane.id)).text)).toEqual(Array.from({ length: 45 }, (_, i) => i + 1))
+            yield* pty.remove(counting.id)
+            yield* pty.remove(pane.id)
+          }).pipe(Effect.provide(layer({ options: { root: path.join(directory.path, "pty") } })))
+        }),
+      60_000,
+    )
+
+  it.live(
+    "redraws a screen resized while its output goes on, every line once",
+    () =>
+      Effect.gen(function* () {
+        const directory = yield* tmpdirScoped()
+        yield* Effect.gen(function* () {
+          const session = yield* Session.Service
+          const pty = yield* PersistentPty.Service
+          const owner = yield* session.create({
+            location: Location.Ref.make({ directory: AbsolutePath.make(directory.path) }),
+          })
+          const go = path.join(directory.path, "go")
+          const numbers = (text: string) => [...text.matchAll(/n-(\d+)/g)].map((match) => Number(match[1]))
+          const counting = yield* pty.create(owner.id, {
+            command: "/bin/sh",
+            args: [
+              "-c",
+              `for i in $(seq 1 40); do echo n-$i; done; while [ ! -e ${go} ]; do sleep 0.02; done; for i in $(seq 41 100); do echo n-$i; sleep 0.01; done; sleep 30`,
+            ],
+            cwd: directory.path,
+            title: "counting",
+            env: {},
+            cols: 60,
+            rows: 24,
+          })
+          yield* until(pty.snapshot(counting.id).pipe(Effect.map((snapshot) => snapshot.text.includes("n-40"))))
+
+          const snapshot = yield* pty.snapshot(counting.id)
+          let checkpoint: Uint8Array | undefined
+          const after: Uint8Array[] = []
+          const attachment = yield* pty.attach(counting.id, {
+            cursor: snapshot.info.output.tail,
+            attachmentID: "pane",
+            role: "observer",
+            onEvent: (event) => {
+              if (event.type === "resized") checkpoint = event.checkpoint
+              if (event.type === "output" && checkpoint) after.push(event.data)
+            },
+            onEnd: () => {},
+          })
+          attachment.activate()
+          yield* Effect.promise(() => Bun.write(go, ""))
+          yield* Effect.sleep("200 millis")
+          yield* pty.resize(counting.id, 60, 20)
+          yield* until(Effect.sync(() => checkpoint !== undefined))
+          yield* until(Effect.sync(() => Buffer.concat(after).toString("utf8").includes("n-100")))
+          attachment.detach()
+
+          const shown = path.join(directory.path, "shown")
+          yield* Effect.promise(() => Bun.write(shown, Buffer.concat([checkpoint!, ...after])))
+          const pane = yield* pty.create(owner.id, {
+            command: "/bin/sh",
+            args: ["-c", `cat ${shown}; sleep 30`],
+            cwd: directory.path,
+            title: "pane",
+            env: {},
+            cols: 60,
+            rows: 20,
+          })
+          yield* until(pty.snapshot(pane.id).pipe(Effect.map((drawn) => drawn.text.includes("n-100"))))
+          expect(numbers((yield* pty.snapshot(pane.id)).text)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1))
+          yield* pty.remove(counting.id)
+          yield* pty.remove(pane.id)
+        }).pipe(Effect.provide(layer({ options: { root: path.join(directory.path, "pty") } })))
+      }),
+    60_000,
+  )
+})
+
 /** Waits up to 20 seconds for `check` to hold. */
 const until = <E>(check: Effect.Effect<boolean, E>) =>
   Effect.gen(function* () {

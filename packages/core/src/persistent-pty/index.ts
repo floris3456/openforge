@@ -33,6 +33,7 @@ import {
   type WireResponse,
 } from "./daemon.js"
 import { resolveBinary } from "#persistent-pty-binary"
+import { redrawn } from "./redrawn.js"
 
 export type { Metadata, Role, Signal, StreamEvent } from "./daemon.js"
 export { Handoff } from "@opencode/schema/persistent-pty"
@@ -456,15 +457,29 @@ const makeLayer = (options: Options = {}, host?: Host) =>
         input: Parameters<Interface["attach"]>[1],
       ) {
         yield* get(id)
+        const events = redrawn(input.onEvent, (done) =>
+          runFork(
+            snapshot(id).pipe(
+              Effect.map((fresh) => ({
+                ...fresh.info.size,
+                tail: fresh.info.output.tail,
+                checkpoint: fresh.checkpoint,
+              })),
+              Effect.catchCause(() => Effect.succeed(undefined)),
+              Effect.flatMap((fresh) => Effect.sync(() => done(fresh))),
+            ),
+          ),
+        )
         const attachment = yield* daemon
           .subscribe(fromID(id), {
             ...input,
             onEvent: (event) => {
               if (event.type === "exited") removeVisibleExit(id)
-              input.onEvent(event)
+              events.push(event)
             },
           })
           .pipe(Effect.mapError(unavailable))
+        events.from(attachment.replay.endOffset)
         const info = toInfo(attachment.terminal)
         if (attachment.role === "controller") current.set(info.sessionID, id)
         return {
@@ -473,7 +488,10 @@ const makeLayer = (options: Options = {}, host?: Host) =>
           generation: attachment.generation,
           replay: attachment.replay,
           activate: attachment.activate,
-          detach: attachment.detach,
+          detach: () => {
+            events.stop()
+            attachment.detach()
+          },
         }
       })
 

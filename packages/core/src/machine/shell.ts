@@ -23,7 +23,6 @@ import {
 } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Environment } from "../environment/index.js"
-import { Environments } from "../environment/environments.js"
 import { KV } from "../kv.js"
 import { ShellInProcess } from "../shell/in-process.js"
 import { ShellRunner } from "../shell/runner.js"
@@ -67,7 +66,6 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const commands = yield* MachineCommand.Service
-    const environments = yield* Environments.Service
     const runner = yield* ShellRunner.Service
     const kv = yield* KV.Service
 
@@ -249,7 +247,8 @@ const layer = Layer.effect(
         if (!record) return yield* kv.remove(entry.key)
         const machine = Environment.ID.make(record.machine)
         if (!commands.get(machine)) return yield* kv.remove(entry.key)
-        const environment = yield* environments.get(machine)
+        const environment = yield* commands.environment(machine)
+        if (!environment) return yield* kv.remove(entry.key)
         const input = {
           info: record.info,
           location: record.location,
@@ -288,5 +287,5 @@ const platform = (method: string, cause: unknown) =>
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [MachineCommand.node, Environments.node, ShellRunner.node, KV.node],
+  deps: [MachineCommand.node, ShellRunner.node, KV.node],
 })

@@ -26,7 +26,6 @@ import {
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
-import { Environments } from "../environment/environments.js"
 import { EnvironmentHost } from "../environment/host.js"
 import { Environment } from "../environment/index.js"
 import { Failed, NotFound, WrongKind, type FileInfo, type Files } from "../environment/files.js"
@@ -96,7 +95,6 @@ interface Machine {
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const environments = yield* Environments.Service
     const commands = yield* MachineCommand.Service
     const global = yield* Global.Service
     const local = yield* FileSystem.FileSystem
@@ -108,8 +106,10 @@ const layer = Layer.effect(
     const roots = MachinePlacePath.roots(global)
     const here = Environment.local(spawner)
 
+    // Machines reached by a command: their environment waits for the link, as a call does.
     const environment = Effect.fnUntraced(function* (id: Environment.ID) {
-      return route(yield* environments.get(id), here, roots)
+      const machine = yield* commands.environment(id)
+      return route(machine ?? Environment.unavailable(id, new Error(`no machine named ${id}`)), here, roots)
     })
 
     const machines = yield* Cache.make({
@@ -255,7 +255,6 @@ export const node = makeGlobalNode({
   service: Service,
   layer,
   deps: [
-    Environments.node,
     MachineCommand.node,
     Global.node,
     filesystem,

@@ -221,7 +221,8 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
             cols: message.cols,
             rows: message.rows,
             cwd: message.cwd,
-            env: { ...stringEnv(process.env), ...message.env },
+            // A terminal's TERM is its own, as node-pty's `name` makes it, whatever the daemon started with.
+            env: { ...stringEnv(process.env), TERM: "xterm-256color", ...message.env },
           }),
         )
         if (proc instanceof Error)

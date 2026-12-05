@@ -1854,7 +1854,11 @@ export function Session(props: {
                     {(_) => {
                       const request = promptedPermission()
                       return request ? (
-                        <PermissionPrompt request={request} directory={session()?.location.directory} />
+                        <PermissionPrompt
+                          request={request}
+                          directory={session()?.location.directory}
+                          subagent={request.sessionID !== route.sessionID}
+                        />
                       ) : null
                     }}
                   </Show>

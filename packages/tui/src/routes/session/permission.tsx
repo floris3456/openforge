@@ -1,11 +1,12 @@
 import { createStore } from "solid-js/store"
-import { createMemo, For, Match, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { Portal, useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import type { TextareaRenderable } from "@opentui/core"
 import { useTheme, useThemes } from "../../context/theme"
-import type { PermissionReply, PermissionRequest } from "@opencode/client"
+import type { PermissionReply, PermissionRequest, SessionMessageInfo } from "@opencode/client"
 import { Product } from "@opencode/schema/product"
 import { SplitBorder } from "../../ui/border"
+import { useClient } from "../../context/client"
 import { useData } from "../../context/data"
 import { filetype } from "../../util/filetype"
 import { permissionAlwaysLines, permissionOptionLabel, permissionPresentation } from "../../util/permission"
@@ -111,7 +112,12 @@ function EditBody(props: { file?: string; diff?: string; patch?: string }) {
   )
 }
 
-export function PermissionPrompt(props: { request: PermissionRequest; directory?: string }) {
+export function PermissionPrompt(props: {
+  request: PermissionRequest
+  directory?: string
+  /** The request is a subagent's, asked while its parent's tree is shown. */
+  subagent?: boolean
+}) {
   const data = useData()
   const toast = useToast()
   const [store, setStore] = createStore({
@@ -120,10 +126,24 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
   const pathFormatter = usePathFormatter()
   const session = createMemo(() => data.session.get(props.request.sessionID))
 
+  // openforge (task h0jrpxvr6x1j): only the chats shown keep their transcript, so the call a subagent's request comes
+  // from is read from the service when the store doesn't hold it.
+  const client = useClient()
+  const [called, setCalled] = createSignal<SessionMessageInfo>()
+  createEffect(() => {
+    const tool = props.request.source
+    if (!props.subagent || !tool || data.session.message.get(props.request.sessionID, tool.messageID)) return
+    void client.api.session.message
+      .get({ sessionID: props.request.sessionID, messageID: tool.messageID })
+      .then(setCalled, () => undefined)
+  })
+
   const source = createMemo(() => {
     const tool = props.request.source
     if (!tool) return { input: undefined, metadata: undefined, name: undefined }
-    const message = data.session.message.get(props.request.sessionID, tool.messageID)
+    const message =
+      data.session.message.get(props.request.sessionID, tool.messageID) ??
+      (called()?.id === tool.messageID ? called() : undefined)
     if (message?.type !== "assistant") return { input: undefined, metadata: undefined, name: undefined }
     const part = message.content.find((part) => part.type === "tool" && part.id === tool.id)
     if (part?.type === "tool" && part.state.status !== "streaming") {

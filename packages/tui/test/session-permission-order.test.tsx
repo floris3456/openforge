@@ -1,21 +1,22 @@
 import { expect, test } from "bun:test"
-import type { PermissionRequest, SessionInfo } from "@opencode/client"
+import type { PermissionRequest, SessionInfo, SessionMessageInfo } from "@opencode/client"
 import { createAppFixture } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
 
+const session = (id: string, parentID?: string) =>
+  ({
+    id,
+    parentID,
+    title: id,
+    agent: "build",
+    projectID: "proj_test",
+    location: { directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 1 },
+  }) satisfies SessionInfo
+
 test("a newer root permission does not replace the shown subagent permission", async () => {
-  const session = (id: string, parentID?: string) =>
-    ({
-      id,
-      parentID,
-      title: id,
-      agent: "build",
-      projectID: "proj_test",
-      location: { directory },
-      cost: 0,
-      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-      time: { created: 1, updated: 1 },
-    }) satisfies SessionInfo
   const root = session("ses_permission_root")
   const child = session("ses_permission_child", root.id)
   const childRequest = {
@@ -76,4 +77,59 @@ test("a newer root permission does not replace the shown subagent permission", a
     data: { sessionID: child.id, requestID: childRequest.id, reply: "once" },
   })
   await setup.waitForFrame((frame) => frame.includes("echo ROOT_SECOND"))
+})
+
+// openforge (task h0jrpxvr6x1j): a subagent's transcript isn't kept while its planner is shown.
+test("a subagent's permission shows the call it comes from when the subagent's transcript isn't held", async () => {
+  const root = session("ses_permission_root")
+  const child = session("ses_permission_child", root.id)
+  const call = {
+    id: "msg_child_call",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "openai", id: "gpt-5" },
+    time: { created: 1 },
+    content: [
+      {
+        type: "tool",
+        id: "call_child",
+        name: "shell",
+        state: { status: "running", input: { command: "echo FROM_THE_CALL" }, metadata: {} },
+        time: { created: 1 },
+      },
+    ],
+  } satisfies SessionMessageInfo
+  const request = {
+    id: "per_child",
+    sessionID: child.id,
+    action: "shell",
+    resources: ["echo FROM_THE_REQUEST"],
+    source: { type: "tool", messageID: call.id, id: "call_child" },
+  } satisfies PermissionRequest
+  const read = Promise.withResolvers<void>()
+  await using setup = await createAppFixture({
+    width: 100,
+    height: 30,
+    config: { animations: false, tabs: { mode: "off" } },
+    args: { sessionID: root.id },
+    fetch: (url) => {
+      if (url.pathname === "/api/session")
+        return json({ data: url.searchParams.get("parentID") === root.id ? [child] : [], cursor: {} })
+      if (url.pathname === `/api/session/${root.id}`) return json({ data: root })
+      if (url.pathname === `/api/session/${child.id}`) return json({ data: child })
+      if (url.pathname === `/api/session/${child.id}/message/${call.id}`) return json({ data: call })
+      if (url.pathname.endsWith("/message")) return json({ data: [], cursor: {} })
+      if (url.pathname.endsWith("/inbox")) return json({ data: [] })
+      if (url.pathname === "/api/permission/request") {
+        read.resolve()
+        return json({ location: { directory }, data: [] })
+      }
+    },
+  })
+  await setup.ready
+  await read.promise
+
+  setup.events.emit({ id: "evt_child", created: 1, type: "permission.asked", data: request })
+  await setup.waitForFrame((frame) => frame.includes("$ echo FROM_THE_CALL"))
+  expect(setup.captureCharFrame()).not.toContain("echo FROM_THE_REQUEST")
 })

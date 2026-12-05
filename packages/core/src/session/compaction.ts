@@ -14,7 +14,7 @@ import {
   UnknownProviderError,
   type Usage,
 } from "@opencode/ai/effect"
-import { applyCachePolicy, EventLoop, type StreamOptions } from "@opencode/ai/route"
+import { applyCachePolicy, type StreamOptions } from "@opencode/ai/route"
 import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -23,6 +23,7 @@ import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { llmClient } from "../effect/app-node-platform.js"
+import { EventLoop } from "../effect/event-loop.js"
 import { ImageBudget } from "../image/budget.js"
 import { ImageFit } from "../image/fit.js"
 import { Flag } from "../flag.js"

@@ -11,7 +11,6 @@ import { applyEffortUpdates } from "../effort-updates.js"
 import { mapToolUpdates, planToolUpdates, type ToolUpdateEncoding } from "../tool-updates.js"
 import { normalizeToolHistory } from "../tool-history.js"
 import { sanitizeSurrogates } from "../utils/sanitize.js"
-import { giveWay } from "../utils/event-loop.js"
 import * as ProviderShared from "../protocols/shared.js"
 import { ToolSchemaProjection } from "../protocols/utils/tool-schema.js"
 import type { LanguageModelSanitizerCompatibility, ProtocolID, ProviderOptions } from "../schema/index.js"
@@ -570,8 +569,8 @@ const restoreClasses = (request: LLMRequest): LLMRequest => ({
 
 const compile = Effect.fn("LLM.compile")(function* (request: LLMRequest, options?: StreamOptions) {
   // A long conversation takes a while at each step here (preparing it, lowering it, encoding it: 5-30 ms each in a
-  // chat of 700 messages), so the event loop may have a turn between them; the encoding gives its own.
-  yield* giveWay
+  // chat of 700 messages), so the event loop gets a turn between them; the encoding gives its own.
+  yield* Effect.yieldNow
   const references = request.messages.flatMap((message) =>
     message.content.flatMap((part) => {
       if (part.type === "media") {
@@ -588,7 +587,7 @@ const compile = Effect.fn("LLM.compile")(function* (request: LLMRequest, options
     )
   const resolved = prepareRequest(request)
   const route = resolved.model.route
-  yield* giveWay
+  yield* Effect.yieldNow
 
   const body = yield* route.body.from(resolved)
   const prepared = yield* route.prepareTransport(body, resolved, options)
@@ -679,10 +678,10 @@ export const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer
       options?: EndpointCompactOptions,
     ): Effect.Effect<CompactionResponse, AIError>
     function compact(request: LLMRequest, options?: EndpointCompactOptions | TriggerCompactOptions) {
-      // As `compile` does, the event loop may have a turn before and after a long conversation is prepared.
-      const prepared = giveWay.pipe(
+      // As `compile` does, the event loop gets a turn before and after a long conversation is prepared.
+      const prepared = Effect.yieldNow.pipe(
         Effect.map(() => prepareRequest(request)),
-        Effect.tap(() => giveWay),
+        Effect.tap(() => Effect.yieldNow),
       )
       return Effect.suspend((): Effect.Effect<CompactionResponse | CompactionCheckpointResponse, AIError> => {
         if (options?.mechanism === "trigger" && canCompact(request, options)) {

@@ -5,6 +5,7 @@ import { Effect } from "effect"
 import { Agent } from "../agent.js"
 import { Environment } from "../environment/index.js"
 import { FileAccess } from "../file-access.js"
+import { Location } from "../location.js"
 import { Permission } from "../permission.js"
 import { Plugin } from "../plugin/service.js"
 import type { SessionSchema } from "../session/schema.js"
@@ -28,13 +29,15 @@ export const authorize = Effect.fnUntraced(function* (
     return yield* Effect.fail("Create the automation with the session's current agent")
   const select = yield* ShellSelect.Service
   const environment = yield* Environment.Service
+  const location = yield* Location.Service
   const access = yield* FileAccess.Service
   const permission = yield* Permission.Service
   const program = yield* select.resolve({ priority: "compat" })
   const target = yield* access
     .resolve({
       path: ".",
-      base: { absolute: owner.location.directory, environment },
+      // The Location's own path: on a machine, the folder as that machine names it.
+      base: { absolute: location.directory, environment },
       kind: "directory",
     })
     .pipe(Effect.mapError((error) => error.message))
@@ -58,13 +61,12 @@ export const authorize = Effect.fnUntraced(function* (
   )
 })
 
-// Approved once at creation (see authorize); runs intentionally don't recheck permissions. Pause or delete to stop future runs.
-export const start = Effect.fnUntraced(function* (
-  owner: SessionSchema.Info,
-  action: Automation.ShellAction,
-  directory: string,
-) {
+// Approved once at creation (see authorize); runs intentionally don't recheck permissions. Pause or delete to stop future
+// runs. It runs in the automation's Location, in its folder.
+export const start = Effect.fnUntraced(function* (owner: SessionSchema.Info, action: Automation.ShellAction) {
   yield* Plugin.awaitActivation
+  const location = yield* Location.Service
+  const directory = location.directory
   const shell = yield* Shell.Service
   const select = yield* ShellSelect.Service
   const program = yield* select.resolve({ priority: "compat" })

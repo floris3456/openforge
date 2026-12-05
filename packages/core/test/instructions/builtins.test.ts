@@ -81,3 +81,34 @@ describe("InstructionBuiltIns", () => {
     }),
   )
 })
+
+// openforge: this server's temp folder is closed to the changes of a chat on a machine, so it gets one there.
+const onMachine = testEffect(
+  AppNodeBuilder.build(InstructionBuiltIns.node, [
+    Location.node.replace(
+      Layer.succeed(
+        Location.Service,
+        Location.Service.of({
+          ...location({ directory: AbsolutePath.make("box:/work/app") }),
+          directory: AbsolutePath.make("/work/app"),
+          machine: "box",
+        }),
+      ),
+    ),
+    // The machine's home, as a Location there has it (`MachinePlace`).
+    Global.node.replace(Global.layerWith({ config: temporary, tmp: temporary, home: "/root" })),
+  ]),
+)
+
+describe("InstructionBuiltIns on a machine", () => {
+  onMachine.effect("names a temp folder on the machine, which the chat's shell and file tools both reach", () =>
+    Effect.gen(function* () {
+      const context = yield* InstructionBuiltIns.Service
+      const text = (yield* readInitial(yield* context.load())).text
+      expect(text).toContain(
+        "  Prefer /root/.local/share/openforge-worker/tmp over generic system temporary directories such as /tmp (create it when it is missing); it is on box, where your shell and file tools both reach it.",
+      )
+      expect(text).not.toContain(`Prefer ${temporary} `)
+    }),
+  )
+})

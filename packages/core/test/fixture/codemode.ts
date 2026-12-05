@@ -1,4 +1,5 @@
 import { CodeModeTool } from "@opencode/core/codemode/tool"
+import { Config } from "@opencode/core/config"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Environments } from "@opencode/core/environment/environments"
 import { Environment } from "@opencode/core/environment/index"
@@ -11,6 +12,7 @@ import { Location } from "@opencode/core/location"
 import { Machines } from "@opencode/core/machine/machines"
 import { Permission } from "@opencode/core/permission"
 import { AbsolutePath } from "@opencode/core/schema"
+import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer } from "effect"
 import { permissionLayer } from "../lib/permission"
@@ -30,6 +32,8 @@ export const codeModeServices = (
         AppNodeBuilder.build(
           LayerNode.group([Environment.node, FileAccess.node, FileMutation.node, FileWrite.node, Location.node]),
           [
+            Config.node.replace(Config.testLayer()),
+            Global.node.replace(Layer.succeed(Global.Service, Global.make())),
             Environment.node.replace(files ? transformEnvironmentFiles(files) : hostEnvironmentLayer),
             Location.node.replace(
               Layer.succeed(

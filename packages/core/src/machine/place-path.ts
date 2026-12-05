@@ -40,6 +40,30 @@ export const roots = (global: {
  */
 export const workerData = (home: string) => path.posix.join(home, ".local", "share", "openforge-worker")
 
+/** openforge: the temp folder of a chat on a machine, there, which its shell and file tools both reach. */
+export const temporary = (home: string) => path.posix.join(workerData(home), "tmp")
+
+/**
+ * openforge: where a generated image or video goes when no path is asked for: under the temp folder of the chat's own
+ * computer, its machine's for a chat on one (`temporary`), so its shell and file tools reach it there.
+ */
+export const media = (
+  global: { readonly tmp: string; readonly home: string },
+  location: { readonly machine?: string },
+  kind: "images" | "videos",
+  session: string,
+  name: string,
+) =>
+  location.machine
+    ? path.posix.join(temporary(global.home), kind, session, name)
+    : path.join(global.tmp, kind, session, name)
+
+/** openforge: where a chat on a machine finds a tool's whole output that was cut short, there. */
+export const toolOutput = (home: string) => path.posix.join(workerData(home), "tool-output")
+
+/** openforge: the machine's copy of a shell command's output, which a chat there reads with its own shell. */
+export const output = (home: string, id: string) => path.posix.join(workerData(home), "shell", `${id}.out`)
+
 export const inside = (folders: ReadonlyArray<string>, file: string) =>
   folders.some((folder) => {
     const relative = path.relative(folder, file)

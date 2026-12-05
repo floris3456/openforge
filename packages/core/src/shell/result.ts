@@ -40,10 +40,28 @@ export function sandboxNote(result: Result) {
   return result.info.exit !== undefined && result.info.exit !== 0 ? result.sandboxNote : undefined
 }
 
+/**
+ * openforge: the command's output file as a chat names it, so that its own shell reads it. A chat on a machine (`machine`)
+ * gets the copy that machine's worker wrote when the command ran there, and a copy on another machine by that machine's
+ * name. A chat on this server gets this server's file, and so does a chat on a machine with no copy (a paired one): that
+ * file is in openforge's own folders, which its read tool reaches but its shell doesn't (`named`).
+ */
+export function file(info: Shell.Info, machine: string | undefined) {
+  if (machine === undefined || info.copy === undefined) return info.file
+  return info.copy.machine === machine ? info.copy.file : `${info.copy.machine}:${info.copy.file}`
+}
+
+/** The output file as a message to the model names it: `file`, and how to read it when the chat's shell can't. */
+export function named(info: Shell.Info, machine: string | undefined) {
+  if (machine === undefined || info.copy !== undefined) return file(info, machine)
+  return `${info.file} (on the computer openforge runs on: open it with the read tool, which reaches it, not the shell)`
+}
+
 // What the model gets for a command stopped because the user interrupted its call (`message`): the output so far,
 // where the full output is, and the shell ID, even when the output fits (which `output` leaves unsaid). `output` and
-// `notice` are its two parts, so a renderer can show the output like a finished call's, then the notice.
-export function interrupted(result: Result) {
+// `notice` are its two parts, so a renderer can show the output like a finished call's, then the notice. `machine` is
+// the one the chat is on, if any (`file`).
+export function interrupted(result: Result, machine?: string) {
   const capture = result.capture
   const stopping = result.info.status === "running" ? "; it is still being stopped" : ""
   const stopped = `Command interrupted by the user (shell ID: ${result.info.id})${stopping}.`
@@ -52,8 +70,8 @@ export function interrupted(result: Result) {
     : capture.truncated
       ? [capture.output, stopped]
       : capture.output === "(no output)"
-        ? ["", `[no output; output file: ${result.info.file}]\n\n${stopped}`]
-        : [capture.output.replace(/\n$/, ""), `[full output saved to ${result.info.file}]\n\n${stopped}`]
+        ? ["", `[no output; output file: ${named(result.info, machine)}]\n\n${stopped}`]
+        : [capture.output.replace(/\n$/, ""), `[full output saved to ${named(result.info, machine)}]\n\n${stopped}`]
   return { output, notice, message: output ? `${output}\n\n${notice}` : notice }
 }
 

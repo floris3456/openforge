@@ -59,6 +59,7 @@ import { Integration } from "../integration.js"
 import { Job } from "../job.js"
 import { KV } from "../kv.js"
 import { Location } from "../location.js"
+import { MachineCommand } from "../machine/command.js"
 import { Machines } from "../machine/machines.js"
 import { ModelsDev } from "../models-dev.js"
 import { Mcp } from "../mcp/index.js"
@@ -190,6 +191,7 @@ const nodes = [
   KV.node,
   llmClient,
   Location.node,
+  MachineCommand.node,
   Machines.node,
   ModelsDev.node,
   Mcp.node,

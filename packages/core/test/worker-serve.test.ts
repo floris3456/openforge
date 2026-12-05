@@ -152,6 +152,51 @@ describe("worker", () => {
     expect(stream("stderr")).toBe("two")
   })
 
+  test("writes a copy of a command's output where x-output says, and removes week-old copies there", async () => {
+    await using tmp = await tmpdir()
+    const folder = path.join(tmp.path, "shell")
+    await fs.mkdir(folder)
+    const old = path.join(folder, "sh_old.out")
+    const recent = path.join(folder, "sh_recent.out")
+    await fs.writeFile(old, "old")
+    await fs.writeFile(recent, "recent")
+    const weekAgo = new Date(Date.now() - WorkerServe.OUTPUT_KEPT - 60_000)
+    await fs.utimes(old, weekAgo, weekAgo)
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const run = id()
+    const file = path.join(folder, "sh_new.out")
+    served.receive({ type: "x-output", id: run, path: file })
+    served.receive({
+      type: "start",
+      id: run,
+      argv: ["sh", "-c", "printf one; printf two >&2; sleep 0.2; printf three"],
+      cwd: os.tmpdir(),
+      env: {},
+      stdin: false,
+    })
+    await wire.until(is("started", (message) => message.id === run))
+    // Written as it runs, as the tool runner writes its output file.
+    const deadline = Date.now() + 10_000
+    while (!(await fs.readFile(file, "utf8").catch(() => "")).includes("two") && Date.now() < deadline)
+      await Bun.sleep(5)
+    expect(await fs.readFile(file, "utf8")).not.toContain("three")
+    await wire.until(is("exit", (message) => message.id === run))
+    expect(await fs.readFile(file, "utf8")).toBe(text(wire.messages, run))
+    expect((await fs.readFile(file, "utf8")).length).toBe(11)
+    // Looked for in the background when the copy was asked for.
+    while ((await fs.exists(old)) && Date.now() < deadline) await Bun.sleep(5)
+    expect(await fs.exists(old)).toBe(false)
+    expect(await fs.exists(recent)).toBe(true)
+
+    // A process started without one writes no copy.
+    const plain = id()
+    served.receive({ type: "start", id: plain, argv: ["true"], cwd: os.tmpdir(), env: {}, stdin: false })
+    await wire.until(is("exit", (message) => message.id === plain))
+    expect((await fs.readdir(folder)).toSorted()).toEqual(["sh_new.out", "sh_recent.out"])
+  })
+
   test("writes stdin and closes it", async () => {
     const worker = WorkerServe.make()
     const wire = link()

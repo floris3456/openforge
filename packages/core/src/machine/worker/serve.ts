@@ -7,6 +7,7 @@ import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { RunnerLock } from "@opencode/runner/lock"
+import { RunnerOutput } from "@opencode/runner/output"
 import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
 import type { FileCall, Hello, Instance, ProcessID } from "../wire.js"
 import { WorkerFiles } from "./files.js"
@@ -28,6 +29,10 @@ const WATCH_BATCH = 50
 const SETTLE = 3_000
 /** The largest frame either side sends (`Frames.MAX_MESSAGE`). */
 const MAX_FRAME = 160 * 1024 * 1024
+/** How long a copy of a command's output (`x-output`) stays on the machine once it is no longer written. */
+export const OUTPUT_KEPT = 7 * 24 * 60 * 60 * 1000
+/** How often the folder of those copies is looked through for old ones. */
+const PRUNE_EVERY = 60 * 60 * 1000
 
 type Ended = { readonly code: number } | { readonly code: null; readonly signal: string }
 
@@ -50,6 +55,8 @@ interface Process {
   sent?: number
   ended?: Ended
   released: boolean
+  /** openforge: the copy of its output on this machine (`x-output`), until it has ended. */
+  copy?: RunnerOutput.Writer
 }
 
 /** One link's end, as the daemon's socket or a test's pipe gives it. */
@@ -84,6 +91,9 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
   const pty = WorkerPty.make({ changed })
   // Connections to the terminal program, by the home's names; they end with their link.
   const sockets = new Map<string, net.Socket>()
+  // openforge: where the next `start` of a process writes its copy of the output (`x-output`).
+  const copies = new Map<ProcessID, string>()
+  let pruned = 0
   let link: Link | undefined
 
   const emit = (message: FromWorkerAny) => link?.send(message)
@@ -132,6 +142,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
     if (data.length === 0) return
     process.chunks.push({ offset: process.bytes, data, stream })
     process.bytes += data.length
+    if (process.copy) copyOut(process, data)
     while (process.chunks.length > 1 && process.bytes - process.chunks[1]!.offset >= RETAIN) {
       process.chunks.shift()
       process.kept = process.chunks[0]!.offset
@@ -142,6 +153,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
   const end = (process: Process, ended: Ended) => {
     if (process.ended) return
     process.ended = ended
+    closeCopy(process, true)
     if (process.released) processes.delete(process.id)
     flush(process)
     changed()
@@ -158,7 +170,68 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
     }
   }
 
+  // The copy is written as the tool runner writes a command's output file, at most `RunnerOutput.LIMIT` bytes, and put
+  // in order once the command ends. A copy that can't be written (a full disk) loses its output, never the command.
+  const openCopy = (file: string) => {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+      return new RunnerOutput.Writer(file)
+    } catch {
+      return undefined
+    }
+  }
+
+  const copyOut = (process: Process, data: Uint8Array) => {
+    try {
+      process.copy?.append(data)
+    } catch {
+      closeCopy(process, false)
+    }
+  }
+
+  const closeCopy = (process: Process, finish: boolean) => {
+    const copy = process.copy
+    if (!copy) return
+    process.copy = undefined
+    try {
+      if (finish) copy.finish()
+    } catch {
+      // Only its start stays readable, as in the tool runner.
+    }
+    copy.close()
+  }
+
+  // Copies no longer written and older than `OUTPUT_KEPT` go, looked for at most once every `PRUNE_EVERY`, and so do the
+  // tools' whole outputs a chat on this machine was handed beside them (`MachinePlacePath.toolOutput`), kept as long.
+  const prune = (shell: string) => {
+    const now = Date.now()
+    if (now - pruned < PRUNE_EVERY) return
+    pruned = now
+    const writing = new Set([...processes.values()].flatMap((process) => (process.copy ? [process.copy.file] : [])))
+    for (const folder of [shell, path.join(path.dirname(shell), "tool-output")]) sweep(folder, now, writing)
+  }
+
+  const sweep = (folder: string, now: number, writing: ReadonlySet<string>) => {
+    void fs.promises
+      .readdir(folder)
+      .then((names) =>
+        Promise.all(
+          names.map((name) => {
+            const file = path.join(folder, name)
+            if (writing.has(file)) return undefined
+            return fs.promises
+              .stat(file)
+              .then((info) => (now - info.mtimeMs > OUTPUT_KEPT ? fs.promises.rm(file, { force: true }) : undefined))
+              .catch(() => undefined)
+          }),
+        ),
+      )
+      .catch(() => undefined)
+  }
+
   const start = (message: Extract<ToWorkerAny, { type: "start" }>) => {
+    const copy = copies.get(message.id)
+    copies.delete(message.id)
     const existing = processes.get(message.id)
     if (existing) return emit({ type: "started", id: message.id, pid: existing.pid })
     const failed = (cause: unknown) =>
@@ -185,6 +258,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
       bytes: 0,
       sent: 0,
       released: false,
+      ...(copy === undefined ? {} : { copy: openCopy(copy) }),
     }
     processes.set(message.id, entry)
     changed()
@@ -457,6 +531,9 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
         return void sockets.get(message.sid)?.destroy()
       case "ping":
         return emit({ type: "pong", n: message.n })
+      case "x-output":
+        copies.set(message.id, message.path)
+        return prune(path.dirname(message.path))
       default:
         // Peer links (Iroh between workers) are not part of this worker.
         if ("req" in message)

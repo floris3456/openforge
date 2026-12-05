@@ -5,6 +5,7 @@ import path from "path"
 import { Effect } from "effect"
 import { type ParseError, parse } from "jsonc-parser"
 import { FSUtil } from "@opencode/util/fs-util"
+import { MachinePlacePath } from "../machine/place-path.js"
 
 type ParseSource =
   | {
@@ -22,13 +23,19 @@ type SubstituteInput = ParseSource & {
   env?: Record<string, string>
   /** Collects the resolved path of every {file:path} the text reads. */
   references?: Set<string>
+  /**
+   * openforge: the text is a file on the machine of a chat that can't reach this computer (`MachineServerAccess`): an
+   * {env:VAR} is empty, as this process's environment is this computer's; a {file:path} starting at `~/` is under the
+   * machine's `home`; and one inside openforge's own folders here (`roots`) is empty, as those hold its keys.
+   */
+  closed?: { readonly home: string; readonly roots: ReadonlyArray<string> }
 }
 
 /** Apply {env:VAR} and {file:path} substitutions to config text. */
 export const substitute = Effect.fn("ConfigVariable.substitute")(function* (input: SubstituteInput) {
   const env = (escape: boolean) =>
     input.text.replace(/\{env:([^}]+)\}/g, (_, name: string) => {
-      const value = (input.env?.[name] ?? process.env[name]) || ""
+      const value = input.closed ? "" : (input.env?.[name] ?? process.env[name]) || ""
       return escape ? JSON.stringify(value).slice(1, -1) : value
     })
   // Escape only when raw values break the JSON (e.g. Windows paths), so configs that parse today keep their meaning.
@@ -60,8 +67,18 @@ const substituteFiles = Effect.fnUntraced(function* (input: SubstituteInput, tex
     }
 
     const filePath = token.slice("{file:".length, -1)
-    const expandedPath = filePath.startsWith("~/") ? path.join(os.homedir(), filePath.slice(2)) : filePath
+    const expandedPath = filePath.startsWith("~/")
+      ? path.join(input.closed?.home ?? os.homedir(), filePath.slice(2))
+      : filePath
     const resolvedPath = path.resolve(configDir, expandedPath)
+    if (input.closed && MachinePlacePath.inside(input.closed.roots, resolvedPath)) {
+      yield* Effect.logWarning("config file reference on a machine names openforge's own folders on this computer", {
+        source: configSource,
+        reference: token,
+      })
+      cursor = index + token.length
+      continue
+    }
     input.references?.add(resolvedPath)
     // Like a missing {env:VAR}, a missing or unreadable file substitutes empty so one stale secret
     // reference cannot take down every Location that loads this config.

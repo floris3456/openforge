@@ -728,6 +728,7 @@ export type ShellInfo = {
   cwd: string
   shell: string
   file: string
+  copy?: { machine: string; file: string }
   pid?: number
   exit?: number
   signal?: string
@@ -742,6 +743,7 @@ export type ShellInfo1 = {
   cwd: string
   shell: string
   file: string
+  copy?: { machine: string; file: string }
   pid?: number
   exit?: number
   signal?: string
@@ -3040,6 +3042,7 @@ export type ConfigEntry =
         username?: string
         timezone?: string
         automations?: boolean
+        machines?: { server_access?: boolean }
         permissions?: PermissionRuleset
         sandbox?: ConfigSandbox
         policies?: Array<{

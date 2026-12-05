@@ -22,6 +22,7 @@ import { ToolOutput } from "@opencode/core/tool-output"
 import { Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { testEffect } from "../lib/effect"
+import { tempLocationLayer } from "../fixture/location"
 import { PluginTestLayer } from "./fixture"
 
 const it = testEffect(Layer.mergeAll(PluginTestLayer, TestLLM.testLayer(), SessionContinuity.noopLayer))
@@ -133,7 +134,7 @@ const stop = Effect.fn(function* (
         files: () => Effect.succeed([]),
       }),
     ),
-    Effect.provide(AppNodeBuilder.build(ToolOutput.node)),
+    Effect.provide(AppNodeBuilder.build(ToolOutput.node, [Location.node.replace(tempLocationLayer)])),
   )
   yield* llm.push(
     TestLLM.complete({ reason: { normalized: "tool-calls" }, usage: { inputTokens: 1, outputTokens: 1 } }, call),

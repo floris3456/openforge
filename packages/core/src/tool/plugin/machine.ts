@@ -7,16 +7,21 @@ import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { FileWrite } from "../../file-write.js"
 import { Flag } from "../../flag.js"
+import { MachineCommand } from "../../machine/command.js"
 import { Machines } from "../../machine/machines.js"
+import { MachineRelay } from "../../machine/relay.js"
 import { Permission } from "../../permission.js"
 
 const ListOutput = Schema.Struct({ machines: Schema.Array(Machines.Info) })
 
 const FileInput = Schema.Struct({
-  from: Schema.String.annotate({ description: "The file, as a machine path such as `gpu:~/data.bin`" }),
+  from: Schema.String.annotate({
+    description:
+      "The file, as a machine path such as `gpu:~/data.bin`; `local:/path` is on the computer openforge runs on (closed to a chat on a machine unless the install opens it), and a path without a machine name is on the chat's own computer",
+  }),
   to: Schema.String.annotate({
     description:
-      "Where it goes, on another machine, such as `pro:/srv/data.bin`. Its directory must exist; a file there is replaced.",
+      "Where it goes, on another computer, such as `pro:/srv/data.bin`. Its directory must exist; a file there is replaced.",
   }),
 })
 const FileOutput = Schema.Struct({ from: Schema.String, to: Schema.String })
@@ -39,19 +44,29 @@ export const Plugin = {
   id: "opencode.tool.machine",
   effect: Effect.fn("MachineTools.Plugin")(function* (ctx: Context) {
     const machines = yield* Machines.Service
+    const commands = yield* MachineCommand.Service
     const access = yield* FileAccess.Service
     const fileWrite = yield* FileWrite.Service
     const permission = yield* Permission.Service
     if (!(yield* Flag.enabled("machines"))) return
 
-    // Copies a file between two machines with the approvals the file tools ask for: read on the source and edit on the
-    // target, and for a move edit on the source too, which is removed once the copy is written.
+    // openforge: two paired machines send the file over a peer link between their workers. This server and a machine
+    // reached by a command have no peer link, so a copy with such an end passes through this service.
+    const direct = (id: Environment.ID) => id !== Environment.localID && commands.get(id) === undefined
+
+    // Copies a file between two computers with the approvals the file tools ask for: read on the source and edit on the
+    // target, and for a move edit on the source too, which is removed once the copy is written. A path without a
+    // machine name is on the chat's own computer, which is one end as any other.
     const transfer = (input: typeof FileInput.Type, context: FileAccess.Invocation, move: boolean) =>
       Effect.gen(function* () {
         const source = yield* access.resolve({ path: input.from, kind: "file" })
         const target = yield* access.resolve({ path: input.to, kind: "file" })
-        if (!source.machine || !target.machine)
-          return yield* new ToolFailure({ message: "Both paths must be on machines, such as `gpu:~/file`." })
+        const from = source.machine ?? source.environment.id
+        const to = target.machine ?? target.environment.id
+        if (from === to)
+          return yield* new ToolFailure({
+            message: `Both paths are on ${from === Environment.localID ? "this server" : from}: copy or move the file there with the shell.`,
+          })
         yield* access.authorizeExternal([source, target], context)
         yield* permission.assert({
           action: "read",
@@ -61,10 +76,13 @@ export const Plugin = {
         })
         yield* fileWrite.authorize(target, context)
         if (move) yield* fileWrite.authorize(source, context)
-        yield* machines.copy(
-          { machine: source.machine, path: source.absolute },
-          { machine: target.machine, path: target.absolute },
-        )
+        if (direct(from) && direct(to))
+          yield* machines.copy({ machine: from, path: source.absolute }, { machine: to, path: target.absolute })
+        else
+          yield* MachineRelay.copy(
+            { files: source.environment.files, path: source.absolute },
+            { files: target.environment.files, path: target.absolute },
+          )
         if (move) yield* source.environment.files.remove(source.absolute)
         return {
           output: { from: source.resource, to: target.resource },
@@ -84,7 +102,7 @@ export const Plugin = {
         editor.namespace({
           name: "machine",
           description:
-            "The other computers this server can work on. See which machines exist and which are connected, to pick one or to run the same thing on several. Use a machine by naming it in a path, such as `gpu:~/project`, for the file tools or as the shell tool's workdir. Copy or move a file between two machines, or map a port on one to a port on another; the machines connect to each other directly for it.",
+            "The other computers this server can work on. See which machines exist and which are connected, to pick one or to run the same thing on several. Use a machine by naming it in a path, such as `gpu:~/project`, for the file tools or as the shell tool's workdir; `local:/path` is the computer openforge runs on, which a chat on a machine can't name unless the install opens it. Copy or move a file between two computers, or map a port on one machine to a port on another.",
         })
         editor.add({
           name: "list",
@@ -98,7 +116,7 @@ export const Plugin = {
         editor.add({
           name: "copy",
           description:
-            "Copy one file from one machine to another, directly between the two machines. Only single files, not directories.",
+            "Copy one file from one computer to another: two paired machines send it directly to each other, any other pair through openforge. Only single files, not directories.",
           input: FileInput,
           output: FileOutput,
           options: { namespace: "machine", codemode: true },
@@ -107,7 +125,7 @@ export const Plugin = {
         editor.add({
           name: "move",
           description:
-            "Move one file from one machine to another, directly between the two machines: the source is removed once the copy is written. Only single files, not directories.",
+            "Move one file from one computer to another, as `machine.copy` does: the source is removed once the copy is written. Only single files, not directories.",
           input: FileInput,
           output: FileOutput,
           options: { namespace: "machine", codemode: true },

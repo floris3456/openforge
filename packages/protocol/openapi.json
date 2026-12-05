@@ -21535,6 +21535,15 @@
           "automations": {
             "type": "boolean"
           },
+          "machines": {
+            "type": "object",
+            "properties": {
+              "server_access": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
           "permissions": {
             "$ref": "#/components/schemas/Permission.Ruleset"
           },
@@ -31703,6 +31712,21 @@
           },
           "file": {
             "type": "string"
+          },
+          "copy": {
+            "type": "object",
+            "properties": {
+              "machine": {
+                "type": "string",
+                "description": "The machine the command ran on"
+              },
+              "file": {
+                "type": "string",
+                "description": "The copy's absolute path on that machine"
+              }
+            },
+            "required": ["machine", "file"],
+            "additionalProperties": false
           },
           "pid": {
             "type": "integer",

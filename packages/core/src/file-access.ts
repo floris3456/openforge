@@ -5,11 +5,14 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Array, Context, Effect, Layer, Schema } from "effect"
 import path from "path"
+import { Config } from "./config.js"
 import { Environments } from "./environment/environments.js"
 import { Environment } from "./environment/index.js"
 import { EnvironmentPath } from "./environment/path.js"
 import { Flag } from "./flag.js"
 import { Location } from "./location.js"
+import { MachinePlacePath } from "./machine/place-path.js"
+import { MachineServerAccess } from "./machine/server-access.js"
 import { Permission } from "./permission.js"
 import { Project } from "./project.js"
 import { AbsolutePath } from "./schema.js"
@@ -133,10 +136,23 @@ const layer = Layer.effect(
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
     const environments = yield* Environments.Service
+    const config = yield* Config.Service
+    const global = yield* Global.Service
     // Checks `id === Environment.localID` rather than `environment.local` so bare server Locations on runtimes without
     // a host OS (such as workerd) can still address remote workspaces and paired machines, while sandboxed workspace
     // Locations (`wrk_...`) stay confined to their own environment.
     const isServerLocation = environment.id === Environment.localID
+    // openforge: a Location on a machine names the others as the server's own does, as if openforge ran there: another
+    // machine, its own machine by name and, once the install opens it (`serverAccess`), this server as `local:`. Its `~`
+    // is that machine's home.
+    const crossEnvironmentLocation = isServerLocation || location.machine !== undefined
+    // openforge: unless the install's own config opens it, the computer openforge runs on is closed to a chat on a
+    // machine, as it was before that chat's service moved off the machine (`MachineServerAccess`).
+    const serverAccess = Effect.map(config.entries(), (entries) => MachineServerAccess.open(entries, global))
+    // openforge's own folders, which stay on this server's disk for a chat on a machine (`MachinePlace`), and where
+    // openforge hands such a chat files in them.
+    const roots = MachinePlacePath.roots(global)
+    const handed = MachineServerAccess.handed(global, location.project.id)
 
     // Nothing on an offline machine is resolved or asked for: its files wait on its worker, and its path rules on the
     // worker's next hello. A cold workspace sandbox is not offline, it wakes on its first operation.
@@ -154,10 +170,11 @@ const layer = Layer.effect(
       enabled: boolean,
       workingDirectory: Environment.Place,
     ) {
-      // Only text the model typed on the server's own Location can address another environment: a sandboxed workspace
-      // Location stays confined to its own environment and cannot escape to `local:/...`, paired machines, or other
-      // sandboxes. Text derived from a target is always a plain path in that target's environment.
-      const crossEnvironment = enabled && isServerLocation
+      // Only text the model typed on the server's own Location, or on a Location on a machine, can address another
+      // environment: a sandboxed workspace Location stays confined to its own environment and cannot escape to
+      // `local:/...`, paired machines, or other sandboxes. Text derived from a target is always a plain path in that
+      // target's environment.
+      const crossEnvironment = enabled && crossEnvironmentLocation
       const parsed =
         !base && crossEnvironment
           ? yield* EnvironmentPath.typed(text, environments.has).pipe(
@@ -175,11 +192,20 @@ const layer = Layer.effect(
           : undefined
       const from = base ?? workingDirectory
       const id = parsed?.environment ?? from.environment.id
+      if (location.machine !== undefined && id === Environment.localID && !(yield* serverAccess))
+        return yield* new Environment.Failed({
+          path: text,
+          cause: new EnvironmentPath.ServerClosed({ machine: location.machine, kind: "local" }),
+        })
       if (id === environment.id) {
         const written = parsed?.path ?? text
         const origin = parsed ? location.directory : from.absolute
+        const home =
+          location.machine !== undefined && environment.home && (written === "~" || written.startsWith("~/"))
+            ? yield* environment.home.pipe(Effect.mapError((cause) => new Environment.Failed({ path: text, cause })))
+            : undefined
         return {
-          absolute: AbsolutePath.make(resolvePath(origin, written)),
+          absolute: AbsolutePath.make(resolvePath(origin, written, home ?? Global.Path.home)),
           environment: { id },
         } satisfies Environment.Place
       }
@@ -229,7 +255,35 @@ const layer = Layer.effect(
       return yield* place(text, base, enabled, yield* currentWorkingDirectory)
     })
 
+    // openforge: in openforge's own folders here, a chat on a machine reads only the files openforge hands it, and
+    // changes nothing, unless the install opens this computer to it: they hold the service's keys and database, and its
+    // config and plugins would run here. A skill's folder is read whole; a handed file is read by its name alone.
+    // Once it is open, such a target is this computer's own, as for a chat here: its commands, a search's too, run here.
     const resolve = Effect.fn("FileAccess.resolve")(function* (input: ResolveInput) {
+      const target = yield* resolveTarget(input)
+      if (
+        location.machine === undefined ||
+        target.environment.id !== environment.id ||
+        !MachinePlacePath.inside(roots, target.absolute)
+      )
+        return target
+      if (yield* serverAccess)
+        return { ...target, environment: { ...(yield* environments.get(Environment.localID)), id: environment.id } }
+      const readable =
+        MachinePlacePath.inside(handed.folders, target.absolute) ||
+        (handed.files.some((folder) => MachineServerAccess.within(folder, target.absolute)) &&
+          (yield* Environment.typeFollowing(target.environment.files, target.absolute).pipe(
+            Effect.catchTag("Environment.NotFound", () => Effect.undefined),
+          )) !== "directory")
+      if (!readable)
+        return yield* new Environment.Failed({
+          path: input.path,
+          cause: new EnvironmentPath.ServerClosed({ machine: location.machine, kind: "read" }),
+        })
+      return { ...target, environment: unchangeable(target.environment, location.machine) }
+    })
+
+    const resolveTarget = Effect.fnUntraced(function* (input: ResolveInput) {
       const enabled = yield* flags.enabled("machines")
       const workingDirectory = yield* currentWorkingDirectory
       const located = yield* place(input.path, input.base, enabled, workingDirectory)
@@ -262,7 +316,7 @@ const layer = Layer.effect(
         return {
           absolute,
           // With cross-environment prefixes on, a local folder can be named like an environment path, so keep it local.
-          resource: enabled && isServerLocation ? EnvironmentPath.local(relative) : relative,
+          resource: enabled && crossEnvironmentLocation ? EnvironmentPath.local(relative) : relative,
           environment,
         } satisfies Target
       }
@@ -377,8 +431,27 @@ const layer = Layer.effect(
   }),
 )
 
+/** An environment whose files can be read but not changed, each change refused as `EnvironmentPath.ServerClosed` says. */
+const unchangeable = (environment: Environment.Interface, machine: string): Environment.Interface => {
+  const refuse = (file: string) =>
+    Effect.fail(
+      new Environment.Failed({ path: file, cause: new EnvironmentPath.ServerClosed({ machine, kind: "change" }) }),
+    )
+  return {
+    ...environment,
+    files: {
+      ...environment.files,
+      write: refuse,
+      append: refuse,
+      remove: refuse,
+      mkdir: refuse,
+      move: (from) => refuse(from),
+    },
+  }
+}
+
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Environment.node, Environments.node, Flag.node, Location.node, Permission.node],
+  deps: [Config.node, Environment.node, Environments.node, Flag.node, Global.node, Location.node, Permission.node],
 })

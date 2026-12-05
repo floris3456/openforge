@@ -1,6 +1,6 @@
 import type { FileSystem } from "@opencode/core/filesystem"
 import { describe, expect } from "bun:test"
-import { AIError, TransportError } from "@opencode/ai/effect"
+import { AIError, Message, TransportError } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
@@ -462,6 +462,59 @@ describe("quiet updates: replay", () => {
   it.effect("60 worker reports in an hour: the planner is woken for each lead's update before, and after only for the 4 finishes and 3 digests", () =>
     Effect.gen(function* () {
       expect({ before: yield* replay(0), after: yield* replay(15) }).toEqual({ before: 60, after: 7 })
+    }),
+  )
+})
+
+describe("quiet updates: notes an earlier release stored", () => {
+  // 0.0.113 stored the person's talk with a subagent and a hand-in as quiet notes and sent each to the model as its text
+  // alone. A warm chat holding one must send the same bytes after the upgrade, or it writes its cache again from there.
+  const stored = (lead: SessionID, kind: "person" | "handed", body: string) =>
+    SessionMessage.Synthetic.make({
+      id: SessionMessage.ID.create(),
+      type: "synthetic",
+      time: { created: DateTime.makeUnsafe(1) },
+      text: [
+        `<background-result kind="subagent" sessionID="${lead}" state="completed" description="Scene lead">`,
+        body,
+        "</background-result>",
+      ].join("\n"),
+      description: kind === "person" ? "Scene lead: the person wrote to it" : "Scene lead: waits for the person",
+      metadata: { source: "subagent", childID: lead, agent: "lead", state: "completed", quiet: kind },
+    })
+
+  it.effect("the person's talk and a hand-in 0.0.113 stored render as 0.0.113 rendered them, also before new notes", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const t = yield* tree(h, "stored")
+      const person = stored(t.lead, "person", "The person wrote to lead: Paint it red. It answered: It is red now.")
+      const handed = stored(t.lead, "handed", "lead handed in t1 and waits for the person.")
+      yield* h.say(t.planner, person)
+      yield* h.say(t.planner, handed)
+      const done = yield* h.work(t.worker, "Door kit done.")
+      yield* h.turn(t.lead, () => h.say(t.lead, answer("Told the worker to use oak.")))
+      h.scripts.set(t.lead, () => h.say(t.lead, answer("The door kit is done; nothing left.")))
+      yield* Deferred.succeed(done, undefined)
+      yield* h.jobs.wait({ id: t.worker })
+      yield* h.idle(t.lead, t.planner)
+
+      const read = yield* h.read(t.planner)
+      expect(read.map((message) => message.metadata?.quiet ?? message.metadata?.state)).toEqual([
+        "person",
+        "handed",
+        "running",
+        "completed",
+      ])
+      const rendered = toLLMMessages(read, model)
+      // 0.0.113's rendering of a stored synthetic message: its text, as a user message of its own.
+      expect(rendered.slice(0, 2)).toEqual([
+        Message.make({ id: person.id, role: "user", content: person.text }),
+        Message.make({ id: handed.id, role: "user", content: handed.text }),
+      ])
+      expect(content(rendered[2]!)).toStartWith(
+        `Quiet updates from your subagents, oldest first:\n\n<background-result kind="subagent" sessionID="${t.lead}" state="running"`,
+      )
+      expect(content(rendered[3]!)).toStartWith(`<background-result kind="subagent" sessionID="${t.lead}" state="completed"`)
     }),
   )
 })

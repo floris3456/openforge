@@ -376,12 +376,14 @@ const withPastes = (message: SessionMessage.User) =>
 
 /**
  * openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): the line that opens each run of quiet notes a
- * turn took in together, by the id of the run's first note. A run the digest woke the chat for says so.
+ * turn took in together, by the id of the run's first note. A run the digest woke the chat for says so. Only notes
+ * stored with `metadata.quietLine` take part: a quiet note an earlier release stored (the person's talk, a hand-in)
+ * reaches the model as that release sent it, so a warm chat's history keeps its bytes across the upgrade.
  */
 export const quietOpenings = (messages: readonly SessionMessage.Info[]) => {
   const openings = new Map<SessionMessage.ID, string>()
   const quiet = (message: SessionMessage.Info | undefined) =>
-    message?.type === "synthetic" && message.metadata?.quiet !== undefined
+    message?.type === "synthetic" && message.metadata?.quietLine === true
   messages.forEach((message, index) => {
     if (!quiet(message) || quiet(messages[index - 1])) return
     const end = messages.findIndex((next, at) => at > index && !quiet(next))

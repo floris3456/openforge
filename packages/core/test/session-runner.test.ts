@@ -1556,7 +1556,7 @@ describe("SessionRunnerLLM", () => {
         payload: {
           text: "<background-result>The lead's update</background-result>",
           description: "Scene lead",
-          metadata: { source: "subagent", ...(quiet ? { quiet: "running" } : {}) },
+          metadata: { source: "subagent", ...(quiet ? { quiet: "running", quietLine: true } : {}) },
         },
         delivery: "steer",
       },

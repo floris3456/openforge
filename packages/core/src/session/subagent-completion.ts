@@ -109,7 +109,8 @@ export const deliver = Effect.fnUntraced(function* <E>(
       childID: recovery.childSessionID,
       agent: recovery.agent,
       state: input.status,
-      ...(recovery.note ? { quiet: recovery.note.kind } : {}),
+      // `quietLine`: read under the quiet updates' line (`quietOpenings`), which notes stored before it never were.
+      ...(recovery.note ? { quiet: recovery.note.kind, quietLine: true } : {}),
       ...(asks.length > 0 ? { asks: asks.join("\n") } : {}),
     },
     ...(recovery.note ? { resume: false } : {}),

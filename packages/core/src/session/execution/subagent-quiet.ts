@@ -137,7 +137,7 @@ const digest = (inbox: Pick<SessionInbox.Interface, "admit">, sessionID: Session
         type: "synthetic",
         payload: SessionInbox.SyntheticPayload.make({
           text: `they waited ${minutes} minutes; none asks for you`,
-          metadata: { source: "digest", quiet: "digest", minutes },
+          metadata: { source: "digest", quiet: "digest", quietLine: true, minutes },
         }),
         delivery: "steer",
       },

@@ -27147,9 +27147,12 @@
           "account": {
             "type": "string"
           },
+          "accountID": {
+            "type": "string"
+          },
           "when": {
             "type": "string",
-            "enum": ["now", "soon"]
+            "enum": ["now", "soon", "later"]
           }
         },
         "required": ["account", "when"],
@@ -27324,6 +27327,9 @@
         "type": "object",
         "properties": {
           "account": {
+            "type": "string"
+          },
+          "accountID": {
             "type": "string"
           },
           "reason": {

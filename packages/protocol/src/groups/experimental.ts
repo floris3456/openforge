@@ -10,6 +10,7 @@ import { SpaceEndpoints } from "./space.js"
 import { MediaGetEndpoint } from "./media.js"
 import { PacerEndpoints } from "./pacer.js"
 import { PacerNoticeEndpoints } from "./pacer-notices.js"
+import { PendingEndpoints } from "./pending.js"
 import { PersistentPtyGroup } from "./persistent-pty.js"
 import { ServiceEndpoints } from "./service.js"
 import { PushEndpoints } from "./push.js"
@@ -26,6 +27,7 @@ export const ExperimentalGroup = PersistentPtyGroup.add(
   ...AttentionEndpoints,
   ...PacerEndpoints,
   ...PacerNoticeEndpoints,
+  ...PendingEndpoints,
   ...AutoUpdateEndpoints,
   ...MachineEndpoints,
   ...PushEndpoints,

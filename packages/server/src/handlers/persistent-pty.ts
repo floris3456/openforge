@@ -28,6 +28,7 @@ import { makeMachine, makeMachineLink } from "./machine"
 import { makeMediaGet } from "./media"
 import { makePacer } from "./pacer"
 import { makePacerNotices } from "./pacer-notices"
+import { makePending } from "./pending"
 import { makePush } from "./push"
 import { makeSpace } from "./space"
 import { type Outbound, runPtySocket } from "./pty-socket"
@@ -48,6 +49,7 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
     const attention = yield* makeAttention
     const pacer = yield* makePacer
     const notices = yield* makePacerNotices
+    const pending = yield* makePending
     const updates = yield* makeAutoUpdate
     const machine = yield* makeMachine
     const machineLink = yield* makeMachineLink
@@ -101,6 +103,8 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       .handleRaw("attention.follow", (ctx) => attention.follow(ctx.query.desktop === true))
       .handle("pacer.notices.list", () => notices.list)
       .handle("pacer.notices.dismiss", (ctx) => notices.dismiss(ctx.params.requestID))
+      .handle("permission.request.list", () => pending.permissions)
+      .handle("form.list", () => pending.forms)
       .handle("update.get", () => updates.get)
       .handle("update.set", (ctx) => updates.set(ctx.payload.enabled))
       .handle("pacer.status", () => pacer.status)

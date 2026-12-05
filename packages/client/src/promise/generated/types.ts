@@ -5687,6 +5687,10 @@ export type ExperimentalPacerNoticesDismissInput = { readonly requestID: string 
 
 export type ExperimentalPacerNoticesDismissOutput = { data: true }["data"]
 
+export type ExperimentalPermissionRequestListOutput = { data: Array<PermissionRequest> }["data"]
+
+export type ExperimentalFormListOutput = { data: Array<FormInfo> }["data"]
+
 export type ExperimentalUpdateGetOutput = { data: AutoUpdateStatus }["data"]
 
 export type ExperimentalUpdateSetInput = { readonly enabled: boolean }

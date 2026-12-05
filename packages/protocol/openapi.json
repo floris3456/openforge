@@ -16293,6 +16293,110 @@
         "summary": "Dismiss a cache notice"
       }
     },
+    "/api/experimental/permission/request": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.permission.request.list",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Permission.Request"
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Retrieve the pending permission requests of every location the service holds now, its sessions' own instances included, in one list; each names its session. Builds no location: one the service doesn't hold has none pending. Experimental: may change without compatibility guarantees.",
+        "summary": "List pending permission requests of every location"
+      }
+    },
+    "/api/experimental/form": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.form.list",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Form.Info"
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Retrieve the pending forms of sessions in every location the service holds now, its sessions' own instances included, in one list; a location's own forms (session `global`) are not in it. Builds no location: a stored open question is shown again where its session is, which holds that location. Experimental: may change without compatibility guarantees.",
+        "summary": "List pending forms of every location"
+      }
+    },
     "/api/experimental/update": {
       "get": {
         "tags": ["experimental"],

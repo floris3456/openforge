@@ -54,6 +54,11 @@ export interface RequestsInput {
   readonly cursor?: string
   /** Rows per page: 50 when absent, at most 500. */
   readonly limit?: number
+  /**
+   * openforge: a request the list answered before: only the rows CPP stored after it. Taken when this service still
+   * holds that request's row; the answer then names it as `after`. Not with `cursor`.
+   */
+  readonly after?: string
 }
 
 export interface Interface {
@@ -1731,12 +1736,21 @@ export const layer = Layer.effect(
           if (chat.storeID === undefined && !chat.missing) yield* readView(chat)
           const now = yield* context()
           if (chat.storeID === undefined) return { items: [], asOf: now.now }
+          // A list kept current asks for the rows stored after one it holds: CPP's number for that row, held here for
+          // the rows read last (a web tool call's ID carries it).
+          const after =
+            input.after === undefined || input.cursor !== undefined
+              ? undefined
+              : Pacer.promptless(input.after)
+                ? Number(input.after.slice("row:".length))
+                : heldIDs.get(input.after)
           const query = new URLSearchParams({
             session: String(chat.storeID),
             children: "1",
             from: "0",
             limit: String(Math.min(Math.max(input.limit ?? 50, 1), 500)),
             ...(input.cursor ? { cursor: input.cursor } : {}),
+            ...(after !== undefined && Number.isSafeInteger(after) ? { after: String(after) } : {}),
             ...(input.filter === "misses" ? { verdict: "miss,partial" } : {}),
           })
           const answer = yield* get(`/pacer/v1/monitor/requests?${query}`, PacerWire.Rows).pipe(
@@ -1749,6 +1763,7 @@ export const layer = Layer.effect(
           return {
             items: listed.map((row) => shape(row, sender(row), now, copied)),
             ...(answer.next ? { cursor: answer.next } : {}),
+            ...(query.has("after") ? { after: input.after } : {}),
             asOf: now.now,
           }
         }),

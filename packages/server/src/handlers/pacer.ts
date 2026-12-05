@@ -71,10 +71,17 @@ export const makePacer = Effect.gen(function* () {
         Effect.mapError(unavailable),
       ),
     requests: (sessionID: Session.ID, query: typeof RequestsQuery.Type) =>
-      pacer.requests(sessionID, { filter: query.filter ?? "all", cursor: query.cursor, limit: query.limit }).pipe(
-        Effect.map((data) => ({ data })),
-        Effect.mapError(unavailable),
-      ),
+      pacer
+        .requests(sessionID, {
+          filter: query.filter ?? "all",
+          cursor: query.cursor,
+          limit: query.limit,
+          after: query.after,
+        })
+        .pipe(
+          Effect.map((data) => ({ data })),
+          Effect.mapError(unavailable),
+        ),
     refresh: FiberHandle.run(reading, models.refresh(), { onlyIfMissing: true }).pipe(
       Effect.as(HttpApiSchema.NoContent.make()),
     ),

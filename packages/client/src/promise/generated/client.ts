@@ -2046,7 +2046,12 @@ export function make(options: ClientOptions) {
               {
                 method: "GET",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/requests`,
-                query: { filter: input["filter"], cursor: input["cursor"], limit: input["limit"] },
+                query: {
+                  filter: input["filter"],
+                  cursor: input["cursor"],
+                  limit: input["limit"],
+                  after: input["after"],
+                },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 503],
                 empty: false,

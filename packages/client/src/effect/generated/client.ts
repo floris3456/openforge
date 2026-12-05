@@ -1971,7 +1971,7 @@ const EndpointExperimentalPacerChatRequests =
     preserveEffect<ExperimentalPacerChatRequestsOutput>()(
       raw["pacer.chat.requests"]({
         params: { sessionID: input["sessionID"] },
-        query: { filter: input["filter"], cursor: input["cursor"], limit: input["limit"] },
+        query: { filter: input["filter"], cursor: input["cursor"], limit: input["limit"], after: input["after"] },
       }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),

@@ -2832,6 +2832,7 @@ export type ExperimentalPacerChatRequestsInput = {
   readonly filter?: Pacer.Filter | undefined
   readonly cursor?: string | undefined
   readonly limit?: number | undefined
+  readonly after?: string | undefined
 }
 export type ExperimentalPacerChatRequestsOutput = Pacer.Requests
 export type ExperimentalPacerChatRequestsOperation<E = never> = (

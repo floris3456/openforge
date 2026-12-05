@@ -271,6 +271,8 @@ export function pacerFake(input: { delay?: number } = {}) {
     link: (_body: unknown): PacerIdentityLinked | string => "no link answer set",
     /** Requests, prompts, settings and updates answer 503, as when the pacer is not on. */
     unavailable: false,
+    /** Whether a list read takes `after` (task 2gxea2qs4gy6); an older service answers the first page. */
+    after: true,
     calls: [] as Call[],
     /** Calls to the pacer routes made after `since` (a `performance.now()`). */
     since: (since: number) => fake.calls.filter((call) => call.at >= since),
@@ -342,6 +344,14 @@ export function pacerFake(input: { delay?: number } = {}) {
       const all = fake.requests[parts[1]!] ?? []
       const list = call.query.filter === "misses" ? all.filter((item) => item.miss) : all
       const limit = Number(call.query.limit ?? 50)
+      // The rows stored after a listed one are those above it, newest first.
+      const above =
+        call.query.after === undefined || !fake.after ? -1 : list.findIndex((item) => item.id === call.query.after)
+      if (above >= 0) {
+        const items = list.slice(0, Math.min(above, limit))
+        const cursor = above > limit ? items.at(-1)?.id : undefined
+        return json({ data: { items, ...(cursor ? { cursor } : {}), after: call.query.after, asOf: NOW } })
+      }
       const start = call.query.cursor === undefined ? 0 : list.findIndex((item) => item.id === call.query.cursor) + 1
       const items = list.slice(start, start + limit)
       const cursor = start + limit < list.length ? items.at(-1)?.id : undefined

@@ -3110,6 +3110,35 @@ describe("PacerConnection reads", () => {
       }),
   )
 
+  it.effect("a list kept current reads only the rows CPP stored after one it holds, by that row's number", () =>
+    Effect.gen(function* () {
+      // Task 2gxea2qs4gy6: a TUI showing a busy chat read its whole first page at every new request.
+      const h = yield* harness()
+      yield* online(h)
+      const parent = yield* chat(h)
+      const uuid = PacerSessionID.make(parent)
+      h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { session_id: 7 }))
+      h.cpp.rows = [1, 2, 3].map((id) => row(id, { session_ext: uuid }))
+      const lists = () => seen(h, "/pacer/v1/monitor/requests").filter((item) => item.query.get("session") === "7")
+      yield* h.connection.requests(parent, { filter: "all" })
+      h.cpp.rows = [...h.cpp.rows, row(4, { session_ext: uuid }), row(5, { session_ext: uuid, ext: "", kind: 6 })]
+
+      const newer = yield* h.connection.requests(parent, { filter: "all", after: "req-2" })
+      expect(lists().at(-1)?.query.get("after")).toBe("2")
+      expect(newer.after).toBe("req-2")
+      expect(newer.items.map((item) => item.id)).toEqual(["row:5", "req-4", "req-3"])
+      // A web tool call's ID carries its row's number.
+      const none = yield* h.connection.requests(parent, { filter: "misses", after: "row:5" })
+      expect(lists().at(-1)?.query.get("after")).toBe("5")
+      expect(none).toMatchObject({ items: [], after: "row:5" })
+      // A request this service holds no row of: the first page, as without `after`.
+      const first = yield* h.connection.requests(parent, { filter: "all", after: "req-unknown" })
+      expect(lists().at(-1)?.query.has("after")).toBe(false)
+      expect(first.after).toBeUndefined()
+      expect(first.items).toHaveLength(5)
+    }),
+  )
+
   it.effect("a request's time never changes once answered, as the offset to CPP's clock narrows", () =>
     Effect.gen(function* () {
       // Found in a load run: the TUI's newest row read 09:20:42, the same request on the page read a moment later

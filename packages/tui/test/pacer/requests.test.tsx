@@ -630,6 +630,63 @@ describe("a request asked for from outside the tab", () => {
   })
 })
 
+// Task 2gxea2qs4gy6: a TUI showing TheorySnap's Planner read the chat's whole first page at each new request, 11 times
+// a minute, and what changed in each of the page's 50 misses again every 20 minutes. The held page stays current with
+// fewer reads, and the promise above holds: opening the tab reads nothing.
+describe("reads that keep the held page current", () => {
+  // Ten seconds apart: the rows of the newest one's last minute are read again with the new ones.
+  const spaced = (count: number) =>
+    Array.from({ length: count }, (_, index) => request(index, { at: NOW - index * 10_000 }))
+  const lists = (setup: Setup, start: number) =>
+    setup.fake.since(start).filter((call) => call.path === `chat/${CHAT}/requests`)
+  const ids = (setup: Setup) => setup.pacer.page(CHAT, "all")!.items.map((item) => item.id)
+
+  test("a new request with the tab closed reads only the rows CPP stored since the held page's last minute", async () => {
+    await using setup = await requestsTab({ requests: spaced(30), delay: 0 })
+    const start = performance.now()
+    setup.fake.requests[CHAT] = [request(-1, { at: NOW + 10_000 }), ...setup.fake.requests[CHAT]!]
+    setup.emit({ type: "pacer.requests.updated", data: { sessionID: CHAT } })
+    await until(() => ids(setup)[0] === "req_-1", 5_000, "the new row")
+    await setup.settle()
+    // The newest held row was 0; 6 is the newest a minute older than it.
+    expect(lists(setup, start).map((call) => call.query)).toEqual([{ filter: "all", after: "req_6" }])
+    expect(ids(setup)).toEqual(Array.from({ length: 31 }, (_, index) => `req_${index - 1}`))
+    // Opening the tab reads no list: the new row is held.
+    const opened = performance.now()
+    await clickCacheItem(setup)
+    await setup.frame((frame) => rowsOf(frame).length > 0)
+    expect(setup.fake.since(opened).filter((call) => !call.path.startsWith("prompt/"))).toEqual([])
+  })
+
+  test("a service that doesn't take `after` answers the first page, which replaces the held one's newest rows", async () => {
+    await using setup = await requestsTab({ requests: spaced(30), delay: 0 })
+    setup.fake.after = false
+    setup.fake.requests[CHAT] = [request(-1, { at: NOW + 10_000 }), ...setup.fake.requests[CHAT]!]
+    setup.emit({ type: "pacer.requests.updated", data: { sessionID: CHAT } })
+    await until(() => ids(setup)[0] === "req_-1", 5_000, "the new row")
+    expect(ids(setup)).toEqual(Array.from({ length: 31 }, (_, index) => `req_${index - 1}`))
+  })
+
+  test("what changed in a miss the held pages list is read once, however many answers come after it", async () => {
+    await using setup = await requestsTab({
+      requests: [request(0), miss(1), request(2)],
+      delay: 0,
+      prompts: { req_1: promptChange(miss(1)) },
+    })
+    await until(() => setup.pacer.held("req_1") !== undefined, 5_000, "what changed read ahead")
+    // As a busy chat's newest rows are read ahead, one after another: more than the answers held.
+    await Promise.all(Array.from({ length: 201 }, (_, index) => setup.pacer.prompt(`req_other${index}`)))
+    // A new miss: the misses' page is read again, and what changed in each miss it lists that isn't held.
+    setup.fake.requests[CHAT] = [miss(-1), ...setup.fake.requests[CHAT]!]
+    setup.emit({ type: "pacer.requests.updated", data: { sessionID: CHAT } })
+    await until(() => setup.pacer.page(CHAT, "misses")?.items[0]?.id === "req_-1", 5_000, "the misses read again")
+    await until(() => setup.fake.calls.some((call) => call.path === "prompt/req_-1"), 5_000, "the new miss read ahead")
+    await setup.settle()
+    expect(setup.fake.calls.filter((call) => call.path === "prompt/req_1")).toHaveLength(1)
+    expect(setup.pacer.held("req_1")).toBeDefined()
+  })
+})
+
 describe("CPP going away and coming back", () => {
   test("the same rows, greyed, as of 14:02; back, the rows read again replace them in one frame", async () => {
     await using setup = await requestsTab()

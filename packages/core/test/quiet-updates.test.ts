@@ -172,6 +172,13 @@ describe("quiet updates: what wakes the parent", () => {
       const t = yield* tree(h, "parent_stop")
       yield* h.work(t.worker)
       const started = yield* h.block(t.lead)
+      // The stopped turn opens with the lead's spawn prompt, as a background subagent's first turn does: once the stop
+      // has cancelled the lead's own Job, it must not read as the person's words.
+      yield* h.inbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID: t.lead,
+        item: { type: "user", payload: { text: "Build the village square." }, delivery: "steer" },
+      })
       yield* h.execution.wake(t.lead)
       yield* Deferred.await(started)
 

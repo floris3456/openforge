@@ -97,7 +97,9 @@ export const make = (db: Database.Interface["db"]) =>
 
 /**
  * The note a turn's report is, if it is quiet: the first row of the spec's table that fits. `stopped` is a stop its
- * parent made, `running` whether the subagent's own work still runs.
+ * parent made, `running` whether the subagent's own work still runs. A stop by the parent is read before the person's
+ * turn: the parent's interrupt tool cancels the subagent's own Job first, so its turn then looks like one the person
+ * started, its spawn prompt like the person's words.
  */
 export function decide(input: {
   readonly read: Read
@@ -106,8 +108,8 @@ export function decide(input: {
   readonly running: boolean
 }): Note | undefined {
   if (input.read.asks.length > 0) return undefined
-  if (input.read.person !== undefined) return { kind: "person", words: input.read.person }
   if (input.stopped) return { kind: "stopped" }
+  if (input.read.person !== undefined) return { kind: "person", words: input.read.person }
   if (input.outcome !== "succeeded") return undefined
   if (input.read.handed !== undefined) return input.read.handed
   if (input.running) return { kind: "running" }

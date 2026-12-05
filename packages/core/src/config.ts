@@ -14,8 +14,11 @@ import { Watcher } from "./filesystem/watcher.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Location } from "./location.js"
+import { MachinePlacePath } from "./machine/place-path.js"
+import { MachineServerAccess } from "./machine/server-access.js"
 import { AbsolutePath } from "./schema.js"
 import { ConfigVariable } from "./config/variable.js"
+import { PluginSourceDirectory } from "./plugin/source-directory.js"
 import { ConfigNormalize } from "./config/normalize.js"
 import { ConfigDiscovery } from "./config/discovery.js"
 import { ConfigWatch } from "./config/watch.js"
@@ -37,6 +40,11 @@ export type IntegrationResult = ConfigIntegration.IntegrationResult
 export interface Interface {
   /** Returns location config documents and discovery sources from lowest to highest priority. */
   readonly entries: () => Effect.Effect<Entry[]>
+  /**
+   * openforge: what this Location's project config named that a chat on a machine leaves out, as it can't reach the
+   * computer openforge runs on (`MachineServerAccess.Skipped`); undefined elsewhere.
+   */
+  readonly machineSkipped?: () => Effect.Effect<MachineServerAccess.Skipped | undefined>
   /** Compatibility roots consumed by internal compatibility plugins. */
   readonly compatibility?: () => Effect.Effect<{
     readonly claude: readonly AbsolutePath[]
@@ -182,14 +190,31 @@ export const layer = (options?: Options) =>
         })
       })
 
-      const loadFile = Effect.fnUntraced(function* (filepath: string, references: Set<string>) {
+      // openforge: a file `closed` is on the machine of a chat that can't reach this computer (`MachineServerAccess`), so
+      // its substitutions take nothing from this computer's environment or openforge's own folders here, and what it
+      // names that would act with this service's own powers is left out, and recorded in `closed`.
+      const loadFile = Effect.fnUntraced(function* (
+        filepath: string,
+        references: Set<string>,
+        closed?: MachineServerAccess.Skipped,
+      ) {
         const text = yield* fs.readFileStringSafe(filepath)
         if (text === undefined) return
         references.add(filepath)
-        const substituted = yield* ConfigVariable.substitute({ type: "path", path: filepath, text, references })
+        const substituted = yield* ConfigVariable.substitute({
+          type: "path",
+          path: filepath,
+          text,
+          references,
+          ...(closed ? { closed: { home: globalService.home, roots: MachinePlacePath.roots(globalService) } } : {}),
+        })
         const info = yield* parseInfo(substituted, filepath)
         if (!info) return
-        return new Document({ type: "document", path: AbsolutePath.make(filepath), info })
+        return new Document({
+          type: "document",
+          path: AbsolutePath.make(filepath),
+          info: closed ? MachineServerAccess.confine(info, closed) : info,
+        })
       })
 
       const loadWellknownEntry = Effect.fnUntraced(function* (entry: WellKnown.Entry, references: Set<string>) {
@@ -288,10 +313,16 @@ export const layer = (options?: Options) =>
         return info ? [new Document({ type: "document", path: plist, info })] : []
       })
 
-      const loadDirectory = Effect.fnUntraced(function* (directory: AbsolutePath, references: Set<string>) {
+      const loadDirectory = Effect.fnUntraced(function* (
+        directory: AbsolutePath,
+        references: Set<string>,
+        closed?: MachineServerAccess.Skipped,
+      ) {
+        // openforge: plugins in a machine project's folders don't load either (`ConfigPluginSource.loadable`).
+        if (closed) closed.plugins.push(...(yield* PluginSourceDirectory.discover(fs, directory)))
         return [
           ...(yield* Effect.forEach(ConfigDiscovery.names, (file) =>
-            loadFile(path.join(directory, file), references),
+            loadFile(path.join(directory, file), references, closed),
           ).pipe(Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)))),
           new Directory({ type: "directory", path: directory }),
         ]
@@ -299,17 +330,19 @@ export const layer = (options?: Options) =>
 
       const load = Effect.fn("Config.load")(function* (sources: ConfigDiscovery.Sources) {
         const references = new Set<string>()
-        const direct = yield* Effect.forEach(sources.direct, (filepath) => loadFile(filepath, references)).pipe(
-          Effect.orDie,
-          Effect.map((entries) => entries.filter((entry): entry is Document => entry !== undefined)),
-        )
-
-        const explicit = sources.explicit
-          ? yield* loadFile(sources.explicit, references).pipe(
-              Effect.map((config) => (config ? [config] : [])),
-              Effect.orDie,
-            )
-          : []
+        // openforge: on a machine, a file outside openforge's own folders here is read there (`MachinePlace`), where the
+        // chat can write: its system config folder, its project's files, and the explicit file's path there.
+        const roots = MachinePlacePath.roots(globalService)
+        const there = (file: string) => location.machine !== undefined && !MachinePlacePath.inside(roots, file)
+        const loadExplicit = (closed?: MachineServerAccess.Skipped) =>
+          sources.explicit
+            ? loadFile(sources.explicit, references, closed).pipe(
+                Effect.map((config) => (config ? [config] : [])),
+                Effect.orDie,
+              )
+            : Effect.succeed([])
+        const explicitThere = sources.explicit !== undefined && there(sources.explicit)
+        const explicitHere = explicitThere ? [] : yield* loadExplicit()
         const content =
           options?.content !== undefined
             ? yield* ConfigVariable.substitute({
@@ -325,12 +358,40 @@ export const layer = (options?: Options) =>
               )
             : []
 
+        // Integration documents load right after managed policies: every remote, user, and project layer overrides
+        // their settings, and since policies evaluate earliest-loaded first, only managed policies outrank theirs.
+        // Global entries sit below explicit and direct files; project directories rank above them.
+        // openforge: on a machine the remote user's folder gives the global folder's directories; its settings stay.
+        const globalSupplementary = [
+          ...(sources.global ? yield* loadDirectory(sources.global, references).pipe(Effect.orDie) : []).filter(
+            (entry) => !sources.remote || entry.type !== "directory",
+          ),
+          ...(sources.remote ? [new Directory({ type: "directory", path: sources.remote })] : []),
+        ]
+        // openforge: the project's files load after the install's own, which say whether a chat on a machine may reach
+        // this computer; on a machine they are the machine's (`loadFile`).
+        const closed =
+          location.machine !== undefined &&
+          !MachineServerAccess.open(
+            [...globalSupplementary, ...explicitHere, ...content, ...integrations.values()],
+            globalService,
+          )
+            ? MachineServerAccess.skipped()
+            : undefined
+        const explicit = explicitThere ? yield* loadExplicit(closed) : explicitHere
+
         // Managed settings load last so they override everything, and MDM
         // preferences outrank the system directory as in V1. Policies evaluate
         // in reverse load order, so managed policies split off and load first
         // to keep final file-based authority.
         const managed = [
-          ...(sources.system?.present ? yield* loadDirectory(sources.system.path, references).pipe(Effect.orDie) : []),
+          ...(sources.system?.present
+            ? yield* loadDirectory(
+                sources.system.path,
+                references,
+                there(sources.system.path) ? closed : undefined,
+              ).pipe(Effect.orDie)
+            : []),
           ...(sources.preferences ? yield* loadPreferences(sources.preferences, references).pipe(Effect.orDie) : []),
         ]
         const managedPolicies = managed
@@ -351,19 +412,15 @@ export const layer = (options?: Options) =>
             ? new ConfigManaged.Document({ ...entry, info: new Info({ ...entry.info, policies: undefined }) })
             : entry,
         )
-        // Integration documents load right after managed policies: every remote, user, and project layer overrides
-        // their settings, and since policies evaluate earliest-loaded first, only managed policies outrank theirs.
-        // Global entries sit below explicit and direct files; project directories rank above them.
-        // openforge: on a machine the remote user's folder gives the global folder's directories; its settings stay.
-        const globalSupplementary = [
-          ...(sources.global ? yield* loadDirectory(sources.global, references).pipe(Effect.orDie) : []).filter(
-            (entry) => !sources.remote || entry.type !== "directory",
-          ),
-          ...(sources.remote ? [new Directory({ type: "directory", path: sources.remote })] : []),
-        ]
+        if (closed && sources.remote)
+          closed.plugins.push(...(yield* PluginSourceDirectory.discover(fs, sources.remote)))
+        const direct = yield* Effect.forEach(sources.direct, (filepath) => loadFile(filepath, references, closed)).pipe(
+          Effect.orDie,
+          Effect.map((entries) => entries.filter((entry): entry is Document => entry !== undefined)),
+        )
         const projectSupplementary = yield* Effect.forEach(
           sources.project.filter((root) => root.present),
-          (root) => loadDirectory(root.path, references),
+          (root) => loadDirectory(root.path, references, closed),
         ).pipe(
           Effect.orDie,
           Effect.map((entries) => entries.flat()),
@@ -415,11 +472,12 @@ export const layer = (options?: Options) =>
           ],
           sources: effective,
           isInput: yield* ConfigWatch.inputs(effective, references),
+          skipped: closed,
         }
       })
 
       const initial = yield* ConfigDiscovery.discover(options)
-      let { configs, isInput, sources, integrationResults } = yield* load(initial)
+      let { configs, isInput, sources, integrationResults, skipped } = yield* load(initial)
       const updates = yield* PubSub.unbounded<Watcher.Update>()
       const reloads = yield* PubSub.sliding<void>(1)
       // Readiness rescans recover writes made before a watch attached.
@@ -457,6 +515,7 @@ export const layer = (options?: Options) =>
         const next = yield* load(yield* ConfigDiscovery.discover(options))
         isInput = next.isInput
         integrationResults = next.integrationResults
+        skipped = next.skipped
         yield* reconcile(next.sources)
         const compatibilityChanged =
           !isDeepStrictEqual(sources.claude, next.sources.claude) ||
@@ -533,7 +592,9 @@ export const layer = (options?: Options) =>
           const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
           const edits: Array<[JSONPath, unknown]> = [
             ...("shell" in patch ? [[["shell"], patch.shell ?? undefined] as [JSONPath, unknown]] : []),
-            ...(patch.media ? [[["media", "image", "optimize"], patch.media.image.optimize] as [JSONPath, unknown]] : []),
+            ...(patch.media
+              ? [[["media", "image", "optimize"], patch.media.image.optimize] as [JSONPath, unknown]]
+              : []),
           ]
           const updated = yield* Effect.try({
             try: () =>
@@ -561,6 +622,7 @@ export const layer = (options?: Options) =>
         entries: Effect.fnUntraced(function* () {
           return configs
         }),
+        machineSkipped: () => Effect.sync(() => skipped),
         compatibility: () =>
           Effect.all({
             claude: Effect.filter(sources.claude, fs.isDir),

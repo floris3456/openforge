@@ -231,6 +231,9 @@ const layer = Layer.effect(
                 ? posix.join(home, target.path.slice(2))
                 : posix.resolve(named ? "/" : source!.path, target.path)
           const directory = AbsolutePath.make(format(target.machine, path))
+          // openforge: a folder there with the path of one of the service's own folders would be read on this computer
+          // (`files`), and its commands run here (`routed`), so no chat is placed in one.
+          if (MachinePlacePath.inside(roots, path)) return { _tag: "unreachable" as const, directory }
           const info = yield* machine.fs.stat(path).pipe(Effect.option)
           if (Option.isNone(info)) return { _tag: "missing" as const, directory }
           if (info.value.type !== "Directory") return { _tag: "file" as const, directory }

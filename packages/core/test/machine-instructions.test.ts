@@ -5,11 +5,13 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
 import { Flag } from "@opencode/core/flag"
+import { Config } from "@opencode/core/config"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Join } from "@opencode/core/machine/join"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { MachineInstructions } from "@opencode/core/machine/instructions"
 import { Machines } from "@opencode/core/machine/machines"
+import { MachineServerAccess } from "@opencode/core/machine/server-access"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Location } from "@opencode/core/location"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -21,7 +23,16 @@ import { readInitial, readUpdate } from "./lib/instructions"
 const machine = (name: string) => Machines.Info.make({ id: Environment.ID.make(name), status: { type: "offline" } })
 const usable = (name: string) => ({ name, availability: "usable" })
 
-const flag = (overrides: string) => Flag.node.replace(Flag.testLayer([], { overrides }))
+/** The flags, and the config they read, which tells what a chat on a machine leaves out (`Config.machineSkipped`). */
+const flag = (overrides: string, skipped?: () => MachineServerAccess.Skipped | undefined) =>
+  Flag.node.replace(
+    skipped
+      ? Layer.merge(
+          Flag.testLayer([], { overrides }),
+          Layer.mock(Config.Service, { machineSkipped: () => Effect.sync(skipped) }),
+        )
+      : Flag.testLayer([], { overrides }),
+  )
 
 /** The chat's Location: on this server, or on the machine `machine`. */
 const on = (machine?: string) =>
@@ -40,9 +51,10 @@ const layer = (
   list: () => Machines.Info[],
   commanded: ReadonlyArray<string> = [],
   machine?: string,
+  skipped?: () => MachineServerAccess.Skipped | undefined,
 ) =>
   AppNodeBuilder.build(MachineInstructions.node, [
-    flag(overrides),
+    flag(overrides, skipped),
     on(machine),
     Machines.node.replace(Layer.mock(Machines.Service, { list: () => Effect.succeed(list()) })),
     MachineCommand.node.replace(
@@ -248,5 +260,60 @@ describe("MachineInstructions", () => {
         changed: true,
       })
     }).pipe(Effect.provide(layer("machines", () => [machine("box")], ["box"], "box"))),
+  )
+
+  // The service's own computer is closed to a chat on a machine (the spec's change of 2026-12-05), so what its project's
+  // config names that would run there is left out, and the chat is told.
+  it.effect("tells a chat on a machine what its project's config names that it leaves out, and when that goes", () => {
+    let skipped: MachineServerAccess.Skipped | undefined = {
+      plugins: ["file:///opt/marker", "some-plugin"],
+      providers: ["elsewhere"],
+      servers: [],
+      references: ["upstream"],
+      settings: ["worktree"],
+    }
+    return Effect.gen(function* () {
+      const initialized = yield* load.pipe(Effect.flatMap(readInitial))
+      expect(initialized.text).toBe(
+        'This project\'s config names plugins (file:///opt/marker, some-plugin), providers (elsewhere), git references (upstream) and settings (worktree), which would run on or act from the computer openforge runs on. That computer is closed to this chat on box, so they are left out. The install\'s config opens it with "machines": { "server_access": true }.',
+      )
+      skipped = MachineServerAccess.skipped()
+      expect(yield* readUpdate(yield* load, initialized)).toEqual({
+        values: {},
+        text: "This project's config no longer names anything this chat leaves out.",
+        changed: true,
+      })
+    }).pipe(
+      Effect.provide(
+        layer(
+          "machines",
+          () => [machine("box")],
+          ["box"],
+          "box",
+          () => skipped,
+        ),
+      ),
+    )
+  })
+
+  it.effect("tells a chat on this server nothing of the sort", () =>
+    Effect.gen(function* () {
+      const initialized = yield* load.pipe(Effect.flatMap(readInitial))
+      expect(Object.keys(initialized.values)).toEqual(["core/machines/v2"])
+      expect(initialized.text).not.toContain("left out")
+    }).pipe(
+      Effect.provide(
+        layer(
+          "machines",
+          () => [machine("box")],
+          [],
+          undefined,
+          () => ({
+            ...MachineServerAccess.skipped(),
+            plugins: ["some-plugin"],
+          }),
+        ),
+      ),
+    ),
   )
 })

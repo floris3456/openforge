@@ -5,15 +5,14 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Array, Context, Effect, Layer, Schema } from "effect"
 import path from "path"
-import type { Document } from "@opencode/schema/config"
 import { Config } from "./config.js"
-import { ConfigDiscovery } from "./config/discovery.js"
 import { Environments } from "./environment/environments.js"
 import { Environment } from "./environment/index.js"
 import { EnvironmentPath } from "./environment/path.js"
 import { Flag } from "./flag.js"
 import { Location } from "./location.js"
 import { MachinePlacePath } from "./machine/place-path.js"
+import { MachineServerAccess } from "./machine/server-access.js"
 import { Permission } from "./permission.js"
 import { Project } from "./project.js"
 import { AbsolutePath } from "./schema.js"
@@ -148,21 +147,12 @@ const layer = Layer.effect(
     // is that machine's home.
     const crossEnvironmentLocation = isServerLocation || location.machine !== undefined
     // openforge: unless the install's own config opens it, the computer openforge runs on is closed to a chat on a
-    // machine, as it was before that chat's service moved off the machine. A project's config is the machine's, which
-    // the chat can write, so only the install's counts: its config folder, the system's, and those with no file.
-    const installed = [global.config, ConfigDiscovery.systemDirectory()]
-    const serverAccess = Effect.map(
-      config.entries(),
-      (entries) =>
-        entries.findLast(
-          (entry): entry is Document =>
-            entry.type === "document" &&
-            entry.info.machines?.server_access !== undefined &&
-            (entry.path === undefined || MachinePlacePath.inside(installed, entry.path)),
-        )?.info.machines?.server_access === true,
-    )
-    // openforge's own folders, which stay on this server's disk for a chat on a machine (`MachinePlace`).
+    // machine, as it was before that chat's service moved off the machine (`MachineServerAccess`).
+    const serverAccess = Effect.map(config.entries(), (entries) => MachineServerAccess.open(entries, global))
+    // openforge's own folders, which stay on this server's disk for a chat on a machine (`MachinePlace`), and where
+    // openforge hands such a chat files in them.
     const roots = MachinePlacePath.roots(global)
+    const handed = MachineServerAccess.handed(global, location.project.id)
 
     // Nothing on an offline machine is resolved or asked for: its files wait on its worker, and its path rules on the
     // worker's next hello. A cold workspace sandbox is not offline, it wakes on its first operation.
@@ -205,7 +195,7 @@ const layer = Layer.effect(
       if (location.machine !== undefined && id === Environment.localID && !(yield* serverAccess))
         return yield* new Environment.Failed({
           path: text,
-          cause: new EnvironmentPath.ServerClosed({ machine: location.machine }),
+          cause: new EnvironmentPath.ServerClosed({ machine: location.machine, kind: "local" }),
         })
       if (id === environment.id) {
         const written = parsed?.path ?? text
@@ -265,8 +255,9 @@ const layer = Layer.effect(
       return yield* place(text, base, enabled, yield* currentWorkingDirectory)
     })
 
-    // openforge: a chat on a machine reads openforge's own folders, as it reads the output the service names to it, but
-    // changes nothing there unless the install opens this computer to it: its config and plugins would run here.
+    // openforge: in openforge's own folders here, a chat on a machine reads only the files openforge hands it, and
+    // changes nothing, unless the install opens this computer to it: they hold the service's keys and database, and its
+    // config and plugins would run here. A skill's folder is read whole; a handed file is read by its name alone.
     const resolve = Effect.fn("FileAccess.resolve")(function* (input: ResolveInput) {
       const target = yield* resolveTarget(input)
       if (
@@ -276,6 +267,17 @@ const layer = Layer.effect(
         (yield* serverAccess)
       )
         return target
+      const readable =
+        MachinePlacePath.inside(handed.folders, target.absolute) ||
+        (handed.files.some((folder) => MachineServerAccess.within(folder, target.absolute)) &&
+          (yield* Environment.typeFollowing(target.environment.files, target.absolute).pipe(
+            Effect.catchTag("Environment.NotFound", () => Effect.undefined),
+          )) !== "directory")
+      if (!readable)
+        return yield* new Environment.Failed({
+          path: input.path,
+          cause: new EnvironmentPath.ServerClosed({ machine: location.machine, kind: "read" }),
+        })
       return { ...target, environment: unchangeable(target.environment, location.machine) }
     })
 
@@ -431,7 +433,7 @@ const layer = Layer.effect(
 const unchangeable = (environment: Environment.Interface, machine: string): Environment.Interface => {
   const refuse = (file: string) =>
     Effect.fail(
-      new Environment.Failed({ path: file, cause: new EnvironmentPath.ServerClosed({ machine, change: true }) }),
+      new Environment.Failed({ path: file, cause: new EnvironmentPath.ServerClosed({ machine, kind: "change" }) }),
     )
   return {
     ...environment,

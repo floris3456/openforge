@@ -13,6 +13,8 @@ import { Config } from "../../config.js"
 import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
 import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
+import { Location } from "../../location.js"
+import { MachinePlacePath } from "../../machine/place-path.js"
 import { Generate } from "../../generate.js"
 import { ImageNotice } from "../../image/notice.js"
 import { Job } from "../../job.js"
@@ -77,6 +79,7 @@ export const Plugin = {
     const environment = yield* Environment.Service
     const generate = yield* Generate.Service
     const global = yield* Global.Service
+    const location = yield* Location.Service
     const http = yield* HttpClient.HttpClient
     const config = yield* Config.Service
     const jobs = yield* Job.Service
@@ -269,7 +272,13 @@ export const Plugin = {
               // The extension the image is saved with follows its real format, whatever the requested path ends in.
               const stem = target
                 ? target.absolute.slice(0, target.absolute.length - path.extname(target.absolute).length)
-                : path.join(global.tmp, "images", context.sessionID, `image_${Identifier.create(false)}`)
+                : MachinePlacePath.media(
+                    global,
+                    location,
+                    "images",
+                    context.sessionID,
+                    `image_${Identifier.create(false)}`,
+                  )
               const files = target?.environment.files ?? environment.files
 
               yield* permission.assert({

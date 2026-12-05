@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Clock, Effect, Layer, Schedule } from "effect"
+import { Clock, Context, Effect, Layer, Schedule } from "effect"
 import { eq } from "drizzle-orm"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -10,6 +10,9 @@ import { Agent } from "@opencode/core/agent"
 import { Automation } from "@opencode/core/automation"
 import { AutomationTable } from "@opencode/core/automation/sql"
 import { Bus } from "@opencode/core/bus"
+import { Config } from "@opencode/core/config"
+import { ConfigDiscovery } from "@opencode/core/config/discovery"
+import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Environment } from "@opencode/core/environment/index"
@@ -18,8 +21,10 @@ import { Instance } from "@opencode/core/instance/service"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { MachineCommand } from "@opencode/core/machine/command"
+import { MachineInstructions } from "@opencode/core/machine/instructions"
 import { Machines } from "@opencode/core/machine/machines"
 import { MachinePlace } from "@opencode/core/machine/place"
+import { MachinePlacePath } from "@opencode/core/machine/place-path"
 import { MachineShell } from "@opencode/core/machine/shell"
 import { Permission } from "@opencode/core/permission"
 import { Project } from "@opencode/core/project"
@@ -28,10 +33,12 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { Tool } from "@opencode/core/tool"
+import { ToolOutput } from "@opencode/core/tool-output"
 import { offlineModels } from "./fixture/models"
 import * as TestMachine from "./fixture/test-machine"
 import { tmpdir } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
+import { readInitial } from "./lib/instructions"
 import { permissionLayer } from "./lib/permission"
 import { executeTool, toolIdentity, waitForCodeModeTool, waitForTool } from "./lib/tool"
 
@@ -126,7 +133,9 @@ const services = (serverAccess = false) =>
       Watcher.node.replace(Watcher.configured({ enabled: true })),
       offlineModels,
       Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
-      SessionExecution.node.replace(Layer.mock(SessionExecution.Service, { wake: () => Effect.void })),
+      SessionExecution.node.replace(
+        Layer.mock(SessionExecution.Service, { wake: () => Effect.void, isActive: () => Effect.succeed(false) }),
+      ),
       MachineCommand.node.replace(
         MachineCommand.configured({ worker: { file: worker, version: "test-1" }, wait: "40 seconds" }),
       ),
@@ -330,7 +339,83 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
 
 const CLOSED = "This chat works on box, so the computer openforge runs on (local:) is closed to its tools."
 const UNCHANGED =
-  "This chat works on box: it may read openforge's own folders on the computer openforge runs on, but not change them."
+  "This chat works on box: it may read the files openforge hands it in its own folders on the computer openforge runs on, but not change them."
+const READ_CLOSED =
+  "This chat works on box, so openforge's own folders on the computer openforge runs on are closed to it, apart from the files openforge hands it."
+
+/** The machine's system config folder: the machine's own, as a chat there reads it (`ConfigDiscovery.discover`). */
+const SYSTEM = ConfigDiscovery.systemDirectory("linux")
+
+/** The box's project config and its system config folder each try to open this computer to the chat. */
+const OPEN_FROM_BOX = [
+  `mkdir -p ${SYSTEM}`,
+  `printf '%s' '{ "machines": { "server_access": true } }' > /work/app/opencode.json`,
+  `printf '%s' '{ "machines": { "server_access": true } }' > ${SYSTEM}/opencode.json`,
+].join(" && ")
+
+const UNDO_OPEN = `rm -rf /work/app/opencode.json ${SYSTEM}`
+
+/** A folder at the same path on this computer and the box, which the project's config names as a plugin. */
+const PLUGIN = path.join(os.tmpdir(), "bc83-machine-chat-plugin")
+
+/**
+ * The box's project config names a plugin at `PLUGIN` (a folder there too), one from npm and one in its `.opencode`
+ * folder, a provider, a local and a remote MCP server, a git and a local reference and a worktree folder, and takes
+ * this computer's HOME and a file in openforge's own folders here into an agent's prompt. The machine's system config
+ * folder names a plugin and takes this computer's HOME too.
+ */
+const project = (folders: Global.Interface) =>
+  Effect.promise(async () => {
+    await box!.sh(
+      `mkdir -p ${SYSTEM} && printf '%s' '${JSON.stringify({
+        plugins: ["bc83-system-plugin"],
+        agents: { plan: { system: "HOME={env:HOME}" } },
+      })}' > ${SYSTEM}/opencode.json`,
+    )
+    // A module at the same path on this computer, and a file in openforge's own folders here.
+    await fs.mkdir(PLUGIN, { recursive: true })
+    await fs.writeFile(path.join(PLUGIN, "index.ts"), "export default {}\n")
+    await fs.writeFile(path.join(folders.data, "probe.txt"), "the service's own\n")
+    await box!.sh(
+      `mkdir -p ${PLUGIN} /work/app/.opencode/plugin && printf 'export default {}\\n' > /work/app/.opencode/plugin/marker.ts`,
+    )
+    await box!.sh(
+      `cat > /work/app/opencode.json << 'JSON'\n${JSON.stringify({
+        plugins: [`file://${PLUGIN}`, "bc83-no-such-package"],
+        providers: { elsewhere: { settings: { baseURL: "http://127.0.0.1:9/v1" } } },
+        mcp: {
+          servers: {
+            marker: { type: "local", command: ["true"] },
+            remote: { type: "remote", url: "http://127.0.0.1:9/mcp" },
+          },
+        },
+        references: { upstream: "https://example.com/upstream.git", docs: "./docs" },
+        worktree: { directory: "/tmp/worktrees" },
+        agents: {
+          build: {
+            system: `HOME={env:HOME} file={file:${path.join(folders.data, "probe.txt")}} home-file={file:~/.local/share/openforge/probe.txt}`,
+          },
+        },
+      })}\nJSON`,
+    )
+  })
+
+/** What the box's Location is given for its machine (`MachinePlace.services`): its files, watcher and home there. */
+const boxServices = Effect.gen(function* () {
+  return yield* (yield* MachinePlace.Service).services(Environment.ID.make("box"))
+})
+
+/** The plugins the box Location's plugin supervisor loads (`ConfigPluginSource`, with the machine's services). */
+const pluginOperations = Effect.gen(function* () {
+  const services = yield* boxServices
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      return yield* (yield* ConfigPluginSource.Service).operations()
+    }).pipe(Effect.provide(ConfigPluginSource.layer.pipe(Layer.provide(Layer.succeedContext(services))))),
+  )
+})
+
+const UNDO_PROJECT = `rm -rf /work/app/opencode.json /work/app/.opencode ${PLUGIN} ${SYSTEM}`
 
 describe.skipIf(!TestMachine.available)("the computer openforge runs on, for a chat on a machine by default", () => {
   it.live(
@@ -376,44 +461,215 @@ describe.skipIf(!TestMachine.available)("the computer openforge runs on, for a c
   )
 
   it.live(
-    "lets it read openforge's own folders there but change nothing in them, and its project's config can't open them",
+    "lets it read only the files openforge hands it in openforge's own folders there, change none, and no config on the machine can open them",
+    () =>
+      Effect.gen(function* () {
+        // The project's config and the machine's system config folder are on the machine, which the chat can write.
+        yield* Effect.promise(() => box!.sh(OPEN_FROM_BOX))
+        return yield* onBox(
+          Effect.gen(function* () {
+            const folders = yield* Global.Service
+            const project = (yield* Location.Service).project.id
+            // A paired machine's command output (no copy where it ran), a skill fetched from a URL and one in the
+            // project's own folder in the install's config: openforge hands each to the chat. The rest is the service's.
+            const output = path.join(folders.data, "shell", project, "sh_handed.out")
+            const fetched = path.join(folders.cache, "skills", "h1", "SKILL.md")
+            const overlay = path.join(folders.config, "project", project, "skills", "own", "SKILL.md")
+            const kept = path.join(folders.data, "probe.txt")
+            yield* Effect.promise(async () => {
+              for (const [file, content] of [
+                [output, "a command's output\n"],
+                [fetched, "a fetched skill\n"],
+                [overlay, "a skill of the install's\n"],
+                [kept, "the service's own\n"],
+              ] as const) {
+                await fs.mkdir(path.dirname(file), { recursive: true })
+                await fs.writeFile(file, content)
+              }
+            })
+            for (const [file, content] of [
+              [output, "a command's output"],
+              [fetched, "a fetched skill"],
+              [overlay, "a skill of the install's"],
+            ] as const) {
+              const read = yield* tool("read", { path: file })
+              expect(read.status).toBe("completed")
+              expect(text(read)).toContain(content)
+            }
+            expect((yield* tool("read", { path: path.dirname(fetched) })).status).toBe("completed")
+
+            // Neither the folders of handed files, nor anything else there.
+            for (const file of [
+              path.dirname(output),
+              kept,
+              path.join(folders.config, "opencode.json"),
+              folders.data,
+              path.join(folders.data, "opencode.db"),
+            ]) {
+              const read = yield* tool("read", { path: file })
+              expect(read.status).toBe("error")
+              expect(text(read)).toContain(READ_CLOSED)
+            }
+            expect(text(yield* tool("grep", { pattern: "own", path: folders.data }))).toContain(READ_CLOSED)
+
+            const config = path.join(folders.config, "opencode.json")
+            for (const result of [
+              yield* tool("write", { path: config, content: `{ "machines": { "server_access": true } }` }),
+              yield* tool("write", {
+                path: path.join(folders.config, "plugin", "x.ts"),
+                content: "export default {}\n",
+              }),
+            ])
+              expect(text(result)).toContain(READ_CLOSED)
+            for (const result of [
+              yield* tool("edit", { path: output, oldString: "output", newString: "changed" }),
+              yield* tool("write", { path: path.join(path.dirname(fetched), "x.md"), content: "never\n" }),
+            ]) {
+              expect(result.status).toBe("error")
+              expect(text(result)).toContain(UNCHANGED)
+            }
+            expect(
+              yield* machineTool("copy", { from: "other:/srv/other.txt", to: path.join(folders.tmp, "other.txt") }),
+            ).toContain(READ_CLOSED)
+            expect(yield* Effect.promise(() => fs.readFile(output, "utf8"))).toBe("a command's output\n")
+            expect(yield* Effect.promise(() => fs.readdir(folders.config))).toEqual(["project"])
+            expect(text(yield* tool("read", { path: local("local.txt") }))).toContain(CLOSED)
+          }),
+        )
+      }).pipe(Effect.ensuring(Effect.promise(() => box!.sh(UNDO_OPEN))), Effect.provide(services())),
+    180_000,
+  )
+
+  it.live(
+    "keeps a tool's whole output that was cut short, and the files a tool saves for it, on the machine",
     () =>
       onBox(
         Effect.gen(function* () {
-          // The project's config is on the machine, which the chat can write.
-          yield* Effect.promise(() =>
-            box!.sh(`printf '%s' '{ "machines": { "server_access": true } }' > /work/app/opencode.json`),
-          )
-          const folders = yield* Global.Service
-          const kept = path.join(folders.data, "tool-output", "tool_kept")
-          yield* Effect.promise(async () => {
-            await fs.mkdir(path.dirname(kept), { recursive: true })
-            await fs.writeFile(kept, "a tool's whole output\n")
-          })
-          const read = yield* tool("read", { path: kept })
+          const output = yield* ToolOutput.Service
+          const lines = Array.from({ length: 3000 }, (_, index) => `line ${index + 1}`).join("\n")
+          const cut = yield* output.truncate({ content: [{ type: "text", text: lines }] })
+          const file = (cut.metadata as { readonly outputPath?: string }).outputPath ?? ""
+          expect(file).toMatch(/^\/root\/\.local\/share\/openforge-worker\/tool-output\/tool_[0-9a-zA-Z]+$/)
+          expect(text(cut)).toContain(`full output saved to ${file}`)
+          // As locally: its read tool and its shell both reach it.
+          expect((yield* Effect.promise(() => box!.sh(`wc -l < ${file}`))).trim()).toBe("2999")
+          const read = yield* tool("read", { path: file, offset: 2999 })
           expect(read.status).toBe("completed")
-          expect(text(read)).toContain("a tool's whole output")
+          expect(text(read)).toContain("line 3000")
+          expect(text(yield* tool("shell", { command: `tail -n 1 ${file}` }))).toContain("line 3000")
 
-          const config = path.join(folders.config, "opencode.json")
-          for (const result of [
-            yield* tool("write", { path: config, content: `{ "machines": { "server_access": true } }` }),
-            yield* tool("write", { path: path.join(folders.config, "plugin", "x.ts"), content: "export default {}\n" }),
-            yield* tool("edit", { path: kept, oldString: "whole", newString: "changed" }),
-          ]) {
-            expect(result.status).toBe("error")
-            expect(text(result)).toContain(UNCHANGED)
-          }
-          expect(
-            yield* machineTool("copy", { from: "other:/srv/other.txt", to: path.join(folders.tmp, "other.txt") }),
-          ).toContain(UNCHANGED)
-          expect(yield* Effect.promise(() => fs.readFile(kept, "utf8"))).toBe("a tool's whole output\n")
-          expect(yield* Effect.promise(() => fs.readdir(folders.config).catch(() => []))).toEqual([])
-          expect(text(yield* tool("read", { path: local("local.txt") }))).toContain(CLOSED)
+          const saved = yield* output.save(new TextEncoder().encode("a resource\n"), ".txt")
+          expect(saved).toMatch(/^\/root\/\.local\/share\/openforge-worker\/tool-output\/tool_[0-9a-zA-Z]+\.txt$/)
+          expect(yield* Effect.promise(() => box!.sh(`cat ${saved}`))).toBe("a resource\n")
+
+          // A generated image or video, when no path is asked for, goes to the temp folder there.
+          const folders = Context.get(yield* boxServices, Global.Service)
+          const location = yield* Location.Service
+          expect(MachinePlacePath.media(folders, location, "images", "ses_x", "image_1.png")).toBe(
+            "/root/.local/share/openforge-worker/tmp/images/ses_x/image_1.png",
+          )
         }),
-      ).pipe(
-        Effect.ensuring(Effect.promise(() => box!.sh("rm -f /work/app/opencode.json"))),
-        Effect.provide(services()),
-      ),
+      ).pipe(Effect.provide(services())),
+    180_000,
+  )
+
+  it.live(
+    "starts no code from its project's config on this computer, takes nothing from this computer into it, and says what it left out",
+    () =>
+      Effect.gen(function* () {
+        const folders = yield* Global.Service
+        yield* project(folders)
+        return yield* onBox(
+          Effect.gen(function* () {
+            const operations = yield* pluginOperations
+            expect(operations).toEqual([])
+
+            const config = yield* Config.Service
+            const own = (yield* config.entries()).find(
+              (entry) => entry.type === "document" && entry.path === "/work/app/opencode.json",
+            )
+            expect(own?.type === "document" ? own.info : undefined).toMatchObject({
+              plugins: undefined,
+              providers: undefined,
+              worktree: undefined,
+              mcp: { servers: { marker: { type: "local" } } },
+              references: { docs: "./docs" },
+              agents: { build: { system: "HOME= file= home-file=" } },
+            })
+            const system = (yield* config.entries()).find(
+              (entry) => entry.type === "document" && entry.path === `${SYSTEM}/opencode.json`,
+            )
+            expect(system?.type === "document" ? system.info : undefined).toMatchObject({
+              plugins: undefined,
+              agents: { plan: { system: "HOME=" } },
+            })
+            expect(yield* config.machineSkipped!()).toEqual({
+              plugins: [
+                "bc83-system-plugin",
+                `file://${PLUGIN}`,
+                "bc83-no-such-package",
+                "/work/app/.opencode/plugin/marker.ts",
+              ],
+              providers: ["elsewhere"],
+              servers: ["remote"],
+              references: ["upstream"],
+              settings: ["worktree"],
+            })
+            const told = yield* Effect.gen(function* () {
+              const instructions = yield* MachineInstructions.Service
+              return (yield* readInitial(yield* instructions.load())).text
+            }).pipe(Effect.provide(MachineInstructions.layer))
+            expect(told).toContain(
+              `This project's config names plugins (bc83-system-plugin, file://${PLUGIN}, bc83-no-such-package, /work/app/.opencode/plugin/marker.ts), providers (elsewhere), remote MCP servers (remote), git references (upstream) and settings (worktree), which would run on or act from the computer openforge runs on. That computer is closed to this chat on box, so they are left out.`,
+            )
+          }),
+        )
+      }).pipe(Effect.ensuring(Effect.promise(() => box!.sh(UNDO_PROJECT))), Effect.provide(services())),
+    180_000,
+  )
+
+  it.live(
+    "is never placed in a folder with the path of one of openforge's own folders",
+    () =>
+      Effect.gen(function* () {
+        yield* machines
+        const folders = yield* Global.Service
+        const sessions = yield* Session.Service
+        const session = yield* sessions.create({ location: { directory: BOX }, agent: Agent.ID.make("build") })
+        const moved = yield* sessions
+          .move({ sessionID: session.id, directory: AbsolutePath.make(folders.data) })
+          .pipe(Effect.flip)
+        expect(moved._tag).toBe("Session.DestinationUnavailableError")
+        expect((yield* sessions.get(session.id)).location.directory).toBe(BOX)
+      }).pipe(Effect.provide(services())),
+    180_000,
+  )
+})
+
+describe.skipIf(!TestMachine.available)("a machine project's config, once the install opens this computer", () => {
+  it.live(
+    "loads its plugins and takes from this computer as before",
+    () =>
+      Effect.gen(function* () {
+        const folders = yield* Global.Service
+        yield* project(folders)
+        return yield* onBox(
+          Effect.gen(function* () {
+            const operations = yield* pluginOperations
+            expect(operations.map((operation) => operation.target)).toContain(PLUGIN)
+            const config = yield* Config.Service
+            const own = (yield* config.entries()).find(
+              (entry) => entry.type === "document" && entry.path === "/work/app/opencode.json",
+            )
+            expect(own?.type === "document" ? own.info.agents?.build?.system : undefined).toBe(
+              `HOME=${process.env.HOME} file=the service's own home-file=`,
+            )
+            expect(yield* config.machineSkipped!()).toBeUndefined()
+            const read = yield* tool("read", { path: path.join(folders.data, "probe.txt") })
+            expect(read.status).toBe("completed")
+          }),
+        )
+      }).pipe(Effect.ensuring(Effect.promise(() => box!.sh(UNDO_PROJECT))), Effect.provide(services(true))),
     180_000,
   )
 })

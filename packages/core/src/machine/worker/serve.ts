@@ -201,12 +201,17 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
     copy.close()
   }
 
-  // Copies no longer written and older than `OUTPUT_KEPT` go, looked for at most once every `PRUNE_EVERY`.
-  const prune = (folder: string) => {
+  // Copies no longer written and older than `OUTPUT_KEPT` go, looked for at most once every `PRUNE_EVERY`, and so do the
+  // tools' whole outputs a chat on this machine was handed beside them (`MachinePlacePath.toolOutput`), kept as long.
+  const prune = (shell: string) => {
     const now = Date.now()
     if (now - pruned < PRUNE_EVERY) return
     pruned = now
     const writing = new Set([...processes.values()].flatMap((process) => (process.copy ? [process.copy.file] : [])))
+    for (const folder of [shell, path.join(path.dirname(shell), "tool-output")]) sweep(folder, now, writing)
+  }
+
+  const sweep = (folder: string, now: number, writing: ReadonlySet<string>) => {
     void fs.promises
       .readdir(folder)
       .then((names) =>

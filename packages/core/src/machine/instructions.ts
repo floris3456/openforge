@@ -2,6 +2,7 @@ export * as MachineInstructions from "./instructions.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Schema } from "effect"
+import { Config } from "../config.js"
 import { Environment } from "../environment/index.js"
 import { Flag } from "../flag.js"
 import { Instructions } from "../instructions/index.js"
@@ -66,20 +67,47 @@ const update = (previous: ReadonlyArray<Entry>, current: ReadonlyArray<Entry>) =
     ? [REPLACED, render(current)].join("\n")
     : delta(previous, current)
 
+// openforge: what a chat on a machine leaves out of its project's config, as it can't reach the computer openforge runs
+// on (`MachineServerAccess.Skipped`), so a project that relies on it isn't left guessing.
+const Skipped = Schema.Struct({
+  plugins: Schema.Array(Schema.String),
+  providers: Schema.Array(Schema.String),
+  servers: Schema.Array(Schema.String),
+  references: Schema.Array(Schema.String),
+  settings: Schema.Array(Schema.String),
+})
+type Skipped = typeof Skipped.Type
+
+const leftOut = (machine: string, skipped: Skipped) => {
+  const parts = [
+    ...(skipped.plugins.length ? [`plugins (${skipped.plugins.join(", ")})`] : []),
+    ...(skipped.providers.length ? [`providers (${skipped.providers.join(", ")})`] : []),
+    ...(skipped.servers.length ? [`remote MCP servers (${skipped.servers.join(", ")})`] : []),
+    ...(skipped.references.length ? [`git references (${skipped.references.join(", ")})`] : []),
+    ...(skipped.settings.length ? [`settings (${skipped.settings.join(", ")})`] : []),
+  ]
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]
+  return `This project's config names ${list}, which would run on or act from the computer openforge runs on. That computer is closed to this chat on ${machine}, so they are left out. The install's config opens it with "machines": { "server_access": true }.`
+}
+
 export interface Interface {
-  /** Lists the machines a tool path can name, when the `machines` flag is on. */
+  /**
+   * Lists the machines a tool path can name, when the `machines` flag is on, and, for a chat on a machine, what it
+   * leaves out of its project's config.
+   */
   readonly load: () => Effect.Effect<Instructions.List>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/MachineInstructions") {}
 
-const layer = Layer.effect(
+export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const flags = yield* Flag.Service
     const machines = yield* Machines.Service
     const commands = yield* MachineCommand.Service
     const location = yield* Location.Service
+    const config = yield* Config.Service
     const own = location.machine
 
     return Service.of({
@@ -97,7 +125,8 @@ const layer = Layer.effect(
           )
           .filter((entry) => entry.name !== own)
           .toSorted((left, right) => left.name.localeCompare(right.name))
-        return Instructions.make<ReadonlyArray<Entry>>({
+        const skipped = own !== undefined && config.machineSkipped ? yield* config.machineSkipped() : undefined
+        const listed = Instructions.make<ReadonlyArray<Entry>>({
           // v2: the stored value went from names to entries, and an old one does not decode as the new.
           key: Instructions.Key.make("core/machines/v2"),
           codec: Schema.toCodecJson(Schema.Array(Entry)),
@@ -116,6 +145,30 @@ const layer = Layer.effect(
                 : "Other machines are no longer available. Do not use any previously listed machine.",
           },
         })
+        if (own === undefined) return listed
+        return Instructions.combine([
+          listed,
+          Instructions.make<Skipped>({
+            key: Instructions.Key.make("core/machines/skipped"),
+            codec: Schema.toCodecJson(Skipped),
+            read: Effect.succeed(
+              skipped && Object.values(skipped).some((names) => names.length > 0)
+                ? {
+                    plugins: [...skipped.plugins],
+                    providers: [...skipped.providers],
+                    servers: [...skipped.servers],
+                    references: [...skipped.references],
+                    settings: [...skipped.settings],
+                  }
+                : Instructions.removed,
+            ),
+            render: {
+              initial: (current) => leftOut(own, current),
+              changed: (_previous, current) => leftOut(own, current),
+              removed: () => "This project's config no longer names anything this chat leaves out.",
+            },
+          }),
+        ])
       }),
     })
   }),
@@ -124,5 +177,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Flag.node, Location.node, Machines.node, MachineCommand.node],
+  deps: [Config.node, Flag.node, Location.node, Machines.node, MachineCommand.node],
 })

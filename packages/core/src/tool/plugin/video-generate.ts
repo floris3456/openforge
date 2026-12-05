@@ -13,6 +13,8 @@ import { Config } from "../../config.js"
 import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
 import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
+import { Location } from "../../location.js"
+import { MachinePlacePath } from "../../machine/place-path.js"
 import { BlobStore } from "../../blob-store.js"
 import { Job } from "../../job.js"
 import { Model } from "../../model.js"
@@ -180,6 +182,7 @@ export const Plugin = {
     const blobs = yield* BlobStore.Service
     const fs = yield* FSUtil.Service
     const global = yield* Global.Service
+    const location = yield* Location.Service
     const jobs = yield* Job.Service
     const scope = yield* Scope.Scope
     const sessions = yield* Session.Service
@@ -348,7 +351,8 @@ export const Plugin = {
                 { location: (yield* sessions.get(context.sessionID)).location },
               )
               const id = started.id
-              const file = target?.absolute ?? path.join(global.tmp, "videos", context.sessionID, `${id}.mp4`)
+              const file =
+                target?.absolute ?? MachinePlacePath.media(global, location, "videos", context.sessionID, `${id}.mp4`)
               yield* track({
                 jobs,
                 sessions,

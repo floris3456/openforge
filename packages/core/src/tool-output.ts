@@ -9,6 +9,8 @@ import { Global } from "@opencode/util/global"
 import { ImageLine } from "@opencode/util/image-line"
 import { Identifier } from "@opencode/schema/identifier"
 import { FileRetention } from "./file-retention.js"
+import { Location } from "./location.js"
+import { MachinePlacePath } from "./machine/place-path.js"
 import { State } from "./state.js"
 
 export const MAX_LINES = 2_000
@@ -68,8 +70,11 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const fs = yield* FSUtil.Service
     const global = yield* Global.Service
+    const location = yield* Location.Service
     const sweeper = yield* Cleanup
-    const directory = path.join(global.data, DIRECTORY)
+    // openforge: a chat on a machine finds the whole output there, as if openforge ran there, and its shell reads it too;
+    // the machine's worker removes it after `RETENTION`.
+    const directory = location.machine ? MachinePlacePath.toolOutput(global.home) : path.join(global.data, DIRECTORY)
     const state = State.create<Limits, Editor>({
       name: "tool-output",
       initial: () => ({ maxLines: MAX_LINES, maxBytes: MAX_BYTES }),
@@ -201,7 +206,7 @@ const cleanupNode = makeGlobalNode({
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [FSUtil.node, Global.node, cleanupNode],
+  deps: [FSUtil.node, Global.node, Location.node, cleanupNode],
 })
 
 /** How many lines `text` has, not counting an empty one after a final line break. Counts without splitting. */

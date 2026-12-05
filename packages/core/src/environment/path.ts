@@ -23,18 +23,21 @@ export class NotAbsolute extends Schema.TaggedError<NotAbsolute>()("Machine.NotA
 }
 
 /**
- * openforge: a chat on a machine named the computer openforge runs on, which the install's config hasn't opened to it:
- * a `local:` path, or a change in openforge's own folders there (`change`), which it may only read.
+ * openforge: a chat on a machine named the computer openforge runs on, which the install's config hasn't opened to it
+ * (`MachineServerAccess`): a `local:` path, a change in openforge's own folders there, or a read there of a file
+ * openforge didn't hand to it.
  */
 export class ServerClosed extends Schema.TaggedError<ServerClosed>()("Machine.ServerClosed", {
   machine: Schema.String,
-  change: Schema.optionalKey(Schema.Boolean),
+  kind: Schema.Literals(["local", "change", "read"]),
 }) {
   override get message() {
     const opens = `The install's config opens it with "machines": { "server_access": true }.`
-    return this.change
-      ? `This chat works on ${this.machine}: it may read openforge's own folders on the computer openforge runs on, but not change them. ${opens}`
-      : `This chat works on ${this.machine}, so the computer openforge runs on (local:) is closed to its tools. ${opens}`
+    if (this.kind === "change")
+      return `This chat works on ${this.machine}: it may read the files openforge hands it in its own folders on the computer openforge runs on, but not change them. ${opens}`
+    if (this.kind === "read")
+      return `This chat works on ${this.machine}, so openforge's own folders on the computer openforge runs on are closed to it, apart from the files openforge hands it. ${opens}`
+    return `This chat works on ${this.machine}, so the computer openforge runs on (local:) is closed to its tools. ${opens}`
   }
 }
 

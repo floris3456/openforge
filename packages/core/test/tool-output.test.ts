@@ -5,10 +5,12 @@ import { TestClock } from "effect/testing"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { ImageLine } from "@opencode/util/image-line"
+import { Location } from "@opencode/core/location"
 import { ToolOutput } from "@opencode/core/tool-output"
 import type { Tool } from "@opencode/core/tool"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { tempLocationLayer } from "./fixture/location"
 import { withTempDir } from "./fixture/tmpdir"
 import { drain, trackSleeps } from "./lib/clock"
 import { it } from "./lib/effect"
@@ -20,6 +22,7 @@ const withStore = <A, E, R>(
   withTempDir((tmp) => {
     const layer = AppNodeBuilder.build(LayerNode.group([ToolOutput.node, FSUtil.node]), [
       Global.node.replace(Global.layerWith({ data: tmp.path })),
+      Location.node.replace(tempLocationLayer),
     ])
     return Effect.gen(function* () {
       const output = yield* ToolOutput.Service
@@ -366,6 +369,7 @@ describe("ToolOutput", () => {
         const sleeps = yield* trackSleeps
         const layer = AppNodeBuilder.build(LayerNode.group([ToolOutput.node, FSUtil.node]), [
           Global.node.replace(Global.layerWith({ data: tmp.path })),
+          Location.node.replace(tempLocationLayer),
         ])
         yield* Effect.gen(function* () {
           const output = yield* ToolOutput.Service

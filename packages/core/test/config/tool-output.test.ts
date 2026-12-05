@@ -4,12 +4,14 @@ import { Config } from "@opencode/core/config"
 import { ConfigToolOutputPlugin } from "@opencode/core/config/plugin/tool-output"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Plugin } from "@opencode/core/plugin"
+import { Location } from "@opencode/core/location"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { ToolOutput } from "@opencode/core/tool-output"
 import { Document, Event, Info } from "@opencode/schema/config"
 import { ConfigToolOutput } from "@opencode/schema/config/tool-output"
 import { Global } from "@opencode/util/global"
 import { Effect } from "effect"
+import { tempLocationLayer } from "../fixture/location"
 import { withTempDir } from "../fixture/tmpdir"
 import { it } from "../lib/effect"
 import { PluginTestLayer } from "../plugin/fixture"
@@ -51,7 +53,10 @@ describe("ConfigToolOutputPlugin.Plugin", () => {
         yield* Effect.die(new Error("Timed out waiting for tool output config reload"))
       }).pipe(
         Effect.provide(
-          AppNodeBuilder.build(ToolOutput.node, [Global.node.replace(Global.layerWith({ data: tmp.path }))]),
+          AppNodeBuilder.build(ToolOutput.node, [
+            Global.node.replace(Global.layerWith({ data: tmp.path })),
+            Location.node.replace(tempLocationLayer),
+          ]),
         ),
       ),
     ).pipe(Effect.provide(PluginTestLayer)),

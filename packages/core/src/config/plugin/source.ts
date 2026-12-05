@@ -3,6 +3,7 @@ export * as ConfigPluginSource from "./source.js"
 import { Directory, Document, type Entry } from "@opencode/schema/config"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
 import { FSUtil } from "@opencode/util/fs-util"
+import { Global } from "@opencode/util/global"
 import { Host } from "@opencode/plugin/host"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Option, PubSub, Scope, Stream } from "effect"
@@ -11,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "url"
 import { Config } from "../../config.js"
 import { Watcher } from "../../filesystem/watcher.js"
 import { Location } from "../../location.js"
+import { MachineServerAccess } from "../../machine/server-access.js"
 import { PluginSourceDirectory } from "../../plugin/source-directory.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
 
@@ -40,6 +42,7 @@ export const layer = Layer.effect(
     const watcher = yield* Watcher.Service
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
+    const global = yield* Global.Service
     const configuredChanges = yield* PubSub.unbounded<void>()
     const watched = new Set<string>()
 
@@ -75,7 +78,7 @@ export const layer = Layer.effect(
 
     return Service.of({
       operations: Effect.fn("ConfigPluginSource.operations")(function* () {
-        const entries = yield* config.entries()
+        const entries = loadable(location, global, yield* config.entries())
         const operations = yield* scan(fs, location, entries)
         yield* watchConfiguredSources(entries, operations)
         return operations
@@ -99,8 +102,24 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Config.node, FSUtil.node, Watcher.node, Location.node],
+  deps: [Config.node, FSUtil.node, Global.node, Watcher.node, Location.node],
 })
+
+/**
+ * openforge: the entries whose plugins load. A plugin runs in this service, on the computer openforge runs on, so a chat
+ * on a machine loads only those of the install's own config unless the install opens that computer to it: its
+ * project's config and folders, and the remote user's, are on the machine, where the chat can write
+ * (`MachineServerAccess`). The chat is told which it skipped (`MachineInstructions`).
+ */
+export const loadable = (
+  location: { readonly machine?: string },
+  global: { readonly config: string },
+  entries: readonly Entry[],
+) => {
+  if (location.machine === undefined || MachineServerAccess.open(entries, global)) return entries
+  const folders = MachineServerAccess.installed(global)
+  return entries.filter((entry) => MachineServerAccess.own(entry, folders))
+}
 
 export const empty = makeLocationNode({
   service: Service,

@@ -141,6 +141,7 @@ export const layer = Layer.effect(
       ...(Option.isSome(subagentEnded) ? { ended: subagentEnded.value.apply } : {}),
       note: SubagentNote.make(db),
       quiet: quiet.noted,
+      stored: quiet.stored,
     })
     // Why a Session's execution is being interrupted, read from the coordinator once it exists.
     let interruption: (sessionID: SessionSchema.ID) => InterruptReason | undefined = () => undefined

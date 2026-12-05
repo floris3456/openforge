@@ -713,7 +713,12 @@ describe("SubagentReport outbox", () => {
 // to the person, reaches the parent as a quiet note, admitted without waking it; any other turn's answer wakes it.
 describe("SubagentReport quiet notes", () => {
   /** Settles `child`'s turn since seq 100, `job` bound when given, and answers what the parent got and whether woken. */
-  const settle = (parent: SessionID, child: SessionID, job?: "background") =>
+  const settle = (
+    parent: SessionID,
+    child: SessionID,
+    job?: "background",
+    outcome: SubagentReport.Outcome = { type: "succeeded" },
+  ) =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const store = yield* SessionStore.Service
@@ -745,7 +750,7 @@ describe("SubagentReport quiet notes", () => {
         })
       const generation = (yield* jobs.currentGeneration(child))?.generation
       report.started(child, { startedSeq: 100, boundGeneration: generation })
-      const settlement = yield* report.prepare(child, { type: "succeeded" })
+      const settlement = yield* report.prepare(child, outcome)
       yield* settlement.commit()
       yield* settlement.deliver
       expect(yield* jobs.pendingBackground).toEqual([])
@@ -860,6 +865,30 @@ describe("SubagentReport quiet notes", () => {
       yield* seedMessage(news.database, news.child, 101, synthetic("msg_news_item", "The board's news for this chat"))
       yield* seedAssistant(news.database, news.child, 102, "Went on with it.")
       expect((yield* settle(news.parent, news.child)).wakes).toEqual([news.parent])
+    }),
+  )
+
+  // Section 3.1: the first row of the table that fits decides, and a failure comes before a hand-in.
+  it.effect("a failed turn wakes the parent, also when its last task call handed work in", () =>
+    Effect.gen(function* () {
+      const { database, parent, child } = yield* seed("handed_failed")
+      yield* seedMessage(database, child, 101, synthetic("msg_handed_failed_news", "The board's news for this chat"))
+      yield* seedMessage(
+        database,
+        child,
+        102,
+        taskCall(
+          "msg_handed_failed_call",
+          { id: "t4", state: "review" },
+          "It waits for the person to accept it; nothing more to call.",
+        ),
+      )
+      const result = yield* settle(parent, child, undefined, { type: "failed", error: { message: "Disconnected" } })
+      expect(result.wakes).toEqual([parent])
+      expect(text(result.inbox[0])).toContain('state="error"')
+      expect((result.inbox[0]?.type === "synthetic" && result.inbox[0].payload.metadata) || {}).not.toHaveProperty(
+        "quiet",
+      )
     }),
   )
 })

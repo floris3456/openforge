@@ -33,7 +33,8 @@ import { VideoID } from "@opencode/schema/generate"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { tmpdirScoped } from "./fixture/tmpdir"
-import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Schedule, Scope, Stream } from "effect"
+import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Schedule, Scope, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
 import fs from "fs"
 import path from "path"
@@ -100,6 +101,43 @@ describe("SessionExecution lifecycle", () => {
       yield* restart.resumeSuspendedSessions
       expect(drained).toEqual([child])
       expect(yield* claims(database)).toEqual({ [parent]: false, [child]: false, [idle]: false })
+    }),
+  )
+
+  // Workspace spec nested-agents, section 3.1: the restart's sweep ends with the quiet notes' digest, so a note that
+  // waited past it wakes its chat once the restarted turns are accounted for.
+  it.effect("wakes a chat whose quiet note waited past its digest once the restart's sweep is done", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const inbox = yield* SessionInbox.Service
+      const planner = Session.ID.make("ses_restart_quiet_planner")
+      yield* seedSessions(database, [planner])
+      const noteID = SessionMessage.ID.create()
+      yield* inbox.admit({
+        id: noteID,
+        sessionID: planner,
+        item: {
+          type: "synthetic",
+          payload: {
+            text: "An update.",
+            description: "Scene lead",
+            metadata: { source: "subagent", state: "completed", quiet: "running" },
+          },
+          delivery: "steer",
+        },
+      })
+      yield* database.db
+        .update(SessionInboxTable)
+        .set({ time_created: (yield* Clock.currentTimeMillis) - 20 * 60_000 })
+        .where(eq(SessionInboxTable.id, noteID))
+        .run()
+        .pipe(Effect.orDie)
+      const drained = yield* Deferred.make<Session.ID>()
+      const context = yield* buildExecution(yield* Scope.fork(yield* Effect.scope), ({ sessionID }) =>
+        Deferred.succeed(drained, sessionID).pipe(Effect.asVoid),
+      )
+      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
+      expect(yield* Deferred.await(drained).pipe(Effect.timeout("5 seconds"), TestClock.withLive)).toBe(planner)
     }),
   )
 

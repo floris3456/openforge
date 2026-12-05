@@ -2382,6 +2382,14 @@ export function createData(config: CreateDataInput) {
         invalidate(sessionID: string) {
           sync.invalidate(`session.message:${sessionID}`)
         },
+        /** The chats whose transcript is held. Reading it tracks a chat gaining or losing one. */
+        loaded() {
+          return Object.keys(store.session.message)
+        },
+        /** Drops one chat's transcript, as `session.evict` does for a whole family; it is read again when next synced. */
+        evict(sessionID: string) {
+          evictSession(sessionID)
+        },
       },
       permission: {
         list(sessionID: string) {

@@ -133,6 +133,21 @@ function frames(setup: Setup) {
     const deadline = Date.now() + 300
     while (state.all.length < settled && Date.now() < deadline) await Bun.sleep(10)
   }
+  /**
+   * Waits until every frame drawn is read and the screen's words have not changed for 100 ms, so the frames after a key
+   * are its own. The running agents' titles shimmer, so frames keep coming.
+   */
+  const quiet = async () => {
+    const deadline = Date.now() + 5_000
+    const shown = { words: undefined as string | undefined, at: Date.now() }
+    while (true) {
+      const words = state.all.at(-1)?.words
+      if (words !== shown.words) Object.assign(shown, { words, at: Date.now() })
+      else if (unread.length === 0 && Date.now() - shown.at >= 100) return
+      if (Date.now() > deadline) throw new Error(`the screen kept changing:\n${setup.captureCharFrame()}`)
+      await Bun.sleep(5)
+    }
+  }
   // The native writer can still be writing a frame when FRAME fires, and the buffer is busy until it is done
   // ("OutputBusy"): the frame is read as soon as it can be, before the next one is drawn.
   const read = () => {
@@ -182,11 +197,13 @@ function frames(setup: Setup) {
     since: (index: number) => state.all.slice(index),
     count: () => state.all.length,
     settle,
+    quiet,
     /**
      * Presses a key and waits for a frame `done` accepts, then for up to three frames more. Returns the frames drawn
      * after the key from the first that differs from the one before it.
      */
     async move(press: () => void, done: (frame: Frame) => boolean) {
+      await quiet()
       const before = state.all.length
       const shown = state.all.at(-1)?.words
       state.mark = Math.max(...Renderable.renderablesByNumber.keys())
@@ -266,6 +283,7 @@ test("Enter on a chat whose subagents were never loaded lists them once they are
   await until(() => screen.last()?.selected?.startsWith("Lead: Stage") === true, 5_000, "the Planner's list")
   while (screen.last()?.selected !== `Lead: ${lead.title}`) await screen.down()
 
+  await screen.quiet()
   const from = screen.count()
   setup.mockInput.pressEnter()
   await asked.promise

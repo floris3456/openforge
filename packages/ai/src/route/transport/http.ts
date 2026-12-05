@@ -23,12 +23,12 @@ export interface HttpPrepared<Frame> {
   readonly middleware?: HttpMiddleware
 }
 
-const bodyWithOverlay = <Body>(body: Body, request: LLMRequest, encodeBody: (body: Body) => Effect.Effect<string>) =>
+const bodyWithOverlay = <Body>(body: Body, request: LLMRequest, encodeBody: (body: Body) => string) =>
   Effect.gen(function* () {
-    if (request.http?.body === undefined) return { jsonBody: body, bodyText: yield* encodeBody(body) }
+    if (request.http?.body === undefined) return { jsonBody: body, bodyText: encodeBody(body) }
     if (ProviderShared.isRecord(body)) {
       const overlaid = mergeJsonRecords(body, request.http.body) ?? {}
-      return { jsonBody: overlaid, bodyText: yield* ProviderShared.encodeJsonInSlices(overlaid) }
+      return { jsonBody: overlaid, bodyText: ProviderShared.encodeJson(overlaid) }
     }
     return yield* ProviderShared.invalidRequest("http.body can only overlay JSON object request bodies")
   })

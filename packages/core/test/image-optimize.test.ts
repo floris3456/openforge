@@ -341,12 +341,12 @@ describe("requests", () => {
       ImageFit.tokens(2212, 1659, opus),
     )
   })
-  test("deepseek-v4.1-flash: 600 images and 20 MiB of images a request, below the bodies Command Code cuts", () => {
-    expect(ImageFit.requestLimits(deepseek)).toEqual({ count: 600, bytes: 20 * MiB })
-    const history = [10 * MiB, 6 * MiB, 4 * MiB - 100, 200, 50].map((bytes) => Message.user([image(bytes)]))
+  test("deepseek-v4.1-flash: 600 images and 18 MiB of images a request, below the bodies Command Code cuts", () => {
+    expect(ImageFit.requestLimits(deepseek)).toEqual({ count: 600, bytes: 18 * MiB })
+    const history = [10 * MiB, 4 * MiB, 4 * MiB - 100, 200, 50].map((bytes) => Message.user([image(bytes)]))
     const sent = ImageBudget.bound(history, ImageFit.requestLimits(deepseek))
     expect(sent.slice(0, 3)).toEqual(history.slice(0, 3))
-    // Past 20 MiB, each is a note where it arrived, the small one after it too: nothing once sent changes.
+    // Past 18 MiB, each is a note where it arrived, the small one after it too: nothing once sent changes.
     expect(JSON.stringify(sent.slice(3)).match(/Image not shown/g)).toHaveLength(2)
   })
 
@@ -767,7 +767,7 @@ describe("before a step", () => {
   )
 })
 
-// DeepSeek's own limits, no test limits: what fills first is the 20 MiB of images, one image at most 270 × 1,024 bytes.
+// DeepSeek's own limits, no test limits: what fills first is the 18 MiB of images, one image at most 270 × 1,024 bytes.
 describe("before a step, deepseek-v4.1-flash", () => {
   const chat = { model: deepseekResolved, images: deepseek }
   const shot = (n: number, bytes: number) => ({
@@ -775,12 +775,12 @@ describe("before a step, deepseek-v4.1-flash", () => {
     data: "A".repeat(bytes),
   })
 
-  it.effect("the image that leaves less than one full-size image of the 20 MiB gets one warning", () =>
+  it.effect("the image that leaves less than one full-size image of the 18 MiB gets one warning", () =>
     withEnv({ OPENFORGE_TEST_IMAGE_LIMITS: undefined }, () =>
       Effect.gen(function* () {
         const session = yield* insertSession(Session.ID.make("ses_image_deepseek_warning"))
         // 300,000 bytes left: room for one more image of 276,480 (270 bytes × 1,024 tokens).
-        const first = [user("look"), toolImages([shot(1, 10 * MiB), shot(2, 10 * MiB - 300_000)])]
+        const first = [user("look"), toolImages([shot(1, 9 * MiB), shot(2, 9 * MiB - 300_000)])]
         const second = toolImages([shot(3, 30_000)])
         yield* storeMessages(session.id, [...first, second])
         const compaction = yield* SessionCompaction.Service
@@ -805,7 +805,7 @@ describe("before a step, deepseek-v4.1-flash", () => {
   )
 
   it.effect(
-    "an image past the 20 MiB compacts first; the summary is written from what was sent, the image follows",
+    "an image past the 18 MiB compacts first; the summary is written from what was sent, the image follows",
     () =>
       withEnv({ OPENFORGE_TEST_IMAGE_LIMITS: undefined }, () =>
         Effect.gen(function* () {
@@ -813,7 +813,7 @@ describe("before a step, deepseek-v4.1-flash", () => {
           const session = yield* insertSession(Session.ID.make("ses_image_deepseek_limit"))
           const messages = [
             user("look"),
-            toolImages([shot(1, 10 * MiB), shot(2, 10 * MiB - 100)]),
+            toolImages([shot(1, 9 * MiB), shot(2, 9 * MiB - 100)]),
             user("and this"),
             toolImages([shot(3, 200)]),
           ]
@@ -991,13 +991,13 @@ describe("other chats", () => {
   )
 
   it.effect(
-    "a deepseek-v4.1-flash chat never cuts one either: images past its 20 MiB are notes where they arrive",
+    "a deepseek-v4.1-flash chat never cuts one either: images past its 18 MiB are notes where they arrive",
     () =>
       withEnv({ OPENFORGE_TEST_IMAGE_LIMITS: undefined }, () =>
         Effect.gen(function* () {
           const session = yield* insertSession(Session.ID.make("ses_image_deepseek_request"))
           const prepared = yield* SessionModelRequest.Service
-          const messages = Array.from({ length: 6 }, () => Message.user([image(4.5 * MiB)]))
+          const messages = Array.from({ length: 6 }, () => Message.user([image(4 * MiB)]))
           const sent = (yield* prepared.primary({
             session,
             agent: Agent.defaultID,

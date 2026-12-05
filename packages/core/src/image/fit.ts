@@ -64,15 +64,17 @@ export const MODELS: Readonly<Record<string, Model>> = {
   // a request holds 15 images; 600 images, 32 MiB an image. Served by Command Code, whose Provider API refuses a body
   // over 32 MiB, text and images together, and whose CLI mode cuts the stream of a larger request about 35 s in: of
   // production's DeepSeek requests still streaming at 34 s (28 Nov to 5 Dec 2026), 6-13% of bodies of 10-21 MB were cut
-  // before 42 s, 29% of 21-22 MB, 80-96% of 22-26 MB. 20 MiB of images keep a body near 21 MB (task ppt0ytdffepp; spec
-  // images, DeepSeek). 270 bytes a 42-px token are Opus's 120 a 28-px one, the same bytes a pixel.
+  // before 42 s, 29% of 21-22 MB, 80-96% of 22-26 MB. 18 MiB of images and the usual text keep a body under 21 MB,
+  // where 20 MiB would make it 21-22 MB; less than the command-code CLI's own 20 MiB of images, so still a request the
+  // CLI could send (task ppt0ytdffepp; spec images, DeepSeek). 270 bytes a 42-px token are Opus's 120 a 28-px one, the
+  // same bytes a pixel.
   "deepseek-v4.1-flash": {
     protocol: "open-responses",
     edge: 4_096,
     tokens: 1_024,
     grid: { cell: 42, row: 1, image: 2, least: 544 * 544 },
     count: 600,
-    bytes: 20 * 1024 * 1024,
+    bytes: 18 * 1024 * 1024,
     imageBytes: 32 * 1024 * 1024,
     bytesPerToken: 270,
     // Enlarged within its own limits, without the ruler: on DeepSeek's benchmark the ruler undid enlarging's gain in a

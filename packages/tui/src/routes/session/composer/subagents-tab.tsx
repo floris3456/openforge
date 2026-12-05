@@ -1,9 +1,9 @@
-import { createMemo, For, Show, createEffect, onMount, onCleanup } from "solid-js"
+import { createMemo, createSignal, For, Show, createEffect, onMount, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
-import { TextAttributes, ScrollBoxRenderable } from "@opentui/core"
+import { CliRenderEvents, TextAttributes, ScrollBoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import type { SessionInfo } from "@opencode/client"
-import { useRoute, useRouteData } from "../../../context/route"
+import { useRoute, useRouteData, type SessionRoute } from "../../../context/route"
 import { useData } from "../../../context/data"
 import { useClient } from "../../../context/client"
 import { useTheme } from "../../../context/theme"
@@ -16,7 +16,7 @@ import { openRowHelp } from "../../../ui/row-help"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
 import { useRetryWait } from "../../../util/retry-wait"
 import { useTitleColour } from "../../../pacer/title-colour"
-import { ownedJobs } from "../../../util/session"
+import { jobsBySession } from "../../../util/session"
 
 interface SubagentEntry {
   sessionID: string
@@ -26,6 +26,9 @@ interface SubagentEntry {
   // Running jobs in its tree. A subagent stays active while any of them runs.
   jobs: string[]
 }
+
+// The list's height in rows.
+const ROWS = 5
 
 // openforge (workspace spec `docs/specs/nested-agents.md`, section 3): the list holds the shown chat's own children, one
 // level. Enter goes down into one, Backspace (and Escape, the session route's) goes up to the parent's list with the
@@ -43,19 +46,21 @@ export function SubagentsTab(props: { sessionID: string }) {
   const dialog = useDialog()
   const titleColour = useTitleColour()
 
-  const session = createMemo(() => data.session.get(props.sessionID))
+  // openforge (task 6aghfbm2zdq2): the chat whose children the list holds. It is the route's, except between a key that
+  // moves up or down the tree and the route's move, which remounts the whole session route (60-150 ms on a Planner
+  // with hundreds of chats below it): the list shows where the key goes in the frame after it, and the chat follows.
+  const [shown, setShown] = createSignal(props.sessionID)
+  const session = createMemo(() => data.session.get(shown()))
   const [store, setStore] = createStore({ selected: 0 })
   // The session route remounts on navigation, so the filter lives in TUI memory and only ctrl+a changes it.
   const [filter, updateFilter] = useStorage().memory("subagents-filter", { initial: { active: true } })
 
   // A closed composer, or another tab, lists nothing, so it never reads every session (upstream 2.4).
   const children = createMemo(() =>
-    composer.active("subagents")
-      ? data.session.list().filter((child: SessionInfo) => child.parentID === props.sessionID)
-      : [],
+    composer.active("subagents") ? data.session.list().filter((child: SessionInfo) => child.parentID === shown()) : [],
   )
   const entries = createMemo<SubagentEntry[]>(() => {
-    const jobs = data.job.list(data.session.root(props.sessionID))
+    const owned = jobsBySession(data.job.list(data.session.root(shown())), (id) => data.session.get(id)?.parentID)
     return children()
       .map((child): SubagentEntry => {
         const title = withTimestampedFallback(child)
@@ -69,7 +74,7 @@ export function SubagentsTab(props: { sessionID: string }) {
               : "Subagent",
           title: agentMatch ? title.replace(agentMatch[0], "").trim() || title : title,
           status: data.session.status(child.id),
-          jobs: ownedJobs(jobs, child.id, (id) => data.session.get(id)?.parentID).map((job) => job.id),
+          jobs: (owned.get(child.id) ?? []).map((job) => job.id),
         }
       })
       .filter((entry) => filter.active === (entry.status === "running" || entry.jobs.length > 0))
@@ -97,10 +102,7 @@ export function SubagentsTab(props: { sessionID: string }) {
       const next = currentIdx >= 0 ? currentIdx : 0
       selectedSessionID = route.sessionID
       setStore("selected", next)
-      const scrollCurrentIntoView = () => scrollToIndex(next, true)
-      scrollCurrentIntoView()
-      // The remounted scrollbox finishes layout on the next frame and resets its scroll position.
-      renderer.requestAnimationFrame(() => renderer.requestAnimationFrame(scrollCurrentIntoView))
+      centre(next)
     }
     wasActive = true
     if (store.selected >= list.length) moveTo(Math.max(0, list.length - 1))
@@ -109,6 +111,17 @@ export function SubagentsTab(props: { sessionID: string }) {
   function moveTo(next: number, center = false) {
     setStore("selected", next)
     scrollToIndex(next, center)
+  }
+
+  /**
+   * Shows row `index` in the list's middle from the next frame on. Rows drawn since the last frame have no place yet;
+   * the request goes with the next frame's layout, which places them. A callback after that layout (`afterLayout`) would
+   * wait a frame more when a key lands while a frame is being prepared, and that frame would show the new rows at the
+   * old offset.
+   */
+  function centre(index: number) {
+    const entry = entries()[index]
+    if (entry) scroll?.scrollChildIntoView(rowID(entry.sessionID), { align: "start", inset: Math.floor(ROWS / 2) })
   }
 
   function scrollToIndex(index: number, center: boolean) {
@@ -129,7 +142,47 @@ export function SubagentsTab(props: { sessionID: string }) {
   /** One level up, to the parent's list with this agent selected; nothing in the top chat (spec nested-agents, 3.3). */
   function up() {
     const parentID = session()?.parentID
-    if (parentID) navigate({ type: "session", sessionID: parentID, subagent: props.sessionID })
+    if (parentID) go({ type: "session", sessionID: parentID, subagent: shown() })
+  }
+
+  let latest: object | undefined
+  let pending: (() => void) | undefined
+  let moving: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => {
+    latest = undefined
+    if (pending) renderer.off(CliRenderEvents.FRAME, pending)
+    clearTimeout(moving)
+  })
+  /**
+   * Lists the children of the chat `next` opens, with the agent it came from selected, and opens it once that frame is
+   * drawn. Known children are listed before the next frame; a chat whose children were never loaded waits for them,
+   * so its list never reads "No subagents" while they load.
+   */
+  function go(next: SessionRoute) {
+    const move = {}
+    latest = move
+    void data.session
+      .sync(next.sessionID, { children: true })
+      .catch(() => undefined)
+      .then(() => {
+        if (latest !== move) return
+        // The selection is made here, so the effect above does not make the route's first one.
+        selectedSessionID = route.sessionID
+        setShown(next.sessionID)
+        const index = Math.max(
+          0,
+          entries().findIndex((entry) => entry.sessionID === next.subagent),
+        )
+        setStore("selected", index)
+        centre(index)
+        if (pending) renderer.off(CliRenderEvents.FRAME, pending)
+        pending = () => {
+          pending = undefined
+          moving = setTimeout(() => navigate(next))
+        }
+        renderer.once(CliRenderEvents.FRAME, pending)
+        renderer.requestRender()
+      })
   }
 
   onMount(() => {
@@ -186,7 +239,7 @@ export function SubagentsTab(props: { sessionID: string }) {
         group: "Composer",
         run() {
           const entry = entries()[store.selected]
-          if (entry) navigate({ type: "session", sessionID: entry.sessionID })
+          if (entry) go({ type: "session", sessionID: entry.sessionID })
         },
       },
       {
@@ -242,7 +295,7 @@ export function SubagentsTab(props: { sessionID: string }) {
 
   return (
     <Show when={composer.active("subagents")}>
-      <scrollbox scrollbarOptions={{ visible: false }} maxHeight={5} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
+      <scrollbox scrollbarOptions={{ visible: false }} maxHeight={ROWS} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
         <Show
           when={entries().length > 0}
           fallback={
@@ -264,15 +317,13 @@ export function SubagentsTab(props: { sessionID: string }) {
                 active() ? theme.background.action.primary.focused : theme.background.action.primary.base
               return (
                 <box
+                  id={rowID(entry.sessionID)}
                   flexDirection="row"
                   paddingLeft={1}
                   paddingRight={1}
                   backgroundColor={background()}
                   onMouseMove={() => setStore("selected", index())}
-                  onMouseUp={() => {
-                    setStore("selected", index())
-                    navigate({ type: "session", sessionID: entry.sessionID })
-                  }}
+                  onMouseUp={() => go({ type: "session", sessionID: entry.sessionID })}
                 >
                   <box flexGrow={1} minWidth={0} flexDirection="row">
                     <text
@@ -307,4 +358,8 @@ export function SubagentsTab(props: { sessionID: string }) {
       </scrollbox>
     </Show>
   )
+}
+
+function rowID(sessionID: string) {
+  return `subagent-${sessionID}`
 }

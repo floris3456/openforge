@@ -25,20 +25,24 @@ export function formatContextUsage(tokens: number, percent?: number) {
   return percent === undefined ? value : `${value} (${percent}%)`
 }
 
-// Running jobs in a session's tree. A subagent job belongs to the child it runs.
-export function ownedJobs(jobs: readonly JobInfo[], sessionID: string, parentID: (id: string) => string | undefined) {
-  return jobs.filter((job) => {
+// Running jobs by each session in whose tree they run: one walk up from each job, so a list of chats needs no walk per
+// chat. A subagent job belongs to the child it runs.
+export function jobsBySession(jobs: readonly JobInfo[], parentID: (id: string) => string | undefined) {
+  const owners = new Map<string, JobInfo[]>()
+  jobs.forEach((job) => {
     const seen = new Set<string>()
     let current: string | undefined = job.kind === "subagent" ? job.childSessionID : job.sessionID
     while (current && !seen.has(current)) {
-      if (current === sessionID) return true
       seen.add(current)
+      const owned = owners.get(current) ?? []
+      owned.push(job)
+      owners.set(current, owned)
       // A subagent job runs in the direct child of the session that started it.
       current =
         parentID(current) ?? (job.kind === "subagent" && current === job.childSessionID ? job.sessionID : undefined)
     }
-    return false
   })
+  return owners
 }
 
 // A script moved to the background ends its execute call with the job's id; its first line of code names it.

@@ -1,6 +1,6 @@
 import type { JobInfo, ModelInfo, SessionMessageInfo } from "@opencode/client"
 import { describe, expect, test } from "bun:test"
-import { contextUsage, formatContextUsage, ownedJobs, scriptLabel } from "../../src/util/session"
+import { contextUsage, formatContextUsage, jobsBySession, scriptLabel } from "../../src/util/session"
 
 describe("util.session", () => {
   // Spec compaction-threshold-per-client, section 3: a chat at the point shows 100%.
@@ -44,7 +44,7 @@ describe("util.session", () => {
   })
 })
 
-test("ownedJobs follows a subagent job to its child when the child's parent is not loaded", () => {
+test("jobsBySession follows a subagent job to its child when the child's parent is not loaded", () => {
   const parents: Record<string, string> = { child: "session" }
   const jobs: JobInfo[] = [
     { kind: "codemode", id: "cm_grandchild", sessionID: "grandchild", status: "running", time: { started: 1 } },
@@ -59,12 +59,39 @@ test("ownedJobs follows a subagent job to its child when the child's parent is n
       time: { started: 1 },
     },
   ]
-  expect(ownedJobs(jobs, "child", (id) => parents[id]).map((job) => job.id)).toEqual(["sub_nested"])
-  expect(ownedJobs(jobs, "session", (id) => parents[id]).map((job) => job.id)).toEqual(["sub_nested"])
-  expect(ownedJobs(jobs, "grandchild", (id) => parents[id]).map((job) => job.id)).toEqual([
-    "cm_grandchild",
-    "sub_nested",
-  ])
+  const owned = jobsBySession(jobs, (id) => parents[id])
+  expect(owned.get("child")?.map((job) => job.id)).toEqual(["sub_nested"])
+  expect(owned.get("session")?.map((job) => job.id)).toEqual(["sub_nested"])
+  expect(owned.get("grandchild")?.map((job) => job.id)).toEqual(["cm_grandchild", "sub_nested"])
+  expect(owned.has("other")).toBe(false)
+})
+
+// Task 6aghfbm2zdq2: the subagent list asked every job's chain once per chat it listed, 26 x 234 x 3 parent lookups for
+// a Planner's list, 4 ms of the frame after Backspace. One walk per job asks each chain once.
+test("jobsBySession walks each job's chain once, however many chats ask", () => {
+  const parents: Record<string, string> = {}
+  const jobs: JobInfo[] = Array.from({ length: 26 }, (_, lead) => {
+    parents[`lead_${lead}`] = "planner"
+    return Array.from({ length: 9 }, (_, worker): JobInfo => {
+      parents[`worker_${lead}_${worker}`] = `lead_${lead}`
+      return {
+        kind: "codemode",
+        id: `cm_${lead}_${worker}`,
+        sessionID: `worker_${lead}_${worker}`,
+        status: "running",
+        time: { started: 1 },
+      }
+    })
+  }).flat()
+  const asked = { count: 0 }
+  const owned = jobsBySession(jobs, (id) => {
+    asked.count++
+    return parents[id]
+  })
+  expect(owned.get("planner")).toHaveLength(234)
+  expect(owned.get("lead_3")?.map((job) => job.id)).toEqual(Array.from({ length: 9 }, (_, worker) => `cm_3_${worker}`))
+  // Each chain is a worker, its lead and the Planner, whose parent is asked too.
+  expect(asked.count).toBe(234 * 3)
 })
 
 test("scriptLabel names a script by its first line of code, then its title", () => {

@@ -666,13 +666,10 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
     }),
   )
 
-  it.effect("502: upstream's schedule, 2, 4, 8, then every 10 s (with up to 20% jitter)", () =>
+  it.effect("a gateway's 502: upstream's schedule, 2, 4, 8, then every 10 s (with up to 20% jitter)", () =>
     Effect.gen(function* () {
-      const { decisions } = yield* answered(
-        "claude-test-1",
-        answer(502, JSON.stringify({ type: "error", error: { type: "api_error", message: "Bad gateway" } })),
-        6,
-      )
+      // Cloudflare's, while no connector is up: no JSON, nothing behind it answered.
+      const { decisions } = yield* answered("claude-test-1", answer(502, "error code: 502"), 6)
       const waited = delays(decisions)
       for (const [index, base] of [2, 4, 8, 10, 10, 10].entries()) {
         expect(waited[index]).toBeGreaterThanOrEqual(base * 0.8)
@@ -923,6 +920,118 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
       )
       expect(responses.decisions).toEqual([{ retry: false }])
       expect(responses.error.message).toContain(message)
+    }),
+  )
+})
+
+/**
+ * How often one request goes out in a row on the same answer, as a step or a compaction sends it: each attempt takes
+ * `attemptMs` before it fails, then the policy decides and the step waits what it decided. Returns the sends and how long
+ * they took from the first.
+ */
+const replayed = Effect.fn(function* (model: Model.Ref, failure: AIError, attemptMs: number) {
+  const decide = yield* SessionRunnerRetry.policy(Session.ID.make("ses_cpp_replay"))
+  const begun = yield* Clock.currentTimeMillis
+  let sends = 0
+  while (sends < 1_000) {
+    sends++
+    yield* TestClock.adjust(attemptMs)
+    const decision = yield* decide({
+      cause: failure,
+      error: toSessionError(failure),
+      agent: Agent.defaultID,
+      model,
+      hook: () => Effect.void,
+      retry: SessionRunnerRetry.isRetryable(failure),
+    })
+    if (!decision.retry) break
+    yield* TestClock.adjust(decision.delay)
+  }
+  return { sends, minutes: ((yield* Clock.currentTimeMillis) - begun) / 60_000 }
+})
+
+/** The first send and two retries: "a few tries" (task ppt0ytdffepp); the fix may settle on another number. */
+const MOST_SENDS = 3
+
+// Production's DeepSeek V4.1 Flash on Command Code, through CPP, replayed with the answers TheorySnap's openforge
+// stored (task ppt0ytdffepp). Each answer is the same for every send of the same request, as it was there.
+describe("the same answer to the same request, sent again (production, 20 Nov and 3 Dec 2026)", () => {
+  // 20 Nov: Command Code's own 502 on a body over its 32 MiB, after about 30 s, which CPP passes on as it came. The
+  // policy takes it for a CPP outage and sends the request again until 30 minutes from the first: 58 to 64 sends there,
+  // where each retry moved to CPP's other address and went at once; 47 here, with no other address.
+  it.effect("Command Code's 502 'Error processing stream start' goes out a few times, not for 30 minutes", () =>
+    Effect.gen(function* () {
+      const { model, failure } = yield* failed(
+        "gpt-test-1",
+        answering(answer(502, JSON.stringify({ error: { code: 400, message: "Error processing stream start" } }))),
+      )
+      const replay = yield* replayed(model, failure, 30_000)
+      expect(replay.sends).toBeLessThanOrEqual(MOST_SENDS)
+    }),
+  )
+
+  // 3 Dec: a compaction of a 25.5 MB chat with images; Command Code ends its stream about 35 s in, while the summary is
+  // being written, every time. CPP's stream ends with its error event; the policy sends it again 10 times.
+  it.effect("a stream ended with 'CommandCode stream ended before it finished' goes out a few times, not 11", () =>
+    Effect.gen(function* () {
+      const { model, failure } = yield* failed(
+        "gpt-test-1",
+        answering(
+          sse(...responsesStart, [
+            "error",
+            {
+              type: "error",
+              error: { message: "CommandCode stream ended before it finished", type: "upstream_error" },
+              sequence_number: 851,
+            },
+          ]),
+        ),
+      )
+      const replay = yield* replayed(model, failure, 35_000)
+      expect(replay.sends).toBeLessThanOrEqual(MOST_SENDS)
+    }),
+  )
+
+  // The count is of sends in a row that failed the same way.
+  const providers502 = answer(502, JSON.stringify({ error: { code: 400, message: "Error processing stream start" } }))
+  const providers500 = answer(500, JSON.stringify({ error: { message: "internal error", type: "server_error" } }))
+  const retried = (decisions: ReadonlyArray<{ readonly retry: boolean }>) => decisions.map((decision) => decision.retry)
+
+  it.effect("another failure between them starts the count again", () =>
+    Effect.gen(function* () {
+      const { model, failure } = yield* failed("gpt-test-1", answering(providers502))
+      const other = (yield* failed("gpt-test-1", answering(providers500))).failure
+      const { decisions } = yield* decided(model, [failure, failure, other, failure, failure, failure])
+      expect(retried(decisions)).toEqual([true, true, true, true, true, false])
+    }),
+  )
+
+  it.effect("a restarted step keeps counting", () =>
+    Effect.gen(function* () {
+      const { model, failure } = yield* failed("gpt-test-1", answering(providers502))
+      const before = yield* decided(model, [failure, failure])
+      expect(retried(before.decisions)).toEqual([true, true])
+      expect(before.progress.same?.sends).toBe(2)
+      expect((yield* decided(model, [failure], { from: before.progress })).decisions).toEqual([{ retry: false }])
+    }),
+  )
+
+  it.effect("a changed request starts the count again", () =>
+    Effect.gen(function* () {
+      const { model, failure } = yield* failed("gpt-test-1", answering(providers502))
+      const decide = yield* SessionRunnerRetry.policy(Session.ID.make("ses_cpp_changed"))
+      const send = decide({
+        cause: failure,
+        error: toSessionError(failure),
+        agent: Agent.defaultID,
+        model,
+        hook: () => Effect.void,
+        retry: SessionRunnerRetry.isRetryable(failure),
+      })
+      const decisions = [yield* send, yield* send]
+      decide.changed()
+      decisions.push(yield* send, yield* send, yield* send)
+      expect(retried(decisions)).toEqual([true, true, true, true, false])
     }),
   )
 })

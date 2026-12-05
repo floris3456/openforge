@@ -101,23 +101,49 @@ const CppDown = Schema.fromJsonString(
   }),
 )
 const decodeCppDown = Schema.decodeUnknownOption(CppDown)
+// An error in JSON: the provider's answer, which CPP passes on as it came, or CPP's own answer about the request.
+const ErrorAnswer = Schema.fromJsonString(Schema.Struct({ error: Schema.Unknown }))
+const decodeErrorAnswer = Schema.decodeUnknownOption(ErrorAnswer)
 
 /**
  * Whether a failure of a request to the CLIProxyPacer provider says that neither CPP nor the tunnel in front of it can
- * serve: a transport failure other than a timeout, a 502 or 504, or CPP's "CPP is down" 503 (its CLIENT-GUIDE,
- * "Answers a client gets back"). Not CPP's other 503s (`pacer_transient_wait`, `auth_unavailable`,
- * {@link noReachable}'s), nor a 429: CPP is there and says how long to wait, or not to loop. A timed-out attempt keeps
- * its own cap (`ModelRetry`), and a transport failure while reading cut a stream CPP had answered: the next request
- * says whether CPP is there.
+ * serve: a transport failure other than a timeout, CPP's "CPP is down" (a 503, or a 502 from a pair's standby that
+ * could not reach the active), or a 502 or 504 without an error in JSON, which a gateway in front of CPP answers when
+ * nothing behind it does (Cloudflare's "error code: 502"). Not a 502 or 504 with an error in JSON: that is the
+ * provider's, which CPP passes on, so the provider failed while CPP is there (Command Code's "Error processing stream
+ * start", task ppt0ytdffepp). Not CPP's other 503s (`pacer_transient_wait`, `auth_unavailable`, {@link noReachable}'s),
+ * nor a 429: CPP is there and says how long to wait, or not to loop. A timed-out attempt keeps its own cap
+ * (`ModelRetry`), and a transport failure while reading cut a stream CPP had answered: the next request says whether
+ * CPP is there.
  */
 export function outage(model: Model.Ref, failure: AIError) {
   if (model.providerID !== provider) return false
   const reason = failure.reason
   if (reason._tag === "Transport") return reason.code !== "Timeout" && reason.operation !== "read"
   const status = reason.http?.status
-  if (status === 502 || status === 504) return true
+  if (status === 502 || status === 504)
+    return (
+      reason.body === undefined ||
+      Option.isSome(decodeCppDown(reason.body)) ||
+      Option.isNone(decodeErrorAnswer(reason.body))
+    )
   if (status !== 503 || reason.body === undefined || noReachable(model, failure)) return false
   return Option.isSome(decodeCppDown(reason.body))
+}
+
+/**
+ * Whether a failure of a request to the CLIProxyPacer provider is one the same request, sent again unchanged, is likely
+ * to meet again: an error the provider or CPP answered about it, or a stream that failed. Not an {@link outage}, a
+ * timed-out or lost connection, nor an answer that says to wait: a rate limit, a provider that is overloaded or
+ * unavailable (429, 503, 529), no free login or none CPP can reach. Production's DeepSeek on Command Code sent one body
+ * 11 to 64 times on such failures (task ppt0ytdffepp).
+ */
+export function repeatable(model: Model.Ref, failure: AIError) {
+  if (model.providerID !== provider || outage(model, failure)) return false
+  const reason = failure.reason
+  if (reason._tag === "Transport" || reason._tag === "RateLimit") return false
+  const status = reason.http?.status
+  return status !== 429 && status !== 503 && status !== 529
 }
 
 // What CPP said before `no_reachable_account` (`pair_health.rs`, `cpp_down`): "CPP is down", for one model.

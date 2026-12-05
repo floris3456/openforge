@@ -95,10 +95,12 @@ export type Trigger =
    * `models` are its picks to write it, first choice first; the first one the chat can use writes it, else the chat's
    * own model. `cold`: the provider asked to compact the chat first because its prompt cache went cold and it is
    * large (CLIProxyPacer's 409 `cold`); only one of its picks writes it, so when the chat can use none it is skipped:
-   * compacting on the chat's own, dearer model is what the ask is meant to avoid. Either is always a summary, written
-   * by CLIProxyPacer or here, never a provider's native compaction, and a summary held from the background only when
-   * the model picked wrote it. Skipped before the chat's first finished step, when there is nothing to summarize but
-   * the prompt.
+   * compacting on the chat's own, dearer model is what the ask is meant to avoid. A pick whose summary fails
+   * (CLIProxyPacer refuses it for want of a free login, or of one it can reach, or the summary fails or is cut) hands
+   * the summary to the next pick the chat can use, each tried once; when the last fails too, the compaction fails.
+   * Either is always a summary, written by CLIProxyPacer or here, never a provider's native compaction, and a summary
+   * held from the background only when the model picked wrote it. Skipped before the chat's first finished step, when
+   * there is nothing to summarize but the prompt.
    */
   | {
       readonly reason: "move" | "cold"
@@ -108,8 +110,9 @@ export type Trigger =
 
 export type Outcome =
   /**
-   * Not compacted: automatic compaction is off, or `auto`'s context fits, or a `move` or `cold` came before the chat's
-   * first finished step, or none of a `cold` ask's models can be used.
+   * Not compacted: automatic compaction is off, or `auto`'s context fits, or the chat's last compaction failed and
+   * neither a prompt nor another model came since (`auto`), or a `move` or `cold` came before the chat's first finished
+   * step, or none of a `cold` ask's models can be used.
    */
   | { readonly status: "skipped" }
   | { readonly status: "completed" }
@@ -151,6 +154,8 @@ type Result = {
 
 type Failure = {
   readonly error: SessionError.Error
+  /** CLIProxyPacer refused a move's or a cold ask's pick for want of a free login, or of one it can reach. */
+  readonly refused?: boolean
 }
 
 type Prepared = Effect.Success<ReturnType<SessionModelRequest.Interface["compaction"]>>
@@ -368,7 +373,7 @@ export const layer = Layer.effect(
     /**
      * The model that writes the summary, and the request size it aims for: the compaction agent's model, else the
      * chat's. Picks (a move's or a cold ask's, or a compaction item's) replace the agent's: the first the chat can use,
-     * else the chat's model. `picked` says whether one of them was.
+     * else the chat's model. `picked` says whether one of them was, `rest` holds the picks after it.
      */
     const selectModel = Effect.fnUntraced(function* (
       context: SessionContext.Loaded,
@@ -377,7 +382,8 @@ export const layer = Layer.effect(
       picks?: ReadonlyArray<Model.Ref>,
     ) {
       let picked: SessionRunnerModel.Resolved | undefined
-      for (const pick of picks ?? []) {
+      let rest: ReadonlyArray<Model.Ref> = []
+      for (const [index, pick] of (picks ?? []).entries()) {
         // A pick names a model, not a variant: the chat's own model keeps the chat's variant, so the summary goes out
         // with the steps' effort and thinking and reads their cache; a changed effort misses every cached message.
         picked =
@@ -386,6 +392,7 @@ export const layer = Layer.effect(
           pick.providerID === context.model.ref.providerID
             ? context.model
             : yield* resolveModel(context, pick)
+        rest = picks?.slice(index + 1) ?? []
         if (picked) break
       }
       const agent = native || picks ? undefined : yield* agents.get(Agent.ID.make("compaction"))
@@ -396,8 +403,14 @@ export const layer = Layer.effect(
       const cap = Number.isFinite(ceiling)
         ? ceiling
         : calculateCeiling({ ...model.limit, context: UNKNOWN_WINDOW }, buffer)
-      return { context: model === context.model ? context : { ...context, model }, cap, picked: picked !== undefined }
+      return {
+        context: model === context.model ? context : { ...context, model },
+        cap,
+        picked: picked !== undefined,
+        rest: picked ? rest : [],
+      }
     })
+    type Selected = Effect.Success<ReturnType<typeof selectModel>>
 
     const compact = Effect.fn("SessionCompaction.compact")(function* (trigger: Trigger): Effect.fn.Return<Outcome> {
       const settings = state.get()
@@ -417,6 +430,10 @@ export const layer = Layer.effect(
         !due(context, calculateCeiling(context.model.limit, settings.buffer), trigger.estimate)
       )
         return { status: "skipped" }
+      // An automatic compaction that failed is not tried again before every following step, which would only grow its
+      // input by one step: not until the chat gets a prompt, or another model (task ppt0ytdffepp: one chat compacted
+      // before each step 33 times, 305 sends to Command Code). The step goes out without the summary meanwhile.
+      if (trigger.reason === "auto" && failedLast(context)) return { status: "skipped" }
       const native =
         trigger.reason !== "move" && trigger.reason !== "cold" && context.model.compaction?.type === "native"
       // Before the chat's first request, or right after a compaction, a summary would hold nothing a request carried:
@@ -437,70 +454,93 @@ export const layer = Layer.effect(
       if (trigger.reason === "cold" && !model.picked) return { status: "skipped" }
       // A chat on CLIProxyPacer: CLIProxyPacer writes the summary on a pick, else on the chat's own model, unless
       // openforge is to write it (spec cliproxypacer-server-summaries).
-      const writing = picks ? model.context : context
-      const pacer = yield* pacerWriter(trigger, writing)
+      const writing = (model: Selected) => (picks ? model.context : context)
+      const pacer = yield* pacerWriter(trigger, writing(model))
       const held = precomputed.get(context.session.id)
       precomputed.delete(context.session.id)
-      // The provider just rejected this context, so the estimate ran low; the first attempt already aims below it, on
-      // the scale the summary request is shrunk on.
-      const budget =
-        trigger.reason === "overflow"
-          ? Math.min(model.cap, Math.floor(total(promptSize(context, false)) * SHRINK_STEPS[0]))
-          : model.cap
 
-      const selected = model.context === context ? trigger : { ...trigger, context: model.context }
+      /** The summary written on `model`, with the trigger it was written for. */
+      const write = Effect.fnUntraced(function* (
+        model: Selected,
+        pacer: PacerSummaries.Decision | undefined,
+        held: Precomputed | undefined,
+      ) {
+        // The provider just rejected this context, so the estimate ran low; the first attempt already aims below it,
+        // on the scale the summary request is shrunk on.
+        const budget =
+          trigger.reason === "overflow"
+            ? Math.min(model.cap, Math.floor(total(promptSize(context, false)) * SHRINK_STEPS[0]))
+            : model.cap
+
+        const selected = model.context === context ? trigger : { ...trigger, context: model.context }
+        // A compaction whose item names the models to write it (CLIProxyPacer's compact notice, a move, a cold ask)
+        // takes a summary held from the background only when the model it picked wrote it, not the compaction agent's.
+        const usable =
+          pacer?.by !== "cliproxypacer" &&
+          held &&
+          (picks === undefined || sameRef(held.writer, model.context.model.ref))
+            ? held
+            : undefined
+        if (held && !usable) yield* Fiber.interrupt(held.fiber)
+        const swapped = usable ? yield* usePrecomputed(selected, usable, budget, native) : undefined
+        const compaction = swapped
+          ? Effect.succeed(swapped)
+          : native
+            ? compactNatively(selected, budget, settings.keep)
+            : summarize(selected, budget, settings.keep)
+        // CLIProxyPacer writes it, else openforge as above, the record saying who and why.
+        const by = (writer: SessionMessage.CompactionWriter) =>
+          compaction.pipe(Effect.map((result): Result => ({ ...result, writer })))
+        const written =
+          pacer?.by === "cliproxypacer"
+            ? writeOnPacer({ ...trigger, context: writing(model) }, budget, settings.keep).pipe(
+                Effect.catch((failure) =>
+                  "fallback" in failure ? by({ by: "openforge", fallback: failure.fallback }) : Effect.fail(failure),
+                ),
+              )
+            : pacer
+              ? by({ by: "openforge", ...(pacer.fallback ? { fallback: pacer.fallback } : {}) })
+              : compaction
+        // History rebuilds the recent part at every load, so the bound on an unread step's results is recorded once,
+        // here, for the chat's own model, which reads them next.
+        const bounded = (result: Result): Result =>
+          result.metadata?.[SessionRecentText.UNREAD] === undefined
+            ? result
+            : {
+                ...result,
+                metadata: {
+                  ...result.metadata,
+                  [SessionRecentText.UNREAD_CHARS]: unreadChars(
+                    context,
+                    Math.min(budget, calculateCeiling(context.model.limit, settings.buffer)),
+                    settings.keep,
+                  ),
+                },
+              }
+        const outcome = yield* written.pipe(
+          Effect.map(bounded),
+          Effect.catch((failure) => Effect.succeed(failure)),
+        )
+        return { selected, outcome }
+      })
+
       // The runner opened the manual compaction's message when it delivered the `/compact` item. An automatic one
       // opens here, before any wait, so a background summary still being written shows as a running compaction.
       if (trigger.reason !== "manual")
         yield* bus.publish(SessionEvent.Compaction.Started, { sessionID: context.session.id, reason: "auto" })
-      // A compaction whose item names the models to write it (CLIProxyPacer's compact notice, a move, a cold ask) takes
-      // a summary held from the background only when the model it picked wrote it, not the compaction agent's.
-      const usable =
-        pacer?.by !== "cliproxypacer" && held && (picks === undefined || sameRef(held.writer, model.context.model.ref))
-          ? held
-          : undefined
-      if (held && !usable) yield* Fiber.interrupt(held.fiber)
-      const swapped = usable ? yield* usePrecomputed(selected, usable, budget, native) : undefined
-      const compaction = swapped
-        ? Effect.succeed(swapped)
-        : native
-          ? compactNatively(selected, budget, settings.keep)
-          : summarize(selected, budget, settings.keep)
-      // CLIProxyPacer writes it, else openforge as above, the record saying who and why.
-      const by = (writer: SessionMessage.CompactionWriter) =>
-        compaction.pipe(Effect.map((result): Result => ({ ...result, writer })))
-      const written =
-        pacer?.by === "cliproxypacer"
-          ? writeOnPacer({ ...trigger, context: writing }, budget, settings.keep).pipe(
-              Effect.catch((failure) =>
-                "fallback" in failure ? by({ by: "openforge", fallback: failure.fallback }) : Effect.fail(failure),
-              ),
-            )
-          : pacer
-            ? by({ by: "openforge", ...(pacer.fallback ? { fallback: pacer.fallback } : {}) })
-            : compaction
-      // History rebuilds the recent part at every load, so the bound on an unread step's results is recorded once, here,
-      // for the chat's own model, which reads them next.
-      const bounded = (result: Result): Result =>
-        result.metadata?.[SessionRecentText.UNREAD] === undefined
-          ? result
-          : {
-              ...result,
-              metadata: {
-                ...result.metadata,
-                [SessionRecentText.UNREAD_CHARS]: unreadChars(
-                  context,
-                  Math.min(budget, calculateCeiling(context.model.limit, settings.buffer)),
-                  settings.keep,
-                ),
-              },
-            }
-      return yield* written.pipe(
-        Effect.matchEffect({
-          onSuccess: (result) => publish(selected, bounded(result)),
-          onFailure: (failure) => publish(selected, failure),
-        }),
-      )
+      let written = yield* write(model, pacer, held)
+      // A pick whose summary fails hands it to the next one the chat can use, each tried once, within the one ask the
+      // step answers: a pick CLIProxyPacer refuses for want of a login (its last one can go busy between the ask and
+      // the summary), or whose summary failed or was cut (task ppt0ytdffepp: Command Code cuts a large request's stream
+      // about 35 s in, before a long summary is written).
+      let rest = model.rest
+      while ("error" in written.outcome && written.outcome.error.type !== NOTHING_TO_COMPACT.error.type) {
+        const next = yield* selectModel(context, settings.buffer, native, rest)
+        if (!next.picked) break
+        rest = next.rest
+        written = yield* write(next, yield* pacerWriter(trigger, writing(next)), undefined)
+      }
+      return yield* publish(written.selected, written.outcome)
     })
 
     /**
@@ -997,6 +1037,7 @@ export const layer = Layer.effect(
 
         if (tooLarge && (request === prepared.request || request === shrink.history)) {
           asText = true
+          policy.changed()
           continue
         }
 
@@ -1010,16 +1051,17 @@ export const layer = Layer.effect(
           target = Math.floor(rejected * step)
           fit = target
           rejections++
+          policy.changed()
           continue
         }
 
         // CPP's ask is answered as well without the summary (the step goes out again, moved or cold), so its model
-        // having no free login, or none CPP can reach, is not waited out here.
+        // having no free login, or none CPP can reach, is not waited out here: the ask's next pick writes it, if any.
         if (
           (trigger.reason === "move" || trigger.reason === "cold") &&
           (PacerAnswers.noLogin(context.model.ref, cause) || PacerAnswers.noReachable(context.model.ref, cause))
         )
-          return yield* Effect.fail<Failure>({ error })
+          return yield* Effect.fail<Failure>({ error, refused: true })
 
         const decision = yield* policy({
           cause,
@@ -1781,4 +1823,18 @@ const estimateMedia = (mime: string, exact?: { readonly model: ImageFit.Model; r
 
 function sameRef(a: SessionContext.Loaded["model"]["ref"], b: SessionContext.Loaded["model"]["ref"]) {
   return a.id === b.id && a.providerID === b.providerID && a.variant === b.variant
+}
+
+/**
+ * The chat's last compaction failed (an interrupted one did not), no prompt has come since, and the chat is on the
+ * model its step before that compaction had.
+ */
+function failedLast(context: SessionContext.Loaded) {
+  const index = context.messages.findLastIndex((message) => message.type === "compaction")
+  const last = context.messages[index]
+  if (last?.type !== "compaction" || last.status !== "failed" || last.error.type === "compaction.interrupted")
+    return false
+  if (context.messages.slice(index + 1).some((message) => message.type === "user")) return false
+  const before = context.messages.slice(0, index).findLast((message) => message.type === "assistant")
+  return before?.type === "assistant" && sameRef(before.model, context.model.ref)
 }

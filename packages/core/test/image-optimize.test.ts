@@ -1,11 +1,22 @@
 import { describe, expect, test } from "bun:test"
-import { LLMClient, LLMEvent, Media, Message, ToolResultPart, type LLMRequest, type UserMessage } from "@opencode/ai/effect"
+import {
+  AIError,
+  LLMClient,
+  LLMEvent,
+  Media,
+  Message,
+  ToolResultPart,
+  UnknownProviderError,
+  type LLMRequest,
+  type UserMessage,
+} from "@opencode/ai/effect"
 import { AnthropicMessages, OpenAIChat, OpenAICompatibleResponses } from "@opencode/ai/protocols"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { EventSequenceTable } from "@opencode/core/event/sql"
 import { ImageBank } from "@opencode/core/image/bank"
 import { ImageBudget } from "@opencode/core/image/budget"
 import { ImageFit } from "@opencode/core/image/fit"
@@ -33,7 +44,8 @@ import { Money } from "@opencode/schema/money"
 import { Document, type Entry, Info } from "@opencode/schema/config"
 import type { Tool } from "@opencode/schema/tool"
 import { ImageTool } from "@opencode/core/tool/plugin/image"
-import { DateTime, Effect, Layer, Schema, Stream } from "effect"
+import { DateTime, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
 import { withEnv } from "./fixture/env"
 import { testEffect } from "./lib/effect"
@@ -329,12 +341,12 @@ describe("requests", () => {
       ImageFit.tokens(2212, 1659, opus),
     )
   })
-  test("deepseek-v4.1-flash: 600 images and 24 MiB of images a request, which leaves 8 MiB of Command Code's 32 MiB", () => {
-    expect(ImageFit.requestLimits(deepseek)).toEqual({ count: 600, bytes: 24 * MiB })
-    const history = [10 * MiB, 10 * MiB, 4 * MiB - 100, 200, 50].map((bytes) => Message.user([image(bytes)]))
+  test("deepseek-v4.1-flash: 600 images and 18 MiB of images a request, below the bodies Command Code cuts", () => {
+    expect(ImageFit.requestLimits(deepseek)).toEqual({ count: 600, bytes: 18 * MiB })
+    const history = [10 * MiB, 4 * MiB, 4 * MiB - 100, 200, 50].map((bytes) => Message.user([image(bytes)]))
     const sent = ImageBudget.bound(history, ImageFit.requestLimits(deepseek))
     expect(sent.slice(0, 3)).toEqual(history.slice(0, 3))
-    // Past 24 MiB, each is a note where it arrived, the small one after it too: nothing once sent changes.
+    // Past 18 MiB, each is a note where it arrived, the small one after it too: nothing once sent changes.
     expect(JSON.stringify(sent.slice(3)).match(/Image not shown/g)).toHaveLength(2)
   })
 
@@ -390,11 +402,17 @@ describe("which chats", () => {
   })
 })
 
-// The session store, projector, compaction and requests, with a model that answers every request with a summary.
+// The session store, projector, compaction and requests, with a model that answers every request with a summary, or
+// begins one and then fails with `cut` while it is set.
 let requests: LLMRequest[] = []
+let cut: AIError | undefined
 const client = Layer.mock(LLMClient.Service)({
   stream: (request: LLMRequest) => {
     requests.push(request)
+    if (cut)
+      return Stream.make(LLMEvent.textDelta({ id: "summary", text: "## Objective\n- the sum" })).pipe(
+        Stream.concat(Stream.fail(cut)),
+      )
     return Stream.make(
       LLMEvent.textDelta({ id: "summary", text: "## Objective\n- the summary" }),
       LLMEvent.finish({ reason: { normalized: "stop" } }),
@@ -476,6 +494,37 @@ const storeMessages = (sessionID: Session.ID, messages: readonly SessionMessage.
       .run()
       .pipe(Effect.orDie)
     yield* Bus.reserveSequence(db, sessionID, messages.length)
+  })
+
+/** Stores `messages` after what the chat holds, as later steps and prompts. */
+const appendMessages = (sessionID: Session.ID, messages: readonly SessionMessage.Info[]) =>
+  Effect.gen(function* () {
+    const db = (yield* Database.Service).db
+    const last = yield* db
+      .select({ seq: EventSequenceTable.seq })
+      .from(EventSequenceTable)
+      .where(eq(EventSequenceTable.aggregate_id, sessionID))
+      .get()
+      .pipe(Effect.orDie)
+    const from = last?.seq ?? 0
+    yield* db
+      .insert(SessionMessageTable)
+      .values(
+        messages.map((message, index) => {
+          const { id, type, ...data } = Schema.encodeSync(SessionMessage.Info)(message)
+          return {
+            id: SessionMessage.ID.make(id),
+            session_id: sessionID,
+            type,
+            seq: from + index + 1,
+            time_created: 0,
+            data,
+          }
+        }),
+      )
+      .run()
+      .pipe(Effect.orDie)
+    yield* Bus.reserveSequence(db, sessionID, from + messages.length)
   })
 
 const loaded = (
@@ -718,7 +767,7 @@ describe("before a step", () => {
   )
 })
 
-// DeepSeek's own limits, no test limits: what fills first is the 24 MiB of images, one image at most 270 × 1,024 bytes.
+// DeepSeek's own limits, no test limits: what fills first is the 18 MiB of images, one image at most 270 × 1,024 bytes.
 describe("before a step, deepseek-v4.1-flash", () => {
   const chat = { model: deepseekResolved, images: deepseek }
   const shot = (n: number, bytes: number) => ({
@@ -726,12 +775,12 @@ describe("before a step, deepseek-v4.1-flash", () => {
     data: "A".repeat(bytes),
   })
 
-  it.effect("the image that leaves less than one full-size image of the 24 MiB gets one warning", () =>
+  it.effect("the image that leaves less than one full-size image of the 18 MiB gets one warning", () =>
     withEnv({ OPENFORGE_TEST_IMAGE_LIMITS: undefined }, () =>
       Effect.gen(function* () {
         const session = yield* insertSession(Session.ID.make("ses_image_deepseek_warning"))
         // 300,000 bytes left: room for one more image of 276,480 (270 bytes × 1,024 tokens).
-        const first = [user("look"), toolImages([shot(1, 12 * MiB), shot(2, 12 * MiB - 300_000)])]
+        const first = [user("look"), toolImages([shot(1, 9 * MiB), shot(2, 9 * MiB - 300_000)])]
         const second = toolImages([shot(3, 30_000)])
         yield* storeMessages(session.id, [...first, second])
         const compaction = yield* SessionCompaction.Service
@@ -756,7 +805,7 @@ describe("before a step, deepseek-v4.1-flash", () => {
   )
 
   it.effect(
-    "an image past the 24 MiB compacts first; the summary is written from what was sent, the image follows",
+    "an image past the 18 MiB compacts first; the summary is written from what was sent, the image follows",
     () =>
       withEnv({ OPENFORGE_TEST_IMAGE_LIMITS: undefined }, () =>
         Effect.gen(function* () {
@@ -764,7 +813,7 @@ describe("before a step, deepseek-v4.1-flash", () => {
           const session = yield* insertSession(Session.ID.make("ses_image_deepseek_limit"))
           const messages = [
             user("look"),
-            toolImages([shot(1, 12 * MiB), shot(2, 12 * MiB - 100)]),
+            toolImages([shot(1, 9 * MiB), shot(2, 9 * MiB - 100)]),
             user("and this"),
             toolImages([shot(3, 200)]),
           ]
@@ -796,6 +845,84 @@ describe("before a step, deepseek-v4.1-flash", () => {
           expect(next.indexOf("the summary")).toBeLessThan(next.indexOf("[Image 3: shot.png"))
         }),
       ),
+  )
+})
+
+// Production, 3 Dec 2026 (task ppt0ytdffepp): a DeepSeek chat's images filled its requests, and Command Code cut every
+// summary of its 25.5 MB about 35 s in. Each compaction went out 11 times, and the chat compacted again before each of
+// its next steps, 33 times in 4 hours. The fake model replays it: it begins the summary, then CPP's error event.
+describe("before a step, a compaction that is cut every time", () => {
+  const shot = (n: number) => ({
+    line: `[Image ${n}: shot.webp, 10×10, shown at 10×10; see it again or zoom with image]`,
+    data: "A".repeat(400),
+  })
+  const chat = { model: deepseekResolved, images: deepseek }
+  const streamCut = new AIError({
+    reason: new UnknownProviderError({ message: "CommandCode stream ended before it finished" }),
+  })
+  /** A step of the chat's own model whose tool returned these images. */
+  const stepWith = (images: ReadonlyArray<{ line: string; data: string }>) => ({
+    ...toolImages(images),
+    model: deepseekResolved.ref,
+  })
+
+  it.effect("goes out 3 times, and not again before the next steps until a prompt comes", () =>
+    withEnv({ OPENFORGE_TEST_IMAGE_LIMITS: "3,1000000" }, () =>
+      Effect.gen(function* () {
+        requests = []
+        cut = streamCut
+        const session = yield* insertSession(Session.ID.make("ses_image_cut"))
+        yield* storeMessages(session.id, [
+          user("look"),
+          stepWith([shot(1), shot(2), shot(3)]),
+          user("and this"),
+          stepWith([shot(4)]),
+        ])
+        const compaction = yield* SessionCompaction.Service
+        const bus = yield* Bus.Service
+        const inbox = yield* SessionInbox.Service
+        const store = yield* SessionStore.Service
+        // The check before a step, on the chat as stored, with the clock moved past every retry's wait.
+        const beforeStep = Effect.gen(function* () {
+          const messages = yield* store.context(session.id)
+          const fiber = yield* ImageBudget.before({
+            loaded: loaded(session, messages, chat),
+            estimate: { measured: 0, estimated: 0 },
+            compaction,
+            bus,
+            inbox,
+          }).pipe(Effect.forkChild({ startImmediately: true }))
+          for (let tick = 0; tick < 60; tick++) {
+            yield* Effect.yieldNow
+            yield* TestClock.adjust("15 seconds")
+          }
+          return yield* Fiber.join(fiber)
+        })
+
+        // Not compacted: the step goes out with the fourth image left out.
+        expect(yield* beforeStep).toBe(false)
+        expect(requests).toHaveLength(3)
+        expect((yield* store.context(session.id)).at(-1)).toMatchObject({ type: "compaction", status: "failed" })
+
+        // The next steps add an image each: no compaction before them.
+        yield* appendMessages(session.id, [stepWith([shot(5)])])
+        expect(yield* beforeStep).toBe(false)
+        yield* appendMessages(session.id, [stepWith([shot(6)])])
+        expect(yield* beforeStep).toBe(false)
+        expect(requests).toHaveLength(3)
+
+        // A prompt: the chat tries once more, again at most 3 sends.
+        yield* appendMessages(session.id, [user("go on"), stepWith([shot(7)])])
+        expect(yield* beforeStep).toBe(false)
+        expect(requests).toHaveLength(6)
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            cut = undefined
+          }),
+        ),
+      ),
+    ),
   )
 })
 
@@ -864,13 +991,13 @@ describe("other chats", () => {
   )
 
   it.effect(
-    "a deepseek-v4.1-flash chat never cuts one either: images past its 24 MiB are notes where they arrive",
+    "a deepseek-v4.1-flash chat never cuts one either: images past its 18 MiB are notes where they arrive",
     () =>
       withEnv({ OPENFORGE_TEST_IMAGE_LIMITS: undefined }, () =>
         Effect.gen(function* () {
           const session = yield* insertSession(Session.ID.make("ses_image_deepseek_request"))
           const prepared = yield* SessionModelRequest.Service
-          const messages = Array.from({ length: 6 }, () => Message.user([image(5 * MiB)]))
+          const messages = Array.from({ length: 6 }, () => Message.user([image(4 * MiB)]))
           const sent = (yield* prepared.primary({
             session,
             agent: Agent.defaultID,

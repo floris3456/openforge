@@ -692,11 +692,15 @@ export const Notice = Schema.Struct({
 /**
  * Whether an answer says no login is free for the model: CPP's (and CLIProxyAPI's) `503 auth_unavailable`, every account
  * that could serve it resting, or `429 model_cooldown`, every one at its quota; not `auth_not_found` (none serves it)
- * nor the terminal `upstream_authentication_required`. `text` is the answer's body, else its message.
+ * nor the terminal `upstream_authentication_required`. `text` is the answer's body, else its message. CPP's Messages
+ * route gives `model_cooldown` as Anthropic's `rate_limit_error` with its message alone: "All credentials for model …
+ * are cooling down".
  */
 export function noFreeLogin(status: number | undefined, text: string) {
   if (status === 503) return text.includes("auth_unavailable") && !text.includes("upstream_authentication_required")
-  return status === 429 && text.includes("model_cooldown")
+  return (
+    status === 429 && (text.includes("model_cooldown") || /All credentials for model .+ are cooling down/.test(text))
+  )
 }
 
 /** The connection's state changed. */

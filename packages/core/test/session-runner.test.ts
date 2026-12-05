@@ -820,6 +820,28 @@ const pacerColdAsk = (models: readonly string[] = []) => {
     }),
   })
 }
+/** CPP's answer when no login is free for the model (`auth_unavailable`), as the route's executor turns it. */
+const pacerNoLogin = () => {
+  const body = JSON.stringify({
+    error: {
+      message: "auth_unavailable: no auth available (providers=deepseek, model=recovery)",
+      type: "server_error",
+      code: "internal_server_error",
+    },
+  })
+  return new AIError({
+    reason: classifyProviderFailure({
+      message: `HTTP 503: ${body}`,
+      status: 503,
+      rawBody: body,
+      http: new HttpContext({
+        url: "https://cpp.test/v1/chat/completions",
+        status: 503,
+        headers: { "retry-after": "30" },
+      }),
+    }),
+  })
+}
 const pacedModel = LanguageModel.make({ id: "recovery", provider: "cliproxypacer", route: OpenAIChat.route })
 const summaryPrompts = [SessionCompaction.buildPrompt(false), SessionCompaction.buildPrompt(true)]
 const isSummaryRequest = (request: LLMRequest) => summaryPrompts.includes(userTexts(request).at(-1) ?? "")
@@ -4706,6 +4728,99 @@ describe("SessionRunnerLLM", () => {
     expect(yield* s.context).toContainEqual(expect.objectContaining({ type: "compaction", status: "failed" }))
     expect((yield* s.context).at(-1)).toMatchObject({ type: "assistant", finish: "stop" })
   })
+
+  // Task r81s5r56h94w: a pick whose last login went busy between the ask and the summary.
+  scenario(
+    "writes a cold ask's summary on its next pick when CLIProxyPacer has no free login for the first",
+    function* (s) {
+      yield* setupOverflowRecovery(s)
+      s.currentModel = pacedModel
+      // `cold-pick` is a model of CLIProxyPacer's the chat can use; `replacement` writes it.
+      yield* s.llm.push(
+        Stream.fail(pacerColdAsk(["cold-pick", "replacement"])),
+        Stream.fail(pacerNoLogin()),
+        TestLLM.text("## Objective\n- Cold summary", "text-next-pick-summary"),
+        TestLLM.text("Continued", "text-after-next-pick"),
+      )
+      yield* s.runPrompt("Continue")
+
+      expect(s.requests.map(isSummaryRequest)).toEqual([false, true, true, false])
+      expect(s.requests.map((request) => request.model)).toEqual([pacedModel, pacedModel, replacementModel, pacedModel])
+      expect(userTexts(s.requests[3])[0]).toContain("<summary>\n## Objective\n- Cold summary\n</summary>")
+      expect(yield* s.context).toMatchObject([
+        { type: "compaction", status: "completed", model: expect.objectContaining({ id: "replacement" }) },
+        { type: "user", text: "Continue" },
+        { type: "assistant", finish: "stop" },
+      ])
+      expect(yield* recordedEventTypes(sessionID)).not.toContain(Bus.versionedType(SessionEvent.RetryScheduled.type, 1))
+    },
+  )
+
+  scenario("sends the step again uncompacted when CLIProxyPacer has no free login for any pick", function* (s) {
+    yield* setupOverflowRecovery(s)
+    s.currentModel = pacedModel
+    yield* s.llm.push(
+      Stream.fail(pacerColdAsk(["cold-pick", "other-pick"])),
+      Stream.fail(pacerNoLogin()),
+      Stream.fail(pacerNoLogin()),
+      TestLLM.text("Continued from the history", "text-after-every-pick"),
+    )
+    yield* s.runPrompt("Continue")
+
+    // Each pick once, without a wait, then the step from the history, as when the one pick was refused.
+    expect(s.requests.map(isSummaryRequest)).toEqual([false, true, true, false])
+    expect(userTexts(s.requests[3])).toEqual(userTexts(s.requests[0]))
+    expect(yield* s.context).toContainEqual(expect.objectContaining({ type: "compaction", status: "failed" }))
+    expect((yield* s.context).at(-1)).toMatchObject({ type: "assistant", finish: "stop" })
+    expect(yield* recordedEventTypes(sessionID)).not.toContain(Bus.versionedType(SessionEvent.RetryScheduled.type, 1))
+  })
+
+  // Task ppt0ytdffepp: Command Code cut every summary of a large chat about 35 s in, and the ask's next pick was never
+  // tried. The first pick's summary goes out 3 times (`SessionRunnerRetry.MOST_SENDS`), then the next pick writes it.
+  scenario(
+    "writes a cold ask's summary on its next pick when the first pick's summary is cut every time",
+    function* (s) {
+      yield* setupOverflowRecovery(s)
+      s.currentModel = pacedModel
+      const cut = () =>
+        TestLLM.failAfter(
+          new AIError({ reason: new UnknownProviderError({ message: "CommandCode stream ended before it finished" }) }),
+          LLMEvent.textStart({ id: "text-cut-summary" }),
+          LLMEvent.textDelta({ id: "text-cut-summary", text: "## Objective\n- Co" }),
+        )
+      yield* s.llm.push(
+        Stream.fail(pacerColdAsk(["cold-pick", "replacement"])),
+        cut(),
+        cut(),
+        cut(),
+        TestLLM.text("## Objective\n- Cold summary", "text-cut-pick-summary"),
+        TestLLM.text("Continued", "text-after-cut-pick"),
+      )
+      const run = yield* s.runPrompt("Continue").pipe(Effect.forkChild)
+      // Past each wait between the summary's sends.
+      for (let tick = 0; tick < 40; tick++) {
+        yield* Effect.yieldNow
+        yield* TestClock.adjust("5 seconds")
+      }
+      yield* Fiber.join(run)
+
+      expect(s.requests.map(isSummaryRequest)).toEqual([false, true, true, true, true, false])
+      expect(s.requests.map((request) => request.model)).toEqual([
+        pacedModel,
+        pacedModel,
+        pacedModel,
+        pacedModel,
+        replacementModel,
+        pacedModel,
+      ])
+      expect(userTexts(s.requests[5])[0]).toContain("<summary>\n## Objective\n- Cold summary\n</summary>")
+      expect(yield* s.context).toMatchObject([
+        { type: "compaction", status: "completed", model: expect.objectContaining({ id: "replacement" }) },
+        { type: "user", text: "Continue" },
+        { type: "assistant", finish: "stop" },
+      ])
+    },
+  )
 
   scenario(
     "counts cold asks and move asks together, three in one step, then shows CLIProxyPacer's refusal",

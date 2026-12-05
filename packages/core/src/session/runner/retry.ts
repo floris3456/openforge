@@ -42,7 +42,17 @@ export interface Decision {
 export interface Progress extends ModelRetry.Progress {
   readonly outageSince?: number
   readonly noLoginUntil?: number
+  /** The run of sends in a row that failed the same way, by the failure's type, status and message. */
+  readonly same?: { readonly failure: string; readonly sends: number }
 }
+
+/**
+ * On the CLIProxyPacer provider, how many times one request goes out in a row when it fails the same way each time
+ * ({@link PacerAnswers.repeatable}), with the schedule's gaps between them; then the failure goes to the chat. Another
+ * failure, or a changed request (`changed`), starts the count again. Production's DeepSeek on Command Code sent one
+ * body 11 to 64 times (task ppt0ytdffepp).
+ */
+export const MOST_SENDS = 3
 
 /**
  * The longest wait for a free login before the step asks CPP again, whatever its `Retry-After` said: a login can come
@@ -65,10 +75,17 @@ export const policy = (sessionID: SessionSchema.ID, from?: Progress, endpoints?:
     let badGateway = false
     let outageSince = from?.outageSince
     let noLoginUntil = from?.noLoginUntil
+    let same = from?.same
     const decide = (input: Input) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
         const gateway = PacerAnswers.badGateway(input.model, input.cause)
+        const failure = `${input.error.type}\n${input.error.status ?? ""}\n${input.error.message}`
+        same =
+          input.retry && PacerAnswers.repeatable(input.model, input.cause)
+            ? { failure, sends: same?.failure === failure ? same.sends + 1 : 1 }
+            : undefined
+        if (same && same.sends >= MOST_SENDS) return { retry: false as const }
         outageSince = input.retry && PacerAnswers.outage(input.model, input.cause) ? (outageSince ?? now) : undefined
         // No free login, or none that can be reached from CPP's instance: the wait is the Retry-After or NO_LOGIN_WAIT,
         // whichever is shorter, and the tries before the first such answer's Retry-After ends are free; past it they
@@ -116,7 +133,13 @@ export const policy = (sessionID: SessionSchema.ID, from?: Progress, endpoints?:
           ...(noLogin ? { login: input.model } : {}),
         }
       })
-    return Object.assign(decide, { progress: (): Progress => ({ ...retry.progress(), outageSince, noLoginUntil }) })
+    return Object.assign(decide, {
+      progress: (): Progress => ({ ...retry.progress(), outageSince, noLoginUntil, same }),
+      /** The request changed: its next failure starts a new run of {@link MOST_SENDS}. */
+      changed: () => {
+        same = undefined
+      },
+    })
   })
 
 /**
@@ -186,6 +209,7 @@ export const make = (
                 timeouts: progress.timeouts,
                 outageSince: progress.outageSince,
                 noLoginUntil: progress.noLoginUntil,
+                same: progress.same,
                 at,
                 error: input.error,
               }),

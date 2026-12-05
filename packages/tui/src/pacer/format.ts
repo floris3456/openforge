@@ -400,13 +400,16 @@ const PER_LINE = 3
 /** The narrowest strip that gives a time in two units. */
 const TWO_UNITS = 15
 
-type Mark = "in use" | "last used" | "next" | "forced"
-const MARKS: Record<Mark, { readonly text: string; readonly ink: UsageInk }> = {
+/** The marks, in the legend's order; a forced move's by when it comes, its word telling now and soon apart. */
+const MARKS = {
   "in use": { text: "●", ink: "success" },
   "last used": { text: "●", ink: "info" },
   next: { text: "›", ink: "info" },
-  forced: { text: "»", ink: "warning" },
-}
+  "forced now": { text: "»", ink: "warning" },
+  "forced soon": { text: "»", ink: "warning" },
+  "forced later": { text: "»", ink: "muted" },
+} as const satisfies Record<string, { readonly text: string; readonly ink: UsageInk }>
+type Mark = keyof typeof MARKS
 
 /**
  * The strips of a group whose blocks have at most `count` windows, on lines `width` wide (section 3): as many on a line
@@ -446,12 +449,18 @@ export function usageSection(input: {
     if (chat === undefined) return []
     const identity: Mark[] =
       input.serving !== undefined && sameAccount(input.serving, account) ? [input.running ? "in use" : "last used"] : []
-    const own: Mark[] =
-      chat.forceUse?.account === account.alias
-        ? [...identity, "forced"]
-        : chat.nextUse?.account === account.alias
-          ? [...identity, "next"]
-          : identity
+    const at = (move: { readonly account: string; readonly accountID?: string } | undefined) =>
+      move !== undefined &&
+      (move.accountID !== undefined && account.id !== undefined
+        ? move.accountID === account.id
+        : move.account === account.alias)
+    const forced = chat.forceUse !== undefined && at(chat.forceUse) ? chat.forceUse.when : undefined
+    // A forced move now goes where the next step goes: its mark alone says so.
+    const own: Mark[] = [
+      ...identity,
+      ...(at(chat.nextUse) && forced !== "now" ? (["next"] as const) : []),
+      ...(forced !== undefined ? ([`forced ${forced}`] as const) : []),
+    ]
     for (const mark of own) shown.add(mark)
     return own
   }
@@ -472,7 +481,7 @@ export function usageSection(input: {
     )
   if (input.asOf !== undefined)
     return [title(textCells(`as of ${clockTime(input.asOf)}`, "faint")), ...body].map((line) => spans(line, true))
-  const legend = (["in use", "last used", "next", "forced"] as const)
+  const legend = (Object.keys(MARKS) as Mark[])
     .filter((mark) => shown.has(mark))
     .flatMap((mark, index) => [
       ...(index > 0 ? blank(2) : []),

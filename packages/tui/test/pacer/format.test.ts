@@ -838,7 +838,7 @@ describe("the sidebar's usage meters (spec cliproxypacer-usage-meters)", () => {
           nextUse: { account: "b", reason: "x" },
         })
         const moved = marks({ serving: pair[0], chat: forced, running: true })
-        expect(moved.lines[0]).toBe("Usage              ● in use  » forced")
+        expect(moved.lines[0]).toBe("Usage          ● in use  » forced now")
         expect([moved.lines[3], moved.inks[3]]).toEqual(["» ▒62%▒▒▒▒▒▒1h 20m", "W  BBB      bb bbb"])
         const stays = chat({ ...view, nextUse: { account: "a", reason: "cold_stay" } })
         expect(marks({ serving: pair[0], chat: stays, running: true })).toEqual({
@@ -865,14 +865,109 @@ describe("the sidebar's usage meters (spec cliproxypacer-usage-meters)", () => {
         ])
       })
 
+      // CPP names where a forced move would go whenever another account could take the chat (its owner's choice of
+      // 2026-11-11, "Earlier warning, always shown"), now, soon or later. One account at a time: the legend's word says
+      // which.
+      test("» where a forced move would go: warning now and soon, the legend's word telling them apart; muted later", () => {
+        const at = (when: "now" | "soon" | "later") =>
+          marks({ serving: pair[0], chat: chat({ ...view, forceUse: { account: "b", accountID: "id-b", when } }) })
+        expect(at("now")).toMatchObject({
+          lines: [
+            "Usage       ● last used  » forced now",
+            "Claude          5h",
+            "● ▒62%▒▒▒▒▒▒1h·20m·",
+            "» ▒62%▒▒▒▒▒▒1h 20m",
+          ],
+          inks: [
+            "BBBBB       i mmmm mmmm  w mmmmmm mmm",
+            "BBBBBB          mm",
+            "I  BBB      bb bbb",
+            "W  BBB      bb bbb",
+          ],
+        })
+        expect(at("soon")).toMatchObject({
+          lines: [
+            "Usage      ● last used  » forced soon",
+            "Claude          5h",
+            "● ▒62%▒▒▒▒▒▒1h·20m·",
+            "» ▒62%▒▒▒▒▒▒1h 20m",
+          ],
+          inks: [
+            "BBBBB      i mmmm mmmm  w mmmmmm mmmm",
+            "BBBBBB          mm",
+            "I  BBB      bb bbb",
+            "W  BBB      bb bbb",
+          ],
+        })
+        expect(at("later")).toMatchObject({
+          lines: [
+            "Usage     ● last used  » forced later",
+            "Claude          5h",
+            "● ▒62%▒▒▒▒▒▒1h·20m·",
+            "» ▒62%▒▒▒▒▒▒1h 20m",
+          ],
+          inks: [
+            "BBBBB     i mmmm mmmm  m mmmmmm mmmmm",
+            "BBBBBB          mm",
+            "I  BBB      bb bbb",
+            "M  BBB      bb bbb",
+          ],
+        })
+      })
+
+      test("›» where a forced move would go soon or later is also where the chat moves once cold; » alone now", () => {
+        const both = (when: "now" | "soon" | "later") =>
+          marks({
+            serving: pair[0],
+            running: true,
+            chat: chat({
+              ...view,
+              nextUse: { account: "b", accountID: "id-b", reason: "cold_move" },
+              forceUse: { account: "b", accountID: "id-b", when },
+            }),
+          })
+        expect(both("soon").lines[0]).toBe("Usage ● in use  › next  » forced soon")
+        expect([both("soon").lines[3], both("soon").inks[3]]).toEqual(["›»▒62%▒▒▒▒▒▒1h 20m", "IW BBB      bb bbb"])
+        expect([both("later").lines[3], both("later").inks[3]]).toEqual(["›»▒62%▒▒▒▒▒▒1h 20m", "IM BBB      bb bbb"])
+        // Now, CPP's next account is the forced one: the next step moves there.
+        expect(both("now").lines[0]).toBe("Usage          ● in use  » forced now")
+        expect([both("now").lines[3], both("now").inks[3]]).toEqual(["» ▒62%▒▒▒▒▒▒1h 20m", "W  BBB      bb bbb"])
+      })
+
+      test("on the one of two logins of one alias that CPP names by its ID; by the alias without an ID", () => {
+        const logins = [
+          account("a", "claude"),
+          account("b", "claude", { id: "id-b1" }),
+          account("b", "claude", { id: "id-b2" }),
+        ]
+        const rows = (forceUse: { account: string; accountID?: string }) =>
+          preview(
+            section({
+              accounts: logins,
+              serving: logins[0],
+              chat: chat({ ...view, forceUse: { ...forceUse, when: "later" } }),
+            }),
+          )
+            .slice(2)
+            .map((line) => line.slice(0, 2))
+        expect(rows({ account: "b", accountID: "id-b2" })).toEqual(["● ", "  ", "» "])
+        expect(rows({ account: "b" })).toEqual(["● ", "» ", "» "])
+      })
+
       test("the legend on a line of its own under the groups when it doesn't fit beside the title", () => {
         const all = chat({
           ...view,
           nextUse: { account: "b", reason: "cold_move" },
           forceUse: { account: "b", when: "now" },
         })
-        // At 37 the longest legend still fits: `● last used  › next` or `● last used  » forced`.
-        expect(marks({ serving: pair[0], chat: all }).lines[0]).toBe("Usage           ● last used  » forced")
+        expect(marks({ serving: pair[0], chat: all }).lines[0]).toBe("Usage       ● last used  » forced now")
+        // At 37, the next account and a forced move later on it, the chat's account served last: 35 cells of legend.
+        const later = marks({
+          serving: pair[0],
+          chat: chat({ ...all, forceUse: { account: "b", when: "later" } }),
+        })
+        expect([later.lines[0], later.lines.at(-1)]).toEqual(["Usage", "● last used  › next  » forced later"])
+        expect(later.inks.at(-1)).toBe("i mmmm mmmm  i mmmm  m mmmmmm mmmmm")
         const next = chat({ ...view, nextUse: { account: "b", reason: "cold_move" } })
         const narrow = marks({ serving: pair[0], chat: next }, 24)
         expect(narrow.lines).toEqual([

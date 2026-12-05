@@ -130,7 +130,7 @@ export const make = (
       body,
       endpoint: Endpoint.path(url.toString()),
       auth: route.auth,
-      encodeBody: Schema.encodeSync(Schema.fromJsonString(Body)),
+      encodeBody: (body) => ProviderShared.encodeJsonInSlices(Schema.encodeSync(Body)(body)),
     })
     const post = yield* ProviderShared.jsonPostEffect({
       url: parts.url,

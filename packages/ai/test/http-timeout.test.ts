@@ -15,14 +15,23 @@ const model = openai.chat("gpt-4.1-mini")
 const video = BytePlus.configure({ baseURL: "https://api.byteplus.test/v3", apiKey: "test" }).video("seedance-1-5")
 const SSE = { headers: { "content-type": "text/event-stream" } }
 
-const silentServer = dynamicResponse(() => Effect.never)
+// A request gives the event loop turns while it is prepared and encoded, so a test moves the clock only once the
+// request reached the server (`sent`), its timeouts armed.
+const silentServer = Effect.map(Deferred.make<void>(), (sent) => ({
+  sent,
+  layer: dynamicResponse(() => Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never))),
+}))
 const silentClients = AIClient.layerWith(RequestExecutor.layer.pipe(Layer.provide(handlerLayer(() => Effect.never))))
 
-const slowHeadersServer = dynamicResponse((input) =>
-  Effect.sleep("10 minutes").pipe(
-    Effect.as(input.respond(sseEvents(deltaChunk({ role: "assistant", content: "Hi" }), finishChunk("stop")), SSE)),
+const slowHeadersServer = Effect.map(Deferred.make<void>(), (sent) => ({
+  sent,
+  layer: dynamicResponse((input) =>
+    Deferred.succeed(sent, undefined).pipe(
+      Effect.andThen(Effect.sleep("10 minutes")),
+      Effect.as(input.respond(sseEvents(deltaChunk({ role: "assistant", content: "Hi" }), finishChunk("stop")), SSE)),
+    ),
   ),
-)
+}))
 
 // Sends one chunk, then stalls until `resume` releases the rest of the body.
 const stalledServer = Effect.gen(function* () {
@@ -56,11 +65,14 @@ const stalledServer = Effect.gen(function* () {
 describe("HTTP transport timeouts", () => {
   it.effect("fails when response headers take longer than five minutes", () =>
     Effect.gen(function* () {
+      const server = yield* silentServer
       const fiber = yield* LLMClient.generate(ai.request({ model, prompt: "Hello" })).pipe(
-        Effect.provide(silentServer),
+        Effect.provide(server.layer),
         Effect.flip,
         Effect.forkChild({ startImmediately: true }),
       )
+      yield* Deferred.await(server.sent)
+      yield* Effect.yieldNow
       yield* TestClock.adjust("5 minutes")
       const error = yield* Fiber.join(fiber)
 
@@ -93,11 +105,14 @@ describe("HTTP transport timeouts", () => {
 
   it.effect("applies a configured header timeout", () =>
     Effect.gen(function* () {
+      const server = yield* silentServer
       const fiber = yield* LLMClient.generate(ai.request({ model, prompt: "Hello", timeout: { headers: 1_000 } })).pipe(
-        Effect.provide(silentServer),
+        Effect.provide(server.layer),
         Effect.flip,
         Effect.forkChild({ startImmediately: true }),
       )
+      yield* Deferred.await(server.sent)
+      yield* Effect.yieldNow
       yield* TestClock.adjust("1 second")
       const error = yield* Fiber.join(fiber)
 
@@ -107,10 +122,13 @@ describe("HTTP transport timeouts", () => {
 
   it.effect("disables the header timeout with false", () =>
     Effect.gen(function* () {
+      const server = yield* slowHeadersServer
       const fiber = yield* LLMClient.generate(ai.request({ model, prompt: "Hello", timeout: { headers: false } })).pipe(
-        Effect.provide(slowHeadersServer),
+        Effect.provide(server.layer),
         Effect.forkChild({ startImmediately: true }),
       )
+      yield* Deferred.await(server.sent)
+      yield* Effect.yieldNow
       yield* TestClock.adjust("10 minutes")
       const response = yield* Fiber.join(fiber)
 
@@ -152,9 +170,12 @@ describe("HTTP transport timeouts", () => {
 
   it.effect("bounds the header wait by a shorter whole-request timeout", () =>
     Effect.gen(function* () {
+      const server = yield* silentServer
       const fiber = yield* LLMClient.generate(
         ai.request({ model, prompt: "Hello", timeout: { total: 1_000, headers: false } }),
-      ).pipe(Effect.provide(silentServer), Effect.flip, Effect.forkChild({ startImmediately: true }))
+      ).pipe(Effect.provide(server.layer), Effect.flip, Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(server.sent)
+      yield* Effect.yieldNow
       yield* TestClock.adjust("1 second")
       const error = yield* Fiber.join(fiber)
 

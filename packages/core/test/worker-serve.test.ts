@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
+import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { MachineExtension } from "../src/machine/extension"
@@ -453,6 +454,153 @@ describe("worker over its socket", () => {
       while (Date.now() < deadline && (await fs.exists(socket))) await Bun.sleep(20)
       expect(await fs.exists(socket)).toBe(false)
     }
+  })
+})
+
+// openforge: an upgraded service links to its own release's daemon; the commands the earlier release's daemon still runs
+// for it are taken up by id and relayed, the earlier daemon serving them until they end (task gta1kpk48peq).
+describe("a worker taking up an earlier release's commands", () => {
+  const SERVICE = "0123456789ab"
+
+  /** A daemon on `file`, as `WorkerServe.main` serves one, with a command started by its own (now gone) service. */
+  const earlier = async (file: string, argv: ReadonlyArray<string>) => {
+    const worker = WorkerServe.make()
+    const sockets = new Set<net.Socket>()
+    const server = net.createServer((socket) => {
+      sockets.add(socket)
+      socket.on("close", () => sockets.delete(socket))
+      WorkerServe.serveSocket(worker, socket)
+    })
+    await new Promise<void>((resolve) => server.listen(file, resolve))
+    const own = link()
+    const served = worker.connect(own.end)
+    const run = ProcessID.make(`shell-${crypto.randomUUID()}`)
+    served.receive({ type: "start", id: run, argv: [...argv], cwd: os.tmpdir(), env: {}, stdin: false })
+    await own.until(is("output", (message) => message.id === run))
+    served.closed()
+    return {
+      worker,
+      run,
+      linked: () => sockets.size,
+      close: () => {
+        sockets.forEach((socket) => socket.destroy())
+        server.close()
+      },
+    }
+  }
+
+  /** Runs `body` with the daemons' folder in a temp folder of its own. */
+  const inFolder = async (body: (folder: string, tmp: string) => Promise<void>) => {
+    await using tmp = await tmpdir()
+    const folder = path.join(tmp.path, "w")
+    await fs.mkdir(folder, { mode: 0o700 })
+    const before = process.env.OPENFORGE_WORKER_DIR
+    process.env.OPENFORGE_WORKER_DIR = folder
+    try {
+      await body(folder, tmp.path)
+    } finally {
+      if (before === undefined) delete process.env.OPENFORGE_WORKER_DIR
+      else process.env.OPENFORGE_WORKER_DIR = before
+    }
+  }
+
+  const waitFor = async (check: () => boolean, what: string) => {
+    const deadline = Date.now() + 10_000
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+      await Bun.sleep(10)
+    }
+  }
+
+  test("takes up the same service's command, relays its output and end, and through a dropped link, then lets go", async () => {
+    await inFolder(async (_folder, tmp) => {
+      const go = path.join(tmp, "go")
+      const old = await earlier(WorkerPaths.files("1.0.0", SERVICE).socket, [
+        "sh",
+        "-c",
+        `printf before; while [ ! -e ${go} ]; do sleep 0.02; done; printf after`,
+      ])
+      const worker = WorkerServe.make({ version: "2.0.0", service: SERVICE })
+      const wire = link()
+      const served = worker.connect(wire.end)
+      expect((wire.messages[0] as Hello).processes).toEqual([])
+      const missing = ProcessID.make("shell-nowhere")
+      served.receive({ type: "x-adopt", req: 7, ids: [old.run, missing] })
+      expect(await wire.until(is("x-adopted", (message) => message.req === 7))).toMatchObject({
+        processes: [{ id: old.run, state: "running", bytes: 6 }],
+      })
+      expect(worker.idle()).toBe(false)
+      served.receive({ type: "attach", id: old.run, from: 0 })
+      await wire.until(is("output", (message) => message.id === old.run))
+      expect(text(wire.messages, old.run)).toBe("before")
+
+      // The link drops; the next one finds the command in the hello and is served from where it asks.
+      served.closed()
+      const next = link()
+      const again = worker.connect(next.end)
+      expect((next.messages[0] as Hello).processes).toMatchObject([{ id: old.run, state: "running", bytes: 6 }])
+      again.receive({ type: "attach", id: old.run, from: 6 })
+      await fs.writeFile(go, "")
+      expect(await next.until(is("exit", (message) => message.id === old.run))).toMatchObject({ code: 0, bytes: 11 })
+      expect(text(next.messages, old.run)).toBe("after")
+
+      // Released, it is gone from both, and the earlier daemon's link is given back.
+      again.receive({ type: "release", id: old.run })
+      await waitFor(() => old.linked() === 0, "the earlier daemon's link to end")
+      await waitFor(() => old.worker.idle(), "the earlier daemon to be idle")
+      again.closed()
+      expect(worker.idle()).toBe(true)
+      old.close()
+    })
+  })
+
+  test("looks through the daemon every service shared before workers were per service, never another service's", async () => {
+    await inFolder(async (folder) => {
+      const shared = await earlier(path.join(folder, "0.0.109.sock"), ["sh", "-c", "printf shared; sleep 30"])
+      const theirs = await earlier(WorkerPaths.files("1.0.0", "ba9876543210").socket, [
+        "sh",
+        "-c",
+        "printf theirs; sleep 30",
+      ])
+      const worker = WorkerServe.make({ version: "2.0.0", service: SERVICE })
+      const wire = link()
+      const served = worker.connect(wire.end)
+      served.receive({ type: "x-adopt", req: 1, ids: [shared.run, theirs.run] })
+      const adopted = await wire.until(is("x-adopted", (message) => message.req === 1))
+      expect(adopted.processes.map((listed) => listed.id)).toEqual([shared.run])
+      expect(theirs.linked()).toBe(0)
+      served.receive({ type: "kill", id: shared.run, signal: "SIGTERM" })
+      served.receive({ type: "attach", id: shared.run, from: 0 })
+      expect(await wire.until(is("exit", (message) => message.id === shared.run))).toMatchObject({
+        code: null,
+        signal: "SIGTERM",
+      })
+      served.receive({ type: "release", id: shared.run })
+      await waitFor(() => shared.linked() === 0, "the shared daemon's link to end")
+      for (const daemon of [shared, theirs]) {
+        await daemon.worker.stop()
+        daemon.close()
+      }
+    })
+  })
+
+  test("tells the service when the earlier daemon goes while it still runs the command", async () => {
+    await inFolder(async () => {
+      const old = await earlier(WorkerPaths.files("1.0.0", SERVICE).socket, ["sh", "-c", "printf up; sleep 30"])
+      const worker = WorkerServe.make({ version: "2.0.0", service: SERVICE })
+      const wire = link()
+      const served = worker.connect(wire.end)
+      served.receive({ type: "x-adopt", req: 1, ids: [old.run] })
+      await wire.until(is("x-adopted", (message) => message.req === 1))
+      served.receive({ type: "attach", id: old.run, from: 0 })
+      await wire.until(is("output", (message) => message.id === old.run))
+      old.close()
+      expect(await wire.until(is("failed", (message) => message.id === old.run))).toMatchObject({ request: "attach" })
+      expect(worker.idle()).toBe(false)
+      served.closed()
+      expect(worker.idle()).toBe(true)
+      await old.worker.stop()
+    })
   })
 })
 

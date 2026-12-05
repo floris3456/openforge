@@ -99,6 +99,12 @@ export const ToWorkerExtension = Schema.Union([
    * file it can't write loses its output, not the command.
    */
   Schema.Struct({ type: Schema.Literal("x-output"), id: ProcessID, path: Schema.String }),
+  /**
+   * Takes up `ids` from the daemons an earlier release's worker left on this machine for the same service, or one of a
+   * release before workers were per service: the worker relays each it finds, and the daemon that runs it serves it
+   * until it ends. Answered by one `x-adopted` with the same `req`.
+   */
+  Schema.Struct({ type: Schema.Literal("x-adopt"), req: Schema.Number, ids: Schema.Array(ProcessID) }),
 ])
 export type ToWorkerExtension = typeof ToWorkerExtension.Type
 
@@ -116,6 +122,8 @@ export const FromWorkerExtension = Schema.Union([
     sid: Schema.String,
     message: Schema.optionalKey(Schema.String),
   }),
+  /** The processes of an `x-adopt` the worker found, as a hello lists them; from now on they are listed as its own. */
+  Schema.Struct({ type: Schema.Literal("x-adopted"), req: Schema.Number, processes: Hello.fields.processes }),
 ])
 export type FromWorkerExtension = typeof FromWorkerExtension.Type
 
@@ -160,4 +168,5 @@ export const isExtension = (message: FromWorkerAny): message is FromWorkerExtens
   message.type === "pong" ||
   message.type === "x-socket-open" ||
   message.type === "x-socket-data" ||
-  message.type === "x-socket-closed"
+  message.type === "x-socket-closed" ||
+  message.type === "x-adopted"

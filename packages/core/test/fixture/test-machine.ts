@@ -84,9 +84,10 @@ export const start = async (): Promise<TestMachine> => {
 }
 
 /** The worker a test service brings: this checkout's CLI, run by the Bun that runs the tests. */
-export const workerScript = async (directory: string) => {
-  const file = path.join(directory, "openforge-worker")
-  await fs.writeFile(file, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(entry)} "$@"\n`)
+export const workerScript = async (directory: string, version?: string) => {
+  const file = path.join(directory, version ? `openforge-worker-${version}` : "openforge-worker")
+  const env = version ? `env OPENFORGE_WORKER_VERSION=${JSON.stringify(version)} ` : ""
+  await fs.writeFile(file, `#!/bin/sh\nexec ${env}${JSON.stringify(process.execPath)} ${JSON.stringify(entry)} "$@"\n`)
   await fs.chmod(file, 0o755)
   return file
 }

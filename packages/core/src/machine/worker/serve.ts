@@ -10,7 +10,9 @@ import { RunnerLock } from "@opencode/runner/lock"
 import { RunnerOutput } from "@opencode/runner/output"
 import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
 import type { FileCall, Hello, Instance, ProcessID } from "../wire.js"
+import { WorkerAdopt } from "./adopt.js"
 import { WorkerFiles } from "./files.js"
+import { WorkerFrames } from "./frames.js"
 import { WorkerPaths } from "./paths.js"
 import { WorkerPty } from "./pty.js"
 
@@ -27,8 +29,6 @@ const DRAIN = 1_000
 const WATCH_BATCH = 50
 /** Quiet time after work before the heap is collected and given back, so an idle daemon stays small. */
 const SETTLE = 3_000
-/** The largest frame either side sends (`Frames.MAX_MESSAGE`). */
-const MAX_FRAME = 160 * 1024 * 1024
 /** How long a copy of a command's output (`x-output`) stays on the machine once it is no longer written. */
 export const OUTPUT_KEPT = 7 * 24 * 60 * 60 * 1000
 /** How often the folder of those copies is looked through for old ones. */
@@ -82,7 +82,14 @@ export interface Interface {
  * spawned as the tool runner spawns them (own process group, merged output with offsets), terminals through the TUI's
  * PTY module, watches as the watcher's native subscriptions. `changed` is told whenever `idle` may have changed.
  */
-export const make = (options: { readonly changed?: () => void } = {}): Interface => {
+export const make = (
+  options: {
+    readonly changed?: () => void
+    /** The release and service this daemon is for, so it never takes itself for an earlier one (`x-adopt`). */
+    readonly version?: string
+    readonly service?: string
+  } = {},
+): Interface => {
   const instance = crypto.randomUUID() as Instance
   const processes = new Map<ProcessID, Process>()
   const watches = new Map<string, Promise<(() => Promise<void> | void) | undefined>>()
@@ -97,6 +104,23 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
   let link: Link | undefined
 
   const emit = (message: FromWorkerAny) => link?.send(message)
+  // openforge: what an earlier release's daemon still runs for this service, taken up when the service asks.
+  const earlier = WorkerAdopt.make({
+    directory: WorkerPaths.directory(),
+    ...(options.version && options.service
+      ? { own: WorkerPaths.files(options.version, options.service).socket, service: options.service }
+      : {}),
+    emit,
+    changed,
+  })
+
+  const listed = (process: Process): Hello["processes"][number] => {
+    const entry = { id: process.id, pid: process.pid, bytes: process.bytes }
+    if (!process.ended) return { ...entry, state: "running" as const }
+    if (process.ended.code === null)
+      return { ...entry, state: "exited" as const, code: null, signal: process.ended.signal }
+    return { ...entry, state: "exited" as const, code: process.ended.code }
+  }
 
   const hello = (): Hello => ({
     type: "hello",
@@ -106,15 +130,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
     home: os.homedir(),
     shell: shell(),
     instance,
-    processes: [...processes.values()]
-      .filter((process) => !process.released)
-      .map((process) => {
-        const listed = { id: process.id, pid: process.pid, bytes: process.bytes }
-        if (!process.ended) return { ...listed, state: "running" as const }
-        if (process.ended.code === null)
-          return { ...listed, state: "exited" as const, code: null, signal: process.ended.signal }
-        return { ...listed, state: "exited" as const, code: process.ended.code }
-      }),
+    processes: [...[...processes.values()].filter((process) => !process.released).map(listed), ...earlier.listed()],
   })
 
   // Sends what the attachment has not seen, then the exit once everything is sent.
@@ -479,6 +495,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
 
   const receive = (message: ToWorkerAny) => {
     if (message.type !== "ping") settled()
+    if (earlier.forward(message)) return
     switch (message.type) {
       case "start":
         return start(message)
@@ -534,6 +551,15 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
       case "x-output":
         copies.set(message.id, message.path)
         return prune(path.dirname(message.path))
+      case "x-adopt": {
+        const own = message.ids.flatMap((id) => {
+          const process = processes.get(id)
+          return process && !process.released ? [listed(process)] : []
+        })
+        return void earlier
+          .adopt(message.ids.filter((id) => !processes.has(id)))
+          .then((found) => emit({ type: "x-adopted", req: message.req, processes: [...own, ...found] }))
+      }
       default:
         // Peer links (Iroh between workers) are not part of this worker.
         if ("req" in message)
@@ -547,6 +573,7 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
       link = next
       previous?.close()
       for (const process of processes.values()) process.sent = undefined
+      earlier.linked()
       closeSockets()
       pty.linked(true)
       next.send(hello())
@@ -559,14 +586,17 @@ export const make = (options: { readonly changed?: () => void } = {}): Interface
           if (link !== next) return
           link = undefined
           for (const process of processes.values()) process.sent = undefined
+          earlier.linked()
           closeSockets()
           pty.linked(false)
           changed()
         },
       }
     },
-    idle: () => link === undefined && processes.size === 0 && watches.size === 0 && !pty.running(),
+    idle: () =>
+      link === undefined && processes.size === 0 && earlier.size() === 0 && watches.size === 0 && !pty.running(),
     stop: async () => {
+      earlier.stop()
       closeSockets()
       pty.stop()
       for (const id of [...watches.keys()]) unwatch(id)
@@ -596,6 +626,8 @@ export const main = async (input: { readonly version: string; readonly service: 
   let finish: (code: number) => void = () => {}
   const finished = new Promise<number>((resolve) => (finish = resolve))
   const worker = make({
+    version: input.version,
+    service: input.service,
     changed: () => {
       if (timer) clearTimeout(timer)
       timer = undefined
@@ -630,7 +662,7 @@ export const serveSocket = (worker: Interface, socket: net.Socket) => {
     },
     close: () => socket.end(),
   })
-  const frames = framer()
+  const frames = WorkerFrames.framer()
   socket.on("data", (chunk: Buffer) => {
     const received = frames(chunk)
     if (!received) return socket.destroy()
@@ -645,19 +677,7 @@ export const serveSocket = (worker: Interface, socket: net.Socket) => {
 }
 
 /** A message as a frame. Bytes travel as base64, as the protocol's schemas encode them. */
-export const encode = (message: FromWorkerAny | Hello) => {
-  const payload = Buffer.from(
-    JSON.stringify(message, (_key, value: unknown) =>
-      value instanceof Uint8Array
-        ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("base64")
-        : value,
-    ),
-  )
-  const frame = Buffer.allocUnsafe(4 + payload.length)
-  frame.writeUInt32BE(payload.length, 0)
-  payload.copy(frame, 4)
-  return frame
-}
+export const encode = (message: FromWorkerAny | Hello) => WorkerFrames.frame(message)
 
 /** A frame as the home's message: its bytes (a write's, an append's, stdin's) back from base64. */
 export const decode = (frame: Uint8Array): ToWorkerAny => {
@@ -667,23 +687,6 @@ export const decode = (frame: Uint8Array): ToWorkerAny => {
   if ((message.type === "stdin" || message.type === "x-socket-data") && typeof message.data === "string")
     message.data = new Uint8Array(Buffer.from(message.data, "base64"))
   return message
-}
-
-/** Splits a stream into frames; undefined once it is not one. */
-const framer = () => {
-  let buffered: Buffer = Buffer.alloc(0)
-  return (chunk: Buffer): Buffer[] | undefined => {
-    buffered = buffered.length === 0 ? chunk : Buffer.concat([buffered, chunk])
-    const frames: Buffer[] = []
-    while (buffered.length >= 4) {
-      const length = buffered.readUInt32BE(0)
-      if (length === 0 || length > MAX_FRAME) return undefined
-      if (buffered.length < 4 + length) break
-      frames.push(buffered.subarray(4, 4 + length))
-      buffered = buffered.subarray(4 + length)
-    }
-    return frames
-  }
 }
 
 /** A watch as the watcher's native subscriptions make it: fs.watch for a file or entries, Parcel for a directory. */

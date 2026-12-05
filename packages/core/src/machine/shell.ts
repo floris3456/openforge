@@ -160,15 +160,9 @@ const layer = Layer.effect(
           }
           if (mode === "resume")
             // Taken up in the background: a service starting doesn't wait for the machine to answer.
-            yield* commands.ready(machine).pipe(
-              Effect.flatMap((hello) =>
-                Effect.sync(() =>
-                  found(
-                    hello.processes.find((listed) => listed.id === id),
-                    false,
-                  ),
-                ),
-              ),
+            // The worker lists it, or takes it up from the one an earlier release left running it.
+            yield* commands.locate(machine, id).pipe(
+              Effect.flatMap((listed) => Effect.sync(() => found(listed, false))),
               Effect.catch((error) => Effect.sync(() => fail(error))),
               Effect.forkScoped,
             )

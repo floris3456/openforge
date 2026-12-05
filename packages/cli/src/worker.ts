@@ -2,8 +2,10 @@ import { selfCommand } from "./util/process"
 
 declare const OPENCODE_VERSION: string
 
-// Read here rather than from `./version`, which loads Effect: a link's relay stays small.
-const version = typeof OPENCODE_VERSION === "string" ? OPENCODE_VERSION : "local"
+// Read here rather than from `./version`, which loads Effect: a link's relay stays small. Run from source (the tests'
+// machines), `OPENFORGE_WORKER_VERSION` names the release it stands for, so a test can upgrade one.
+const version =
+  typeof OPENCODE_VERSION === "string" ? OPENCODE_VERSION : process.env.OPENFORGE_WORKER_VERSION || "local"
 
 /**
  * `openforge worker stdio --for <service>`: one link to the worker daemon of this release and that service on this

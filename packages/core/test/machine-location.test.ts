@@ -90,7 +90,10 @@ afterAll(async () => {
   await scratch?.[Symbol.asyncDispose]()
 })
 
-const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, database?: string) =>
+/** The worker a service brings: by default this checkout's, as release `test-1`. */
+type Release = { readonly file: string; readonly version: string }
+
+const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, database?: string, release?: Release) =>
   AppNodeBuilder.build(
     LayerNode.group([
       LocationServiceMap.node,
@@ -107,7 +110,7 @@ const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, databas
       offlineModels,
       Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
       MachineCommand.node.replace(
-        MachineCommand.configured({ worker: { file: worker, version: "test-1" }, wait: "40 seconds" }),
+        MachineCommand.configured({ worker: release ?? { file: worker, version: "test-1" }, wait: "40 seconds" }),
       ),
       ...(rg
         ? [
@@ -470,6 +473,42 @@ describe.skipIf(!TestMachine.available)("a command on a machine", () => {
         ).pipe(Effect.provide(services(global, database)))
         expect(result.done).toMatchObject({ status: "exited", exit: 0 })
         expect(result.output.output.split("\n").filter(Boolean)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `line-${n}`))
+      }),
+    180_000,
+  )
+
+  it.live(
+    "keeps running through an upgrade: the next release's worker takes it up from the earlier one's, and its call gets all of its output",
+    () =>
+      Effect.gen(function* () {
+        // One service, then the next release of it on the same database and folders: each brings a worker of its own
+        // release, so the second links to a daemon of its own while the first one's runs on with the command.
+        const { global, database } = yield* serviceHome
+        const release = (version: string) =>
+          Effect.promise(() => TestMachine.workerScript(scratch!.path, version)).pipe(
+            Effect.map((file): Release => ({ file, version })),
+          )
+        const earlier = yield* release("rel-1")
+        const later = yield* release("rel-2")
+        const first = yield* Scope.make()
+        const before = yield* Layer.buildWithScope(services(global, database, earlier), first)
+        const info = yield* onMachine(
+          Effect.gen(function* () {
+            const shell = yield* Shell.Service
+            return yield* shell.create({ command: "for i in 1 2 3 4 5 6; do echo step-$i; sleep 1; done" })
+          }),
+        ).pipe(Effect.provide(before))
+        expect(info.status).toBe("running")
+        yield* Effect.sleep("1500 millis")
+        yield* Scope.close(first, Exit.void)
+
+        const result = yield* onMachine(finished(info.id)).pipe(Effect.provide(services(global, database, later)))
+        expect(result.done).toMatchObject({ status: "exited", exit: 0 })
+        expect(result.lines).toEqual([1, 2, 3, 4, 5, 6].map((n) => `step-${n}`))
+        // Both releases' daemons ran for this service.
+        const daemons = yield* Effect.promise(() => machine!.sh("ls /tmp/openforge-worker-0"))
+        expect(daemons).toMatch(/rel-1-[0-9a-f]{12}\.sock/)
+        expect(daemons).toMatch(/rel-2-[0-9a-f]{12}\.sock/)
       }),
     180_000,
   )

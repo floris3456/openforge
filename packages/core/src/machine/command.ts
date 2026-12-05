@@ -45,6 +45,8 @@ const KEY_PREFIX = "machine.command:"
 const SERVICE_KEY = "machine.worker-service"
 /** Bytes of a link's stderr kept for the reason it ended. */
 const STDERR_TAIL = 4096
+/** How long a link waits for its worker to take up an earlier release's processes (`x-adopt`). */
+const ADOPT_WAIT = Duration.seconds(20)
 const UPLOAD_CHUNK = 256 * 1024
 
 export interface Options {
@@ -76,6 +78,9 @@ export class Unreachable extends Schema.TaggedError<Unreachable>()("Machine.Unre
 /** Why one attempt at a link failed, in the words the person sees. */
 class Attempt extends Schema.TaggedError<Attempt>()("MachineCommand.Attempt", { reason: Schema.String }) {}
 
+/** A process as a worker lists it. */
+export type Listed = Machine.Hello["processes"][number]
+
 /** The process of a link that this module, not the driver, answers for: a terminal, a command that outlives the service. */
 export interface Owner {
   /** The link is up: `listed` is what its hello says of the process, `restarted` whether the worker is a new one. */
@@ -99,6 +104,11 @@ export interface Interface {
   readonly drop: (id: Environment.ID) => Effect.Effect<void>
   /** Waits for the link as a call does: the hello of the link that is up. */
   readonly ready: (id: Environment.ID) => Effect.Effect<Machine.Hello, Unreachable>
+  /**
+   * Waits for the link as a call does: what it says of `process`, from its hello, or else taken up by its worker from
+   * the one an earlier release left running it; undefined when neither runs it.
+   */
+  readonly locate: (id: Environment.ID, process: Machine.ProcessID) => Effect.Effect<Listed | undefined, Unreachable>
   /** One of openforge's calls on the machine (`realpath`, `glob`). */
   readonly call: (
     id: Environment.ID,
@@ -224,6 +234,7 @@ interface Up {
   readonly send: (message: MachineExtension.ToWorkerAny) => void
   readonly lost: Deferred.Deferred<void>
   readonly rg?: string
+  readonly locate: (process: Machine.ProcessID) => Effect.Effect<Listed | undefined>
 }
 
 interface Entry {
@@ -236,6 +247,7 @@ interface Entry {
   environment?: Environment.Interface
   instance?: Machine.Instance
   readonly pending: Map<number, Deferred.Deferred<MachineExtension.Reply, Failed>>
+  readonly adoptions: Map<number, Deferred.Deferred<ReadonlyArray<Listed>>>
   readonly owned: Map<Machine.ProcessID, Owner>
   /** Connections to sockets on the machine, by their names on the link; they end with it. */
   readonly sockets: Map<string, Tunnel>
@@ -279,6 +291,7 @@ const layer = (options: Options) =>
         state: undefined,
         next: Deferred.makeUnsafe(),
         pending: new Map(),
+        adoptions: new Map(),
         owned: new Map(),
         sockets: new Map(),
         watches: new Map(),
@@ -441,7 +454,37 @@ const layer = (options: Options) =>
                   Effect.ignore,
                 ),
               )
-            const up: Up = { hello, send, lost: yield* Deferred.make<void>(), rg: rg || undefined }
+            // openforge: a process this service keeps (a lasting one) that the worker doesn't list may run in the
+            // daemon an earlier release's worker left on the machine; asked for by id, this worker takes it up.
+            const adopted = new Map<Machine.ProcessID, Listed>()
+            const asked = new Set<Machine.ProcessID>()
+            const adopt = (ids: ReadonlyArray<Machine.ProcessID>) =>
+              Effect.gen(function* () {
+                if (ids.length === 0) return
+                ids.forEach((process) => asked.add(process))
+                const sent = ++req
+                const answer = Deferred.makeUnsafe<ReadonlyArray<Listed>>()
+                current.adoptions.set(sent, answer)
+                send({ type: "x-adopt", req: sent, ids })
+                const found = yield* Deferred.await(answer).pipe(
+                  Effect.timeoutOrElse({ duration: ADOPT_WAIT, orElse: () => Effect.succeed([]) }),
+                  Effect.ensuring(Effect.sync(() => current.adoptions.delete(sent))),
+                )
+                for (const listed of found) adopted.set(listed.id, listed)
+              })
+            const missing = [...current.owned.keys()].filter(
+              (process) => process.startsWith(LASTING) && !hello.processes.some((listed) => listed.id === process),
+            )
+            const batch = Deferred.makeUnsafe<void>()
+            const locate = (process: Machine.ProcessID) =>
+              Effect.gen(function* () {
+                const listed = hello.processes.find((entry) => entry.id === process)
+                if (listed) return listed
+                yield* Deferred.await(batch)
+                if (!adopted.has(process) && !asked.has(process) && process.startsWith(LASTING)) yield* adopt([process])
+                return adopted.get(process)
+              })
+            const up: Up = { hello, send, lost: yield* Deferred.make<void>(), rg: rg || undefined, locate }
             const core = yield* Queue.unbounded<Exclude<Machine.FromWorker, Machine.Hello>, Cause.Done>()
             let heard = yield* Clock.currentTimeMillis
             const route = (message: MachineExtension.FromWorkerAny) =>
@@ -451,6 +494,11 @@ const layer = (options: Options) =>
                 if (message.type === "x-reply") {
                   const waiting = current.pending.get(message.req)
                   if (waiting) Deferred.doneUnsafe(waiting, Exit.succeed(message))
+                  return
+                }
+                if (message.type === "x-adopted") {
+                  const waiting = current.adoptions.get(message.req)
+                  if (waiting) Deferred.doneUnsafe(waiting, Exit.succeed(message.processes))
                   return
                 }
                 if (message.type === "watched") {
@@ -504,10 +552,21 @@ const layer = (options: Options) =>
             current.up = up
             current.state = { _tag: "Connected", since: now }
             for (const [process, owner] of current.owned)
-              owner.connected(
-                hello.processes.find((listed) => listed.id === process),
-                restarted,
-              )
+              if (!missing.includes(process))
+                owner.connected(
+                  hello.processes.find((listed) => listed.id === process),
+                  restarted,
+                )
+            // Asked once the reader runs, which brings the answer; until then `locate` waits for it.
+            yield* adopt(missing).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  for (const process of missing) current.owned.get(process)?.connected(adopted.get(process), restarted)
+                }),
+              ),
+              Effect.ensuring(Deferred.done(batch, Exit.void)),
+              Effect.forkScoped,
+            )
             for (const watch of current.watches.values()) send(watch.message)
             Deferred.doneUnsafe(current.next, Exit.succeed(up))
             current.next = Deferred.makeUnsafe()
@@ -530,6 +589,8 @@ const layer = (options: Options) =>
                   ),
                 )
                 current.pending.clear()
+                current.adoptions.forEach((waiting) => Deferred.doneUnsafe(waiting, Exit.succeed([])))
+                current.adoptions.clear()
                 const sockets = [...current.sockets.values()]
                 current.sockets.clear()
                 sockets.forEach((socket) => socket.ended("the machine's link ended"))
@@ -733,6 +794,7 @@ const layer = (options: Options) =>
           if (up) yield* Deferred.succeed(up.lost, undefined)
         }),
         ready: (id) => Effect.map(ready(id), (up) => up.hello),
+        locate: (id, process) => Effect.flatMap(ready(id), (up) => up.locate(process)),
         call,
         send: (id, message) => {
           const up = entries.get(id)?.up

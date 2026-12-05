@@ -8,6 +8,7 @@ import type { Attachment, FileAttachment } from "@opencode/schema/prompt"
 import type { Tool } from "@opencode/schema/tool"
 import { DatabaseBatch } from "../database/batch.js"
 import type { Database } from "../database/database.js"
+import { EventLoop } from "../effect/event-loop.js"
 import { MediaFiles } from "../media/files.js"
 import { PictureRemoved } from "@opencode/util/picture-removed"
 import type { SessionMessage } from "./message.js"
@@ -113,10 +114,12 @@ const load = Effect.fnUntraced(function* (db: DatabaseService, hashes: ReadonlyS
       .all()
       .pipe(Effect.orDie)
     const bytes = yield* Effect.forEach(found, (blob) => bytesOf(db, blob), { concurrency: 8 })
-    found.forEach((blob, index) => {
+    for (const [index, blob] of found.entries()) {
       const data = bytes[index]
       if (data) blobs.set(blob.hash, data.toString("base64"))
-    })
+      // One picture's base64 is quick, but a long chat holds hundreds of them.
+      yield* EventLoop.giveWay
+    }
   }
   return blobs
 })

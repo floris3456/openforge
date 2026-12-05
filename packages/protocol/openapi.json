@@ -31704,6 +31704,21 @@
           "file": {
             "type": "string"
           },
+          "copy": {
+            "type": "object",
+            "properties": {
+              "machine": {
+                "type": "string",
+                "description": "The machine the command ran on"
+              },
+              "file": {
+                "type": "string",
+                "description": "The copy's absolute path on that machine"
+              }
+            },
+            "required": ["machine", "file"],
+            "additionalProperties": false
+          },
           "pid": {
             "type": "integer",
             "minimum": 0,

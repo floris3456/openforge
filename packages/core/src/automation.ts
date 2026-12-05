@@ -50,11 +50,13 @@ import { AutomationShell } from "./automation/shell.js"
 import { AutomationTable } from "./automation/sql.js"
 import { Config } from "./config.js"
 import { Database } from "./database/database.js"
+import { Environment } from "./environment/index.js"
 import { FileSystem } from "./filesystem.js"
 import { Instance } from "./instance/service.js"
 import { KVTable } from "./kv/sql.js"
 import { Location } from "./location.js"
 import { LocationServiceMap } from "./location-service-map.js"
+import { MachinePlacePath } from "./machine/place-path.js"
 import { Permission } from "./permission.js"
 import { Plugin } from "./plugin/service.js"
 import { Project } from "./project.js"
@@ -301,6 +303,37 @@ const layer = Layer.effect(
       <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         Effect.provide(effect, locations.get(LocationServiceMap.canonical({ directory: AbsolutePath.make(directory) })))
 
+    // openforge: a directory is a folder on this server or on a machine (`devbox:/root/x`), where a chat on that machine
+    // creates its automations; they run in its Location there.
+    const usable = (directory: string) => path.isAbsolute(directory) || MachinePlacePath.isMachinePath(directory)
+
+    // The saved Location may still be cached after its directory is removed. A folder on a machine is looked for there;
+    // a machine that can't be asked fails the run, which is tried again, rather than pausing the automation.
+    const isDirectory = (directory: string) =>
+      MachinePlacePath.isMachinePath(directory)
+        ? Effect.gen(function* () {
+            const location = yield* Location.Service
+            const environment = yield* Environment.Service
+            return (yield* Environment.typeFollowing(environment.files, location.directory)) === "directory"
+          }).pipe(
+            inDirectory(directory),
+            Effect.catchTags({
+              "Environment.NotFound": () => Effect.succeed(false),
+              "FileSystem.DirectoryNotFoundError": () => Effect.succeed(false),
+            }),
+            Effect.orDie,
+          )
+        : fs.isDir(directory)
+
+    // The Project of a folder no session owns: a folder on a machine takes it from its Location there.
+    const projectOf = (directory: string, options?: { readonly persist: boolean }) =>
+      MachinePlacePath.isMachinePath(directory)
+        ? Location.Service.pipe(
+            Effect.map((location) => location.project.id),
+            inDirectory(directory),
+          )
+        : projects.resolve(AbsolutePath.make(directory), options).pipe(Effect.map((project) => project.id))
+
     // Config is per location, so an automation follows the config of the directory it runs in.
     const settings = (directory: string) =>
       Effect.gen(function* () {
@@ -459,12 +492,11 @@ const layer = Layer.effect(
       const owner = row.session_id === null ? undefined : yield* existing(row.session_id)
       if (!owner) return yield* pauseWith(row, now, "The session that authorized this command no longer exists")
       const missingDirectory = () => pauseWith(row, now, `Directory no longer exists: ${row.directory}`)
-      // The saved Location may still be cached after its directory is removed.
-      if (!(yield* fs.isDir(row.directory))) return yield* missingDirectory()
+      if (!(yield* isDirectory(row.directory))) return yield* missingDirectory()
 
       const admitted = yield* Deferred.make<void, FileSystem.DirectoryNotFoundError>()
       yield* Effect.gen(function* () {
-        const started = yield* AutomationShell.start(owner, action, row.directory).pipe(Effect.result)
+        const started = yield* AutomationShell.start(owner, action).pipe(Effect.result)
 
         // Advance on launch, so the next timer slot or event can start before this command exits.
         yield* settle(
@@ -1114,7 +1146,7 @@ const layer = Layer.effect(
       create: Effect.fn("Automation.create")(function* (input, invocation) {
         const owner = input.sessionID === undefined ? undefined : yield* sessions.get(input.sessionID)
         const directory = owner?.location.directory ?? input.directory ?? os.homedir()
-        if (!path.isAbsolute(directory))
+        if (!usable(directory))
           return yield* new InvalidError({ reason: `Directory must be an absolute path: ${directory}` })
         const missingDirectory = () =>
           Effect.fail(new InvalidError({ reason: `Directory does not exist: ${directory}` }))
@@ -1163,7 +1195,9 @@ const layer = Layer.effect(
           return yield* new InvalidError({
             reason: "The automation expires before it first runs",
           })
-        const projectID = owner?.projectID ?? (yield* projects.resolve(AbsolutePath.make(directory))).id
+        const projectID =
+          owner?.projectID ??
+          (yield* projectOf(directory).pipe(Effect.catchTag("FileSystem.DirectoryNotFoundError", missingDirectory)))
         const action = yield* resolveAction(input, owner, first.trigger, directory, projectID, invocation).pipe(
           Effect.catchTag("FileSystem.DirectoryNotFoundError", missingDirectory),
         )
@@ -1197,14 +1231,16 @@ const layer = Layer.effect(
           if (!(yield* visible(session.location.directory))) return yield* new DisabledError()
         }
         const directory = input?.directory
-        if (directory !== undefined && !path.isAbsolute(directory))
+        if (directory !== undefined && !usable(directory))
           return yield* new InvalidError({ reason: `Directory must be an absolute path: ${directory}` })
         if (directory !== undefined && !(yield* visible(directory))) return yield* new DisabledError()
         // Reading ownership must not record a Project for a folder that was only asked about.
         const owner =
           directory === undefined
             ? undefined
-            : (yield* projects.resolve(AbsolutePath.make(directory), { persist: false })).id
+            : yield* projectOf(directory, { persist: false }).pipe(
+                Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.undefined),
+              )
         const rows = yield* db
           .select()
           .from(AutomationTable)

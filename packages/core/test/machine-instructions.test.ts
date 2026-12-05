@@ -11,6 +11,9 @@ import { MachineCommand } from "@opencode/core/machine/command"
 import { MachineInstructions } from "@opencode/core/machine/instructions"
 import { Machines } from "@opencode/core/machine/machines"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Location } from "@opencode/core/location"
+import { AbsolutePath } from "@opencode/core/schema"
+import { location } from "./fixture/location"
 import { makeWorker } from "./fixture/machine-worker"
 import { it } from "./lib/effect"
 import { readInitial, readUpdate } from "./lib/instructions"
@@ -20,9 +23,27 @@ const usable = (name: string) => ({ name, availability: "usable" })
 
 const flag = (overrides: string) => Flag.node.replace(Flag.testLayer([], { overrides }))
 
-const layer = (overrides: string, list: () => Machines.Info[], commanded: ReadonlyArray<string> = []) =>
+/** The chat's Location: on this server, or on the machine `machine`. */
+const on = (machine?: string) =>
+  Location.node.replace(
+    Layer.succeed(
+      Location.Service,
+      Location.Service.of({
+        ...location(Location.Ref.make({ directory: AbsolutePath.make(machine ? `${machine}:/work` : "/work") })),
+        ...(machine ? { directory: AbsolutePath.make("/work"), machine } : {}),
+      }),
+    ),
+  )
+
+const layer = (
+  overrides: string,
+  list: () => Machines.Info[],
+  commanded: ReadonlyArray<string> = [],
+  machine?: string,
+) =>
   AppNodeBuilder.build(MachineInstructions.node, [
     flag(overrides),
+    on(machine),
     Machines.node.replace(Layer.mock(Machines.Service, { list: () => Effect.succeed(list()) })),
     MachineCommand.node.replace(
       Layer.mock(MachineCommand.Service, {
@@ -167,8 +188,65 @@ describe("MachineInstructions", () => {
       Effect.provide(
         AppNodeBuilder.build(LayerNode.group([Database.node, Machines.node, MachineInstructions.node]), [
           flag("machines"),
+          on(),
         ]),
       ),
     ),
+  )
+  // A chat on a machine works there as if openforge ran there (spec remote-machines, section 3).
+  it.effect("leaves out the machine a chat is on, which is not another machine to it", () =>
+    Effect.gen(function* () {
+      const initialized = yield* load.pipe(Effect.flatMap(readInitial))
+      expect(initialized.values).toEqual({ "core/machines/v2": [usable("pro")] })
+      expect(initialized.text).toStartWith("Other machines are available: pro.\n")
+      expect(initialized.text).not.toContain("box")
+    }).pipe(Effect.provide(layer("machines", () => [machine("box"), machine("pro")], ["box"], "box"))),
+  )
+
+  it.effect("adds nothing for a chat on the only machine", () =>
+    Effect.gen(function* () {
+      const instructions = yield* load
+      expect((yield* Instructions.read(instructions))[0]?.value).toBe(Instructions.removed)
+      expect(yield* readInitial(instructions)).toEqual({ values: {}, text: "" })
+    }).pipe(Effect.provide(layer("machines", () => [machine("box")], ["box"], "box"))),
+  )
+
+  it.effect("tells a chat once told its own machine was another one that it works there, never that it is gone", () =>
+    Effect.gen(function* () {
+      // What a chat on box was told before: its own machine among the others.
+      const before = { values: { "core/machines/v2": [usable("box"), usable("pro")] }, text: "" }
+      const updated = yield* readUpdate(yield* load, before)
+      expect(updated.values).toEqual({ "core/machines/v2": [usable("pro")] })
+      expect(updated.text).toBe(
+        [
+          "The available machines have changed. This list supersedes the previous available machines list.",
+          "This session works on box itself, so box is not another machine: its paths need no machine name.",
+          "Other machines are available: pro.",
+          "Name one in a path, as in pro:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob search a machine that has ripgrep; where they say search is unavailable, run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.",
+        ].join("\n"),
+      )
+      expect(updated.text).not.toContain("no longer available")
+
+      const alone = { values: { "core/machines/v2": [usable("box")] }, text: "" }
+      expect((yield* readUpdate(yield* load, alone)).text).toBe(
+        [
+          "The available machines have changed. This list supersedes the previous available machines list.",
+          "This session works on box itself, so box is not another machine: its paths need no machine name.",
+          "Other machines are available: pro.",
+          "Name one in a path, as in pro:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob search a machine that has ripgrep; where they say search is unavailable, run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.",
+        ].join("\n"),
+      )
+    }).pipe(Effect.provide(layer("machines", () => [machine("box"), machine("pro")], ["box"], "box"))),
+  )
+
+  it.effect("tells a chat on its only machine, once told it was another one, that it works there", () =>
+    Effect.gen(function* () {
+      const before = { values: { "core/machines/v2": [usable("box")] }, text: "" }
+      expect(yield* readUpdate(yield* load, before)).toEqual({
+        values: {},
+        text: "This session works on box itself, so box is not another machine: its paths need no machine name. No other machines are available.",
+        changed: true,
+      })
+    }).pipe(Effect.provide(layer("machines", () => [machine("box")], ["box"], "box"))),
   )
 })

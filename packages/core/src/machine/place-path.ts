@@ -40,6 +40,9 @@ export const roots = (global: {
  */
 export const workerData = (home: string) => path.posix.join(home, ".local", "share", "openforge-worker")
 
+/** openforge: the machine's copy of a shell command's output, which a chat there reads with its own shell. */
+export const output = (home: string, id: string) => path.posix.join(workerData(home), "shell", `${id}.out`)
+
 export const inside = (folders: ReadonlyArray<string>, file: string) =>
   folders.some((folder) => {
     const relative = path.relative(folder, file)

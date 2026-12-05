@@ -93,6 +93,12 @@ export const ToWorkerExtension = Schema.Union([
   Schema.Struct({ type: Schema.Literal("x-socket-close"), sid: Schema.String }),
   /** Answered with `pong` and the same `n`: how the link knows the machine still answers. */
   Schema.Struct({ type: Schema.Literal("ping"), n: Schema.Number }),
+  /**
+   * Sent just before the `start` of `id`: the worker also writes that process's output to `path` on the machine, as the
+   * tool runner writes a command's output file, so a chat there reads it with its own shell. Nothing is answered: a
+   * file it can't write loses its output, not the command.
+   */
+  Schema.Struct({ type: Schema.Literal("x-output"), id: ProcessID, path: Schema.String }),
 ])
 export type ToWorkerExtension = typeof ToWorkerExtension.Type
 

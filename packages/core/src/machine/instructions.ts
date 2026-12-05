@@ -5,6 +5,7 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { Environment } from "../environment/index.js"
 import { Flag } from "../flag.js"
 import { Instructions } from "../instructions/index.js"
+import { Location } from "../location.js"
 import { MachineCommand } from "./command.js"
 import { Machines } from "./machines.js"
 
@@ -50,6 +51,14 @@ const delta = Instructions.listUpdate<Entry>({
   },
 })
 
+// openforge: a chat on a machine works there as if openforge ran there, so its own machine is not one of the others.
+// One told otherwise before (its list held that machine) is told so, with the whole list again, so that no delta
+// reads as its own machine being gone.
+const itself = (machine: string) =>
+  `This session works on ${machine} itself, so ${machine} is not another machine: its paths need no machine name.`
+
+const held = (entries: ReadonlyArray<Entry>, machine: string) => entries.some((entry) => entry.name === machine)
+
 // A session that has had no usable machine was never told how to name one in a path, so the first usable machine
 // restates the whole list.
 const update = (previous: ReadonlyArray<Entry>, current: ReadonlyArray<Entry>) =>
@@ -70,6 +79,8 @@ const layer = Layer.effect(
     const flags = yield* Flag.Service
     const machines = yield* Machines.Service
     const commands = yield* MachineCommand.Service
+    const location = yield* Location.Service
+    const own = location.machine
 
     return Service.of({
       load: Effect.fn("MachineInstructions.load")(function* () {
@@ -84,6 +95,7 @@ const layer = Layer.effect(
                   : "usable",
             }),
           )
+          .filter((entry) => entry.name !== own)
           .toSorted((left, right) => left.name.localeCompare(right.name))
         return Instructions.make<ReadonlyArray<Entry>>({
           // v2: the stored value went from names to entries, and an old one does not decode as the new.
@@ -94,8 +106,14 @@ const layer = Layer.effect(
           ),
           render: {
             initial: render,
-            changed: update,
-            removed: () => "Other machines are no longer available. Do not use any previously listed machine.",
+            changed: (previous, current) =>
+              own !== undefined && held(previous, own)
+                ? [REPLACED, itself(own), render(current)].join("\n")
+                : update(previous, current),
+            removed: (previous) =>
+              own !== undefined && held(previous, own)
+                ? `${itself(own)} No other machines are available.`
+                : "Other machines are no longer available. Do not use any previously listed machine.",
           },
         })
       }),
@@ -103,4 +121,8 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [Flag.node, Machines.node, MachineCommand.node] })
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [Flag.node, Location.node, Machines.node, MachineCommand.node],
+})

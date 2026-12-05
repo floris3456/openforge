@@ -46,6 +46,13 @@ export const Info = Schema.Struct({
   shell: Schema.String,
   // Absolute path of the file capturing combined stdout/stderr. Page through it via `output`.
   file: Schema.String,
+  // openforge: a copy of that file on the machine the command ran on, which a chat there reads with its own shell.
+  copy: optional(
+    Schema.Struct({
+      machine: Schema.String.annotate({ description: "The machine the command ran on" }),
+      file: Schema.String.annotate({ description: "The copy's absolute path on that machine" }),
+    }),
+  ),
   pid: optional(NonNegativeInt),
   exit: optional(Schema.Finite),
   signal: optional(Schema.String),

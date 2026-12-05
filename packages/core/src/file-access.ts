@@ -137,6 +137,9 @@ const layer = Layer.effect(
     // a host OS (such as workerd) can still address remote workspaces and paired machines, while sandboxed workspace
     // Locations (`wrk_...`) stay confined to their own environment.
     const isServerLocation = environment.id === Environment.localID
+    // openforge: a Location on a machine names the others as the server's own does, as if openforge ran there: another
+    // machine, this server as `local:`, and its own machine by name. Its `~` is that machine's home.
+    const crossEnvironmentLocation = isServerLocation || location.machine !== undefined
 
     // Nothing on an offline machine is resolved or asked for: its files wait on its worker, and its path rules on the
     // worker's next hello. A cold workspace sandbox is not offline, it wakes on its first operation.
@@ -154,10 +157,11 @@ const layer = Layer.effect(
       enabled: boolean,
       workingDirectory: Environment.Place,
     ) {
-      // Only text the model typed on the server's own Location can address another environment: a sandboxed workspace
-      // Location stays confined to its own environment and cannot escape to `local:/...`, paired machines, or other
-      // sandboxes. Text derived from a target is always a plain path in that target's environment.
-      const crossEnvironment = enabled && isServerLocation
+      // Only text the model typed on the server's own Location, or on a Location on a machine, can address another
+      // environment: a sandboxed workspace Location stays confined to its own environment and cannot escape to
+      // `local:/...`, paired machines, or other sandboxes. Text derived from a target is always a plain path in that
+      // target's environment.
+      const crossEnvironment = enabled && crossEnvironmentLocation
       const parsed =
         !base && crossEnvironment
           ? yield* EnvironmentPath.typed(text, environments.has).pipe(
@@ -178,8 +182,12 @@ const layer = Layer.effect(
       if (id === environment.id) {
         const written = parsed?.path ?? text
         const origin = parsed ? location.directory : from.absolute
+        const home =
+          location.machine !== undefined && environment.home && (written === "~" || written.startsWith("~/"))
+            ? yield* environment.home.pipe(Effect.mapError((cause) => new Environment.Failed({ path: text, cause })))
+            : undefined
         return {
-          absolute: AbsolutePath.make(resolvePath(origin, written)),
+          absolute: AbsolutePath.make(resolvePath(origin, written, home ?? Global.Path.home)),
           environment: { id },
         } satisfies Environment.Place
       }
@@ -262,7 +270,7 @@ const layer = Layer.effect(
         return {
           absolute,
           // With cross-environment prefixes on, a local folder can be named like an environment path, so keep it local.
-          resource: enabled && isServerLocation ? EnvironmentPath.local(relative) : relative,
+          resource: enabled && crossEnvironmentLocation ? EnvironmentPath.local(relative) : relative,
           environment,
         } satisfies Target
       }

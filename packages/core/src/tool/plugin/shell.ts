@@ -16,6 +16,7 @@ import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { Job } from "../../job.js"
 import { FileAccess } from "../../file-access.js"
+import { Location } from "../../location.js"
 import { Permission } from "../../permission.js"
 import { PacerInspect } from "../../pacer/inspect.js"
 import { NonNegativeInt } from "../../schema.js"
@@ -181,11 +182,12 @@ const toolResult = (output: Output, timeout?: number) => {
 
 const wallTimeSeconds = (time: ShellSchema.Time, end: number) => Math.max(0, end - time.started) / 1_000
 
-const backgroundText = (info: ShellSchema.Info, timeout?: number) =>
+// `file` names the output file as the chat does (`ShellResult.file`).
+const backgroundText = (info: ShellSchema.Info, file: string, timeout?: number) =>
   [
     `Command moved to the background (shell ID: ${info.id}).`,
     ...(info.pid === undefined ? [] : [`PID: ${info.pid}`]),
-    `Output is streaming to: ${info.file}`,
+    `Output is streaming to: ${file}`,
     ...(timeout === undefined
       ? []
       : [
@@ -194,11 +196,11 @@ const backgroundText = (info: ShellSchema.Info, timeout?: number) =>
         ]),
   ].join("\n")
 
-const backgroundResult = (info: ShellSchema.Info, now: number, timeout?: number) => ({
-  output: backgroundText(info, timeout),
+const backgroundResult = (info: ShellSchema.Info, file: string, now: number, timeout?: number) => ({
+  output: backgroundText(info, file, timeout),
   wallTimeSeconds: wallTimeSeconds(info.time, now),
   shellID: info.id,
-  outputPath: info.file,
+  outputPath: file,
   ...(info.pid === undefined ? {} : { pid: info.pid }),
   truncated: false,
   status: "running" as const,
@@ -239,8 +241,12 @@ const notify = Effect.fnUntraced(function* (
   if (info.notificationID) yield* jobs.completeBackground(info.notificationID)
 })
 
-// Waits for the command to end and reads what it printed.
-const finished = Effect.fnUntraced(function* (shell: Shell.Interface, info: ShellSchema.Info) {
+// Waits for the command to end and reads what it printed. `machine` is the one the chat is on, if any.
+const finished = Effect.fnUntraced(function* (
+  shell: Shell.Interface,
+  info: ShellSchema.Info,
+  machine: string | undefined,
+) {
   const result = yield* shell.result(info)
   if (!result.capture) return yield* new Shell.NotFoundError({ id: info.id })
   const completed = result.info.time.completed ?? (yield* Clock.currentTimeMillis)
@@ -249,7 +255,7 @@ const finished = Effect.fnUntraced(function* (shell: Shell.Interface, info: Shel
     ...ShellResult.output(result),
     status: "completed" as const,
     wallTimeSeconds: wallTimeSeconds(result.info.time, completed),
-    ...(result.capture.truncated ? { outputPath: result.info.file } : {}),
+    ...(result.capture.truncated ? { outputPath: ShellResult.file(result.info, machine) } : {}),
     ...(sandboxNote ? { sandboxNote } : {}),
   }
 })
@@ -265,6 +271,8 @@ const startJob = Effect.fnUntraced(function* (
     readonly background?: boolean
     readonly notificationID?: SessionMessage.ID
     readonly timeout?: () => number
+    /** The machine the chat is on, if any. */
+    readonly machine?: string
   },
 ) {
   const info = input.info
@@ -283,7 +291,7 @@ const startJob = Effect.fnUntraced(function* (
     },
     ...(input.notificationID ? { notificationID: input.notificationID } : {}),
     background: input.background,
-    run: finished(shell, info).pipe(
+    run: finished(shell, info, input.machine).pipe(
       Effect.tap((output) => Deferred.succeed(settled, output)),
       Effect.map((output) => resultMessages(output, input.timeout?.()).join("\n\n")),
       // Interrupting the job (its registry closing) stops the command too, unless the service is stopping: then the
@@ -306,7 +314,7 @@ export const backgroundToolResult = (info: ShellSchema.Info) => {
     ...(info.pid === undefined ? {} : { pid: info.pid }),
   }
   return {
-    content: [backgroundText(info), BACKGROUND_INSTRUCTION].map((text) => ({
+    content: [backgroundText(info, info.file), BACKGROUND_INSTRUCTION].map((text) => ({
       type: "text" as const,
       text,
     })),
@@ -361,6 +369,7 @@ export const Plugin = {
     const access = yield* FileAccess.Service
     const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
     const shell = yield* Shell.Service
+    const location = yield* Location.Service
     const shellSelect = yield* ShellSelect.Service
     const compatibleShell = shellSelect.resolve({ priority: "compat" })
     const permission = yield* Permission.Service
@@ -451,7 +460,7 @@ export const Plugin = {
       const result = yield* shell.result(info, { wait: INTERRUPT_WAIT })
       // The stopped job settles from the same exit; this only releases it.
       yield* jobs.cancel(jobID)
-      const stopped = ShellResult.interrupted(result)
+      const stopped = ShellResult.interrupted(result, location.machine)
       return yield* new ToolFailure({
         message: stopped.message,
         // The notice ends the message; renderers show what precedes it as the output, like a finished call's.
@@ -579,7 +588,7 @@ export const Plugin = {
                   yield* context.progress({ shellID: info.id })
 
                   if (context.automation) {
-                    const output = yield* restore(finished(shell, info)).pipe(
+                    const output = yield* restore(finished(shell, info, location.machine)).pipe(
                       Effect.onInterrupt(() => shell.stop(info.id).pipe(Effect.ignore)),
                     )
                     if (output.timeout)
@@ -591,6 +600,7 @@ export const Plugin = {
                     sessionID: context.sessionID,
                     info,
                     timeout: () => finalTimeout,
+                    machine: location.machine,
                   })
                   // Stopped while the command was starting: stop it now.
                   if (yield* Deferred.isDone(stopped)) return yield* cancelled(info, job.id)
@@ -598,7 +608,11 @@ export const Plugin = {
                   if (background) {
                     yield* jobs.background(job.id)
                     yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled)
-                    return backgroundResult(info, yield* Clock.currentTimeMillis)
+                    return backgroundResult(
+                      info,
+                      ShellResult.file(info, location.machine),
+                      yield* Clock.currentTimeMillis,
+                    )
                   }
 
                   // The wait survives a stop: the command keeps running in the runner, and the next process waits for
@@ -652,7 +666,12 @@ export const Plugin = {
                     const elapsed = "timedOut" in result ? finalTimeout : undefined
                     finalTimeout = 0
                     yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled)
-                    return backgroundResult(info, yield* Clock.currentTimeMillis, elapsed)
+                    return backgroundResult(
+                      info,
+                      ShellResult.file(info, location.machine),
+                      yield* Clock.currentTimeMillis,
+                      elapsed,
+                    )
                   }
                   if (result?.info.status === "error")
                     return yield* Effect.fail(new Error(result.info.error ?? "Command failed"))

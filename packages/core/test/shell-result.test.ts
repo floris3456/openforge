@@ -111,3 +111,29 @@ describe("ShellResult.output", () => {
     expect(ShellResult.notice(removed)).toBeUndefined()
   })
 })
+
+// A chat on a machine reads a command's output with its own shell there (spec remote-machines: "as if openforge ran
+// there"), so the file it is told of is the machine's copy when there is one.
+describe("ShellResult.file", () => {
+  const copied = {
+    ...info("exited"),
+    copy: { machine: "box", file: "/root/.local/share/openforge-worker/shell/sh_result.out" },
+  }
+
+  test("is this server's file for a chat on this server, wherever the command ran", () => {
+    expect(ShellResult.file(info("exited"), undefined)).toBe("/tmp/sh_result.out")
+    expect(ShellResult.file(copied, undefined)).toBe("/tmp/sh_result.out")
+  })
+
+  test("is the copy for a chat on the machine the command ran on", () => {
+    expect(ShellResult.file(copied, "box")).toBe("/root/.local/share/openforge-worker/shell/sh_result.out")
+    expect(
+      ShellResult.interrupted({ info: copied, capture: { output: "partial\n", truncated: false } }, "box").notice,
+    ).toContain("[full output saved to /root/.local/share/openforge-worker/shell/sh_result.out]")
+  })
+
+  test("names the other computer for a chat on another machine", () => {
+    expect(ShellResult.file(copied, "other")).toBe("box:/root/.local/share/openforge-worker/shell/sh_result.out")
+    expect(ShellResult.file(info("exited"), "box")).toBe("local:/tmp/sh_result.out")
+  })
+})

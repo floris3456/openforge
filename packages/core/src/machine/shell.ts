@@ -28,11 +28,13 @@ import { ShellInProcess } from "../shell/in-process.js"
 import { ShellRunner } from "../shell/runner.js"
 import { MachineCommand } from "./command.js"
 import { Machine } from "./index.js"
+import { MachinePlacePath } from "./place-path.js"
 
 // The shell commands of a chat on a machine reached by a command (the shell tool, background commands). The worker
 // runs each detached and keeps it; its record, kept here, lets a later service take it up again. ShellRunner knows it
 // as a command this service runs itself (`ShellInProcess`), whose output comes from the worker: after a dropped link
-// from the last byte that arrived, after a service restart from the start of what the worker keeps.
+// from the last byte that arrived, after a service restart from the start of what the worker keeps. The worker also
+// writes the output to a file on the machine (`Shell.Info.copy`), which a chat there reads with its own shell.
 
 const Record = Schema.Struct({
   machine: Schema.String,
@@ -87,6 +89,7 @@ const layer = Layer.effect(
           const send = (message: Parameters<MachineCommand.Interface["send"]>[1]) => commands.send(machine, message)
           const begin = () => {
             if (!ChildProcess.isStandardCommand(command)) return fail(new Error("a pipeline cannot run on a machine"))
+            if (record.info.copy) send({ type: "x-output", id, path: record.info.copy.file })
             send({
               type: "start",
               id,
@@ -267,7 +270,25 @@ const layer = Layer.effect(
 
     return Service.of({
       handles: (environment) => commands.get(environment) !== undefined,
-      start: (input, environment) => run(input, environment, "start"),
+      start: (input, environment) =>
+        commands.ready(environment.id).pipe(
+          Effect.mapError(
+            (error) => new AppProcess.AppProcessError({ command: input.info.command, cause: platform("spawn", error) }),
+          ),
+          Effect.flatMap((hello) =>
+            run(
+              {
+                ...input,
+                info: {
+                  ...input.info,
+                  copy: { machine: environment.id, file: MachinePlacePath.output(hello.home, input.info.id) },
+                },
+              },
+              environment,
+              "start",
+            ),
+          ),
+        ),
     })
   }),
 )

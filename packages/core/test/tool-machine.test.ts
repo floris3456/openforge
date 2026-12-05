@@ -1,5 +1,7 @@
 import { describe, expect } from "bun:test"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
+import path from "node:path"
 import { randomBytes } from "node:crypto"
 import { Effect, Layer, Option, Stream } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -9,6 +11,7 @@ import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
 import { Join } from "@opencode/core/machine/join"
 import { Location } from "@opencode/core/location"
+import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
 import { Permission } from "@opencode/core/permission"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -25,7 +28,7 @@ import { codeModeListings, executeTool, registerToolPlugin, toolIdentity, toolNo
 /** Every approval the tools asked for, in order. */
 const assertions: Permission.AssertInput[] = []
 const graph = AppNodeBuilder.build(
-  LayerNode.group([Tool.node, Machines.node, FileAccess.node, FileWrite.node, Permission.node]),
+  LayerNode.group([Tool.node, MachineCommand.node, Machines.node, FileAccess.node, FileWrite.node, Permission.node]),
   [
     ...toolNodeReplacements(permissionLayer({ assert: (input) => Effect.sync(() => void assertions.push(input)) })),
     Location.node.replace(
@@ -191,7 +194,38 @@ describe("MachineTools", () => {
     }).pipe(Effect.provide(graph)),
   )
 
-  on.effect("refuses a copy with an end on this server", () =>
+  on.effect("copies and moves a file between a machine and this server through the service", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup("machines")
+      const machines = yield* Machines.Service
+      const gpu = yield* paired(machines, "gpu", makePeers())
+      const here = mkdtempSync(path.join(tmpdir(), "machine-tool-"))
+      yield* gpu.files.write("/a.bin", bytes("x"))
+      assertions.length = 0
+      const name = path.basename(here)
+      expect(
+        JSON.parse(
+          yield* run(registry, `return await tools.machine.copy({ from: "gpu:/a.bin", to: "${here}/a.bin" })`),
+        ),
+      ).toEqual({ from: "gpu:/a.bin", to: `${name}/a.bin` })
+      expect(assertions.flatMap((input) => input.resources.map((resource) => `${input.action} ${resource}`))).toEqual([
+        "external_directory gpu:/*",
+        "read gpu:/a.bin",
+        `edit ${name}/a.bin`,
+      ])
+      expect(readFileSync(`${here}/a.bin`, "utf8")).toBe("x")
+      // No peer link: this server has no worker to hold one.
+      expect(gpu.worker.received.filter((message) => message.type === "peer-connect")).toHaveLength(0)
+
+      writeFileSync(`${here}/b.bin`, "back")
+      yield* run(registry, `return await tools.machine.move({ from: "${here}/b.bin", to: "gpu:/b.bin" })`)
+      expect(text((yield* gpu.files.read("/b.bin")).bytes)).toBe("back")
+      expect(existsSync(`${here}/b.bin`)).toBe(false)
+      rmSync(here, { recursive: true, force: true })
+    }).pipe(Effect.provide(graph)),
+  )
+
+  on.effect("refuses a copy with both ends on the same computer", () =>
     Effect.gen(function* () {
       const registry = yield* setup("machines")
       const machines = yield* Machines.Service
@@ -199,8 +233,11 @@ describe("MachineTools", () => {
       yield* gpu.files.write("/a.bin", bytes("x"))
       assertions.length = 0
       expect(
-        yield* run(registry, `return await tools.machine.copy({ from: "gpu:/a.bin", to: "/tmp/a.bin" })`),
-      ).toContain("Both paths must be on machines")
+        yield* run(registry, `return await tools.machine.copy({ from: "gpu:/a.bin", to: "gpu:/b.bin" })`),
+      ).toContain("Both paths are on gpu")
+      expect(
+        yield* run(registry, `return await tools.machine.copy({ from: "/tmp/a.bin", to: "local:/tmp/b.bin" })`),
+      ).toContain("Both paths are on this server")
       expect(assertions).toEqual([])
     }).pipe(Effect.provide(graph)),
   )

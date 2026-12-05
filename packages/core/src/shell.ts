@@ -133,7 +133,6 @@ const layer = () =>
       const location = yield* Location.Service
       const global = yield* Global.Service
       const shell = yield* ShellSelect.Service
-      const environment = yield* Environment.Service
       const hooks = yield* PluginHooks.Service
       const environments = yield* SessionEnvironment.Service
       const config = yield* Config.Service
@@ -197,7 +196,7 @@ const layer = () =>
           if (endsWithNewline) lines.pop()
           // Counted by the runner while the command printed, so a notice never rescans the output file.
           const total = (yield* runner.lines(info.id)) + (endsWithNewline ? 0 : 1)
-          const suffix = `full output saved to ${info.file}]`
+          const suffix = `full output saved to ${ShellResult.file(info, location.machine)}]`
           if (partial && lines.length === 1) {
             const lineStart = yield* lastLineStart(info.id, size, endsWithNewline)
             const end = size - (endsWithNewline ? 1 : 0)
@@ -294,7 +293,8 @@ const layer = () =>
             { info, location: ref, command, deadline, sandboxNote: command.sandboxNote },
             target,
           )
-        if (!here || process.platform === "win32" || target.id !== environment.id)
+        // openforge: a command a chat on a machine runs on this server (`local:`) is the tool runner's, as a local chat's.
+        if (!here || process.platform === "win32" || target.id !== Environment.localID)
           return yield* ShellInProcess.start({
             info,
             location: ref,

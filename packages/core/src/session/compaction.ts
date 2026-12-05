@@ -23,7 +23,6 @@ import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { llmClient } from "../effect/app-node-platform.js"
-import { EventLoop } from "../effect/event-loop.js"
 import { ImageBudget } from "../image/budget.js"
 import { ImageFit } from "../image/fit.js"
 import { Flag } from "../flag.js"
@@ -824,8 +823,6 @@ export const layer = Layer.effect(
       // A hook can still make this request larger than that count; the provider then rejects it and it is resent as
       // text. An overflow already proved the count low, so it keeps the character estimate.
       const measured = trigger.reason === "overflow" ? undefined : measuredPrompt({ ...context, messages })
-      // Building the request from a long chat takes 10-20 ms of its own.
-      yield* EventLoop.giveWay
       // A conversation under the budget goes out unchanged, so its output limit leaves the room it leaves, as the
       // step's did: a lower one would shrink Anthropic's manual thinking budget, which is fitted under it, and a
       // changed budget misses the steps' cached messages.

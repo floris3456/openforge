@@ -841,6 +841,34 @@ export function createData(config: CreateDataInput) {
     throw error
   }
 
+  // openforge (task 6aghfbm2zdq2): a tree's chats share one or a few locations, so a list per location replaces a
+  // request per chat. `listing` keeps a chat out of a second list while the first is in flight; a failed list falls
+  // back to the chats' own syncs.
+  const listing = new Set<string>()
+  function syncByLocation(
+    kind: "permission" | "form",
+    sessionIDs: ReadonlyArray<string>,
+    single: (sessionID: string) => Promise<void>,
+    list: (location: LocationRef, sessionIDs: ReadonlyArray<string>) => Promise<void>,
+  ) {
+    const fresh = sessionIDs.filter((sessionID) => !listing.has(`${kind}:${sessionID}`))
+    const groups = Map.groupBy(fresh, (sessionID) => {
+      const location = store.session.info[sessionID]?.location
+      return location ? locationKey(location) : ""
+    })
+    return Promise.allSettled(
+      Array.from(groups, ([key, members]) => {
+        const location = store.session.info[members[0]!]?.location
+        if (!key || !location) return Promise.allSettled(members.map(single))
+        const keys = members.map((sessionID) => `${kind}:${sessionID}`)
+        keys.forEach((item) => listing.add(item))
+        return list(location, members)
+          .catch(() => Promise.allSettled(members.map(single)))
+          .finally(() => keys.forEach((item) => listing.delete(item)))
+      }),
+    )
+  }
+
   function removeSession(sessionID: string) {
     activeUpdates?.set(sessionID, undefined)
     removeJobTree(sessionID)
@@ -2370,6 +2398,33 @@ export function createData(config: CreateDataInput) {
         invalidate(sessionID: string) {
           sync.invalidate(`session.permission:${sessionID}`)
         },
+        /**
+         * {@link sync} for many chats, such as a tree's, in one request per location they are in rather than one per
+         * chat. A chat whose location is not known yet syncs alone.
+         */
+        syncMany(sessionIDs: ReadonlyArray<string>) {
+          return syncByLocation(
+            "permission",
+            sessionIDs.filter((sessionID) => !sync.has(`session.permission:${sessionID}`)),
+            (sessionID) => result.session.permission.sync(sessionID),
+            async (location, members) => {
+              const started = deletionEpoch
+              const response = await api().permission.request.list({ location: locationQuery(location) })
+              batch(() => {
+                for (const sessionID of members) {
+                  if ((deletedAt.get(sessionID) ?? 0) > started || sync.has(`session.permission:${sessionID}`)) continue
+                  setStore(
+                    "session",
+                    "permission",
+                    sessionID,
+                    response.data.filter((request) => request.sessionID === sessionID),
+                  )
+                  sync.complete(`session.permission:${sessionID}`)
+                }
+              })
+            },
+          )
+        },
         async reply(input: PermissionReplyInput) {
           await api()
             .permission.reply(input)
@@ -2420,6 +2475,30 @@ export function createData(config: CreateDataInput) {
         invalidate(sessionID: string, ref?: LocationRef) {
           sync.invalidate(
             `session.form:${sessionID}:${sessionID === "global" ? locationKey(ref ?? defaultLocation()) : ""}`,
+          )
+        },
+        /** {@link sync} for many chats (not `global`), in one request per location, as `permission.syncMany`. */
+        syncMany(sessionIDs: ReadonlyArray<string>) {
+          return syncByLocation(
+            "form",
+            sessionIDs.filter((sessionID) => !sync.has(`session.form:${sessionID}:`)),
+            (sessionID) => result.session.form.sync(sessionID),
+            async (location, members) => {
+              const started = deletionEpoch
+              const response = await api().form.list({ location: locationQuery(location) })
+              batch(() => {
+                for (const sessionID of members) {
+                  if ((deletedAt.get(sessionID) ?? 0) > started || sync.has(`session.form:${sessionID}:`)) continue
+                  setStore(
+                    "session",
+                    "form",
+                    sessionID,
+                    response.data.filter((form) => form.sessionID === sessionID),
+                  )
+                  sync.complete(`session.form:${sessionID}:`)
+                }
+              })
+            },
           )
         },
         reply(input: SessionFormReplyInput, ref?: LocationRef) {

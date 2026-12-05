@@ -852,10 +852,15 @@ export function createData(config: CreateDataInput) {
     list: (location: LocationRef, sessionIDs: ReadonlyArray<string>) => Promise<void>,
   ) {
     const fresh = sessionIDs.filter((sessionID) => !listing.has(`${kind}:${sessionID}`))
-    const groups = Map.groupBy(fresh, (sessionID) => {
+    // Not `Map.groupBy`: gui-plugins compiles this file against a library without it.
+    const groups = fresh.reduce((found, sessionID) => {
       const location = store.session.info[sessionID]?.location
-      return location ? locationKey(location) : ""
-    })
+      const key = location ? locationKey(location) : ""
+      const members = found.get(key)
+      if (members) members.push(sessionID)
+      else found.set(key, [sessionID])
+      return found
+    }, new Map<string, string[]>())
     return Promise.allSettled(
       Array.from(groups, ([key, members]) => {
         const location = store.session.info[members[0]!]?.location

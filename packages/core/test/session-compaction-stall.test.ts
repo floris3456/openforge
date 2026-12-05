@@ -40,9 +40,9 @@ import { testEffect } from "./lib/effect"
 // summary request, lowers and encodes it, and hands it to fetch. In TheorySnap's copy (task 6aghfbm2zdq2) that kept the
 // main thread busy for 76-190 ms per compaction, in two or three stretches without a turn for the event loop, so a
 // request to the service waited up to 51-91 ms, and a tree of 41 working chats compacts often. The fixture is a chat of
-// that kind on a real client and a fake model server: exchanges each with a tool result of 6,000 characters, a picture
-// stored as a blob in every fifth (360 of them make a 20 MB request, as the copy's were), and prose that is not all
-// ASCII, as the copy's was, which makes the encoded request a two-byte string.
+// that kind on a real client and a fake model server: 360 exchanges, each a tool result of 6,000 characters, a picture stored as a blob in
+// every fifth (a 20 MB request, as the copy's were), and prose that is not all ASCII, as the copy's was, which makes
+// the encoded request a two-byte string.
 
 const summary = "## Objective\n- Keep the fixture's work going.\n## Next Move\n- Continue."
 const chunk = (delta: Record<string, unknown>, finish: string | null) =>
@@ -327,15 +327,14 @@ const measure = Effect.fnUntraced(function* (session: Session.Info) {
 it.live("a compaction of a long chat gives the event loop a turn at least every 50 ms", () =>
   Effect.gen(function* () {
     yield* warm
-    const first = yield* storeChat("long", 540)
-    const second = yield* storeChat("again", 540)
-    // 540 exchanges, a 30 MB request: main holds the event loop for 86-121 ms, clear of the budget. The better of two
-    // compactions: the slicing bounds each of them, but the system can still take the CPU from the process for a while
-    // in one of them, which says nothing about this code. Main fails both.
+    const first = yield* storeChat("long", 360)
+    const second = yield* storeChat("again", 360)
+    // The better of two compactions: the slicing bounds each of them, but the system can still take the CPU from the
+    // process for a while in one of them, which says nothing about this code. Main fails both.
     const longest = Math.min(yield* measure(first), yield* measure(second))
     expect(bodies).toHaveLength(2)
-    // 50 ms is three frames of a 60 Hz terminal: a keypress or an event that waits longer shows as lag. Sliced, the
-    // longest stretch without a turn is 23-35 ms here.
+    // 50 ms is three frames of a 60 Hz terminal: a keypress or an event that waits longer shows as lag. On main, the
+    // longest stretch without a turn was 58-183 ms here; sliced, it is 16-28 ms.
     expect(longest).toBeLessThan(50)
   }),
 )

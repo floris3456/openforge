@@ -4775,6 +4775,53 @@ describe("SessionRunnerLLM", () => {
     expect(yield* recordedEventTypes(sessionID)).not.toContain(Bus.versionedType(SessionEvent.RetryScheduled.type, 1))
   })
 
+  // Task ppt0ytdffepp: Command Code cut every summary of a large chat about 35 s in, and the ask's next pick was never
+  // tried. The first pick's summary goes out 3 times (`SessionRunnerRetry.MOST_SENDS`), then the next pick writes it.
+  scenario(
+    "writes a cold ask's summary on its next pick when the first pick's summary is cut every time",
+    function* (s) {
+      yield* setupOverflowRecovery(s)
+      s.currentModel = pacedModel
+      const cut = () =>
+        TestLLM.failAfter(
+          new AIError({ reason: new UnknownProviderError({ message: "CommandCode stream ended before it finished" }) }),
+          LLMEvent.textStart({ id: "text-cut-summary" }),
+          LLMEvent.textDelta({ id: "text-cut-summary", text: "## Objective\n- Co" }),
+        )
+      yield* s.llm.push(
+        Stream.fail(pacerColdAsk(["cold-pick", "replacement"])),
+        cut(),
+        cut(),
+        cut(),
+        TestLLM.text("## Objective\n- Cold summary", "text-cut-pick-summary"),
+        TestLLM.text("Continued", "text-after-cut-pick"),
+      )
+      const run = yield* s.runPrompt("Continue").pipe(Effect.forkChild)
+      // Past each wait between the summary's sends.
+      for (let tick = 0; tick < 40; tick++) {
+        yield* Effect.yieldNow
+        yield* TestClock.adjust("5 seconds")
+      }
+      yield* Fiber.join(run)
+
+      expect(s.requests.map(isSummaryRequest)).toEqual([false, true, true, true, true, false])
+      expect(s.requests.map((request) => request.model)).toEqual([
+        pacedModel,
+        pacedModel,
+        pacedModel,
+        pacedModel,
+        replacementModel,
+        pacedModel,
+      ])
+      expect(userTexts(s.requests[5])[0]).toContain("<summary>\n## Objective\n- Cold summary\n</summary>")
+      expect(yield* s.context).toMatchObject([
+        { type: "compaction", status: "completed", model: expect.objectContaining({ id: "replacement" }) },
+        { type: "user", text: "Continue" },
+        { type: "assistant", finish: "stop" },
+      ])
+    },
+  )
+
   scenario(
     "counts cold asks and move asks together, three in one step, then shows CLIProxyPacer's refusal",
     function* (s) {

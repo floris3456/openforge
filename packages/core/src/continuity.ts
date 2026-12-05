@@ -52,6 +52,8 @@ const Retry = Schema.Struct({
   outageSince: Schema.optional(Schema.Number),
   /** Until when this run of waits for a free login does not count against the retries, so a restart keeps it. */
   noLoginUntil: Schema.optional(Schema.Number),
+  /** The run of sends that failed the same way (`SessionRunnerRetry.MOST_SENDS`), so a restart keeps counting it. */
+  same: Schema.optional(Schema.Struct({ failure: Schema.String, sends: Schema.Number })),
   at: Schema.Number,
   error: SessionError.Error,
 })

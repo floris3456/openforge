@@ -523,9 +523,11 @@ const layer = Layer.effect(
           Compacted: Effect.fnUntraced(function* () {
             recoverOverflow = false
             assistantMessageID = SessionMessage.ID.create()
+            retry.decide.changed()
           }),
           Asked: Effect.fnUntraced(function* () {
             assistantMessageID = SessionMessage.ID.create()
+            retry.decide.changed()
           }),
           RecoverFull: Effect.fnUntraced(function* () {
             recoverContinuation = false

@@ -666,13 +666,10 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
     }),
   )
 
-  it.effect("502: upstream's schedule, 2, 4, 8, then every 10 s (with up to 20% jitter)", () =>
+  it.effect("a gateway's 502: upstream's schedule, 2, 4, 8, then every 10 s (with up to 20% jitter)", () =>
     Effect.gen(function* () {
-      const { decisions } = yield* answered(
-        "claude-test-1",
-        answer(502, JSON.stringify({ type: "error", error: { type: "api_error", message: "Bad gateway" } })),
-        6,
-      )
+      // Cloudflare's, while no connector is up: no JSON, nothing behind it answered.
+      const { decisions } = yield* answered("claude-test-1", answer(502, "error code: 502"), 6)
       const waited = delays(decisions)
       for (const [index, base] of [2, 4, 8, 10, 10, 10].entries()) {
         expect(waited[index]).toBeGreaterThanOrEqual(base * 0.8)
@@ -992,6 +989,49 @@ describe("the same answer to the same request, sent again (production, 20 Nov an
       )
       const replay = yield* replayed(model, failure, 35_000)
       expect(replay.sends).toBeLessThanOrEqual(MOST_SENDS)
+    }),
+  )
+
+  // The count is of sends in a row that failed the same way.
+  const providers502 = answer(502, JSON.stringify({ error: { code: 400, message: "Error processing stream start" } }))
+  const providers500 = answer(500, JSON.stringify({ error: { message: "internal error", type: "server_error" } }))
+  const retried = (decisions: ReadonlyArray<{ readonly retry: boolean }>) => decisions.map((decision) => decision.retry)
+
+  it.effect("another failure between them starts the count again", () =>
+    Effect.gen(function* () {
+      const { model, failure } = yield* failed("gpt-test-1", answering(providers502))
+      const other = (yield* failed("gpt-test-1", answering(providers500))).failure
+      const { decisions } = yield* decided(model, [failure, failure, other, failure, failure, failure])
+      expect(retried(decisions)).toEqual([true, true, true, true, true, false])
+    }),
+  )
+
+  it.effect("a restarted step keeps counting", () =>
+    Effect.gen(function* () {
+      const { model, failure } = yield* failed("gpt-test-1", answering(providers502))
+      const before = yield* decided(model, [failure, failure])
+      expect(retried(before.decisions)).toEqual([true, true])
+      expect(before.progress.same?.sends).toBe(2)
+      expect((yield* decided(model, [failure], { from: before.progress })).decisions).toEqual([{ retry: false }])
+    }),
+  )
+
+  it.effect("a changed request starts the count again", () =>
+    Effect.gen(function* () {
+      const { model, failure } = yield* failed("gpt-test-1", answering(providers502))
+      const decide = yield* SessionRunnerRetry.policy(Session.ID.make("ses_cpp_changed"))
+      const send = decide({
+        cause: failure,
+        error: toSessionError(failure),
+        agent: Agent.defaultID,
+        model,
+        hook: () => Effect.void,
+        retry: SessionRunnerRetry.isRetryable(failure),
+      })
+      const decisions = [yield* send, yield* send]
+      decide.changed()
+      decisions.push(yield* send, yield* send, yield* send)
+      expect(retried(decisions)).toEqual([true, true, true, true, false])
     }),
   )
 })

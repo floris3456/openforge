@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { AIError, HttpContext, isRetryable, TransportError } from "@opencode/ai/effect"
+import { AIError, HttpContext, isRetryable, TransportError, UnknownProviderError } from "@opencode/ai/effect"
 import { classifyProviderFailure } from "@opencode/ai/route"
 import { PacerAnswers } from "@opencode/core/pacer/answers"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
@@ -126,11 +126,19 @@ describe("PacerAnswers.badGateway", () => {
 })
 
 describe("PacerAnswers.outage", () => {
-  test("is a refused or lost connection, a 502 or 504, or CPP's \"CPP is down\" 503, on each route's shape", () => {
+  test("is a refused or lost connection, a gateway's 502 or 504, or CPP's \"CPP is down\" 503 or 502, on each route's shape", () => {
     expect(PacerAnswers.outage(chat, transport({ operation: "request", code: "ECONNREFUSED" }))).toBe(true)
     expect(PacerAnswers.outage(chat, transport({ operation: "request" }))).toBe(true)
     expect(PacerAnswers.outage(chat, answer(502, "error code: 502"))).toBe(true)
     expect(PacerAnswers.outage(chat, answer(504, "error code: 504"))).toBe(true)
+    expect(PacerAnswers.outage(chat, answer(502, "<html><body>Bad gateway</body></html>"))).toBe(true)
+    // pair_forward.rs's bad_gateway: cpp_down's answer with the status changed.
+    expect(
+      PacerAnswers.outage(chat, answer(502, { type: "error", error: { type: "overloaded_error", message: cppDown } })),
+    ).toBe(true)
+    expect(
+      PacerAnswers.outage(chat, answer(502, { error: { message: cppDown, type: "server_error", code: "cpp_down" } })),
+    ).toBe(true)
     // pair_forward.rs's cpp_down on /v1/messages, /v1beta and the OpenAI routes.
     expect(
       PacerAnswers.outage(chat, answer(503, { type: "error", error: { type: "overloaded_error", message: cppDown } })),
@@ -162,6 +170,20 @@ describe("PacerAnswers.outage", () => {
     )
     expect(PacerAnswers.outage(other, answer(502, "error code: 502"))).toBe(false)
     expect(PacerAnswers.outage(other, transport({ operation: "request", code: "ECONNREFUSED" }))).toBe(false)
+  })
+
+  // Task ppt0ytdffepp: Command Code's own 502 on a body over its limit, which CPP passed on, kept a step retrying for
+  // 30 minutes, moving between CPP's addresses at every try.
+  test("is not a 502 or 504 with a provider's error, which CPP passes on", () => {
+    expect(
+      PacerAnswers.outage(chat, answer(502, { error: { code: 400, message: "Error processing stream start" } })),
+    ).toBe(false)
+    expect(
+      PacerAnswers.outage(chat, answer(502, { type: "error", error: { type: "api_error", message: "Bad gateway" } })),
+    ).toBe(false)
+    expect(
+      PacerAnswers.outage(chat, answer(504, { error: { message: "upstream timed out", type: "server_error" } })),
+    ).toBe(false)
   })
 
   test("is not CPP's 503 for a model none of whose accounts it can reach, before its code and since", () => {
@@ -325,5 +347,53 @@ describe("PacerAnswers.readyFor", () => {
     expect(PacerAnswers.readyFor(variant, { models: ["claude-test-1"] })).toBe(true)
     const other = Model.Ref.make({ id: Model.ID.make("claude-test-1"), providerID: Provider.ID.make("anthropic") })
     expect(PacerAnswers.readyFor(other, { models: [] })).toBe(false)
+  })
+})
+
+describe("PacerAnswers.repeatable", () => {
+  test("is an error the provider or CPP answered about the request, or a stream that failed", () => {
+    expect(
+      PacerAnswers.repeatable(chat, answer(502, { error: { code: 400, message: "Error processing stream start" } })),
+    ).toBe(true)
+    expect(PacerAnswers.repeatable(chat, answer(500, { error: { message: "bufio.Scanner: token too long" } }))).toBe(
+      true,
+    )
+    expect(
+      PacerAnswers.repeatable(
+        chat,
+        new AIError({ reason: new UnknownProviderError({ message: "CommandCode stream ended before it finished" }) }),
+      ),
+    ).toBe(true)
+  })
+
+  test("is not an outage, a lost connection, a wait CPP or the provider asks for, or another provider's failure", () => {
+    expect(PacerAnswers.repeatable(chat, answer(502, "error code: 502"))).toBe(false)
+    expect(
+      PacerAnswers.repeatable(
+        chat,
+        answer(503, { error: { message: cppDown, type: "server_error", code: "cpp_down" } }),
+      ),
+    ).toBe(false)
+    expect(PacerAnswers.repeatable(chat, transport({ operation: "request", code: "ECONNREFUSED" }))).toBe(false)
+    expect(PacerAnswers.repeatable(chat, transport({ operation: "request", code: "Timeout" }))).toBe(false)
+    expect(PacerAnswers.repeatable(chat, transport({ operation: "read", code: "ECONNRESET" }))).toBe(false)
+    expect(
+      PacerAnswers.repeatable(chat, answer(429, { error: { code: "model_cooldown", message: "cooling down" } })),
+    ).toBe(false)
+    expect(
+      PacerAnswers.repeatable(
+        chat,
+        answer(503, { error: { type: "pacer_transient_wait", message: "retry to keep its warm cache" } }),
+      ),
+    ).toBe(false)
+    expect(
+      PacerAnswers.repeatable(
+        chat,
+        answer(529, { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }),
+      ),
+    ).toBe(false)
+    expect(
+      PacerAnswers.repeatable(other, answer(502, { error: { code: 400, message: "Error processing stream start" } })),
+    ).toBe(false)
   })
 })

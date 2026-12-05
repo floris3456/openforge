@@ -11,6 +11,7 @@ import { applyEffortUpdates } from "../effort-updates.js"
 import { mapToolUpdates, planToolUpdates, type ToolUpdateEncoding } from "../tool-updates.js"
 import { normalizeToolHistory } from "../tool-history.js"
 import { sanitizeSurrogates } from "../utils/sanitize.js"
+import { giveWay } from "../utils/event-loop.js"
 import * as ProviderShared from "../protocols/shared.js"
 import { ToolSchemaProjection } from "../protocols/utils/tool-schema.js"
 import type { LanguageModelSanitizerCompatibility, ProtocolID, ProviderOptions } from "../schema/index.js"
@@ -404,7 +405,7 @@ function makeFromTransport<Body, Prepared, Frame, Event, State>(
           request,
           endpoint: routeInput.endpoint,
           auth: routeInput.auth ?? Auth.none,
-          encodeBody: ProviderShared.encodeJson,
+          encodeBody: ProviderShared.encodeJsonInSlices,
           middleware: RequestExecutor.withFetch(request.fetch, options?.http),
           webSocket: options?.webSocket,
         }),
@@ -568,6 +569,9 @@ const restoreClasses = (request: LLMRequest): LLMRequest => ({
 })
 
 const compile = Effect.fn("LLM.compile")(function* (request: LLMRequest, options?: StreamOptions) {
+  // A long conversation takes a while at each step here (preparing it, lowering it, encoding it: 5-30 ms each in a
+  // chat of 700 messages), so the event loop may have a turn between them; the encoding gives its own.
+  yield* giveWay
   const references = request.messages.flatMap((message) =>
     message.content.flatMap((part) => {
       if (part.type === "media") {
@@ -584,6 +588,7 @@ const compile = Effect.fn("LLM.compile")(function* (request: LLMRequest, options
     )
   const resolved = prepareRequest(request)
   const route = resolved.model.route
+  yield* giveWay
 
   const body = yield* route.body.from(resolved)
   const prepared = yield* route.prepareTransport(body, resolved, options)
@@ -674,11 +679,20 @@ export const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer
       options?: EndpointCompactOptions,
     ): Effect.Effect<CompactionResponse, AIError>
     function compact(request: LLMRequest, options?: EndpointCompactOptions | TriggerCompactOptions) {
+      // As `compile` does, the event loop may have a turn before and after a long conversation is prepared.
+      const prepared = giveWay.pipe(
+        Effect.map(() => prepareRequest(request)),
+        Effect.tap(() => giveWay),
+      )
       return Effect.suspend((): Effect.Effect<CompactionResponse | CompactionCheckpointResponse, AIError> => {
-        if (options?.mechanism === "trigger" && canCompact(request, options))
-          return request.model.route.compact.trigger(prepareRequest(request), executor, options)
-        if ((options?.mechanism === undefined || options.mechanism === "endpoint") && canCompact(request))
-          return request.model.route.compact.endpoint(prepareRequest(request), executor, options)
+        if (options?.mechanism === "trigger" && canCompact(request, options)) {
+          const trigger = request.model.route.compact.trigger
+          return prepared.pipe(Effect.flatMap((resolved) => trigger(resolved, executor, options)))
+        }
+        if ((options?.mechanism === undefined || options.mechanism === "endpoint") && canCompact(request)) {
+          const endpoint = request.model.route.compact.endpoint
+          return prepared.pipe(Effect.flatMap((resolved) => endpoint(resolved, executor, options)))
+        }
         return unsupportedCompaction(request.model, options?.mechanism)
       })
     }

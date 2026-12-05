@@ -1,6 +1,6 @@
 import { Tool } from "@opencode/schema/tool"
 import { Effect, Option, Predicate, Schema, SchemaGetter, SchemaTransformation } from "effect"
-import { Headers, HttpClientRequest } from "effect/http"
+import { Headers, HttpBody, HttpClientRequest } from "effect/http"
 import { Media } from "../media.js"
 import {
   InvalidProviderOutputError,
@@ -24,10 +24,11 @@ import {
   type ToolEntry,
   type ToolResultPart,
 } from "../schema/index.js"
-import { Json, decodeJson, encodeJson } from "../utils/json.js"
+import { giveWay } from "../utils/event-loop.js"
+import { Json, decodeJson, encodeJson, encodeJsonInSlices } from "../utils/json.js"
 import { isRecord } from "../utils/record.js"
 import { foldTools, toolsUpdate, withdrawnTools } from "../tool-updates.js"
-export { Json, decodeJson, encodeJson, isRecord }
+export { Json, decodeJson, encodeJson, encodeJsonInSlices, isRecord }
 
 const isJson = Schema.is(Schema.Json)
 export const JsonObject = Schema.Record(Schema.String, Schema.Unknown)
@@ -517,12 +518,16 @@ export interface JsonPostInput {
 const buildJsonPost = (
   input: JsonPostInput,
   compressed: { readonly encoding: RequestEncoding; readonly body: Uint8Array } | undefined,
+  encoded?: Uint8Array,
 ) => {
   const headers = Headers.set(Headers.fromInput(input.headers), "content-type", "application/json")
   if (!compressed)
     return HttpClientRequest.post(input.url).pipe(
       HttpClientRequest.setHeaders(headers),
-      HttpClientRequest.bodyText(input.body, "application/json"),
+      encoded
+        ? // The body `bodyText` makes, with its bytes already encoded.
+          HttpClientRequest.setBody(new HttpBody.Uint8Array(encoded, "application/json", encoded.length, input.body))
+        : HttpClientRequest.bodyText(input.body, "application/json"),
     )
   return HttpClientRequest.post(input.url).pipe(
     HttpClientRequest.setHeaders(Headers.set(headers, "content-encoding", compressed.encoding)),
@@ -546,7 +551,43 @@ export const jsonPost = (input: JsonPostInput) => buildJsonPost(input, compressB
  * so large multimodal payloads do not stall concurrent sessions, PTYs, or UI streams.
  */
 export const jsonPostEffect = (input: JsonPostInput) =>
-  Effect.map(compressBodyAsync(input.body, input.encoding), (compressed) => buildJsonPost(input, compressed))
+  Effect.flatMap(compressBodyAsync(input.body, input.encoding), (compressed) =>
+    compressed || input.body.length <= UTF8_CHUNK
+      ? Effect.succeed(buildJsonPost(input, compressed))
+      : Effect.map(utf8InSlices(input.body), (encoded) => buildJsonPost(input, undefined, encoded)),
+  )
+
+/** The code units of a request body encoded to UTF-8 at a time: a few milliseconds' work. */
+const UTF8_CHUNK = 2 ** 21
+
+/**
+ * A long request body's UTF-8 bytes, encoded a chunk at a time, giving way to the event loop (`EventLoop.giveWay`)
+ * between chunks. Sent as text, it is measured and encoded in one go each, which took 31 ms for the 20 MB body of a
+ * long chat with pictures. A chunk never ends between the two halves of a surrogate pair, so the bytes are those of the
+ * whole text.
+ */
+const utf8InSlices = (text: string) =>
+  Effect.gen(function* () {
+    const encoder = new TextEncoder()
+    const chunks: Uint8Array[] = []
+    const position = { start: 0 }
+    while (position.start < text.length) {
+      const cut = Math.min(position.start + UTF8_CHUNK, text.length)
+      const end = cut < text.length && isHighSurrogate(text.charCodeAt(cut - 1)) ? cut - 1 : cut
+      chunks.push(encoder.encode(text.slice(position.start, end)))
+      position.start = end
+      yield* giveWay
+    }
+    const bytes = new Uint8Array(chunks.reduce((length, chunk) => length + chunk.length, 0))
+    chunks.reduce((offset, chunk) => {
+      bytes.set(chunk, offset)
+      return offset + chunk.length
+    }, 0)
+    yield* giveWay
+    return bytes
+  })
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff
 
 const fastGzipThreshold = 2 * 1024 * 1024
 const gzipOptions = (text: string) => (text.length > fastGzipThreshold ? { level: 1 } : {})

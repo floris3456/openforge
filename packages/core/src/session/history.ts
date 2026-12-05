@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
 import { Message } from "@opencode/ai/effect"
+import { EventLoop } from "@opencode/ai/route"
 import { Effect, Option, Schema } from "effect"
 import type { Model } from "@opencode/schema/model"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
@@ -113,6 +114,8 @@ export const withParts = Effect.fnUntraced(function* (
       if (list) list.push(part.data)
       else partsByMessage.set(part.message_id, [part.data])
     }
+    // Reading and parsing one batch of a long chat's parts takes up to about 15 ms.
+    yield* EventLoop.giveWay
   }
   if (partsByMessage.size === 0) return rows
   return rows.map((row) => {
@@ -155,9 +158,11 @@ export const decodeMessageRows = Effect.fnUntraced(function* (
   db: DatabaseService,
   rows: ReadonlyArray<typeof SessionMessageTable.$inferSelect>,
 ) {
-  return yield* Effect.forEach(yield* SessionBlob.hydrate(db, yield* withParts(db, rows)), decodeMessageRow, {
-    concurrency: 1,
-  })
+  return yield* Effect.forEach(
+    yield* SessionBlob.hydrate(db, yield* withParts(db, rows)),
+    (row) => decodeMessageRow(row).pipe(Effect.tap(() => EventLoop.giveWay)),
+    { concurrency: 1 },
+  )
 })
 
 /** {@link decodeMessageRows} for one row. */
@@ -214,7 +219,11 @@ const messageEntries = Effect.fnUntraced(function* (
     .pipe(Effect.orDie)
   const decoded = yield* Effect.forEach(
     yield* SessionBlob.hydrate(db, yield* withParts(db, rows)),
-    (row) => decodeMessageRow(row).pipe(Effect.map((message) => ({ seq: row.seq, message }))),
+    (row) =>
+      decodeMessageRow(row).pipe(
+        Effect.map((message) => ({ seq: row.seq, message })),
+        Effect.tap(() => EventLoop.giveWay),
+      ),
     { concurrency: 1 },
   )
   // A window that cannot replay leaves nothing to start from, so read from the compaction before it.

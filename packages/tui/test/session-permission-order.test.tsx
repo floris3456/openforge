@@ -44,9 +44,10 @@ test("a newer root permission does not replace the shown subagent permission", a
       if (url.pathname === `/api/session/${child.id}`) return json({ data: child })
       if (url.pathname.endsWith("/message")) return json({ data: [], cursor: {} })
       if (url.pathname.endsWith("/inbox")) return json({ data: [] })
-      if (url.pathname === `/api/session/${child.id}/permission`) {
+      // The subagents' pending requests come in one list for their location.
+      if (url.pathname === "/api/permission/request") {
         childSynced.resolve()
-        return json({ data: [] })
+        return json({ location: { directory }, data: [] })
       }
       const reply = url.pathname.match(/^\/api\/session\/[^/]+\/permission\/([^/]+)\/reply$/)
       if (reply) {

@@ -2,6 +2,7 @@ export * as SessionBlob from "./blob.js"
 
 import { createHash } from "node:crypto"
 import { and, eq, exists, gte, inArray, notExists, type SQL, sql } from "drizzle-orm"
+import { EventLoop } from "@opencode/ai/route"
 import { Effect, Schema } from "effect"
 import { map } from "effect/Array"
 import type { Attachment, FileAttachment } from "@opencode/schema/prompt"
@@ -113,10 +114,12 @@ const load = Effect.fnUntraced(function* (db: DatabaseService, hashes: ReadonlyS
       .all()
       .pipe(Effect.orDie)
     const bytes = yield* Effect.forEach(found, (blob) => bytesOf(db, blob), { concurrency: 8 })
-    found.forEach((blob, index) => {
+    for (const [index, blob] of found.entries()) {
       const data = bytes[index]
       if (data) blobs.set(blob.hash, data.toString("base64"))
-    })
+      // One picture's base64 is quick, but a long chat holds hundreds of them.
+      yield* EventLoop.giveWay
+    }
   }
   return blobs
 })

@@ -501,6 +501,16 @@ export const layer = (options?: Options) =>
           // already counted.
           if (Option.isSome(openQuestions)) yield* openQuestions.value.restore
           if (rested) yield* continuity.settleRested
+          // openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): last, the quiet notes' digest, and a
+          // subagent owed its finish by a notice that didn't wake it.
+          if (execution.sweepQuiet)
+            yield* execution.sweepQuiet(
+              pending.map((background) =>
+                background.recovery.kind === "subagent"
+                  ? background.recovery.parentSessionID
+                  : background.recovery.sessionID,
+              ),
+            )
         }).pipe(Effect.scoped),
       })
     }),

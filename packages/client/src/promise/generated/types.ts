@@ -39,7 +39,13 @@ export type PermissionEffect = "allow" | "deny" | "ask"
 
 export type ConfigSandboxMode = "write" | "read" | "off"
 
-export type ConfigAgentSubagents = { depth?: number; max?: number; roles?: { [x: string]: number }; judges?: boolean }
+export type ConfigAgentSubagents = {
+  depth?: number
+  max?: number
+  roles?: { [x: string]: number }
+  judges?: boolean
+  digest?: number
+}
 
 export type PluginID = string
 

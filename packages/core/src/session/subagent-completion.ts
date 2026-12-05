@@ -83,15 +83,23 @@ export const deliver = Effect.fnUntraced(function* <E>(
         : (input.output ?? input.error ?? "Subagent cancelled")
   // Older rows lack the snapshot. Replay their recorded job status and preserve the full report body.
   const state = input.status === "completed" && recovery.outstanding?.length ? "running" : input.status
+  // openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): a turn that asked for its parent opens with
+  // the questions and wakes it.
+  const asks = recovery.asks ?? []
+  const answer = recovery.note ? SubagentNote.text(recovery.agent, recovery.note, input.status, body) : body
   const formatted = formatBody(
-    recovery.note ? SubagentNote.text(recovery.agent, recovery.note, input.status, body) : body,
+    asks.length > 0 ? `${asks.map((question) => `${recovery.agent} asks: ${question}`).join("\n")}\n\n${answer}` : answer,
     recovery.childSessionID,
     recovery.outstanding,
   )
   yield* sessions.synthetic({
     ...(input.notificationID ? { id: input.notificationID } : {}),
     sessionID: recovery.parentSessionID,
-    description: recovery.note ? SubagentNote.description(recovery.description, recovery.note) : recovery.description,
+    description: recovery.note
+      ? SubagentNote.description(recovery.description, recovery.note)
+      : asks.length > 0
+        ? `${recovery.description}: asks for you`
+        : recovery.description,
     text: BackgroundResult.render(
       `kind="subagent" sessionID="${recovery.childSessionID}" state="${state}" description="${recovery.description}"`,
       formatted,
@@ -102,6 +110,7 @@ export const deliver = Effect.fnUntraced(function* <E>(
       agent: recovery.agent,
       state: input.status,
       ...(recovery.note ? { quiet: recovery.note.kind } : {}),
+      ...(asks.length > 0 ? { asks: asks.join("\n") } : {}),
     },
     ...(recovery.note ? { resume: false } : {}),
   })

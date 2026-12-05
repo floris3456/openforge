@@ -28,7 +28,7 @@ const backgroundResult = (sessionID: SessionSchema.ID) => ({
   sessionID,
   status: "running" as const,
   output: [
-    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle, and again after each later round of work.`,
+    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it finishes, fails or asks for you; an update it sends while its own subagents or jobs still run waits as a quiet note, read at your next turn.`,
     "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
     "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
     "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.",
@@ -55,7 +55,7 @@ export const Input = Schema.Struct({
   }),
   background: Schema.optionalKey(Schema.Boolean).annotate({
     description:
-      'Run the subagent in the background and return immediately. You will receive a <background-result kind="subagent"> message when it goes idle. DO NOT sleep, poll, or proactively check on its progress.',
+      'Run the subagent in the background and return immediately. You will receive a <background-result kind="subagent"> message when it finishes, fails or asks for you. DO NOT sleep, poll, or proactively check on its progress.',
   }),
   taskID: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -74,7 +74,7 @@ export const description = [
   "The output includes a sessionID you can pass back later to continue that specific conversation with the subagent.",
   "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
   "Foreground (default) runs the subagent to completion and returns its final response.",
-  'Background mode (background=true) launches it and returns immediately; you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work. Do not sleep, poll, or proactively check on it.',
+  'Background mode (background=true) launches it and returns immediately; you receive a `<background-result kind="subagent">` message when it finishes, fails or asks for you; an update it sends while its own subagents or jobs still run waits as a quiet note, read at your next turn. Do not sleep, poll, or proactively check on it.',
   "Use background only for independent work that can run while you continue elsewhere. A follow-up to a running child joins its current run.",
 ].join("\n")
 

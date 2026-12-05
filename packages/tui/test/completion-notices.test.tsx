@@ -195,3 +195,74 @@ test.each([40, 120])("subagent completion notices navigate to the child session 
     await server.stop()
   }
 })
+
+// Workspace spec nested-agents, section 3.1: a quiet update, an ask and a stop by the parent each read as one line.
+test("a subagent's quiet update, ask and stop read as their own lines", async () => {
+  await using state = await tmpdir()
+  const setup = await createTestRenderer({ width: 120, height: 20, kittyKeyboard: true })
+  await setup.renderer.setupTerminal()
+  setup.renderer.start()
+  const parent = {
+    id: "ses_planner",
+    title: "Planner",
+    projectID: "project",
+    location: { directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 0, updated: 0 },
+  }
+  const child = { ...parent, id: "ses_lead", title: "Scene lead", parentID: parent.id }
+  const report = (id: string, description: string, metadata: Record<string, unknown>, created: number) => ({
+    id,
+    type: "synthetic",
+    text: "Report",
+    description,
+    metadata: { source: "subagent", childID: child.id, agent: "lead", state: "completed", ...metadata },
+    time: { created },
+  })
+  const messages = [
+    { id: "user-0", type: "user", text: "Plan the village", time: { created: 0 } },
+    report("notice-update", "Scene lead", { quiet: "running" }, 1),
+    report("notice-ask", "Scene lead: asks for you", { asks: "Can I take the GPU lock?" }, 2),
+    report("notice-stop", "Scene lead", { state: "cancelled", quiet: "stopped" }, 3),
+    report("notice-finish", "Scene lead", {}, 4),
+  ]
+  const calls = createFetch((url) => {
+    if (url.pathname === "/api/session") return json({ data: [parent, child], cursor: {} })
+    if (url.pathname === `/api/session/${parent.id}`) return json({ data: parent })
+    if (url.pathname === `/api/session/${child.id}`) return json({ data: child })
+    if (url.pathname === `/api/session/${parent.id}/message`) return json({ data: messages.toReversed(), cursor: {} })
+    if (url.pathname === `/api/session/${child.id}/message`) return json({ data: [], cursor: {} })
+    if (url.pathname.endsWith("/inbox") || url.pathname.endsWith("/permission")) return json({ data: [] })
+    return undefined
+  }, createEventStream())
+  const server = Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
+  const { run } = await import("../src/app")
+  const task = Effect.runPromise(
+    run({
+      app: { name: "test", version: "test", channel: "test" },
+      server: { endpoint: { url: server.url.toString() } },
+      config: {
+        get: async () => ({ animations: false, tabs: { mode: "off" } }),
+        update: async () => ({}),
+      },
+      packages: { prepare: async () => ({ directory: "" }) },
+      args: { sessionID: parent.id },
+      terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: () => {} }),
+      log: () => {},
+    }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
+  )
+  try {
+    await setup.waitForFrame((frame) => frame.includes("Lead finished"))
+    await setup.waitForVisualIdle()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("↳ Lead update · Scene lead")
+    expect(frame).toContain("↳ Lead asks · Can I take the GPU lock?")
+    expect(frame).toContain("↳ Lead stopped · Scene lead")
+    expect(frame).toContain("↳ Lead finished · Scene lead")
+  } finally {
+    setup.renderer.destroy()
+    await task
+    await server.stop()
+  }
+})

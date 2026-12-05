@@ -60,7 +60,7 @@ import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionSystemPrompt } from "./system-prompt.js"
 import { SessionThinkingBudget } from "./thinking-budget.js"
-import { systemReminder, toLLMMessages } from "./runner/to-llm-message.js"
+import { quietOpenings, systemReminder, toLLMMessages } from "./runner/to-llm-message.js"
 import type { SessionMessage } from "./message.js"
 
 const IMAGE_BYTES_TRIGGER = 25 * 1024 * 1024 // 25 MiB
@@ -162,6 +162,7 @@ export const baseTranscript = (input: {
   readonly messages: ReadonlyArray<SessionMessage.Info>
 }) => {
   const providerMetadataKey = input.model.model.route.providerMetadataKey ?? input.model.model.provider
+  const openings = quietOpenings(input.messages)
   const start = input.agent.system
     ? input.agent.system
     : SessionSystemPrompt.make(input.tools.definitions.map((tool) => tool.name))
@@ -178,7 +179,7 @@ export const baseTranscript = (input: {
     ].filter((part) => part.text.length > 0),
     // Hooks read each stored message's metadata on the messages built from it; `prepare` strips it before the request.
     messages: input.messages.flatMap((message) =>
-      toLLMMessages([message], input.model.ref, providerMetadataKey).map(
+      toLLMMessages([message], input.model.ref, providerMetadataKey, openings).map(
         (item): SessionRequestMessage =>
           message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
       ),

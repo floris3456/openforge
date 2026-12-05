@@ -1545,6 +1545,56 @@ describe("SessionRunnerLLM", () => {
     expect(yield* s.inbox).toEqual([])
   })
 
+  // Workspace spec nested-agents, section 3.1: a quiet note is taken in at a step the turn takes anyway, and never
+  // makes it take one more; it waits for the chat's next turn.
+  const note = (s: Scenario, quiet: boolean) =>
+    s.sessionInbox.admit({
+      id: SessionMessage.ID.create(),
+      sessionID,
+      item: {
+        type: "synthetic",
+        payload: {
+          text: "<background-result>The lead's update</background-result>",
+          description: "Scene lead",
+          metadata: { source: "subagent", ...(quiet ? { quiet: "running" } : {}) },
+        },
+        delivery: "steer",
+      },
+    })
+
+  scenario("keeps a quiet note that arrives during the last step waiting for the next turn", function* (s) {
+    const hooks = yield* PluginHooks.Service
+    const idles: Session.ID[] = []
+    yield* hooks.register("session", "experimental.idle", (event) => Effect.sync(() => idles.push(event.sessionID)))
+    yield* s.admit("Plan the scene")
+    yield* s.llm.push(TestLLM.text("Planned", "text-planned"), TestLLM.text("Read the update", "text-update"))
+    const paused = yield* s.resumePaused
+    yield* note(s, true)
+    yield* paused.finish
+
+    expect(s.requests).toHaveLength(1)
+    expect(idles).toEqual([sessionID])
+    expect(yield* s.inbox).toMatchObject([{ type: "synthetic", payload: { metadata: { quiet: "running" } } }])
+
+    yield* s.runPrompt("What is new?")
+    expect(s.requests).toHaveLength(2)
+    expect(userTexts(s.requests[1]!)).toContain(
+      "Quiet updates from your subagents, oldest first:\n\n<background-result>The lead's update</background-result>",
+    )
+    expect(yield* s.inbox).toEqual([])
+  })
+
+  scenario("takes a steer that is not a quiet note in with one more step, as before", function* (s) {
+    yield* s.admit("Plan the scene")
+    yield* s.llm.push(TestLLM.text("Planned", "text-planned"), TestLLM.text("Read the update", "text-update"))
+    const paused = yield* s.resumePaused
+    yield* note(s, false)
+    yield* paused.finish
+
+    expect(s.requests).toHaveLength(2)
+    expect(yield* s.inbox).toEqual([])
+  })
+
   scenario("does not run the session idle hook after manual compaction of an idle session", function* (s) {
     yield* s.llm.push(TestLLM.text("First answer", "idle-first"))
     yield* s.runPrompt("First")

@@ -320,6 +320,24 @@ const waitForReports = Effect.fnUntraced(function* (
   yield* app.sessions.wait(sessionID)
 })
 
+// openforge (workspace spec nested-agents, section 3.1): the subagent reports waiting in a chat's inbox as quiet notes.
+const waitForNotes = Effect.fnUntraced(function* (
+  app: { readonly sessions: Session.Interface },
+  sessionID: Session.ID,
+  count: number,
+) {
+  const notes = yield* app.sessions.inbox(sessionID).pipe(
+    Effect.map((items) =>
+      items.flatMap((item) =>
+        item.type === "synthetic" && item.payload.metadata?.source === "subagent" ? [item.payload] : [],
+      ),
+    ),
+    Effect.repeat({ until: (notes) => notes.length >= count, times: 500, schedule: Schedule.spaced(20) }),
+  )
+  expect(notes.length, `Session ${sessionID}: expected at least ${count} quiet notes, got ${notes.length}`).toBe(count)
+  return notes
+})
+
 describe("Code Mode session jobs", () => {
   const launch = Effect.fnUntraced(function* (enabled: boolean) {
     const h = yield* harness({ config: { experimental: { full_codemode: enabled } } })
@@ -415,8 +433,11 @@ describe("Code Mode session jobs", () => {
 })
 
 describe("subagent idle reports end to end", () => {
+  // openforge (workspace spec nested-agents, section 3.1): a turn that ends while the child's own work still runs is an
+  // update, a quiet note that waits for the parent's next turn; the finish after the shell exits wakes the parent, whose
+  // one turn reads both, oldest first.
   e2e.live(
-    "reports immediately with running background work and again after the shell exits",
+    "reports an update with running background work as a quiet note, and wakes the parent once after the shell exits",
     () =>
       Effect.gen(function* () {
         const h = yield* harness()
@@ -435,33 +456,39 @@ describe("subagent idle reports end to end", () => {
             build: [TestLLM.text("parent ack", "parent-1"), TestLLM.text("parent ack", "parent-2")],
           }),
         )
+        const parentRequests = Effect.map(
+          h.llm.requests(),
+          (requests) => requests.filter((request) => request.model.id === "build").length,
+        )
 
         const launched = yield* h.call("call-launch")
         expect(launched).toMatchObject({ status: "completed", metadata: { status: "running" } })
 
-        yield* waitForReports(h, h.parent.id, 1)
-        const first = yield* deliveredReports(h, h.parent.id)
-        expect(first).toHaveLength(1)
-        expect(first[0]?.text).toContain(
+        const [note] = yield* waitForNotes(h, h.parent.id, 1)
+        expect(note?.text).toContain(
           `<background-result kind="subagent" sessionID="${outputSessionID(launched.metadata)}" state="running"`,
         )
-        expect(first[0]?.metadata?.state).toBe("completed")
-        expect(first[0]!.text).toContain("Started tests")
-        expect(first[0]!.text).toContain("Background work still running:\n- shell (")
-        expect(first[0]!.text).toContain(command)
+        expect(note?.metadata).toMatchObject({ state: "completed", quiet: "running" })
+        expect(note!.text).toContain("Started tests")
+        expect(note!.text).toContain("Background work still running:\n- shell (")
+        expect(note!.text).toContain(command)
+        expect(yield* deliveredReports(h, h.parent.id)).toEqual([])
+        expect(yield* parentRequests).toBe(0)
 
         yield* Effect.promise(() => Bun.write(release, "go"))
         yield* waitForReports(h, h.parent.id, 2)
-        const second = yield* deliveredReports(h, h.parent.id)
-        expect(second).toHaveLength(2)
-        expect(second[1]!.id).not.toBe(first[0]!.id)
-        expect(second[1]?.text).toContain(
+        const reports = yield* deliveredReports(h, h.parent.id)
+        expect(reports).toHaveLength(2)
+        expect(reports[0]!.text).toBe(note!.text)
+        expect(reports[1]?.text).toContain(
           `<background-result kind="subagent" sessionID="${outputSessionID(launched.metadata)}" state="completed"`,
         )
-        expect(second[1]?.metadata?.state).toBe("completed")
-        expect(second[1]!.text).toContain("Tests green")
-        expect(second[1]!.text).not.toContain("Started tests")
-        expect(second[1]!.text).not.toContain("Background work still running:")
+        expect(reports[1]?.metadata?.state).toBe("completed")
+        expect(reports[1]?.metadata?.quiet).toBeUndefined()
+        expect(reports[1]!.text).toContain("Tests green")
+        expect(reports[1]!.text).not.toContain("Started tests")
+        expect(reports[1]!.text).not.toContain("Background work still running:")
+        expect(yield* parentRequests).toBe(1)
         expect(yield* h.jobs.pendingBackground).toEqual([])
       }),
     30_000,
@@ -576,6 +603,8 @@ describe("subagent idle reports end to end", () => {
     30_000,
   )
 
+  // openforge (workspace spec nested-agents, section 3.1): each level's updates are quiet notes to the level above; a
+  // finish wakes only its parent, and the chats above hear of it from their own subagent's turn.
   e2e.live(
     "nested subagents report one level at a time",
     () =>
@@ -617,30 +646,40 @@ describe("subagent idle reports end to end", () => {
             ],
           }),
         )
+        const requests = (model: string) =>
+          Effect.map(h.llm.requests(), (all) => all.filter((request) => request.model.id === model).length)
 
         const launched = yield* h.call("call-child", { description: "child review" })
         const childID = outputSessionID(launched.metadata)
 
-        yield* waitForReports(h, h.parent.id, 1)
-        const firstRoot = (yield* deliveredReports(h, h.parent.id))[0]!
-        expect(firstRoot.text).toContain("child launched grandchild")
-        expect(firstRoot.text).toContain("Background work still running:")
-        expect(firstRoot.text).toMatch(/- (subagent \(fallback, sessionID: ses_|shell \()/)
+        const [firstRoot] = yield* waitForNotes(h, h.parent.id, 1)
+        expect(firstRoot!.text).toContain("child launched grandchild")
+        expect(firstRoot!.text).toContain("Background work still running:")
+        expect(firstRoot!.text).toMatch(/- (subagent \(fallback, sessionID: ses_|shell \()/)
 
+        const [firstChild] = yield* waitForNotes(h, childID, 1)
+        const grandchildID = Schema.decodeUnknownSync(Session.ID)(firstChild!.metadata?.childID)
+        expect(firstChild!.text).toContain("grandchild started tests")
+        expect(firstChild!.text).toContain("Background work still running:\n- shell (")
+        yield* h.sessions.wait(childID)
+        // Neither update woke the chat above it.
+        expect(yield* requests("build")).toBe(0)
+        const childAsked = yield* requests("reviewer")
+
+        // A follow-up from the root wakes the child, whose turn reads the grandchild's update and ends while the
+        // grandchild's shell still runs: the root's second note names that shell, attributed to the grandchild's
+        // session rather than skipping a level.
+        yield* h.call("call-follow-up", { sessionID: childID })
         yield* waitForReports(h, childID, 1)
-        const firstChild = (yield* deliveredReports(h, childID))[0]!
-        const grandchildID = Schema.decodeUnknownSync(Session.ID)(firstChild.metadata?.childID)
-        expect(firstChild.text).toContain("grandchild started tests")
-        expect(firstChild.text).toContain("Background work still running:\n- shell (")
-
-        // The child reports the grandchild's still-running shell to the root, attributed to
-        // the grandchild's session rather than skipping a level.
-        yield* waitForReports(h, h.parent.id, 2)
-        const secondRoot = (yield* deliveredReports(h, h.parent.id))[1]!
+        expect((yield* deliveredReports(h, childID))[0]!.text).toBe(firstChild!.text)
+        const secondRoot = (yield* waitForNotes(h, h.parent.id, 2))[1]!
         expect(secondRoot.text).toContain("child saw first grandchild report")
         expect(secondRoot.text).toContain("Background work still running:\n- shell (")
         expect(secondRoot.text).toContain(`in ${grandchildID})`)
+        expect(yield* requests("reviewer")).toBe(childAsked + 1)
 
+        // The grandchild's finish wakes the child; the child's finish then wakes the root once, which reads both
+        // notes and the finish, oldest first.
         yield* Effect.promise(() => Bun.write(release, "go"))
         yield* waitForReports(h, childID, 2)
         yield* waitForReports(h, h.parent.id, 3)
@@ -649,8 +688,14 @@ describe("subagent idle reports end to end", () => {
         expect(childReports[1]!.text).toContain("grandchild finished")
         expect(childReports[1]!.text).not.toContain("Background work still running:")
         expect(childReports.every((report) => report.metadata?.childID === grandchildID)).toBe(true)
-        expect(rootReports.some((report) => report.text.includes("child saw grandchild finish"))).toBe(true)
+        expect(rootReports.map((report) => report.text)).toEqual([
+          firstRoot!.text,
+          secondRoot.text,
+          expect.stringContaining("child saw grandchild finish"),
+        ])
+        expect(rootReports[2]!.text).not.toContain("Background work still running:")
         expect(rootReports.every((report) => report.metadata?.childID === childID)).toBe(true)
+        expect(yield* requests("build")).toBe(1)
         // A grandchild's shell is named in the child's background list, but the grandchild
         // never sends its own `<background-result kind="subagent">` report to the root.
         expect(

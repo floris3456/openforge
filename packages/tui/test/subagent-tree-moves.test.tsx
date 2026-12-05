@@ -18,6 +18,8 @@ const MESSAGES = 30
 // The list's own rows, four renderables each (the row, its title's box and text, its status), and room for its hints;
 // a remount builds the whole chat besides.
 const BUDGET = LEADS * 4 + 20
+// The app's first draw of the tree: on a loaded machine it took more than 5 s.
+const FIRST_DRAW = 15_000
 
 const session = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo => ({
   id,
@@ -234,7 +236,7 @@ for (const [timing, at] of Object.entries(timings))
   test(`Backspace and Enter in a ${LEADS + LEADS * WORKERS}-chat tree show the list they go to in the first frame, keys pressed ${timing}`, async () => {
     await using setup = await planner()
     const screen = frames(setup)
-    await shows(setup, (frame) => frame.includes(`Said in ${PLANNER.id} 28`))
+    await shows(setup, (frame) => frame.includes(`Said in ${PLANNER.id} 28`), FIRST_DRAW)
     setup.mockInput.pressArrow("down")
     await until(() => screen.last()?.selected?.startsWith("Lead: Stage") === true, 5_000, "the Planner's list")
     // A lead below the list's first five rows, so the list scrolls to show it.
@@ -291,7 +293,7 @@ test("Enter on a chat whose subagents were never loaded lists them once they are
   // Disposed first: a held answer would keep the fixture's server from stopping.
   await using _ = { [Symbol.asyncDispose]: async () => listed.resolve() }
   const screen = frames(setup)
-  await shows(setup, (frame) => frame.includes(`Said in ${PLANNER.id} 28`))
+  await shows(setup, (frame) => frame.includes(`Said in ${PLANNER.id} 28`), FIRST_DRAW)
   setup.mockInput.pressArrow("down")
   await until(() => screen.last()?.selected?.startsWith("Lead: Stage") === true, 5_000, "the Planner's list")
   while (screen.last()?.selected !== `Lead: ${lead.title}`) await screen.down()

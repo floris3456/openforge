@@ -28,15 +28,19 @@ function setup(options: { keep?: string[]; current?: string; limit?: number } = 
     createSessionRetention({
       session: {
         ...data.session,
-        evict(id) {
-          evictions.push(id)
-          data.session.evict(id)
+        message: {
+          ...data.session.message,
+          evict(id) {
+            evictions.push(id)
+            data.session.message.evict(id)
+          },
         },
       },
       current,
       keep,
       limit: options.limit ?? 3,
     })
+    let seq = 0
     return {
       dispose,
       data,
@@ -60,39 +64,117 @@ function setup(options: { keep?: string[]; current?: string; limit?: number } = 
         await data.session.message.sync(id)
       },
       cached: (id: string) => data.session.message.list(id).length > 0,
+      // One step of a chat at work, as the service streams it: its start, a text and its end.
+      step(sessionID: string, assistantMessageID: string, text: string) {
+        const durable = () => ({ aggregateID: sessionID, seq: ++seq, version: 1 as const })
+        events.emit("session.step.started", {
+          id: `evt_${seq}_start`,
+          created: seq,
+          type: "session.step.started",
+          durable: durable(),
+          data: {
+            sessionID,
+            assistantMessageID,
+            agent: "build",
+            model: { providerID: "openai", id: "gpt-5" },
+            started: seq,
+          },
+        })
+        events.emit("session.text.started", {
+          id: `evt_${seq}_text`,
+          created: seq,
+          type: "session.text.started",
+          durable: durable(),
+          data: { sessionID, assistantMessageID, ordinal: 0 },
+        })
+        events.emit("session.text.delta", {
+          id: `evt_${seq}_delta`,
+          created: seq,
+          type: "session.text.delta",
+          data: { sessionID, assistantMessageID, ordinal: 0, delta: text },
+        })
+        events.emit("session.text.ended", {
+          id: `evt_${seq}_ended`,
+          created: seq,
+          type: "session.text.ended",
+          durable: durable(),
+          data: { sessionID, assistantMessageID, ordinal: 0, text },
+        })
+        events.emit("session.step.ended", {
+          id: `evt_${seq}_end`,
+          created: seq,
+          type: "session.step.ended",
+          durable: durable(),
+          data: {
+            sessionID,
+            assistantMessageID,
+            finish: "stop",
+            cost: 0,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          },
+        })
+      },
     }
   })
 }
 
-test("retains three recently viewed families and child views touch their root", async () => {
-  const scope = setup()
+// openforge (task h0jrpxvr6x1j): a TUI on a planner whose tree held 300 chats at work kept every chat's live
+// transcript for as long as it ran (2.8 GB after 33 hours), because the tree was one retained family.
+test("a shown tree's other chats keep no transcript, however many steps they stream", async () => {
+  const scope = setup({ current: "planner" })
   try {
-    for (const id of ["a", "b", "c", "d", "e"]) scope.remember(id)
-    scope.remember("child", "a")
-    scope.remember("grandchild", "child")
-    await scope.view("a")
-    await scope.view("grandchild")
-    await scope.view("b")
-    await scope.view("c")
-    await scope.view("child")
-    await scope.view("d")
-    expect(["a", "child", "grandchild", "c", "d"].every(scope.cached)).toBe(true)
-    expect(scope.cached("b")).toBe(false)
+    scope.remember("planner")
+    await scope.view("planner")
+    const leads = Array.from({ length: 5 }, (_, index) => `lead${index}`)
+    const workers = leads.flatMap((lead) => Array.from({ length: 4 }, (_, index) => `${lead}-worker${index}`))
+    leads.forEach((lead) => scope.remember(lead, "planner"))
+    workers.forEach((worker) => scope.remember(worker, worker.split("-")[0]))
+    const chats = [...leads, ...workers]
+    for (let round = 0; round < 40; round++)
+      chats.forEach((id) => scope.step(id, `msg_${id}_${round}`, `${id} step ${round} `.repeat(50)))
 
-    scope.setCurrent(undefined)
-    expect(scope.cached("a")).toBe(true)
-    await scope.view("e")
-    expect(scope.cached("c")).toBe(false)
-    await scope.view("c")
-    expect(["a", "child", "grandchild"].some(scope.cached)).toBe(false)
-    expect(["c", "d", "e"].every(scope.cached)).toBe(true)
-    expect(scope.data.session.family("a").toSorted()).toEqual(["a", "child", "grandchild"])
+    expect(chats.filter(scope.cached)).toEqual([])
+    expect(scope.data.session.message.loaded()).toEqual(["planner"])
+    expect(scope.data.session.message.list("planner").map((item) => item.id)).toEqual(["msg_test"])
   } finally {
     scope.dispose()
   }
 })
 
-test("explicitly kept families are exempt from the recent-family budget", async () => {
+test("the shown chat keeps the steps it streams", async () => {
+  const scope = setup({ current: "planner" })
+  try {
+    scope.remember("planner")
+    await scope.view("planner")
+    for (let round = 0; round < 3; round++) scope.step("planner", `msg_planner_${round}`, `step ${round}`)
+    expect(scope.data.session.message.list("planner").map((item) => item.id)).toEqual([
+      "msg_test",
+      "msg_planner_0",
+      "msg_planner_1",
+      "msg_planner_2",
+    ])
+  } finally {
+    scope.dispose()
+  }
+})
+
+test("only the chats viewed most recently keep their transcript, within one tree too", async () => {
+  const scope = setup()
+  try {
+    scope.remember("planner")
+    for (const id of ["lead1", "lead2", "lead3"]) scope.remember(id, "planner")
+    scope.remember("worker", "lead1")
+    for (const id of ["planner", "lead1", "worker", "lead1", "lead2", "lead3"]) await scope.view(id)
+
+    expect(["lead3", "lead2", "lead1"].every(scope.cached)).toBe(true)
+    expect(["planner", "worker"].some(scope.cached)).toBe(false)
+    expect(scope.evictions.toSorted()).toEqual(["planner", "worker"])
+  } finally {
+    scope.dispose()
+  }
+})
+
+test("explicitly kept chats are exempt from the recent budget", async () => {
   const scope = setup({ keep: ["a", "b", "c", "d"] })
   try {
     for (const id of ["a", "b", "c", "d", "e", "f", "g", "h"]) {
@@ -137,44 +219,29 @@ test("background metadata changes do not refresh view recency or repeat eviction
   }
 })
 
-test("unviewed families and newly discovered descendants are evicted", async () => {
+test("a transcript read for a chat that is not kept is dropped", async () => {
   const scope = setup({ current: "current" })
   try {
-    await scope.data.session.message.sync("background")
-    expect(scope.cached("background")).toBe(true)
-    scope.remember("background")
-    expect(scope.cached("background")).toBe(false)
-    await scope.data.session.message.sync("child")
-    scope.remember("child", "background")
-    expect(scope.cached("child")).toBe(false)
-    expect(scope.evictions.filter((id) => id === "background")).toHaveLength(2)
-
     scope.remember("current")
+    await scope.view("current")
+    await scope.data.session.message.sync("background")
+    expect(scope.cached("background")).toBe(false)
     scope.remember("kept-child", "current")
     await scope.data.session.message.sync("kept-child")
-    scope.remember("kept-child", "current", 10)
-    expect(scope.cached("kept-child")).toBe(true)
-    expect(
-      scope.data.session
-        .list()
-        .map((session) => session.id)
-        .toSorted(),
-    ).toEqual(["background", "child", "current", "kept-child"])
+    expect(scope.cached("kept-child")).toBe(false)
+    expect(scope.cached("current")).toBe(true)
+    expect(scope.evictions).toEqual(["background", "kept-child"])
   } finally {
     scope.dispose()
   }
 })
 
-test("current child protects late-arriving ancestry and reopening restores an evicted transcript", async () => {
+test("reopening a chat reads its dropped transcript again", async () => {
   const scope = setup({ current: "child" })
   try {
     scope.remember("root")
-    await scope.data.session.message.sync("child")
-    scope.remember("child", "parent")
-    scope.remember("parent", "root")
-    scope.remember("root")
-    expect(scope.cached("child")).toBe(true)
-    expect(scope.evictions).toEqual(["root"])
+    scope.remember("child", "root")
+    await scope.view("child")
     for (const id of ["a", "b", "c"]) {
       scope.remember(id)
       await scope.view(id)
@@ -188,7 +255,7 @@ test("current child protects late-arriving ancestry and reopening restores an ev
   }
 })
 
-test("uses the caller's recent-family limit", async () => {
+test("uses the caller's recent limit", async () => {
   const scope = setup({ keep: ["a"], limit: 1 })
   try {
     for (const id of ["a", "b", "c"]) {
@@ -203,29 +270,15 @@ test("uses the caller's recent-family limit", async () => {
   }
 })
 
-test("re-evicts an already excluded family when background turn events repopulate its transcript", async () => {
+test("a chat not kept loses at once the transcript its events start", async () => {
   const scope = setup({ current: "current" })
   try {
     scope.remember("current")
     scope.remember("background")
+    scope.step("background", "msg_bg_assistant", "background work")
+    expect(scope.cached("background")).toBe(false)
     expect(scope.evictions).toEqual(["background"])
-
-    scope.events.emit("session.step.started", {
-      id: "evt_step_1",
-      created: 1,
-      type: "session.step.started",
-      durable: { aggregateID: "background", seq: 1, version: 1 },
-      data: {
-        sessionID: "background",
-        assistantMessageID: "msg_bg_assistant",
-        agent: "build",
-        model: { providerID: "openai", id: "gpt-5" },
-        started: 1,
-      },
-    })
-    expect(scope.cached("background")).toBe(true)
-
-    scope.remember("background", undefined, 10)
+    scope.step("background", "msg_bg_assistant_2", "more background work")
     expect(scope.cached("background")).toBe(false)
     expect(scope.evictions).toEqual(["background", "background"])
   } finally {

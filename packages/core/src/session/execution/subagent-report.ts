@@ -9,12 +9,13 @@ import { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
-import type { SubagentNote } from "./subagent-note.js"
+import { SubagentNote } from "./subagent-note.js"
 
 export type Outcome =
   | { readonly type: "succeeded" }
   | { readonly type: "failed"; readonly error: { readonly message: string } }
-  | { readonly type: "interrupted"; readonly reason: "user" | "shutdown" }
+  /** openforge: `parent` when the chat's parent, or a chat above it, stopped it (`SessionExecution.interrupt`). */
+  | { readonly type: "interrupted"; readonly reason: "user" | "shutdown"; readonly parent?: boolean }
 
 export type Period = {
   readonly startedSeq: number
@@ -29,12 +30,14 @@ export type Deps = {
   readonly draining: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** openforge: what a completed child's answer carries in its report (`SubagentEnded`). */
   readonly ended?: (child: SessionSchema.ID, output: string) => Effect.Effect<string>
-  /** openforge: whether a child's turn since `afterSeq` reaches its parent as a quiet note (`SubagentNote`). */
+  /** openforge: what a child's turn since `afterSeq` says about its report (`SubagentNote`). */
   readonly note?: (
     child: SessionSchema.ID,
     afterSeq: number | undefined,
     person: boolean,
-  ) => Effect.Effect<SubagentNote.Note | undefined>
+  ) => Effect.Effect<SubagentNote.Read>
+  /** openforge: a quiet note reached `parent` without waking it (`SubagentQuiet`). */
+  readonly quiet?: (parent: SessionSchema.ID) => Effect.Effect<void>
 }
 
 /** Narrow inbox admission so delivery does not depend on the full lifecycle service shape. */
@@ -138,7 +141,9 @@ export const make = (deps: Deps) => {
     )
     if (!delivered) return
     const parent = yield* deps.store.get(parentID)
-    if (parent && !parent.revert && report.recovery.note === undefined) yield* deps.wake(parentID)
+    if (!parent || parent.revert) return
+    if (report.recovery.note === undefined) return yield* deps.wake(parentID)
+    if (deps.quiet) yield* deps.quiet(parentID)
   })
 
   const prepare = Effect.fnUntraced(function* (
@@ -162,10 +167,19 @@ export const make = (deps: Deps) => {
       ? yield* SessionBackground.outstanding(deps.jobs, deps.store, sessionID, yield* deps.draining)
       : []
     // openforge: read before the commit, whose transaction takes only flat writes and reads of what it settles.
-    const note =
+    const read =
       initial?.parentID && deps.note
         ? yield* deps.note(sessionID, period?.startedSeq, jobState.mode === "none")
         : undefined
+    const note =
+      read &&
+      SubagentNote.decide({
+        read,
+        outcome: outcome.type,
+        stopped: outcome.type === "interrupted" && outcome.parent === true,
+        running: running.length > 0,
+      })
+    const asks = read?.asks ?? []
 
     const box: { postCommit: PostCommit } = { postCommit: { type: "none" } }
 
@@ -198,7 +212,12 @@ export const make = (deps: Deps) => {
               }
         const report: Job.SubagentOutboxReport = {
           notificationID: jobState.mode === "background" ? jobState.notificationID : SessionMessage.ID.create(),
-          recovery: { ...recovery, outstanding: running, ...(note ? { note } : {}) },
+          recovery: {
+            ...recovery,
+            outstanding: running,
+            ...(note ? { note } : {}),
+            ...(asks.length > 0 ? { asks } : {}),
+          },
           status: resolved.status,
           ...(resolved.status === "completed" ? { output: resolved.body } : { error: resolved.body }),
           ...(jobState.mode === "background" ? { startedAt: jobState.startedAt } : {}),

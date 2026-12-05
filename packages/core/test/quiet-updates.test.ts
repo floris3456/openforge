@@ -25,6 +25,7 @@ import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionInboxTable, SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
+import { SubagentDigest } from "@opencode/core/session/subagent-digest"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { asc, eq } from "drizzle-orm"
@@ -369,7 +370,7 @@ describe("quiet updates: the digest", () => {
       const now = yield* Clock.currentTimeMillis
       yield* h.note(old, now - 20 * MINUTE)
       yield* h.note(fresh, now - 5 * MINUTE)
-      yield* h.execution.sweepQuiet ?? Effect.void
+      yield* h.execution.sweepQuiet?.() ?? Effect.void
       yield* settle
       yield* h.idle(old, fresh)
       expect([h.wakes(old), h.wakes(fresh)]).toEqual([1, 0])
@@ -536,10 +537,10 @@ const harness = Effect.fnUntraced(function* (options: { readonly digest?: number
       const row = yield* database.db.select().from(SessionTable).where(eq(SessionTable.id, worker)).get()
       yield* SubagentJob.start(jobs, execution, {
         kind: "subagent",
-        parentSessionID: row!.parent_id!,
+        parentSessionID: row?.parent_id ?? worker,
         childSessionID: worker,
         agent: "worker",
-        description: row!.title,
+        description: row?.title ?? "Worker",
       })
       yield* until(() => wakes(worker) === 1)
       return done
@@ -612,7 +613,7 @@ const tree = Effect.fnUntraced(function* (h: Harness, name: string) {
   return { planner, lead, worker }
 })
 
-/** The real execution on the harness services; its runner is `drain`, and its agent `planner` has `digest`. */
+/** The real execution on the harness services; its runner is `drain`, and agent `planner`'s digest is `digest`. */
 function buildExecution(
   scope: Scope.Scope,
   drain: (input: Parameters<SessionRunner.Interface["drain"]>[0]) => Effect.Effect<void, SessionRunner.RunError>,
@@ -630,24 +631,23 @@ function buildExecution(
         drain: (input) => drain(input).pipe(Effect.as(SessionRunner.DrainResult.Complete())),
       }),
     )
-    const agents = Layer.succeed(
-      Agent.Service,
-      // Only `resolve` is read: the chat's agent's settings.
-      // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
-      {
-        resolve: (agent?: string) =>
-          Effect.succeed(agent === "planner" && digest !== undefined ? { subagents: { digest } } : undefined),
-      } as unknown as Agent.Interface,
-    )
     const locations = Layer.effect(
       LocationServiceMap.Service,
       LocationServiceMap.make(
         () =>
-          // The tree only needs the runner and the agents' settings from the Location graph.
+          // The tree only needs the runner from the Location graph.
           // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
-          Layer.mergeAll(runner, agents) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
+          runner as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
       ),
     )
+    // The planner's agent's `subagents.digest`; every other agent's is the default.
+    const digests = Layer.succeed(SubagentDigest.Service, {
+      minutes: (sessionID) =>
+        Effect.gen(function* () {
+          const row = yield* database.db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get()
+          return row?.agent === "planner" && digest !== undefined ? digest : SubagentDigest.DEFAULT
+        }).pipe(Effect.orDie),
+    })
     return yield* Layer.buildWithScope(
       SessionExecution.layer.pipe(
         Layer.provide(Layer.succeed(Database.Service, database)),
@@ -656,6 +656,7 @@ function buildExecution(
         Layer.provide(Layer.succeed(SessionInbox.Service, inbox)),
         Layer.provide(Layer.succeed(Job.Service, jobs)),
         Layer.provide(SessionContinuity.noopLayer),
+        Layer.provide(digests),
         Layer.provide(
           AppNodeBuilder.build(Instance.node, [LocationServiceMap.node.replace(locations)]).pipe(Layer.fresh),
         ),

@@ -2377,6 +2377,11 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   const completion = () => source() === "subagent" || source() === "shell" || source() === "codemode"
   const childID = () => (source() === "subagent" ? stringValue(metadata()?.childID) : undefined)
   const state = () => stringValue(metadata()?.state)
+  // openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): a subagent's quiet update or stop by its
+  // parent reads as such, muted, and an ask shows its question.
+  const quiet = () => (source() === "subagent" ? stringValue(metadata()?.quiet) : undefined)
+  const asks = () => (source() === "subagent" ? stringValue(metadata()?.asks)?.split("\n")[0] : undefined)
+  const muted = () => quiet() === "running" || quiet() === "stopped"
   const actor = () => {
     if (source() === "shell") return "Shell"
     if (source() === "codemode") return "Script"
@@ -2389,16 +2394,21 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   }
   const description = () => {
     if (source() === "codemode") return stringValue(metadata()?.jobID) ?? ""
-    return source() === "shell" ? text().replace(/\s+/g, " ").trim() : text()
+    return asks() ?? (source() === "shell" ? text().replace(/\s+/g, " ").trim() : text())
   }
   const status = () => {
+    if (asks() !== undefined) return "asks"
+    if (quiet() === "running") return "update"
+    if (quiet() === "stopped") return "stopped"
     if (state() === "completed") return "finished"
     if (state() === "error") return "failed"
     return state() ?? "finished"
   }
-  const heading = () => `${state() === "completed" ? "↳" : "!"} ${actor()} ${status()}`
+  const heading = () => `${state() === "completed" || quiet() === "stopped" ? "↳" : "!"} ${actor()} ${status()}`
   const suffix = () => Locale.truncateWidth(` · ${description()}`, Math.max(0, ctx.width - 3 - stringWidth(heading())))
   const color = () => {
+    if (hover() && childID() && muted()) return theme.text.base
+    if (muted()) return theme.text.muted
     if (state() === "error") return theme.text.feedback.error.base
     if (state() === "cancelled") return theme.text.feedback.warning.base
     if (hover() && childID()) return theme.text.base

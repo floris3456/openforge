@@ -21250,6 +21250,11 @@
           },
           "judges": {
             "type": "boolean"
+          },
+          "digest": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440
           }
         },
         "additionalProperties": false

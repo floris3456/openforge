@@ -323,7 +323,7 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
   )
 
   it.live(
-    "changes files in openforge's own folders on this computer once the install opens it",
+    "changes and searches files in openforge's own folders on this computer once the install opens it",
     () =>
       onBox(
         Effect.gen(function* () {
@@ -331,6 +331,14 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
           const file = path.join(folders.tmp, "from-box.txt")
           expect((yield* tool("write", { path: file, content: "from the box chat\n" })).status).toBe("completed")
           expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("from the box chat\n")
+          // Searched on this computer, with its own ripgrep, as named with local: too.
+          expect(text(yield* tool("grep", { pattern: "box chat", path: folders.tmp }))).toContain(file)
+          expect(text(yield* tool("glob", { pattern: "*.txt", path: folders.tmp }))).toContain(file)
+          expect(text(yield* tool("grep", { pattern: "only", path: `local:${scratch!.path}` }))).toContain("local.txt")
+          expect(text(yield* tool("glob", { pattern: "*.txt", path: `local:${scratch!.path}` }))).toContain("local.txt")
+          // The box is still searched, and runs its commands, there.
+          expect(text(yield* tool("grep", { pattern: "needle", path: "src" }))).toContain("a.ts")
+          expect(text(yield* tool("shell", { command: "hostname" }))).toContain(box!.name)
         }),
       ).pipe(Effect.provide(services(true))),
     180_000,

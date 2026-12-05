@@ -34,7 +34,6 @@ import { Git } from "../git.js"
 import { Location } from "../location.js"
 import { Project } from "../project.js"
 import { ProjectTable, upsertProject } from "../project/sql.js"
-import { RipgrepBinary } from "../ripgrep/binary.js"
 import { AbsolutePath } from "../schema.js"
 import { MachineCommand } from "./command.js"
 import { MachinePlacePath } from "./place-path.js"
@@ -51,16 +50,13 @@ export interface Resolved {
 }
 
 /** The global services a Location on a machine stands on instead of the service's own, for that machine. */
-export type Services =
-  | FSUtil.Service
-  | AppProcess.Service
-  | Git.Service
-  | RipgrepBinary.Service
-  | Watcher.Service
-  | Global.Service
+export type Services = FSUtil.Service | AppProcess.Service | Git.Service | Watcher.Service | Global.Service
 
 export interface Interface {
-  /** The machine-backed services the Location's services are built on: files, processes, git, ripgrep, watching, `~`. */
+  /**
+   * The machine-backed services the Location's services are built on: files, processes, git, watching, `~`. Its
+   * environment searches the machine with the machine's ripgrep; the service's own stays for this computer's files.
+   */
   readonly services: (machine: Environment.ID) => Effect.Effect<Context.Context<Services>, MachineCommand.Unreachable>
   /** The Location's environment: the machine's, except inside the service's own folders. */
   readonly environment: (machine: Environment.ID) => Effect.Effect<Environment.Interface>
@@ -174,14 +170,6 @@ const layer = Layer.effect(
         const services = Context.make(FSUtil.Service, machineFs).pipe(
           Context.add(AppProcess.Service, routed),
           Context.add(Git.Service, git),
-          Context.add(
-            RipgrepBinary.Service,
-            RipgrepBinary.Service.of({
-              filepath: place.rg
-                ? place.rg.pipe(Effect.mapError((cause) => new Error(`${id} has no ripgrep`, { cause })))
-                : Effect.fail(new Error(`${id} has no ripgrep`)),
-            }),
-          ),
           Context.add(Watcher.Service, watched(id, commands, watcher, roots)),
           // `~` is the machine's: the remote user's ~/.claude, ~/.agents and the paths their settings name.
           Context.add(Global.Service, Global.Service.of({ ...global, home: hello.home })),

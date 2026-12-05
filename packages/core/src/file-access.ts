@@ -258,15 +258,17 @@ const layer = Layer.effect(
     // openforge: in openforge's own folders here, a chat on a machine reads only the files openforge hands it, and
     // changes nothing, unless the install opens this computer to it: they hold the service's keys and database, and its
     // config and plugins would run here. A skill's folder is read whole; a handed file is read by its name alone.
+    // Once it is open, such a target is this computer's own, as for a chat here: its commands, a search's too, run here.
     const resolve = Effect.fn("FileAccess.resolve")(function* (input: ResolveInput) {
       const target = yield* resolveTarget(input)
       if (
         location.machine === undefined ||
         target.environment.id !== environment.id ||
-        !MachinePlacePath.inside(roots, target.absolute) ||
-        (yield* serverAccess)
+        !MachinePlacePath.inside(roots, target.absolute)
       )
         return target
+      if (yield* serverAccess)
+        return { ...target, environment: { ...(yield* environments.get(Environment.localID)), id: environment.id } }
       const readable =
         MachinePlacePath.inside(handed.folders, target.absolute) ||
         (handed.files.some((folder) => MachineServerAccess.within(folder, target.absolute)) &&

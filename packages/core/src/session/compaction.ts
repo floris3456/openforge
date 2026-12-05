@@ -14,7 +14,7 @@ import {
   UnknownProviderError,
   type Usage,
 } from "@opencode/ai/effect"
-import { applyCachePolicy, type StreamOptions } from "@opencode/ai/route"
+import { applyCachePolicy, EventLoop, type StreamOptions } from "@opencode/ai/route"
 import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -823,6 +823,8 @@ export const layer = Layer.effect(
       // A hook can still make this request larger than that count; the provider then rejects it and it is resent as
       // text. An overflow already proved the count low, so it keeps the character estimate.
       const measured = trigger.reason === "overflow" ? undefined : measuredPrompt({ ...context, messages })
+      // Building the request from a long chat takes 10-20 ms of its own.
+      yield* EventLoop.turnsFor(messages.length)
       // A conversation under the budget goes out unchanged, so its output limit leaves the room it leaves, as the
       // step's did: a lower one would shrink Anthropic's manual thinking budget, which is fitted under it, and a
       // changed budget misses the steps' cached messages.

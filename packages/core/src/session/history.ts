@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
 import { Message } from "@opencode/ai/effect"
+import { EventLoop } from "@opencode/ai/route"
 import { Effect, Option, Schema } from "effect"
 import type { Model } from "@opencode/schema/model"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
@@ -100,6 +101,8 @@ export const withParts = Effect.fnUntraced(function* (
   const assistantIDs = rows.flatMap((row) => (row.type === "assistant" ? [row.id] : []))
   if (assistantIDs.length === 0) return rows
   const partsByMessage = new Map<SessionMessage.ID, Array<(typeof SessionPartTable.$inferSelect)["data"]>>()
+  // Reading and parsing a long chat's parts takes 10-15 ms.
+  const turn = EventLoop.turnsFor(assistantIDs.length)
   for (const ids of DatabaseBatch.batches(assistantIDs, 1)) {
     const partRows = yield* db
       .select()
@@ -113,6 +116,7 @@ export const withParts = Effect.fnUntraced(function* (
       if (list) list.push(part.data)
       else partsByMessage.set(part.message_id, [part.data])
     }
+    yield* turn
   }
   if (partsByMessage.size === 0) return rows
   return rows.map((row) => {
@@ -304,17 +308,29 @@ const readRecent = Effect.fnUntraced(function* (
   }
 })
 
-const decodeEntries = (rows: ReadonlyArray<MessageRow>) =>
-  Effect.forEach(rows, (row) => decodeMessageRow(row).pipe(Effect.map((message) => ({ seq: row.seq, message }))), {
-    concurrency: 1,
-  })
+const decodeEntries = (rows: ReadonlyArray<MessageRow>, turn: Effect.Effect<void>) =>
+  Effect.forEach(
+    rows,
+    (row) =>
+      decodeMessageRow(row).pipe(
+        Effect.map((message) => ({ seq: row.seq, message })),
+        Effect.tap(() => turn),
+      ),
+    { concurrency: 1 },
+  )
 
 const decodeWindow = Effect.fnUntraced(function* (window: StoredWindow, boundary: Boundary) {
+  // A long chat's window takes 10-40 ms to decode, so it gives the event loop turns.
+  const turn = EventLoop.turnsFor(
+    window.skipped.reduce((rows, skipped) => rows + skipped.length, 0) +
+      window.rows.length +
+      (window.recent ? window.recent.kept.length + window.recent.moved.length : 0),
+  )
   // The windows passed over decode first, as each did before the next was read, so a row that does not decode fails
   // the load as it did.
-  yield* Effect.forEach(window.skipped, decodeEntries, { discard: true })
-  const decoded = yield* decodeEntries(window.rows)
-  const entries = window.recent ? yield* withRecentText(decoded, window.recent) : decoded
+  yield* Effect.forEach(window.skipped, (rows) => decodeEntries(rows, turn), { discard: true })
+  const decoded = yield* decodeEntries(window.rows, turn)
+  const entries = window.recent ? yield* withRecentText(decoded, window.recent, turn) : decoded
   // Re-expansion may cross a native checkpoint whose completion already advanced the instruction
   // epoch: the baseline supersedes the chronological updates before it. Forks seed their baseline
   // at sequence 0 but retain parent sequences, so the copied checkpoint still retires them.
@@ -340,13 +356,16 @@ const decodeWindow = Effect.fnUntraced(function* (window: StoredWindow, boundary
 const withRecentText = Effect.fnUntraced(function* (
   entries: ReadonlyArray<{ readonly seq: number; readonly message: SessionMessage.Info }>,
   recent: StoredRecent,
+  turn: Effect.Effect<void>,
 ) {
   const first = entries[0]
   const compaction = first?.message
   if (compaction?.type !== "compaction" || compaction.status !== "completed") return entries
-  const kept = yield* Effect.forEach(recent.kept, decodeStoredRow, { concurrency: 1 })
+  const kept = yield* Effect.forEach(recent.kept, (row) => decodeStoredRow(row).pipe(Effect.tap(() => turn)), {
+    concurrency: 1,
+  })
   const text = SessionRecentText.rebuild(recent.unsent < 0 ? kept : kept.slice(0, recent.unsent), compaction)
-  const moved = yield* decodeEntries(recent.moved)
+  const moved = yield* decodeEntries(recent.moved, turn)
   return [
     { ...first, message: SessionRecentText.withRecent(compaction, text, moved.length) },
     ...moved,

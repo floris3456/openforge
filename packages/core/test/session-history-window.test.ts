@@ -19,7 +19,8 @@ import {
 import { SessionStored } from "@opencode/core/session/stored"
 import { Model } from "@opencode/schema/model"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Effect, Schema } from "effect"
+import { eq } from "drizzle-orm"
+import { Effect, Fiber, Schema } from "effect"
 import { testEffect } from "./lib/effect"
 
 // Each step of a chat reloads its history window in one transaction (`SessionHistory.entriesForRunner`), and the
@@ -283,6 +284,35 @@ const encodeWindow = (history: Effect.Success<ReturnType<typeof SessionHistory.e
   }
 }
 
+/**
+ * The longest a request that reads the database waited while the runner loaded the chat's history window, and how
+ * long the load took.
+ */
+const longestWait = Effect.fnUntraced(function* (id: Session.ID) {
+  const db = (yield* Database.Service).db
+  const state = { loading: true, longest: 0 }
+  const request = db.select({ id: SessionTable.id }).from(SessionTable).where(eq(SessionTable.id, id)).get()
+  // A request every millisecond, timed from when it was due, as a client sees it: while the connection is held, it
+  // waits for the event loop to run it, then for the connection.
+  const reader = yield* Effect.gen(function* () {
+    while (state.loading) {
+      const due = performance.now() + 1
+      yield* Effect.sleep("1 millis")
+      yield* request.pipe(Effect.orDie)
+      state.longest = Math.max(state.longest, performance.now() - due)
+    }
+  }).pipe(Effect.forkChild)
+  // A full collection first, so a collection of what came before does not land in the measurement.
+  Bun.gc(true)
+  yield* Effect.sleep("5 millis")
+  const start = performance.now()
+  yield* SessionHistory.entriesForRunner(db, id, [], model)
+  const load = performance.now() - start
+  state.loading = false
+  yield* Fiber.join(reader)
+  return { wait: state.longest, load }
+})
+
 it.live("the runner's history window is the one main read, byte for byte", () =>
   Effect.gen(function* () {
     const id = yield* storeChat("fixed", 60, 120)
@@ -318,5 +348,21 @@ it.live("the runner's history window is the one main read, byte for byte", () =>
       bytes: 931_819,
       sha256: "0ce7a5d568dd3cd7507fa1d35936cd108dd5e27e9a87b7b46c27b2eaf21c4ae8",
     })
+  }),
+)
+
+// The Planner's window: 300 steps since its summary, which kept 25. Main and 0.0.112 held the connection for the whole
+// load, so a request due as it began waited all of it: 14-21 ms, 0.94-1.05 of the load. With only the reads in the
+// transaction it waits for those, 7-10 ms, 0.37-0.57 of the load: decoding, the rest, runs after it and gives the event
+// loop turns, since the window is long (`EventLoop.LONG_UNITS`).
+// The budget is a share of the load, since how long both take follows the machine's speed and load and the share does
+// not. The best of three, so a moment when the system takes the CPU away does not fail it.
+it.live("a request that reads the database waits under 0.7 of a long chat's history load", () =>
+  Effect.gen(function* () {
+    const id = yield* storeChat("long", 25, 300)
+    // Once on warm code, as a long-running service runs it.
+    yield* SessionHistory.entriesForRunner((yield* Database.Service).db, id, [], model)
+    const runs = [yield* longestWait(id), yield* longestWait(id), yield* longestWait(id)]
+    expect(Math.min(...runs.map((run) => run.wait / run.load))).toBeLessThan(0.7)
   }),
 )

@@ -11,6 +11,8 @@ import { applyEffortUpdates } from "../effort-updates.js"
 import { mapToolUpdates, planToolUpdates, type ToolUpdateEncoding } from "../tool-updates.js"
 import { normalizeToolHistory } from "../tool-history.js"
 import { sanitizeSurrogates } from "../utils/sanitize.js"
+import { turnsFor } from "../utils/event-loop.js"
+import { requestChars } from "../utils/request-chars.js"
 import * as ProviderShared from "../protocols/shared.js"
 import { ToolSchemaProjection } from "../protocols/utils/tool-schema.js"
 import type { LanguageModelSanitizerCompatibility, ProtocolID, ProviderOptions } from "../schema/index.js"
@@ -404,7 +406,7 @@ function makeFromTransport<Body, Prepared, Frame, Event, State>(
           request,
           endpoint: routeInput.endpoint,
           auth: routeInput.auth ?? Auth.none,
-          encodeBody: ProviderShared.encodeJson,
+          encodeBody: (body) => ProviderShared.encodeJsonFor(body, requestChars(request)),
           middleware: RequestExecutor.withFetch(request.fetch, options?.http),
           webSocket: options?.webSocket,
         }),
@@ -568,6 +570,11 @@ const restoreClasses = (request: LLMRequest): LLMRequest => ({
 })
 
 const compile = Effect.fn("LLM.compile")(function* (request: LLMRequest, options?: StreamOptions) {
+  // A long conversation takes a while at each step here (preparing it, lowering it, encoding it: 5-30 ms each in a
+  // chat of 700 messages), so the event loop may have a turn between them; the encoding gives its own. A short one runs
+  // through.
+  const turn = turnsFor(request.messages.length)
+  yield* turn
   const references = request.messages.flatMap((message) =>
     message.content.flatMap((part) => {
       if (part.type === "media") {
@@ -584,8 +591,10 @@ const compile = Effect.fn("LLM.compile")(function* (request: LLMRequest, options
     )
   const resolved = prepareRequest(request)
   const route = resolved.model.route
+  yield* turn
 
   const body = yield* route.body.from(resolved)
+  yield* turn
   const prepared = yield* route.prepareTransport(body, resolved, options)
 
   return {

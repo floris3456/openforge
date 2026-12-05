@@ -501,6 +501,8 @@ describe("LocationServiceMap", () => {
           const builtIn = (name: string) => name !== "execute" && !media.includes(name)
           const blockedTools = blockedState.tools.map((tool) => tool.name)
           expect(blockedTools.filter(builtIn).sort()).toEqual([
+            // openforge: the location registers it; a chat without a parent doesn't see it (`AskParentTool`).
+            "ask_parent",
             "edit",
             "glob",
             "grep",
@@ -521,6 +523,8 @@ describe("LocationServiceMap", () => {
           expect(blockedTools.includes("execute")).toBe(allowedTools.includes("execute"))
           media.forEach((name) => expect(allowedTools.includes(name)).toBe(blockedTools.includes(name)))
           expect(allowedTools.filter(builtIn).sort()).toEqual([
+            // openforge: the location registers it; a chat without a parent doesn't see it (`AskParentTool`).
+            "ask_parent",
             "edit",
             "glob",
             "grep",

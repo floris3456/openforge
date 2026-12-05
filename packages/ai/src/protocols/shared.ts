@@ -24,6 +24,7 @@ import {
   type ToolEntry,
   type ToolResultPart,
 } from "../schema/index.js"
+import { giveWay } from "../utils/event-loop.js"
 import { Json, decodeJson, encodeJson, encodeJsonInSlices } from "../utils/json.js"
 import { isRecord } from "../utils/record.js"
 import { foldTools, toolsUpdate, withdrawnTools } from "../tool-updates.js"
@@ -556,13 +557,14 @@ export const jsonPostEffect = (input: JsonPostInput) =>
       : Effect.map(utf8InSlices(input.body), (encoded) => buildJsonPost(input, undefined, encoded)),
   )
 
-/** The code units of a request body encoded to UTF-8 between two turns of the event loop: a few milliseconds' work. */
+/** The code units of a request body encoded to UTF-8 at a time: a few milliseconds' work. */
 const UTF8_CHUNK = 2 ** 21
 
 /**
- * A long request body's UTF-8 bytes, encoded a chunk at a time with a turn for the event loop after each. Sent as text,
- * it is measured and encoded in one go each, which took 31 ms for the 20 MB body of a long chat with pictures. A chunk
- * never ends between the two halves of a surrogate pair, so the bytes are those of the whole text.
+ * A long request body's UTF-8 bytes, encoded a chunk at a time, giving way to the event loop (`EventLoop.giveWay`)
+ * between chunks. Sent as text, it is measured and encoded in one go each, which took 31 ms for the 20 MB body of a
+ * long chat with pictures. A chunk never ends between the two halves of a surrogate pair, so the bytes are those of the
+ * whole text.
  */
 const utf8InSlices = (text: string) =>
   Effect.gen(function* () {
@@ -574,14 +576,14 @@ const utf8InSlices = (text: string) =>
       const end = cut < text.length && isHighSurrogate(text.charCodeAt(cut - 1)) ? cut - 1 : cut
       chunks.push(encoder.encode(text.slice(position.start, end)))
       position.start = end
-      yield* Effect.yieldNow
+      yield* giveWay
     }
     const bytes = new Uint8Array(chunks.reduce((length, chunk) => length + chunk.length, 0))
     chunks.reduce((offset, chunk) => {
       bytes.set(chunk, offset)
       return offset + chunk.length
     }, 0)
-    yield* Effect.yieldNow
+    yield* giveWay
     return bytes
   })
 

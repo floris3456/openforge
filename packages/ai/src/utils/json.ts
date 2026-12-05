@@ -1,39 +1,37 @@
 import { Effect, Schema } from "effect"
+import { due, giveWay } from "./event-loop.js"
 
 export const Json = Schema.fromJsonString(Schema.Unknown)
 export const decodeJson = Schema.decodeUnknownSync(Json)
 export const encodeJson = Schema.encodeSync(Json)
 
-/** How long {@link encodeJsonInSlices} encodes before the event loop gets a turn. */
-const SLICE_MS = 8
 /** A request body, its messages, their fields, and the parts of a message's content; each deeper value is one piece. */
 const SPLIT_DEPTH = 4
 
 /**
- * `encodeJson`'s string, built a piece at a time, with a turn for the event loop before it starts, every `SLICE_MS`,
- * and after the pieces are joined. A request body holds the whole conversation: one of 20 MB, a long chat with its
- * pictures, took 40-56 ms to encode in one call, while every other request, event and timer of the process waited.
- * Plain objects and arrays down to `SPLIT_DEPTH` are encoded member by member, with `JSON.stringify`'s own rules for
- * members it leaves out or writes as `null`; any other value is one `JSON.stringify` call, as `encodeJson` makes. The
- * string is `encodeJson`'s for any value whose `toJSON` methods ignore the key they are given, as `Date`'s does.
+ * `encodeJson`'s string, built a piece at a time, giving way to the event loop (`EventLoop.giveWay`) before it starts,
+ * between pieces, and after they are joined. A request body holds the whole conversation: one of 20 MB, a long chat
+ * with its pictures, took 40-56 ms to encode in one call, while every other request, event and timer of the process
+ * waited. Plain objects and arrays down to `SPLIT_DEPTH` are encoded member by member, with `JSON.stringify`'s own
+ * rules for members it leaves out or writes as `null`; any other value is one `JSON.stringify` call, as `encodeJson`
+ * makes. The string is `encodeJson`'s for any value whose `toJSON` methods ignore the key they are given, as `Date`'s
+ * does.
  */
 export const encodeJsonInSlices = (value: unknown) =>
   Effect.gen(function* () {
     if (!splittable(value)) return encodeJson(value)
-    yield* Effect.yieldNow
+    yield* giveWay
     const slices: string[] = []
     const pieces: string[] = []
-    const clock = { since: performance.now() }
     for (const piece of members(value, SPLIT_DEPTH)) {
       pieces.push(piece)
-      if (performance.now() - clock.since < SLICE_MS) continue
+      if (!due()) continue
       // Each slice joins its own pieces: one join of a long request's ten thousand pieces took 18 ms.
       slices.push(pieces.splice(0).join(""))
-      yield* Effect.yieldNow
-      clock.since = performance.now()
+      yield* giveWay
     }
     const text = [...slices, ...pieces].join("")
-    yield* Effect.yieldNow
+    yield* giveWay
     return text
   })
 

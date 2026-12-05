@@ -27,6 +27,9 @@ interface SubagentEntry {
   jobs: string[]
 }
 
+// The list's height in rows.
+const ROWS = 5
+
 // openforge (workspace spec `docs/specs/nested-agents.md`, section 3): the list holds the shown chat's own children, one
 // level. Enter goes down into one, Backspace (and Escape, the session route's) goes up to the parent's list with the
 // chat it came from selected, and ↑ on the top row closes the list (`onClose`: in a subagent's chat, its message box).
@@ -99,9 +102,7 @@ export function SubagentsTab(props: { sessionID: string }) {
       const next = currentIdx >= 0 ? currentIdx : 0
       selectedSessionID = route.sessionID
       setStore("selected", next)
-      // The remounted scrollbox has no height until the next frame's layout; scrolled then, that frame shows the
-      // selected agent where the list it replaces had it.
-      scroll?.afterLayout(() => scrollToIndex(next, true))
+      centre(next)
     }
     wasActive = true
     if (store.selected >= list.length) moveTo(Math.max(0, list.length - 1))
@@ -110,6 +111,17 @@ export function SubagentsTab(props: { sessionID: string }) {
   function moveTo(next: number, center = false) {
     setStore("selected", next)
     scrollToIndex(next, center)
+  }
+
+  /**
+   * Shows row `index` in the list's middle from the next frame on. Rows drawn since the last frame have no place yet;
+   * the request goes with the next frame's layout, which places them. A callback after that layout (`afterLayout`) would
+   * wait a frame more when a key lands while a frame is being prepared, and that frame would show the new rows at the
+   * old offset.
+   */
+  function centre(index: number) {
+    const entry = entries()[index]
+    if (entry) scroll?.scrollChildIntoView(rowID(entry.sessionID), { align: "start", inset: Math.floor(ROWS / 2) })
   }
 
   function scrollToIndex(index: number, center: boolean) {
@@ -162,7 +174,7 @@ export function SubagentsTab(props: { sessionID: string }) {
           entries().findIndex((entry) => entry.sessionID === next.subagent),
         )
         setStore("selected", index)
-        scroll?.afterLayout(() => scrollToIndex(index, true))
+        centre(index)
         if (pending) renderer.off(CliRenderEvents.FRAME, pending)
         pending = () => {
           pending = undefined
@@ -283,7 +295,7 @@ export function SubagentsTab(props: { sessionID: string }) {
 
   return (
     <Show when={composer.active("subagents")}>
-      <scrollbox scrollbarOptions={{ visible: false }} maxHeight={5} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
+      <scrollbox scrollbarOptions={{ visible: false }} maxHeight={ROWS} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
         <Show
           when={entries().length > 0}
           fallback={
@@ -305,6 +317,7 @@ export function SubagentsTab(props: { sessionID: string }) {
                 active() ? theme.background.action.primary.focused : theme.background.action.primary.base
               return (
                 <box
+                  id={rowID(entry.sessionID)}
                   flexDirection="row"
                   paddingLeft={1}
                   paddingRight={1}
@@ -345,4 +358,8 @@ export function SubagentsTab(props: { sessionID: string }) {
       </scrollbox>
     </Show>
   )
+}
+
+function rowID(sessionID: string) {
+  return `subagent-${sessionID}`
 }

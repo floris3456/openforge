@@ -112,7 +112,12 @@ function EditBody(props: { file?: string; diff?: string; patch?: string }) {
   )
 }
 
-export function PermissionPrompt(props: { request: PermissionRequest; directory?: string }) {
+export function PermissionPrompt(props: {
+  request: PermissionRequest
+  directory?: string
+  /** The request is a subagent's, asked while its parent's tree is shown. */
+  subagent?: boolean
+}) {
   const data = useData()
   const toast = useToast()
   const [store, setStore] = createStore({
@@ -127,7 +132,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
   const [called, setCalled] = createSignal<SessionMessageInfo>()
   createEffect(() => {
     const tool = props.request.source
-    if (!tool || data.session.message.get(props.request.sessionID, tool.messageID)) return
+    if (!props.subagent || !tool || data.session.message.get(props.request.sessionID, tool.messageID)) return
     void client.api.session.message
       .get({ sessionID: props.request.sessionID, messageID: tool.messageID })
       .then(setCalled, () => undefined)

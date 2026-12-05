@@ -2,7 +2,7 @@ import { createEffect, createMemo, on, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { Plugin } from "@opencode/plugin/tui"
 import type { ComposerTab } from "./context"
-import { ownedJobs } from "../../../util/session"
+import { jobsBySession } from "../../../util/session"
 
 const order = ["subagents", "shell", "scripts", "terminals"]
 
@@ -18,16 +18,12 @@ export function busyCounts(input: {
   location: Parameters<Plugin.Context["data"]["shell"]["list"]>[0]
 }) {
   const jobs = input.data.job.list(input.sessionID)
+  const owned = jobsBySession(jobs, (sessionID) => input.data.session.get(sessionID)?.parentID)
   return {
     scripts: jobs.filter((job) => job.kind === "codemode" && job.sessionID === input.sessionID).length,
     subagents: input.data.session
       .family(input.sessionID)
-      .filter(
-        (id) =>
-          id !== input.sessionID &&
-          (input.data.session.status(id) === "running" ||
-            ownedJobs(jobs, id, (sessionID) => input.data.session.get(sessionID)?.parentID).length > 0),
-      ).length,
+      .filter((id) => id !== input.sessionID && (input.data.session.status(id) === "running" || owned.has(id))).length,
     shells: input.data.shell.list(input.location).filter((shell) => shell.metadata.sessionID === input.sessionID)
       .length,
   }

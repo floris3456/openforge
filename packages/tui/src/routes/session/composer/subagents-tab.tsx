@@ -16,7 +16,7 @@ import { openRowHelp } from "../../../ui/row-help"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
 import { useRetryWait } from "../../../util/retry-wait"
 import { useTitleColour } from "../../../pacer/title-colour"
-import { ownedJobs } from "../../../util/session"
+import { jobsBySession } from "../../../util/session"
 
 interface SubagentEntry {
   sessionID: string
@@ -57,7 +57,7 @@ export function SubagentsTab(props: { sessionID: string }) {
     composer.active("subagents") ? data.session.list().filter((child: SessionInfo) => child.parentID === shown()) : [],
   )
   const entries = createMemo<SubagentEntry[]>(() => {
-    const jobs = data.job.list(data.session.root(shown()))
+    const owned = jobsBySession(data.job.list(data.session.root(shown())), (id) => data.session.get(id)?.parentID)
     return children()
       .map((child): SubagentEntry => {
         const title = withTimestampedFallback(child)
@@ -71,7 +71,7 @@ export function SubagentsTab(props: { sessionID: string }) {
               : "Subagent",
           title: agentMatch ? title.replace(agentMatch[0], "").trim() || title : title,
           status: data.session.status(child.id),
-          jobs: ownedJobs(jobs, child.id, (id) => data.session.get(id)?.parentID).map((job) => job.id),
+          jobs: (owned.get(child.id) ?? []).map((job) => job.id),
         }
       })
       .filter((entry) => filter.active === (entry.status === "running" || entry.jobs.length > 0))

@@ -1,4 +1,5 @@
 /* oxlint-disable */
+import { EventLoop } from "@opencode/ai/route"
 import { Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
@@ -137,7 +138,10 @@ export class EffectSQLiteSession<TRelations extends AnyRelations> extends SQLite
     transaction: (tx: EffectSQLiteTransaction<TRelations>) => Effect.Effect<A, E, R>,
     config?: SQLiteTransactionConfig,
   ): Effect.Effect<A, E | SqlError, R> {
-    const body = Effect.suspend(() => transaction(new EffectSQLiteTransaction(this.dialect, this, this.relations)))
+    // openforge (task 6aghfbm2zdq2): the transaction holds the one connection, so work in it does not give way.
+    const body = Effect.suspend(() =>
+      transaction(new EffectSQLiteTransaction(this.dialect, this, this.relations)),
+    ).pipe(Effect.provideService(EventLoop.Holding, true))
     if (config?.behavior === undefined || managesTransactionsNatively(this.client)) {
       return this.client.withTransaction(body)
     }

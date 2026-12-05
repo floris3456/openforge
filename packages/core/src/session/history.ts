@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
 import { Message } from "@opencode/ai/effect"
+import { EventLoop } from "@opencode/ai/route"
 import { Effect, Option, Schema } from "effect"
 import type { Model } from "@opencode/schema/model"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
@@ -100,6 +101,8 @@ export const withParts = Effect.fnUntraced(function* (
   const assistantIDs = rows.flatMap((row) => (row.type === "assistant" ? [row.id] : []))
   if (assistantIDs.length === 0) return rows
   const partsByMessage = new Map<SessionMessage.ID, Array<(typeof SessionPartTable.$inferSelect)["data"]>>()
+  // Reading and parsing a long chat's parts takes 10-15 ms.
+  const turn = EventLoop.turnsFor(assistantIDs.length)
   for (const ids of DatabaseBatch.batches(assistantIDs, 1)) {
     const partRows = yield* db
       .select()
@@ -113,6 +116,7 @@ export const withParts = Effect.fnUntraced(function* (
       if (list) list.push(part.data)
       else partsByMessage.set(part.message_id, [part.data])
     }
+    yield* turn
   }
   if (partsByMessage.size === 0) return rows
   return rows.map((row) => {
@@ -190,15 +194,40 @@ export const decodeMessageRowsWithRefs = Effect.fnUntraced(function* (
   )
 })
 
-const messageEntries = Effect.fnUntraced(function* (
+type MessageRow = typeof SessionMessageTable.$inferSelect
+
+/**
+ * A history window as the database holds it, read but not decoded. A transaction holds the database's one connection,
+ * which every other request waits for, so the runner reads the window in one ({@link readWindow}) and decodes it after
+ * the transaction ends ({@link decodeWindow}). Decoding reads nothing but these rows, so it gives what decoding them
+ * inside the transaction gave.
+ */
+interface StoredWindow {
+  /** The windows read and passed over, in order, because the compaction each starts from cannot replay. */
+  readonly skipped: ReadonlyArray<ReadonlyArray<MessageRow>>
+  /** The window's rows with their parts and media, from the compaction it starts from when one bounds it. */
+  readonly rows: ReadonlyArray<MessageRow>
+  /** What the summary compaction it starts from kept, when it rebuilds its recent text from them. */
+  readonly recent: StoredRecent | undefined
+  readonly epoch: number | undefined
+}
+
+/** The rows a summary compaction kept, as {@link withRecentText} reads them. */
+interface StoredRecent {
+  /** From its `keepID` up to it, with their parts and without their media. */
+  readonly kept: ReadonlyArray<MessageRow>
+  /** Where those no request carried start among them (`SessionRecentText.UNSENT`), or -1. */
+  readonly unsent: number
+  /** Those from `unsent` on that it sends after it as themselves, with their media. */
+  readonly moved: ReadonlyArray<MessageRow>
+}
+
+const readWindow = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   boundary: Boundary,
   before?: number,
-): Effect.fn.Return<
-  ReadonlyArray<{ readonly seq: number; readonly message: SessionMessage.Info }>,
-  MessageDecodeError
-> {
+): Effect.fn.Return<StoredWindow, MessageDecodeError> {
   const compaction = yield* latestCompaction(db, sessionID, boundary, before)
   const rows = yield* db
     .select()
@@ -212,16 +241,96 @@ const messageEntries = Effect.fnUntraced(function* (
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
-  const decoded = yield* Effect.forEach(
-    yield* SessionBlob.hydrate(db, yield* withParts(db, rows)),
-    (row) => decodeMessageRow(row).pipe(Effect.map((message) => ({ seq: row.seq, message }))),
+  const hydrated = yield* SessionBlob.hydrate(db, yield* withParts(db, rows))
+  // Of the window, only the compaction it starts from decodes here: whether it replays, and what it kept, say what
+  // else to read.
+  const first = hydrated[0]
+  const start = compaction && first ? yield* decodeMessageRow(first) : undefined
+  // A window that cannot replay leaves nothing to start from, so read from the compaction before it.
+  if (compaction && start && !replayable(start, boundary)) {
+    const earlier = yield* readWindow(db, sessionID, boundary, compaction.seq)
+    return { ...earlier, skipped: [hydrated, ...earlier.skipped] }
+  }
+  return {
+    skipped: [],
+    rows: hydrated,
+    recent: start && first ? yield* readRecent(db, sessionID, start, first.seq) : undefined,
+    epoch: yield* InstructionState.epochStart(db, sessionID),
+  }
+})
+
+/**
+ * A summary compaction references its kept messages by `metadata.keepID` instead of storing them, so
+ * history rebuilds their text from the messages between that one and the compaction, in memory only (see
+ * `SessionRecentText.kept`). Compactions written before the reference have none and keep the text they stored. Those
+ * no request carried (`SessionRecentText.UNSENT`) follow the compaction as themselves, before what came after it.
+ */
+const readRecent = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  compaction: SessionMessage.Info,
+  seq: number,
+) {
+  if (compaction.type !== "compaction" || compaction.status !== "completed") return undefined
+  const keepID = compaction.metadata?.keepID
+  if (!Schema.is(SessionMessage.ID)(keepID)) return undefined
+  const start = yield* db
+    .select({ seq: SessionMessageTable.seq })
+    .from(SessionMessageTable)
+    .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.id, keepID)))
+    .get()
+    .pipe(Effect.orDie)
+  if (!start) return undefined
+  const rows = yield* db
+    .select()
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        gte(SessionMessageTable.seq, start.seq),
+        lt(SessionMessageTable.seq, seq),
+      ),
+    )
+    .orderBy(asc(SessionMessageTable.seq))
+    .all()
+    .pipe(Effect.orDie)
+  // A decoded message's ID is its row's (`rowInput`), so this is where it is among the decoded messages too.
+  const unsent = rows.findIndex((row) => row.id === compaction.metadata?.[SessionRecentText.UNSENT])
+  return {
+    // The recent text names attachments by mime and name only, so their bytes are never read.
+    kept: yield* withParts(db, rows),
+    unsent,
+    // Sent as they are, so their files are read whole.
+    moved: yield* SessionBlob.hydrate(
+      db,
+      unsent < 0 ? [] : rows.slice(unsent).filter((row) => SessionRecentText.sendsAsItself(row.type)),
+    ),
+  }
+})
+
+const decodeEntries = (rows: ReadonlyArray<MessageRow>, turn: Effect.Effect<void>) =>
+  Effect.forEach(
+    rows,
+    (row) =>
+      decodeMessageRow(row).pipe(
+        Effect.map((message) => ({ seq: row.seq, message })),
+        Effect.tap(() => turn),
+      ),
     { concurrency: 1 },
   )
-  // A window that cannot replay leaves nothing to start from, so read from the compaction before it.
-  const start = decoded[0]
-  if (compaction && start && !replayable(start.message, boundary))
-    return yield* messageEntries(db, sessionID, boundary, compaction.seq)
-  const entries = compaction ? yield* withRecentText(db, sessionID, decoded) : decoded
+
+const decodeWindow = Effect.fnUntraced(function* (window: StoredWindow, boundary: Boundary) {
+  // A long chat's window takes 10-40 ms to decode, so it gives the event loop turns.
+  const turn = EventLoop.turnsFor(
+    window.skipped.reduce((rows, skipped) => rows + skipped.length, 0) +
+      window.rows.length +
+      (window.recent ? window.recent.kept.length + window.recent.moved.length : 0),
+  )
+  // The windows passed over decode first, as each did before the next was read, so a row that does not decode fails
+  // the load as it did.
+  yield* Effect.forEach(window.skipped, (rows) => decodeEntries(rows, turn), { discard: true })
+  const decoded = yield* decodeEntries(window.rows, turn)
+  const entries = window.recent ? yield* withRecentText(decoded, window.recent, turn) : decoded
   // Re-expansion may cross a native checkpoint whose completion already advanced the instruction
   // epoch: the baseline supersedes the chronological updates before it. Forks seed their baseline
   // at sequence 0 but retain parent sequences, so the copied checkpoint still retires them.
@@ -230,7 +339,7 @@ const messageEntries = Effect.fnUntraced(function* (
   // update clears the state, so the next baseline is rendered fresh and covers every surviving update.
   // openforge: an epoch's baseline, a cold point's (`InstructionState.rebase`) among them, also holds every other
   // system message before its start.
-  const epoch = yield* InstructionState.epochStart(db, sessionID)
+  const epoch = window.epoch
   // Skipped native checkpoints are not textual summaries. Their original transcript remains available.
   return entries.filter(
     (entry) =>
@@ -243,57 +352,22 @@ const messageEntries = Effect.fnUntraced(function* (
   )
 })
 
-/**
- * A summary compaction references its kept messages by `metadata.keepID` instead of storing them, so
- * history rebuilds their text from the messages between that one and the compaction, in memory only (see
- * `SessionRecentText.kept`). Compactions written before the reference have none and keep the text they stored. Those
- * no request carried (`SessionRecentText.UNSENT`) follow the compaction as themselves, before what came after it.
- */
+/** The window's entries with the summary compaction they start from carrying its recent text ({@link readRecent}). */
 const withRecentText = Effect.fnUntraced(function* (
-  db: DatabaseService,
-  sessionID: SessionSchema.ID,
   entries: ReadonlyArray<{ readonly seq: number; readonly message: SessionMessage.Info }>,
+  recent: StoredRecent,
+  turn: Effect.Effect<void>,
 ) {
   const first = entries[0]
   const compaction = first?.message
   if (compaction?.type !== "compaction" || compaction.status !== "completed") return entries
-  const keepID = compaction.metadata?.keepID
-  if (!Schema.is(SessionMessage.ID)(keepID)) return entries
-  const start = yield* db
-    .select({ seq: SessionMessageTable.seq })
-    .from(SessionMessageTable)
-    .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.id, keepID)))
-    .get()
-    .pipe(Effect.orDie)
-  if (!start) return entries
-  const rows = yield* db
-    .select()
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        gte(SessionMessageTable.seq, start.seq),
-        lt(SessionMessageTable.seq, first.seq),
-      ),
-    )
-    .orderBy(asc(SessionMessageTable.seq))
-    .all()
-    .pipe(Effect.orDie)
-  // The recent text names attachments by mime and name only, so their bytes are never read.
-  const kept = yield* Effect.forEach(yield* withParts(db, rows), decodeStoredRow, { concurrency: 1 })
-  const unsent = kept.findIndex((message) => message.id === compaction.metadata?.[SessionRecentText.UNSENT])
-  const recent = SessionRecentText.rebuild(unsent < 0 ? kept : kept.slice(0, unsent), compaction)
-  // Sent as they are, so their files are read whole.
-  const moved = yield* Effect.forEach(
-    yield* SessionBlob.hydrate(
-      db,
-      unsent < 0 ? [] : rows.slice(unsent).filter((row) => SessionRecentText.sendsAsItself(row.type)),
-    ),
-    (row) => decodeMessageRow(row).pipe(Effect.map((message) => ({ seq: row.seq, message }))),
-    { concurrency: 1 },
-  )
+  const kept = yield* Effect.forEach(recent.kept, (row) => decodeStoredRow(row).pipe(Effect.tap(() => turn)), {
+    concurrency: 1,
+  })
+  const text = SessionRecentText.rebuild(recent.unsent < 0 ? kept : kept.slice(0, recent.unsent), compaction)
+  const moved = yield* decodeEntries(recent.moved, turn)
   return [
-    { ...first, message: SessionRecentText.withRecent(compaction, recent, moved.length) },
+    { ...first, message: SessionRecentText.withRecent(compaction, text, moved.length) },
     ...moved,
     ...entries.slice(1),
   ]
@@ -304,7 +378,8 @@ export const load = Effect.fn("SessionHistory.load")(function* (
   sessionID: SessionSchema.ID,
   boundary: Boundary,
 ) {
-  return (yield* messageEntries(db, sessionID, boundary)).map((entry) => entry.message)
+  const window = yield* readWindow(db, sessionID, boundary)
+  return (yield* decodeWindow(window, boundary)).map((entry) => entry.message)
 })
 
 export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(function* (
@@ -313,17 +388,17 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
   instructions: Instructions.List,
   boundary: Boundary,
 ) {
-  return yield* db
+  const stored = yield* db
     .transaction(() =>
       Effect.gen(function* () {
-        const messages = yield* messageEntries(db, sessionID, boundary)
         return {
+          window: yield* readWindow(db, sessionID, boundary),
           initial: yield* InstructionState.initial(db, sessionID, instructions),
-          entries: messages,
         }
       }),
     )
     .pipe(Effect.orDie)
+  return { initial: stored.initial, entries: yield* decodeWindow(stored.window, boundary).pipe(Effect.orDie) }
 })
 
 export const preview = Effect.fn("SessionHistory.preview")(function* (
@@ -333,24 +408,27 @@ export const preview = Effect.fn("SessionHistory.preview")(function* (
   boundary: Boundary,
 ) {
   const observed = yield* Instructions.read(instructions)
-  return yield* db
+  const stored = yield* db
     .transaction(() =>
       Effect.gen(function* () {
-        const messages = yield* messageEntries(db, sessionID, boundary)
-        // An active assistant may contain an unresolved tool call, so only preview the settled prefix.
-        const unsettled = messages.findIndex(
-          (entry) => entry.message.type === "assistant" && entry.message.time.completed === undefined,
-        )
-        const settled = unsettled === -1 ? messages : messages.slice(0, unsettled)
-        const assembled = yield* InstructionState.preview(db, sessionID, instructions, observed)
         return {
-          initial: assembled.initial,
-          messages: settled.map((entry) => entry.message),
-          instructionUpdate: assembled.update,
+          window: yield* readWindow(db, sessionID, boundary),
+          assembled: yield* InstructionState.preview(db, sessionID, instructions, observed),
         }
       }),
     )
     .pipe(Effect.catch((error) => (error instanceof Instructions.InitializationBlocked ? error : Effect.die(error))))
+  const messages = yield* decodeWindow(stored.window, boundary).pipe(Effect.orDie)
+  // An active assistant may contain an unresolved tool call, so only preview the settled prefix.
+  const unsettled = messages.findIndex(
+    (entry) => entry.message.type === "assistant" && entry.message.time.completed === undefined,
+  )
+  const settled = unsettled === -1 ? messages : messages.slice(0, unsettled)
+  return {
+    initial: stored.assembled.initial,
+    messages: settled.map((entry) => entry.message),
+    instructionUpdate: stored.assembled.update,
+  }
 })
 
 /**

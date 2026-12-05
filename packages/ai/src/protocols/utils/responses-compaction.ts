@@ -19,6 +19,7 @@ import { HttpTransport } from "../../route/transport/index.js"
 import { OpenResponses } from "../open-responses.js"
 import { JsonObject, optionalNull, ProviderShared } from "../shared.js"
 import { Media } from "../../media.js"
+import { requestChars } from "../../utils/request-chars.js"
 
 // /compact has a smaller wire contract than /responses; keep the request controls it accepts.
 const Body = Schema.Struct({
@@ -130,7 +131,7 @@ export const make = (
       body,
       endpoint: Endpoint.path(url.toString()),
       auth: route.auth,
-      encodeBody: Schema.encodeSync(Schema.fromJsonString(Body)),
+      encodeBody: (body) => ProviderShared.encodeJsonFor(Schema.encodeSync(Body)(body), requestChars(request)),
     })
     const post = yield* ProviderShared.jsonPostEffect({
       url: parts.url,

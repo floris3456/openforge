@@ -35,10 +35,16 @@ export type Deps = {
 
 export const make = Effect.fnUntraced(function* (deps: Deps) {
   const timers = yield* FiberMap.make<SessionSchema.ID>()
+  // The chats that may hold quiet notes: those the restart's sweep found, and each stored one since. Once the sweep has
+  // run, the end of another chat's busy period reads nothing; until then each end reads. A chat leaves the set before
+  // its read, so that a note stored meanwhile (`stored`, after it is written) puts it back.
+  const held = new Set<SessionSchema.ID>()
+  let swept = false
 
   /** When the clock runs out: an idle chat with notes still waiting gets the digest's line, then is woken. */
   const fire = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, minutes: number) {
     if ((yield* oldest(deps.db, sessionID)) === undefined) return
+    held.add(sessionID)
     if (minutes > 0) yield* digest(deps.inbox, sessionID, minutes)
     yield* deps.wake(sessionID)
   })
@@ -79,10 +85,17 @@ export const make = Effect.fnUntraced(function* (deps: Deps) {
         if (!(yield* deps.active(sessionID))) yield* arm(sessionID, yield* Clock.currentTimeMillis, false)
         yield* owed(sessionID)
       }),
+    /** A quiet note is stored in `sessionID`'s inbox, whether or not the chat is told (`noted`). */
+    stored: (sessionID: SessionSchema.ID) => {
+      held.add(sessionID)
+    },
     /** `sessionID`'s busy period ended: what it left unread starts a new clock, and with none the clock stops. */
     ended: (sessionID: SessionSchema.ID) =>
       Effect.gen(function* () {
+        if (swept && !held.has(sessionID)) return yield* FiberMap.remove(timers, sessionID)
+        held.delete(sessionID)
         if ((yield* oldest(deps.db, sessionID)) === undefined) return yield* FiberMap.remove(timers, sessionID)
+        held.add(sessionID)
         yield* arm(sessionID, yield* Clock.currentTimeMillis, true)
       }),
     /**
@@ -98,6 +111,8 @@ export const make = Effect.fnUntraced(function* (deps: Deps) {
           .groupBy(SessionInboxTable.session_id)
           .all()
           .pipe(Effect.orDie)
+        waiting.forEach((row) => held.add(row.sessionID))
+        swept = true
         yield* Effect.forEach(
           waiting,
           (row) =>

@@ -31,6 +31,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { asc, eq } from "drizzle-orm"
 import { Clock, Context, DateTime, Deferred, Effect, Layer, Schema, Scope } from "effect"
 import { TestClock } from "effect/testing"
+import { TestDatabase } from "./lib/database"
 import { testEffect } from "./lib/effect"
 
 // Workspace spec `docs/specs/nested-agents.md`, section 3.1: a subagent's turn that ends while its own work still runs
@@ -38,11 +39,18 @@ import { testEffect } from "./lib/effect"
 // unread for the parent agent's `subagents.digest` minutes wake it once. Each test runs a planner → lead → worker tree
 // on the real execution, its runner a script, and counts each chat's drains: its wakes.
 
-const it = testEffect(
-  AppNodeBuilder.build(
-    LayerNode.group([Database.node, Bus.node, SessionStore.node, SessionInbox.node, SessionProjector.node, Job.node]),
-  ),
-)
+const services = LayerNode.group([
+  Database.node,
+  Bus.node,
+  SessionStore.node,
+  SessionInbox.node,
+  SessionProjector.node,
+  Job.node,
+])
+const it = testEffect(AppNodeBuilder.build(services))
+// The same, keeping the SQL of every statement the database runs.
+const statements: string[] = []
+const counted = testEffect(AppNodeBuilder.build(services, [Database.node.replace(TestDatabase.recording(statements))]))
 
 type SessionID = SessionSchema.ID
 type Script = (sessionID: SessionID) => Effect.Effect<void, SessionRunner.RunError>
@@ -515,6 +523,41 @@ describe("quiet updates: notes an earlier release stored", () => {
         `Quiet updates from your subagents, oldest first:\n\n<background-result kind="subagent" sessionID="${t.lead}" state="running"`,
       )
       expect(content(rendered[3]!)).toStartWith(`<background-result kind="subagent" sessionID="${t.lead}" state="completed"`)
+    }),
+  )
+})
+
+describe("quiet updates: what a turn's end reads", () => {
+  // Task qsvpq62rk2fq: 0.0.114 read each chat's inbox for its oldest quiet note at the end of every busy period, notes
+  // or none: once a turn in the load check's chats, some 22 µs. Once the restart's sweep has run, as it does at each
+  // start of the service, a chat reads it only while it may hold notes: the sweep found some, or one was stored since.
+  const oldest = (sql: string) => sql.includes("min(") && sql.includes("'$.metadata.quiet'") && !sql.includes("group by")
+  const reads = () => statements.filter(oldest).length
+
+  counted.effect("a chat without quiet notes reads none when its turn ends; one stored a note reads once", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const t = yield* tree(h, "reads")
+      // Before the sweep, each end reads, as before.
+      statements.length = 0
+      yield* h.turn(t.planner, () => h.say(t.planner, answer("Before the sweep.")))
+      expect(reads()).toBe(1)
+
+      yield* h.execution.sweepQuiet?.() ?? Effect.void
+      statements.length = 0
+      yield* h.turn(t.planner, () => h.say(t.planner, answer("First.")))
+      yield* h.turn(t.planner, () => h.say(t.planner, answer("Second.")))
+      expect(reads()).toBe(0)
+
+      yield* h.work(t.worker)
+      yield* h.turn(t.lead, () => h.say(t.lead, answer("Told the worker to use oak.")))
+      expect(yield* SessionInbox.list(h.db, t.planner)).toHaveLength(1)
+      statements.length = 0
+      yield* h.turn(t.planner, () => h.say(t.planner, answer("Read the update.")))
+      yield* h.turn(t.planner, () => h.say(t.planner, answer("Nothing new.")))
+      expect(reads()).toBe(1)
+      expect(h.wakes(t.planner)).toBe(5)
+      expect(yield* SessionInbox.list(h.db, t.planner)).toHaveLength(0)
     }),
   )
 })

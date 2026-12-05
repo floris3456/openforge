@@ -38,6 +38,8 @@ export type Deps = {
   ) => Effect.Effect<SubagentNote.Read>
   /** openforge: a quiet note reached `parent` without waking it (`SubagentQuiet`). */
   readonly quiet?: (parent: SessionSchema.ID) => Effect.Effect<void>
+  /** openforge: a quiet note is stored in `parent`'s inbox, even one it isn't told of (`SubagentQuiet`). */
+  readonly stored?: (parent: SessionSchema.ID) => void
 }
 
 /** Narrow inbox admission so delivery does not depend on the full lifecycle service shape. */
@@ -94,6 +96,10 @@ export const make = (deps: Deps) => {
       yield* deps.jobs.completeBackground(report.notificationID)
       return
     }
+    // openforge: marked before the note is written and again after (`SubagentQuiet`): a busy period of the parent's that
+    // ends meanwhile reads its inbox, and one whose read came first doesn't lose the note.
+    const quiet = report.recovery.note !== undefined
+    if (quiet) deps.stored?.(parentID)
     const delivered = yield* SubagentCompletion.deliver(
       {
         synthetic: (notice) =>
@@ -140,6 +146,7 @@ export const make = (deps: Deps) => {
       ),
     )
     if (!delivered) return
+    if (quiet) deps.stored?.(parentID)
     const parent = yield* deps.store.get(parentID)
     if (!parent || parent.revert) return
     if (report.recovery.note === undefined) return yield* deps.wake(parentID)

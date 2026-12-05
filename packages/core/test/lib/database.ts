@@ -43,13 +43,27 @@ export const layer: Layer.Layer<Database.Service> = Database.layerFromClient.pip
 /** Use the template copy wherever a graph asks for Database.node. */
 export const replacement = Database.node.replace(layer)
 
+/** `layer`, pushing the SQL of each statement it runs onto `statements`, so that a test can count them. */
+export const recording = (statements: string[]): Layer.Layer<Database.Service> =>
+  Database.layerFromClient.pipe(
+    Layer.provide([
+      Layer.effect(
+        SqlClient.SqlClient,
+        Effect.flatMap(template, (bytes) => make(Sqlite.deserialize(bytes), (sql) => statements.push(sql))),
+      ).pipe(Layer.provide(Reactivity.layer)),
+      emptyGlobal,
+    ]),
+  )
+
 // The SqliteClient from @effect/sql-sqlite-bun only opens filenames, so this is its client over a Database we
 // already hold: one connection, serialized through makeSqliteAcquirers, with BEGIN IMMEDIATE transactions.
-function make(database: Sqlite) {
+function make(database: Sqlite, record?: (sql: string) => void) {
   return Effect.gen(function* () {
     yield* Effect.addFinalizer(() => Effect.sync(() => database.close()))
-    const prepare = (sql: string, safe: boolean) =>
-      database.query<Record<string, unknown>, SQLQueryBindings[]>(sql).safeIntegers(safe)
+    const prepare = (sql: string, safe: boolean) => {
+      record?.(sql)
+      return database.query<Record<string, unknown>, SQLQueryBindings[]>(sql).safeIntegers(safe)
+    }
     const run = <A>(operation: string, f: (safe: boolean) => A) =>
       Effect.withFiber((fiber) =>
         Effect.try({

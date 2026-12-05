@@ -42,13 +42,24 @@ export const Plugin = {
       )
       .pipe(Effect.orDie)
 
-    const offered = (event: SessionHooks["context"]) =>
-      Effect.gen(function* () {
-        if (event.tools[name] === undefined) return
-        const session = yield* sessions.get(event.sessionID).pipe(Effect.option)
-        if (Option.isSome(session) && session.value.parentID !== undefined) return
-        delete event.tools[name]
-      })
+    // A chat's parent is set when it is made and never changes, so each chat's is read once, not at every step. A chat
+    // not found isn't kept.
+    const parents = new Map<Session.ID, boolean>()
+    const offer = (event: SessionHooks["context"], child: boolean) => {
+      if (!child) delete event.tools[name]
+    }
+    const offered = (event: SessionHooks["context"]) => {
+      if (event.tools[name] === undefined) return Effect.void
+      const known = parents.get(event.sessionID)
+      if (known !== undefined) return Effect.sync(() => offer(event, known))
+      return sessions.get(event.sessionID).pipe(
+        Effect.option,
+        Effect.map((session) => {
+          if (Option.isSome(session)) parents.set(event.sessionID, session.value.parentID !== undefined)
+          offer(event, Option.isSome(session) && session.value.parentID !== undefined)
+        }),
+      )
+    }
     yield* ctx.session.hook("context", offered)
     yield* ctx.session.hook("compaction", offered)
     yield* ctx.session.hook("generate", offered)

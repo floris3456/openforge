@@ -17,7 +17,7 @@ const ListOutput = Schema.Struct({ machines: Schema.Array(Machines.Info) })
 const FileInput = Schema.Struct({
   from: Schema.String.annotate({
     description:
-      "The file, as a machine path such as `gpu:~/data.bin`; `local:/path` is on the computer openforge runs on, and a path without a machine name is on the chat's own computer",
+      "The file, as a machine path such as `gpu:~/data.bin`; `local:/path` is on the computer openforge runs on (closed to a chat on a machine unless the install opens it), and a path without a machine name is on the chat's own computer",
   }),
   to: Schema.String.annotate({
     description:
@@ -102,7 +102,7 @@ export const Plugin = {
         editor.namespace({
           name: "machine",
           description:
-            "The other computers this server can work on. See which machines exist and which are connected, to pick one or to run the same thing on several. Use a machine by naming it in a path, such as `gpu:~/project`, for the file tools or as the shell tool's workdir; `local:/path` is the computer openforge runs on. Copy or move a file between two computers, or map a port on one machine to a port on another.",
+            "The other computers this server can work on. See which machines exist and which are connected, to pick one or to run the same thing on several. Use a machine by naming it in a path, such as `gpu:~/project`, for the file tools or as the shell tool's workdir; `local:/path` is the computer openforge runs on, which a chat on a machine can't name unless the install opens it. Copy or move a file between two computers, or map a port on one machine to a port on another.",
         })
         editor.add({
           name: "list",

@@ -46,7 +46,7 @@ export const Plugin = define({
       directory: location.directory,
       worktree: location.project.directory,
       files,
-      tmp: home ? path.posix.join(MachinePlacePath.workerData(home), "tmp") : os.tmpdir(),
+      tmp: home ? MachinePlacePath.temporary(home) : os.tmpdir(),
     })
 
     yield* ctx.vcs.transform((editor) => {

@@ -4,6 +4,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, DateTime, Effect, Layer, Schema } from "effect"
 import { Global } from "@opencode/util/global"
 import { Location } from "../location.js"
+import { MachinePlacePath } from "../machine/place-path.js"
 import { Instructions } from "./index.js"
 
 /** A session's working directory as the model writes it, when one is set. */
@@ -48,7 +49,9 @@ const layer = Layer.effect(
                   projectDirectory: location.project.directory,
                   git: location.vcs?.type === "git" ? "yes" : "no",
                   platform: process.platform,
-                  temporary: global.tmp,
+                  // openforge: a chat on a machine gets a temp folder there; this server's is closed to its changes.
+                  temporary: location.machine ? MachinePlacePath.temporary(global.home) : global.tmp,
+                  machine: location.machine,
                 }),
               ),
               render: {
@@ -76,6 +79,7 @@ function environment(
     readonly git: string
     readonly platform: string
     readonly temporary: string
+    readonly machine?: string
   },
 ) {
   if (!cwd || (cwd.machine === undefined && cwd.path === local.directory))
@@ -84,7 +88,9 @@ function environment(
       `  Workspace root folder: ${local.projectDirectory}`,
       `  Is directory a git repo: ${local.git}`,
       `  Platform: ${local.platform}`,
-      preferTemporary(local.temporary),
+      local.machine
+        ? `  Prefer ${local.temporary} over generic system temporary directories such as /tmp (create it when it is missing); it is on ${local.machine}, where your shell and file tools both reach it.`
+        : preferTemporary(local.temporary),
     ])
   if (cwd.machine)
     return box([

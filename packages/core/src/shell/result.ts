@@ -42,13 +42,19 @@ export function sandboxNote(result: Result) {
 
 /**
  * openforge: the command's output file as a chat names it, so that its own shell reads it. A chat on a machine (`machine`)
- * gets the copy that machine's worker wrote when the command ran there, a copy on another machine by that machine's
- * name, and otherwise this server's file as `local:`. A chat on this server gets this server's file.
+ * gets the copy that machine's worker wrote when the command ran there, and a copy on another machine by that machine's
+ * name. A chat on this server gets this server's file, and so does a chat on a machine with no copy (a paired one): that
+ * file is in openforge's own folders, which its read tool reaches but its shell doesn't (`named`).
  */
 export function file(info: Shell.Info, machine: string | undefined) {
-  if (machine === undefined) return info.file
-  if (info.copy === undefined) return `local:${info.file}`
+  if (machine === undefined || info.copy === undefined) return info.file
   return info.copy.machine === machine ? info.copy.file : `${info.copy.machine}:${info.copy.file}`
+}
+
+/** The output file as a message to the model names it: `file`, and how to read it when the chat's shell can't. */
+export function named(info: Shell.Info, machine: string | undefined) {
+  if (machine === undefined || info.copy !== undefined) return file(info, machine)
+  return `${info.file} (on the computer openforge runs on: open it with the read tool, which reaches it, not the shell)`
 }
 
 // What the model gets for a command stopped because the user interrupted its call (`message`): the output so far,
@@ -64,8 +70,8 @@ export function interrupted(result: Result, machine?: string) {
     : capture.truncated
       ? [capture.output, stopped]
       : capture.output === "(no output)"
-        ? ["", `[no output; output file: ${file(result.info, machine)}]\n\n${stopped}`]
-        : [capture.output.replace(/\n$/, ""), `[full output saved to ${file(result.info, machine)}]\n\n${stopped}`]
+        ? ["", `[no output; output file: ${named(result.info, machine)}]\n\n${stopped}`]
+        : [capture.output.replace(/\n$/, ""), `[full output saved to ${named(result.info, machine)}]\n\n${stopped}`]
   return { output, notice, message: output ? `${output}\n\n${notice}` : notice }
 }
 

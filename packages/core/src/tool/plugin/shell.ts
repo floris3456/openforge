@@ -182,7 +182,7 @@ const toolResult = (output: Output, timeout?: number) => {
 
 const wallTimeSeconds = (time: ShellSchema.Time, end: number) => Math.max(0, end - time.started) / 1_000
 
-// `file` names the output file as the chat does (`ShellResult.file`).
+// `file` names the output file as the chat does (`ShellResult.named`).
 const backgroundText = (info: ShellSchema.Info, file: string, timeout?: number) =>
   [
     `Command moved to the background (shell ID: ${info.id}).`,
@@ -196,11 +196,12 @@ const backgroundText = (info: ShellSchema.Info, file: string, timeout?: number) 
         ]),
   ].join("\n")
 
-const backgroundResult = (info: ShellSchema.Info, file: string, now: number, timeout?: number) => ({
-  output: backgroundText(info, file, timeout),
+// `machine` is the one the chat is on, if any.
+const backgroundResult = (info: ShellSchema.Info, machine: string | undefined, now: number, timeout?: number) => ({
+  output: backgroundText(info, ShellResult.named(info, machine), timeout),
   wallTimeSeconds: wallTimeSeconds(info.time, now),
   shellID: info.id,
-  outputPath: file,
+  outputPath: ShellResult.file(info, machine),
   ...(info.pid === undefined ? {} : { pid: info.pid }),
   truncated: false,
   status: "running" as const,
@@ -608,11 +609,7 @@ export const Plugin = {
                   if (background) {
                     yield* jobs.background(job.id)
                     yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled)
-                    return backgroundResult(
-                      info,
-                      ShellResult.file(info, location.machine),
-                      yield* Clock.currentTimeMillis,
-                    )
+                    return backgroundResult(info, location.machine, yield* Clock.currentTimeMillis)
                   }
 
                   // The wait survives a stop: the command keeps running in the runner, and the next process waits for
@@ -666,12 +663,7 @@ export const Plugin = {
                     const elapsed = "timedOut" in result ? finalTimeout : undefined
                     finalTimeout = 0
                     yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled)
-                    return backgroundResult(
-                      info,
-                      ShellResult.file(info, location.machine),
-                      yield* Clock.currentTimeMillis,
-                      elapsed,
-                    )
+                    return backgroundResult(info, location.machine, yield* Clock.currentTimeMillis, elapsed)
                   }
                   if (result?.info.status === "error")
                     return yield* Effect.fail(new Error(result.info.error ?? "Command failed"))

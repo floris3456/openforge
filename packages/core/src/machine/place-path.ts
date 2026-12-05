@@ -40,6 +40,9 @@ export const roots = (global: {
  */
 export const workerData = (home: string) => path.posix.join(home, ".local", "share", "openforge-worker")
 
+/** openforge: the temp folder of a chat on a machine, there, which its shell and file tools both reach. */
+export const temporary = (home: string) => path.posix.join(workerData(home), "tmp")
+
 /** openforge: the machine's copy of a shell command's output, which a chat there reads with its own shell. */
 export const output = (home: string, id: string) => path.posix.join(workerData(home), "shell", `${id}.out`)
 

@@ -167,7 +167,8 @@ const machineMessage = (error: unknown): string | undefined => {
   if (
     error instanceof Machines.NotFound ||
     error instanceof Workspace.NotFound ||
-    error instanceof EnvironmentPath.NotAbsolute
+    error instanceof EnvironmentPath.NotAbsolute ||
+    error instanceof EnvironmentPath.ServerClosed
   )
     return error.message
   if (

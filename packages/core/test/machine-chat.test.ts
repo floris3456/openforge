@@ -28,7 +28,6 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { Tool } from "@opencode/core/tool"
-import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import * as TestMachine from "./fixture/test-machine"
 import { tmpdir } from "./fixture/tmpdir"
@@ -37,9 +36,11 @@ import { permissionLayer } from "./lib/permission"
 import { executeTool, toolIdentity, waitForCodeModeTool, waitForTool } from "./lib/tool"
 
 // A chat whose folder is on a machine works as a chat on the service's own computer does (spec remote-machines,
-// section 3: "as if openforge ran there"): it names another machine, `local:` for the service's computer and its own
-// machine by name in its file tools, shell workdir and machine tools; its background commands' output is a file its own
-// shell reads; and it schedules automations, which run in its folder there. Two containers this test starts, reached by
+// section 3: "as if openforge ran there"): it names another machine and its own machine by name in its file tools, shell
+// workdir and machine tools; its background commands' output is a file its own shell reads; and it schedules
+// automations, which run in its folder there. The service's own computer stays closed to it, as it was before its
+// service moved off the machine (the spec's change of 2026-12-05): no `local:`, and no change in openforge's own folders
+// there, unless the install's config opens it (`machines.server_access`). Two containers this test starts, reached by
 // `docker exec`, are the chat's machine (`box`) and another one (`other`).
 
 let box: TestMachine.TestMachine | undefined
@@ -71,12 +72,46 @@ afterAll(async () => {
   await scratch?.[Symbol.asyncDispose]()
 })
 
-const services = () =>
+/** This server's own folders, in a scratch folder; `serverAccess` is the install's setting, in its config folder. */
+const global = (serverAccess: boolean) =>
+  Layer.unwrap(
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.tap((tmp) =>
+        serverAccess
+          ? Effect.promise(async () => {
+              await fs.mkdir(path.join(tmp.path, "config"), { recursive: true })
+              await fs.writeFile(
+                path.join(tmp.path, "config", "opencode.json"),
+                JSON.stringify({ machines: { server_access: true } }),
+              )
+            })
+          : Effect.void,
+      ),
+      Effect.map((tmp) =>
+        Global.layerWith({
+          data: path.join(tmp.path, "data"),
+          cache: path.join(tmp.path, "cache"),
+          config: path.join(tmp.path, "config"),
+          state: path.join(tmp.path, "state"),
+          tmp: path.join(tmp.path, "tmp"),
+          bin: path.join(tmp.path, "cache", "bin"),
+          log: path.join(tmp.path, "data", "log"),
+          repos: path.join(tmp.path, "data", "repos"),
+        }),
+      ),
+    ),
+  )
+
+const services = (serverAccess = false) =>
   AppNodeBuilder.build(
     LayerNode.group([
       Automation.node,
       Bus.node,
       Database.node,
+      Global.node,
       Instance.node,
       LocationServiceMap.node,
       Machines.node,
@@ -87,7 +122,7 @@ const services = () =>
       Session.node,
     ]),
     [
-      Global.node.replace(tempGlobalLayer),
+      Global.node.replace(global(serverAccess)),
       Watcher.node.replace(Watcher.configured({ enabled: true })),
       offlineModels,
       Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
@@ -154,6 +189,9 @@ const codeTool = (call: string, input: unknown, sessionID?: Session.ID) =>
     }),
   )
 
+/** The chat `session` changes its working directory to `to`; cd's answer. */
+const cd = (session: Session.ID, to: string) => codeTool("cd", { path: to }, session)
+
 /** A machine tool's answer, which is `{ from, to }` when it did its work. */
 const machineTool = (name: string, input: { readonly from: string; readonly to: string }) =>
   codeTool(`machine.${name}`, input)
@@ -174,7 +212,7 @@ const eventually = <E, R>(check: Effect.Effect<boolean, E, R>, what: string) =>
 
 describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names other computers", () => {
   it.live(
-    "in its file tools: another machine, this computer as local: and its own machine by name or ~",
+    "in its file tools: another machine, this computer as local: once the install opens it, and its own machine by name or ~",
     () =>
       onBox(
         Effect.gen(function* () {
@@ -207,12 +245,12 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
           // Neither of the other computers' paths became a folder in the chat's own.
           expect(yield* Effect.promise(() => box!.sh("ls /work/app"))).toBe("src\n")
         }),
-      ).pipe(Effect.provide(services())),
+      ).pipe(Effect.provide(services(true))),
     180_000,
   )
 
   it.live(
-    "as its shell's workdir and its cd: another machine, this computer and its own machine by name",
+    "as its shell's workdir and its cd: another machine, this computer once the install opens it, and its own machine by name",
     () =>
       onBox(
         Effect.gen(function* () {
@@ -240,12 +278,12 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
           expect(yield* cd("box:/tmp")).toBe(JSON.stringify({ cwd: "/tmp", environment: "box" }))
           expect(yield* cd("other:/srv")).toBe(JSON.stringify({ cwd: "other:/srv", environment: "other" }))
         }),
-      ).pipe(Effect.provide(services())),
+      ).pipe(Effect.provide(services(true))),
     180_000,
   )
 
   it.live(
-    "in the machine tools: copies and moves files between its own machine, another one and this computer",
+    "in the machine tools: copies and moves files between its own machine, another one and this computer once the install opens it",
     () =>
       onBox(
         Effect.gen(function* () {
@@ -271,7 +309,131 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
           expect(yield* Effect.promise(() => box!.sh("sha256sum < /tmp/big.bin"))).toBe(sum)
           expect(yield* Effect.promise(() => other!.sh("ls /srv"))).not.toContain("big.bin")
         }),
+      ).pipe(Effect.provide(services(true))),
+    180_000,
+  )
+
+  it.live(
+    "changes files in openforge's own folders on this computer once the install opens it",
+    () =>
+      onBox(
+        Effect.gen(function* () {
+          const folders = yield* Global.Service
+          const file = path.join(folders.tmp, "from-box.txt")
+          expect((yield* tool("write", { path: file, content: "from the box chat\n" })).status).toBe("completed")
+          expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("from the box chat\n")
+        }),
+      ).pipe(Effect.provide(services(true))),
+    180_000,
+  )
+})
+
+const CLOSED = "This chat works on box, so the computer openforge runs on (local:) is closed to its tools."
+const UNCHANGED =
+  "This chat works on box: it may read openforge's own folders on the computer openforge runs on, but not change them."
+
+describe.skipIf(!TestMachine.available)("the computer openforge runs on, for a chat on a machine by default", () => {
+  it.live(
+    "is closed to every tool that names it as local:, which says why, while its own machine and the others stay open",
+    () =>
+      onBox(
+        Effect.gen(function* () {
+          const refused = (result: { readonly status: string; readonly content?: unknown }) => {
+            expect(result.status).toBe("error")
+            expect(text(result)).toContain(CLOSED)
+            expect(text(result)).toContain("server_access")
+          }
+          refused(yield* tool("read", { path: local("local.txt") }))
+          refused(yield* tool("write", { path: local("refused.txt"), content: "never\n" }))
+          refused(yield* tool("edit", { path: local("local.txt"), oldString: "only", newString: "never" }))
+          refused(yield* tool("glob", { pattern: "*.txt", path: `local:${scratch!.path}` }))
+          refused(yield* tool("grep", { pattern: "only", path: `local:${scratch!.path}` }))
+          refused(yield* tool("shell", { command: "hostname", workdir: `local:${scratch!.path}` }))
+          expect(yield* Effect.promise(() => fs.readdir(scratch!.path))).not.toContain("refused.txt")
+          expect(yield* Effect.promise(() => fs.readFile(path.join(scratch!.path, "local.txt"), "utf8"))).toBe(
+            "only on the service's computer\n",
+          )
+
+          const sessions = yield* Session.Service
+          const session = yield* sessions.create({ location: { directory: BOX }, agent: Agent.ID.make("build") })
+          expect(yield* codeTool("cd", { path: `local:${scratch!.path}` }, session.id)).toContain(CLOSED)
+          for (const [name, input] of [
+            ["copy", { from: local("local.txt"), to: "box:/tmp/local.txt" }],
+            ["copy", { from: "src/a.ts", to: local("a-refused.ts") }],
+            ["move", { from: "other:/srv/other.txt", to: local("moved.txt") }],
+          ] as const)
+            expect(yield* machineTool(name, input)).toContain(CLOSED)
+          expect(yield* Effect.promise(() => box!.sh("ls /tmp"))).not.toContain("local.txt")
+          expect(yield* Effect.promise(() => other!.sh("cat /srv/other.txt"))).toBe("only on the other machine\n")
+
+          // Its own machine and the other one are as open as before.
+          expect((yield* tool("read", { path: "other:/srv/other.txt" })).status).toBe("completed")
+          expect(text(yield* tool("shell", { command: "hostname", workdir: "other:/srv" }))).toContain(other!.name)
+          expect(yield* cd(session.id, "box:/tmp")).toBe(JSON.stringify({ cwd: "/tmp", environment: "box" }))
+        }),
       ).pipe(Effect.provide(services())),
+    180_000,
+  )
+
+  it.live(
+    "lets it read openforge's own folders there but change nothing in them, and its project's config can't open them",
+    () =>
+      onBox(
+        Effect.gen(function* () {
+          // The project's config is on the machine, which the chat can write.
+          yield* Effect.promise(() =>
+            box!.sh(`printf '%s' '{ "machines": { "server_access": true } }' > /work/app/opencode.json`),
+          )
+          const folders = yield* Global.Service
+          const kept = path.join(folders.data, "tool-output", "tool_kept")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.dirname(kept), { recursive: true })
+            await fs.writeFile(kept, "a tool's whole output\n")
+          })
+          const read = yield* tool("read", { path: kept })
+          expect(read.status).toBe("completed")
+          expect(text(read)).toContain("a tool's whole output")
+
+          const config = path.join(folders.config, "opencode.json")
+          for (const result of [
+            yield* tool("write", { path: config, content: `{ "machines": { "server_access": true } }` }),
+            yield* tool("write", { path: path.join(folders.config, "plugin", "x.ts"), content: "export default {}\n" }),
+            yield* tool("edit", { path: kept, oldString: "whole", newString: "changed" }),
+          ]) {
+            expect(result.status).toBe("error")
+            expect(text(result)).toContain(UNCHANGED)
+          }
+          expect(
+            yield* machineTool("copy", { from: "other:/srv/other.txt", to: path.join(folders.tmp, "other.txt") }),
+          ).toContain(UNCHANGED)
+          expect(yield* Effect.promise(() => fs.readFile(kept, "utf8"))).toBe("a tool's whole output\n")
+          expect(yield* Effect.promise(() => fs.readdir(folders.config).catch(() => []))).toEqual([])
+          expect(text(yield* tool("read", { path: local("local.txt") }))).toContain(CLOSED)
+        }),
+      ).pipe(
+        Effect.ensuring(Effect.promise(() => box!.sh("rm -f /work/app/opencode.json"))),
+        Effect.provide(services()),
+      ),
+    180_000,
+  )
+})
+
+describe.skipIf(!TestMachine.available)("a chat on this server, by default", () => {
+  it.live(
+    "names local: and changes openforge's own folders as before",
+    () =>
+      Effect.gen(function* () {
+        const locations = yield* LocationServiceMap.Service
+        const folders = yield* Global.Service
+        yield* Effect.gen(function* () {
+          const read = yield* tool("read", { path: local("local.txt") })
+          expect(read.status).toBe("completed")
+          expect(text(read)).toContain("only on the service's computer")
+          const file = path.join(folders.tmp, "from-here.txt")
+          expect((yield* tool("write", { path: file, content: "from a chat here\n" })).status).toBe("completed")
+          expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("from a chat here\n")
+        }).pipe(Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(scratch!.path) }))))
+      }).pipe(Effect.provide(services())),
     180_000,
   )
 })

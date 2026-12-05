@@ -241,6 +241,7 @@ export function normalize(input: unknown): Result {
     freeze_prompt: Info.fields.freeze_prompt,
     question: Info.fields.question,
     sandbox: Info.fields.sandbox,
+    machines: Info.fields.machines,
   }
   Object.entries(nativeAtomic).forEach(([key, schema]) => {
     if (!own(input, key)) return

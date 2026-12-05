@@ -12,6 +12,7 @@ import { ConfigCommand } from "./config/command.js"
 import { ConfigExperimental } from "./config/experimental.js"
 import { ConfigFormatter } from "./config/formatter.js"
 import { ConfigLSP } from "./config/lsp.js"
+import { ConfigMachines } from "./config/machines.js"
 import { ConfigMCP } from "./config/mcp.js"
 import { ConfigMemory } from "./config/memory.js"
 import { ConfigModel } from "./config/model.js"
@@ -62,6 +63,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   automations: Schema.Boolean.pipe(optional).annotate({
     description:
       "Run prompts, shell commands or Code Mode actions on a timer, on a cron schedule, or on push events from connected MCP servers. Defaults to true; set false to disable.",
+  }),
+  machines: ConfigMachines.Info.pipe(optional).annotate({
+    description: "What a chat in a folder on a machine may reach of the computer openforge runs on",
   }),
   permissions: Permission.Ruleset.pipe(optional).annotate({
     description: "Ordered tool permission rules applied to agent tool use",

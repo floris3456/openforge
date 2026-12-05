@@ -134,6 +134,22 @@ describe("ShellResult.file", () => {
 
   test("names the other computer for a chat on another machine", () => {
     expect(ShellResult.file(copied, "other")).toBe("box:/root/.local/share/openforge-worker/shell/sh_result.out")
-    expect(ShellResult.file(info("exited"), "box")).toBe("local:/tmp/sh_result.out")
+  })
+
+  // A paired machine's commands leave no copy there. `local:` is closed to a chat on a machine by default, while its read
+  // tool reaches openforge's own folders, where this server's file is.
+  test("is this server's file, to open with the read tool, for a chat on a machine whose command left no copy", () => {
+    expect(ShellResult.file(info("exited"), "box")).toBe("/tmp/sh_result.out")
+    expect(ShellResult.named(info("exited"), "box")).toBe(
+      "/tmp/sh_result.out (on the computer openforge runs on: open it with the read tool, which reaches it, not the shell)",
+    )
+    expect(
+      ShellResult.interrupted({ info: info("exited"), capture: { output: "partial\n", truncated: false } }, "box")
+        .notice,
+    ).toContain(
+      "[full output saved to /tmp/sh_result.out (on the computer openforge runs on: open it with the read tool, which reaches it, not the shell)]",
+    )
+    expect(ShellResult.named(copied, "box")).toBe("/root/.local/share/openforge-worker/shell/sh_result.out")
+    expect(ShellResult.named(info("exited"), undefined)).toBe("/tmp/sh_result.out")
   })
 })

@@ -5,11 +5,15 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Array, Context, Effect, Layer, Schema } from "effect"
 import path from "path"
+import type { Document } from "@opencode/schema/config"
+import { Config } from "./config.js"
+import { ConfigDiscovery } from "./config/discovery.js"
 import { Environments } from "./environment/environments.js"
 import { Environment } from "./environment/index.js"
 import { EnvironmentPath } from "./environment/path.js"
 import { Flag } from "./flag.js"
 import { Location } from "./location.js"
+import { MachinePlacePath } from "./machine/place-path.js"
 import { Permission } from "./permission.js"
 import { Project } from "./project.js"
 import { AbsolutePath } from "./schema.js"
@@ -133,13 +137,32 @@ const layer = Layer.effect(
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
     const environments = yield* Environments.Service
+    const config = yield* Config.Service
+    const global = yield* Global.Service
     // Checks `id === Environment.localID` rather than `environment.local` so bare server Locations on runtimes without
     // a host OS (such as workerd) can still address remote workspaces and paired machines, while sandboxed workspace
     // Locations (`wrk_...`) stay confined to their own environment.
     const isServerLocation = environment.id === Environment.localID
     // openforge: a Location on a machine names the others as the server's own does, as if openforge ran there: another
-    // machine, this server as `local:`, and its own machine by name. Its `~` is that machine's home.
+    // machine, its own machine by name and, once the install opens it (`serverAccess`), this server as `local:`. Its `~`
+    // is that machine's home.
     const crossEnvironmentLocation = isServerLocation || location.machine !== undefined
+    // openforge: unless the install's own config opens it, the computer openforge runs on is closed to a chat on a
+    // machine, as it was before that chat's service moved off the machine. A project's config is the machine's, which
+    // the chat can write, so only the install's counts: its config folder, the system's, and those with no file.
+    const installed = [global.config, ConfigDiscovery.systemDirectory()]
+    const serverAccess = Effect.map(
+      config.entries(),
+      (entries) =>
+        entries.findLast(
+          (entry): entry is Document =>
+            entry.type === "document" &&
+            entry.info.machines?.server_access !== undefined &&
+            (entry.path === undefined || MachinePlacePath.inside(installed, entry.path)),
+        )?.info.machines?.server_access === true,
+    )
+    // openforge's own folders, which stay on this server's disk for a chat on a machine (`MachinePlace`).
+    const roots = MachinePlacePath.roots(global)
 
     // Nothing on an offline machine is resolved or asked for: its files wait on its worker, and its path rules on the
     // worker's next hello. A cold workspace sandbox is not offline, it wakes on its first operation.
@@ -179,6 +202,11 @@ const layer = Layer.effect(
           : undefined
       const from = base ?? workingDirectory
       const id = parsed?.environment ?? from.environment.id
+      if (location.machine !== undefined && id === Environment.localID && !(yield* serverAccess))
+        return yield* new Environment.Failed({
+          path: text,
+          cause: new EnvironmentPath.ServerClosed({ machine: location.machine }),
+        })
       if (id === environment.id) {
         const written = parsed?.path ?? text
         const origin = parsed ? location.directory : from.absolute
@@ -237,7 +265,21 @@ const layer = Layer.effect(
       return yield* place(text, base, enabled, yield* currentWorkingDirectory)
     })
 
+    // openforge: a chat on a machine reads openforge's own folders, as it reads the output the service names to it, but
+    // changes nothing there unless the install opens this computer to it: its config and plugins would run here.
     const resolve = Effect.fn("FileAccess.resolve")(function* (input: ResolveInput) {
+      const target = yield* resolveTarget(input)
+      if (
+        location.machine === undefined ||
+        target.environment.id !== environment.id ||
+        !MachinePlacePath.inside(roots, target.absolute) ||
+        (yield* serverAccess)
+      )
+        return target
+      return { ...target, environment: unchangeable(target.environment, location.machine) }
+    })
+
+    const resolveTarget = Effect.fnUntraced(function* (input: ResolveInput) {
       const enabled = yield* flags.enabled("machines")
       const workingDirectory = yield* currentWorkingDirectory
       const located = yield* place(input.path, input.base, enabled, workingDirectory)
@@ -385,8 +427,27 @@ const layer = Layer.effect(
   }),
 )
 
+/** An environment whose files can be read but not changed, each change refused as `EnvironmentPath.ServerClosed` says. */
+const unchangeable = (environment: Environment.Interface, machine: string): Environment.Interface => {
+  const refuse = (file: string) =>
+    Effect.fail(
+      new Environment.Failed({ path: file, cause: new EnvironmentPath.ServerClosed({ machine, change: true }) }),
+    )
+  return {
+    ...environment,
+    files: {
+      ...environment.files,
+      write: refuse,
+      append: refuse,
+      remove: refuse,
+      mkdir: refuse,
+      move: (from) => refuse(from),
+    },
+  }
+}
+
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Environment.node, Environments.node, Flag.node, Location.node, Permission.node],
+  deps: [Config.node, Environment.node, Environments.node, Flag.node, Global.node, Location.node, Permission.node],
 })

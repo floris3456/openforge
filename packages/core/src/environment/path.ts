@@ -22,6 +22,22 @@ export class NotAbsolute extends Schema.TaggedError<NotAbsolute>()("Machine.NotA
   }
 }
 
+/**
+ * openforge: a chat on a machine named the computer openforge runs on, which the install's config hasn't opened to it:
+ * a `local:` path, or a change in openforge's own folders there (`change`), which it may only read.
+ */
+export class ServerClosed extends Schema.TaggedError<ServerClosed>()("Machine.ServerClosed", {
+  machine: Schema.String,
+  change: Schema.optionalKey(Schema.Boolean),
+}) {
+  override get message() {
+    const opens = `The install's config opens it with "machines": { "server_access": true }.`
+    return this.change
+      ? `This chat works on ${this.machine}: it may read openforge's own folders on the computer openforge runs on, but not change them. ${opens}`
+      : `This chat works on ${this.machine}, so the computer openforge runs on (local:) is closed to its tools. ${opens}`
+  }
+}
+
 const isEnvironmentPrefix = (name: string) =>
   name === Environment.localID || Workspace.isID(name) || Schema.is(Machines.Name)(name)
 

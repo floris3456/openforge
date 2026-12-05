@@ -196,7 +196,7 @@ const layer = () =>
           if (endsWithNewline) lines.pop()
           // Counted by the runner while the command printed, so a notice never rescans the output file.
           const total = (yield* runner.lines(info.id)) + (endsWithNewline ? 0 : 1)
-          const suffix = `full output saved to ${ShellResult.file(info, location.machine)}]`
+          const suffix = `full output saved to ${ShellResult.named(info, location.machine)}]`
           if (partial && lines.length === 1) {
             const lineStart = yield* lastLineStart(info.id, size, endsWithNewline)
             const end = size - (endsWithNewline ? 1 : 0)

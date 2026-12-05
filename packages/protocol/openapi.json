@@ -21535,6 +21535,15 @@
           "automations": {
             "type": "boolean"
           },
+          "machines": {
+            "type": "object",
+            "properties": {
+              "server_access": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
           "permissions": {
             "$ref": "#/components/schemas/Permission.Ruleset"
           },

@@ -1156,7 +1156,9 @@ describe("PacerConnection notices", () => {
       h.cpp.notice("request", { keys: [1], at: 1 })
       yield* until("requests updated", () => h.published.some((event) => event.type === "pacer.requests.updated"))
       yield* settle
-      expect(seen(h, "/pacer/v1/monitor/requests").map((item) => item.query.toString())).toEqual(["limit=50&from=0"])
+      expect(seen(h, "/pacer/v1/monitor/requests").map((item) => item.query.toString())).toEqual([
+        "limit=50&from=0&totals=0",
+      ])
       expect(h.published.filter((event) => event.type === "pacer.requests.updated").map((event) => event.data)).toEqual(
         [{ sessionID: child }, { sessionID: parent }],
       )
@@ -1242,7 +1244,7 @@ describe("PacerConnection notices", () => {
       h.cpp.notice("request", { keys: [1], at: 2 })
       yield* until("read again", () => seen(h, "/pacer/v1/monitor/requests").length === 2)
       yield* settle
-      expect(seen(h, "/pacer/v1/monitor/requests")[1].query.toString()).toBe("after=1&limit=500&from=0")
+      expect(seen(h, "/pacer/v1/monitor/requests")[1].query.toString()).toBe("after=1&limit=500&from=0&totals=0")
       expect(told()).toStrictEqual([{ sessionID: named }, {}])
     }),
   )
@@ -3452,7 +3454,9 @@ describe("PacerConnection cache notices", () => {
         yield* settle
 
         // The read the connection makes anyway: none more.
-        expect(seen(h, "/pacer/v1/monitor/requests").map((item) => item.query.toString())).toEqual(["limit=50&from=0"])
+        expect(seen(h, "/pacer/v1/monitor/requests").map((item) => item.query.toString())).toEqual([
+          "limit=50&from=0&totals=0",
+        ])
         expect(added.map((notice) => [notice.requestID, notice.sessionID, notice.rootID, notice.verdict])).toEqual([
           ["req-3", child, parent, "miss"],
           ["req-4", parent, parent, "partial"],
@@ -3513,9 +3517,9 @@ describe("PacerConnection cache notices", () => {
       yield* settle
 
       expect(seen(h, "/pacer/v1/monitor/requests").map((item) => item.query.toString())).toEqual([
-        "limit=50&from=0",
-        "after=1&limit=500&from=0",
-        "request=1&limit=1&from=0",
+        "limit=50&from=0&totals=0",
+        "after=1&limit=500&from=0&totals=0",
+        "request=1&limit=1&from=0&totals=0",
       ])
       // At the time the Requests tab lists that request at.
       h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { session_id: 7 }))
@@ -3554,7 +3558,7 @@ describe("PacerConnection cache notices", () => {
       yield* until("read again", () => seen(h, "/pacer/v1/monitor/requests").length === 2)
       yield* until("noticed", () => added.length === 1)
       yield* settle
-      expect(seen(h, "/pacer/v1/monitor/requests")[1].query.toString()).toBe("after=1&limit=500&from=0")
+      expect(seen(h, "/pacer/v1/monitor/requests")[1].query.toString()).toBe("after=1&limit=500&from=0&totals=0")
       expect(added.map((notice) => notice.requestID)).toEqual(["req-3"])
       expect((yield* h.notices.list()).map((notice) => notice.requestID)).toEqual(["req-3"])
     }),

@@ -984,9 +984,11 @@ export const layer = Layer.effect(
       return { items, full: (answer.items?.length ?? 0) >= LISTED }
     })
 
+    // Every read of CPP's request list asks it to leave out the totals (`totals=0`), which this service never reads and
+    // a big chat's list summed over its whole tree at each read (task 2gxea2qs4gy6); a CPP before it ignores the word.
     const readNew = Effect.gen(function* () {
       const query = link.newest === undefined ? "limit=50" : `after=${link.newest}&limit=500`
-      const answer = yield* get(`/pacer/v1/monitor/requests?${query}&from=0`, PacerWire.Rows)
+      const answer = yield* get(`/pacer/v1/monitor/requests?${query}&from=0&totals=0`, PacerWire.Rows)
       const rows = PacerWire.rows(answer.items)
       link.newest = Math.max(link.newest ?? 0, ...rows.map((row) => row.id))
       const found = new Set<SessionID>()
@@ -1615,7 +1617,7 @@ export const layer = Layer.effect(
 
     const oneRow = (request: string | number) =>
       get(
-        `/pacer/v1/monitor/requests?request=${encodeURIComponent(String(request))}&limit=1&from=0`,
+        `/pacer/v1/monitor/requests?request=${encodeURIComponent(String(request))}&limit=1&from=0&totals=0`,
         PacerWire.Rows,
       ).pipe(
         Effect.map((answer) => {
@@ -1752,6 +1754,7 @@ export const layer = Layer.effect(
             ...(input.cursor ? { cursor: input.cursor } : {}),
             ...(after !== undefined && Number.isSafeInteger(after) ? { after: String(after) } : {}),
             ...(input.filter === "misses" ? { verdict: "miss,partial" } : {}),
+            totals: "0",
           })
           const answer = yield* get(`/pacer/v1/monitor/requests?${query}`, PacerWire.Rows).pipe(
             Effect.mapError(unavailable),

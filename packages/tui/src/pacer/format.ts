@@ -423,11 +423,12 @@ export function usageStrips(width: number, count: number) {
 
 /**
  * The sidebar's Usage section (spec cliproxypacer-usage-meters, sections 2 to 4), each line exactly `width` cells: the
- * title, with the legend of the marks shown at its right end (on a line of its own under the groups when it doesn't
- * fit), `as of` while CPP is unreachable, or `no pacer` alone on a proxy without the pacer; then one group per provider
- * and plan, its windows' labels over their strips, one row per account without its name, each window that limits
- * `model` (and every window of a model group) a strip. `chat` is `usageAccounts`' view: the marks show only while it is
- * of the model. With `asOf`, every line is faint and dimmed, the fills muted and the times as of then.
+ * title, with the legend of the marks shown at its right end (never on a line of its own; cut at the line's end on a
+ * section narrower than the sidebar's), `as of` while CPP is unreachable, or `no pacer` alone on a proxy without the
+ * pacer; then one group per provider and plan, its windows' labels over their strips, one row per account without its
+ * name, each window that limits `model` (and every window of a model group) a strip. `chat` is `usageAccounts`' view:
+ * the marks show only while it is of the model. With `asOf`, every line is faint and dimmed, the fills muted and the
+ * times as of then.
  */
 export function usageSection(input: {
   readonly accounts: readonly PacerAccount[]
@@ -455,12 +456,17 @@ export function usageSection(input: {
         ? move.accountID === account.id
         : move.account === account.alias)
     const forced = chat.forceUse !== undefined && at(chat.forceUse) ? chat.forceUse.when : undefined
-    // A forced move now goes where the next step goes: its mark alone says so.
-    const own: Mark[] = [
-      ...identity,
-      ...(at(chat.nextUse) && forced !== "now" ? (["next"] as const) : []),
-      ...(forced !== undefined ? ([`forced ${forced}`] as const) : []),
-    ]
+    // One mark where the chat moves once cold and a forced move would go: next replaces forced later (the owner,
+    // 2026-12-05), a forced move soon or now replaces next.
+    const move: Mark[] =
+      forced === "now" || forced === "soon"
+        ? [`forced ${forced}` as const]
+        : at(chat.nextUse)
+          ? ["next"]
+          : forced === "later"
+            ? ["forced later"]
+            : []
+    const own = [...identity, ...move]
     for (const mark of own) shown.add(mark)
     return own
   }
@@ -488,9 +494,7 @@ export function usageSection(input: {
       { text: MARKS[mark].text, ink: MARKS[mark].ink },
       ...textCells(` ${mark}`, "muted"),
     ])
-  const beside = TITLE.length + 1 + legend.length <= input.width
-  const lines = beside ? [title(legend), ...body] : [title([]), ...body, fit(legend, input.width)]
-  return lines.map((line) => spans(line, false))
+  return [title(legend), ...body].map((line) => spans(line, false))
 }
 
 /** A group's accounts: one provider's of one plan, as its name says. */

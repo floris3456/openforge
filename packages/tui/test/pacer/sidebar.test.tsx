@@ -388,6 +388,30 @@ describe("the Usage section", () => {
     expect(colorOf(setup.app, "»")).toEqual(setup.theme.text.muted.toInts())
   })
 
+  test("the next account that a forced move later would go to: › next alone; soon, » forced soon alone", async () => {
+    const both = (when: "soon" | "later") =>
+      chat({ nextUse: { account: "max-1", reason: "cold_move" }, forceUse: { account: "max-1", when } })
+    await using setup = await sidebar({ view: both("later") })
+    expect(lines(await setup.frame((frame) => frame.includes("› next")))).toEqual([
+      "Usage             ● last used  › next",
+      HEAD,
+      `●  ${ROW}`,
+      PLAIN,
+      "› no reading yet",
+    ])
+    expect(colorOf(setup.app, "›")).toEqual(setup.theme.text.feedback.info.base.toInts())
+    setup.fake.chats[CHAT] = both("soon")
+    setup.emit({ type: "pacer.chat.updated", data: { chat: setup.fake.chats[CHAT] } })
+    expect(lines(await setup.frame((frame) => frame.includes("» forced soon")))).toEqual([
+      "Usage      ● last used  » forced soon",
+      HEAD,
+      `●  ${ROW}`,
+      PLAIN,
+      "» no reading yet",
+    ])
+    expect(colorOf(setup.app, "»")).toEqual(setup.theme.text.feedback.warning.base.toInts())
+  })
+
   test("a minute passing changes only the time's digits; a reading turning stale mutes its fill", async () => {
     await using setup = await sidebar({})
     await setup.frame((frame) => frame.includes(ROW))

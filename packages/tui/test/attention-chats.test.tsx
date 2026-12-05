@@ -75,6 +75,11 @@ async function setup(permissions: "prompt" | "autoaccept") {
         notify()
         return json({ data: [] })
       }
+      // The subagents' pending permissions and forms come in one list each for their location.
+      if (url.pathname === "/api/permission/request" || url.pathname === "/api/form") {
+        notify()
+        return json({ location: { directory }, data: [] })
+      }
       if (/^\/api\/session\/ses_\w+\/message$/.test(url.pathname)) return json({ data: [], cursor: {} })
       return undefined
     },
@@ -88,7 +93,7 @@ async function setup(permissions: "prompt" | "autoaccept") {
     }
   }
   // The route has loaded the chat it shows and its subagent's permissions.
-  await until(() => served.has("/api/session/ses_open") && served.has("/api/session/ses_child/permission"))
+  await until(() => served.has("/api/session/ses_open") && served.has("/api/permission/request"))
   let seq = 0
   const durable = (sessionID: string) => ({ aggregateID: sessionID, seq: ++seq, version: 1 as const })
   return {

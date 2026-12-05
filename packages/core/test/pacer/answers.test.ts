@@ -278,6 +278,20 @@ describe("PacerAnswers.noLogin", () => {
         }),
       ),
     ).toBe(true)
+    // `model_cooldown` on the Messages route keeps only its message (`errors.rs`; run/evidence/r81s5r56h94w/live).
+    expect(
+      PacerAnswers.noLogin(
+        chat,
+        answer(429, {
+          type: "error",
+          error: {
+            type: "rate_limit_error",
+            message:
+              "All credentials for model claude-test-1 are cooling down via provider claude (last error: rate_limit_error: slow down)",
+          },
+        }),
+      ),
+    ).toBe(true)
   })
 
   test("is not auth_not_found, the terminal refusal, another 503 or 429, or another provider's", () => {

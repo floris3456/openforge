@@ -45,6 +45,7 @@ import { testEffect } from "../lib/effect"
 const key = "k-answered-outage"
 const modelID = "deepseek-e2e"
 const summary = "## Objective\n- the summary"
+const cppSummary = "The user planned a dark mode."
 
 const retryAfter = 30_000
 
@@ -67,21 +68,51 @@ const blocked = refusal(
 // `pair_forward.rs`'s `cpp_down`: the instance itself cannot serve, nor reach one that can.
 const down = refusal("CPP is down: the active instance cannot be reached", "cpp_down")
 
-/** One instance of the pair: `/healthz` answers, `/v1/responses` streams a summary unless `answer` refuses it. */
+/**
+ * One instance of the pair: `/healthz` answers, `/v1/responses` streams a summary and `/v1/responses/compact` gives
+ * CPP's, unless `answer` refuses the request's model.
+ */
 const instance = () => {
-  const state = { answer: undefined as (() => Response) | undefined, requests: 0, health: 0 }
+  const state = {
+    answer: undefined as ((model: string) => Response | undefined) | undefined,
+    requests: 0,
+    health: 0,
+    /** Each model request's path and model, in order. */
+    seen: [] as string[],
+  }
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch: (request) => {
+    fetch: async (request) => {
       const url = new URL(request.url)
       if (url.pathname === "/healthz") {
         state.health++
         return new Response("ok")
       }
-      if (url.pathname !== "/v1/responses") return new Response("not found", { status: 404 })
+      if (url.pathname !== "/v1/responses" && url.pathname !== "/v1/responses/compact")
+        return new Response("not found", { status: 404 })
       state.requests++
-      if (state.answer) return state.answer()
+      const model = String(((await request.json()) as { model?: unknown }).model)
+      state.seen.push(`${url.pathname} ${model}`)
+      const refused = state.answer?.(model)
+      if (refused) return refused
+      if (url.pathname === "/v1/responses/compact")
+        return Response.json({
+          object: "response.compaction",
+          status: "completed",
+          id: "resp_compact_1",
+          output: [
+            {
+              type: "message",
+              role: "user",
+              id: "msg_compact_1",
+              status: "completed",
+              content: [{ type: "input_text", text: `${PacerSummaries.PREFIX}${cppSummary}` }],
+            },
+            { type: "compaction", id: "cmp_1", encrypted_content: "cpa-ag-compact-v1:stub" },
+          ],
+          usage: { input_tokens: 400, output_tokens: 20 },
+        })
       return new Response(
         [
           { type: "response.output_item.added", item: { type: "message", id: "msg_1" } },
@@ -111,8 +142,11 @@ afterAll(() => {
   b.server.stop(true)
   fs.rmSync(root, { recursive: true, force: true })
 })
+/** Who writes a summary of the chat: openforge, as the cold ask's `writer: client` had it, unless a test says. */
+const writer: { current: PacerSummaries.Decision } = { current: { by: "openforge" } }
 afterEach(() => {
-  for (const item of [a, b]) Object.assign(item.state, { answer: undefined, requests: 0, health: 0 })
+  for (const item of [a, b]) Object.assign(item.state, { answer: undefined, requests: 0, health: 0, seen: [] })
+  writer.current = { by: "openforge" }
 })
 
 const it = testEffect(
@@ -148,18 +182,21 @@ const it = testEffect(
           }),
         ),
       ),
-      // openforge writes the summary itself, as the cold ask's `writer: client` had it.
       PacerSummaries.node.replace(
         Layer.succeed(
           PacerSummaries.Service,
-          PacerSummaries.Service.of({ plan: () => Effect.succeed({ by: "openforge" }) }),
+          PacerSummaries.Service.of({ plan: () => Effect.sync(() => writer.current) }),
         ),
       ),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
       SessionRunnerModel.node.replace(
         Layer.mock(SessionRunnerModel.Service)({
           select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
-          resolve: () => Effect.die("unused"),
+          // Only a compaction's picks are resolved.
+          resolve: (session) => {
+            const found = picks.find((pick) => pick.ref.id === session.model?.id)
+            return found ? Effect.succeed(found) : Effect.die("unused")
+          },
         }),
       ),
     ],
@@ -190,16 +227,21 @@ const paired = Effect.gen(function* () {
 
 const at = (endpoints: PacerEndpoint.Interface) => endpoints.get().pipe(Effect.map((endpoint) => endpoint?.root))
 
-const model = SessionRunnerModel.resolved(
-  OpenAICompatibleResponses.configure({ apiKey: key, baseURL: `${a.root}/v1`, provider: "cliproxypacer" }).model(
-    modelID,
-  ),
-  {
-    capabilities: { tools: true, input: ["text"], output: ["text"] },
-    cost: [],
-    limit: { context: 200_000, output: 32_000 },
-  },
-)
+/** A model of CPP's, as the provider builds it at `a`'s address. */
+const resolved = (id: string) =>
+  SessionRunnerModel.resolved(
+    OpenAICompatibleResponses.configure({ apiKey: key, baseURL: `${a.root}/v1`, provider: "cliproxypacer" }).model(id),
+    {
+      capabilities: { tools: true, input: ["text"], output: ["text"] },
+      cost: [],
+      limit: { context: 200_000, output: 32_000 },
+    },
+  )
+const model = resolved(modelID)
+// A cold ask's or a move's picks, first first, as `routing.compaction_models` lists them.
+const first = resolved("blocked-e2e-flash")
+const second = resolved("claude-e2e-mini")
+const picks = [first, second]
 
 /** One step's request through the service's model client; its failure. */
 const step = Effect.gen(function* () {
@@ -370,6 +412,122 @@ describe("a compaction openforge writes on a model CPP refuses", () => {
         expect(a.state.requests + b.state.requests).toBe(answer === down ? 2 : 1)
         expect(pair.moves).toEqual(answer === down ? [b.root] : [])
         yield* Fiber.interrupt(fiber)
+      }),
+    )
+})
+
+// CPP's answers when the first pick's last login went busy between its ask and the summary (task r81s5r56h94w; run
+// "mixed" of run/evidence/no-reachable/live, where 0.0.77 skipped the summary instead of trying the ask's second model).
+const noLogin = refusal(
+  `auth_unavailable: no auth available (providers=deepseek, model=${first.ref.id})`,
+  "internal_server_error",
+)
+const noReachable = refusal(
+  `no_reachable_account: No account for ${first.ref.id} can be reached from here: its proxy home cannot be reached from here: refused`,
+  "internal_server_error",
+)
+// Every login of the first pick at its quota: CPP's 429 `model_cooldown` as its Messages route gives it, the message
+// alone (`errors.rs`); live in run/evidence/r81s5r56h94w/live/before, where 0.0.110 waited out its Retry-After.
+const quota = () =>
+  new Response(
+    JSON.stringify({
+      type: "error",
+      error: {
+        type: "rate_limit_error",
+        message: `All credentials for model ${first.ref.id} are cooling down via provider claude (last error: rate_limit_error: This request would exceed your account's rate limit.)`,
+      },
+    }),
+    { status: 429, headers: { "content-type": "application/json", "retry-after": "619" } },
+  )
+
+/** The chat's latest compaction, as stored. */
+const stored = Effect.fnUntraced(function* (sessionID: Session.ID) {
+  const compaction = (yield* (yield* SessionStore.Service).context(sessionID)).findLast(
+    (message) => message.type === "compaction",
+  )
+  if (compaction === undefined) return yield* Effect.die("no compaction")
+  return compaction
+})
+
+describe("a move or cold ask whose first pick CPP refuses for want of a login", () => {
+  for (const [why, answer] of [
+    ["no free login", noLogin],
+    ["no login it can reach", noReachable],
+    ["every login at its quota", quota],
+  ] as const)
+    for (const reason of ["cold", "move"] as const)
+      it.live(`a ${reason} ask's summary goes to its next pick on '${why}', at once`, () =>
+        Effect.gen(function* () {
+          const pair = yield* paired
+          a.state.answer = (id) => (id === first.ref.id ? answer() : undefined)
+          const compaction = yield* SessionCompaction.Service
+          const context = yield* chat(`next_${reason}_${why.replaceAll(" ", "_")}`)
+          const result = yield* compaction
+            .compact({ reason, context, models: picks.map((pick) => pick.ref) })
+            .pipe(Effect.timeout("5 seconds"))
+          expect(result.status).toBe("completed")
+          // Each pick once, the first refused, then the second writes it.
+          expect(a.state.seen).toEqual([`/v1/responses ${first.ref.id}`, `/v1/responses ${second.ref.id}`])
+          expect(yield* stored(context.session.id)).toMatchObject({
+            status: "completed",
+            summary,
+            model: { id: second.ref.id },
+          })
+          expect(b.state.requests).toBe(0)
+          expect(pair.moves).toEqual([])
+        }),
+      )
+
+  it.live("where CPP writes it, its refusal of the first pick hands the summary to CPP on the next", () =>
+    Effect.gen(function* () {
+      const pair = yield* paired
+      writer.current = { by: "cliproxypacer" }
+      a.state.answer = (id) => (id === first.ref.id ? noLogin() : undefined)
+      const compaction = yield* SessionCompaction.Service
+      const context = yield* chat("next_cpp_writer")
+      const result = yield* compaction
+        .compact({ reason: "cold", context, models: picks.map((pick) => pick.ref) })
+        .pipe(Effect.timeout("5 seconds"))
+      expect(result.status).toBe("completed")
+      // CPP refuses the first pick, and so does openforge's own request for it, its fallback; CPP writes on the second.
+      expect(a.state.seen).toEqual([
+        `/v1/responses/compact ${first.ref.id}`,
+        `/v1/responses ${first.ref.id}`,
+        `/v1/responses/compact ${second.ref.id}`,
+      ])
+      expect(yield* stored(context.session.id)).toMatchObject({
+        status: "completed",
+        summary: cppSummary,
+        model: { id: second.ref.id },
+        writer: { by: "cliproxypacer", cold: true },
+      })
+      expect(pair.moves).toEqual([])
+    }),
+  )
+
+  for (const by of ["openforge", "cliproxypacer"] as const)
+    it.live(`every pick refused (${by} writing): each is tried once, then it fails at once, as before`, () =>
+      Effect.gen(function* () {
+        const pair = yield* paired
+        writer.current = { by }
+        a.state.answer = () => noLogin()
+        const compaction = yield* SessionCompaction.Service
+        const context = yield* chat(`every_pick_${by}`)
+        const result = yield* compaction
+          .compact({ reason: "cold", context, models: picks.map((pick) => pick.ref) })
+          .pipe(Effect.timeout("5 seconds"))
+        // Failed, not waited out: the runner sends the step again without the summary (`recoverAsk`).
+        expect(result.status).toBe("failed")
+        expect(a.state.seen).toEqual(
+          picks.flatMap((pick) =>
+            by === "cliproxypacer"
+              ? [`/v1/responses/compact ${pick.ref.id}`, `/v1/responses ${pick.ref.id}`]
+              : [`/v1/responses ${pick.ref.id}`],
+          ),
+        )
+        expect(yield* stored(context.session.id)).toMatchObject({ status: "failed" })
+        expect(b.state.requests).toBe(0)
+        expect(pair.moves).toEqual([])
       }),
     )
 })

@@ -36,6 +36,12 @@ describe("how a TUI ended, for the log", () => {
       code: 0,
       signal: "SIGHUP",
     })
+    // The CLI turns a hangup into SIGTERM (shutdown-deadline.ts), which interrupts the run and exits 143.
+    expect(TuiEnd.describe({ exit: Exit.interrupt(), signal: "SIGHUP", restart: false })).toEqual({
+      why: "hangup",
+      code: 143,
+      signal: "SIGHUP",
+    })
   })
 
   test("stopped by a signal, with the code the CLI exits with", () => {

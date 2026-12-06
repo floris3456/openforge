@@ -26,8 +26,13 @@ export function describe(input: {
   readonly exitCode?: number
 }): Ending {
   if (Exit.isFailure(input.exit)) {
+    // A hangup reaches the run as SIGTERM (shutdown-deadline.ts), so it exits 143 too.
     if (Cause.hasInterruptsOnly(input.exit.cause))
-      return { why: "signal", code: input.signal === "SIGTERM" ? 143 : 130, signal: input.signal }
+      return {
+        why: input.signal === "SIGHUP" ? "hangup" : "signal",
+        code: input.signal === "SIGINT" ? 130 : 143,
+        signal: input.signal,
+      }
     return { why: "error", code: 1, error: errorMessage(Cause.squash(input.exit.cause)) }
   }
   const ended = input.exit.value

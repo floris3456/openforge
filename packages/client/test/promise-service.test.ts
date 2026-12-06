@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { join } from "node:path"
 import { Service, type EnsureReason } from "../src/promise/service"
 import {
   catchesSigterm,
@@ -293,6 +294,26 @@ test("stops the registered service even when terminal handoff fails", async () =
   expect(await fixture.signal()).toBe(stopSignal)
   expect(await Bun.file(registration).exists()).toBe(false)
   expect((await Bun.file(registration + ".pty-handoff").json()).handoff).toBeNull()
+})
+
+test("records why it stops an unresponsive service, and tells its replacement, with native promises", async () => {
+  await using fixture = await serviceFixture()
+  const registration = fixture.registration
+  const existing = fixture.spawn("hanging")
+  await fixture.waitForFile()
+  const original = await Bun.file(registration).json()
+
+  await ensure({ file: registration, version: "test", command: fixture.command("environment") })
+  fixture.track((await Bun.file(registration).json()).pid)
+
+  expect(await existing.exited).toBe(stoppedExitCode)
+  const record = await Bun.file(join(fixture.directory, "service-record.log")).text()
+  expect(record).toMatch(
+    new RegExp(`^\\S+ ${original.pid} stopping: unresponsive, 3 health checks unanswered; SIGTERM from pid ${process.pid} \\(`, "m"),
+  )
+  expect(await Bun.file(registration + ".start-reason").text()).toStartWith(
+    `replaces ${original.pid}, which did not answer; started by pid ${process.pid} (`,
+  )
 })
 
 test("signals the registered service process", async () => {

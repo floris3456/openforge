@@ -14,6 +14,7 @@ if (mode === "record-start") {
 if (mode === "environment") {
   await writeFile(registration + ".environment", process.env.OPENCODE_SERVICE_ENV_TEST ?? "")
   await writeFile(registration + ".handoff", process.env.OPENCODE_PTY_HANDOFF ?? "null")
+  await writeFile(registration + ".start-reason", process.env.OPENFORGE_SERVICE_START ?? "")
 }
 if (mode === "signal") process.kill(process.pid, process.platform === "win32" ? "SIGTERM" : "SIGKILL")
 

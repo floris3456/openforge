@@ -158,6 +158,11 @@ function Requests(props: { pacer: Pacer; sessionID: string }) {
     if (active()) return
     setView({ selected: {}, top: {}, detail: undefined, pending: undefined, detailTop: 0 })
   })
+  // Open, the chat's held pages keep every row read; closed, they are held to a bound (task cgqpgvt6vs8f).
+  createEffect(() => {
+    if (!active()) return
+    onCleanup(props.pacer.watch(props.sessionID))
+  })
 
   const moveTo = (index: number) => {
     const list = items()

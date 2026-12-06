@@ -22,6 +22,7 @@ export async function createAppFixture(
     setup?: TestRendererSetup
     /** Custom themes in the global themes folder, by name, there before the app reads it. */
     themes?: Record<string, unknown>
+    clipboard?: TuiInput["clipboard"]
   } = {},
 ) {
   const { run } = await import("../../src/app")
@@ -69,6 +70,7 @@ export async function createAppFixture(
       args: input.args ?? {},
       updater: input.updater,
       resendLimit: input.resendLimit,
+      clipboard: input.clipboard,
       log: input.log ?? (() => {}),
     }).pipe(
       Effect.provide(

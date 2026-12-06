@@ -102,6 +102,8 @@ export type PromptRef = {
   blur(): void
   focus(): void
   submit(): void
+  /** Types `text` in at the cursor and focuses the composer; false when it takes no input. */
+  insert(text: string): boolean
 }
 
 const DRAFT_RETENTION_MIN_CHARS = 20
@@ -740,6 +742,13 @@ export function Prompt(props: PromptProps) {
     },
     submit() {
       void submit()
+    },
+    insert(text) {
+      if (disabled()) return false
+      input.focus()
+      // As a paste of a few lines goes in, never as a pasted-text summary.
+      input.insertText(text.replace(/\r\n?/g, "\n"))
+      return true
     },
   }
 

@@ -11,15 +11,17 @@ import type { ClipboardContent, ClipboardService } from "./context/clipboard"
 export type OwnedClipboardService = Required<ClipboardService> & Readonly<{ dispose(): Promise<void> }>
 
 export function createTuiClipboard(renderer: RendererClipboardBoundary): OwnedClipboardService {
-  return createClipboardAdapter(
-    createClipboard({
-      host: createHostClipboard(),
-      terminal: createRendererClipboardAdapter(renderer),
-    }),
-  )
+  const terminal = createRendererClipboardAdapter(renderer)
+  return createClipboardAdapter(createClipboard({ host: createHostClipboard(), terminal }), terminal)
 }
 
-export function createClipboardAdapter(clipboard: CoreClipboardService): OwnedClipboardService {
+/** `terminal.remote`: openforge runs away from the person's desktop (SSH), so its own host's clipboard is not theirs. */
+export function createClipboardAdapter(
+  clipboard: CoreClipboardService,
+  terminal?: { readonly remote: boolean },
+): OwnedClipboardService {
+  // The text openforge last put on the clipboard: what it knows of the clipboard when it cannot read it.
+  let last: string | undefined
   return {
     async read(): Promise<ClipboardContent | undefined> {
       const result = await clipboard.read({
@@ -53,13 +55,40 @@ export function createClipboardAdapter(clipboard: CoreClipboardService): OwnedCl
     },
     async write(text) {
       // OpenTUI rejects NUL before any destination; host clipboard text cannot contain it.
-      const result = await clipboard.writeText(text.replaceAll("\0", ""), {
+      const clean = text.replaceAll("\0", "")
+      const result = await clipboard.writeText(clean, {
         destination: "all-available",
         selection: "clipboard",
       })
-      if (result.host.status === "written" || result.terminal.status === "attempted") return
+      if (result.host.status === "written" || result.terminal.status === "attempted") {
+        last = clean
+        return
+      }
       if (result.host.status === "failed") throw result.host.error
       throw new Error(`Clipboard write failed (host: ${result.host.status}, terminal: ${result.terminal.status})`)
+    },
+    async clear() {
+      const result = await clipboard.clear({ destination: "all-available", selection: "clipboard" })
+      if (result.host.status === "cleared" || result.terminal.status === "attempted") {
+        last = undefined
+        return
+      }
+      if (result.host.status === "failed") throw result.host.error
+      throw new Error(`Clipboard clear failed (host: ${result.host.status}, terminal: ${result.terminal.status})`)
+    },
+    async text(signal) {
+      if (terminal?.remote !== false) return last
+      const aborted = new Promise<undefined>((resolve) => {
+        if (signal.aborted) resolve(undefined)
+        signal.addEventListener("abort", () => resolve(undefined), { once: true })
+      })
+      const result = await Promise.race([
+        clipboard.read({ preferredTypes: ["text/plain"], selection: "clipboard", signal }),
+        aborted,
+      ])
+      if (result?.status === "read") return decodePasteBytes(result.representation.bytes)
+      if (result?.status === "empty") return ""
+      return last
     },
     dispose() {
       return clipboard.dispose()

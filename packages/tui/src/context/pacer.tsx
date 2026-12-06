@@ -120,10 +120,9 @@ function createPacer(input: { clock: Clock }) {
     /** What CPP offers the TUI's commands, from its capabilities as the service last read them. */
     features?: PacerFeatures
     chats: Record<string, ChatHeld>
-    prompts: Record<string, PacerPromptChange | null>
     /** The cache notices of every chat of the service not dismissed in every TUI, newest first. */
     notices: PacerNotice[]
-  }>({ epoch: 0, chats: {}, prompts: {}, notices: [] })
+  }>({ epoch: 0, chats: {}, notices: [] })
 
   const state = () => store.status?.state ?? "unset"
   const shown = createMemo(() => (route.data.type === "session" ? route.data.sessionID : undefined))
@@ -180,7 +179,8 @@ function createPacer(input: { clock: Clock }) {
       if (next.state === "unset") {
         setStore({ status: next, accounts: undefined, models: undefined, notices: [] })
         setStore("chats", reconcile({}))
-        setStore("prompts", reconcile({}))
+        answers.clear()
+        setAnswered((count) => count + 1)
         held.splice(0)
         promptOrder.splice(0)
         ahead.clear()
@@ -524,6 +524,11 @@ function createPacer(input: { clock: Clock }) {
   // read ahead that CPP kept no prompt isn't held: CPP may store a prompt just after its request's row, and the newest
   // row is read as soon as it is listed. It is read again only when asked for, and that answer is held whatever it is.
   // A request that goes by its row, a web tool call's, sent no prompt: nothing is read for it.
+  // The answers held, by request ID. Not in the store: a Solid store keeps a signal for each key ever set in it, also
+  // once the key is deleted, so each answer let go left two functions behind (task cgqpgvt6vs8f). `answered` changes
+  // with them, for what draws one.
+  const answers = new Map<string, PacerPromptChange | null>()
+  const [answered, setAnswered] = createSignal(0)
   const promptOrder: string[] = []
   const promptReads = new Map<string, Promise<PacerPromptChange | null>>()
   const promptFailed = new Set<string>()
@@ -532,7 +537,7 @@ function createPacer(input: { clock: Clock }) {
   const asked = new Set<string>()
   const ahead = new Set<string>()
   let cursorWant: string | undefined
-  const known = (requestID: string) => requestID in unwrap(store.prompts) || promptReads.has(requestID)
+  const known = (requestID: string) => answers.has(requestID) || promptReads.has(requestID)
   const wanted = (requestID: string) =>
     !promptless(requestID) && !known(requestID) && !promptFailed.has(requestID) && !promptNone.has(requestID)
   const readAhead = (items: readonly PacerRequest[], first?: PacerRequest) => {
@@ -563,7 +568,8 @@ function createPacer(input: { clock: Clock }) {
         }
         promptNone.delete(requestID)
         batch(() => {
-          setStore("prompts", requestID, change)
+          answers.set(requestID, change)
+          setAnswered((count) => count + 1)
           promptOrder.push(requestID)
           forgetPrompts()
         })
@@ -600,11 +606,12 @@ function createPacer(input: { clock: Clock }) {
     const forgotten = new Set(others.slice(0, Math.max(0, others.length - HELD_PROMPTS)))
     if (forgotten.size === 0) return
     promptOrder.splice(0, promptOrder.length, ...promptOrder.filter((requestID) => !forgotten.has(requestID)))
-    forgotten.forEach((requestID) => setStore("prompts", requestID, undefined!))
+    forgotten.forEach((requestID) => answers.delete(requestID))
+    setAnswered((count) => count + 1)
   }
   /** What changed in a request: held at once, else read now, beside the reads ahead; its answer is then held. */
   const prompt = (requestID: string): Promise<PacerPromptChange | null> => {
-    const answer = unwrap(store.prompts)[requestID]
+    const answer = answers.get(requestID)
     if (answer !== undefined) return Promise.resolve(answer)
     asked.add(requestID)
     return promptReads.get(requestID) ?? readPrompt(requestID)
@@ -647,7 +654,10 @@ function createPacer(input: { clock: Clock }) {
       }
     },
     /** What changed in a request, if held: null when CPP has no such request. */
-    held: (requestID: string) => store.prompts[requestID],
+    held: (requestID: string) => {
+      answered()
+      return answers.get(requestID)
+    },
     prompt,
     /**
      * The row under the cursor: read ahead next, unless it is held, was read ahead without a prompt kept, or sent no

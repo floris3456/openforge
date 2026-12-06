@@ -685,6 +685,20 @@ describe("reads that keep the held page current", () => {
     expect(setup.fake.calls.filter((call) => call.path === "prompt/req_1")).toHaveLength(1)
     expect(setup.pacer.held("req_1")).toBeDefined()
   })
+
+  test("with more misses listed than answers held, an answer just read stays held", async () => {
+    // Found on the copy: past 200 misses listed, every other answer was dropped as soon as it was read, and the newest
+    // row's was read again at each update.
+    const misses = Array.from({ length: 250 }, (_, index) => miss(index))
+    await using setup = await requestsTab({ requests: misses, delay: 0 })
+    for (const held of [100, 150, 200, 250]) {
+      setup.pacer.more(CHAT, "misses")
+      await until(() => setup.pacer.page(CHAT, "misses")!.items.length === held, 5_000, `${held} misses held`)
+    }
+    await until(() => misses.every((item) => setup.pacer.held(item.id) !== undefined), 5_000, "every miss explained")
+    await setup.pacer.prompt("req_newest")
+    expect(setup.pacer.held("req_newest")).toBeDefined()
+  })
 })
 
 describe("CPP going away and coming back", () => {

@@ -556,10 +556,9 @@ function createPacer(input: { clock: Clock }) {
   }
   // A request's prompt never changes, so what changed in a miss a held page lists stays held as long as the page is:
   // it was read again each time the misses' page was, once 200 newest rows read ahead had pushed it out (task
-  // 2gxea2qs4gy6). The others go oldest read first, past HELD_PROMPTS.
+  // 2gxea2qs4gy6). The others go oldest read first, past HELD_PROMPTS of them.
   const forgetPrompts = () => {
-    const over = promptOrder.length - HELD_PROMPTS
-    if (over <= 0) return
+    if (promptOrder.length <= HELD_PROMPTS) return
     const listed = new Set(
       Object.values(store.chats).flatMap((chat) =>
         [...(chat.pages.all?.items ?? []), ...(chat.pages.misses?.items ?? [])].flatMap((item) =>
@@ -567,7 +566,8 @@ function createPacer(input: { clock: Clock }) {
         ),
       ),
     )
-    const forgotten = new Set(promptOrder.filter((requestID) => !listed.has(requestID)).slice(0, over))
+    const others = promptOrder.filter((requestID) => !listed.has(requestID))
+    const forgotten = new Set(others.slice(0, Math.max(0, others.length - HELD_PROMPTS)))
     if (forgotten.size === 0) return
     promptOrder.splice(0, promptOrder.length, ...promptOrder.filter((requestID) => !forgotten.has(requestID)))
     forgotten.forEach((requestID) => setStore("prompts", requestID, undefined!))

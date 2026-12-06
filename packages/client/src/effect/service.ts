@@ -4,6 +4,7 @@ import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
+import { ServiceRecord } from "../service-record.js"
 import { decide, fallback, headers, probeResult, same } from "../service-probe.js"
 
 export * from "../service.js"
@@ -68,17 +69,20 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
   const pool = contenderPool(timing)
   let timeouts: { readonly info: Info; readonly count: number } | undefined
   let announced = false
+  // Why a contender starts, for the service record: the service it replaces, else whether one was registered.
+  let replaced: string | undefined
   const announce = (reason: "missing" | "version-mismatch", previousVersion?: string) =>
     Effect.sync(() => {
       if (announced) return
       announced = true
       options.onStart?.(reason, previousVersion)
     })
-  const spawnContender = launch({
-    file: options.file,
-    command: options.command ?? ["openforge", "serve", "--service"],
-    env: options.env,
-  })
+  const spawnContender = (why: string) =>
+    launch({
+      file: options.file,
+      command: options.command ?? ["openforge", "serve", "--service"],
+      env: { ...options.env, [ServiceRecord.reason]: `${why}; started by ${ServiceRecord.caller()}` },
+    })
   const found = yield* Effect.gen(function* () {
     const registration = yield* registered(options.file, timing.requestTimeout)
     const info = registration.info
@@ -92,7 +96,8 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
         yield* announce("missing")
         yield* Effect.logWarning("Background service is unresponsive; recovery cannot preserve persistent terminals")
         yield* Effect.tryPromise(() => PtyHandoff.clear(options.file ?? fallback()))
-        yield* terminate(info, options, timing)
+        yield* terminate(info, options, timing, `unresponsive, ${timeouts.count} health checks unanswered`)
+        replaced = `replaces ${info.pid}, which did not answer`
         pool.evict(info.pid)
         pool.recruitNow()
         timeouts = undefined
@@ -110,7 +115,10 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
         yield* announce("version-mismatch", service.version)
         if (service.state !== "ready")
           yield* Effect.logWarning("Background service is not ready; replacement cannot preserve persistent terminals")
-        yield* stop({ file: options.file, pty: decision.pty }).pipe(Effect.ignore)
+        yield* stop({ file: options.file, pty: decision.pty, reason: `another release (${service.version})` }).pipe(
+          Effect.ignore,
+        )
+        replaced = `replaces ${service.info.pid} (${service.version}), another release`
         pool.evict(service.info.pid)
       }
       return Option.none()
@@ -120,7 +128,11 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
     if (failed !== undefined) return yield* Effect.fail(failed)
     if (pool.shouldRecruit(info !== undefined)) {
       yield* announce("missing")
-      pool.add(yield* spawnContender)
+      pool.add(
+        yield* spawnContender(
+          replaced ?? (info === undefined ? "none registered" : `the registered service ${info.pid} did not answer`),
+        ),
+      )
     }
     return Option.none()
   }).pipe(
@@ -163,7 +175,7 @@ export const stop = Effect.fn("service.stop")(function* (options: StopOptions = 
       ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
       : PtyHandoff.clear(options.file ?? fallback()),
   ).pipe(Effect.catch((cause) => Effect.logWarning("Failed to prepare persistent terminals for replacement", cause)))
-  if (info !== undefined) yield* terminate(info, options, ensureTiming(options))
+  if (info !== undefined) yield* terminate(info, options, ensureTiming(options), options.reason ?? "asked to stop")
 })
 
 /**
@@ -221,15 +233,29 @@ const stopped = Effect.fnUntraced(function* (pid: number) {
   return yield* Effect.fail(new Error(`Server process ${pid} is still running`))
 })
 
-const terminate = Effect.fnUntraced(function* (info: Info, options: { readonly file?: string }, timing: EnsureTiming) {
+const terminate = Effect.fnUntraced(function* (
+  info: Info,
+  options: { readonly file?: string },
+  timing: EnsureTiming,
+  why: string,
+) {
   const current = yield* read(options.file)
   if (current === undefined || !same(current, info)) return
+  const registration = options.file ?? fallback()
+  ServiceRecord.write(registration, info.pid, "stopping", `${why}; SIGTERM from ${ServiceRecord.caller()}`)
   yield* signal(info.pid, "SIGTERM")
   const done = yield* stopped(info.pid).pipe(Effect.retry(poll(timing, timing.stopTimeout)), Effect.option)
   // The registration can disappear or change hands before this process exits. Only the PID we
   // signalled can tell us whether it has stopped, so escalate based on that process.
   if (Option.isNone(done)) {
+    ServiceRecord.write(
+      registration,
+      info.pid,
+      "killing",
+      `still running ${timing.stopTimeout / 1000} s after SIGTERM; SIGKILL from ${ServiceRecord.caller()}`,
+    )
     yield* signal(info.pid, "SIGKILL")
+
     yield* stopped(info.pid).pipe(Effect.retry(poll(timing, timing.killTimeout)))
   }
   const latest = yield* read(options.file)

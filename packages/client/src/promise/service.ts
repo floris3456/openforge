@@ -4,6 +4,7 @@ import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
+import { ServiceRecord } from "../service-record.js"
 import { decide, fallback, headers, probeResult, same } from "../service-probe.js"
 
 export * from "../service.js"
@@ -31,17 +32,20 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
   const pool = contenderPool(timing)
   let timeouts: { readonly info: Info; readonly count: number } | undefined
   let announced = false
+  // Why a contender starts, for the service record: the service it replaces, else whether one was registered.
+  let replaced: string | undefined
 
   const announce = (reason: "missing" | "version-mismatch", previousVersion?: string) => {
     if (announced) return
     announced = true
     options.onStart?.(reason, previousVersion)
   }
-  const spawnContender = async () => {
+  const spawnContender = async (why: string) => {
     const [command, ...args] = options.command ?? ["openforge", "serve", "--service"]
     if (command === undefined) throw new Error("Missing service command")
+    const env = { ...options.env, [ServiceRecord.reason]: `${why}; started by ${ServiceRecord.caller()}` }
     try {
-      return spawnServiceContender(command, args, await PtyHandoff.environment(options.file ?? fallback(), options.env))
+      return spawnServiceContender(command, args, await PtyHandoff.environment(options.file ?? fallback(), env))
     } catch (cause) {
       throw new Error("Failed to start server", { cause })
     }
@@ -61,7 +65,13 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
           announce("missing")
           console.warn("Background service is unresponsive; recovery cannot preserve persistent terminals")
           await PtyHandoff.clear(options.file ?? fallback())
-          await terminate(registration.info, options, timing)
+          await terminate(
+            registration.info,
+            options,
+            timing,
+            `unresponsive, ${timeouts.count} health checks unanswered`,
+          )
+          replaced = `replaces ${registration.info.pid}, which did not answer`
           pool.evict(registration.info.pid)
           pool.recruitNow()
           timeouts = undefined
@@ -81,7 +91,10 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
           announce("version-mismatch", service.version)
           if (service.state !== "ready")
             console.warn("Background service is not ready; replacement cannot preserve persistent terminals")
-          await stop({ file: options.file, pty: decision.pty }).catch(() => undefined)
+          await stop({ file: options.file, pty: decision.pty, reason: `another release (${service.version})` }).catch(
+            () => undefined,
+          )
+          replaced = `replaces ${service.info.pid} (${service.version}), another release`
           pool.evict(service.info.pid)
         }
       } else {
@@ -89,7 +102,14 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
         if (failed !== undefined) throw failed
         if (pool.shouldRecruit(registration.info !== undefined)) {
           announce("missing")
-          pool.add(await spawnContender())
+          pool.add(
+            await spawnContender(
+              replaced ??
+                (registration.info === undefined
+                  ? "none registered"
+                  : `the registered service ${registration.info.pid} did not answer`),
+            ),
+          )
         }
       }
       await delay(timing.pollInterval)
@@ -108,7 +128,7 @@ export async function stop(options: StopOptions = {}) {
       ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
       : PtyHandoff.clear(options.file ?? fallback())
   ).catch((cause: unknown) => console.warn("Failed to prepare persistent terminals for replacement", cause))
-  if (info !== undefined) await terminate(info, options, ensureTiming(options))
+  if (info !== undefined) await terminate(info, options, ensureTiming(options), options.reason ?? "asked to stop")
 }
 
 async function read(file?: string) {
@@ -151,14 +171,23 @@ async function waitUntilStopped(pid: number, timing: EnsureTiming, limit: number
   return true
 }
 
-async function terminate(info: Info, options: { readonly file?: string }, timing: EnsureTiming) {
+async function terminate(info: Info, options: { readonly file?: string }, timing: EnsureTiming, why: string) {
   const current = await read(options.file)
   if (current === undefined || !same(current, info)) return
+  const registration = options.file ?? fallback()
+  ServiceRecord.write(registration, info.pid, "stopping", `${why}; SIGTERM from ${ServiceRecord.caller()}`)
   signal(info.pid, "SIGTERM")
   // The registration can disappear or change hands before this process exits. Only the PID we
   // signalled can tell us whether it has stopped, so escalate based on that process.
   if (!(await waitUntilStopped(info.pid, timing, timing.stopTimeout))) {
+    ServiceRecord.write(
+      registration,
+      info.pid,
+      "killing",
+      `still running ${timing.stopTimeout / 1000} s after SIGTERM; SIGKILL from ${ServiceRecord.caller()}`,
+    )
     signal(info.pid, "SIGKILL")
+
     if (!(await waitUntilStopped(info.pid, timing, timing.killTimeout)))
       throw new Error(`Server process ${info.pid} is still running`)
   }

@@ -16,6 +16,7 @@ import { Env } from "./env"
 import { PortOwner } from "./services/port-owner"
 import { ServiceConfig } from "./services/service-config"
 import { ServiceRegistration } from "./services/service-registration"
+import { ServiceRecorder } from "./service-recorder"
 import { RemoteTunnel } from "./services/remote-tunnel"
 import { WebUi } from "./services/web-ui"
 import { databasePath } from "./database-path"
@@ -53,6 +54,7 @@ export const run = Effect.fnUntraced(function* (options: Options) {
 const processEffect = Effect.fnUntraced(function* (options: Options) {
   const inherited = process.env.OPENCODE_PTY_HANDOFF
   delete process.env.OPENCODE_PTY_HANDOFF
+  const startReason = ServiceRecorder.takeReason()
   const handoff =
     inherited === undefined
       ? undefined
@@ -164,7 +166,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           runner: { command: [...selfCommand(), "runner"] },
           sandbox: { command: selfCommand() },
           // A release binary is what a machine's worker runs; from source there is none to bring.
-          ...(selfCommand().length === 1 ? { machines: { worker: { file: selfCommand()[0], version: OPENCODE_VERSION } } } : {}),
+          ...(selfCommand().length === 1
+            ? { machines: { worker: { file: selfCommand()[0], version: OPENCODE_VERSION } } }
+            : {}),
         },
         registrationFile === undefined
           ? undefined
@@ -178,7 +182,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                     id: instanceID,
                     file: registrationFile,
                     shutdown,
-                  })
+                  }).pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => ServiceRecorder.begin(registrationFile, OPENCODE_VERSION, startReason)),
+                    ),
+                  )
                 }),
             },
         transform,

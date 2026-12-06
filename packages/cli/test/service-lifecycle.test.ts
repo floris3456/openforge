@@ -57,6 +57,43 @@ serviceTest(
 )
 
 serviceTest(
+  "the service record holds each start's reason, a stop's signal and exit, and an end without one",
+  async () => {
+    await using home = await serviceHome()
+    await ensure(home)
+    const first = await settled(home)
+    await cli(home, "service", "stop")
+    await exited(first.pid)
+    await ensure(home)
+    const second = await settled(home)
+    signal(second.pid, "SIGKILL")
+    await exited(second.pid)
+    await ensure(home)
+    const third = await settled(home)
+    await stopped(home)
+
+    const record = await fs.readFile(path.join(path.dirname(home.registration), "service-record.log"), "utf8")
+    const line = (pid: number, event: string) =>
+      record.split("\n").find((line) => line.split(" ")[1] === String(pid) && line.split(" ")[2] === event + ":")
+    expect(line(first.pid, "start")).toContain(
+      `start: ${OPENCODE_VERSION}: none registered; started by pid ${process.pid} (`,
+    )
+    expect(line(first.pid, "stopping")).toMatch(
+      /stopping: asked to stop; SIGTERM from pid \d+ \(openforge service stop\)$/,
+    )
+    expect(line(first.pid, "signal")).toContain("signal: SIGTERM after ")
+    // 143: the CLI exits as SIGTERM asked.
+    expect(line(first.pid, "exit")).toContain("exit: code 143 after ")
+    expect(line(second.pid, "ended")).toContain("ended: without an exit line or any after its start")
+    expect(line(third.pid, "start")).toContain(
+      `start: ${OPENCODE_VERSION}: the registered service ${second.pid} did not answer; started by pid ${process.pid} (`,
+    )
+    expect(line(third.pid, "exit")).toContain("exit: code 143 after ")
+  },
+  120_000,
+)
+
+serviceTest(
   "version-agnostic clients keep an older server until a client requires the new version",
   async () => {
     await using home = await serviceHome()
@@ -284,7 +321,9 @@ async function stopped(home: Home) {
   // Allow the OS a moment to reap exited processes; `stop` itself waits for the owner to exit.
   await until(async () => ((await servers(home)).length === 0 ? true : undefined), 2_000).catch(() => undefined)
   expect(await servers(home)).toEqual([])
-  expect(await fs.readdir(path.dirname(home.registration)).catch(() => [])).toEqual([])
+  // The service record stays: it is the services' log, not their state.
+  const left = await fs.readdir(path.dirname(home.registration)).catch(() => [])
+  expect(left.filter((name) => name !== "service-record.log")).toEqual([])
   const server = Bun.serve({ hostname: "127.0.0.1", port: home.port, fetch: () => new Response() })
   await server.stop(true)
 }

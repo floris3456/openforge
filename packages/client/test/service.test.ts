@@ -206,6 +206,46 @@ test("evicts an unresponsive registered service before starting its replacement"
   expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: replacement.pid })
 })
 
+test("records why it stops an unresponsive service, and tells its replacement", async () => {
+  await using fixture = await serviceFixture()
+  const registration = fixture.registration
+  const existing = fixture.spawn("hanging")
+  await fixture.waitForFile()
+  const original = await Bun.file(registration).json()
+
+  await run(ensure({ file: registration, version: "test", command: fixture.command("environment") }))
+  fixture.track((await Bun.file(registration).json()).pid)
+
+  expect(await existing.exited).toBe(stoppedExitCode)
+  const record = await Bun.file(join(fixture.directory, "service-record.log")).text()
+  expect(record).toMatch(
+    new RegExp(
+      `^\\S+ ${original.pid} stopping: unresponsive, 3 health checks unanswered; SIGTERM from pid ${process.pid} \\(`,
+      "m",
+    ),
+  )
+  expect(await Bun.file(registration + ".start-reason").text()).toStartWith(
+    `replaces ${original.pid}, which did not answer; started by pid ${process.pid} (`,
+  )
+})
+
+test("records a stop it is asked for, and the reason of a start with none registered", async () => {
+  await using fixture = await serviceFixture()
+  const registration = fixture.registration
+  await run(ensure({ file: registration, version: "test", command: fixture.command("environment") }))
+  const started = await Bun.file(registration).json()
+  fixture.track(started.pid)
+  expect(await Bun.file(registration + ".start-reason").text()).toStartWith(
+    `none registered; started by pid ${process.pid} (`,
+  )
+
+  await run(stop({ file: registration }))
+
+  expect(await Bun.file(join(fixture.directory, "service-record.log")).text()).toMatch(
+    new RegExp(`^\\S+ ${started.pid} stopping: asked to stop; SIGTERM from pid ${process.pid} \\(`, "m"),
+  )
+})
+
 test("signals an unresponsive registered service process", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
@@ -232,6 +272,12 @@ test("stop escalates when the registration disappears before the process exits",
   await expectNotListening(original.url)
   expect(await Bun.file(registration).exists()).toBe(false)
   await existing.exited
+  expect(await Bun.file(join(fixture.directory, "service-record.log")).text()).toMatch(
+    new RegExp(
+      `^\\S+ ${original.pid} killing: still running [\\d.]+ s after SIGTERM; SIGKILL from pid ${process.pid} \\(`,
+      "m",
+    ),
+  )
 })
 
 // A service bounds its own shutdown (10 s in the CLI); a stop waits stopTimeout, 12 s by default, before SIGKILL.

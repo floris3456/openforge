@@ -40,6 +40,8 @@ export type StopOptions = {
   readonly file?: string
   /** How to handle persistent terminals before stopping the service. */
   readonly pty?: "clear" | "handoff"
+  /** Why it is stopped, for the service record. Defaults to "asked to stop". */
+  readonly reason?: string
 }
 
 /** Contents of the local service registration file. */

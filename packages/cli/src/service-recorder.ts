@@ -14,6 +14,8 @@ const limit = 1024 * 1024
 const kept = 256 * 1024
 /** How long the event loop may not run before a stall is recorded, unless OPENFORGE_STALL_MS says otherwise. */
 const stallMs = 5_000
+/** Stalls one service records at most, to keep the record bounded while it runs; its next start trims it. */
+const stallLimit = 500
 
 /** Takes the reason a starter passed out of the environment, so the service's own children don't inherit it. */
 export function takeReason() {
@@ -55,7 +57,14 @@ export function watch(file: string, threshold: number) {
   timer.unref()
   const worker = new Worker(watcher, {
     eval: true,
-    workerData: { file, pid: process.pid, threshold, linux: process.platform === "linux", beats: beats.buffer },
+    workerData: {
+      file,
+      pid: process.pid,
+      threshold,
+      limit: stallLimit,
+      linux: process.platform === "linux",
+      beats: beats.buffer,
+    },
   })
   worker.unref()
   worker.on("error", () => {})
@@ -124,7 +133,7 @@ function up() {
 const watcher = `
 const { workerData } = require("node:worker_threads")
 const { appendFileSync, readFileSync } = require("node:fs")
-const { file, pid, threshold, linux } = workerData
+const { file, pid, threshold, limit, linux } = workerData
 const beats = new Int32Array(workerData.beats)
 const task = "/proc/" + pid + "/task/" + pid + "/"
 const write = (event, text) => {
@@ -154,6 +163,7 @@ let since = Date.now()
 let polled = since
 let base = stat()
 let stalled = false
+let stalls = 0
 setInterval(() => {
   const now = Date.now()
   const late = now - polled
@@ -161,7 +171,7 @@ setInterval(() => {
   const value = Atomics.load(beats, 0)
   if (value !== seen) {
     const sample = stat()
-    if (stalled) write("resumed", "the event loop ran again after " + seconds(now - since) + (sample && base
+    if (stalled && stalls <= limit) write("resumed", "the event loop ran again after " + seconds(now - since) + (sample && base
       ? "; meanwhile the main thread used " + (sample.cpu - base.cpu).toFixed(1) + " s CPU and had " + (sample.faults - base.faults) + " major page faults"
       : ""))
     seen = value
@@ -172,6 +182,9 @@ setInterval(() => {
   }
   if (stalled || now - since < threshold) return
   stalled = true
+  stalls++
+  if (stalls === limit + 1) write("stall", "more than " + limit + " stalls since this service started; no more are recorded")
+  if (stalls > limit) return
   write("stall", "the event loop has not run for " + seconds(now - since) +
     (late >= threshold ? " (nor this watcher for " + seconds(late) + ": the whole process was stopped or starved)" : "") +
     "; " + describe(stat()))

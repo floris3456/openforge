@@ -701,6 +701,97 @@ describe("reads that keep the held page current", () => {
   })
 })
 
+describe("a held list while the tab is closed", () => {
+  // Task cgqpgvt6vs8f: every row a shown chat ever received stayed held, about 1 KB each, some 30 MB after a day and a
+  // half on TheorySnap's Planner. Ten seconds apart, so each read after the held page's last minute merges its rows.
+  const ids = (setup: Setup) => setup.pacer.page(CHAT, "all")!.items.map((item) => item.id)
+  const at = (n: number) => NOW + n * 10_000
+  /** `count` new requests after the `from`th, newest first, every second one a miss; read once the newest is held. */
+  const arrive = async (setup: Setup, from: number, count: number) => {
+    const fresh = Array.from({ length: count }, (_, index) => {
+      const n = from + count - index
+      return n % 2 ? miss(-n, { at: at(n) }) : request(-n, { at: at(n) })
+    })
+    setup.fake.requests[CHAT] = [...fresh, ...setup.fake.requests[CHAT]!]
+    setup.emit({ type: "pacer.requests.updated", data: { sessionID: CHAT } })
+    await until(() => ids(setup)[0] === fresh[0]!.id, 5_000, `row ${fresh[0]!.id} held`)
+  }
+  const spaced = (count: number) =>
+    Array.from({ length: count }, (_, index) => request(index, { at: NOW - index * 10_000 }))
+  /** The answers held of every request CPP listed. */
+  const answers = (setup: Setup) =>
+    setup.fake.requests[CHAT]!.filter((item) => setup.pacer.held(item.id) !== undefined).length
+
+  test("2,000 requests arriving hold at most 250 rows and 700 answers of what changed", async () => {
+    await using setup = await requestsTab({ requests: spaced(30), delay: 0 })
+    const most = { rows: 0, misses: 0 }
+    for (let from = 0; from < 2_000; from += 20) {
+      await arrive(setup, from, 20)
+      most.rows = Math.max(most.rows, setup.pacer.page(CHAT, "all")!.items.length)
+      most.misses = Math.max(most.misses, setup.pacer.page(CHAT, "misses")?.items.length ?? 0)
+    }
+    await setup.settle()
+    console.log(`2,000 requests: at most ${most.rows} rows and ${most.misses} misses held, ${answers(setup)} answers`)
+    expect(most.rows).toBeLessThanOrEqual(250)
+    expect(most.misses).toBeLessThanOrEqual(250)
+    // Past the 200 answers held besides, only those of the misses a held page lists stay.
+    const listed = new Set(
+      [...setup.pacer.page(CHAT, "all")!.items, ...setup.pacer.page(CHAT, "misses")!.items].flatMap((item) =>
+        item.miss ? [item.id] : [],
+      ),
+    )
+    expect(answers(setup)).toBeLessThanOrEqual(200 + listed.size)
+    expect(answers(setup)).toBeLessThanOrEqual(700)
+  })
+
+  test("opened after them, the tab shows the newest rows, reads nothing, and what changed shows within 100 ms", async () => {
+    await using setup = await requestsTab({ requests: spaced(30), delay: 0 })
+    for (let from = 0; from < 600; from += 20) await arrive(setup, from, 20)
+    setup.fake.prompts["req_-620"] = promptChange(request(-620, { at: at(620) }))
+    await arrive(setup, 600, 20)
+    await until(() => setup.pacer.held("req_-620") !== undefined, 5_000, "the newest row's answer read ahead")
+    await setup.settle()
+    expect(setup.pacer.page(CHAT, "all")!.items.length).toBeLessThanOrEqual(250)
+    setup.fake.delay = FAR
+    const opened = performance.now()
+    await clickCacheItem(setup)
+    const newest = Array.from({ length: 6 }, (_, index) => time(-10 * (620 - index)))
+    await setup.frame(list(newest))
+    using recorder = recordFrames(setup.app)
+    const start = performance.now()
+    setup.app.mockInput.pressEnter({ ctrl: true })
+    await setup.frame((frame) => frame.includes("compared with req_prev"))
+    const drawn = recorder.frames.find((frame) => frame.text.includes("compared with req_prev"))!
+    expect(drawn.at - start).toBeLessThan(100)
+    expect(setup.fake.since(opened)).toEqual([])
+    // Down the list, the rows go on where the held ones end, as CPP lists them.
+    setup.app.mockInput.pressEscape()
+    await setup.frame(list(newest))
+    setup.fake.delay = 0
+    const held = setup.pacer.page(CHAT, "all")!.items.length
+    for (let index = 0; index < held; index++) setup.app.mockInput.pressArrow("down")
+    await until(() => setup.pacer.page(CHAT, "all")!.items.length > held, 5_000, "the next page")
+    expect(ids(setup)).toEqual(setup.fake.requests[CHAT]!.slice(0, ids(setup).length).map((item) => item.id))
+  })
+
+  test("the list stays whole while the tab is open, and is held to its bound again once it closes", async () => {
+    await using setup = await requestsTab({ requests: spaced(400), delay: 0 })
+    await clickCacheItem(setup)
+    await setup.frame((frame) => rowsOf(frame).length > 0)
+    for (const length of [100, 150, 200, 250, 300]) {
+      setup.pacer.more(CHAT, "all")
+      await until(() => setup.pacer.page(CHAT, "all")!.items.length === length, 5_000, `${length} rows`)
+    }
+    for (let from = 0; from < 100; from += 20) await arrive(setup, from, 20)
+    expect(setup.pacer.page(CHAT, "all")!.items.length).toBe(400)
+    setup.app.mockInput.pressEscape()
+    await setup.frame(closed)
+    await arrive(setup, 100, 20)
+    expect(setup.pacer.page(CHAT, "all")!.items.length).toBeLessThanOrEqual(250)
+    expect(ids(setup)).toEqual(setup.fake.requests[CHAT]!.slice(0, ids(setup).length).map((item) => item.id))
+  })
+})
+
 describe("CPP going away and coming back", () => {
   test("the same rows, greyed, as of 14:02; back, the rows read again replace them in one frame", async () => {
     await using setup = await requestsTab()

@@ -9,7 +9,9 @@ import {
   type ClipboardWriteResult,
   type HostClipboardService,
 } from "@opentui/core"
-import { createClipboardAdapter } from "../src/clipboard"
+import { createClipboardAdapter, createTuiClipboard } from "../src/clipboard"
+import { createPassthroughWriter } from "../src/passthrough-writer"
+import { recordedTerminal, redrawBefore, writeOf } from "./fixture/terminal-output"
 
 function coreClipboard(options: {
   read?: ClipboardReadResult
@@ -224,4 +226,30 @@ test("rejects reads when no clipboard route is supported", async () => {
   const clipboard = createClipboardAdapter(coreClipboard({ read: { status: "unsupported" } }))
 
   await expect(clipboard.read()).rejects.toThrow("Clipboard read is not supported on this system")
+})
+
+test("a copy or a clear just after a frame goes out apart from it, so tmux keeps it", async () => {
+  await using terminal = await recordedTerminal({ tmux: true })
+  const writer = createPassthroughWriter({ renderer: terminal.setup.renderer, idle: () => terminal.session.idle() })
+  const clipboard = createTuiClipboard(terminal.setup.renderer, writer)
+  const apart = (needle: string) => {
+    const found = writeOf(terminal.writes, needle)!
+    expect(found).toBeDefined()
+    expect(redrawBefore(found.write.text, found.offset)).toBe(false)
+    expect(found.write.at - found.before!.at).toBeGreaterThanOrEqual(9)
+  }
+  await terminal.frame("two")
+  const copying = clipboard.write("copied text")
+  await terminal.frame("three")
+  await copying
+  await terminal.session.idle()
+  apart(Buffer.from("copied text").toString("base64"))
+  await terminal.frame("four")
+  const clearing = clipboard.clear()
+  await terminal.frame("five")
+  await clearing
+  await terminal.session.idle()
+  apart("]52;c;\x1b")
+  await clipboard.dispose()
+  writer.dispose()
 })

@@ -99,6 +99,10 @@ async function view(options: { desktop?: string; texts?: string[]; height?: numb
       await app.mockMouse.click(x, y)
       await settle()
     },
+    async shiftClick(x: number, y: number) {
+      await app.mockMouse.click(x, y, MouseButton.LEFT, { modifiers: { shift: true } })
+      await settle()
+    },
     [Symbol.dispose]() {
       app.renderer.destroy()
     },
@@ -151,6 +155,44 @@ test("Alt+drag and Shift+drag add a range; started on a highlight they remove it
   await screen.drag(4, 1, 10, 1, { alt: true })
   expect(screen.highlighted()).toEqual(["alpha|gamma", "ee"])
   expect(screen.clipboard.at(-1)).toBe("write alpha gamma ee")
+})
+
+test("Shift+click extends the last highlight to the clicked spot, keeping the others", async () => {
+  using screen = await view()
+  await screen.ctrlClick(1, 0)
+  // "three " is the last highlight; it began at its "t".
+  await screen.ctrlClick(9, 1)
+  await screen.shiftClick(17, 1)
+  expect(screen.highlighted()).toEqual(["alpha ", "three four"])
+  expect(screen.clipboard.at(-1)).toBe("write alpha three four")
+  // Back inside it: it shrinks to the click, and the click puts nothing into the composer.
+  await screen.shiftClick(10, 1)
+  expect(screen.highlighted()).toEqual(["alpha ", "thr"])
+  expect(screen.clipboard.at(-1)).toBe("write alpha thr")
+  // Before where it began: it reaches back from there, through its first character.
+  await screen.shiftClick(4, 1)
+  expect(screen.highlighted()).toEqual(["alpha ", "two t"])
+  expect(screen.clipboard.at(-1)).toBe("write alpha two t")
+  expect(screen.inserted).toEqual([])
+})
+
+test("Shift+click extends a plain selection from where it was pressed, into the next text", async () => {
+  using screen = await view()
+  await screen.drag(6, 0, 9, 0)
+  await screen.shiftClick(15, 0)
+  expect(screen.highlighted()[0]).toBe("beta gamma")
+  expect(screen.clipboard.at(-1)).toBe("write beta gamma")
+  await screen.shiftClick(2, 1)
+  expect(screen.highlighted()).toEqual(["beta gamma delta", "one"])
+  expect(screen.clipboard.at(-1)).toBe("write beta gamma delta\none")
+})
+
+test("with no highlight, a Shift+click does nothing", async () => {
+  using screen = await view()
+  await screen.shiftClick(7, 0)
+  expect(screen.highlighted()).toEqual(["", ""])
+  expect(screen.clipboard).toEqual([])
+  expect(screen.inserted).toEqual([])
 })
 
 test("a plain click clears every highlight and a plain drag replaces them", async () => {

@@ -25,13 +25,20 @@ export type Block = {
 
 type Point = { readonly target: TextBufferRenderable; readonly offset: number }
 
+/** The highlight added last: where it began and what it holds of each text. */
+type Last = { readonly anchor: Point; readonly spans: ReadonlyMap<TextBufferRenderable, Span> }
+
 type Gesture =
   /** A plain press on a highlight: released there, it puts the highlights into the composer. */
   | { readonly kind: "insert"; readonly x: number; readonly y: number }
-  /** A press with Ctrl, Alt or Shift: a word (Ctrl, not dragged) or the dragged range is added, or removed when pressed on a highlight. */
+  /**
+   * A press with Ctrl, Alt or Shift: a word (Ctrl, not dragged) or the dragged range is added, or removed when pressed on
+   * a highlight; Shift not dragged extends the last highlight.
+   */
   | {
       readonly kind: "modified"
       readonly ctrl: boolean
+      readonly shift: boolean
       readonly remove: boolean
       readonly at: Point
       readonly x: number
@@ -51,9 +58,9 @@ const BLACK = Uint16Array.of(0, 0, 0, 255)
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
 
 /**
- * The highlights of the transcript: a plain selection, which Ctrl+click (a word) and Alt or Shift+drag (a range) add
- * to or take from while the others stay. They are copied joined after each change; a click on one puts them into the
- * composer and gives the clipboard back what it held before.
+ * The highlights of the transcript: a plain selection, which Ctrl+click (a word) and Shift, Alt or Ctrl+drag (a
+ * range) add to or take from while the others stay, and Shift+click extends the last one of. They are copied joined
+ * after each change; a click on one puts them into the composer and gives the clipboard back what it held before.
  */
 export function createHighlightSet(input: {
   renderer: CliRenderer
@@ -72,6 +79,7 @@ export function createHighlightSet(input: {
   let native: Selection | undefined
   let copied: { text: string; previous: Promise<string | undefined>; written: Promise<void> } | undefined
   let gesture: Gesture | undefined
+  let last: Last | undefined
   // The selection before this frame, to see a Ctrl press opentui kept to itself.
   let rest: { selection: Selection | null; dragging: boolean } = { selection: null, dragging: false }
   const hidden = new Map<TextBufferRenderable, RGBA | undefined>()
@@ -101,6 +109,8 @@ export function createHighlightSet(input: {
         )
         painted = false
         native = spans.size > 0 ? (selection ?? undefined) : undefined
+        const anchor = native && (locate(native.anchor.x, native.anchor.y) ?? first(spans))
+        last = native && anchor ? { anchor, spans: ranges(native) } : undefined
         if (!native) {
           copied = undefined
           return input.clipboard.write(text)
@@ -128,7 +138,7 @@ export function createHighlightSet(input: {
     const at = locate(event.x, event.y)
     if (event.modifiers.ctrl || event.modifiers.alt || event.modifiers.shift) {
       if (!at) return
-      start({ ctrl: event.modifiers.ctrl, at, x: event.x, y: event.y })
+      start({ ctrl: event.modifiers.ctrl, shift: event.modifiers.shift, at, x: event.x, y: event.y })
       // opentui clears a selection after a press nothing claimed.
       event.preventDefault()
       return
@@ -179,11 +189,17 @@ export function createHighlightSet(input: {
     const live = current.moved ? ranges(renderer.getSelection()) : undefined
     unhide()
     renderer.clearSelection()
-    if (live) live.forEach((span, target) => change(target, span, current.remove))
+    if (live) {
+      live.forEach((span, target) => change(target, span, current.remove))
+      if (!current.remove) last = { anchor: current.at, spans: live }
+    }
     if (!live && current.ctrl) {
       const span = word(current.at.target.plainText, current.at.offset)
       if (span) change(current.at.target, span, current.remove)
+      if (span && !current.remove)
+        last = { anchor: { ...current.at, offset: span.start }, spans: new Map([[current.at.target, span]]) }
     }
+    if (!live && !current.ctrl && current.shift) extend(current.at, event.x, event.y)
     renderer.requestRender()
     recopy()
     return true
@@ -200,7 +216,7 @@ export function createHighlightSet(input: {
   }
 
   /** A press with Ctrl, Alt or Shift on text. */
-  function start(press: { ctrl: boolean; at: Point; x: number; y: number }) {
+  function start(press: { ctrl: boolean; shift: boolean; at: Point; x: number; y: number }) {
     show()
     const remove = inside(press.at)
     // A selection from the pressed cell, the word under it for Ctrl: the release comes as a drag's end, the rows below
@@ -211,7 +227,16 @@ export function createHighlightSet(input: {
       renderer.updateSelection(press.at.target, press.x + 1, press.y)
     }
     if (remove) hide(press.at.target)
-    gesture = { kind: "modified", ctrl: press.ctrl, remove, at: press.at, x: press.x, y: press.y, moved: false }
+    gesture = {
+      kind: "modified",
+      ctrl: press.ctrl,
+      shift: press.shift,
+      remove,
+      at: press.at,
+      x: press.x,
+      y: press.y,
+      moved: false,
+    }
   }
 
   // opentui stretches a resting selection to a Ctrl press and tells no one: take the press back before it is drawn.
@@ -224,7 +249,7 @@ export function createHighlightSet(input: {
     const at = locate(point.x, point.y)
     if (!at) return
     renderer.clearSelection()
-    start({ ctrl: true, at, x: point.x, y: point.y })
+    start({ ctrl: true, shift: false, at, x: point.x, y: point.y })
   }
 
   function locate(x: number, y: number): Point | undefined {
@@ -236,6 +261,34 @@ export function createHighlightSet(input: {
     const start = info.lineStartCols[row]
     if (start === undefined || column < 0 || column >= (info.lineWidthCols[row] ?? 0)) return
     return { target, offset: start + column }
+  }
+
+  /**
+   * The last highlight becomes what a drag from where it began to the clicked character highlights, as opentui's
+   * selection draws a drag; the other highlights stay.
+   */
+  function extend(at: Point, x: number, y: number) {
+    const from = last && !last.anchor.target.isDestroyed ? place(last.anchor) : undefined
+    if (!last || !from) return
+    renderer.startSelection(last.anchor.target, from.x, from.y)
+    renderer.updateSelection(at.target, x, y)
+    const range = ranges(renderer.getSelection())
+    renderer.clearSelection()
+    if (range.size === 0) return
+    last.spans.forEach((span, target) => change(target, span, true))
+    range.forEach((span, target) => change(target, span, false))
+    last = { anchor: last.anchor, spans: range }
+  }
+
+  /** Where `point` is drawn now. */
+  function place(point: Point) {
+    const info = point.target.lineInfo
+    const line = info.lineStartCols.findLastIndex((start) => start <= point.offset)
+    if (line === -1) return
+    return {
+      x: point.target.x + point.offset - info.lineStartCols[line]! - point.target.scrollX,
+      y: point.target.y + line - point.target.scrollY,
+    }
   }
 
   function inside(point: Point) {
@@ -263,6 +316,7 @@ export function createHighlightSet(input: {
     native = undefined
     copied = undefined
     gesture = undefined
+    last = undefined
   }
 
   // While a drag takes highlight away, opentui's selection along it shows nothing.
@@ -374,6 +428,12 @@ export function createHighlightSet(input: {
       }),
     )
   }
+}
+
+/** The start of the first highlight on screen. */
+function first(spans: ReadonlyMap<TextBufferRenderable, readonly Span[]>): Point | undefined {
+  const [target, list] = [...spans].toSorted(([a], [b]) => a.y - b.y || a.x - b.x)[0] ?? []
+  return target && list?.[0] ? { target, offset: list[0].start } : undefined
 }
 
 /** What opentui's selection holds of each text. */

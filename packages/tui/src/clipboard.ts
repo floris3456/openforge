@@ -4,15 +4,40 @@ import {
   createRendererClipboardAdapter,
   decodePasteBytes,
   type ClipboardService as CoreClipboardService,
+  type ClipboardTarget,
   type RendererClipboardBoundary,
 } from "@opentui/core"
 import type { ClipboardContent, ClipboardService } from "./context/clipboard"
+import type { PassthroughWriter } from "./passthrough-writer"
 
 export type OwnedClipboardService = Required<ClipboardService> & Readonly<{ dispose(): Promise<void> }>
 
-export function createTuiClipboard(renderer: RendererClipboardBoundary): OwnedClipboardService {
-  const terminal = createRendererClipboardAdapter(renderer)
+/**
+ * With `writer`, the terminal's copies and clears (OSC 52) go out apart from frames, so tmux keeps them
+ * (spec click-selection-into-composer, C3).
+ */
+export function createTuiClipboard(
+  renderer: RendererClipboardBoundary,
+  writer?: Pick<PassthroughWriter, "later">,
+): OwnedClipboardService {
+  const terminal = createRendererClipboardAdapter(writer ? apart(renderer, writer) : renderer)
   return createClipboardAdapter(createClipboard({ host: createHostClipboard(), terminal }), terminal)
+}
+
+function apart(renderer: RendererClipboardBoundary, writer: Pick<PassthroughWriter, "later">) {
+  return {
+    get capabilities() {
+      return renderer.capabilities
+    },
+    copyToClipboardOSC52(text: string, target?: ClipboardTarget) {
+      void writer.later(() => renderer.copyToClipboardOSC52(text, target))
+      return true
+    },
+    clearClipboardOSC52(target?: ClipboardTarget) {
+      void writer.later(() => renderer.clearClipboardOSC52(target))
+      return true
+    },
+  } satisfies RendererClipboardBoundary
 }
 
 /** `terminal.remote`: openforge runs away from the person's desktop (SSH), so its own host's clipboard is not theirs. */

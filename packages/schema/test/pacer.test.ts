@@ -73,6 +73,17 @@ describe("pacer shapes", () => {
     expect(Schema.decodeUnknownSync(Pacer.Chat)(JSON.parse(JSON.stringify(encoded)))).toEqual(chat)
   })
 
+  test("a chat's moves carry their account's ID, and a forced move can come later", () => {
+    const moved: Pacer.Chat = {
+      ...chat,
+      nextUse: { account: "account-b", accountID: "auth-b", reason: "cold_move" },
+      forceUse: { account: "account-b", accountID: "auth-b", when: "later" },
+    }
+    expect(
+      Schema.decodeUnknownSync(Pacer.Chat)(JSON.parse(JSON.stringify(Schema.encodeSync(Pacer.Chat)(moved)))),
+    ).toEqual(moved)
+  })
+
   test("a request row and what changed in its prompt decode", () => {
     const change: Pacer.PromptChange = {
       request,

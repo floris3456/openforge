@@ -159,17 +159,24 @@ export interface NextUse extends Schema.Schema.Type<typeof NextUse> {}
 export const NextUse = Schema.Struct({
   /** The account's alias. */
   account: Schema.String,
+  /** That account's `Account.id`, when CPP names it: the alias may name two logins of one address. */
+  accountID: Schema.String.pipe(optional),
   /** `cold_move`: the cache will be cold, so the chat may move freely; `forced_move`: its account can't keep it. */
   reason: Schema.String,
 }).annotate({ identifier: "Pacer.NextUse" })
 
-/** Where a forced move sends the chat. */
+/** Where a forced move sends the chat: named whenever another account could take it. */
 export interface ForceUse extends Schema.Schema.Type<typeof ForceUse> {}
 export const ForceUse = Schema.Struct({
   /** The account's alias. */
   account: Schema.String,
-  /** `now`: the chat's account can't serve its next step; `soon`: it is close to a floor. */
-  when: Schema.Literals(["now", "soon"]),
+  /** That account's `Account.id`, when CPP names it: the alias may name two logins of one address. */
+  accountID: Schema.String.pipe(optional),
+  /**
+   * `now`: the chat's account can't serve its next step; `soon`: it is close to a floor, or reaches one within about 15
+   * minutes at its recent use; `later`: neither, where the chat goes once its account reaches a floor.
+   */
+  when: Schema.Literals(["now", "soon", "later"]),
 }).annotate({ identifier: "Pacer.ForceUse" })
 
 /** The chat's own switches, as they resolve for it on CPP. */

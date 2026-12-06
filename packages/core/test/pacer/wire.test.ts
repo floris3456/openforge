@@ -63,6 +63,43 @@ describe("PacerWire", () => {
     })
   })
 
+  // CPP since 2026-11-11 (73444a0f): `force_use` names where a forced move would go whenever another account could take
+  // the chat, `when` now, soon or later; both moves carry `account`, the auth_index the meters name the account by, while
+  // `credential` is the alias from its address, which can differ for an account that never served a request.
+  test("names the next and the forced account by CPP's account, as the meters do, and reads a forced move later", () => {
+    const moves = (fields: Record<string, unknown>) =>
+      PacerWire.chat(decodeView({ id: "uuid-a", ...fields }), sessionID, {
+        offset: 0,
+        now: 0,
+        alias: (account) => `alias of ${account}`,
+      })
+    const values = [{ window: "5h", value_usd: 0.42 }]
+    expect(
+      moves({
+        next_use: { credential: "claude 1a2b3c", account: "auth-b", reason: "cold_move", window_values: values },
+        force_use: { credential: "claude 1a2b3c", account: "auth-b", when: "later", window_values: values },
+      }),
+    ).toMatchObject({
+      nextUse: { account: "alias of auth-b", accountID: "auth-b", reason: "cold_move" },
+      forceUse: { account: "alias of auth-b", accountID: "auth-b", when: "later" },
+    })
+    for (const when of ["now", "soon", "later"] as const)
+      expect(moves({ force_use: { credential: "claude 1a2b3c", account: "auth-c", when } }).forceUse).toEqual({
+        account: "alias of auth-c",
+        accountID: "auth-c",
+        when,
+      })
+    // An account CPP can't name (`account` null) goes by its credential, as before 2026-11-11; a `when` openforge
+    // doesn't know names no forced move.
+    expect(moves({ force_use: { credential: "claude 1a2b3c", account: null, when: "soon" } }).forceUse).toEqual({
+      account: "alias of claude 1a2b3c",
+      when: "soon",
+    })
+    expect(
+      moves({ force_use: { credential: "claude 1a2b3c", account: "auth-c", when: "someday" } }),
+    ).not.toHaveProperty("forceUse")
+  })
+
   test("reads a chat's agent's badge from its view and from the list: the scheme's background and hue", () => {
     // Production's shape (CPP 236985ae, the workspace's draft run/evidence/g0fww9enx9qh/api.md, section 1).
     const agent_badge = {

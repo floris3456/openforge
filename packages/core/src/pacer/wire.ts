@@ -102,8 +102,12 @@ export const View = Schema.Struct({
    * carried the ask's `X-Pacer-Compact` token.
    */
   features: maybe(Schema.Struct({ compact_cold_first: maybe(Schema.Struct({ available: maybe(Schema.Unknown) })) })),
-  next_use: maybe(Schema.Struct({ credential: Schema.String, reason: maybe(Schema.String) })),
-  force_use: maybe(Schema.Struct({ credential: Schema.String, when: maybe(Schema.String) })),
+  next_use: maybe(
+    Schema.Struct({ credential: Schema.String, account: maybe(Schema.String), reason: maybe(Schema.String) }),
+  ),
+  force_use: maybe(
+    Schema.Struct({ credential: Schema.String, account: maybe(Schema.String), when: maybe(Schema.String) }),
+  ),
   label: maybe(Schema.Unknown),
   ...Badged.fields,
   ...Marks.fields,
@@ -414,11 +418,11 @@ export function live(
 }
 
 /**
- * A chat's view in openforge's shape; `alias` names an account by its `auth_index`. CPP names the next and the forced
- * account as a client sees it: the alias its meters carry, which since CPP 2026-11-06 an account without a label has
- * too (`<provider> <six hex digits>`). Before, CPP gave such an account's `auth_index`, which `alias` names as the
- * accounts do. The serving account also goes by its `auth_index` (`accountID`): CPP names two logins of one address
- * alike, and the meters list both, each with its own readings.
+ * A chat's view in openforge's shape; `alias` names an account by its `auth_index`. The serving account goes by its
+ * `auth_index` (`accountID`): CPP names two logins of one address alike, and the meters list both, each with its own
+ * readings. So do the next and the forced account since CPP 2026-11-11 (`account`): their `credential` is the alias of
+ * the credential's address, which the meters' name of an account that never served a request through CPP can differ
+ * from. Before, only `credential` named them, which `alias` names as the accounts do.
  */
 export function chat(
   view: View,
@@ -433,6 +437,10 @@ export function chat(
   const size = view.warming?.size_tokens
   const threshold = view.warming?.threshold
   const announced = view.features?.compact_cold_first?.available
+  const move = (use: { readonly credential: string; readonly account?: string | null }) =>
+    use.account
+      ? { account: context.alias(use.account), accountID: use.account }
+      : { account: context.alias(use.credential) }
   return {
     sessionID,
     ...(view.model ? { model: view.model } : {}),
@@ -445,11 +453,9 @@ export function chat(
     ...(compactAt !== undefined && (reason === "before-cold" || reason === "cold")
       ? { compactAt, compactReason: reason }
       : {}),
-    ...(view.next_use
-      ? { nextUse: { account: context.alias(view.next_use.credential), reason: view.next_use.reason ?? "" } }
-      : {}),
-    ...(view.force_use && (when === "now" || when === "soon")
-      ? { forceUse: { account: context.alias(view.force_use.credential), when } }
+    ...(view.next_use ? { nextUse: { ...move(view.next_use), reason: view.next_use.reason ?? "" } } : {}),
+    ...(view.force_use && (when === "now" || when === "soon" || when === "later")
+      ? { forceUse: { ...move(view.force_use), when } }
       : {}),
     switches: {
       warming,

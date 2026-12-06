@@ -369,11 +369,46 @@ describe("the Usage section", () => {
     expect(row(setup, 2).ink).toBe("S  BBB      bb bbb   BBB      bbb bb")
   })
 
-  test("a forced move's account, marked » as a warning", async () => {
+  test("a forced move's account, marked » as a warning now and soon, muted later", async () => {
     await using setup = await sidebar({ view: chat({ forceUse: { account: "max-1", when: "now" } }) })
-    const frame = await setup.frame((frame) => frame.includes("» forced"))
-    expect(lines(frame)[0]).toBe("Usage           ● last used  » forced")
+    const frame = await setup.frame((frame) => frame.includes("» forced now"))
+    expect(lines(frame)[0]).toBe("Usage       ● last used  » forced now")
     expect(lines(frame).at(-1)).toBe("» no reading yet")
+    expect(colorOf(setup.app, "»")).toEqual(setup.theme.text.feedback.warning.base.toInts())
+    setup.fake.chats[CHAT] = chat({ forceUse: { account: "max-1", when: "soon" } })
+    setup.emit({ type: "pacer.chat.updated", data: { chat: setup.fake.chats[CHAT] } })
+    expect(lines(await setup.frame((frame) => frame.includes("» forced soon")))[0]).toBe(
+      "Usage      ● last used  » forced soon",
+    )
+    expect(colorOf(setup.app, "»")).toEqual(setup.theme.text.feedback.warning.base.toInts())
+    setup.fake.chats[CHAT] = chat({ forceUse: { account: "max-1", when: "later" } })
+    setup.emit({ type: "pacer.chat.updated", data: { chat: setup.fake.chats[CHAT] } })
+    const later = lines(await setup.frame((frame) => frame.includes("» forced later")))
+    expect([later[0], later.at(-1)]).toEqual(["Usage     ● last used  » forced later", "» no reading yet"])
+    expect(colorOf(setup.app, "»")).toEqual(setup.theme.text.muted.toInts())
+  })
+
+  test("the next account that a forced move later would go to: › next alone; soon, » forced soon alone", async () => {
+    const both = (when: "soon" | "later") =>
+      chat({ nextUse: { account: "max-1", reason: "cold_move" }, forceUse: { account: "max-1", when } })
+    await using setup = await sidebar({ view: both("later") })
+    expect(lines(await setup.frame((frame) => frame.includes("› next")))).toEqual([
+      "Usage             ● last used  › next",
+      HEAD,
+      `●  ${ROW}`,
+      PLAIN,
+      "› no reading yet",
+    ])
+    expect(colorOf(setup.app, "›")).toEqual(setup.theme.text.feedback.info.base.toInts())
+    setup.fake.chats[CHAT] = both("soon")
+    setup.emit({ type: "pacer.chat.updated", data: { chat: setup.fake.chats[CHAT] } })
+    expect(lines(await setup.frame((frame) => frame.includes("» forced soon")))).toEqual([
+      "Usage      ● last used  » forced soon",
+      HEAD,
+      `●  ${ROW}`,
+      PLAIN,
+      "» no reading yet",
+    ])
     expect(colorOf(setup.app, "»")).toEqual(setup.theme.text.feedback.warning.base.toInts())
   })
 

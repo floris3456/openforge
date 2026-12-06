@@ -371,9 +371,9 @@ export type PacerPings = {
   failed: boolean
 }
 
-export type PacerNextUse = { account: string; reason: string }
+export type PacerNextUse = { account: string; accountID?: string; reason: string }
 
-export type PacerForceUse = { account: string; when: "now" | "soon" }
+export type PacerForceUse = { account: string; accountID?: string; when: "now" | "soon" | "later" }
 
 export type PacerSwitches = { warming: boolean; compactBeforeCold: boolean; compactColdFirst: boolean }
 

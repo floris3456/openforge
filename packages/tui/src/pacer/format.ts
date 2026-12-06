@@ -400,13 +400,16 @@ const PER_LINE = 3
 /** The narrowest strip that gives a time in two units. */
 const TWO_UNITS = 15
 
-type Mark = "in use" | "last used" | "next" | "forced"
-const MARKS: Record<Mark, { readonly text: string; readonly ink: UsageInk }> = {
+/** The marks, in the legend's order; a forced move's by when it comes, its word telling now and soon apart. */
+const MARKS = {
   "in use": { text: "●", ink: "success" },
   "last used": { text: "●", ink: "info" },
   next: { text: "›", ink: "info" },
-  forced: { text: "»", ink: "warning" },
-}
+  "forced now": { text: "»", ink: "warning" },
+  "forced soon": { text: "»", ink: "warning" },
+  "forced later": { text: "»", ink: "muted" },
+} as const satisfies Record<string, { readonly text: string; readonly ink: UsageInk }>
+type Mark = keyof typeof MARKS
 
 /**
  * The strips of a group whose blocks have at most `count` windows, on lines `width` wide (section 3): as many on a line
@@ -420,11 +423,12 @@ export function usageStrips(width: number, count: number) {
 
 /**
  * The sidebar's Usage section (spec cliproxypacer-usage-meters, sections 2 to 4), each line exactly `width` cells: the
- * title, with the legend of the marks shown at its right end (on a line of its own under the groups when it doesn't
- * fit), `as of` while CPP is unreachable, or `no pacer` alone on a proxy without the pacer; then one group per provider
- * and plan, its windows' labels over their strips, one row per account without its name, each window that limits
- * `model` (and every window of a model group) a strip. `chat` is `usageAccounts`' view: the marks show only while it is
- * of the model. With `asOf`, every line is faint and dimmed, the fills muted and the times as of then.
+ * title, with the legend of the marks shown at its right end (never on a line of its own; cut at the line's end on a
+ * section narrower than the sidebar's), `as of` while CPP is unreachable, or `no pacer` alone on a proxy without the
+ * pacer; then one group per provider and plan, its windows' labels over their strips, one row per account without its
+ * name, each window that limits `model` (and every window of a model group) a strip. `chat` is `usageAccounts`' view:
+ * the marks show only while it is of the model. With `asOf`, every line is faint and dimmed, the fills muted and the
+ * times as of then.
  */
 export function usageSection(input: {
   readonly accounts: readonly PacerAccount[]
@@ -446,12 +450,23 @@ export function usageSection(input: {
     if (chat === undefined) return []
     const identity: Mark[] =
       input.serving !== undefined && sameAccount(input.serving, account) ? [input.running ? "in use" : "last used"] : []
-    const own: Mark[] =
-      chat.forceUse?.account === account.alias
-        ? [...identity, "forced"]
-        : chat.nextUse?.account === account.alias
-          ? [...identity, "next"]
-          : identity
+    const at = (move: { readonly account: string; readonly accountID?: string } | undefined) =>
+      move !== undefined &&
+      (move.accountID !== undefined && account.id !== undefined
+        ? move.accountID === account.id
+        : move.account === account.alias)
+    const forced = chat.forceUse !== undefined && at(chat.forceUse) ? chat.forceUse.when : undefined
+    // One mark where the chat moves once cold and a forced move would go: next replaces forced later (the owner,
+    // 2026-12-05), a forced move soon or now replaces next.
+    const move: Mark[] =
+      forced === "now" || forced === "soon"
+        ? [`forced ${forced}` as const]
+        : at(chat.nextUse)
+          ? ["next"]
+          : forced === "later"
+            ? ["forced later"]
+            : []
+    const own = [...identity, ...move]
     for (const mark of own) shown.add(mark)
     return own
   }
@@ -472,16 +487,14 @@ export function usageSection(input: {
     )
   if (input.asOf !== undefined)
     return [title(textCells(`as of ${clockTime(input.asOf)}`, "faint")), ...body].map((line) => spans(line, true))
-  const legend = (["in use", "last used", "next", "forced"] as const)
+  const legend = (Object.keys(MARKS) as Mark[])
     .filter((mark) => shown.has(mark))
     .flatMap((mark, index) => [
       ...(index > 0 ? blank(2) : []),
       { text: MARKS[mark].text, ink: MARKS[mark].ink },
       ...textCells(` ${mark}`, "muted"),
     ])
-  const beside = TITLE.length + 1 + legend.length <= input.width
-  const lines = beside ? [title(legend), ...body] : [title([]), ...body, fit(legend, input.width)]
-  return lines.map((line) => spans(line, false))
+  return [title(legend), ...body].map((line) => spans(line, false))
 }
 
 /** A group's accounts: one provider's of one plan, as its name says. */

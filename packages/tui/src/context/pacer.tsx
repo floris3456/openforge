@@ -55,6 +55,13 @@ const HELD_CHATS = 8
 /** What-changed answers held, by request ID, besides those of the misses the held pages list. */
 const HELD_PROMPTS = 200
 /**
+ * Rows a held page keeps while its chat's Requests tab is closed: past them, its next update reads a first page anew in
+ * place of the rows after its last minute, and the misses it no longer lists let their answers go (task cgqpgvt6vs8f:
+ * every row a shown chat received stayed held, about 1 KB each). A page read anew, not its newest rows kept: only CPP's
+ * cursor goes on from a page's end.
+ */
+const HELD_ROWS = 200
+/**
  * A held first page read again starts at its newest row this much older than its newest: CPP may refine a request's
  * verdict and cause just after listing it, so the rows of the last minute are read again with the new ones.
  */
@@ -355,6 +362,8 @@ function createPacer(input: { clock: Clock }) {
   // last came back is kept current with the rows CPP stored after one of its own (task 2gxea2qs4gy6): the service
   // answers them as `after`, or the first page when it can't (an older service, a row it no longer holds).
   const firstReads = new Map<string, { again: boolean }>()
+  // The chats whose Requests tab is open: their held pages keep every row read, as the tab may show any of them.
+  const open = new Set<string>()
   const readFirst = (sessionID: string, filter: PacerFilter) => {
     const key = `${sessionID} ${filter}`
     const running = firstReads.get(key)
@@ -366,12 +375,15 @@ function createPacer(input: { clock: Clock }) {
     firstReads.set(key, entry)
     const epoch = store.epoch
     const held = store.chats[sessionID]?.pages[filter]
+    const anew = held !== undefined && held.items.length > HELD_ROWS && !open.has(sessionID)
     const after =
-      held && held.epoch === epoch ? held.items.find((item) => item.at <= held.items[0]!.at - REFINED)?.id : undefined
+      !anew && held && held.epoch === epoch
+        ? held.items.find((item) => item.at <= held.items[0]!.at - REFINED)?.id
+        : undefined
     void client.api.experimental.pacer.chat
       .requests({ sessionID, filter, ...(after === undefined ? {} : { after }) })
       .then(
-        (page) => applyFirst(sessionID, filter, page, epoch),
+        (page) => applyFirst(sessionID, filter, page, epoch, anew),
         (error: unknown) => {
           if (!store.chats[sessionID] || store.chats[sessionID].pages[filter]) return
           setStore("chats", sessionID, "failed", error instanceof Error ? error.message : String(error))
@@ -382,14 +394,18 @@ function createPacer(input: { clock: Clock }) {
         if (entry.again && store.chats[sessionID] && state() === "on") readFirst(sessionID, filter)
       })
   }
-  const applyFirst = (sessionID: string, filter: PacerFilter, fresh: PacerRequests, epoch: number) => {
+  const applyFirst = (sessionID: string, filter: PacerFilter, fresh: PacerRequests, epoch: number, anew: boolean) => {
     const chat = store.chats[sessionID]
     if (!chat) return
     const current = chat.pages[filter]
+    // A page read anew replaces the held one, unless the tab opened meanwhile.
+    const trim = anew && !open.has(sessionID)
     const merged =
       fresh.after !== undefined && current
         ? mergeAfter(unwrap(current), fresh)
-        : mergeFirst(current && unwrap(current), fresh)
+        : trim
+          ? { items: fresh.items, cursor: fresh.cursor, asOf: fresh.asOf }
+          : mergeFirst(current && unwrap(current), fresh)
     const page = { ...merged, epoch }
     const misses = chat.pages.misses
     const missIDs = new Set(misses?.items.map((item) => item.id))
@@ -404,6 +420,20 @@ function createPacer(input: { clock: Clock }) {
       })
     })
     readAhead(fresh.items, page.items[0])
+    if (trim) {
+      // What was kept for the rows let go goes with them: their answers past HELD_PROMPTS, and which not to read again.
+      forgetPrompts()
+      const listed = new Set(
+        Object.values(store.chats).flatMap((chat) =>
+          [...(chat.pages.all?.items ?? []), ...(chat.pages.misses?.items ?? [])].map((item) => item.id),
+        ),
+      )
+      ;[promptNone, promptFailed].forEach((set) =>
+        set.forEach((requestID) => {
+          if (!listed.has(requestID)) set.delete(requestID)
+        }),
+      )
+    }
     if (filter === "all" && misses && fresh.items.some((item) => item.miss && !missIDs.has(item.id)))
       readFirst(sessionID, "misses")
   }
@@ -609,6 +639,13 @@ function createPacer(input: { clock: Clock }) {
     failed: (sessionID: string) => store.chats[sessionID]?.failed,
     loadingMore: (sessionID: string, filter: PacerFilter) => store.chats[sessionID]?.more[filter] ?? false,
     more,
+    /** The chat's Requests tab is open: its held pages keep every row read until the returned function says it closed. */
+    watch(sessionID: string) {
+      open.add(sessionID)
+      return () => {
+        open.delete(sessionID)
+      }
+    },
     /** What changed in a request, if held: null when CPP has no such request. */
     held: (requestID: string) => store.prompts[requestID],
     prompt,

@@ -12,6 +12,7 @@ import { useEvent } from "./event"
 import { useExit } from "./exit"
 import { useLog } from "./log"
 import { useEpilogue } from "./epilogue"
+import { useLocation } from "./location"
 import { useRoute } from "./route"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
@@ -21,8 +22,11 @@ export type UpdateSource = {
   readonly subscribe: (notify: (state: UpgradeState) => void) => () => void
   /** Installs the latest release and switches to it while chats run. */
   readonly upgrade: () => Promise<UpgradeOutcome>
-  /** Restarts this TUI on the release in use, back on `sessionID`. Absent when this TUI cannot restart itself. */
-  readonly relaunch?: (sessionID?: string) => void
+  /**
+   * Restarts this TUI on the release in use, back on `sessionID`, else in `directory`, the folder it showed (openforge:
+   * one on a machine is not the process's own). Absent when this TUI cannot restart itself.
+   */
+  readonly relaunch?: (sessionID?: string, directory?: string) => void
 }
 
 const updateDialog = Symbol("update dialog")
@@ -41,6 +45,7 @@ export const { use: useUpdateNotification, provider: UpdateNotificationProvider 
     const dialog = useDialog()
     const toast = useToast()
     const route = useRoute()
+    const location = useLocation()
     const data = useData()
     const client = useClient()
     const event = useEvent()
@@ -80,7 +85,10 @@ export const { use: useUpdateNotification, provider: UpdateNotificationProvider 
       if (!relaunch) return exit()
       const current = route.data
       epilogue.session()
-      relaunch(current.type === "session" ? current.sessionID : undefined)
+      relaunch(
+        current.type === "session" ? current.sessionID : undefined,
+        location.current?.directory ?? data.location.default().directory,
+      )
       exit()
     }
 

@@ -20,6 +20,7 @@ import { OpenCode, type UpgradeState } from "@opencode/client/promise"
 import { findSession } from "../../session-target"
 import { errorMessage } from "../../util/error"
 import { TuiDrafts } from "../../tui-drafts"
+import { TuiRelaunch } from "../../tui-relaunch"
 
 export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
@@ -111,7 +112,7 @@ export default Runtime.handler(Commands, (input) =>
     if (!input.standalone) yield* updater.startup(publish).pipe(Effect.forkIn(upgrades, { startImmediately: true }))
     const global = yield* Global.Service
     const releaseBinary = path.join(ReleaseLayout.at(global.data).current, Product.binary)
-    const relaunch: { to?: { readonly sessionID?: string } } = {}
+    const relaunch: { to?: { readonly sessionID?: string; readonly directory?: string } } = {}
     const execve = process.platform === "win32" ? undefined : process.execve?.bind(process)
     const relaunchable =
       execve !== undefined &&
@@ -187,7 +188,7 @@ export default Runtime.handler(Commands, (input) =>
             : runPromise(
                 updater.upgrade({ notify: publish }).pipe(Effect.forkIn(upgrades), Effect.flatMap(Fiber.join)),
               ),
-        relaunch: relaunchable ? (sessionID) => (relaunch.to = { sessionID }) : undefined,
+        relaunch: relaunchable ? (sessionID, directory) => (relaunch.to = { sessionID, directory }) : undefined,
       },
       packages: {
         prepare: (spec, install = true) => runPromise(install ? npm.add(spec) : npm.resolve(spec)),
@@ -208,10 +209,10 @@ export default Runtime.handler(Commands, (input) =>
     }).pipe(Effect.provide(LayerNode.compile(Global.node)))
     if (!relaunch.to || !execve) return
     // Same process, same terminal: the TUI restored the terminal when it closed, and the new release sets it up again.
-    const args = [
-      ...(relaunch.to.sessionID ? ["--session", relaunch.to.sessionID] : []),
-      ...(input.auto || input.yolo || input.dangerouslySkipPermissions ? ["--auto"] : []),
-    ]
+    const args = TuiRelaunch.args(relaunch.to, {
+      cwd: process.cwd(),
+      auto: input.auto || input.yolo || input.dangerouslySkipPermissions,
+    })
     // The new image replaces this process at once, so let upgrade work release its lock and temporary files first.
     yield* Scope.close(upgrades, Exit.void)
     // The new release puts each half-typed prompt back in its composer. The composers stashed them as the TUI closed.

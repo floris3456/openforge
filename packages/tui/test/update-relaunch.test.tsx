@@ -10,8 +10,11 @@ function source() {
   const listeners = new Set<(state: UpgradeState) => void>()
   const relaunches: Array<string | undefined> = []
   const relaunched: number[] = []
+  /** The folder each restart was asked for, beside its chat. */
+  const folders: Array<string | undefined> = []
   return {
     relaunches,
+    folders,
     /** When each restart was asked for, by `performance.now()`. */
     relaunched,
     switched: (version: string) => listeners.forEach((notify) => notify({ type: "switched", version })),
@@ -21,8 +24,9 @@ function source() {
         return () => listeners.delete(notify)
       },
       upgrade: async () => ({ type: "current" as const, version: "0.0.1" }),
-      relaunch: (sessionID?: string) => {
+      relaunch: (sessionID?: string, directory?: string) => {
         relaunches.push(sessionID)
+        folders.push(directory)
         relaunched.push(performance.now())
       },
     },
@@ -37,6 +41,31 @@ test("restarts on the new release at once when nothing is typed", async () => {
   fake.switched("0.0.1")
   await until(() => fake.relaunches.length > 0)
   expect(fake.relaunches).toEqual([undefined])
+  await until(() => setup.renderer.isDestroyed)
+})
+
+// openforge (task 6h5p0kmm5xhz): a screen opened on a folder of a machine came back after an upgrade in the local folder
+// its process was started from.
+test("a screen opened on a folder of a machine restarts in that folder, from its home screen too", async () => {
+  const folder = "devbox:/root/theorysnap"
+  const location = { directory: folder, project: { id: "proj_box", directory: folder, canonical: folder } }
+  const fake = source()
+  await using setup = await createAppFixture({
+    updater: fake.updater,
+    directory: folder,
+    fetch: (url) => {
+      if (url.pathname === "/api/fs/list") return json({ location, data: [] })
+      if (url.pathname === "/api/location") return json(location)
+      if (url.pathname === "/api/experimental/machine")
+        return json({ data: [{ id: "devbox", status: { type: "online", os: "linux", arch: "x64" } }] })
+    },
+  })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("commands") && frame.includes(folder))
+  fake.switched("0.0.1")
+  await until(() => fake.relaunches.length > 0)
+  expect(fake.relaunches).toEqual([undefined])
+  expect(fake.folders).toEqual([folder])
   await until(() => setup.renderer.isDestroyed)
 })
 

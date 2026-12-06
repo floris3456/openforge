@@ -533,12 +533,14 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
       return { session: exit.session, updatedVersion: exit.updatedVersion, reason: exit.reason }
     }),
   )
+  const error = result.reason === undefined ? undefined : (cliErrorMessage(result.reason) ?? errorFormat(result.reason))
   yield* Effect.sync(() => {
-    if (result.reason !== undefined)
-      process.stderr.write((cliErrorMessage(result.reason) ?? errorFormat(result.reason)) + "\n")
+    if (error !== undefined) process.stderr.write(error + "\n")
     const text = epilogue({ session: result.session, updatedVersion: result.updatedVersion })
     if (text) process.stdout.write(text + "\n")
   })
+  // openforge: how the screen closed, for the CLI's record of the end (task 6h5p0kmm5xhz).
+  return { error, sessionID: result.session?.sessionID }
 })
 
 function App() {

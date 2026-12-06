@@ -21,6 +21,7 @@ import { findSession } from "../../session-target"
 import { errorMessage } from "../../util/error"
 import { TuiDrafts } from "../../tui-drafts"
 import { TuiRelaunch } from "../../tui-relaunch"
+import { TuiEnd } from "../../tui-end"
 
 export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
@@ -138,6 +139,15 @@ export default Runtime.handler(Commands, (input) =>
       if (version) publish({ type: "switched", version })
     }
     if (service) void noticeSwitch(server.endpoint)
+    // openforge (task 6h5p0kmm5xhz): the signal that ended the TUI, for the record of its end below.
+    const signals: { first?: NodeJS.Signals } = {}
+    yield* Effect.forEach(["SIGHUP", "SIGINT", "SIGTERM"] as const, (signal) => {
+      const listener = () => (signals.first ??= signal)
+      return Effect.acquireRelease(
+        Effect.sync(() => process.on(signal, listener)),
+        () => Effect.sync(() => process.off(signal, listener)),
+      )
+    })
     yield* run({
       app: {
         name: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
@@ -206,7 +216,20 @@ export default Runtime.handler(Commands, (input) =>
                 : Effect.logInfo(message, tags)
         runFork(effect)
       },
-    }).pipe(Effect.provide(LayerNode.compile(Global.node)))
+    }).pipe(
+      Effect.provide(LayerNode.compile(Global.node)),
+      Effect.onExit((exit) =>
+        Effect.logInfo("tui ended", {
+          ...TuiEnd.describe({
+            exit,
+            signal: signals.first,
+            restart: relaunch.to !== undefined && execve !== undefined,
+            exitCode: typeof process.exitCode === "number" ? process.exitCode : undefined,
+          }),
+          pid: process.pid,
+        }),
+      ),
+    )
     if (!relaunch.to || !execve) return
     // Same process, same terminal: the TUI restored the terminal when it closed, and the new release sets it up again.
     const args = TuiRelaunch.args(relaunch.to, {

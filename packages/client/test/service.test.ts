@@ -219,7 +219,10 @@ test("records why it stops an unresponsive service, and tells its replacement", 
   expect(await existing.exited).toBe(stoppedExitCode)
   const record = await Bun.file(join(fixture.directory, "service-record.log")).text()
   expect(record).toMatch(
-    new RegExp(`^\\S+ ${original.pid} stopping: unresponsive, 3 health checks unanswered; SIGTERM from pid ${process.pid} \\(`, "m"),
+    new RegExp(
+      `^\\S+ ${original.pid} stopping: unresponsive, 3 health checks unanswered; SIGTERM from pid ${process.pid} \\(`,
+      "m",
+    ),
   )
   expect(await Bun.file(registration + ".start-reason").text()).toStartWith(
     `replaces ${original.pid}, which did not answer; started by pid ${process.pid} (`,

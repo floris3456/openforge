@@ -28,4 +28,3 @@ export function caller() {
   const command = ["openforge", ...process.argv.slice(2)].join(" ").replace(/\s+/g, " ")
   return `pid ${process.pid} (${command.length > 160 ? command.slice(0, 159) + "…" : command})`
 }
-

@@ -65,7 +65,12 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
           announce("missing")
           console.warn("Background service is unresponsive; recovery cannot preserve persistent terminals")
           await PtyHandoff.clear(options.file ?? fallback())
-          await terminate(registration.info, options, timing, `unresponsive, ${timeouts.count} health checks unanswered`)
+          await terminate(
+            registration.info,
+            options,
+            timing,
+            `unresponsive, ${timeouts.count} health checks unanswered`,
+          )
           replaced = `replaces ${registration.info.pid}, which did not answer`
           pool.evict(registration.info.pid)
           pool.recruitNow()

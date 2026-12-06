@@ -44,7 +44,6 @@ export type StopOptions = {
   readonly reason?: string
 }
 
-
 /** Contents of the local service registration file. */
 export type Info = {
   /** Unique service instance identifier. */

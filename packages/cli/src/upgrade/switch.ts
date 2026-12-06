@@ -14,6 +14,7 @@
 // is running, as those releases did.
 
 import { Service, type Endpoint, type ServiceContender } from "@opencode/client/effect/service"
+import { ServiceRecord } from "@opencode/client/service-record"
 import {
   ClientError,
   describeWork,
@@ -137,7 +138,10 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
           if (held.type === "busy") return held
           const old = held.type === "paused" ? held.endpoint : undefined
           yield* log("stopping the background service")
-          const stopped = yield* Service.stop(target.service).pipe(Effect.exit)
+          const stopped = yield* Service.stop({ ...target.service, reason: `release switch to ${input.to}` }).pipe(
+            Effect.exit,
+          )
+
           if (Exit.isFailure(stopped)) {
             // Not the new release's fault, so it is not remembered as bad. A paused service that is still there
             // carries on.
@@ -316,7 +320,11 @@ export const start = Effect.fn("upgrade.switch.start")(function* (target: Target
   const service = yield* Service.launch({
     file: target.service.file,
     command: [path.join(target.layout.current, Product.binary), "serve", "--service", ...(paused ? ["--paused"] : [])],
-    env: { ...target.service.env, [SwitchLock.variable]: "1" },
+    env: {
+      ...target.service.env,
+      [SwitchLock.variable]: "1",
+      [ServiceRecord.reason]: `release switch to ${version}; started by ${ServiceRecord.caller()}`,
+    },
   }).pipe(
     Effect.mapError(
       (cause) => new Error(`could not start ${Product.name} ${version}: ${errorMessage(cause.cause ?? cause)}`),

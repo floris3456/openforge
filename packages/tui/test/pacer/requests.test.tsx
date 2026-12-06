@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test"
+import { heapStats } from "bun:jsc"
 import type { PacerRequest, SessionMessageInfo } from "@opencode/client"
 import { TextAttributes, TextRenderable, type Renderable } from "@opentui/core"
 import { Show } from "solid-js"
@@ -772,6 +773,21 @@ describe("a held list while the tab is closed", () => {
     for (let index = 0; index < held; index++) setup.app.mockInput.pressArrow("down")
     await until(() => setup.pacer.page(CHAT, "all")!.items.length > held, 5_000, "the next page")
     expect(ids(setup)).toEqual(setup.fake.requests[CHAT]!.slice(0, ids(setup).length).map((item) => item.id))
+  })
+
+  test("what changed in a request, once let go, leaves nothing behind", async () => {
+    // Every key ever set in a Solid store keeps a signal after it is deleted: two functions for each answer read.
+    await using setup = await requestsTab({ delay: 0 })
+    // Past the 200 answers held, each one read lets the oldest go.
+    for (let index = 0; index < 300; index++) await setup.pacer.prompt(`req_warm${index}`)
+    const functions = () => {
+      Bun.gc(true)
+      return heapStats().objectTypeCounts.Function ?? 0
+    }
+    const before = functions()
+    for (let index = 0; index < 2_000; index++) await setup.pacer.prompt(`req_other${index}`)
+    setup.fake.calls.length = 0
+    expect(functions() - before).toBeLessThan(200)
   })
 
   test("the list stays whole while the tab is open, and is held to its bound again once it closes", async () => {

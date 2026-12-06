@@ -26,6 +26,7 @@ import { ShellResult } from "../../shell/result.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 import { SubagentJob } from "../subagent-job.js"
 import { SessionOpenQuestions } from "../open-questions.js"
+import { RestartNote } from "./restart-note.js"
 
 const CONTINUE_AFTER_SERVER_RESTART =
   "The server restarted while you were working. Continue from where you left off without repeating completed work."
@@ -115,12 +116,14 @@ export const layer = (options?: Options) =>
           yield* bus.publish(SessionEvent.Execution.Failed, { sessionID, error: RESUME_EXHAUSTED }, release(sessionID))
           return false
         }
-        yield* bus.publish(SessionEvent.Synthetic, {
-          sessionID,
-          text: CONTINUE_AFTER_SERVER_RESTART,
-          description: "Continuing after restart",
-          metadata: { notice: "restart" },
-        })
+        // openforge: only when the model sees something of the step the restart cut (`RestartNote`).
+        if (yield* RestartNote.owed(store, sessionID))
+          yield* bus.publish(SessionEvent.Synthetic, {
+            sessionID,
+            text: CONTINUE_AFTER_SERVER_RESTART,
+            description: "Continuing after restart",
+            metadata: { notice: "restart" },
+          })
         return true
       })
 

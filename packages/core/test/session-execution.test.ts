@@ -4,6 +4,7 @@ import { AIError, TransportError } from "@opencode/ai/effect"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { Instance } from "@opencode/core/instance/service"
@@ -12,8 +13,10 @@ import { JobTable } from "@opencode/core/job/sql"
 import { KV } from "@opencode/core/kv"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
+import { Model } from "@opencode/core/model"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
+import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
@@ -22,7 +25,8 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionRunner } from "@opencode/core/session/runner/index"
-import { SessionInboxTable, SessionTable } from "@opencode/core/session/sql"
+import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
+import { SessionInboxTable, SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { Shell } from "@opencode/core/shell"
 import { ShellRunner } from "@opencode/core/shell/runner"
@@ -33,7 +37,22 @@ import { VideoID } from "@opencode/schema/generate"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { tmpdirScoped } from "./fixture/tmpdir"
-import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Schedule, Scope, Stream } from "effect"
+import {
+  Cause,
+  Clock,
+  Context,
+  DateTime,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Logger,
+  Schedule,
+  Schema,
+  Scope,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
 import fs from "fs"
@@ -76,6 +95,7 @@ describe("SessionExecution lifecycle", () => {
       const idle = Session.ID.make("ses_recover_idle")
       yield* seedSessions(database, [parent])
       yield* seedSessions(database, [child, idle], { parent_id: parent })
+      yield* seedCutStep(database, child)
       const scope = yield* Scope.fork(yield* Effect.scope)
       const running = yield* Deferred.make<void>()
       const before = yield* buildExecution(scope, () =>
@@ -439,6 +459,7 @@ describe("SessionExecution lifecycle", () => {
       const first = Session.ID.make("ses_resume_first")
       const second = Session.ID.make("ses_resume_second")
       yield* seedSessions(database, [first, second], { time_suspended: Date.now() })
+      yield* Effect.forEach([first, second], (sessionID) => seedCutStep(database, sessionID), { discard: true })
 
       const drained: string[] = []
       const bothDraining = yield* Deferred.make<void>()
@@ -478,6 +499,80 @@ describe("SessionExecution lifecycle", () => {
       expect(drained.length).toBe(2)
       expect(continued.length).toBe(2)
       yield* Scope.close(scope, Exit.void)
+    }),
+  )
+
+  // openforge (task apmvv0k2x7qw): a step cut before it wrote anything the model sees goes again as it was sent, so its
+  // provider reads that request's cache whole; the note would only change its end.
+  it.effect("adds the restart note only when the model sees something of the step the restart cut", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const store = yield* SessionStore.Service
+      const chats = {
+        // Thinking is replayed only once the model moved on to output.
+        thinking: { messages: [prompt(), ranStep(), cutStep([thought()])], note: false },
+        // Cut before its first token, or between two steps.
+        unstarted: { messages: [prompt(), ranStep()], note: false },
+        // Its call was still streaming: a call that never ran is dropped.
+        streaming: { messages: [prompt(), cutStep([thought(), streamingCall()])], note: false },
+        wrote: { messages: [prompt(), ranStep(), cutStep([thought(), said("Half of the fix")])], note: true },
+        stopped: { messages: [prompt(), stoppedStep()], note: true },
+        // A second restart before the step went again: the model already has its note.
+        noted: { messages: [prompt(), cutStep([said("Half of the fix")]), restartNote()], note: false },
+      }
+      const sessionIDs = Object.keys(chats).map((name) => Session.ID.make(`ses_note_${name}`))
+      yield* seedSessions(database, sessionIDs, { time_suspended: Date.now() })
+      yield* Effect.forEach(Object.values(chats), (chat, index) =>
+        Effect.forEach(chat.messages, (message) => record(database, sessionIDs[index]!, message), { discard: true }),
+      )
+      const requests = Effect.forEach(sessionIDs, (sessionID) =>
+        store.context(sessionID).pipe(
+          Effect.orDie,
+          Effect.map((messages) => toLLMMessages(messages, stepModel)),
+        ),
+      )
+      const before = yield* requests
+
+      const drained: Session.ID[] = []
+      const allDraining = yield* Deferred.make<void>()
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const context = yield* buildExecution(scope, ({ sessionID }) =>
+        Effect.sync(() => {
+          drained.push(sessionID)
+          if (drained.length === sessionIDs.length) Deferred.doneUnsafe(allDraining, Effect.void)
+        }),
+      )
+      const execution = Context.get(context, SessionExecution.Service)
+      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
+      yield* Deferred.await(allDraining)
+      yield* Effect.forEach(sessionIDs, execution.awaitIdle, { discard: true })
+
+      // Every cut step goes again, with or without the note; `noted` keeps the one it had.
+      expect(drained.toSorted()).toEqual(sessionIDs.toSorted())
+      const notes = yield* Effect.forEach(sessionIDs, (sessionID) =>
+        store.context(sessionID).pipe(
+          Effect.orDie,
+          Effect.map(
+            (messages) =>
+              messages.filter((message) => message.type === "synthetic" && message.metadata?.notice === "restart")
+                .length,
+          ),
+        ),
+      )
+      expect(Object.fromEntries(Object.keys(chats).map((name, index) => [name, notes[index]]))).toEqual({
+        thinking: 0,
+        unstarted: 0,
+        streaming: 0,
+        wrote: 1,
+        stopped: 1,
+        noted: 1,
+      })
+      // Without the note the model is sent what the cut step was sent.
+      const after = yield* requests
+      Object.values(chats).forEach((chat, index) => {
+        if (!chat.note) expect(after[index]).toEqual(before[index]!)
+      })
     }),
   )
 
@@ -943,6 +1038,7 @@ describe("SessionRestart background recovery", () => {
       const bus = yield* Bus.Service
       const parent = Session.ID.make("ses_background_claimed_parent")
       yield* seedSessions(database, [parent], { time_suspended: Date.now() })
+      yield* seedCutStep(database, parent)
       yield* seedBackground(jobs, parent, [{ id: "call-claimed-shell", shellID: "sh_claimed", command: "sleep 60" }])
 
       const observed = yield* Deferred.make<string[]>()
@@ -1112,6 +1208,7 @@ describe("SessionRestart background recovery", () => {
               time_suspended: Date.now(),
               resume_attempts: resumeAttempts,
             })
+            yield* seedCutStep(database, child)
             const shell = seedBackground(jobs, child, [
               { id: "call-child-shell", shellID: "sh_child", command: "sleep 60" },
             ])
@@ -1398,6 +1495,7 @@ describe("SessionRestart background recovery", () => {
       yield* seedSessions(database, [parent])
       yield* seedSessions(database, [child], { parent_id: parent })
       yield* seedSessions(database, [root], { time_suspended: Date.now() })
+      yield* seedCutStep(database, root)
       yield* jobs.start({
         id: child,
         type: "subagent",
@@ -1552,6 +1650,7 @@ describe("SessionRestart background recovery", () => {
           Session.ID.make("ses_subagent_budget_child_2"),
         ]
         yield* seedSessions(database, [parent], { time_suspended: Date.now(), resume_attempts: resumeAttempts })
+        yield* seedCutStep(database, parent)
         yield* seedSessions(database, children, { parent_id: parent })
         const complete = yield* Deferred.make<string>()
         for (const child of children) {
@@ -1679,6 +1778,7 @@ describe("SessionRestart background recovery", () => {
       const parent = Session.ID.make("ses_restart_order_parent")
       const child = Session.ID.make("ses_restart_order_child")
       yield* seedSessions(database, [parent], { time_suspended: Date.now(), resume_attempts: 1 })
+      yield* seedCutStep(database, parent)
       yield* seedSessions(database, [child], { parent_id: parent, time_suspended: Date.now() })
       yield* jobs.start({
         id: child,
@@ -1962,6 +2062,136 @@ function seedSessions(
       )
       .run()
       .pipe(Effect.orDie)
+  })
+}
+
+const stepModel = { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }
+const encodeMessage = Schema.encodeSync(SessionMessage.Info)
+
+/** A message at the chat's next sequence, as a step records one. */
+function record(database: Database.Service["Service"], sessionID: Session.ID, message: SessionMessage.Info) {
+  return Effect.gen(function* () {
+    const seq = (yield* Bus.latestSequence(database.db, sessionID)) + 1
+    yield* Bus.reserveSequence(database.db, sessionID, seq)
+    const { id: _, type, ...data } = encodeMessage(message)
+    yield* database.db
+      .insert(SessionMessageTable)
+      .values({ id: message.id, session_id: sessionID, type, seq, time_created: 0, data })
+      .run()
+      .pipe(Effect.orDie)
+  })
+}
+
+function prompt() {
+  return SessionMessage.User.make({
+    id: SessionMessage.ID.create(),
+    type: "user",
+    text: "Fix the build",
+    time: { created: DateTime.makeUnsafe(0) },
+  })
+}
+
+function step(
+  content: ReadonlyArray<SessionMessage.AssistantContent>,
+  end: Pick<SessionMessage.Assistant, "finish" | "error"> = {},
+) {
+  return SessionMessage.Assistant.make({
+    id: SessionMessage.ID.create(),
+    type: "assistant",
+    agent: Agent.ID.make("build"),
+    model: stepModel,
+    content,
+    ...end,
+    time: {
+      created: DateTime.makeUnsafe(0),
+      ...(end.finish || end.error ? { completed: DateTime.makeUnsafe(1) } : {}),
+    },
+  })
+}
+
+/** A step whose call ran and returned, ended for its tools. */
+function ranStep() {
+  return step(
+    [
+      SessionMessage.AssistantTool.make({
+        type: "tool",
+        id: "call_read",
+        name: "read",
+        state: {
+          status: "completed",
+          input: { path: "build.log" },
+          content: [{ type: "text", text: "error at line 3" }],
+        },
+        time: { created: DateTime.makeUnsafe(0), ran: DateTime.makeUnsafe(0), completed: DateTime.makeUnsafe(1) },
+      }),
+    ],
+    { finish: "tool-calls" },
+  )
+}
+
+/** A step the restart cut mid-stream: it never ended. */
+function cutStep(content: ReadonlyArray<SessionMessage.AssistantContent>) {
+  return step(content)
+}
+
+/** A turn whose step the restart cut after it wrote, so its resume owes the model the restart note. */
+function seedCutStep(database: Database.Service["Service"], sessionID: Session.ID) {
+  return Effect.forEach(
+    [prompt(), cutStep([said("Half of the fix")])],
+    (message) => record(database, sessionID, message),
+    {
+      discard: true,
+    },
+  )
+}
+
+/** A step a stop interrupted while its call ran. */
+function stoppedStep() {
+  return step(
+    [
+      SessionMessage.AssistantTool.make({
+        type: "tool",
+        id: "call_make",
+        name: "shell",
+        state: {
+          status: "error",
+          input: { command: "make" },
+          error: { type: "aborted", message: "Tool execution interrupted" },
+        },
+        time: { created: DateTime.makeUnsafe(0), ran: DateTime.makeUnsafe(0), completed: DateTime.makeUnsafe(1) },
+      }),
+    ],
+    { error: { type: "aborted", message: "Step interrupted" } },
+  )
+}
+
+function thought() {
+  return SessionMessage.AssistantReasoning.make({ type: "reasoning", text: "The log comes first." })
+}
+
+function said(text: string) {
+  return SessionMessage.AssistantText.make({ type: "text", text })
+}
+
+function streamingCall() {
+  return SessionMessage.AssistantTool.make({
+    type: "tool",
+    id: "call_stream",
+    name: "read",
+    state: { status: "streaming", input: '{"path":"bui' },
+    time: { created: DateTime.makeUnsafe(0) },
+  })
+}
+
+function restartNote() {
+  return SessionMessage.Synthetic.make({
+    id: SessionMessage.ID.create(),
+    type: "synthetic",
+    text: "The server restarted while you were working. Continue from where you left off without repeating completed work.",
+    description: "Continuing after restart",
+    metadata: { notice: "restart" },
+    reminder: true,
+    time: { created: DateTime.makeUnsafe(0) },
   })
 }
 

@@ -25,6 +25,12 @@ export const RequestsQuery = Schema.Struct({
   limit: Schema.optional(
     Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(500)),
   ).annotate({ description: "Rows per page; 50 when omitted." }),
+  after: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "A request this list answered before: only the requests CLIProxyPacer stored after it, to keep a held list current. The answer names it as `after` when the read could start there; otherwise it is the first page. Not with `cursor`.",
+    }),
+  ),
 }).annotate({ identifier: "Pacer.RequestsQuery" })
 
 /** A field passed on to CLIProxyPacer as given; CLIProxyPacer checks it. */

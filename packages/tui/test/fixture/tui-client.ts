@@ -181,6 +181,9 @@ export function createFetch(override?: FetchHandler, events?: ReturnType<typeof 
       })
     if (url.pathname === "/api/form")
       return json({ location: { directory, project: { id: "proj_test", directory: worktree } }, data: [] })
+    // A service older than the lists of every location's pending permissions and forms: they are read per location.
+    if (url.pathname === "/api/experimental/permission/request" || url.pathname === "/api/experimental/form")
+      return new Response(null, { status: 404 })
     if (/^\/api\/session\/[^/]+\/permission$/.test(url.pathname)) return json({ data: [] })
     if (/^\/api\/session\/[^/]+\/form$/.test(url.pathname)) return json({ data: [] })
     if (/^\/api\/experimental\/session\/[^/]+\/terminal$/.test(url.pathname)) return json({ data: [] })

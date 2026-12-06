@@ -313,6 +313,8 @@ import type {
   ExperimentalPacerNoticesListOutput,
   ExperimentalPacerNoticesDismissInput,
   ExperimentalPacerNoticesDismissOutput,
+  ExperimentalPermissionRequestListOutput,
+  ExperimentalFormListOutput,
   ExperimentalUpdateGetOutput,
   ExperimentalUpdateSetInput,
   ExperimentalUpdateSetOutput,
@@ -1969,7 +1971,7 @@ const EndpointExperimentalPacerChatRequests =
     preserveEffect<ExperimentalPacerChatRequestsOutput>()(
       raw["pacer.chat.requests"]({
         params: { sessionID: input["sessionID"] },
-        query: { filter: input["filter"], cursor: input["cursor"], limit: input["limit"] },
+        query: { filter: input["filter"], cursor: input["cursor"], limit: input["limit"], after: input["after"] },
       }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
@@ -2066,6 +2068,22 @@ const EndpointExperimentalPacerNoticesDismiss =
         Effect.map((value) => value.data),
       ),
     )
+
+const EndpointExperimentalPermissionRequestList = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalPermissionRequestListOutput>()(
+    raw["permission.request.list"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalFormList = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalFormListOutput>()(
+    raw["form.list"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
 
 const EndpointExperimentalUpdateGet = (raw: RawClient["server.experimental"]) => () =>
   preserveEffect<ExperimentalUpdateGetOutput>()(
@@ -2297,6 +2315,8 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     badges: EndpointExperimentalPacerBadges(raw),
     notices: { list: EndpointExperimentalPacerNoticesList(raw), dismiss: EndpointExperimentalPacerNoticesDismiss(raw) },
   },
+  permission: { request: { list: EndpointExperimentalPermissionRequestList(raw) } },
+  form: { list: EndpointExperimentalFormList(raw) },
   update: { get: EndpointExperimentalUpdateGet(raw), set: EndpointExperimentalUpdateSet(raw) },
   machine: {
     list: EndpointExperimentalMachineList(raw),

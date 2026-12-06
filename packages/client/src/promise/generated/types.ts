@@ -2865,7 +2865,7 @@ export type AttentionOccurrence = {
   focused: boolean
 }
 
-export type PacerRequests = { items: Array<PacerRequest>; cursor?: string; asOf: number }
+export type PacerRequests = { items: Array<PacerRequest>; cursor?: string; after?: string; asOf: number }
 
 export type PacerPromptChange = {
   request: PacerRequest
@@ -5641,6 +5641,7 @@ export type ExperimentalPacerChatRequestsInput = {
   readonly filter?: ("all" | "misses") | undefined
   readonly cursor?: string | undefined
   readonly limit?: number | undefined
+  readonly after?: string | undefined
 }
 
 export type ExperimentalPacerChatRequestsOutput = { data: PacerRequests }["data"]
@@ -5686,6 +5687,10 @@ export type ExperimentalPacerNoticesListOutput = { data: Array<PacerNotice> }["d
 export type ExperimentalPacerNoticesDismissInput = { readonly requestID: string }
 
 export type ExperimentalPacerNoticesDismissOutput = { data: true }["data"]
+
+export type ExperimentalPermissionRequestListOutput = { data: Array<PermissionRequest> }["data"]
+
+export type ExperimentalFormListOutput = { data: Array<FormInfo> }["data"]
 
 export type ExperimentalUpdateGetOutput = { data: AutoUpdateStatus }["data"]
 

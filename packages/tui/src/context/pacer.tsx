@@ -52,8 +52,13 @@ export type PacerFilter = "all" | "misses"
 
 /** Chats whose view and pages stay held once they are no longer shown, to show them at once on going back. */
 const HELD_CHATS = 8
-/** What-changed answers held, by request ID. */
+/** What-changed answers held, by request ID, besides those of the misses the held pages list. */
 const HELD_PROMPTS = 200
+/**
+ * A held first page read again starts at its newest row this much older than its newest: CPP may refine a request's
+ * verdict and cause just after listing it, so the rows of the last minute are read again with the new ones.
+ */
+const REFINED = 60_000
 /** What-changed reads ahead at once; a first page's newest row and one asked for now may run beside them. */
 const PROMPT_READS = 3
 /** Cache notices held, newest first: as many as the service holds. */
@@ -346,7 +351,9 @@ function createPacer(input: { clock: Clock }) {
       setStore("chats", view.sessionID, "view", { value: view, epoch })
     })
 
-  // One read of a first page at a time per chat and filter, and at most one waiting behind it.
+  // One read of a first page at a time per chat and filter, and at most one waiting behind it. A page held since CPP
+  // last came back is kept current with the rows CPP stored after one of its own (task 2gxea2qs4gy6): the service
+  // answers them as `after`, or the first page when it can't (an older service, a row it no longer holds).
   const firstReads = new Map<string, { again: boolean }>()
   const readFirst = (sessionID: string, filter: PacerFilter) => {
     const key = `${sessionID} ${filter}`
@@ -358,8 +365,11 @@ function createPacer(input: { clock: Clock }) {
     const entry = { again: false }
     firstReads.set(key, entry)
     const epoch = store.epoch
+    const held = store.chats[sessionID]?.pages[filter]
+    const after =
+      held && held.epoch === epoch ? held.items.find((item) => item.at <= held.items[0]!.at - REFINED)?.id : undefined
     void client.api.experimental.pacer.chat
-      .requests({ sessionID, filter })
+      .requests({ sessionID, filter, ...(after === undefined ? {} : { after }) })
       .then(
         (page) => applyFirst(sessionID, filter, page, epoch),
         (error: unknown) => {
@@ -376,7 +386,11 @@ function createPacer(input: { clock: Clock }) {
     const chat = store.chats[sessionID]
     if (!chat) return
     const current = chat.pages[filter]
-    const page = { ...mergeFirst(current && unwrap(current), fresh), epoch }
+    const merged =
+      fresh.after !== undefined && current
+        ? mergeAfter(unwrap(current), fresh)
+        : mergeFirst(current && unwrap(current), fresh)
+    const page = { ...merged, epoch }
     const misses = chat.pages.misses
     const missIDs = new Set(misses?.items.map((item) => item.id))
     batch(() => {
@@ -521,9 +535,7 @@ function createPacer(input: { clock: Clock }) {
         batch(() => {
           setStore("prompts", requestID, change)
           promptOrder.push(requestID)
-          promptOrder
-            .splice(0, Math.max(0, promptOrder.length - HELD_PROMPTS))
-            .forEach((old) => setStore("prompts", old, undefined!))
+          forgetPrompts()
         })
         return change
       },
@@ -541,6 +553,24 @@ function createPacer(input: { clock: Clock }) {
         pump()
       })
     return read
+  }
+  // A request's prompt never changes, so what changed in a miss a held page lists stays held as long as the page is:
+  // it was read again each time the misses' page was, once 200 newest rows read ahead had pushed it out (task
+  // 2gxea2qs4gy6). The others go oldest read first, past HELD_PROMPTS of them.
+  const forgetPrompts = () => {
+    if (promptOrder.length <= HELD_PROMPTS) return
+    const listed = new Set(
+      Object.values(store.chats).flatMap((chat) =>
+        [...(chat.pages.all?.items ?? []), ...(chat.pages.misses?.items ?? [])].flatMap((item) =>
+          item.miss ? [item.id] : [],
+        ),
+      ),
+    )
+    const others = promptOrder.filter((requestID) => !listed.has(requestID))
+    const forgotten = new Set(others.slice(0, Math.max(0, others.length - HELD_PROMPTS)))
+    if (forgotten.size === 0) return
+    promptOrder.splice(0, promptOrder.length, ...promptOrder.filter((requestID) => !forgotten.has(requestID)))
+    forgotten.forEach((requestID) => setStore("prompts", requestID, undefined!))
   }
   /** What changed in a request: held at once, else read now, beside the reads ahead; its answer is then held. */
   const prompt = (requestID: string): Promise<PacerPromptChange | null> => {
@@ -681,6 +711,21 @@ export function mergeFirst(
   const tail = held.items.filter((item) => !ids.has(item.id))
   if (tail.length === 0) return { items: fresh.items, cursor: fresh.cursor, asOf: fresh.asOf }
   return { items: [...fresh.items, ...tail], cursor: held.cursor, asOf: fresh.asOf }
+}
+
+/**
+ * The requests CPP stored after a held page's row (`after`) over that page: the rows read again replace theirs, the new
+ * ones go where their time puts them, and the page keeps its cursor. More than a page of them is a first page anew:
+ * the rows between it and the held ones weren't read.
+ */
+export function mergeAfter(
+  held: { readonly items: readonly PacerRequest[]; readonly cursor?: string },
+  fresh: PacerRequests,
+) {
+  if (fresh.cursor !== undefined) return { items: fresh.items, cursor: fresh.cursor, asOf: fresh.asOf }
+  const ids = new Set(fresh.items.map((item) => item.id))
+  const items = [...fresh.items, ...held.items.filter((item) => !ids.has(item.id))].toSorted((a, b) => b.at - a.at)
+  return { items, cursor: held.cursor, asOf: fresh.asOf }
 }
 
 export type Pacer = ReturnType<typeof createPacer>

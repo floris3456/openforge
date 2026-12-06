@@ -319,6 +319,8 @@ import type {
   ExperimentalPacerNoticesListOutput,
   ExperimentalPacerNoticesDismissInput,
   ExperimentalPacerNoticesDismissOutput,
+  ExperimentalPermissionRequestListOutput,
+  ExperimentalFormListOutput,
   ExperimentalUpdateGetOutput,
   ExperimentalUpdateSetInput,
   ExperimentalUpdateSetOutput,
@@ -2044,7 +2046,12 @@ export function make(options: ClientOptions) {
               {
                 method: "GET",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/requests`,
-                query: { filter: input["filter"], cursor: input["cursor"], limit: input["limit"] },
+                query: {
+                  filter: input["filter"],
+                  cursor: input["cursor"],
+                  limit: input["limit"],
+                  after: input["after"],
+                },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 503],
                 empty: false,
@@ -2174,6 +2181,34 @@ export function make(options: ClientOptions) {
               requestOptions,
             ).then((value) => value.data),
         },
+      },
+      permission: {
+        request: {
+          list: (requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPermissionRequestListOutput }>(
+              {
+                method: "GET",
+                path: `/api/experimental/permission/request`,
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+        },
+      },
+      form: {
+        list: (requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalFormListOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/form`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
       },
       update: {
         get: (requestOptions?: RequestOptions) =>

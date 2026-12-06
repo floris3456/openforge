@@ -2832,6 +2832,7 @@ export type ExperimentalPacerChatRequestsInput = {
   readonly filter?: Pacer.Filter | undefined
   readonly cursor?: string | undefined
   readonly limit?: number | undefined
+  readonly after?: string | undefined
 }
 export type ExperimentalPacerChatRequestsOutput = Pacer.Requests
 export type ExperimentalPacerChatRequestsOperation<E = never> = (
@@ -2901,6 +2902,15 @@ export type ExperimentalPacerNoticesDismissOutput = true
 export type ExperimentalPacerNoticesDismissOperation<E = never> = (
   input: ExperimentalPacerNoticesDismissInput,
 ) => Effect.Effect<ExperimentalPacerNoticesDismissOutput, E>
+
+export type ExperimentalPermissionRequestListOutput = ReadonlyArray<Permission.Request>
+export type ExperimentalPermissionRequestListOperation<E = never> = () => Effect.Effect<
+  ExperimentalPermissionRequestListOutput,
+  E
+>
+
+export type ExperimentalFormListOutput = ReadonlyArray<Form.Info>
+export type ExperimentalFormListOperation<E = never> = () => Effect.Effect<ExperimentalFormListOutput, E>
 
 export type ExperimentalUpdateGetOutput = {
   readonly enabled: boolean
@@ -3194,6 +3204,8 @@ export interface ExperimentalApi<E = never> {
       readonly dismiss: ExperimentalPacerNoticesDismissOperation<E>
     }
   }
+  readonly permission: { readonly request: { readonly list: ExperimentalPermissionRequestListOperation<E> } }
+  readonly form: { readonly list: ExperimentalFormListOperation<E> }
   readonly update: { readonly get: ExperimentalUpdateGetOperation<E>; readonly set: ExperimentalUpdateSetOperation<E> }
   readonly machine: {
     readonly list: ExperimentalMachineListOperation<E>

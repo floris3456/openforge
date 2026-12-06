@@ -12,7 +12,8 @@ export const makeService = Effect.gen(function* () {
     status: Effect.map(Effect.all([continuity.status, shells.runners]), ([status, runners]) => ({
       data: { ...status, runners },
     })),
-    pause: (timeout: number | undefined) => Effect.map(continuity.pause({ timeout }), (data) => ({ data })),
+    pause: (input: { readonly timeout?: number; readonly version?: string }) =>
+      Effect.map(continuity.pause(input), (data) => ({ data })),
     resume: Effect.map(continuity.resume, (data) => ({ data })),
   }
 })

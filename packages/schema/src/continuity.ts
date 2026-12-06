@@ -29,6 +29,8 @@ export const Runner = Schema.Struct({
 export interface Status extends Schema.Schema.Type<typeof Status> {}
 export const Status = Schema.Struct({
   state: State,
+  /** openforge: the release a pause in progress, or the pause it ended in, is for, when the switch named it. */
+  version: Schema.String.pipe(optional),
   /** The service started paused; writes are refused until it is resumed. */
   startedPaused: Schema.Boolean,
   /** When a pause in progress gives up, in epoch milliseconds. */
@@ -51,9 +53,12 @@ export type PauseResult = typeof PauseResult.Type
 
 const Pausing = ephemeral({
   type: "service.pausing",
-  schema: { deadline: Schema.Finite, waiting: Schema.Array(Work) },
+  schema: { deadline: Schema.Finite, waiting: Schema.Array(Work), version: Schema.String.pipe(optional) },
 })
-const Paused = ephemeral({ type: "service.paused", schema: { rested: Schema.Array(SessionID) } })
+const Paused = ephemeral({
+  type: "service.paused",
+  schema: { rested: Schema.Array(SessionID), version: Schema.String.pipe(optional) },
+})
 const Expired = ephemeral({ type: "service.pause.expired", schema: { waiting: Schema.Array(Work) } })
 const Resumed = ephemeral({ type: "service.resumed", schema: {} })
 

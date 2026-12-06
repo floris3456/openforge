@@ -1444,6 +1444,7 @@ export type PermissionRuleset = Array<PermissionRule>
 
 export type ContinuityStatus = {
   state: ContinuityState
+  version?: string
   startedPaused: boolean
   deadline?: number
   waiting: Array<ContinuityWork>
@@ -2555,7 +2556,7 @@ export type ServicePausing = {
   metadata?: { [x: string]: any }
   type: "service.pausing"
   location?: LocationRef
-  data: { deadline: number; waiting: Array<ContinuityWork> }
+  data: { deadline: number; waiting: Array<ContinuityWork>; version?: string }
 }
 
 export type ServicePaused = {
@@ -2564,7 +2565,7 @@ export type ServicePaused = {
   metadata?: { [x: string]: any }
   type: "service.paused"
   location?: LocationRef
-  data: { rested: Array<SessionID> }
+  data: { rested: Array<SessionID>; version?: string }
 }
 
 export type ServicePauseExpired = {
@@ -5530,7 +5531,10 @@ export type ExperimentalJobCancelOutput = void
 
 export type ExperimentalServiceStatusOutput = { data: ContinuityStatus }["data"]
 
-export type ExperimentalServicePauseInput = { readonly timeout?: number | undefined }
+export type ExperimentalServicePauseInput = {
+  readonly timeout?: number | undefined
+  readonly version?: string | undefined
+}
 
 export type ExperimentalServicePauseOutput = { data: ContinuityPauseResult }["data"]
 

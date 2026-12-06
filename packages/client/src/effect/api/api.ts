@@ -2593,6 +2593,7 @@ export type ExperimentalJobCancelOperation<E = never> = (
 
 export type ExperimentalServiceStatusOutput = {
   readonly state: "running" | "pausing" | "paused"
+  readonly version?: string | undefined
   readonly startedPaused: boolean
   readonly deadline?: number | undefined
   readonly waiting: ReadonlyArray<{
@@ -2608,7 +2609,10 @@ export type ExperimentalServiceStatusOutput = {
 }
 export type ExperimentalServiceStatusOperation<E = never> = () => Effect.Effect<ExperimentalServiceStatusOutput, E>
 
-export type ExperimentalServicePauseInput = { readonly timeout?: number | undefined }
+export type ExperimentalServicePauseInput = {
+  readonly timeout?: number | undefined
+  readonly version?: string | undefined
+}
 export type ExperimentalServicePauseOutput =
   | { readonly paused: true; readonly rested: ReadonlyArray<Session.ID> }
   | {
@@ -2625,6 +2629,7 @@ export type ExperimentalServicePauseOperation<E = never> = (
 
 export type ExperimentalServiceResumeOutput = {
   readonly state: "running" | "pausing" | "paused"
+  readonly version?: string | undefined
   readonly startedPaused: boolean
   readonly deadline?: number | undefined
   readonly waiting: ReadonlyArray<{

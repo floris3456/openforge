@@ -68,11 +68,12 @@ export type DataSessionStatus = "idle" | "running"
 export type DataPendingStatus = "starting" | "steering" | "stranded" | "queued"
 /**
  * A release switch under way on the service: `pausing` while its chats come to rest, with what it still waits for,
- * and `paused` once they rest, until a release resumes them.
+ * and `paused` once they rest, until a release resumes them. `version` is the release the switch moves to, when it
+ * named it.
  */
 export type DataServicePause =
-  | { readonly state: "pausing"; readonly waiting: ReadonlyArray<ContinuityWork> }
-  | { readonly state: "paused" }
+  | { readonly state: "pausing"; readonly waiting: ReadonlyArray<ContinuityWork>; readonly version?: string }
+  | { readonly state: "paused"; readonly version?: string }
 type OpenCodeEventMap = { [Type in OpenCodeEvent["type"]]: Extract<OpenCodeEvent, { type: Type }> }
 
 export type CreateDataInput = {
@@ -576,8 +577,8 @@ export function createData(config: CreateDataInput) {
             status.state === "running"
               ? undefined
               : status.state === "pausing"
-                ? { state: "pausing", waiting: status.waiting }
-                : { state: "paused" },
+                ? { state: "pausing", waiting: status.waiting, version: status.version }
+                : { state: "paused", version: status.version },
           ),
         // A release from before 0.0.2 has no pause.
         () => settle(undefined),
@@ -910,10 +911,10 @@ export function createData(config: CreateDataInput) {
   function handleEvent(event: OpenCodeEvent) {
     switch (event.type) {
       case "service.pausing":
-        notePause({ state: "pausing", waiting: event.data.waiting })
+        notePause({ state: "pausing", waiting: event.data.waiting, version: event.data.version })
         return
       case "service.paused":
-        notePause({ state: "paused" })
+        notePause({ state: "paused", version: event.data.version })
         return
       case "service.pause.expired":
       case "service.resumed":

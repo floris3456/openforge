@@ -7,7 +7,7 @@ import { shows, words } from "./fixture/wait"
 // A service that can go away and come back paused, as during a release switch. `next` resolves at its next request
 // for `path`.
 function service() {
-  const state = { down: false, pause: "running" as "running" | "paused" }
+  const state = { down: false, pause: "running" as "running" | "paused", version: undefined as string | undefined }
   const waiting = new Set<{ readonly path: string; readonly heard: () => void }>()
   return {
     state,
@@ -27,7 +27,14 @@ function service() {
       if (url.pathname === "/api/event" && state.down) return new Response(null, { status: 503 })
       if (url.pathname === "/api/experimental/service/status")
         return json({
-          data: { state: state.pause, startedPaused: state.pause === "paused", waiting: [], rested: [], active: [] },
+          data: {
+            state: state.pause,
+            version: state.version,
+            startedPaused: state.pause === "paused",
+            waiting: [],
+            rested: [],
+            active: [],
+          },
         })
       // The update dialog names the chats a switch waits for; the notice counts them only.
       if (url.pathname === "/api/session/ses_busy")
@@ -71,8 +78,11 @@ test("a switch shows a short notice instead of the full-screen reconnect, until 
   setup.events.disconnect()
   await retried
   await setup.renderOnce()
+  // While it is away the notice says so, and that the screen comes back by itself: 0.0.115's switch stopped the service
+  // for 32 s, and a screen that only said it was updating was quit as dead.
   const during = words(setup)
-  expect(during).toContain("Updating to a new openforge release")
+  expect(during).toContain("The service is restarting on a new openforge release · this screen reconnects by itself")
+  expect(during).not.toContain("Updating to")
   expect(overlay(during)).toBe(false)
 
   // The new release comes up paused, then resumes. The stream reaches it and the screen reads its pause.
@@ -86,6 +96,47 @@ test("a switch shows a short notice instead of the full-screen reconnect, until 
   await shows(setup, (frame) => !frame.includes("Updating to"))
   expect(overlay(setup.captureCharFrame())).toBe(false)
 }, 15_000)
+
+test.each([120, 40])(
+  "a switch that names its release says so, and while the service is away that it reconnects, at %i columns",
+  async (width) => {
+    const fake = service()
+    await using setup = await createAppFixture({ width, height: 24, fetch: fake.fetch })
+    await setup.ready
+    await setup.waitForFrame((frame) => frame.includes("Ask anything"))
+    setup.events.emit(event("service.pausing", { deadline: Date.now() + 120_000, waiting: work, version: "0.1.1" }))
+    await shows(setup, (frame) =>
+      frame.includes(width > 60 ? "Updating to openforge 0.1.1 · waiting for 1 chat" : "Updating to openforge 0.1.1"),
+    )
+    setup.events.emit(event("service.paused", { rested: ["ses_busy"], version: "0.1.1" }))
+
+    fake.state.down = true
+    fake.state.pause = "paused"
+    const retried = fake.next("/api/event")
+    setup.events.disconnect()
+    await retried
+    await setup.renderOnce()
+    const away = rows(setup).filter((line) => line.includes("restarting"))
+    // One row: the whole line when it fits, else the short one; never wrapped.
+    expect(away).toHaveLength(1)
+    expect(away[0]).toContain(
+      width > 60
+        ? "The service is restarting on openforge 0.1.1 · this screen reconnects by itself"
+        : "Service restarting · will reconnect",
+    )
+    expect(overlay(words(setup))).toBe(false)
+
+    // The new release comes up paused: its status names no release, the screen is back and says it updates.
+    const read = fake.next("/api/experimental/service/status")
+    fake.state.down = false
+    await read
+    await shows(
+      setup,
+      (frame) => frame.includes("Updating to a new openforge release") && !frame.includes("restarting"),
+    )
+  },
+  15_000,
+)
 
 test("without a switch, losing the service still shows the full-screen reconnect", async () => {
   const fake = service()

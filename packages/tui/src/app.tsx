@@ -14,6 +14,7 @@ import { ExitProvider, useExit } from "./context/exit"
 import { EpilogueProvider } from "./context/epilogue"
 import { epilogue, type SessionEpilogue } from "./util/presentation"
 import { Selection } from "./util/selection"
+import { createHighlightSet } from "./util/highlight-set"
 import {
   CliRenderEvents,
   createCliRenderer,
@@ -124,7 +125,7 @@ import { PanelProvider, usePanel } from "./context/panel"
 import { PacerProvider } from "./context/pacer"
 import { PacerNotices } from "./pacer/notices"
 import { SessionFrame } from "./component/session-frame"
-import { createTuiClipboard } from "./clipboard"
+import { createTuiClipboard, type OwnedClipboardService } from "./clipboard"
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
 // Longer than a release switch takes, a rollback included: a switch whose service stays away this long gets the
@@ -229,6 +230,8 @@ export type TuiInput = {
   log?: LogSink
   /** Milliseconds a write is resent while openforge switches before it is reported; 2 minutes unless a test shortens it. */
   resendLimit?: number
+  /** openforge: a clipboard in place of the desktop's and the terminal's, for tests. */
+  clipboard?: OwnedClipboardService
 }
 
 export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
@@ -335,7 +338,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
         (images) => Effect.sync(images.dispose),
       )
       const clipboard = yield* Effect.acquireRelease(
-        Effect.sync(() => createTuiClipboard(renderer)),
+        Effect.sync(() => input.clipboard ?? createTuiClipboard(renderer)),
         (clipboard) =>
           Effect.tryPromise(() => clipboard.dispose()).pipe(
             Effect.catch((error) => Effect.sync(() => log("error", "Failed to dispose TUI clipboard", { error }))),
@@ -654,16 +657,27 @@ function App() {
   const copyOnSelectEnabled = () =>
     (config.data.terminal?.copy ?? (process.platform === "win32" ? "manual" : "select")) === "select"
 
+  // openforge: several highlights at once, and a click on one puts them into the composer.
+  const highlights = createHighlightSet({
+    renderer,
+    clipboard,
+    toast,
+    enabled: () => copyOnSelectEnabled() && dialog.stack.length === 0,
+    composer: () => (dialog.stack.length === 0 ? promptRef.current : undefined),
+  })
+
   // Selection copy/dismiss must precede both app bindings and the terminal pane's raw key forwarding.
   const offSelectionKeys = keymap.intercept(
     "key",
     ({ event }) => {
+      highlights.key(event)
       Selection.handleSelectionKey(renderer, toast, event, clipboard, copyOnSelectEnabled())
     },
     { priority: 101 },
   )
   onCleanup(() => {
     offSelectionKeys()
+    highlights.dispose()
   })
 
   // Wire up console copy-to-clipboard via opentui's onCopySelection callback
@@ -1529,6 +1543,7 @@ function App() {
       flexDirection="column"
       backgroundColor={theme.background.base}
       onMouseDown={(evt) => {
+        highlights.down(evt)
         if (copyOnSelectEnabled()) return
         if (evt.button !== MouseButton.RIGHT) return
 
@@ -1536,10 +1551,12 @@ function App() {
         evt.preventDefault()
         evt.stopPropagation()
       }}
+      onMouseDrag={(event) => highlights.drag(event)}
       onMouseUp={(event) => {
+        if (highlights.up(event)) return
         const url = clickedLink(renderer, event)
         if (url) return void openUrl(url).catch(toast.error)
-        if (copyOnSelectEnabled()) Selection.copyOnSelectRelease(event, renderer, toast, clipboard)
+        if (copyOnSelectEnabled()) Selection.copyOnSelectRelease(event, renderer, toast, highlights.clipboard)
       }}
     >
       <box

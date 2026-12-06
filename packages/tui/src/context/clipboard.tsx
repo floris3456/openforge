@@ -4,6 +4,13 @@ export type ClipboardContent = Readonly<{ data: string; mime: string }>
 export type ClipboardService = Readonly<{
   read(): Promise<ClipboardContent | undefined>
   write(text: string): Promise<void>
+  /** Empties the clipboard on every route it was written to. */
+  clear?(): Promise<void>
+  /**
+   * The clipboard's text as far as openforge can know it: the local desktop's, else the text openforge last wrote;
+   * `""` when it holds no text, `undefined` when unknown.
+   */
+  text?(signal: AbortSignal): Promise<string | undefined>
 }>
 
 const ClipboardContext = createContext<ClipboardService>()

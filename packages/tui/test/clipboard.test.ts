@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import {
   createClipboard,
+  type ClipboardClearResult,
   type ClipboardReadOptions,
   type ClipboardReadResult,
   type ClipboardService as CoreClipboardService,
@@ -13,8 +14,10 @@ import { createClipboardAdapter } from "../src/clipboard"
 function coreClipboard(options: {
   read?: ClipboardReadResult
   write?: ClipboardWriteResult
+  clear?: ClipboardClearResult
   onRead?: (input: ClipboardReadOptions) => void
   onWrite?: (text: string, input: ClipboardWriteOptions) => void
+  onClear?: (input: ClipboardWriteOptions) => void
 }): CoreClipboardService {
   return {
     async read(input) {
@@ -30,15 +33,91 @@ function coreClipboard(options: {
         }
       )
     },
-    async clear() {
-      return {
-        host: { status: "cleared" },
-        terminal: { status: "not-attempted", capability: "unknown" },
-      }
+    async clear(input) {
+      options.onClear?.(input)
+      return (
+        options.clear ?? {
+          host: { status: "cleared" },
+          terminal: { status: "not-attempted", capability: "unknown" },
+        }
+      )
     },
     async dispose() {},
   }
 }
+
+const textRead = (text: string): ClipboardReadResult => ({
+  status: "read",
+  representation: { mimeType: "text/plain", bytes: new TextEncoder().encode(text) },
+})
+
+test("knows the clipboard's text from the local desktop, else from openforge's own last copy", async () => {
+  const reads: ClipboardReadOptions["preferredTypes"][] = []
+  const local = (read: ClipboardReadResult) =>
+    createClipboardAdapter(coreClipboard({ read, onRead: (input) => reads.push(input.preferredTypes) }), {
+      remote: false,
+    })
+  const signal = () => AbortSignal.timeout(5_000)
+
+  expect(await local(textRead("from the desktop")).text(signal())).toBe("from the desktop")
+  // Nothing, or no text (an image), is known: nothing to put back.
+  expect(await local({ status: "empty" }).text(signal())).toBe("")
+  const unsupported = local({ status: "unsupported" })
+  expect(await unsupported.text(signal())).toBeUndefined()
+  await unsupported.write("own copy")
+  expect(await unsupported.text(signal())).toBe("own copy")
+  expect(reads).toEqual([["text/plain"], ["text/plain"], ["text/plain"], ["text/plain"]])
+
+  // Over SSH the process's clipboard is the server's, not the person's: it is not read.
+  const remote = createClipboardAdapter(
+    coreClipboard({ read: textRead("the server's"), onRead: (input) => reads.push(input.preferredTypes) }),
+    { remote: true },
+  )
+  expect(await remote.text(signal())).toBeUndefined()
+  await remote.write("own\0 copy")
+  expect(await remote.text(signal())).toBe("own copy")
+  expect(reads).toHaveLength(4)
+})
+
+test("a desktop read that outlasts its signal gives openforge's own last copy", async () => {
+  const clipboard = createClipboardAdapter(
+    { ...coreClipboard({}), read: () => new Promise<ClipboardReadResult>(() => {}) },
+    { remote: false },
+  )
+  await clipboard.write("own copy")
+  const controller = new AbortController()
+  const text = clipboard.text(controller.signal)
+  controller.abort()
+  expect(await text).toBe("own copy")
+})
+
+test("clears every route and forgets openforge's own copy", async () => {
+  const clears: ClipboardWriteOptions[] = []
+  const clipboard = createClipboardAdapter(coreClipboard({ onClear: (input) => clears.push(input) }), {
+    remote: true,
+  })
+  await clipboard.write("own copy")
+  expect(await clipboard.clear()).toBeUndefined()
+  expect(clears).toEqual([{ destination: "all-available", selection: "clipboard" }])
+  expect(await clipboard.text(AbortSignal.timeout(5_000))).toBeUndefined()
+
+  const failure = new Error("native clear failed")
+  const failed = createClipboardAdapter(
+    coreClipboard({
+      clear: {
+        host: { status: "failed", error: failure },
+        terminal: { status: "local-failure", capability: "supported" },
+      },
+    }),
+  )
+  expect(await failed.clear().then(undefined, (error) => error)).toBe(failure)
+  const terminal = createClipboardAdapter(
+    coreClipboard({
+      clear: { host: { status: "not-attempted" }, terminal: { status: "attempted", capability: "supported" } },
+    }),
+  )
+  expect(await terminal.clear()).toBeUndefined()
+})
 
 test("adapts OpenTUI image and text reads", async () => {
   const requests: ClipboardReadOptions[] = []

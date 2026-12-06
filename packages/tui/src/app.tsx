@@ -4,7 +4,7 @@ import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import "./component/spinner-renderable"
 import { Effect, Latch } from "effect"
 import { Service, type Endpoint } from "@opencode/client/effect/service"
-import { createResender, OpenCode, switchingNotice, type SessionInfo } from "@opencode/client"
+import { createResender, OpenCode, restartingNotice, switchingNotice, type SessionInfo } from "@opencode/client"
 import { Global } from "@opencode/util/global"
 import { Product } from "@opencode/schema/product"
 import { noTimeoutFetch } from "@opencode/util/no-timeout-fetch"
@@ -1510,8 +1510,12 @@ function App() {
     const current = updater.state()
     const own = current?.type === "switching" ? current : undefined
     if (!pause && !own) return undefined
+    const version = own?.version ?? pause?.version
+    // openforge: once the switch has stopped the service, nothing on the screen moves until the new release is up, so
+    // the notice says it comes back by itself; a screen that looked dead was quit during 0.0.115's 32 s switch.
+    if (client.connection.status() !== "connected") return { ...restartingNotice(version), away: true }
     const waiting = pause?.state === "pausing" ? pause.waiting : own?.waiting
-    return { message: switchingNotice(own?.version, waiting), compact: switchingNotice(own?.version) }
+    return { message: switchingNotice(version, waiting), compact: switchingNotice(version), away: false }
   })
   const inSwitch = createMemo(() => switching() !== undefined)
   const [switchOverdue, setSwitchOverdue] = createSignal(false)
@@ -1584,7 +1588,9 @@ function App() {
               </Switch>
               {/* One row at the screen's bottom, under the prompt and its footer: nothing worth reading sits there. */}
               <Show when={!switchOverdue() && !updater.dialogOpen() && switching()}>
-                {(notice) => <SwitchNotice message={notice().message} compact={notice().compact} />}
+                {(notice) => (
+                  <SwitchNotice message={notice().message} compact={notice().compact} away={notice().away} />
+                )}
               </Show>
             </box>
             <Slot path="app" />

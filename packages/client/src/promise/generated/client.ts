@@ -1897,7 +1897,7 @@ export function make(options: ClientOptions) {
             {
               method: "POST",
               path: `/api/experimental/service/pause`,
-              body: { timeout: input?.["timeout"] },
+              body: { timeout: input?.["timeout"], version: input?.["version"] },
               successStatus: 200,
               declaredStatuses: [400, 401],
               empty: false,

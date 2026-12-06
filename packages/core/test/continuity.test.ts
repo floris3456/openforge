@@ -1060,6 +1060,63 @@ describe("SessionContinuity", () => {
     }),
   )
 
+  // openforge: an open screen says which release it will reconnect to once the switch has stopped the service.
+  it.effect("a pause names the release it is for until the service runs again", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const services = yield* Layer.build(
+        LayerNode.compile(LayerNode.group([Bus.node, KV.node]), {
+          replacements: [Database.node.replace(Layer.succeed(Database.Service, database))],
+        }),
+      )
+      const bus = Context.get(services, Bus.Service)
+      const published: Array<{ readonly type: string; readonly data: unknown }> = []
+      const recording: Bus.Interface = {
+        ...bus,
+        publish: (definition, data, options) =>
+          Effect.sync(() => published.push({ type: definition.type, data })).pipe(
+            Effect.andThen(bus.publish(definition, data, options)),
+          ),
+      }
+      const continuity = Context.get(
+        yield* Layer.build(
+          SessionContinuity.layer().pipe(
+            Layer.provide(Layer.succeed(Bus.Service, recording)),
+            Layer.provide(Layer.succeedContext(services)),
+          ),
+        ),
+        SessionContinuity.Service,
+      )
+      const data = (type: string) => published.filter((event) => event.type === type).map((event) => event.data)
+      const sessionID = Session.ID.create()
+      const activity = continuity.activity(sessionID)
+      activity.attempt()
+      activity.register({ id: "call_hold", name: "hold", messageID: SessionMessage.ID.create(), survives: true })
+
+      const expiring = yield* continuity
+        .pause({ timeout: 1_000, version: "0.1.1" })
+        .pipe(Effect.forkChild({ startImmediately: true }))
+      expect(yield* continuity.status).toMatchObject({ state: "pausing", version: "0.1.1" })
+      expect(data(Continuity.Event.Pausing.type)).toEqual([
+        expect.objectContaining({ waiting: [{ sessionID, kind: "tool", name: "hold" }], version: "0.1.1" }),
+      ])
+      yield* TestClock.adjust("1 second")
+      expect(yield* Fiber.join(expiring)).toMatchObject({ paused: false })
+      expect(yield* continuity.status).not.toHaveProperty("version")
+
+      // Nothing runs now: the next pause rests at once, and names its release until the resume.
+      yield* continuity.end(sessionID)
+      expect(yield* continuity.pause({ version: "0.1.2" })).toMatchObject({ paused: true })
+      expect(yield* continuity.status).toMatchObject({ state: "paused", version: "0.1.2" })
+      expect(data(Continuity.Event.Paused.type)).toEqual([expect.objectContaining({ version: "0.1.2" })])
+      yield* continuity.resume
+      expect(yield* continuity.status).not.toHaveProperty("version")
+      // A switch from a release that does not name its target: the status names none.
+      expect(yield* continuity.pause()).toMatchObject({ paused: true })
+      expect(yield* continuity.status).not.toHaveProperty("version")
+    }),
+  )
+
   // Such as a title, a plugin's own call, or a compaction that runs on its own.
   it.effect("a model call outside a turn holds a pause until it ends, and waits while paused", () =>
     Effect.gen(function* () {

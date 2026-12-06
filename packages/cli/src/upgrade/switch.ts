@@ -133,7 +133,7 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
       // asked while it pauses, the service opens again.
       return yield* Effect.uninterruptibleMask((interruptible) =>
         Effect.gen(function* () {
-          const held = yield* interruptible(hold(target, input.onWaiting ?? (() => {}), log))
+          const held = yield* interruptible(hold(target, input.to, input.onWaiting ?? (() => {}), log))
           if (held.type === "busy") return held
           const old = held.type === "paused" ? held.endpoint : undefined
           yield* log("stopping the background service")
@@ -220,10 +220,11 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
 /**
  * Steps 1 and 2: pauses the running service, reporting what it still waits for. `busy` when the pause expired, or
  * when a service that cannot pause runs a chat; `legacy` when such a service runs none. Interrupted before it answers,
- * the service opens again.
+ * the service opens again. The pause names `to`, so open screens say which release they will reconnect to.
  */
 const hold = Effect.fnUntraced(function* (
   target: Target,
+  to: string,
   onWaiting: (waiting: ReadonlyArray<SwitchWork>) => void,
   log: (message: string) => Effect.Effect<void, never, FileSystem.FileSystem>,
 ) {
@@ -260,7 +261,7 @@ const hold = Effect.fnUntraced(function* (
   // The first report of what it waits for comes right after the pause starts; listen before asking.
   yield* Deferred.await(live).pipe(Effect.timeoutOption(subscribeTimeout))
   const result = yield* Effect.tryPromise({
-    try: (signal) => api.experimental.service.pause({ timeout: Duration.toMillis(timeout) }, { signal }),
+    try: (signal) => api.experimental.service.pause({ timeout: Duration.toMillis(timeout), version: to }, { signal }),
     catch: (cause) => new UpgradeError({ reason: `the background service did not pause: ${errorMessage(cause)}` }),
   }).pipe(
     Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : reopen(endpoint))),

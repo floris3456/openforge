@@ -317,6 +317,8 @@ describe("switch", () => {
       expect(describeWork(reported)).toBe('webfetch in "Fix the tests", bash in an untitled chat')
       // Nothing has stopped while the tool runs.
       expect(yield* test.happened).toEqual([])
+      // The pause names the release it is for, so the open screens can say what they will reconnect to.
+      expect(yield* paused(test.switching)).toMatchObject({ state: "pausing", version: "0.1.1" })
       yield* Effect.promise(() => fake(test.url, "/fake/finish?sessionID=ses_a"))
       yield* Effect.promise(() => fake(test.url, "/fake/finish?sessionID=ses_untitled"))
       expect(yield* Fiber.join(running).pipe(Effect.timeout("10 seconds"))).toEqual({

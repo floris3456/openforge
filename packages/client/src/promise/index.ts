@@ -7,6 +7,7 @@ export { createResender, findResendTimeout, type Resender } from "../resend.js"
 export {
   describeWork,
   describeWorkCount,
+  restartingNotice,
   switchingMessage,
   switchingNotice,
   waitingMessage,

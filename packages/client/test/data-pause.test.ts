@@ -100,6 +100,21 @@ test("follows a switch from the pause to the new release's resume", async () => 
   }
 })
 
+test("keeps the release a switch names, from its events and from the status read on connecting", async () => {
+  const setup = fixture()
+  try {
+    setup.emit("server.connected")
+    await setup.reply(answer("pausing", { waiting: work, version: "0.1.1" }))
+    expect(setup.data.service.pause()).toEqual({ state: "pausing", waiting: work, version: "0.1.1" })
+    setup.emit("service.pausing", { deadline: Date.now() + 120_000, waiting: [], version: "0.1.1" })
+    expect(setup.data.service.pause()).toEqual({ state: "pausing", waiting: [], version: "0.1.1" })
+    setup.emit("service.paused", { rested: ["ses_a"], version: "0.1.1" })
+    expect(setup.data.service.pause()).toEqual({ state: "paused", version: "0.1.1" })
+  } finally {
+    setup.dispose()
+  }
+})
+
 test("a screen that connects during a switch reads it from the service", async () => {
   const setup = fixture()
   try {

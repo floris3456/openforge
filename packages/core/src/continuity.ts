@@ -229,9 +229,13 @@ export interface Interface {
   readonly status: Effect.Effect<Continuity.Status>
   /**
    * Stops new model calls and in-service tools, and resolves once every execution rests. Gives up after `timeout`
-   * milliseconds (2 minutes by default), opening the gate again.
+   * milliseconds (2 minutes by default), opening the gate again. openforge: `version` is the release the switch
+   * moves to; the status and the pause's events name it until the service runs again.
    */
-  readonly pause: (options?: { readonly timeout?: number }) => Effect.Effect<Continuity.PauseResult>
+  readonly pause: (options?: {
+    readonly timeout?: number
+    readonly version?: string
+  }) => Effect.Effect<Continuity.PauseResult>
   readonly resume: Effect.Effect<Continuity.Status>
   /** The service started paused and has not been resumed: refuse writes so a rollback cannot lose them. */
   readonly refusesWrites: () => boolean
@@ -314,6 +318,7 @@ export const layer = (options: Options = {}) =>
       let state: Continuity.State = options.paused ? "paused" : "running"
       let startedPaused = options.paused === true
       let deadline: number | undefined
+      let version: string | undefined
       let stopping = false
       let changes = Deferred.makeUnsafe<void>()
       let outcome: Deferred.Deferred<Continuity.PauseResult> | undefined
@@ -338,6 +343,7 @@ export const layer = (options: Options = {}) =>
       const status = Effect.sync(
         (): Continuity.Status => ({
           state,
+          ...(version === undefined ? {} : { version }),
           startedPaused,
           ...(deadline === undefined ? {} : { deadline }),
           waiting: waiting(),
@@ -357,7 +363,11 @@ export const layer = (options: Options = {}) =>
             const key = JSON.stringify(left)
             if (key !== published) {
               published = key
-              yield* bus.publish(Continuity.Event.Pausing, { deadline: until, waiting: left })
+              yield* bus.publish(Continuity.Event.Pausing, {
+                deadline: until,
+                waiting: left,
+                ...(version === undefined ? {} : { version }),
+              })
             }
             yield* Deferred.await(signal)
           }
@@ -373,12 +383,16 @@ export const layer = (options: Options = {}) =>
             deadline = undefined
             const sessions = rested()
             yield* kv.set(RESTED, true)
-            yield* bus.publish(Continuity.Event.Paused, { rested: sessions })
+            yield* bus.publish(Continuity.Event.Paused, {
+              rested: sessions,
+              ...(version === undefined ? {} : { version }),
+            })
             return { paused: true as const, rested: sessions }
           }
           const left = waiting()
           state = "running"
           deadline = undefined
+          version = undefined
           gate.openUnsafe()
           yield* bus.publish(Continuity.Event.Expired, { waiting: left })
           return { paused: false as const, waiting: left }
@@ -393,6 +407,7 @@ export const layer = (options: Options = {}) =>
           const until = (yield* Clock.currentTimeMillis) + timeout
           state = "pausing"
           deadline = until
+          version = input?.version
           outcome = result
           gate.closeUnsafe()
           // The pause outlives the request that asked for it, so a dropped connection cannot leave the gate shut.
@@ -414,6 +429,7 @@ export const layer = (options: Options = {}) =>
         state = "running"
         startedPaused = false
         deadline = undefined
+        version = undefined
         // Ends a pause in progress: its loop sees it is no longer the current one.
         outcome = undefined
         gate.openUnsafe()

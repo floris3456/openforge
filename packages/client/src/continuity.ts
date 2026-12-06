@@ -95,6 +95,21 @@ export function switchingNotice(version?: string, waiting?: ReadonlyArray<Switch
   return count ? `${updating} · waiting for ${count}` : updating
 }
 
+/**
+ * openforge: the line an open screen shows once a switch has stopped the service it was connected to, so it is not
+ * quit as dead: `The service is restarting on openforge 0.1.1 · this screen reconnects by itself`. `compact` fits a
+ * narrow row.
+ */
+export function restartingNotice(version?: string) {
+  const restarting = version
+    ? `The service is restarting on ${Product.name} ${version}`
+    : `The service is restarting on a new ${Product.name} release`
+  return {
+    message: `${restarting} · this screen reconnects by itself`,
+    compact: "Service restarting · will reconnect",
+  }
+}
+
 /** Why an installed release is not in use yet, and when it will be. */
 export function waitingMessage(state: Extract<UpgradeState, { type: "waiting" }>, title?: TitleOf) {
   const installed = `${Product.name} ${state.version} is installed.`

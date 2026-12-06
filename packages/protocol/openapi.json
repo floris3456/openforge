@@ -22790,6 +22790,16 @@
                 "type": "null"
               }
             ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -22857,6 +22867,9 @@
         "properties": {
           "state": {
             "$ref": "#/components/schemas/Continuity.State"
+          },
+          "version": {
+            "type": "string"
           },
           "startedPaused": {
             "type": "boolean"
@@ -35038,6 +35051,9 @@
                 "items": {
                   "$ref": "#/components/schemas/Session.ID"
                 }
+              },
+              "version": {
+                "type": "string"
               }
             },
             "required": ["rested"],
@@ -35077,6 +35093,9 @@
                 "items": {
                   "$ref": "#/components/schemas/Continuity.Work"
                 }
+              },
+              "version": {
+                "type": "string"
               }
             },
             "required": ["deadline", "waiting"],

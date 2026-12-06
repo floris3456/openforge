@@ -62,6 +62,36 @@ it.live("a paused start answers reads and refuses writes until it is resumed", (
   }),
 )
 
+// openforge: the switch names the release it moves to, and open screens read it from the status and the events.
+it.live("a pause names the release the switch moves to until the resume", () =>
+  Effect.gen(function* () {
+    const server = yield* ServerProcess.start<never, never>({
+      hostname: "127.0.0.1",
+      port: 0,
+      password: "secret",
+      app: { version: "test-version" },
+      database: { path: ":memory:" },
+    })
+    const request = (path: string, init: RequestInit = {}) =>
+      Effect.promise(() =>
+        fetch(new URL(path, HttpServer.formatAddress(server.address)), {
+          ...init,
+          headers: { authorization, "content-type": "application/json" },
+        }).then((response) => response.json()),
+      )
+
+    expect(
+      yield* request("/api/experimental/service/pause", { method: "POST", body: JSON.stringify({ version: "0.1.1" }) }),
+    ).toMatchObject({ data: { paused: true } })
+    expect(yield* request("/api/experimental/service/status")).toMatchObject({
+      data: { state: "paused", version: "0.1.1" },
+    })
+    const resumed = yield* request("/api/experimental/service/resume", { method: "POST" })
+    expect(resumed).toMatchObject({ data: { state: "running" } })
+    expect(resumed.data).not.toHaveProperty("version")
+  }),
+)
+
 // A switch that rolls back asks the paused new release to hand the persistent terminals back before it stops it. The
 // handoff carries no chat data a rollback could lose.
 it.live("a paused start answers the persistent terminals' handoff and still refuses other writes", () =>

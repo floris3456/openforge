@@ -14,6 +14,8 @@ const annotations = (identifier: string, summary: string, description: string) =
 const PausePayload = Schema.Struct({
   /** Milliseconds to wait for every execution to rest before giving up; 2 minutes by default. */
   timeout: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.optional),
+  /** openforge: the release the switch moves to; the pause's events and the status name it for open screens. */
+  version: Schema.String.pipe(Schema.optional),
 }).annotate({ identifier: "Continuity.PausePayload" })
 
 /** Lives in the `server.experimental` group (see `groups/experimental.ts`). */

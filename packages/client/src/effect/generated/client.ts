@@ -1853,7 +1853,7 @@ const EndpointExperimentalServiceStatus = (raw: RawClient["server.experimental"]
 const EndpointExperimentalServicePause =
   (raw: RawClient["server.experimental"]) => (input?: ExperimentalServicePauseInput) =>
     preserveEffect<ExperimentalServicePauseOutput>()(
-      raw["service.pause"]({ payload: { timeout: input?.["timeout"] } }).pipe(
+      raw["service.pause"]({ payload: { timeout: input?.["timeout"], version: input?.["version"] } }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
       ),

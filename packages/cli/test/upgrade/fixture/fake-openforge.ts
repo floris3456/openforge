@@ -89,7 +89,17 @@ const lost = { version: "0.1.0", reachable: false, reason: "it speaks no protoco
 let runners = process.env.FAKE_SERVE === "runner-lost" ? [lost] : []
 const checked = Promise.withResolvers<void>()
 if (process.env.FAKE_SERVE !== "held") checked.resolve()
-const status = () => ({ state, startedPaused, waiting: work, rested: [], active: [], runners })
+// The release a pause in progress names, as the real service reports it (`Continuity.Status.version`).
+let pausingFor: string | undefined
+const status = () => ({
+  state,
+  ...(state !== "running" && pausingFor ? { version: pausingFor } : {}),
+  startedPaused,
+  waiting: work,
+  rested: [],
+  active: [],
+  runners,
+})
 const reads = { status: 0, active: 0 }
 const readers = new Set<() => void>()
 const read = (of: keyof typeof reads) => {
@@ -159,7 +169,8 @@ const server = Bun.serve({
       return Response.json({ data: status() })
     }
     if (url.pathname === "/api/experimental/service/pause") {
-      const body = (await request.json()) as { timeout?: number }
+      const body = (await request.json()) as { timeout?: number; version?: string }
+      pausingFor = body.version
       return Response.json({ data: await pause(body.timeout ?? 120_000) })
     }
     if (url.pathname === "/api/experimental/service/resume") {

@@ -272,6 +272,12 @@ test("stop escalates when the registration disappears before the process exits",
   await expectNotListening(original.url)
   expect(await Bun.file(registration).exists()).toBe(false)
   await existing.exited
+  expect(await Bun.file(join(fixture.directory, "service-record.log")).text()).toMatch(
+    new RegExp(
+      `^\\S+ ${original.pid} killing: still running [\\d.]+ s after SIGTERM; SIGKILL from pid ${process.pid} \\(`,
+      "m",
+    ),
+  )
 })
 
 // A service bounds its own shutdown (10 s in the CLI); a stop waits stopTimeout, 12 s by default, before SIGKILL.

@@ -112,11 +112,13 @@ import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/k
 
 import { DialogVariant } from "./component/dialog-variant"
 import { DialogSpeed } from "./component/dialog-speed"
-import { destroyRenderer, setTerminalTitle } from "./util/renderer"
+import { destroyRenderer, resumeRenderer, setTerminalTitle, suspendRenderer } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
 import { askTmux, notificationEnvironment } from "./tmux-terminal"
 import { createImageTerminal, ImageTerminalProvider, type ImageOutput } from "./image/terminal"
+import { createMouseShift } from "./mouse-shift"
+import { createPassthroughWriter } from "./passthrough-writer"
 import { StorageProvider, useStorage } from "./context/storage"
 import { SessionTerminalsProvider } from "./context/session-terminals"
 import { pruneSidebarState } from "./context/sidebar-state"
@@ -337,8 +339,31 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
         Effect.sync(() => createImageTerminal({ renderer, output, client, ask: () => askTmux(process.env) })),
         (images) => Effect.sync(images.dispose),
       )
+      // openforge (spec click-selection-into-composer, C2 and C3): what passes through tmux goes out apart from frames,
+      // and Shift with the mouse is asked of the terminal while the TUI has focus.
+      const ordered = output
+      const writer = ordered
+        ? yield* Effect.acquireRelease(
+            Effect.sync(() => createPassthroughWriter({ renderer, idle: () => ordered.idle() })),
+            (writer) => Effect.sync(() => writer.dispose()),
+          )
+        : undefined
+      const shift =
+        ordered && writer && options.useMouse
+          ? yield* Effect.acquireRelease(
+              Effect.sync(() =>
+                createMouseShift({
+                  renderer,
+                  writer,
+                  write: (bytes) => ordered.write(bytes),
+                  tmux: Boolean(process.env.TMUX),
+                }),
+              ),
+              (shift) => Effect.sync(() => shift.dispose()),
+            )
+          : undefined
       const clipboard = yield* Effect.acquireRelease(
-        Effect.sync(() => input.clipboard ?? createTuiClipboard(renderer)),
+        Effect.sync(() => input.clipboard ?? createTuiClipboard(renderer, writer)),
         (clipboard) =>
           Effect.tryPromise(() => clipboard.dispose()).pipe(
             Effect.catch((error) => Effect.sync(() => log("error", "Failed to dispose TUI clipboard", { error }))),
@@ -488,7 +513,11 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                                                     packages={input.packages}
                                                                                     directories={pluginDirectories}
                                                                                   >
-                                                                                    <App />
+                                                                                    <App
+                                                                                      onPointerMove={() =>
+                                                                                        shift?.move()
+                                                                                      }
+                                                                                    />
                                                                                   </PluginProvider>
                                                                                 </PanelProvider>
                                                                               </UpdateNotificationProvider>
@@ -546,7 +575,8 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   return { error, sessionID: result.session?.sessionID }
 })
 
-function App() {
+/** `onPointerMove`: the mouse moved with no button held. */
+function App(props: { onPointerMove?: () => void }) {
   const app = useTuiApp()
   const startup = useTuiStartup()
   const config = useConfig()
@@ -1324,8 +1354,8 @@ function App() {
         palette: undefined,
         enabled: process.platform !== "win32",
         run: async () => {
-          await renderer.suspend()
-          process.once("SIGCONT", () => renderer.resume())
+          await suspendRenderer(renderer)
+          process.once("SIGCONT", () => void resumeRenderer(renderer))
           process.kill(0, "SIGTSTP")
         },
       },
@@ -1558,6 +1588,7 @@ function App() {
         evt.stopPropagation()
       }}
       onMouseDrag={(event) => highlights.drag(event)}
+      onMouseMove={() => props.onPointerMove?.()}
       onMouseUp={(event) => {
         if (highlights.up(event)) return
         const url = clickedLink(renderer, event)

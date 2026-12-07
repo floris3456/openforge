@@ -140,6 +140,40 @@ const InspectEndpoints = [
       "Its rounds oldest first, each item with its answer and every note.",
     ),
   ),
+  HttpApiEndpoint.get("pacer.inspect.verdicts", "/api/experimental/pacer/inspect/projects/:project/verdicts", {
+    params: ProjectParams,
+    query: Schema.Struct({
+      goal: field("Only this goal's tasks and their steps."),
+      key: field("A key prefix."),
+      tags: field("Subjects with all of these tags, comma-separated, or `none` for those without tags."),
+      state: field("`passed`, `denied`, `dismissed`, `review` or `open`."),
+      since: field("A UTC day, `YYYY-MM-DD`: subjects from it on."),
+      until: field("A UTC day, `YYYY-MM-DD`: subjects before it."),
+      list: field("`1` adds a line per subject (with JSON, every subject)."),
+      format: field("`text` for the task tool's lines (`text/plain`), `csv`, or JSON when omitted."),
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    inspect(
+      "verdicts",
+      "Read another project's verdict ledger",
+      "Its keyed review items by subject, each by its newest occurrence: counts by state first, a line per subject on request.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.feed", "/api/experimental/pacer/inspect/projects/:project/feed", {
+    params: ProjectParams,
+    query: Schema.Struct({
+      since: field("A feed id: only the events after it; 0 when omitted."),
+      limit: field("1 to 10,000, 1,000 when omitted."),
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    inspect(
+      "feed",
+      "Read another project's verdict feed",
+      "The person's verdict events oldest first, as NDJSON (`application/x-ndjson`); `X-Feed-Head` gives the project's largest id, and a page shorter than `limit` means caught up.",
+    ),
+  ),
 ] as const
 
 /**

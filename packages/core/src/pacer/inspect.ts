@@ -27,6 +27,8 @@ export interface Answer {
   readonly contentType: string
   /** The next page's cursor of a text answer (`X-Pacer-Next`). */
   readonly next?: string
+  /** The verdict feed's largest id of the project (`X-Feed-Head`). */
+  readonly head?: string
   readonly body: string
 }
 
@@ -71,6 +73,7 @@ export const layer = (options: Options = {}) =>
               status: answer.status,
               contentType: answer.headers["content-type"] ?? "application/json",
               ...(answer.headers["x-pacer-next"] ? { next: answer.headers["x-pacer-next"] } : {}),
+              ...(answer.headers["x-feed-head"] ? { head: answer.headers["x-feed-head"] } : {}),
               body: answer.body,
             }),
           ),

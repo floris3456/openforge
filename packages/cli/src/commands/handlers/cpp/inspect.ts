@@ -24,6 +24,14 @@ const decodeError = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ message: Schema.String }) })),
 )
 
+/** What a route's plain answer (without `json`) asks and adds. */
+export interface Plain {
+  /** Whether the route has a text form to ask for (`format=text`); true when omitted. */
+  readonly text?: boolean
+  /** Lines printed after the answer, from its headers and body. */
+  readonly after?: (headers: Headers, body: string) => readonly string[]
+}
+
 /**
  * Reads `path` under the service's inspection routes with `fields` (those undefined left out), and prints the answer:
  * the text on stdout with a last line naming the next page's command, or with `json` CLIProxyPacer's JSON as it came.
@@ -33,10 +41,12 @@ export const read = Effect.fn("cli.cpp.read")(function* (
   path: string,
   fields: Readonly<Record<string, string | number | boolean | undefined>>,
   json: boolean,
+  plain: Plain = {},
 ) {
+  const format = json || plain.text === false ? undefined : "text"
   const query = new URLSearchParams(
-    Object.entries<string | number | boolean | undefined>({ ...fields, format: json ? undefined : "text" }).flatMap(
-      ([name, value]) => (value === undefined || value === false ? [] : [[name, value === true ? "1" : String(value)]]),
+    Object.entries<string | number | boolean | undefined>({ ...fields, format }).flatMap(([name, value]) =>
+      value === undefined || value === false ? [] : [[name, value === true ? "1" : String(value)]],
     ),
   ).toString()
   const way = yield* connect()
@@ -60,8 +70,11 @@ export const read = Effect.fn("cli.cpp.read")(function* (
   const body = answer.success.body
   if (response.ok) {
     process.stdout.write(body.endsWith("\n") || body === "" ? body : body + EOL)
+    if (json) return
     const next = response.headers.get("x-pacer-next")
-    if (next && !json) process.stdout.write(`Next page: ${asGiven()} --cursor ${next}${EOL}`)
+    if (next) process.stdout.write(nextPage("--cursor", next) + EOL)
+    const after = plain.after?.(response.headers, body) ?? []
+    if (after.length) process.stdout.write(after.join(EOL) + EOL)
     return
   }
   if (response.status === 401 && way.token) return fail(RESTARTED, json)
@@ -93,11 +106,16 @@ function fail(message: string, json: boolean) {
   process.exitCode = 1
 }
 
-/** The command as it was given, without its cursor, quoted for a POSIX shell where it needs to be. */
-function asGiven() {
+/** The line naming the next page's command: the command as it was given, with `flag` set to `value`. */
+export function nextPage(flag: string, value: string) {
+  return `Next page: ${asGiven(flag)} ${flag} ${value}`
+}
+
+/** The command as it was given, without `flag`, quoted for a POSIX shell where it needs to be. */
+function asGiven(flag: string) {
   const args = process.argv.slice(2)
   const kept = args.flatMap((arg, index) =>
-    arg === "--cursor" || arg.startsWith("--cursor=") || args[index - 1] === "--cursor" ? [] : [arg],
+    arg === flag || arg.startsWith(`${flag}=`) || args[index - 1] === flag ? [] : [arg],
   )
   return [Product.binary, ...kept]
     .map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`))

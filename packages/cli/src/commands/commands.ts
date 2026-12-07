@@ -682,6 +682,48 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             ...CppPage,
           },
         }),
+        Spec.make("verdicts", {
+          description:
+            "A project's verdict ledger, its keyed review items by subject: counts by state first, a line a subject with --list",
+          globalFlags: ServerFlags,
+          params: {
+            project: CppProject,
+            goal: Flag.String("goal").pipe(Flag.withDescription("Only this goal's tasks and steps"), Flag.optional),
+            key: Flag.String("key").pipe(Flag.withDescription("A key prefix"), Flag.optional),
+            tags: Flag.String("tags").pipe(
+              Flag.withDescription("Subjects with all these tags, comma-separated, or none for those without"),
+              Flag.optional,
+            ),
+            state: Flag.String("state").pipe(
+              Flag.withDescription("passed, denied, dismissed, review or open"),
+              Flag.optional,
+            ),
+            since: Flag.String("since").pipe(Flag.withDescription("From this UTC day on, YYYY-MM-DD"), Flag.optional),
+            until: Flag.String("until").pipe(Flag.withDescription("Before this UTC day, YYYY-MM-DD"), Flag.optional),
+            list: Flag.Boolean("list").pipe(
+              Flag.withDescription("A line a subject, at most 50 (with --json, every subject)"),
+              Flag.withDefault(false),
+            ),
+            json: CppJson,
+          },
+        }),
+        Spec.make("feed", {
+          description:
+            "A project's verdict feed: its events oldest first, a JSON line each, then the feed's head and the next page",
+          globalFlags: ServerFlags,
+          params: {
+            project: CppProject,
+            since: Flag.Int("since").pipe(
+              Flag.withDescription("Only the events after this id, 0 when omitted"),
+              Flag.optional,
+            ),
+            ...CppLimit("1 to 10,000 a page, 1,000 when omitted"),
+            json: Flag.Boolean("json").pipe(
+              Flag.withDescription("The lines alone, as they came: a page shorter than --limit is the last"),
+              Flag.withDefault(false),
+            ),
+          },
+        }),
       ],
     }),
     Spec.make("notify", {

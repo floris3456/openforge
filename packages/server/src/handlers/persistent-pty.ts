@@ -138,6 +138,12 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       .handleRaw("pacer.inspect.review", (ctx) =>
         pacer.inspect(`tasks/${encodeURIComponent(ctx.params.id)}/review`, ctx.query),
       )
+      .handleRaw("pacer.inspect.verdicts", (ctx) =>
+        pacer.inspect(`projects/${encodeURIComponent(ctx.params.project)}/verdicts`, ctx.query),
+      )
+      .handleRaw("pacer.inspect.feed", (ctx) =>
+        pacer.inspect(`projects/${encodeURIComponent(ctx.params.project)}/feed`, ctx.query),
+      )
       .handle(
         "persistentPty.read",
         Effect.fn(function* (ctx) {

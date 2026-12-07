@@ -71,16 +71,23 @@ export interface Started {
   readonly shown: ReadonlyArray<string>
   readonly place?: Place
 }
-/** `prompt`'s answer: the entries that match a prompt closely, and the message that holds them, or null for none. */
+/**
+ * `prompt`'s answer: the entries that match a prompt closely, and the message after the prompt, or null for none. The
+ * message holds the entries' and the board's news for the chat, which CPP also gives apart.
+ */
 const PromptedAnswer = Schema.Struct({
   recall: Schema.NullOr(Schema.String),
   entries: Schema.Array(Named),
   text: maybe(Schema.String),
+  memory: maybe(Schema.String),
+  told: maybe(Schema.String),
 })
 export interface Prompted {
   readonly recall: string | null
   readonly entries: ReadonlyArray<string>
   readonly text: string | null
+  /** `text`'s two parts, the entries' message and the board's news; absent from an older CPP, which gives only `text`. */
+  readonly parts?: { readonly memory: string | null; readonly news: string | null }
 }
 const ChatAnswer = Schema.Struct({ place: Schema.optional(Place), check: maybe(Schema.String) })
 const Failure = Schema.Struct({ code: Schema.String, message: maybe(Schema.String) })
@@ -322,6 +329,9 @@ export const layer = Layer.effect(
             recall: answer.body.recall,
             entries: answer.body.entries.map((item) => item.id),
             text: answer.body.text ?? null,
+            ...(answer.body.told === undefined
+              ? {}
+              : { parts: { memory: answer.body.memory ?? null, news: answer.body.told ?? null } }),
           })),
           Effect.mapError(failure()),
         ),

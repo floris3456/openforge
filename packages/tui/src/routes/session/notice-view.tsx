@@ -14,6 +14,9 @@ import { INLINE_TOOL_ICON_WIDTH, InlineToolRow } from "./message-parts"
 /** The label of an entry of the person's own, in place of its author line's kind. */
 const HIS: Partial<Record<MemoryLines.Kind, string>> = { words: "his words", decision: "his decision" }
 
+/** The line of the board's news for the chat, which comes with a prompt's memory and is not memory (task a42h1j187wqc). */
+const NEWS = "Board news"
+
 type Block =
   | { readonly type: "entry"; readonly entry: MemoryLines.Entry }
   | { readonly type: "text"; readonly text: string; readonly muted: boolean }
@@ -36,7 +39,8 @@ function TextNoticeLine(props: { message: SessionMessageInfo; icon: string; desc
   const renderer = useRenderer()
   const [expanded, setExpanded] = createSignal(false)
   const [hover, setHover] = createSignal(false)
-  const view = createMemo(() => noticeView(props.message, props.description))
+  const description = () => (newsAlone(props.message) ? NEWS : props.description)
+  const view = createMemo(() => noticeView(props.message, description()))
   const count = () => view()?.blocks.filter((block) => block.type === "entry").length ?? 0
   return (
     <>
@@ -52,7 +56,7 @@ function TextNoticeLine(props: { message: SessionMessageInfo; icon: string; desc
           setExpanded((value) => !value)
         }}
       >
-        {props.description}
+        {description()}
         {count() ? ` · ${count()} ${count() === 1 ? "entry" : "entries"}` : ""}
       </InlineToolRow>
       <Show when={expanded() && view()}>
@@ -153,7 +157,8 @@ function noticeView(message: SessionMessageInfo, description: string) {
     .replace(/\s*<\/system-reminder>$/, "")
     .trim()
   if (!body || body === description.trim()) return
-  const memory = message.metadata?.memory !== undefined || message.metadata?.memoryPrompt !== undefined
+  const memory =
+    message.metadata?.memory !== undefined || (message.metadata?.memoryPrompt !== undefined && !newsAlone(message))
   if (!memory) return { blocks: [{ type: "text", text: body, muted: false }] satisfies Block[] }
   // Lines that are not entries stay together, in their order, between the entries.
   const blocks = MemoryLines.lines(body).reduce<Block[]>((list, line) => {
@@ -163,4 +168,15 @@ function noticeView(message: SessionMessageInfo, description: string) {
     return [...list, { type: "text", text: line.text, muted: true }]
   }, [])
   return { blocks }
+}
+
+/**
+ * Whether a prompt's message holds the board's news alone: one without entries, stored under memory's line before the
+ * news had a notice of its own.
+ */
+function newsAlone(message: SessionMessageInfo) {
+  if (message.type !== "synthetic") return false
+  const prompt = message.metadata?.memoryPrompt
+  const entries = typeof prompt === "object" && prompt !== null && !Array.isArray(prompt) ? prompt.entries : undefined
+  return Array.isArray(entries) && entries.length === 0
 }

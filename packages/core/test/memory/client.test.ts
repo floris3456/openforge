@@ -74,8 +74,13 @@ describe("MemoryClient", () => {
     Effect.gen(function* () {
       const h = yield* setup
       const prompted = yield* h.client.withHeaders(chat()).prompt(project, { prompt: "anything", exclude: [] })
-      // The small server without an embedding endpoint finds nothing close.
-      expect(prompted).toEqual({ recall: expect.any(String), entries: [], text: null })
+      // The small server without an embedding endpoint finds nothing close, and has no board news: both parts none.
+      expect(prompted).toEqual({
+        recall: expect.any(String),
+        entries: [],
+        text: null,
+        parts: { memory: null, news: null },
+      })
       expect(h.server.calls()[0]?.body).toEqual({ prompt: "anything", exclude: [] })
     }),
   )

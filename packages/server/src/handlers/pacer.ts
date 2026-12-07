@@ -125,7 +125,11 @@ export const makePacer = Effect.gen(function* () {
         return HttpServerResponse.text(answer.body, {
           status: answer.status,
           contentType: answer.contentType,
-          headers: { "cache-control": "no-store", ...(answer.next ? { "x-pacer-next": answer.next } : {}) },
+          headers: {
+            "cache-control": "no-store",
+            ...(answer.next ? { "x-pacer-next": answer.next } : {}),
+            ...(answer.head ? { "x-feed-head": answer.head } : {}),
+          },
         })
       }),
   }

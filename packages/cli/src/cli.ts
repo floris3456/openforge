@@ -120,6 +120,8 @@ const Handlers = Runtime.handlers(Commands, {
     review: () => import("./commands/handlers/cpp/review"),
     recall: () => import("./commands/handlers/cpp/recall"),
     entries: () => import("./commands/handlers/cpp/entries"),
+    verdicts: () => import("./commands/handlers/cpp/verdicts"),
+    feed: () => import("./commands/handlers/cpp/feed"),
   },
 })
 

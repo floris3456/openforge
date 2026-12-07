@@ -197,6 +197,57 @@ it.live("relays each route to CPP's inspection path with the key and its own fie
   }),
 )
 
+// The workspace spec's change of 2026-12-07: the verdict ledger and the verdict feed, each with its own fields alone,
+// the feed's head passed on beside the answer.
+it.live("relays the verdict ledger and the verdict feed with their own fields, and the feed's head", () =>
+  Effect.gen(function* () {
+    const stand = yield* cpp((url) =>
+      url.pathname.endsWith("/feed")
+        ? new Response('{"id":41}\n{"id":42}\n', {
+            headers: { "content-type": "application/x-ndjson", "x-feed-head": "18066" },
+          })
+        : new Response("Project theorysnap (p1):\n905 subjects by key: 301 passed.", {
+            headers: { "content-type": "text/plain; charset=utf-8" },
+          }),
+    )
+    const svc = yield* service(stand.origin)
+    const base = "/api/experimental/pacer/inspect/projects/theorysnap"
+    // Every field the ledger's route takes, in its order.
+    const fields = new URLSearchParams([
+      ["goal", "g1"],
+      ["key", "card-"],
+      ["tags", "bare,1350"],
+      ["state", "passed"],
+      ["since", "2026-12-01"],
+      ["until", "2026-12-07"],
+      ["list", "1"],
+      ["format", "text"],
+    ]).toString()
+    const ledger = yield* svc.call(`${base}/verdicts?${fields}&cursor=c1&bogus=1`, svc.bearer)
+    const feed = yield* svc.call(`${base}/feed?since=40&limit=2&format=text&state=open`, svc.bearer)
+    const head = yield* Effect.promise(() =>
+      fetch(new URL(`${base}/feed`, svc.address), { headers: { authorization: svc.bearer } }).then((response) =>
+        response.headers.get("x-feed-head"),
+      ),
+    )
+    expect(ledger).toEqual({
+      status: 200,
+      type: "text/plain; charset=utf-8",
+      next: null,
+      body: "Project theorysnap (p1):\n905 subjects by key: 301 passed.",
+    })
+    expect(feed).toEqual({ status: 200, type: "application/x-ndjson", next: null, body: '{"id":41}\n{"id":42}\n' })
+    expect(head).toBe("18066")
+    expect(stand.seen).toEqual(
+      [
+        `/pacer/v1/inspect/projects/theorysnap/verdicts?${fields}`,
+        "/pacer/v1/inspect/projects/theorysnap/feed?since=40&limit=2",
+        "/pacer/v1/inspect/projects/theorysnap/feed",
+      ].map((path) => ({ path, authorization: `Bearer ${KEY}` })),
+    )
+  }),
+)
+
 it.live("the token of this start opens the inspection routes alone; the password opens them too", () =>
   Effect.gen(function* () {
     const stand = yield* cpp(() => Response.json({ projects: [], next: null }))

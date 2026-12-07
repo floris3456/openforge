@@ -122,6 +122,8 @@ export const promiseOmitEndpoints = new Set([
   "pacer.inspect.entries",
   "pacer.inspect.items",
   "pacer.inspect.review",
+  "pacer.inspect.verdicts",
+  "pacer.inspect.feed",
 ])
 export const effectOmitEndpoints = new Set([
   "fs.read",
@@ -143,4 +145,6 @@ export const effectOmitEndpoints = new Set([
   "pacer.inspect.entries",
   "pacer.inspect.items",
   "pacer.inspect.review",
+  "pacer.inspect.verdicts",
+  "pacer.inspect.feed",
 ])

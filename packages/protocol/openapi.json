@@ -16191,6 +16191,196 @@
         "summary": "Read every review round of another project's task"
       }
     },
+    "/api/experimental/pacer/inspect/projects/{project}/verdicts": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.verdicts",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "A project's name as CLIProxyPacer's Projects page shows it, its id or one of its identities."
+          },
+          {
+            "name": "goal",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Only this goal's tasks and their steps."
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "A key prefix."
+          },
+          {
+            "name": "tags",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Subjects with all of these tags, comma-separated, or `none` for those without tags."
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "`passed`, `denied`, `dismissed`, `review` or `open`."
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "A UTC day, `YYYY-MM-DD`: subjects from it on."
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "A UTC day, `YYYY-MM-DD`: subjects before it."
+          },
+          {
+            "name": "list",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "`1` adds a line per subject (with JSON, every subject)."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "`text` for the task tool's lines (`text/plain`), `csv`, or JSON when omitted."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Its keyed review items by subject, each by its newest occurrence: counts by state first, a line per subject on request. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "summary": "Read another project's verdict ledger"
+      }
+    },
+    "/api/experimental/pacer/inspect/projects/{project}/feed": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.feed",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "A project's name as CLIProxyPacer's Projects page shows it, its id or one of its identities."
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "A feed id: only the events after it; 0 when omitted."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "1 to 10,000, 1,000 when omitted."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The person's verdict events oldest first, as NDJSON (`application/x-ndjson`); `X-Feed-Head` gives the project's largest id, and a page shorter than `limit` means caught up. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "summary": "Read another project's verdict feed"
+      }
+    },
     "/api/experimental/pacer/notices": {
       "get": {
         "tags": ["experimental"],

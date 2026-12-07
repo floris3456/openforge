@@ -16,6 +16,7 @@ const PREFIX = "/api/experimental/pacer/inspect/"
 const FORBIDDEN =
   "This client key may not use the memory of project closed: the owner allows it on CLIProxyPacer's Projects page."
 const NO_CPP = "openforge has no CLIProxyPacer set up: openforge auth login cliproxypacer."
+const STATES = "state: passed, denied, dismissed, review or open"
 
 type Seen = { readonly path: string; readonly authorization: string | null }
 
@@ -48,6 +49,9 @@ function answer(request: Request) {
     return Response.json({ error: { type: "project_forbidden", message: FORBIDDEN } }, { status: 403 })
   if (route === "projects/unset/goals")
     return Response.json({ error: { type: "not_set_up", message: NO_CPP } }, { status: 503 })
+  if (at.searchParams.get("state") === "bogus")
+    return Response.json({ error: { type: "invalid_request", message: STATES } }, { status: 400 })
+  if (route.endsWith("/feed")) return feed(at)
   if (at.searchParams.get("format") !== "text") return Response.json({ route, next: "c1.50" })
   return new Response(`answer of ${route}\n`, {
     headers: {
@@ -56,6 +60,23 @@ function answer(request: Request) {
     },
   })
 }
+
+/** A stand-in verdict feed: theorysnap's events 1 to 3 (no other project has any) after `since`, at most `limit`. */
+function feed(at: URL) {
+  const head = at.pathname.includes("/theorysnap/") ? 3 : 0
+  const since = Number(at.searchParams.get("since") ?? 0)
+  const limit = Number(at.searchParams.get("limit") ?? 1000)
+  return new Response(
+    events
+      .slice(0, head)
+      .filter((_, index) => index + 1 > since)
+      .slice(0, limit)
+      .join(""),
+    { headers: { "content-type": "application/x-ndjson", "x-feed-head": String(head) } },
+  )
+}
+
+const events = [1, 2, 3].map((id) => `${JSON.stringify({ id, task: "t1", answer: "pass" })}\n`)
 
 /** Runs `openforge cpp <args>` in a chat of the stand-in service (its address and token), or with `env` instead. */
 async function cpp(args: string[], env: Record<string, string | undefined> = chat()) {
@@ -180,6 +201,79 @@ describe("openforge cpp", () => {
       expect([missing.exitCode, notANumber.exitCode]).toEqual([2, 2])
       expect(missing.stdout + missing.stderr).toContain("openforge cpp tasks")
       expect(seen.filter((item) => item.path.includes("many"))).toEqual([])
+    },
+    { timeout: 60_000 },
+  )
+
+  // The workspace spec's change of 2026-12-07: the verdict ledger and the verdict feed.
+  test(
+    "reads the verdict ledger as it came, and the feed's lines with its head and the next page's command",
+    async () => {
+      const [ledger, listed, refused, page, last, empty, raw, notANumber] = await Promise.all([
+        cpp([
+          "verdicts",
+          "theorysnap",
+          ...["--goal", "g1", "--key", "card-", "--tags", "bare,1350", "--state", "passed"],
+          ...["--since", "2026-12-01", "--until", "2026-12-07"],
+        ]),
+        cpp(["verdicts", "theorysnap", "--list", "--json"]),
+        cpp(["verdicts", "theorysnap", "--state", "bogus"]),
+        cpp(["feed", "theorysnap", "--since", "0", "--limit", "2"]),
+        cpp(["feed", "theorysnap", "--since=2"]),
+        cpp(["feed", "dictu-evals"]),
+        cpp(["feed", "theorysnap", "--limit", "2", "--json"]),
+        cpp(["feed", "theorysnap", "--since", "many"]),
+      ])
+      const filters = new URLSearchParams([
+        ["goal", "g1"],
+        ["key", "card-"],
+        ["tags", "bare,1350"],
+        ["state", "passed"],
+        ["since", "2026-12-01"],
+        ["until", "2026-12-07"],
+        ["format", "text"],
+      ]).toString()
+      expect(
+        reached("projects/theorysnap/verdicts")
+          .map((item) => item.path)
+          .toSorted(),
+      ).toEqual(
+        [`verdicts?${filters}`, "verdicts?list=1", "verdicts?state=bogus&format=text"]
+          .map((route) => `${PREFIX}projects/theorysnap/${route}`)
+          .toSorted(),
+      )
+      expect(
+        [...reached("projects/theorysnap/feed"), ...reached("projects/dictu-evals/feed")]
+          .map((item) => item.path)
+          .toSorted(),
+      ).toEqual(
+        ["theorysnap/feed?since=0&limit=2", "theorysnap/feed?since=2", "theorysnap/feed?limit=2", "dictu-evals/feed"]
+          .map((route) => `${PREFIX}projects/${route}`)
+          .toSorted(),
+      )
+
+      // The ledger's text as it came; with --json its JSON as it came, and never a next page.
+      expect(ledger).toEqual({ stdout: "answer of projects/theorysnap/verdicts\n", stderr: "", exitCode: 0 })
+      expect(listed.exitCode).toBe(0)
+      expect(JSON.parse(listed.stdout)).toEqual({ route: "projects/theorysnap/verdicts", next: "c1.50" })
+      expect(refused).toEqual({ stdout: "", stderr: `${STATES}\n`, exitCode: 1 })
+
+      // The feed's lines as they came, its head, and the command for the events after the last line while there are.
+      expect(page).toEqual({
+        stdout: [
+          events[0]! + events[1]! + "Head: 3",
+          "Next page: openforge cpp feed theorysnap --limit 2 --since 2",
+          "",
+        ].join("\n"),
+        stderr: "",
+        exitCode: 0,
+      })
+      expect(last).toEqual({ stdout: `${events[2]}Head: 3\n`, stderr: "", exitCode: 0 })
+      expect(empty).toEqual({ stdout: "Head: 0\n", stderr: "", exitCode: 0 })
+      // --json: the lines alone, as they came.
+      expect(raw).toEqual({ stdout: events[0]! + events[1]!, stderr: "", exitCode: 0 })
+      expect(notANumber.exitCode).toBe(2)
+      expect(notANumber.stdout + notANumber.stderr).toContain("openforge cpp feed")
     },
     { timeout: 60_000 },
   )

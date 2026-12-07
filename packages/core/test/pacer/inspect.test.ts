@@ -103,6 +103,34 @@ describe("PacerInspect", () => {
     }),
   )
 
+  // The verdict feed's page (the workspace spec's change of 2026-12-07): its NDJSON as it came, with the project's
+  // largest id from `X-Feed-Head`.
+  it.live("passes the feed's NDJSON on with its head", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(
+        () =>
+          new Response('{"id":1}\n{"id":2}\n', {
+            headers: { "content-type": "application/x-ndjson", "x-feed-head": "18066" },
+          }),
+      )
+      const feed = yield* withInspect(inspector(cpp.origin, inspecting), (inspect) =>
+        inspect.relay("projects/theorysnap/feed?since=0&limit=2"),
+      )
+      expect(feed).toEqual({
+        status: 200,
+        contentType: "application/x-ndjson",
+        head: "18066",
+        body: '{"id":1}\n{"id":2}\n',
+      })
+      expect(cpp.seen).toEqual([
+        {
+          path: "/pacer/v1/inspect/projects/theorysnap/feed?since=0&limit=2",
+          authorization: "Bearer inspect-test-key",
+        },
+      ])
+    }),
+  )
+
   it.live("asks a CPP whose capabilities aren't known yet, and refuses for one from before inspection", () =>
     Effect.gen(function* () {
       const cpp = yield* serve(() => Response.json({ projects: [] }))

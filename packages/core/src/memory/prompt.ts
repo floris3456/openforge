@@ -19,10 +19,11 @@ import { MemoryPromptTable } from "./prompt.sql.js"
 
 // Every prompt (the workspace's spec `docs/specs/memory.md`, section 3, "Every prompt"): when a person's prompt reaches
 // a chat that has memory, CPP is asked once for the entries that match it closely, and its message of them goes in
-// stored right after it, before the step that answers it. Nothing earlier in the chat changes, so the prompt cache holds up
-// to the prompt. No entries, a timeout, an error or memory closed put nothing in, and nothing says so. Each prompt is
-// asked once: its message's metadata (`memoryPrompt.prompt`) records it, else a row of `memory_prompt`, so a restart
-// or a step tried again does not ask again.
+// stored right after it, before the step that answers it. The board's news for the chat comes with the answer and
+// follows as a notice of its own, "Board news" (the workspace's task a42h1j187wqc). Nothing earlier in the chat
+// changes, so the prompt cache holds up to the prompt. No entries, a timeout, an error or memory closed put nothing in,
+// and nothing says so. Each prompt is asked once: its entries' message's metadata (`memoryPrompt.prompt`) records it,
+// else a row of `memory_prompt`, so a restart or a step tried again does not ask again.
 
 /** How long the call may take before the step goes on without it. */
 const TIMEOUT = "2 seconds"
@@ -87,15 +88,24 @@ const layer = Layer.effect(
                   ),
                 )
             : undefined
-          if (answer?.text)
-            return yield* bus.publish(SessionEvent.Synthetic, {
+          const parts = partsOf(answer)
+          if (answer && parts.memory)
+            yield* bus.publish(SessionEvent.Synthetic, {
               sessionID,
-              text: answer.text,
+              text: parts.memory,
               description: "Memory close to the prompt",
               metadata: {
                 memoryPrompt: { project, recall: answer.recall, entries: answer.entries, prompt: prompt.id },
               },
             })
+          if (parts.news)
+            yield* bus.publish(SessionEvent.Synthetic, {
+              sessionID,
+              text: parts.news,
+              description: "Board news",
+              metadata: { boardNews: { project, prompt: prompt.id } },
+            })
+          if (parts.memory) return
           yield* db
             .insert(MemoryPromptTable)
             .values({
@@ -175,6 +185,16 @@ const layer = Layer.effect(
     })
   }),
 )
+
+/**
+ * The two notices an answer makes: memory's entries, and the board's news for the chat (the task tool's, which is not
+ * memory). CPP gives them apart; an older CPP gives one text, which is the board's news when it holds no entries.
+ */
+function partsOf(answer: MemoryClient.Prompted | undefined) {
+  if (!answer?.text) return { memory: null, news: null }
+  if (answer.parts) return answer.parts
+  return answer.entries.length ? { memory: answer.text, news: null } : { memory: null, news: answer.text }
+}
 
 export const node = makeLocationNode({
   service: Service,

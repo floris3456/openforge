@@ -258,14 +258,15 @@ export function makeHarness(store: Store) {
       ].join("\n")
       return Response.json({ ...started, text, place })
     },
-    /** `POST …/prompt` without `by`: the store's answer, with its message or null. */
+    /**
+     * `POST …/prompt` without `by`: the store's answer, with its message or null, and its parts apart: the entries'
+     * message, and the board's news for the chat, which this harness has none of.
+     */
     prompt: async (who: Caller, body: Fields) => {
       const prompted = await json(store.prompt(who.project, { ...body, scopes: scopes(who), by: by(who) }, who.person))
       const entries = prompted.entries as Fields[]
-      return Response.json({
-        ...prompted,
-        text: entries.length ? ["Memory close to the prompt (fake):", ...entries.map(lineOf)].join("\n") : null,
-      })
+      const memory = entries.length ? ["Memory close to the prompt (fake):", ...entries.map(lineOf)].join("\n") : null
+      return Response.json({ ...prompted, text: memory, memory, told: null })
     },
     /** `GET …/chat`: the place, and the check while its subtask, else its task, is active. */
     chat: async (who: Caller) => {

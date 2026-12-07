@@ -1242,6 +1242,113 @@ describe("MemoryPrompt through the runner", () => {
     }),
   )
 
+  // The board's news for the chat (the task tool's: verdicts, rounds, decisions) comes with the prompt's answer; the
+  // owner, 7 Dec 2026: "it says "memory closes to the prompt", but it's not, it's the task tool" (task a42h1j187wqc).
+  const news = [
+    "Decisions since you last heard (the person's rulings):",
+    '- [478p7693cnd7] His ruling: "Ship the dark theme first."',
+  ].join("\n")
+  /** The prompt's notices in the chat, in order: their line, their text and what their metadata names. */
+  const notices = (h: Effect.Success<ReturnType<typeof near>>) =>
+    h.session.messages({ sessionID: h.sessionID, order: "asc" }).pipe(
+      Effect.map((messages) =>
+        messages.flatMap((message) =>
+          message.type === "synthetic" &&
+          (message.metadata?.memoryPrompt !== undefined || message.metadata?.boardNews !== undefined)
+            ? [{ description: message.description, text: message.text, metadata: message.metadata }]
+            : [],
+        ),
+      ),
+    )
+  /** CPP's answer to a prompt with the board's news added: with its parts apart, or as one before them. */
+  const withNews = (parts: boolean) => (request: Received) =>
+    request.path.endsWith("/prompt")
+      ? prompted
+          .pass(request)
+          .then((answer) => answer.json() as Promise<{ text: string | null; memory?: unknown; told?: unknown }>)
+          .then((answer) => {
+            const { memory: _memory, told: _told, ...older } = answer
+            const text = answer.text ? `${answer.text}\n\n${news}` : news
+            return Response.json(parts ? { ...older, text, memory: answer.text, told: news } : { ...older, text })
+          })
+      : prompted.pass(request)
+
+  it.live("the board's news is a notice of its own after the memory's, Board news, never labelled memory", () =>
+    Effect.gen(function* () {
+      const h = yield* near()
+      const close = yield* h.write({
+        kind: "verified",
+        text: "Releases ship through the train.",
+        basis: "b",
+        scope: "global",
+      })
+      prompted.control.answer = withNews(true)
+      yield* h.prompt("how do we release")
+      prompted.control.answer = undefined
+      yield* h.session.resume(h.sessionID)
+
+      const message = [line, entry(close)].join("\n")
+      expect(userTexts(h.requests().at(-1))).toEqual([
+        "how do we release",
+        sent(fakeBlock("build", [])),
+        sent(message),
+        sent(news),
+      ])
+      const prompt = (yield* h.session.messages({ sessionID: h.sessionID, order: "asc" })).find(
+        (item) => item.type === "user",
+      )!.id
+      expect(yield* notices(h)).toEqual([
+        {
+          description: "Memory close to the prompt",
+          text: message,
+          metadata: { memoryPrompt: { project: h.project, recall: expect.any(String), entries: [close.id], prompt } },
+        },
+        { description: "Board news", text: news, metadata: { boardNews: { project: h.project, prompt } } },
+      ])
+      // Asked once, recorded by the memory's message.
+      expect(h.prompts()).toHaveLength(1)
+      expect(yield* h.asked()).toEqual([])
+    }),
+  )
+
+  it.live("the board's news alone is one Board news notice, from CPP with its parts apart or from an older one", () =>
+    Effect.gen(function* () {
+      for (const parts of [true, false]) {
+        const h = yield* near()
+        yield* h.write({ kind: "verified", text: "Releases ship through the train.", basis: "b", scope: "global" })
+        prompted.control.answer = withNews(parts)
+        yield* h.prompt("zebra lint")
+        prompted.control.answer = undefined
+        yield* h.session.resume(h.sessionID)
+
+        expect(userTexts(h.requests().at(-1))).toEqual(["zebra lint", sent(fakeBlock("build", [])), sent(news)])
+        expect((yield* notices(h)).map((notice) => [notice.description, notice.text])).toEqual([["Board news", news]])
+        // Asked once: no memory message records it, so its row does, with the search for what follows it.
+        expect(h.prompts()).toHaveLength(1)
+        expect((yield* h.asked()).map((row) => row.recall)).toEqual([expect.any(String)])
+      }
+    }),
+  )
+
+  it.live("an older CPP's answer with entries stays one memory notice, as it was", () =>
+    Effect.gen(function* () {
+      const h = yield* near()
+      const close = yield* h.write({
+        kind: "verified",
+        text: "Releases ship through the train.",
+        basis: "b",
+        scope: "global",
+      })
+      prompted.control.answer = withNews(false)
+      yield* h.prompt("how do we release")
+      prompted.control.answer = undefined
+
+      expect((yield* notices(h)).map((notice) => [notice.description, notice.text])).toEqual([
+        ["Memory close to the prompt", `${[line, entry(close)].join("\n")}\n\n${news}`],
+      ])
+    }),
+  )
+
   it.live("asks nothing on a server without prompt, in a chat without memory, or with memory closed", () =>
     Effect.gen(function* () {
       const old = yield* setup({ served: prompted, catalog: today() })

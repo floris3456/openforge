@@ -10,6 +10,8 @@ import { tmpdir } from "./fixture/fixture"
 const MEMORY = "Memory close to the prompt"
 const REMINDER = "What changed in the chat's prompt, from its next cold point"
 const IMAGES = "The next image will compact this chat first."
+// The board's news for the chat after a prompt, never labelled memory (the workspace's task a42h1j187wqc).
+const NEWS = "Board news"
 
 test.each([44, 120])("a notice opens to its text, memory's entries laid out, at width %s", async (width) => {
   await using state = await tmpdir()
@@ -71,6 +73,26 @@ test.each([44, 120])("a notice opens to its text, memory's entries laid out, at 
       text: IMAGES,
       metadata: { source: "images" },
       time: { created: 4 },
+    },
+    {
+      id: "notice-news",
+      type: "synthetic",
+      description: NEWS,
+      text: [
+        "Decisions since you last heard (the person's rulings):",
+        '- [478p7693cnd7] His ruling: "Ship the dark theme first."',
+      ].join("\n"),
+      metadata: { boardNews: { project: "p", prompt: "user-0" } },
+      time: { created: 5 },
+    },
+    // Stored before the news had a notice of its own: a prompt's message without entries holds only the news.
+    {
+      id: "notice-news-before",
+      type: "synthetic",
+      description: MEMORY,
+      text: ["Reviewed since you last heard:", "- [q2m8vd4tkx7c] Fix the login: passed → done"].join("\n"),
+      metadata: { memoryPrompt: { project: "p", recall: "r2", entries: [], prompt: "user-0" } },
+      time: { created: 6 },
     },
   ]
   const calls = createFetch((url) => {
@@ -158,6 +180,26 @@ test.each([44, 120])("a notice opens to its text, memory's entries laid out, at 
     await click(IMAGES)
     await setup.waitForVisualIdle()
     expect(setup.captureCharFrame()).toBe(before)
+
+    // The board's news reads as such, the one stored under memory's line before it had its own too; only the memory
+    // notice has memory's line, and its count of entries.
+    const labelled = (label: string) => setup.captureCharFrame().split("\n").filter((row) => row.includes(label))
+    expect(labelled(MEMORY)).toHaveLength(1)
+    expect(labelled(NEWS)).toHaveLength(2)
+    expect(labelled(NEWS).some((row) => row.includes("entr"))).toBe(false)
+    await click(NEWS)
+    await setup.waitForFrame((frame) => frame.replace(/\s+/g, "").includes('Shipthedarkthemefirst."'))
+    expect(flat()).toContain(
+      `Decisionssinceyoulastheard(theperson'srulings):-[478p7693cnd7]Hisruling:"Shipthedarkthemefirst."`,
+    )
+    await click(NEWS)
+    await setup.waitForFrame((frame) => !frame.includes("478p7693cnd7"))
+    setup.renderer.clearSelection()
+    const rows = setup.captureCharFrame().split("\n")
+    const y = rows.findLastIndex((row) => row.includes(NEWS))
+    await setup.mockMouse.click(rows[y].indexOf(NEWS) + 1, y)
+    await setup.waitForFrame((frame) => frame.includes("q2m8vd4tkx7c"))
+    expect(flat()).toContain("Reviewedsinceyoulastheard:-[q2m8vd4tkx7c]Fixthelogin:passed→done")
   } finally {
     setup.renderer.destroy()
     await task

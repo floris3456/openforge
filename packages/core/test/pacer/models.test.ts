@@ -548,6 +548,7 @@ describe("PacerModels", () => {
             identities: false,
             badges: false,
             news: false,
+            rules: false,
           },
         })
         expect((yield* told({ ...block, embedding: null, tasks: true }))?.pacer?.memory).toMatchObject({
@@ -625,6 +626,11 @@ describe("PacerModels", () => {
         expect((yield* told({ ...block, embedding: null, news: true }))?.pacer?.memory).toMatchObject({
           inspect: false,
           news: true,
+        })
+        // A server that keeps standing rules says so (workspace spec standing-rules, section 6).
+        expect((yield* told({ ...block, embedding: null, rules: true }))?.pacer?.memory).toMatchObject({
+          news: false,
+          rules: true,
         })
         // A server whose start takes a compaction's summary says so.
         expect((yield* told({ ...block, embedding: null, prompt: true, summary: true }))?.pacer?.memory).toMatchObject({

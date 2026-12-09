@@ -9,6 +9,8 @@ import { isolatedEnv, stopLeftovers } from "./fixture/environment"
 // records what it gets: each command's arguments become its route and fields, the answer is printed as it came, the
 // next page is the command as given with the cursor, refusals exit 1 and wrong arguments 2, and every text the CLI
 // says itself. The CLI runs from source in an isolated home, so no service of the machine is reached or started.
+// `openforge cpp rule` (workspace spec docs/specs/standing-rules.md, section 6): its writes send their fields as JSON with
+// the chat they run in.
 
 const TOKEN = "inspect-test-token"
 const PASSWORD = "inspect-test-password"
@@ -17,12 +19,16 @@ const FORBIDDEN =
   "This client key may not use the memory of project closed: the owner allows it on CLIProxyPacer's Projects page."
 const NO_CPP = "openforge has no CLIProxyPacer set up: openforge auth login cliproxypacer."
 const STATES = "state: passed, denied, dismissed, review or open"
+const POST_OFF =
+  "This client key may not post rules to other projects: the owner turns on May post rules to other projects in its settings on CLIProxyPacer's Chats page."
 
 type Seen = { readonly path: string; readonly authorization: string | null }
+type Written = { readonly method: string; readonly path: string; readonly body: unknown }
 
 let root = ""
 let service: ReturnType<typeof Bun.serve> | undefined
 const seen: Seen[] = []
+const writes: Written[] = []
 const url = () => `http://127.0.0.1:${service?.port}`
 
 beforeAll(async () => {
@@ -37,16 +43,20 @@ afterAll(async () => {
   expect(leftovers).toEqual([])
 })
 
-function answer(request: Request) {
+async function answer(request: Request) {
   const at = new URL(request.url)
   const authorization = request.headers.get("authorization")
   seen.push({ path: at.pathname + at.search, authorization })
+  if (request.method !== "GET")
+    writes.push({ method: request.method, path: at.pathname + at.search, body: await request.json() })
   if (at.pathname === "/api/info") return Response.json({ version: OPENCODE_VERSION })
   const opened = authorization === `Bearer ${TOKEN}` || authorization === `Basic ${btoa(`opencode:${PASSWORD}`)}`
   if (!opened) return Response.json({ error: { type: "unauthorized", message: "no" } }, { status: 401 })
   const route = at.pathname.slice(PREFIX.length)
   if (route === "projects/closed/goals")
     return Response.json({ error: { type: "project_forbidden", message: FORBIDDEN } }, { status: 403 })
+  if (route === "projects/closed/rules")
+    return Response.json({ error: { type: "not_allowed", message: POST_OFF } }, { status: 403 })
   if (route === "projects/unset/goals")
     return Response.json({ error: { type: "not_set_up", message: NO_CPP } }, { status: 503 })
   if (at.searchParams.get("state") === "bogus")
@@ -274,6 +284,94 @@ describe("openforge cpp", () => {
       expect(raw).toEqual({ stdout: events[0]! + events[1]!, stderr: "", exitCode: 0 })
       expect(notANumber.exitCode).toBe(2)
       expect(notANumber.stdout + notANumber.stderr).toContain("openforge cpp feed")
+    },
+    { timeout: 60_000 },
+  )
+
+  test(
+    "lists a project's rules, and posts, edits and ends one with the chat it runs in",
+    async () => {
+      const [listed, added, edited, ended, terminal, refused, noScope, noNote] = await Promise.all([
+        cpp(["rule", "list", "theorysnap", "--all"]),
+        cpp([
+          "rule",
+          "add",
+          "theorysnap",
+          ...["--for", "stager,asset-modeller", "--title", "No big jobs", "--note", 'the owner: "31 GB"'],
+          "No Blender job over 30 GB.\nUntil the owner unlocks the box.",
+        ]),
+        cpp(["rule", "edit", "theorysnap", "r/1", "--for", "every"]),
+        cpp(["rule", "end", "theorysnap", "r2", "--note", "the box has room now", "--json"]),
+        cpp(
+          [
+            "rule",
+            "add",
+            "dictu-evals",
+            "--for",
+            "every",
+            "--title",
+            "Ask first",
+            "Ask before a release.",
+            "--server",
+            url(),
+          ],
+          {
+            OPENCODE_PASSWORD: PASSWORD,
+            OPENFORGE_CPP_TOKEN: undefined,
+          },
+        ),
+        cpp(["rule", "add", "closed", "--for", "every", "--title", "Ask first", "Ask before a release."]),
+        cpp(["rule", "add", "theorysnap", "--title", "No big jobs", "No job over 30 GB."]),
+        cpp(["rule", "end", "theorysnap", "r2"]),
+      ])
+      expect(listed).toEqual({ stdout: "answer of projects/theorysnap/rules\n", stderr: "", exitCode: 0 })
+      expect(reached("projects/theorysnap/rules").filter((item) => item.path.includes("all="))).toEqual([
+        { path: `${PREFIX}projects/theorysnap/rules?all=1&format=text`, authorization: `Bearer ${TOKEN}` },
+      ])
+      expect(added).toEqual({ stdout: "answer of projects/theorysnap/rules\n", stderr: "", exitCode: 0 })
+      expect(edited).toEqual({ stdout: "answer of projects/theorysnap/rules/r%2F1\n", stderr: "", exitCode: 0 })
+      expect(ended.exitCode).toBe(0)
+      expect(JSON.parse(ended.stdout)).toEqual({ route: "projects/theorysnap/rules/r2/end", next: "c1.50" })
+      expect(terminal).toEqual({ stdout: "answer of projects/dictu-evals/rules\n", stderr: "", exitCode: 0 })
+      expect(refused).toEqual({ stdout: "", stderr: `${POST_OFF}\n`, exitCode: 1 })
+      expect([noScope.exitCode, noNote.exitCode]).toEqual([2, 2])
+      expect(noScope.stdout + noScope.stderr).toContain("openforge cpp rule add")
+      expect(writes.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual(
+        [
+          {
+            method: "POST",
+            path: `${PREFIX}projects/closed/rules?format=text`,
+            body: { title: "Ask first", text: "Ask before a release.", for: "every", session: "ses_cpp_test" },
+          },
+          // From the person's own terminal, no chat to name.
+          {
+            method: "POST",
+            path: `${PREFIX}projects/dictu-evals/rules?format=text`,
+            body: { title: "Ask first", text: "Ask before a release.", for: "every" },
+          },
+          {
+            method: "POST",
+            path: `${PREFIX}projects/theorysnap/rules?format=text`,
+            body: {
+              title: "No big jobs",
+              text: "No Blender job over 30 GB.\nUntil the owner unlocks the box.",
+              for: "stager,asset-modeller",
+              note: 'the owner: "31 GB"',
+              session: "ses_cpp_test",
+            },
+          },
+          {
+            method: "PATCH",
+            path: `${PREFIX}projects/theorysnap/rules/r%2F1?format=text`,
+            body: { for: "every", session: "ses_cpp_test" },
+          },
+          {
+            method: "POST",
+            path: `${PREFIX}projects/theorysnap/rules/r2/end`,
+            body: { note: "the box has room now", session: "ses_cpp_test" },
+          },
+        ].toSorted((a, b) => a.path.localeCompare(b.path)),
+      )
     },
     { timeout: 60_000 },
   )

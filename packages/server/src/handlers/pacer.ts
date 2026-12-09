@@ -2,6 +2,7 @@ import { Agent } from "@opencode/core/agent"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { PacerBadges } from "@opencode/core/pacer/badges"
 import { PacerConnection } from "@opencode/core/pacer/connection"
+import { PacerHeaders } from "@opencode/core/pacer/headers"
 import { PacerIdentity } from "@opencode/core/pacer/identity"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
@@ -117,20 +118,62 @@ export const makePacer = Effect.gen(function* () {
      * fields the route declares go on, so the key reaches these reads and no other.
      */
     inspect: (path: string, query: Readonly<Record<string, string | undefined>>) =>
+      inspect.relay(withFields(path, query)).pipe(Effect.map(relayed)),
+    /**
+     * `pacer.inspect.rule*` (workspace spec standing-rules.md, section 6): CPP's standing rules' routes, their list or
+     * a write sent once. A write's `session` names the asking chat: its headers go with it, so CPP names the chat's
+     * project as the rule's origin; a chat the service can't name (gone, in no project) sends none, and CPP says
+     * "another project". The field goes no further.
+     */
+    rules: (
+      path: string,
+      query: Readonly<Record<string, string | undefined>>,
+      write?: {
+        readonly method: "POST" | "PATCH"
+        readonly payload: { readonly session?: Session.ID } & Readonly<Record<string, string | undefined>>
+      },
+    ) =>
       Effect.gen(function* () {
-        const fields = new URLSearchParams(
-          Object.entries(query).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])),
-        ).toString()
-        const answer = yield* inspect.relay(fields ? `${path}?${fields}` : path)
-        return HttpServerResponse.text(answer.body, {
-          status: answer.status,
-          contentType: answer.contentType,
-          headers: {
-            "cache-control": "no-store",
-            ...(answer.next ? { "x-pacer-next": answer.next } : {}),
-            ...(answer.head ? { "x-feed-head": answer.head } : {}),
-          },
-        })
+        if (!write) return relayed(yield* inspect.rules(withFields(path, query)))
+        const session = write.payload.session
+        const chat = session
+          ? yield* identityChat(session).pipe(
+              Effect.map((found) =>
+                PacerHeaders.chat({
+                  sessionID: found.sessionID,
+                  parentID: found.parentID,
+                  project: found.headers,
+                  agent: found.agent,
+                }),
+              ),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined
+        const body = Object.fromEntries(
+          Object.entries(write.payload).filter(([name, value]) => name !== "session" && value !== undefined),
+        )
+        return relayed(yield* inspect.rules(withFields(path, query), { method: write.method, body }, chat))
       }),
   }
 })
+
+/** `path` with the fields of `query` that are given. */
+function withFields(path: string, query: Readonly<Record<string, string | undefined>>) {
+  const fields = new URLSearchParams(
+    Object.entries(query).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])),
+  ).toString()
+  return fields ? `${path}?${fields}` : path
+}
+
+/** CPP's answer as it came, with the headers `openforge cpp` reads. */
+function relayed(answer: PacerInspect.Answer) {
+  return HttpServerResponse.text(answer.body, {
+    status: answer.status,
+    contentType: answer.contentType,
+    headers: {
+      "cache-control": "no-store",
+      ...(answer.next ? { "x-pacer-next": answer.next } : {}),
+      ...(answer.head ? { "x-feed-head": answer.head } : {}),
+    },
+  })
+}

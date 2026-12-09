@@ -122,6 +122,12 @@ const Handlers = Runtime.handlers(Commands, {
     entries: () => import("./commands/handlers/cpp/entries"),
     verdicts: () => import("./commands/handlers/cpp/verdicts"),
     feed: () => import("./commands/handlers/cpp/feed"),
+    rule: {
+      list: () => import("./commands/handlers/cpp/rule/list"),
+      add: () => import("./commands/handlers/cpp/rule/add"),
+      edit: () => import("./commands/handlers/cpp/rule/edit"),
+      end: () => import("./commands/handlers/cpp/rule/end"),
+    },
   },
 })
 

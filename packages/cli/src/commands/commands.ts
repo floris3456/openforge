@@ -76,6 +76,18 @@ const CppProject = Argument.String("project").pipe(
     "A project's name as CLIProxyPacer's Projects page shows it, its id or one of its identities",
   ),
 )
+// openforge: `openforge cpp rule` (workspace spec standing-rules.md, section 6).
+const CppRule = Argument.String("id").pipe(Argument.withDescription("The rule's id"))
+const CppRuleFields = {
+  title: Flag.String("title").pipe(Flag.withDescription("The rule's name, at most 4 words")),
+  for: Flag.String("for").pipe(
+    Flag.withDescription('Whom it is for: every agent ("every"), or roles comma-separated ("stager,asset-modeller")'),
+  ),
+  note: Flag.String("note").pipe(
+    Flag.withDescription("Whose word it is: a decision's id or the owner's words in quotes, else your reason"),
+  ),
+}
+const CppRuleText = (description: string) => Argument.String("text").pipe(Argument.withDescription(description))
 
 const LoginParams = {
   target: Argument.String("target").pipe(
@@ -586,7 +598,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
     }),
     Spec.make("cpp", {
       description:
-        "Read other projects' tasks, reviews and memory on CLIProxyPacer, read only, as far as its owner lets this install's key",
+        "Read other projects' tasks, reviews and memory on CLIProxyPacer, and post standing rules into them, as far as its owner lets this install's key",
       commands: [
         Spec.make("projects", {
           description:
@@ -723,6 +735,62 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
               Flag.withDefault(false),
             ),
           },
+        }),
+        Spec.make("rule", {
+          description:
+            "A project's standing rules: list them, or post one into it, edit or end one this project posted, on a key the owner lets post rules to other projects",
+          commands: [
+            Spec.make("list", {
+              description: "A project's rules in force: id, name, whom it is for, author, since, until and text",
+              globalFlags: ServerFlags,
+              params: {
+                project: CppProject,
+                all: Flag.Boolean("all").pipe(
+                  Flag.withDescription("Add the ended and dropped rules"),
+                  Flag.withDefault(false),
+                ),
+                json: CppJson,
+              },
+            }),
+            Spec.make("add", {
+              description:
+                "Post a rule into a project: every new chat in its scope starts with it, and the chats running hear it once",
+              globalFlags: ServerFlags,
+              params: {
+                project: CppProject,
+                text: CppRuleText(
+                  'The rule, at most 500 characters of Markdown; an "Until …" line ends it by hand, or at the time it names',
+                ),
+                title: CppRuleFields.title,
+                for: CppRuleFields.for,
+                note: CppRuleFields.note.pipe(Flag.optional),
+                json: CppJson,
+              },
+            }),
+            Spec.make("edit", {
+              description: "Change a rule this project posted: what is given replaces the rule's",
+              globalFlags: ServerFlags,
+              params: {
+                project: CppProject,
+                id: CppRule,
+                text: CppRuleText("The rule's new text").pipe(Argument.optional),
+                title: CppRuleFields.title.pipe(Flag.optional),
+                for: CppRuleFields.for.pipe(Flag.optional),
+                note: CppRuleFields.note.pipe(Flag.optional),
+                json: CppJson,
+              },
+            }),
+            Spec.make("end", {
+              description: "End a rule this project posted: the chats in its scope hear it ended",
+              globalFlags: ServerFlags,
+              params: {
+                project: CppProject,
+                id: CppRule,
+                note: Flag.String("note").pipe(Flag.withDescription("Why it ends: whose word, or what changed")),
+                json: CppJson,
+              },
+            }),
+          ],
         }),
       ],
     }),

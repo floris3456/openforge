@@ -70,6 +70,7 @@ const catalog = (inspect: boolean): PacerModels.Catalog => ({
       identities: false,
       badges: false,
       news: false,
+      rules: inspect,
     },
   },
   models: [],
@@ -270,6 +271,29 @@ it.live("the token of this start opens the inspection routes alone; the password
     expect(again.bearer).not.toBe(svc.bearer)
     expect((yield* again.call(route, svc.bearer)).status).toBe(401)
     expect((yield* again.call(route, again.bearer)).status).toBe(200)
+  }),
+)
+
+// `openforge cpp rule` (workspace spec standing-rules.md, section 6): the token opens the rules' writes too, which are
+// inspection routes, and nothing else.
+it.live("the token of this start opens the rules' writes, sent to CPP's rules route with the key", () =>
+  Effect.gen(function* () {
+    const stand = yield* cpp(() => Response.json({ text: "Rule r1 is made." }, { status: 201 }))
+    const svc = yield* service(stand.origin)
+    const post = (authorization?: string) =>
+      Effect.promise(() =>
+        fetch(new URL("/api/experimental/pacer/inspect/projects/theorysnap/rules", svc.address), {
+          method: "POST",
+          headers: { "content-type": "application/json", ...(authorization ? { authorization } : {}) },
+          body: JSON.stringify({ title: "No big jobs", text: "None over 30 GB.", for: "stager" }),
+        }).then((response) => response.status),
+      )
+    expect(yield* post(svc.bearer)).toBe(201)
+    expect(yield* post()).toBe(401)
+    expect(yield* post(`Bearer ${"A".repeat(43)}`)).toBe(401)
+    expect(stand.seen).toEqual([
+      { path: "/pacer/v1/inspect/projects/theorysnap/rules", authorization: `Bearer ${KEY}` },
+    ])
   }),
 )
 

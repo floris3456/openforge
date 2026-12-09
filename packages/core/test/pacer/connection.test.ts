@@ -87,7 +87,8 @@ interface Cpp {
   /**
    * Blocker news by chat UUID (crates/cpa-server/src/memory/news.rs), with the client's own id of the chat when CPP
    * knows it: `GET /pacer/v1/news` lists the chats with news not told, a claim answers those, an ack marks them told.
-   * An item with `wakes: false` (a standing rule's) is answered only to a claim that says the chat works.
+   * A rule's news (kind `rule`) is answered only to a claim that says the chat works, and is never listed; any other
+   * only to a claim that doesn't.
    */
   readonly news: Map<string, { readonly chat: string | null; readonly items: Json[] }>
   readonly told: Set<string>
@@ -197,14 +198,14 @@ const fakeCpp = (now: () => number) =>
         if (path === "/pacer/v1/news")
           return answer({
             sessions: [...cpp.news]
-              .filter((entry) => untold(entry[1].items).length > 0)
+              .filter((entry) => untold(entry[1].items).some((item) => item.kind !== "rule"))
               .map((entry) => ({ session: entry[0], chat: entry[1].chat })),
           })
         const news = path.match(/^\/pacer\/v1\/sessions\/([^/]+)\/news(\/told)?$/)
         if (news && method === "POST") {
           const items = cpp.news.get(news[1])?.items ?? []
           const working = (body as Json | undefined)?.working === true
-          if (!news[2]) return answer({ items: untold(items).filter((item) => working || item.wakes !== false) })
+          if (!news[2]) return answer({ items: untold(items).filter((item) => (item.kind === "rule") === working) })
           if (cpp.ackFails) return answer({ error: { type: "internal", message: "synthetic 500" } }, 500)
           const ids = ((body as Json).ids as string[]).filter((id) => untold(items).some((item) => item.id === id))
           for (const id of ids) cpp.told.add(id)
@@ -525,7 +526,7 @@ interface Harness {
   readonly warmth: PacerWarmth.Interface
   /** The chats' .env values, over the same CPP (`PacerEnv`). */
   readonly env: PacerEnv.Interface
-  /** The news held for a working chat, which its next step takes (`PacerNews`). */
+  /** The chats held with rule news, which their next step takes (`PacerNews`). */
   readonly news: PacerNews.Interface
 }
 
@@ -542,14 +543,6 @@ const harness = Effect.fnUntraced(function* (server?: Cpp) {
   const refreshes: Harness["refreshes"] = { count: 0 }
   const lookups = { count: 0 }
   const execution = { active: new Set<SessionID>(), woken: [] as SessionID[] }
-  const executions = SessionExecution.Service.of({
-    active: Effect.sync(() => new Set(execution.active)),
-    isActive: (sessionID) => Effect.sync(() => execution.active.has(sessionID)),
-    resume: () => Effect.void,
-    wake: (sessionID) => Effect.sync(() => void execution.woken.push(sessionID)),
-    interrupt: () => Effect.succeed(false),
-    awaitIdle: () => Effect.void,
-  })
   const endpoints = Layer.succeed(
     PacerEndpoint.Service,
     PacerEndpoint.Service.of({
@@ -571,7 +564,19 @@ const harness = Effect.fnUntraced(function* (server?: Cpp) {
       ]),
       [
         Project.node.replace(globalProjectNode),
-        SessionExecution.node.replace(Layer.succeed(SessionExecution.Service, executions)),
+        SessionExecution.node.replace(
+          Layer.succeed(
+            SessionExecution.Service,
+            SessionExecution.Service.of({
+              active: Effect.sync(() => new Set(execution.active)),
+              isActive: (sessionID) => Effect.sync(() => execution.active.has(sessionID)),
+              resume: () => Effect.void,
+              wake: (sessionID) => Effect.sync(() => void execution.woken.push(sessionID)),
+              interrupt: () => Effect.succeed(false),
+              awaitIdle: () => Effect.void,
+            }),
+          ),
+        ),
       ],
     ),
   )
@@ -668,7 +673,6 @@ const harness = Effect.fnUntraced(function* (server?: Cpp) {
           Layer.succeed(PacerNotices.Service, notices),
           Layer.succeed(PacerAttention.Service, attention),
           Layer.succeed(PacerNews.Service, news),
-          Layer.succeed(SessionExecution.Service, executions),
         ),
       ),
     ),
@@ -3795,10 +3799,24 @@ describe("PacerConnection news", () => {
     }),
   )
 
-  // Between two steps (the workspace's spec docs/specs/standing-rules.md, section 3; task rqm4g0gyr046): a chat at
-  // work is never woken. Its news waits for the step under way and goes in before its next request, claimed as a
-  // working chat's, as one message at the chat's end; a turn that ends first has it claimed as an idle chat's.
-  /** The chat's news put in between its steps: its line, text and metadata, in order. */
+  // Rule news (the workspace's spec docs/specs/standing-rules.md, section 3; task rqm4g0gyr046): CPP names a chat with
+  // a new, changed or ended rule as `rules`. Nothing is claimed then and nothing wakes; the chat's next step claims it
+  // as a working chat's and puts it in at the chat's end as one message. What wakes keeps to its turn's end, as above.
+  /** A rule's news as CPP's claim will answer it (crates/cpa-server/src/memory_tools/text.rs, `news_wake`). */
+  const rule = (id: string, change: "new" | "changed" | "ended" = "new"): Json => ({
+    id,
+    kind: "rule",
+    task: `rule-${id}`,
+    blocked: null,
+    summary: change === "new" ? `Rule rule-${id} is new` : `Rule rule-${id} ${change}`,
+    text: [
+      "The board's news for this chat (CLIProxyPacer, not the person):",
+      `- ${change === "new" ? "New" : change === "changed" ? "Changed" : "Ended"} rule [rule-${id}] No big jobs, for stager (the owner, since 3 Dec): no Blender job over 30 GB. (${id})`,
+    ].join("\n"),
+  })
+  const rules = (h: Harness, ...chats: Array<{ session: string; chat: string | null }>) =>
+    h.cpp.notice("rules", { sessions: chats.map((chat) => ({ key: 1, ...chat })), at: h.cpp.time() })
+  /** The chat's news put in by its steps: its line, text and metadata, in order. */
   const between = (h: Harness, sessionID: SessionID) =>
     Effect.map(h.sessions.messages({ sessionID, order: "asc" }), (messages) =>
       messages.flatMap((message) =>
@@ -3809,7 +3827,7 @@ describe("PacerConnection news", () => {
     )
   const bodies = (h: Harness, uuid: string) => claims(h, uuid).map((call) => call.body)
 
-  it.effect("holds a working chat's news for its next step, which puts it in as one Board news message", () =>
+  it.effect("holds a chat named with rule news, waking nothing; its next step puts the rules in as one message", () =>
     Effect.gen(function* () {
       const h = yield* harness()
       yield* withNews(h)
@@ -3818,36 +3836,33 @@ describe("PacerConnection news", () => {
       const sessionID = yield* chat(h)
       const uuid = PacerSessionID.make(sessionID)
       h.execution.active.add(sessionID)
-      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
-      notice(h, { session: uuid, chat: sessionID })
+      h.cpp.news.set(uuid, { chat: sessionID, items: [rule("news-1")] })
+      rules(h, { session: uuid, chat: sessionID })
       yield* heartbeat(h)
-      // A second burst while the same tool still runs.
-      h.cpp.news.set(uuid, {
-        chat: sessionID,
-        items: [item("news-1"), item("rule-1", { kind: "rule", wakes: false, summary: "A new rule for stager" })],
-      })
-      notice(h, { session: uuid, chat: sessionID })
+      // A second rule while the same tool still runs: CPP names the chat again.
+      h.cpp.news.set(uuid, { chat: sessionID, items: [rule("news-1"), rule("news-2", "ended")] })
+      rules(h, { session: uuid, chat: sessionID })
       yield* heartbeat(h)
       yield* settle
       expect(claims(h, uuid)).toEqual([])
       expect(yield* h.sessions.inbox(sessionID)).toEqual([])
       expect(h.execution.woken).toEqual([])
 
-      // The step under way ended: the next one takes the news in before its request.
+      // The step under way ended: the next one takes the rules in before its request.
       yield* h.news.between(sessionID)
       expect(bodies(h, uuid)).toEqual([{ working: true }])
-      expect(acks(h, uuid)).toEqual([["news-1", "rule-1"]])
-      const second = String((item("rule-1") as { text: string }).text).split("\n")[1]
+      expect(acks(h, uuid)).toEqual([["news-1", "news-2"]])
+      const second = String((rule("news-2", "ended") as { text: string }).text).split("\n")[1]
       expect(yield* between(h, sessionID)).toEqual([
         {
-          description: "Board news · Blocker task-f is through; A new rule for stager",
+          description: "Board news · Rule rule-news-1 is new; Rule rule-news-2 ended",
           // The heading both texts share is said once.
-          text: `${(item("news-1") as { text: string }).text}\n${second}`,
+          text: `${(rule("news-1") as { text: string }).text}\n${second}`,
           metadata: {
             source: "pacer.news",
-            ids: ["news-1", "rule-1"],
-            kinds: ["through", "rule"],
-            tasks: ["task-f", "task-f"],
+            ids: ["news-1", "news-2"],
+            kinds: ["rule", "rule"],
+            tasks: ["rule-news-1", "rule-news-2"],
             between: true,
           },
         },
@@ -3860,32 +3875,7 @@ describe("PacerConnection news", () => {
     }),
   )
 
-  it.effect("never wakes an idle chat with news only a working chat hears, nor puts it in at its next step", () =>
-    Effect.gen(function* () {
-      const h = yield* harness()
-      yield* withNews(h)
-      yield* online(h)
-      yield* listed(h)
-      const sessionID = yield* chat(h)
-      const uuid = PacerSessionID.make(sessionID)
-      h.cpp.news.set(uuid, { chat: sessionID, items: [item("rule-1", { kind: "rule", wakes: false })] })
-      notice(h, { session: uuid, chat: sessionID })
-      yield* until("claimed", () => claims(h, uuid).length === 1)
-      yield* heartbeat(h)
-      yield* settle
-      // Claimed as an idle chat's, which CPP answers with what wakes it: nothing.
-      expect(bodies(h, uuid)).toEqual([{}])
-      expect(acks(h, uuid)).toEqual([])
-      expect(yield* h.sessions.inbox(sessionID)).toEqual([])
-      expect(h.execution.woken).toEqual([])
-      // Nothing was held: the chat's next step asks nothing, and its next task answer or prompt tells the rule.
-      yield* h.news.between(sessionID)
-      expect(claims(h, uuid)).toHaveLength(1)
-      expect(yield* between(h, sessionID)).toEqual([])
-    }),
-  )
-
-  it.effect("claims the news of a turn that ended before another step as an idle chat's; a stop keeps it held", () =>
+  it.effect("queues a working chat's waking news for its turn's end; its next step puts nothing in", () =>
     Effect.gen(function* () {
       const h = yield* harness()
       yield* withNews(h)
@@ -3894,38 +3884,24 @@ describe("PacerConnection news", () => {
       const sessionID = yield* chat(h)
       const uuid = PacerSessionID.make(sessionID)
       h.execution.active.add(sessionID)
-      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1"), item("rule-1", { kind: "rule", wakes: false })] })
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1"), rule("news-2")] })
       notice(h, { session: uuid, chat: sessionID })
-      yield* heartbeat(h)
-      yield* settle
-      expect(claims(h, uuid)).toEqual([])
-
-      // The person stopped the turn: nothing wakes the chat, and its next step takes the news.
-      h.execution.active.delete(sessionID)
-      yield* h.bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "user" })
-      yield* settle
-      expect(claims(h, uuid)).toEqual([])
-      expect(h.execution.woken).toEqual([])
-
-      // Its turn ended with no step after the news: what wakes it is admitted queued, and the chat woken; the rule
-      // waits for its next task answer or prompt.
-      h.execution.active.add(sessionID)
-      yield* h.bus.publish(SessionEvent.Execution.Started, { sessionID })
-      h.execution.active.delete(sessionID)
-      yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
       yield* until("acked", () => acks(h, uuid).length === 1)
+      // Claimed as before: what wakes, admitted queued, which the inbox delivers when the turn would end.
       expect(bodies(h, uuid)).toEqual([{}])
       expect(acks(h, uuid)).toEqual([["news-1"]])
-      expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_news-1"])
+      expect((yield* h.sessions.inbox(sessionID)).map((queued) => `${queued.id} ${queued.delivery}`)).toEqual([
+        "msg_pacer_news_news-1 queue",
+      ])
       expect(h.execution.woken).toEqual([sessionID])
-      expect(yield* between(h, sessionID)).toEqual([])
-      // Released: the chat's next step asks nothing.
+      // A `news` notice holds nothing: the chat's next step claims nothing and puts nothing in mid-turn.
       yield* h.news.between(sessionID)
       expect(claims(h, uuid)).toHaveLength(1)
+      expect(yield* between(h, sessionID)).toEqual([])
     }),
   )
 
-  it.effect("puts each item in once, however often a claim between steps answers it again", () =>
+  it.effect("puts each rule in once, however often a claim answers it again", () =>
     Effect.gen(function* () {
       const h = yield* harness()
       yield* withNews(h)
@@ -3933,18 +3909,17 @@ describe("PacerConnection news", () => {
       yield* listed(h)
       const sessionID = yield* chat(h)
       const uuid = PacerSessionID.make(sessionID)
-      h.execution.active.add(sessionID)
-      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
-      // The ack is lost: CPP keeps the item untold, and the next claim answers it again.
+      h.cpp.news.set(uuid, { chat: sessionID, items: [rule("news-1")] })
+      // The ack is lost: CPP keeps the rule untold, and the next claim answers it again.
       h.cpp.ackFails = true
-      notice(h, { session: uuid, chat: sessionID })
+      rules(h, { session: uuid, chat: sessionID })
       yield* heartbeat(h)
       yield* settle
       yield* h.news.between(sessionID)
       expect(acks(h, uuid)).toEqual([["news-1"]])
       h.cpp.ackFails = false
-      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1"), item("news-2")] })
-      notice(h, { session: uuid, chat: sessionID })
+      h.cpp.news.set(uuid, { chat: sessionID, items: [rule("news-1"), rule("news-2", "changed")] })
+      rules(h, { session: uuid, chat: sessionID })
       yield* heartbeat(h)
       yield* settle
       yield* h.news.between(sessionID)
@@ -3953,6 +3928,41 @@ describe("PacerConnection news", () => {
       expect(acks(h, uuid)).toEqual([["news-1"], ["news-1", "news-2"]])
       expect((yield* between(h, sessionID)).map((told) => told.metadata?.ids)).toEqual([["news-1"], ["news-2"]])
       expect(h.cpp.told).toEqual(new Set(["news-1", "news-2"]))
+    }),
+  )
+
+  it.effect("holds nothing for a chat another install holds, and lists no chat for its rule news alone", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const other = yield* harness(h.cpp)
+      yield* withNews(h)
+      yield* withNews(other)
+      yield* online(h)
+      yield* other.connect()
+      yield* until("both on", () => status(other).state === "on" && h.cpp.streams() === 2)
+      yield* listed(h, 2)
+      const theirs = yield* chat(other)
+      const uuid = PacerSessionID.make(theirs)
+      h.cpp.news.set(uuid, { chat: null, items: [rule("news-1")] })
+      rules(h, { session: uuid, chat: null })
+      yield* heartbeat(h)
+      yield* heartbeat(other)
+      yield* settle
+      // Only the install holding the chat holds it, and only its step claims.
+      yield* h.news.between(theirs)
+      expect(claims(h, uuid)).toEqual([])
+      yield* other.news.between(theirs)
+      expect(bodies(h, uuid)).toEqual([{ working: true }])
+      expect(yield* between(other, theirs)).toHaveLength(1)
+
+      // A connect lists no chat whose news is a rule alone: nothing wakes it.
+      h.cpp.news.set(uuid, { chat: null, items: [rule("news-3")] })
+      h.cpp.end()
+      yield* ahead("connected again", () => seen(h, "/pacer/v1/news").length >= 4 && h.cpp.streams() === 2)
+      yield* settle
+      expect(claims(h, uuid)).toHaveLength(1)
+      expect(h.execution.woken).toEqual([])
+      expect(other.execution.woken).toEqual([])
     }),
   )
 })

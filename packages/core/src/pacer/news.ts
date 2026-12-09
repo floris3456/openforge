@@ -18,16 +18,18 @@ import { PacerSessionID } from "./session-id.js"
 // Blocker news (the workspace's spec `docs/specs/blocker-tasks.md`, section 4.2; CPP's capability `memory.news`): CPP
 // keeps one row per event and chat to tell, and names the chats with news on its key's change stream (`news`) and in
 // its pending list (`GET /pacer/v1/news`), which the connection reads at each connect. The install that holds a chat
-// claims an idle chat's news at once, admits what it claimed as one queued synthetic message (workspace spec
-// `docs/specs/nested-agents.md`, section 5: one message per burst), which starts a turn, and then acks it. Every
-// install of the key hears the notice; another's lookup finds no such chat and claims nothing. A claim answered again
-// (an ack lost) gives the same message id, which the inbox takes once. Nothing runs on a timer.
+// claims its news, admits what it claimed as one queued synthetic message (workspace spec `docs/specs/nested-agents.md`,
+// section 5: one message per burst), which starts a turn in an idle chat and reaches a busy one when its turn would
+// end, and then acks it. Every install of the key hears the notice; another's lookup finds no such chat and claims
+// nothing. A claim answered again (an ack lost) gives the same message id, which the inbox takes once. Nothing runs on a
+// timer.
 //
-// A chat at work is never woken (workspace spec `docs/specs/standing-rules.md`, section 3; task rqm4g0gyr046): its news
-// is held (`Service`) till the step under way ends, then claimed before the next request as a working chat's, which
-// CPP also answers with what doesn't wake a chat (a standing rule), and goes in at the chat's end as one synthetic
-// message, so the request's bytes before it stay (spec `frozen-prefix.md`). A turn that ends before another step has
-// its news claimed as an idle chat's.
+// Rule news (workspace spec `docs/specs/standing-rules.md`, section 3: a new, changed or ended rule) never wakes a
+// chat. CPP names a chat with rule news on the stream as `rules`, never in its pending list; the install that holds the
+// chat holds it (`Service`), and its next step claims the rule news as a working chat's (`working: true`, which CPP
+// answers with rule news only, never with what wakes), puts it in at the chat's end as one synthetic message, so the
+// request's bytes before it stay (spec `frozen-prefix.md`), then acks it. A chat at work hears it after the step under
+// way; an idle one at its next step, unless its next task answer or prompt told it first.
 
 /** A chat CPP names: its UUID (`sessions.ext`), and the client's own id of it when CPP knows it. */
 export const Named = Schema.Struct({ session: Schema.String, chat: Schema.optional(Schema.NullOr(Schema.String)) })
@@ -46,8 +48,8 @@ export const Item = Schema.Struct({
 })
 export type Item = typeof Item.Type
 /**
- * `POST /pacer/v1/sessions/{uuid}/news`: the chat's news not told, oldest first, now claimed. Its body says
- * `working: true` for a chat at work, between two of its steps.
+ * `POST /pacer/v1/sessions/{uuid}/news`: the chat's news not told, oldest first, now claimed. A claim whose body says
+ * `working: true`, made by a step, answers the chat's rule news only; any other, its news that wakes it only.
  */
 export const Claimed = Schema.Struct({ items: Schema.Array(Item) })
 /** `POST /pacer/v1/sessions/{uuid}/news/told`: how many were not told before. */
@@ -120,14 +122,12 @@ export const admit = (sessions: Session.Interface, sessionID: SessionID, items: 
 
 export interface Interface {
   /**
-   * The connection's: CPP named the chat while it works. Its news waits for the step under way and goes in before the
-   * next one ({@link Interface.between}).
+   * The connection's: CPP named the chat with rule news (`rules`). It waits for the chat's next step, the step under
+   * way finished first, and goes in then ({@link Interface.between}); nothing wakes the chat.
    */
   readonly hold: (sessionID: SessionID) => Effect.Effect<void>
-  /** Whether the chat's news was held and no step took it; it is held no more. */
-  readonly release: (sessionID: SessionID) => Effect.Effect<boolean>
   /**
-   * A step's, before its request is built: the news held for the chat, claimed as a working chat's, goes in at the
+   * A step's, before its request is built: the rule news of a chat held, claimed as a working chat's, goes in at the
    * chat's end as one synthetic message, each item once, and is acked. A chat not held costs nothing. Never fails, and
    * waits at most {@link TIMEOUT} for the claim.
    */
@@ -176,21 +176,14 @@ export const layer = Layer.effect(
           held.add(sessionID)
           if (held.size > CHATS) held.delete(held.values().next().value!)
         }),
-      release: (sessionID) => Effect.sync(() => held.delete(sessionID)),
       // A help, never a condition of the step: a failure is logged and the step goes on.
       between: (sessionID) =>
         between(sessionID).pipe(
           Effect.catch((error) =>
-            Effect.logWarning("CLIProxyPacer: the chat's news between two steps failed", {
-              sessionID,
-              reason: error.message,
-            }),
+            Effect.logWarning("CLIProxyPacer: the chat's rule news failed", { sessionID, reason: error.message }),
           ),
           Effect.catchDefect((defect) =>
-            Effect.logWarning("CLIProxyPacer: the chat's news between two steps failed", {
-              sessionID,
-              defect: String(defect),
-            }),
+            Effect.logWarning("CLIProxyPacer: the chat's rule news failed", { sessionID, defect: String(defect) }),
           ),
         ),
     })

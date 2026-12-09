@@ -11,7 +11,6 @@ import { Bus } from "../bus.js"
 import { Job } from "../job.js"
 import { Session } from "../session.js"
 import { SessionEvent } from "../session/event.js"
-import { SessionExecution } from "../session/execution.js"
 import { PacerEndpoint } from "./endpoint.js"
 import { PacerEnv } from "./env.js"
 import { PacerHttp } from "./http.js"
@@ -324,7 +323,6 @@ export const layer = Layer.effect(
     const models = yield* PacerModels.Service
     const bus = yield* Bus.Service
     const sessions = yield* Session.Service
-    const execution = yield* SessionExecution.Service
     const jobs = yield* Job.Service
     const notices = yield* PacerNotices.Service
     const attention = yield* PacerAttention.Service
@@ -338,7 +336,7 @@ export const layer = Layer.effect(
     const scope = yield* Scope.Scope
     // The chats' .env values, handed to the instance each stream opens on (workspace spec env-redaction, section 3).
     const env = yield* Effect.serviceOption(PacerEnv.Service)
-    // A working chat's news, which its next step takes in: the step can't depend on this service.
+    // The chats with rule news, which their next step takes in: the step can't depend on this service.
     const news = yield* PacerNews.Service
 
     const link: Link = {
@@ -1130,16 +1128,11 @@ export const layer = Layer.effect(
         )
       }),
     )
-    /**
-     * The chat's news, when this install holds it: a working chat's held for its next step, an idle chat's claimed,
-     * admitted as one message, then acked.
-     */
+    /** The chat's news, when this install holds it: claimed, admitted as one message, then acked. */
     const wakeNews = Effect.fnUntraced(function* (named: PacerNews.Named) {
       const uuid = named.session.toLowerCase()
       const sessionID = yield* PacerNews.holder(sessions, named, byUuid.get(uuid))
       if (!sessionID) return
-      // A chat at work is never woken: its next step takes the news in (`PacerNews.between`).
-      if (yield* execution.isActive(sessionID)) return yield* news.hold(sessionID)
       const path = `/pacer/v1/sessions/${encodeURIComponent(uuid)}/news`
       const claimed = yield* send("post", path, {}, PacerNews.Claimed)
       yield* PacerNews.admit(sessions, sessionID, claimed.items)
@@ -1157,23 +1150,20 @@ export const layer = Layer.effect(
       Stream.runForEach((news) => Effect.sync(() => news && readNews())),
       Effect.forkScoped({ startImmediately: true }),
     )
-    // A turn that ended before another step took its news: once the chat is idle, the news is claimed as an idle
-    // chat's. A stop leaves it held for the chat's next step, as it leaves a queued message.
-    yield* bus.subscribe([SessionEvent.Execution.Succeeded, SessionEvent.Execution.Failed]).pipe(
-      Stream.runForEach((event) => {
-        const sessionID = event.data.sessionID
-        return execution.awaitIdle(sessionID).pipe(
-          Effect.andThen(news.release(sessionID)),
-          Effect.map((held) => {
-            if (!held) return
-            const uuid = PacerSessionID.make(sessionID)
-            newsNamed.set(uuid, { session: uuid, chat: sessionID })
-            readNews()
-          }),
-          Effect.forkIn(scope),
-        )
+    // Rule news (PacerNews; the workspace's spec `docs/specs/standing-rules.md`, section 3): the chats a `rules` notice
+    // named. Each this install holds is held for its next step, which claims its rule news; nothing is claimed now,
+    // and nothing wakes.
+    const rulesNamed = new Map<string, PacerNews.Named>()
+    const readRules = yield* trigger(
+      "the rule news",
+      Effect.gen(function* () {
+        const named = [...rulesNamed.values()]
+        rulesNamed.clear()
+        for (const item of named) {
+          const sessionID = yield* PacerNews.holder(sessions, item, byUuid.get(item.session.toLowerCase()))
+          if (sessionID) yield* news.hold(sessionID)
+        }
       }),
-      Effect.forkScoped({ startImmediately: true }),
     )
     /** The dashboard's address: the endpoint's, else, on a loopback one, the public address CPP named. */
     const dashboard = Effect.fnUntraced(function* (endpoint: PacerEndpoint.Endpoint) {
@@ -1227,6 +1217,10 @@ export const layer = Layer.effect(
         for (const named of PacerNews.notice(data)) newsNamed.set(named.session.toLowerCase(), named)
         return readNews()
       }
+      if (event === "rules") {
+        for (const named of PacerNews.notice(data)) rulesNamed.set(named.session.toLowerCase(), named)
+        return readRules()
+      }
       if (event === "settings") return staleViews()
       if (event === "price" || event === "capabilities") return capabilities()
       if (event === "resync") {
@@ -1257,6 +1251,7 @@ export const layer = Layer.effect(
       attentionOff = false
       newsNamed.clear()
       newsListed = false
+      rulesNamed.clear()
       link.contact = undefined
       // Another CPP has its own clock.
       link.offset = 0
@@ -1860,7 +1855,6 @@ export const node = makeGlobalNode({
     Bus.node,
     Job.node,
     Session.node,
-    SessionExecution.node,
   ],
 })
 

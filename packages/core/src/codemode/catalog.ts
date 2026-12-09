@@ -48,6 +48,8 @@ export type Options = {
 }
 
 const DESCRIPTION_LIMIT = 2_000
+/** The longest line a namespace takes from its only tool's description. */
+const SENTENCE_LIMIT = 120
 const CHARACTERS_PER_TOKEN = 4
 /**
  * openforge: the most a catalog may cost, in tokens, to be listed whole (the workspace's task apwm0ahjafbz). A catalog
@@ -63,7 +65,9 @@ const INLINE_BUDGET = 1_000
 // them is: a partial listing showed the rarely used tools whose names sort first, in full on every request (upstream
 // filled the budget one namespace at a time in path order). Which tools are pinned comes from their registration,
 // CLIProxyPacer's meta and the config (`codemode.pinned`), never from use, so the catalog's bytes only change when
-// the tools do. Signatures are rendered only until the budget is spent.
+// the tools do. Signatures are rendered only until the budget is spent. A namespace of one tool it doesn't list, with
+// no description of its own, is described by that tool's first sentence, so that every rarely used tool is shown by
+// its name and one line.
 export function summarize(inventory: Inventory, options: Options = {}): Summary {
   const budget = options.budget ?? INLINE_BUDGET
   const flattened = flatten(inventory.tools)
@@ -110,15 +114,28 @@ export function summarize(inventory: Inventory, options: Options = {}): Summary 
 
   return {
     total: flattened.tools.length,
-    namespaces: namespaces.map((namespace) => ({
-      name: namespace.name,
-      ...(namespace.description === undefined ? {} : { description: namespace.description }),
-      tools: namespace.tools,
-      entries: complete
-        ? [...namespace.pinned, ...namespace.unpinned.map((entry) => complete.get(entry.path)!)]
-        : namespace.pinned,
-    })),
+    namespaces: namespaces.map((namespace) => {
+      const only = namespace.tools.length === 1 && !complete ? namespace.unpinned[0] : undefined
+      const description = namespace.description ?? (only === undefined ? undefined : sentence(only.tool.description))
+      return {
+        name: namespace.name,
+        ...(description === undefined ? {} : { description }),
+        tools: namespace.tools,
+        entries: complete
+          ? [...namespace.pinned, ...namespace.unpinned.map((entry) => complete.get(entry.path)!)]
+          : namespace.pinned,
+      }
+    }),
   }
+}
+
+/** A description's first sentence, at most `SENTENCE_LIMIT` characters, cut at a word; none when it is empty. */
+function sentence(description: string) {
+  const line = description.trim().split("\n", 1)[0]?.trim() ?? ""
+  const first = line.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? line
+  if (first.length === 0) return undefined
+  if (first.length <= SENTENCE_LIMIT) return first
+  return `${first.slice(0, SENTENCE_LIMIT - 3).replace(/\s+\S*$/, "")}...`
 }
 
 /** Every entry's listing, when together they cost at most `budget`; rendered only until it is spent. */

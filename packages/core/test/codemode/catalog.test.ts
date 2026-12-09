@@ -146,6 +146,22 @@ describe("CodeModeCatalog.summarize", () => {
     expect(shown(CodeModeCatalog.summarize({ tools: [cheap, costly] }, { budget: both - 1 }))).toBe(0)
   })
 
+  // openforge (the workspace's task apwm0ahjafbz): a rarely used tool is shown by its name and one line.
+  test("gives a namespace of one unlisted tool, with no description of its own, its tool's first sentence", () => {
+    const cd = entry("cd", "Change this session's working directory. Plain paths resolve where it is.\nMore.")
+    const pinned = entry("pinned.tool", "Pinned", undefined, true)
+    const described = { type: "namespace" as const, name: "alpha", description: "Alpha's own", tools: [entry("one", "One")] }
+    const partial = render([cd, pinned, described, entry("bulk.a", "A. B"), entry("bulk.b", "B")], 0)
+    expect(partial).toContain("\n- cd (1 tool, none shown) // Change this session's working directory.\n")
+    expect(partial).toContain("\n- alpha (1 tool, none shown) // Alpha's own\n")
+    expect(partial).toContain("\n- bulk (2 tools, none shown)\n")
+    expect(partial).toContain("\n- pinned (1 tool)\n")
+    const long = entry("long", `${"word ".repeat(60)}end. Second sentence.`)
+    expect(render([long], 0)).toContain(`\n- long (1 tool, none shown) // ${"word ".repeat(23).trim()}...`)
+    // A complete catalog lists the tool itself, so its namespace's line doesn't repeat it.
+    expect(render([cd])).toContain("\n- cd (1 tool)\n  - tools.cd(")
+  })
+
   test("lists a catalog whole while it costs at most 1,000 tokens, and else only its pinned tools", () => {
     const tool = (index: number) => entry(`bulk.t${String(index).padStart(2, "0")}`, "Bulk tool")
     const tools = (count: number) => Array.from({ length: count }, (_, index) => tool(index))

@@ -490,6 +490,7 @@ const memoryCatalog = (at: number, news: boolean, badges = false): PacerModels.C
       identities: false,
       badges,
       news,
+      rules: false,
     },
   },
   models: [],

@@ -10,23 +10,31 @@ import { testEffect } from "../lib/effect"
 
 // The service's side of `openforge cpp` (workspace spec docs/specs/cpp-inspect-cli.md, section 5): one read under
 // CPP's /pacer/v1/inspect/ with the install's key, CPP's answer passed on unchanged whatever its status, the service's
-// own refusals in CPP's error shape, and the variables and token a chat's commands get.
+// own refusals in CPP's error shape, and the variables and token a chat's commands get. `openforge cpp rule`'s calls
+// (workspace spec standing-rules.md, section 6): a write sent once, with its body and the asking chat's headers.
 
 /** A stand-in CPP that records each request's path and key and answers with `answer`. */
 const serve = (answer: (url: URL) => Response) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const seen: { path: string; authorization: string | null }[] = []
+      const writes: { method: string; body: string; session: string | null }[] = []
       const server = Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
-        fetch: (request) => {
+        fetch: async (request) => {
           const url = new URL(request.url)
           seen.push({ path: url.pathname + url.search, authorization: request.headers.get("authorization") })
+          if (request.method !== "GET")
+            writes.push({
+              method: request.method,
+              body: await request.text(),
+              session: request.headers.get("x-pacer-session"),
+            })
           return answer(url)
         },
       })
-      return { seen, origin: `http://127.0.0.1:${server.port}`, server }
+      return { seen, writes, origin: `http://127.0.0.1:${server.port}`, server }
     }),
     (served) => Effect.promise(() => served.server.stop(true)),
   )
@@ -146,6 +154,74 @@ describe("PacerInspect", () => {
           refusal,
         )
       expect(cpp.seen.length).toBe(1)
+    }),
+  )
+
+  it.live("sends a rule's write once with its body and the chat's headers, and lists the rules as a read", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve((url) =>
+        url.pathname.endsWith("/end")
+          ? new Response("bad gateway", { status: 502 })
+          : new Response("Rule [r1] No big jobs is made.", {
+              status: 201,
+              headers: { "content-type": "text/plain; charset=utf-8" },
+            }),
+      )
+      const ruling = catalogOf(true, { inspect: true, rules: true })
+      const [made, listed, ended] = yield* withInspect(inspector(cpp.origin, ruling), (inspect) =>
+        Effect.all([
+          inspect.rules(
+            "projects/theorysnap/rules?format=text",
+            { method: "POST", body: { title: "No big jobs", text: "None over 30 GB.", for: "stager" } },
+            { "X-Pacer-Session": "0b6d1c52-0000-4000-8000-000000000001", "X-Pacer-Project": "p1" },
+          ),
+          inspect.rules("projects/theorysnap/rules"),
+          inspect.rules("projects/theorysnap/rules/r1/end", { method: "POST", body: { note: "done" } }),
+        ]),
+      )
+      expect(made).toEqual({
+        status: 201,
+        contentType: "text/plain; charset=utf-8",
+        body: "Rule [r1] No big jobs is made.",
+      })
+      expect(listed.status).toBe(201)
+      // A write CPP's gateway lost is not sent again: it may have landed.
+      expect(ended.status).toBe(502)
+      expect(cpp.seen.map((item) => item.path)).toEqual([
+        "/pacer/v1/inspect/projects/theorysnap/rules?format=text",
+        "/pacer/v1/inspect/projects/theorysnap/rules",
+        "/pacer/v1/inspect/projects/theorysnap/rules/r1/end",
+      ])
+      expect(cpp.writes).toEqual([
+        {
+          method: "POST",
+          body: JSON.stringify({ title: "No big jobs", text: "None over 30 GB.", for: "stager" }),
+          session: "0b6d1c52-0000-4000-8000-000000000001",
+        },
+        { method: "POST", body: JSON.stringify({ note: "done" }), session: null },
+      ])
+    }),
+  )
+
+  it.live("refuses the rules' calls for a CPP from before them, its reads still relayed", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(() => Response.json({ rules: [] }))
+      const refusal = {
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { type: "no_rules", message: PacerInspect.NO_RULES } }),
+      }
+      for (const catalog of [inspecting, catalogOf(true), catalogOf("no pacer")])
+        expect(
+          yield* withInspect(inspector(cpp.origin, catalog), (inspect) =>
+            inspect.rules("projects/theorysnap/rules", { method: "POST", body: {} }),
+          ),
+        ).toEqual(refusal)
+      expect(cpp.seen).toEqual([])
+      const unknown = yield* withInspect(inspector(cpp.origin, undefined), (inspect) =>
+        inspect.rules("projects/theorysnap/rules"),
+      )
+      expect(unknown.status).toBe(200)
     }),
   )
 

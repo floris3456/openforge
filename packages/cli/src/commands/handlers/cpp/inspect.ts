@@ -6,7 +6,8 @@ import { ServerConnection } from "../../../services/server-connection"
 import { errorMessage } from "../../../util/error"
 
 // `openforge cpp` (workspace spec docs/specs/cpp-inspect-cli.md): one read of another project on CLIProxyPacer, through
-// the service, which adds the install's client key. Inside a chat the shell tool gives the service's address and a
+// the service, which adds the install's client key; `openforge cpp rule`'s posts (workspace spec standing-rules.md,
+// section 6) are the one write. Inside a chat the shell tool gives the service's address and a
 // token of this start of the service (core's `PacerInspect`, whose names these are); elsewhere the CLI signs in with
 // the service's password as every command does, and starts the service when it is not running.
 export const URL_VARIABLE = "OPENFORGE_CPP_URL"
@@ -43,6 +44,30 @@ export const read = Effect.fn("cli.cpp.read")(function* (
   json: boolean,
   plain: Plain = {},
 ) {
+  yield* ask(path, fields, json, plain)
+})
+
+/**
+ * Sends `body` (those fields undefined left out) as `method` to `path` under the service's inspection routes, with the
+ * chat it runs in (`OPENCODE_SESSION_ID`), whose project CLIProxyPacer names as the rule's origin; prints the answer as
+ * {@link read} does.
+ */
+export const write = Effect.fn("cli.cpp.write")(function* (
+  method: "POST" | "PATCH",
+  path: string,
+  body: Readonly<Record<string, string | undefined>>,
+  json: boolean,
+) {
+  yield* ask(path, {}, json, {}, { method, body: { ...body, session: process.env.OPENCODE_SESSION_ID } })
+})
+
+const ask = Effect.fnUntraced(function* (
+  path: string,
+  fields: Readonly<Record<string, string | number | boolean | undefined>>,
+  json: boolean,
+  plain: Plain,
+  send?: { readonly method: "POST" | "PATCH"; readonly body: Readonly<Record<string, string | undefined>> },
+) {
   const format = json || plain.text === false ? undefined : "text"
   const query = new URLSearchParams(
     Object.entries<string | number | boolean | undefined>({ ...fields, format }).flatMap(([name, value]) =>
@@ -54,8 +79,9 @@ export const read = Effect.fn("cli.cpp.read")(function* (
   const answer = yield* Effect.tryPromise({
     try: async () => {
       const response = await fetch(new URL(`${PREFIX}${path}${query ? `?${query}` : ""}`, way.url), {
-        headers: way.headers,
+        headers: send ? { ...way.headers, "content-type": "application/json" } : way.headers,
         redirect: "manual",
+        ...(send ? { method: send.method, body: JSON.stringify(send.body) } : {}),
       })
       return { response, body: await response.text() }
     },

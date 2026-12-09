@@ -52,6 +52,27 @@ const INSPECT =
 const inspect = (name: string, summary: string, description: string) =>
   annotations(`inspect.${name}`, summary, `${description} ${INSPECT}`)
 
+// Standing rules posted into another project (workspace spec docs/specs/standing-rules.md, section 6).
+const RULES =
+  "Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post rules to other projects, for the projects that key may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
+const rules = (name: string, summary: string, description: string) =>
+  annotations(`inspect.${name}`, summary, `${description} ${RULES}`)
+const RuleParams = { ...ProjectParams, rule: Schema.String.annotate({ description: "The rule's id." }) }
+const ruleFields = {
+  title: field("The rule's name, at most 4 words."),
+  text: field(
+    "The rule, at most 500 characters of Markdown; an `Until …` line ends it by hand, or at the time it names.",
+  ),
+  for: field("Whom it is for: `every` agent, or roles comma-separated (`stager, asset-modeller`)."),
+  note: field("Whose word it is: a decision's id or the owner's words in quotes, else the reason."),
+  session: Schema.optional(
+    Session.ID.annotate({
+      description:
+        "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as the rule's origin, and passes this field on no further.",
+    }),
+  ),
+}
+
 const InspectEndpoints = [
   HttpApiEndpoint.get("pacer.inspect.projects", "/api/experimental/pacer/inspect/projects", {
     query: Schema.Struct({ all: field("`1` adds the projects that allow the key with memory off."), cursor, format }),
@@ -173,6 +194,52 @@ const InspectEndpoints = [
       "Read another project's verdict feed",
       "The person's verdict events oldest first, as NDJSON (`application/x-ndjson`); `X-Feed-Head` gives the project's largest id, and a page shorter than `limit` means caught up.",
     ),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.rules", "/api/experimental/pacer/inspect/projects/:project/rules", {
+    params: ProjectParams,
+    query: Schema.Struct({ all: field("`1` adds the ended and dropped rules."), format }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    rules(
+      "rules",
+      "List another project's standing rules",
+      "Its rules in force, newest first: each one's id, name, whom it is for, its author and since, until when, and its text. Open to a key the owner lets inspect other projects or post rules to them.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.ruleAdd", "/api/experimental/pacer/inspect/projects/:project/rules", {
+    params: ProjectParams,
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct(ruleFields),
+    success: InspectAnswer,
+  }).annotateMerge(
+    rules(
+      "ruleAdd",
+      "Post a standing rule into another project",
+      "A rule for every agent of the project or the roles named, in each new chat's start block and told once to the chats running in its scope. Needs `title`, `text` and `for`.",
+    ),
+  ),
+  HttpApiEndpoint.patch("pacer.inspect.ruleEdit", "/api/experimental/pacer/inspect/projects/:project/rules/:rule", {
+    params: RuleParams,
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct(ruleFields),
+    success: InspectAnswer,
+  }).annotateMerge(
+    rules(
+      "ruleEdit",
+      "Edit a standing rule posted into another project",
+      "The fields given replace the rule's; the chats in its scope hear it changed.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.ruleEnd", "/api/experimental/pacer/inspect/projects/:project/rules/:rule/end", {
+    params: RuleParams,
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct({
+      note: field("Why it ends: whose word, or what changed. Needed."),
+      session: ruleFields.session,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    rules("ruleEnd", "End a standing rule posted into another project", "The chats in its scope hear it ended."),
   ),
 ] as const
 

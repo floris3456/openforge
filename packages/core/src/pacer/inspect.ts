@@ -11,7 +11,8 @@ import { PacerModels } from "./models.js"
  * Reading other projects on CPP from an agent's shell (workspace spec `docs/specs/cpp-inspect-cli.md`): `openforge
  * cpp` asks the service, which asks CPP with the install's client key, so the key never enters the shell. A chat's
  * command gets the service's address and a token made at each start of the service and held only in its memory; the
- * token opens the inspection routes alone.
+ * token opens the inspection routes alone. Their one write is a standing rule posted into another project (workspace
+ * spec `docs/specs/standing-rules.md`, section 6), which CPP takes only from a key its owner switched on.
  */
 
 /** The service's inspection routes: the token opens these and no other. */
@@ -39,6 +40,16 @@ export interface Interface {
   readonly accepts: (token: string) => boolean
   /** One read under CPP's `/pacer/v1/inspect/` (`path` with its query), with the key; CPP's answer unchanged. */
   readonly relay: (path: string) => Effect.Effect<Answer>
+  /**
+   * One call of the standing rules' routes under CPP's `/pacer/v1/inspect/` (`openforge cpp rule`): their list, or with
+   * `write` a post, edit or end, sent once, with `headers` naming the asking chat, whose project CPP names as the rule's
+   * origin. CPP's answer unchanged.
+   */
+  readonly rules: (
+    path: string,
+    write?: PacerHttp.Write,
+    headers?: Readonly<Record<string, string>>,
+  ) => Effect.Effect<Answer>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerInspect") {}
@@ -50,6 +61,7 @@ export interface Options {
 
 export const NO_CPP = "openforge has no CLIProxyPacer set up: openforge auth login cliproxypacer."
 export const NO_INSPECTION = "This CLIProxyPacer has no inspection yet."
+export const NO_RULES = "This CLIProxyPacer has no standing rules yet."
 
 export const layer = (options: Options = {}) =>
   Layer.effect(
@@ -61,34 +73,42 @@ export const layer = (options: Options = {}) =>
       const token = randomBytes(32)
       const said = token.toString("base64url")
 
-      const relay = Effect.fn("PacerInspect.relay")(function* (path: string) {
+      const relay = Effect.fn("PacerInspect.relay")(function* (
+        path: string,
+        rules: boolean,
+        write?: PacerHttp.Write,
+        headers?: Readonly<Record<string, string>>,
+      ) {
         const catalog = yield* models.get()
-        // A CPP whose capabilities say memory and not inspection is one from before it; unknown capabilities, or none
-        // of memory (CPP's memory off: CPP says so itself), go on to CPP.
-        if (catalog?.pacer === null || (catalog?.pacer?.memory && !catalog.pacer.memory.inspect))
-          return refused(404, "no_inspection", NO_INSPECTION)
-        return yield* http.relay(`/pacer/v1/inspect/${path}`, { failover: true, timeout: "30 seconds" }).pipe(
-          Effect.map(
-            (answer): Answer => ({
-              status: answer.status,
-              contentType: answer.headers["content-type"] ?? "application/json",
-              ...(answer.headers["x-pacer-next"] ? { next: answer.headers["x-pacer-next"] } : {}),
-              ...(answer.headers["x-feed-head"] ? { head: answer.headers["x-feed-head"] } : {}),
-              body: answer.body,
-            }),
-          ),
-          Effect.catch((error) =>
-            Effect.gen(function* () {
-              if (error._tag === "PacerHttp.NotSetUp") return refused(503, "not_set_up", NO_CPP)
-              const at = yield* endpoints.get()
-              return refused(
-                502,
-                "unreachable",
-                `CLIProxyPacer can't be reached at ${at?.origin ?? "its address"} now: ${reasonOf(error)}.`,
-              )
-            }),
-          ),
-        )
+        // A CPP whose capabilities say memory and not inspection (or not rules) is one from before it; unknown
+        // capabilities, or none of memory (CPP's memory off: CPP says so itself), go on to CPP.
+        const memory = catalog?.pacer?.memory
+        if (catalog?.pacer === null || (memory && !(rules ? memory.rules : memory.inspect)))
+          return rules ? refused(404, "no_rules", NO_RULES) : refused(404, "no_inspection", NO_INSPECTION)
+        return yield* http
+          .relay(`/pacer/v1/inspect/${path}`, { failover: true, timeout: "30 seconds", headers }, write)
+          .pipe(
+            Effect.map(
+              (answer): Answer => ({
+                status: answer.status,
+                contentType: answer.headers["content-type"] ?? "application/json",
+                ...(answer.headers["x-pacer-next"] ? { next: answer.headers["x-pacer-next"] } : {}),
+                ...(answer.headers["x-feed-head"] ? { head: answer.headers["x-feed-head"] } : {}),
+                body: answer.body,
+              }),
+            ),
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                if (error._tag === "PacerHttp.NotSetUp") return refused(503, "not_set_up", NO_CPP)
+                const at = yield* endpoints.get()
+                return refused(
+                  502,
+                  "unreachable",
+                  `CLIProxyPacer can't be reached at ${at?.origin ?? "its address"} now: ${reasonOf(error)}.`,
+                )
+              }),
+            ),
+          )
       })
 
       return Service.of({
@@ -100,7 +120,8 @@ export const layer = (options: Options = {}) =>
           const bytes = Buffer.from(given, "base64url")
           return given === bytes.toString("base64url") && bytes.length === token.length && timingSafeEqual(bytes, token)
         },
-        relay,
+        relay: (path) => relay(path, false),
+        rules: (path, write, headers) => relay(path, true, write, headers),
       })
     }),
   )

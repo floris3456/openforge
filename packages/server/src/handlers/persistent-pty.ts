@@ -144,6 +144,30 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       .handleRaw("pacer.inspect.feed", (ctx) =>
         pacer.inspect(`projects/${encodeURIComponent(ctx.params.project)}/feed`, ctx.query),
       )
+      .handleRaw("pacer.inspect.rules", (ctx) =>
+        pacer.rules(`projects/${encodeURIComponent(ctx.params.project)}/rules`, ctx.query),
+      )
+      // A write's payload decoded (its schema checks it), CPP's answer passed on as it came all the same.
+      .handle("pacer.inspect.ruleAdd", (ctx) =>
+        pacer.rules(`projects/${encodeURIComponent(ctx.params.project)}/rules`, ctx.query, {
+          method: "POST",
+          payload: ctx.payload,
+        }),
+      )
+      .handle("pacer.inspect.ruleEdit", (ctx) =>
+        pacer.rules(
+          `projects/${encodeURIComponent(ctx.params.project)}/rules/${encodeURIComponent(ctx.params.rule)}`,
+          ctx.query,
+          { method: "PATCH", payload: ctx.payload },
+        ),
+      )
+      .handle("pacer.inspect.ruleEnd", (ctx) =>
+        pacer.rules(
+          `projects/${encodeURIComponent(ctx.params.project)}/rules/${encodeURIComponent(ctx.params.rule)}/end`,
+          ctx.query,
+          { method: "POST", payload: ctx.payload },
+        ),
+      )
       .handle(
         "persistentPty.read",
         Effect.fn(function* (ctx) {

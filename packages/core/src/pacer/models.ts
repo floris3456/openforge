@@ -158,6 +158,12 @@ export interface Memory {
    * connection then claims the news of the chats this install holds and wakes them with it (`PacerNews`).
    */
   readonly news: boolean
+  /**
+   * Whether the server keeps a project's standing rules and takes them posted from another project by a key the owner
+   * switched on (workspace spec `docs/specs/standing-rules.md`, section 6): `PacerInspect` relays `openforge cpp rule`'s
+   * writes only then.
+   */
+  readonly rules: boolean
 }
 
 /** USD per million tokens; undefined where CPP has no rate, which it counts as unpriced. */
@@ -341,6 +347,7 @@ const MemoryBlock = Schema.Struct({
   identities: Schema.optional(Schema.Unknown),
   badges: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
+  rules: Schema.optional(Schema.Unknown),
 })
 const decodeMemory = Schema.decodeUnknownOption(MemoryBlock)
 const decodeRedaction = Schema.decodeUnknownOption(Schema.Struct({ env: Schema.optional(Schema.Unknown) }))
@@ -542,6 +549,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           identities: memory.identities === true,
           badges: memory.badges === true,
           news: memory.news === true,
+          rules: memory.rules === true,
         },
       }),
     }),

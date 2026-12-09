@@ -124,6 +124,10 @@ export const promiseOmitEndpoints = new Set([
   "pacer.inspect.review",
   "pacer.inspect.verdicts",
   "pacer.inspect.feed",
+  "pacer.inspect.rules",
+  "pacer.inspect.ruleAdd",
+  "pacer.inspect.ruleEdit",
+  "pacer.inspect.ruleEnd",
 ])
 export const effectOmitEndpoints = new Set([
   "fs.read",
@@ -147,4 +151,8 @@ export const effectOmitEndpoints = new Set([
   "pacer.inspect.review",
   "pacer.inspect.verdicts",
   "pacer.inspect.feed",
+  "pacer.inspect.rules",
+  "pacer.inspect.ruleAdd",
+  "pacer.inspect.ruleEdit",
+  "pacer.inspect.ruleEnd",
 ])

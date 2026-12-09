@@ -547,7 +547,10 @@ describe("WebFetchTool registration", () => {
 
       expect(yield* executeTool(registry, call({ url, format: "text" }))).toMatchObject({
         status: "error",
-        error: { message: "Permission denied: webfetch" },
+        error: {
+          message:
+            "Permission denied: webfetch `http://169.254.169.254/latest/meta-data`. A permission policy refuses it. Don't retry it.",
+        },
       })
       expect(checks.map((check) => check.resources)).toEqual([[target]])
       expect(requests.map((request) => request.url)).toEqual([url])

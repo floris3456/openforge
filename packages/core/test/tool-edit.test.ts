@@ -324,7 +324,7 @@ describe("EditTool", () => {
             error: {
               type: "permission.rejected",
               message: expect.stringMatching(
-                /^Permission denied: external_directory `\S+\/\*`\. A permission policy refuses it\.$/,
+                /^Permission denied: external_directory `\S+\/\*`\. A permission policy refuses it\. Don't retry it\.$/,
               ),
             },
           })
@@ -343,7 +343,7 @@ describe("EditTool", () => {
             error: {
               type: "permission.rejected",
               message: expect.stringMatching(
-                /^Permission denied: edit `\S+denied\.txt`\. A permission policy refuses it\.$/,
+                /^Permission denied: edit `\S+denied\.txt`\. A permission policy refuses it\. Don't retry it\.$/,
               ),
             },
           })
@@ -381,7 +381,7 @@ describe("EditTool", () => {
                 status: "error",
                 error: {
                   type: "permission.rejected",
-                  message: "Permission denied: edit `secret.txt`. A permission policy refuses it.",
+                  message: "Permission denied: edit `secret.txt`. A permission policy refuses it. Don't retry it.",
                 },
               })
               expect(missing).toEqual(matching)

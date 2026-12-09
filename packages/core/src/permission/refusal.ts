@@ -26,9 +26,11 @@ const NAMED = 8
 export function message(refused: Refused, instead?: string, subject = refused.permission) {
   const found = denied(refused)
   if (found === undefined)
-    return [`Permission denied: ${target(subject, refused.resources)}.`, "A permission policy refuses it."]
-      .concat(instead === undefined ? [] : [instead])
-      .join(" ")
+    return [
+      `Permission denied: ${target(subject, refused.resources)}.`,
+      "A permission policy refuses it.",
+      instead ?? "Don't retry it.",
+    ].join(" ")
   return [
     `Permission denied: ${target(subject, found.resources)}.`,
     `The rule \`${found.rule.action} ${found.rule.resource}: deny\` refuses it.`,

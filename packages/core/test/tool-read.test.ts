@@ -745,7 +745,7 @@ describe("ReadTool", () => {
         status: "error",
         error: {
           type: "permission.rejected",
-          message: "Permission denied: read `README.md`. A permission policy refuses it.",
+          message: "Permission denied: read `README.md`. A permission policy refuses it. Don't retry it.",
         },
       })
       expect(readPaths()).toEqual([])
@@ -1107,7 +1107,7 @@ describe("ReadTool", () => {
         status: "error",
         error: {
           type: "permission.rejected",
-          message: "Permission denied: read `src`. A permission policy refuses it.",
+          message: "Permission denied: read `src`. A permission policy refuses it. Don't retry it.",
         },
       })
       expect(readPaths()).toEqual([])
@@ -1340,7 +1340,7 @@ describe("ReadTool", () => {
             status: "error",
             error: {
               type: "permission.rejected",
-              message: "Permission denied: skill `guide`. A permission policy refuses it.",
+              message: "Permission denied: skill `guide`. A permission policy refuses it. Don't retry it.",
             },
           })
 
@@ -1356,7 +1356,8 @@ describe("ReadTool", () => {
               status: "error",
               error: {
                 type: "permission.rejected",
-                message: "Permission denied: read `skill://guide/SKILL.md`. A permission policy refuses it.",
+                message:
+                  "Permission denied: read `skill://guide/SKILL.md`. A permission policy refuses it. Don't retry it.",
               },
             })
           }

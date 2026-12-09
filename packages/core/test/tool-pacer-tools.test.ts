@@ -391,7 +391,7 @@ describe("PacerToolsPlugin calls", () => {
         status: "error",
         error: {
           type: "permission.rejected",
-          message: "Permission denied: astronomy `today`. A permission policy refuses it.",
+          message: "Permission denied: astronomy `today`. A permission policy refuses it. Don't retry it.",
         },
       })
       expect(cpp.calls()).toHaveLength(0)

@@ -49,10 +49,21 @@ export type Options = {
 
 const DESCRIPTION_LIMIT = 2_000
 const CHARACTERS_PER_TOKEN = 4
-const INLINE_BUDGET = 2_000
+/**
+ * openforge: the most a catalog may cost, in tokens, to be listed whole (the workspace's task apwm0ahjafbz). A catalog
+ * within it lists every tool's signature and needs no `search`; past it, only the pinned tools are listed and every
+ * other tool by its namespace's line, its signature through `search`. 1,000 tokens on each request is about what one
+ * `search` step costs a worker's chat: a step re-reads the chat's whole context, on average 110,000 to 340,000 tokens
+ * for TheorySnap's agents, and a worker's chat makes 100 to 170 requests (the week to 9 Dec 2026).
+ */
+const INLINE_BUDGET = 1_000
 
-// Keep every namespace visible, then select full listings one per namespace per round, in path order, until the
-// inline budget is exhausted. The selection depends only on the tools, and only selected signatures are rendered.
+// openforge: every namespace stays visible by its line, and every pinned tool by its listing. The other tools are
+// listed only when all of them fit the inline budget beside those, so that the catalog is complete. Otherwise none of
+// them is: a partial listing showed the rarely used tools whose names sort first, in full on every request (upstream
+// filled the budget one namespace at a time in path order). Which tools are pinned comes from their registration,
+// CLIProxyPacer's meta and the config (`codemode.pinned`), never from use, so the catalog's bytes only change when
+// the tools do. Signatures are rendered only until the budget is spent.
 export function summarize(inventory: Inventory, options: Options = {}): Summary {
   const budget = options.budget ?? INLINE_BUDGET
   const flattened = flatten(inventory.tools)
@@ -73,16 +84,12 @@ export function summarize(inventory: Inventory, options: Options = {}): Summary 
         name,
         ...(description === undefined ? {} : { description }),
         tools: sorted.map((entry) => entry.path),
-        selectionOrder: sorted.filter((entry) => !entry.tool.pinned),
-        selectedListings: sorted.filter((entry) => entry.tool.pinned).map(listing),
-        selectionIndex: 0,
+        unpinned: sorted.filter((entry) => !entry.tool.pinned),
+        pinned: sorted.filter((entry) => entry.tool.pinned).map(listing),
       }
     })
 
-  const active = new Set(namespaces)
-  // TODO: Bound namespace discovery once large namespace inventories and descriptions can no longer stay inline.
-  let remaining =
-    budget -
+  const fixed =
     namespaces.reduce(
       (total, namespace) =>
         total +
@@ -95,24 +102,11 @@ export function summarize(inventory: Inventory, options: Options = {}): Summary 
           }),
         ),
       0,
-    ) -
-    namespaces
-      .flatMap((namespace) => namespace.selectedListings)
-      .reduce((total, listing) => total + cost(listing.line), 0)
-  while (active.size > 0) {
-    for (const namespace of active) {
-      const entry = namespace.selectionOrder[namespace.selectionIndex]
-      const candidate = entry && listing(entry)
-      if (!candidate || cost(candidate.line) > remaining) {
-        active.delete(namespace)
-        continue
-      }
-      namespace.selectedListings.push(candidate)
-      namespace.selectionIndex += 1
-      remaining -= cost(candidate.line)
-      if (namespace.selectionIndex === namespace.selectionOrder.length) active.delete(namespace)
-    }
-  }
+    ) + namespaces.flatMap((namespace) => namespace.pinned).reduce((total, listing) => total + cost(listing.line), 0)
+  const complete = fits(
+    namespaces.flatMap((namespace) => namespace.unpinned),
+    budget - fixed,
+  )
 
   return {
     total: flattened.tools.length,
@@ -120,9 +114,24 @@ export function summarize(inventory: Inventory, options: Options = {}): Summary 
       name: namespace.name,
       ...(namespace.description === undefined ? {} : { description: namespace.description }),
       tools: namespace.tools,
-      entries: namespace.selectedListings,
+      entries: complete
+        ? [...namespace.pinned, ...namespace.unpinned.map((entry) => complete.get(entry.path)!)]
+        : namespace.pinned,
     })),
   }
+}
+
+/** Every entry's listing, when together they cost at most `budget`; rendered only until it is spent. */
+function fits(entries: ReadonlyArray<{ readonly path: string; readonly tool: Tool }>, budget: number) {
+  const listings = new Map<string, Listing>()
+  let remaining = budget
+  for (const entry of entries) {
+    const candidate = listing(entry)
+    remaining -= cost(candidate.line)
+    if (remaining < 0) return undefined
+    listings.set(entry.path, candidate)
+  }
+  return listings
 }
 
 /** Looks up any tool's listing as the catalog would show it. */

@@ -16,7 +16,7 @@ import { TextBoundary } from "@opencode/util/text-boundary"
 import { CallID } from "@opencode/schema/tool"
 import { Clock, Context, Effect, Ref, Schema, Scope, Semaphore } from "effect"
 import { toSessionError } from "../session/to-session-error.js"
-import { definition, normalizedName } from "../tool/runtime.js"
+import { definition, InvalidInput, normalizedName } from "../tool/runtime.js"
 import { FileAccess } from "../file-access.js"
 import { FileMutation } from "../file-mutation.js"
 import { FileWrite } from "../file-write.js"
@@ -252,7 +252,13 @@ export const create = (
                   }).pipe(
                     Effect.provideService(Parent, context.id),
                     Effect.tapError((error) => Effect.sync(() => keep(settled, input, error.metadata))),
-                    Effect.mapError((error) => new ToolFailure({ message: toSessionError(error).message, error })),
+                    Effect.mapError(
+                      (error) =>
+                        new ToolFailure({
+                          message: withSignature(inventory, tool, error) ?? toSessionError(error).message,
+                          error,
+                        }),
+                    ),
                   )
                   // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
                   const executed = yield* CodeModeDiffs.around(diffs, name, input, call)
@@ -467,6 +473,15 @@ export const check = (
         ),
       Effect.scoped,
     )
+
+// openforge: the catalog lists few signatures, so a call its tool's schema refuses is told the signature it needed (the
+// workspace's task apwm0ahjafbz) rather than left to search for it.
+function withSignature(inventory: Inventory, tool: Info, error: Error) {
+  if (!(error instanceof InvalidInput)) return undefined
+  const path = qualifiedName(tool)
+  const signature = runtime(inventory).catalog.find((item) => item.path === path)?.signature
+  return signature === undefined ? undefined : `${error.message}\n\nCall it as ${signature}`
+}
 
 function inventoryTools(inventory: Inventory) {
   // A path may carry namespace metadata, a callable tool, child tools, or all three.

@@ -23,6 +23,7 @@ import { MemoryPromptTable } from "@opencode/core/memory/prompt.sql"
 import { Model } from "@opencode/core/model"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerModels } from "@opencode/core/pacer/models"
+import { PacerNews } from "@opencode/core/pacer/news"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
@@ -150,6 +151,8 @@ const catalogs = Layer.succeed(
 const client = Layer.fresh(MemoryClient.layer).pipe(
   Layer.provide(Layer.fresh(PacerHttp.layer).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(endpoints))),
 )
+/** A call of `echo` with the text "wait" runs until the test opens `gate`: a long tool call. */
+const gate = { running: 0, open: Promise.resolve() }
 const echo = makeLocationNode({
   name: "test/memory-start-tools",
   layer: Layer.effectDiscard(
@@ -161,7 +164,11 @@ const echo = makeLocationNode({
           options: { codemode: false },
           input: Schema.Struct({ text: Schema.String }),
           output: Schema.Struct({ text: Schema.String }),
-          execute: ({ text }) => Effect.succeed({ output: { text }, content: text }),
+          execute: ({ text }) =>
+            (text === "wait"
+              ? Effect.sync(() => void gate.running++).pipe(Effect.andThen(Effect.promise(() => gate.open)))
+              : Effect.void
+            ).pipe(Effect.as({ output: { text }, content: text })),
         })
       }),
     ),
@@ -240,6 +247,7 @@ const layer = AppNodeBuilder.build(
     Config.node,
     Snapshot.node,
     SessionRunnerLLM.node,
+    PacerNews.node,
     Session.node,
   ]),
   [
@@ -1368,6 +1376,142 @@ describe("MemoryPrompt through the runner", () => {
       pacer.catalog = catalogOf(false)
       yield* none.prompt("how do we release")
       expect(prompted.calls().filter((call) => call.path.includes(none.project))).toEqual([])
+    }),
+  )
+})
+
+// Rule news between two steps (the workspace's spec docs/specs/standing-rules.md, section 3; task rqm4g0gyr046): a
+// rule CPP named a working chat with waits for the step under way, then goes in before the next request, at the chat's
+// end, as one message, so each request starts with the bytes of the one before. News that wakes keeps to the turn's
+// end (spec blocker-tasks.md, 4.4).
+describe("Board news between steps through the runner", () => {
+  const rule = [
+    "The board's news for this chat (CLIProxyPacer, not the person):",
+    "- New rule [rule-1] No big jobs, for every agent (the owner, since 3 Dec): no Blender job over 30 GB.",
+  ].join("\n")
+  /** CPP's claims of the chat's rule news, which answer the rule until it is acked; the rest is the server's own. */
+  const serve = (h: Effect.Success<ReturnType<typeof setup>>) => {
+    const path = `/pacer/v1/sessions/${PacerSessionID.make(h.sessionID)}/news`
+    const told = new Set<string>()
+    server.control.answer = (request) => {
+      if (request.path === `${path}/told`) {
+        for (const id of (request.body as { ids: string[] }).ids) told.add(id)
+        return Response.json({ told: 1 })
+      }
+      if (request.path !== path) return server.pass(request)
+      // CPP answers rule news to a step's claim only (`working`), as crates/cpa-server/src/memory_tools/text.rs words it.
+      const items = [
+        { id: "news-1", kind: "rule", task: "rule-1", blocked: null, summary: "Rule rule-1 is new", text: rule },
+      ]
+      const working = (request.body as { working?: boolean } | undefined)?.working === true
+      return Response.json({ items: working ? items.filter((item) => !told.has(item.id)) : [] })
+    }
+    return {
+      claims: () => server.received.filter((item) => item.path === path).map((item) => item.body),
+      acks: () => server.received.filter((item) => item.path === `${path}/told`).map((item) => item.body),
+    }
+  }
+
+  it.live("held during a long tool call, it goes in after the call's result, before the next request, once", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      const cpp = serve(h)
+      const news = yield* PacerNews.Service
+      const open = Promise.withResolvers<void>()
+      gate.open = open.promise
+      const running = gate.running
+      yield* h.llm.push(
+        TestLLM.toolCall("call-1", "echo", { text: "wait" }),
+        TestLLM.toolCall("call-2", "echo", { text: "two" }),
+        TestLLM.text("done", "text-done"),
+      )
+      const run = yield* h.prompt("go").pipe(Effect.forkChild({ startImmediately: true }))
+      yield* eventually("the long call runs", () => gate.running > running)
+      // CPP named the chat while the call runs: nothing is claimed till it ends.
+      yield* news.hold(h.sessionID)
+      yield* Effect.sleep("30 millis")
+      expect(cpp.claims()).toEqual([])
+      expect(h.requests()).toHaveLength(1)
+      open.resolve()
+      yield* Fiber.join(run)
+
+      const requests = h.requests()
+      expect(requests).toHaveLength(3)
+      // Claimed once, as a working chat's, and acked.
+      expect(cpp.claims()).toEqual([{ working: true }])
+      expect(cpp.acks()).toEqual([{ ids: ["news-1"] }])
+      // Not in the first request; the last text of the second, after the call's result; in the third where it was.
+      expect(userTexts(requests[0])).not.toContain(sent(rule))
+      expect(userTexts(requests[1]).at(-1)).toBe(sent(rule))
+      expect(userTexts(requests[2]).filter((text) => text === sent(rule))).toHaveLength(1)
+      // Each request starts with the bytes of the one before: its system, its tools and its messages.
+      for (const [before, after] of [
+        [requests[0], requests[1]],
+        [requests[1], requests[2]],
+      ] as const) {
+        expect(JSON.stringify(after?.system)).toBe(JSON.stringify(before?.system))
+        expect(JSON.stringify(after?.tools)).toBe(JSON.stringify(before?.tools))
+        expect(JSON.stringify(after?.messages.slice(0, before?.messages.length))).toBe(JSON.stringify(before?.messages))
+      }
+      const told = (yield* h.session.messages({ sessionID: h.sessionID, order: "asc" })).flatMap((message) =>
+        message.type === "synthetic" && message.metadata?.source === "pacer.news" ? [message.description] : [],
+      )
+      expect(told).toEqual(["Board news · Rule rule-1 is new"])
+    }),
+  )
+
+  it.live("a chat held while idle is not woken: its next step takes the news in", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      const cpp = serve(h)
+      const news = yield* PacerNews.Service
+      yield* h.llm.push(TestLLM.text("Hi.", "hi"))
+      yield* h.prompt("first")
+      expect(h.requests()).toHaveLength(1)
+      yield* news.hold(h.sessionID)
+      yield* Effect.sleep("30 millis")
+      expect(h.requests()).toHaveLength(1)
+      expect(cpp.claims()).toEqual([])
+
+      yield* h.llm.push(TestLLM.text("Ok.", "ok"))
+      yield* h.prompt("second")
+      expect(cpp.claims()).toEqual([{ working: true }])
+      expect(userTexts(h.requests().at(-1)).slice(-2)).toEqual(["second", sent(rule)])
+    }),
+  )
+
+  it.live("news that wakes, admitted during a long tool call, waits for the turn's end: never in the next request", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      const open = Promise.withResolvers<void>()
+      gate.open = open.promise
+      const running = gate.running
+      yield* h.llm.push(
+        TestLLM.toolCall("call-1", "echo", { text: "wait" }),
+        TestLLM.text("done", "text-done"),
+        TestLLM.text("Heard.", "text-heard"),
+      )
+      const run = yield* h.prompt("go").pipe(Effect.forkChild({ startImmediately: true }))
+      yield* eventually("the long call runs", () => gate.running > running)
+      // As the connection admits a claim of what wakes (PacerNews.admit): queued, the chat woken.
+      const denied = [
+        "The board's news for this chat (CLIProxyPacer, not the person):",
+        "- Task t1 'Build it' was denied in review by the person: redo the roof.",
+      ].join("\n")
+      yield* PacerNews.admit(h.session, h.sessionID, [
+        { id: "news-9", kind: "verdict", task: "t1", summary: "Task t1 was denied in review", text: denied },
+      ])
+      open.resolve()
+      yield* Fiber.join(run)
+
+      const requests = h.requests()
+      expect(requests).toHaveLength(3)
+      // Not in the request after the call: the turn ends with its answer, and only then the news starts the next step.
+      expect(userTexts(requests[1]).some((text) => text.includes("was denied in review"))).toBe(false)
+      expect(userTexts(requests[2]).at(-1)).toBe(sent(denied))
+      expect(JSON.stringify(requests[2]?.messages.slice(0, requests[1]?.messages.length))).toBe(
+        JSON.stringify(requests[1]?.messages),
+      )
     }),
   )
 })

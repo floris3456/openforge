@@ -336,6 +336,8 @@ export const layer = Layer.effect(
     const scope = yield* Scope.Scope
     // The chats' .env values, handed to the instance each stream opens on (workspace spec env-redaction, section 3).
     const env = yield* Effect.serviceOption(PacerEnv.Service)
+    // The chats with rule news, which their next step takes in: the step can't depend on this service.
+    const news = yield* PacerNews.Service
 
     const link: Link = {
       endpoint: undefined,
@@ -1148,6 +1150,21 @@ export const layer = Layer.effect(
       Stream.runForEach((news) => Effect.sync(() => news && readNews())),
       Effect.forkScoped({ startImmediately: true }),
     )
+    // Rule news (PacerNews; the workspace's spec `docs/specs/standing-rules.md`, section 3): the chats a `rules` notice
+    // named. Each this install holds is held for its next step, which claims its rule news; nothing is claimed now,
+    // and nothing wakes.
+    const rulesNamed = new Map<string, PacerNews.Named>()
+    const readRules = yield* trigger(
+      "the rule news",
+      Effect.gen(function* () {
+        const named = [...rulesNamed.values()]
+        rulesNamed.clear()
+        for (const item of named) {
+          const sessionID = yield* PacerNews.holder(sessions, item, byUuid.get(item.session.toLowerCase()))
+          if (sessionID) yield* news.hold(sessionID)
+        }
+      }),
+    )
     /** The dashboard's address: the endpoint's, else, on a loopback one, the public address CPP named. */
     const dashboard = Effect.fnUntraced(function* (endpoint: PacerEndpoint.Endpoint) {
       const host = new URL(endpoint.origin).hostname
@@ -1200,6 +1217,10 @@ export const layer = Layer.effect(
         for (const named of PacerNews.notice(data)) newsNamed.set(named.session.toLowerCase(), named)
         return readNews()
       }
+      if (event === "rules") {
+        for (const named of PacerNews.notice(data)) rulesNamed.set(named.session.toLowerCase(), named)
+        return readRules()
+      }
       if (event === "settings") return staleViews()
       if (event === "price" || event === "capabilities") return capabilities()
       if (event === "resync") {
@@ -1230,6 +1251,7 @@ export const layer = Layer.effect(
       attentionOff = false
       newsNamed.clear()
       newsListed = false
+      rulesNamed.clear()
       link.contact = undefined
       // Another CPP has its own clock.
       link.offset = 0
@@ -1829,6 +1851,7 @@ export const node = makeGlobalNode({
     PacerBadges.node,
     PacerStatus.node,
     PacerWarmth.node,
+    PacerNews.node,
     Bus.node,
     Job.node,
     Session.node,

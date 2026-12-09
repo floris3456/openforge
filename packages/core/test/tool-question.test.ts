@@ -127,7 +127,7 @@ describe("QuestionTool", () => {
         status: "error",
         error: {
           type: "permission.rejected",
-          message: "Permission denied: question",
+          message: "Permission denied: question. A permission policy refuses it.",
         },
       })
       expect(capturedInput()).toBeUndefined()

@@ -33,6 +33,9 @@ const update = (
 const shown = (catalog: CodeModeCatalog.Summary) =>
   catalog.namespaces.reduce((total, namespace) => total + namespace.entries.length, 0)
 
+const cost = (text: string) => Math.round(text.length / 4)
+const listingCost = (tool: CodeModeCatalog.Tool) => cost(`  - ${tool.signature} // ${tool.description}`)
+
 describe("CodeModeCatalog.summarize", () => {
   test("retains namespace inventory without retaining tools outside the inline budget", () => {
     const catalog = CodeModeCatalog.summarize(
@@ -130,13 +133,38 @@ describe("CodeModeCatalog.summarize", () => {
     expect(CodeModeInstructions.render(catalog)).toContain(`- alpha (1 tool, none shown) // ${description}`)
   })
 
-  test("selects tools in path order, whatever their cost", () => {
+  // openforge (the workspace's task apwm0ahjafbz): a partial listing showed the tools whose names sort first, in full on
+  // every request, however rarely they were used.
+  test("lists no unpinned tool unless every one fits, whatever their names", () => {
     const costly = entry("alpha.a", "A", `tools.alpha.a({\n  ${"long".repeat(40)}: string,\n}): Promise<string>`)
-    const catalog = CodeModeCatalog.summarize({ tools: [entry("alpha.b", "B"), costly] }, { budget: 70 })
-    expect(catalog.namespaces[0]?.entries.map((item) => item.path)).toEqual(["alpha.a"])
+    const cheap = entry("alpha.b", "B")
+    const namespaceCost = cost(
+      CodeModeCatalog.namespaceLine({ name: "alpha", tools: ["alpha.a", "alpha.b"], entries: [] }),
+    )
+    const both = namespaceCost + listingCost(costly) + listingCost(cheap)
+    expect(shown(CodeModeCatalog.summarize({ tools: [cheap, costly] }, { budget: both }))).toBe(2)
+    expect(shown(CodeModeCatalog.summarize({ tools: [cheap, costly] }, { budget: both - 1 }))).toBe(0)
   })
 
-  test("renders only the signatures it selects, and the next one it tries", () => {
+  test("lists a catalog whole while it costs at most 1,000 tokens, and else only its pinned tools", () => {
+    const tool = (index: number) => entry(`bulk.t${String(index).padStart(2, "0")}`, "Bulk tool")
+    const tools = (count: number) => Array.from({ length: count }, (_, index) => tool(index))
+    const catalogCost = (count: number) =>
+      cost(CodeModeCatalog.namespaceLine({ name: "bulk", tools: tools(count).map((item) => item.name), entries: [] })) +
+      count * listingCost(tool(0))
+    // The most tools of this size that cost at most 1,000 tokens with their namespace's line.
+    const most = Array.from({ length: 100 }, (_, index) => index).findLast((count) => catalogCost(count) <= 1_000)!
+    expect(most).toBeGreaterThan(40)
+    expect(shown(CodeModeCatalog.summarize({ tools: tools(most) }))).toBe(most)
+    expect(shown(CodeModeCatalog.summarize({ tools: tools(most + 1) }))).toBe(0)
+    expect(
+      CodeModeCatalog.summarize({
+        tools: [...tools(most + 1), entry("bulk.zpinned", "Pinned", undefined, true)],
+      }).namespaces[0]?.entries.map((item) => item.path),
+    ).toEqual(["bulk.zpinned"])
+  })
+
+  test("renders signatures only until the budget is spent", () => {
     const rendered = new Set<string>()
     const tools = Array.from({ length: 500 }, (_, index): CodeModeCatalog.Tool => {
       const path = `bulk.tool${String(index).padStart(3, "0")}`
@@ -151,7 +179,9 @@ describe("CodeModeCatalog.summarize", () => {
       }
     })
     const catalog = CodeModeCatalog.summarize({ tools }, { budget: 100 })
-    expect(rendered.size).toBe(shown(catalog) + 1)
+    expect(shown(catalog)).toBe(0)
+    expect(rendered.size).toBeGreaterThan(0)
+    expect(rendered.size).toBeLessThan(10)
   })
 })
 
@@ -184,7 +214,7 @@ describe("CodeModeInstructions.render", () => {
     expect(partial).not.toContain("tools.orders.lookup(input:")
   })
 
-  test("budgets signatures round-robin so every namespace remains visible", () => {
+  test("shows every namespace by its line and no unpinned signature once the catalog exceeds the budget", () => {
     const cheapAlpha = entry("alpha.cheap", "Cheap")
     const cheapBeta = entry("beta.cheap", "Cheap")
     const expensive = entry(
@@ -192,19 +222,18 @@ describe("CodeModeInstructions.render", () => {
       "Expensive",
       `tools.alpha.expensive({\n  aVeryLongParameterName: string,\n  anotherEvenLongerParameterName: number,\n  yetAnotherExtremelyVerboseParameterName: string,\n}): Promise<string>`,
     )
-    // Round 1 places alpha.cheap and beta.cheap; in round 2 alpha.expensive does not fit,
-    // which marks only alpha done - it must NOT prevent other namespaces from inlining.
+    // Both cheap tools fit, the expensive one does not: none is shown, so no tool rides along by its name's place.
     const namespaceCost = [
       { name: "alpha", tools: ["alpha.cheap", "alpha.expensive"], entries: [] },
       { name: "beta", tools: ["beta.cheap"], entries: [] },
     ].reduce((total, namespace) => total + Math.round(CodeModeCatalog.namespaceLine(namespace).length / 4), 0)
     const instructions = render([cheapAlpha, expensive, cheapBeta], 40 + namespaceCost)
     expect(instructions).toContain("The catalog is partial.")
-    expect(instructions).toContain("- alpha (2 tools, 1 shown)")
-    expect(instructions).toContain(`  - ${cheapAlpha.signature} // Cheap`)
+    expect(instructions).toContain("- alpha (2 tools, none shown)")
+    expect(instructions).toContain("- beta (1 tool, none shown)")
+    expect(instructions).not.toContain("tools.alpha.cheap(")
+    expect(instructions).not.toContain("tools.beta.cheap(")
     expect(instructions).not.toContain("tools.alpha.expensive(")
-    expect(instructions).toContain("- beta (1 tool)")
-    expect(instructions).toContain(`  - ${cheapBeta.signature} // Cheap`)
   })
 
   test("charges inline JSDoc in signatures against the catalog token budget", () => {
@@ -268,55 +297,54 @@ describe("CodeModeInstructions.update", () => {
     expect(update([echo], [{ ...echo, pinned: true }])).toBeUndefined()
   })
 
-  test("shows a new tool's signature even when the catalog would not", () => {
+  // openforge (the workspace's task apwm0ahjafbz): an update lists a new tool as a fresh catalog would.
+  test("lists a new tool as the catalog does: its signature through search while the catalog is partial", () => {
     const alpha = Array.from({ length: 10 }, (_, index) => entry(`alpha.tool${index}`, `Tool ${index}`))
-    expect(update(alpha, [...alpha, entry("alpha.tool10", "Tool 10")], 0)).toContain(
-      "New tools are available in addition to those previously listed:\n  - tools.alpha.tool10({",
+    const text = update(alpha, [...alpha, entry("alpha.tool10", "Tool 10")], 0)
+    expect(text).toContain(
+      "New tools are available in addition to those previously listed:\n  - 1 more; search for them",
+    )
+    expect(text).not.toContain("tools.alpha.tool10(")
+    const pinned = entry("alpha.tool10", "Tool 10", undefined, true)
+    expect(update(alpha, [...alpha, pinned], 0)).toContain(
+      `New tools are available in addition to those previously listed:\n  - ${pinned.signature} // Tool 10`,
     )
   })
 
-  test("counts new tools past the update budget", () => {
+  test("counts the new tools of a partial catalog and lists a new namespace by its line", () => {
     const bulk = Array.from({ length: 300 }, (_, index) => entry(`bulk.tool${index}`, `Tool ${index}`))
-    expect(update([bulk[0]!], bulk)).toMatch(/ {2}- \d+ more; search for them\n/)
-    const listings = CodeModeCatalog.summarize({ tools: bulk }, { budget: Infinity }).namespaces[0]!.entries.filter(
-      (item) => item.path !== "bulk.tool0",
+    const text = update([bulk[0]!], bulk)!
+    expect(text).toContain(
+      "New tools are available in addition to those previously listed:\n  - 299 more; search for them",
     )
-    const fits = listings.findIndex(
-      (_, index) =>
-        listings.slice(0, index + 1).reduce((total, item) => total + CodeModeCatalog.cost(item.line), 0) > 1_000,
-    )
-    expect(update([bulk[0]!], bulk)).toContain(
-      [
-        "New tools are available in addition to those previously listed:",
-        ...listings.slice(0, fits).map((item) => item.line),
-        `  - ${listings.length - fits} more; search for them`,
-      ].join("\n"),
-    )
+    expect(text).not.toContain("tools.bulk.tool1(")
+    const arrived = update(
+      [echo],
+      [echo, ...bulk.map((tool) => ({ ...tool, name: tool.name.replace("bulk", "more") }))],
+    )!
+    expect(arrived).toContain("New tools are available:\n- more (300 tools, none shown)\n")
+    expect(arrived).not.toContain("tools.more.")
   })
 
   test("shows a changed signature the model was shown even when the tool is no longer shown", () => {
-    const before = Array.from({ length: 200 }, (_, index) => entry(`ns.tool${String(index).padStart(3, "0")}`, "Tool"))
-    const last = CodeModeCatalog.summarize({ tools: before }).namespaces[0]!.entries.at(-1)!.path
-    const signature = `tools.${last}({\n  key: string,\n}): Promise<string>`
-    // An arriving namespace takes the room the tool was shown in, in the same step its signature changes.
-    const arriving = Array.from({ length: 40 }, (_, index) => entry(`aa.tool${index}`, "Tool"))
-    const after = [...arriving, ...before.map((tool) => (tool.name === last ? { ...tool, signature } : tool))]
-    const current = CodeModeCatalog.summarize({ tools: after }).namespaces.find((namespace) => namespace.name === "ns")
-    expect(current?.entries.map((item) => item.path)).not.toContain(last)
+    const before = Array.from({ length: 5 }, (_, index) => entry(`ns.tool${index}`, "Tool"))
+    expect(shown(CodeModeCatalog.summarize({ tools: before }))).toBe(5)
+    const signature = "tools.ns.tool4({\n  key: string,\n}): Promise<string>"
+    // Arriving tools make the catalog partial in the same step the signature changes.
+    const arriving = Array.from({ length: 200 }, (_, index) => entry(`aa.tool${index}`, "Tool"))
+    const after = [...arriving, ...before.map((tool) => (tool.name === "ns.tool4" ? { ...tool, signature } : tool))]
+    expect(shown(CodeModeCatalog.summarize({ tools: after }))).toBe(0)
     expect(update(before, after)).toContain(
       `Changed tool listings supersede the previously listed ones:\n  - ${signature} // Tool`,
     )
   })
 
   test("shows every new tool, without pointing to search, while the catalog lists every tool", () => {
-    const signature = (name: string) =>
-      `tools.wide.${name}({\n  /** ${"A long parameter description. ".repeat(4)} */\n  q: string,\n}): Promise<string>`
-    const wide = Array.from({ length: 30 }, (_, index) =>
-      entry(`wide.tool${index}`, `Tool ${index}`, signature(`tool${index}`)),
-    )
+    const wide = Array.from({ length: 3 }, (_, index) => entry(`wide.tool${index}`, `Tool ${index}`))
     const text = update([echo], [echo, ...wide])!
-    expect(CodeModeCatalog.cost(text)).toBeGreaterThan(1_000)
-    expect(text).toContain("- wide (30 tools)\n")
+    expect(text).toContain(
+      `- wide (3 tools)\n${wide.map((tool) => `  - ${tool.signature} // ${tool.description}`).join("\n")}`,
+    )
     expect(text).not.toContain("search")
   })
 

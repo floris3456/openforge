@@ -389,7 +389,10 @@ describe("PacerToolsPlugin calls", () => {
       })
       expect(result).toMatchObject({
         status: "error",
-        error: { type: "permission.rejected", message: "Permission denied: astronomy" },
+        error: {
+          type: "permission.rejected",
+          message: "Permission denied: astronomy `today`. A permission policy refuses it.",
+        },
       })
       expect(cpp.calls()).toHaveLength(0)
     }),
@@ -707,7 +710,9 @@ describe("PacerToolsPlugin in Code Mode", () => {
       const refused = yield* denied
         .execute({ sessionID, ...toolIdentity, call, definitions: new Map() })
         .pipe(Effect.flip)
-      expect(refused.message).toBe("Permission denied: moon_phase")
+      expect(refused.message).toBe(
+        "Permission denied: moon_phase. The rule `astronomy *: deny` refuses it. This agent may not use moon_phase at all: don't retry it.",
+      )
       expect(h.cpp.calls()).toHaveLength(1)
     }),
   )

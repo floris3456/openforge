@@ -51,7 +51,7 @@ it.live("Effect plugins assert permissions and receive outcomes as tool errors",
 
     const blocked = Option.getOrUndefined(Exit.findErrorOption(yield* assert("blocked")))
     expect(blocked).toBeInstanceOf(Tool.Error)
-    expect(blocked).toMatchObject({ message: "Permission denied: blocked" })
+    expect(blocked).toMatchObject({ message: "Permission denied: blocked. A permission policy refuses it." })
     expect(blocked?.error).toBeInstanceOf(Permission.BlockedError)
 
     const corrected = Option.getOrUndefined(Exit.findErrorOption(yield* assert("corrected")))

@@ -605,7 +605,8 @@ describe("Automation", () => {
       const ref = Location.Ref.make({ directory: AbsolutePath.make(enabledDirectory) })
       yield* map.invalidate(ref)
       expect(yield* Effect.flip(create("helper"))).toMatchObject({
-        reason: "Cannot start subagent helper: Permission denied: subagent",
+        reason:
+          "Cannot start subagent helper: Permission denied: subagent `helper`. The rule `subagent helper: deny` refuses it. Other subagent targets are allowed.",
       })
 
       agentRules = [{ action: "subagent", resource: "helper", effect: "ask" }]
@@ -1695,7 +1696,7 @@ describe("Automation", () => {
           })
         expect((yield* automations.get(deep.id)).lastOutput).toBe("Subagent depth limit reached (1)")
         expect((yield* automations.get(blocked.id)).lastOutput).toBe(
-          "Cannot start subagent helper: Permission denied: subagent",
+          "Cannot start subagent helper: Permission denied: subagent `helper`. The rule `subagent helper: deny` refuses it. Other subagent targets are allowed.",
         )
         expect(
           (yield* Effect.forEach(rows.slice(1), (row) => automations.get(row.id))).map((row) => row.lastOutput),

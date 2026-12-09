@@ -5,6 +5,7 @@ import { Config } from "@opencode/core/config"
 import { Location } from "@opencode/core/location"
 import { AbsolutePath } from "@opencode/core/schema"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
+import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
 import { CodeModePins } from "@opencode/core/codemode/pins"
 import { Tool } from "@opencode/core/tool"
 import { Agent } from "@opencode/core/agent"
@@ -14,6 +15,7 @@ import { Document, Info } from "@opencode/schema/config"
 import { Effect, Layer, Schema } from "effect"
 import type { Info as ToolInfo } from "@opencode/schema/tool"
 import { it } from "./lib/effect"
+import { readInitial, readUpdate } from "./lib/instructions"
 import { toolIdentity } from "./lib/tool"
 
 // A registry, beside a config the test holds: its pins reach a snapshot as the session's context passes them
@@ -187,7 +189,10 @@ describe("CodeMode", () => {
           definitions: new Map(),
         })
         .pipe(Effect.flip)
-      expect(refused.message).toBe("Permission denied: task")
+      // openforge: the refusal says the rule and that the agent may not use the tool (the workspace's task apwm0ahjafbz).
+      expect(refused.message).toBe(
+        "Permission denied: task. The rule `task *: deny` refuses it. This agent may not use task at all: don't retry it.",
+      )
     }).pipe(Effect.scoped, Effect.provide(toolNode())),
   )
 })
@@ -215,7 +220,7 @@ describe("CodeMode pins", () => {
       editor.add(tool("web_search"))
       editor.add(tool("resolve-library-id", { namespace: "context7", codemode: true }))
       editor.add(tool("query-docs", { namespace: "context7", codemode: true }))
-      // openforge's own, pinned by its registration as `openforge.worktree_list` is.
+      // A tool pinned by its registration, as `console_watch`'s is.
       editor.add(tool("worktree_list", { namespace: "openforge", codemode: true, pinned: true }))
     })
 
@@ -237,7 +242,7 @@ describe("CodeMode pins", () => {
       const tools = yield* Tool.Service
       yield* register(tools)
       const catalog = (yield* tools.snapshot(undefined, { pins: yield* configPins })).codeModeCatalog!
-      // Nothing is pinned, though `openforge.worktree_list` is by its registration; the budget still shows it.
+      // Nothing is pinned, though `openforge.worktree_list` is by its registration; a budget that fits it shows it.
       expect(listed(catalog)).toEqual([])
       expect(
         CodeModeCatalog.summarize(catalog, { budget: Infinity })
@@ -280,6 +285,91 @@ describe("CodeMode pins", () => {
         "openforge.worktree_list",
         "web_search",
       ])
+    }).pipe(Effect.scoped, Effect.provide(toolNode())),
+  )
+})
+
+// openforge (the workspace's task apwm0ahjafbz): a rarely used tool is listed by its namespace's line only, its
+// signature through search; a guessed call is told the signature, and finding or calling the tool leaves the catalog's
+// bytes as they were (prompts are byte-stable for the provider's prompt cache).
+describe("CodeMode: a tool the catalog does not list", () => {
+  const register = (tools: Tool.Interface) =>
+    tools.transform((editor) => {
+      editor.namespace({ name: "openforge", description: "Tools for managing openforge itself" })
+      editor.add({
+        name: "worktree_create",
+        description: "Create a named worktree. Returns its directory.",
+        input: Schema.Struct({ name: Schema.String }),
+        output: Schema.Struct({ directory: Schema.String }),
+        options: { namespace: "openforge" },
+        execute: ({ name }) => Effect.succeed({ output: { directory: `/worktrees/${name}` } }),
+      })
+      // More tools than the catalog lists whole.
+      for (const index of Array.from({ length: 80 }, (_, item) => item))
+        editor.add({
+          name: `tool${index}`,
+          description: `Another tool ${index}`,
+          input: Schema.Struct({ q: Schema.String }),
+          output: Schema.String,
+          options: { namespace: "bulk" },
+          execute: () => Effect.succeed({ output: "" }),
+        })
+    })
+  const signature = "tools.openforge.worktree_create({\n  name: string,\n}): Promise<{\n  directory: string,\n}>"
+  const run = (snapshot: Tool.Snapshot, code: string) =>
+    snapshot
+      .execute({
+        sessionID: Session.ID.make("ses_codemode_rare"),
+        ...toolIdentity,
+        call: { type: "tool-call", id: `call-${code.length}`, name: "execute", input: { code } },
+      })
+      .pipe(
+        Effect.map((result) => result.content.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n")),
+      )
+
+  it.effect("finds its signature through search, and calls it", () =>
+    Effect.gen(function* () {
+      const tools = yield* Tool.Service
+      yield* register(tools)
+      const snapshot = yield* tools.snapshot()
+      const instructions = CodeModeInstructions.render(CodeModeCatalog.summarize(snapshot.codeModeCatalog!))
+      expect(instructions).toContain("- openforge (1 tool, none shown) // Tools for managing openforge itself")
+      expect(instructions).not.toContain("tools.openforge.worktree_create(")
+      expect(JSON.parse(yield* run(snapshot, 'return (await search("create a worktree")).items[0]'))).toEqual({
+        path: "tools.openforge.worktree_create",
+        description: "Create a named worktree. Returns its directory.",
+        signature,
+      })
+      expect(yield* run(snapshot, 'return await tools.openforge.worktree_create({ name: "trim" })')).toContain(
+        "/worktrees/trim",
+      )
+    }).pipe(Effect.scoped, Effect.provide(toolNode())),
+  )
+
+  it.effect("tells a guessed call the signature it needs", () =>
+    Effect.gen(function* () {
+      const tools = yield* Tool.Service
+      yield* register(tools)
+      const answer = yield* run(
+        yield* tools.snapshot(),
+        'return await tools.openforge.worktree_create({ title: "trim" })',
+      )
+      expect(answer).toContain(`Call it as ${signature}`)
+    }).pipe(Effect.scoped, Effect.provide(toolNode())),
+  )
+
+  it.effect("keeps the catalog's bytes once the tool is found and called", () =>
+    Effect.gen(function* () {
+      const tools = yield* Tool.Service
+      yield* register(tools)
+      const before = yield* tools.snapshot()
+      const initial = yield* readInitial(CodeModeInstructions.make(before.codeModeCatalog))
+      yield* run(before, 'await search("worktree"); return await tools.openforge.worktree_create({ name: "trim" })')
+      const after = yield* tools.snapshot()
+      const update = yield* readUpdate(CodeModeInstructions.make(after.codeModeCatalog), initial)
+      expect(update.changed).toBe(false)
+      expect(update.text).toBe("")
+      expect((yield* readInitial(CodeModeInstructions.make(after.codeModeCatalog))).text).toBe(initial.text)
     }).pipe(Effect.scoped, Effect.provide(toolNode())),
   )
 })

@@ -421,7 +421,7 @@ describe("SubagentTool", () => {
           const fields = (definition?.inputSchema as { properties: Record<string, { description?: string }> })
             .properties
           expect(fields.taskID?.description).toBe(
-            "The id of the task or subtask (the task tool) this subagent is to work on: the subtask's when it does one step of a plan; give it whenever the work is a task. While you are on a step of a task, that task's own id is refused.",
+            "Give it whenever the work is a task (task tool): for a plan's step, the subtask's id, since your own task's id is refused while you are on one of its steps.",
           )
           expect(
             yield* executeTool(registry, {
@@ -436,8 +436,48 @@ describe("SubagentTool", () => {
             }),
           ).toEqual({
             status: "error",
-            error: { type: "tool.execution", message: "Agent primary cannot run as a subagent" },
+            error: {
+              type: "tool.execution",
+              message: expect.stringMatching(
+                /^Agent primary is a primary agent and cannot run as a subagent\. You may start: (\w+, )*reviewer(, \w+)*\.$/,
+              ),
+            },
           })
+        }),
+      ),
+    ),
+  )
+
+  // openforge (the workspace's task apwm0ahjafbz): the description and schema say what a caller needs and no more. On
+  // 0.0.119 they were 2,850 bytes; the findings (the workspace's run/evidence/nd9r3mreg2xz/find, item 4) put about 900
+  // of them as user-facing guidance a refusal now gives and repeated background wording.
+  productionIt.live("keeps its definition to what a caller needs", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const parent = yield* (yield* Session.Service).create({
+            location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+          })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const definition = (yield* registry.snapshot()).definitions.find((tool) => tool.name === SubagentTool.name)!
+          expect(JSON.stringify(definition).length).toBeLessThanOrEqual(1_950)
+          const text = JSON.stringify(definition)
+          for (const fact of [
+            "follow-up to one you started (sessionID)",
+            "fresh context",
+            "waits for the child's final answer",
+            "background: true",
+            '<background-result kind=\\"subagent\\">',
+            "finishes, fails or asks for you",
+            "quiet notes",
+            "Don't sleep or poll",
+            "joins its run",
+            "most likely means a model",
+            "providerID/modelID#variant",
+          ])
+            expect(text).toContain(fact)
         }),
       ),
     ),
@@ -1755,6 +1795,84 @@ const reportingFixture = () =>
 
 // Workspace spec nested-agents, section 2: an agent's caps count its chat's children working now, itself or through a
 // chat below it, and stop only its own starts and follow-ups through the subagent tool.
+// openforge (the workspace's task apwm0ahjafbz): a refused start says why and which subagents the caller may start.
+describe("SubagentTool refusals", () => {
+  /** The caller's rules: every subagent denied but those it names. */
+  const only = (location: Location.Ref, allowed: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const locations = yield* LocationServiceMap.Service
+      yield* Agent.Service.use((agents) =>
+        agents.transform((editor) =>
+          editor.update(toolIdentity.agent, (agent) => {
+            agent.permissions.push({ action: "subagent", resource: "*", effect: "deny" })
+            for (const id of allowed) agent.permissions.push({ action: "subagent", resource: id, effect: "allow" })
+          }),
+        ),
+      ).pipe(Effect.provide(locations.get(location)))
+    })
+  const start = (agent: string, allowed: ReadonlyArray<string>) =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const parent = yield* (yield* Session.Service).create({
+            location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+          })
+          yield* withSubagent(parent.location)
+          yield* only(parent.location, allowed)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          return yield* executeTool(registry, {
+            sessionID: parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: `call-refused-${agent}`,
+              name: SubagentTool.name,
+              input: { agent, description: "refused", prompt: "should fail" },
+            },
+          })
+        }),
+      ),
+    )
+
+  it.live("a denied agent: the rule that denies it, and the subagents the caller may start", () =>
+    Effect.gen(function* () {
+      expect(yield* start("fallback", ["reviewer"])).toEqual({
+        status: "error",
+        error: {
+          type: "permission.rejected",
+          message:
+            "Permission denied: subagent `fallback`. The rule `subagent *: deny` refuses it. You may start: reviewer.",
+        },
+      })
+      expect(yield* start("fallback", [])).toEqual({
+        status: "error",
+        error: {
+          type: "permission.rejected",
+          message:
+            "Permission denied: subagent `fallback`. The rule `subagent *: deny` refuses it. You may start no subagent: do this work yourself.",
+        },
+      })
+    }),
+  )
+
+  it.live("an unknown agent, and a primary one, name the subagents the caller may start", () =>
+    Effect.gen(function* () {
+      expect(yield* start("nobody", ["reviewer", "fallback"])).toEqual({
+        status: "error",
+        error: { type: "tool.execution", message: "Unknown agent: nobody. You may start: fallback, reviewer." },
+      })
+      expect(yield* start("primary", ["reviewer"])).toEqual({
+        status: "error",
+        error: {
+          type: "tool.execution",
+          message: "Agent primary is a primary agent and cannot run as a subagent. You may start: reviewer.",
+        },
+      })
+    }),
+  )
+})
+
 describe("SubagentTool caps", () => {
   /**
    * A lead with `subagents`, and its children `titles` as stagers; the first `busy` of them working. `agents` names

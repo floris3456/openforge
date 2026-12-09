@@ -19,6 +19,7 @@ import { Image } from "./image.js"
 import { ImageBank } from "./image/bank.js"
 import { Permission } from "./permission.js"
 import { PermissionPolicy } from "./permission/policy.js"
+import { PermissionRefusal } from "./permission/refusal.js"
 import { PluginHooks } from "./plugin/hooks.js"
 import { SessionMessage } from "./session/message.js"
 import { SessionSchema } from "./session/schema.js"
@@ -526,7 +527,13 @@ const layer = Layer.effect(
               const registered = data.tools.get(name)
               const action = name === "execute" ? name : registered && (registered.options?.permission ?? name)
               if (action !== undefined && PermissionPolicy.isActionDenied(policy, action))
-                return yield* new Tool.Error({ message: `Permission denied: ${name}` })
+                return yield* new Tool.Error({
+                  message: PermissionRefusal.message(
+                    { rules: PermissionPolicy.relevant(policy, action), permission: action, resources: ["*"] },
+                    undefined,
+                    name,
+                  ),
+                })
               return yield* new Tool.Error({
                 message: `No tool named "${name}" is currently available. Please use a tool from the available tool list.`,
               })

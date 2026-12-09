@@ -20,7 +20,7 @@ import { SubagentCompletion } from "../../session/subagent-completion.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
 import { toSessionError } from "../../session/to-session-error.js"
 import { Skill } from "../../skill.js"
-import { resolveModelRef } from "./subagent.js"
+import { offered, refused, resolveModelRef, startable } from "./subagent.js"
 import skillContent from "./codemode-agents.md" with { type: "text" }
 
 /** The tool an agent() child with a schema returns its result through. Only those children see it. */
@@ -139,14 +139,25 @@ export const Plugin = {
           `agent() cannot start agents this deep (limit ${depth}). Increase "experimental.subagent_depth" to allow nested agents.`,
         )
       const info = yield* agents.resolve(input.agent ?? DEFAULT_AGENT)
-      if (info === undefined) return yield* fail(`Unknown agent: ${input.agent ?? DEFAULT_AGENT}`)
-      if (info.mode === "primary") return yield* fail(`Agent ${info.id} cannot run as a subagent`)
-      yield* permission.assert({
-        action: "subagent",
-        resources: [info.id],
-        save: [info.id],
-        ...Permission.invocation(execution),
+      // openforge: each refusal names the agents this caller may start, as the subagent tool's do.
+      const offer = Effect.gen(function* () {
+        return offered(startable(yield* agents.list(), yield* agents.resolve(execution.agent)))
       })
+      if (info === undefined) return yield* fail(`Unknown agent: ${input.agent ?? DEFAULT_AGENT}. ${yield* offer}`)
+      if (info.mode === "primary")
+        return yield* fail(`Agent ${info.id} is a primary agent and cannot run as a subagent. ${yield* offer}`)
+      yield* permission
+        .assert({
+          action: "subagent",
+          resources: [info.id],
+          save: [info.id],
+          ...Permission.invocation(execution),
+        })
+        .pipe(
+          Effect.catchTag("Permission.BlockedError", (error) =>
+            Effect.flatMap(offer, (instead) => Effect.fail(refused(error, instead))),
+          ),
+        )
       const baseModel =
         input.model === undefined ? (info.model ?? parent.model) : yield* resolveModelRef(models, input.model)
       const model = yield* applyEffort(models, baseModel, input.effort, false)

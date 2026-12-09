@@ -333,6 +333,46 @@ describe("Permission", () => {
     }),
   )
 
+  // openforge (the workspace's task apwm0ahjafbz): a refusal says why and what to do instead.
+  it.effect("a refusal names the rule that denies it and what the agent may still do", () =>
+    Effect.gen(function* () {
+      const service = yield* Permission.Service
+      const refusal = (rules: Permission.Ruleset, input: Partial<Permission.AssertInput> = {}) =>
+        Effect.gen(function* () {
+          yield* setRules(rules)
+          return (yield* service.assert(assertion(input)).pipe(Effect.flip)).message
+        })
+      yield* setup([])
+      expect(
+        yield* refusal(
+          [
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "read", resource: "/etc/*", effect: "deny" },
+          ],
+          { resources: ["/etc/passwd"] },
+        ),
+      ).toBe(
+        "Permission denied: read `/etc/passwd`. The rule `read /etc/*: deny` refuses it. Other read targets are allowed.",
+      )
+      expect(
+        yield* refusal([
+          { action: "read", resource: "*", effect: "deny" },
+          { action: "read", resource: "docs/*", effect: "allow" },
+          { action: "read", resource: "tmp/*", effect: "ask" },
+          { action: "read", resource: "tmp/*", effect: "deny" },
+        ]),
+      ).toBe(
+        "Permission denied: read `src/index.ts`. The rule `read *: deny` refuses it. Only these are allowed: docs/*.",
+      )
+      expect(yield* refusal([{ action: "*", resource: "*", effect: "deny" }])).toBe(
+        "Permission denied: read `src/index.ts`. The rule `* *: deny` refuses it. This agent may not use read at all: don't retry it.",
+      )
+      expect(yield* refusal([{ action: "read", resource: "*", effect: "deny" }], { resources: ["*"] })).toBe(
+        "Permission denied: read. The rule `read *: deny` refuses it. This agent may not use read at all: don't retry it.",
+      )
+    }),
+  )
+
   it.effect("checks for a deny without asking", () =>
     Effect.gen(function* () {
       yield* setup([])

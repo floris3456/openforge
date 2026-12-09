@@ -536,18 +536,21 @@ describe("Bun", () => {
       run(tmp.path, code, permissionService(deny(action)), codeModeServices(tmp.path, deny(action)))
     const failure = `const failure = async (run) => { try { await run() } catch (e) { return e.message } }`
     expect(await denied("read", `${failure}\nreturn [await failure(() => Bun.file("keep.txt"))]`)).toEqual([
-      "Permission denied: read",
+      "Permission denied: read `keep.txt`. A permission policy refuses it. Don't retry it.",
     ])
     expect(await denied("glob", 'return new Bun.Glob("*").scanSync()')).toEqual(["keep.txt"])
     expect(await denied("read", `${failure}\nreturn [await failure(() => new Bun.Glob("*").scanSync())]`)).toEqual([
-      "Permission denied: read",
+      "Permission denied: read `.`. A permission policy refuses it. Don't retry it.",
     ])
     expect(
       await denied(
         "edit",
         `${failure}\nreturn [await failure(() => Bun.write("new.txt", "x")), await failure(() => Bun.file("keep.txt").delete())]`,
       ),
-    ).toEqual(["Permission denied: edit", "Permission denied: edit"])
+    ).toEqual([
+      "Permission denied: edit `new.txt`. A permission policy refuses it. Don't retry it.",
+      "Permission denied: edit `keep.txt`. A permission policy refuses it. Don't retry it.",
+    ])
     expect(await fs.readdir(tmp.path)).toEqual(["keep.txt"])
   })
 })

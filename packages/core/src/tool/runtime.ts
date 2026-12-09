@@ -73,11 +73,14 @@ export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool
     }
   })
 
+/** openforge: a call whose input its tool's schema refuses; Code Mode adds the signature the call needed. */
+export class InvalidInput extends Tool.Error {}
+
 const decodeInput = (tool: Pick<Tool.Info, "name" | "options">, schema: Tool.ValueSchema<any>, value: unknown) =>
   Effect.gen(function* () {
     const result = yield* validateInput(schema, value)
     if (result.issues)
-      return yield* new Tool.Error({ message: formatInputIssues(effectiveName(tool), result.issues, value) })
+      return yield* new InvalidInput({ message: formatInputIssues(effectiveName(tool), result.issues, value) })
     return result.value
   })
 

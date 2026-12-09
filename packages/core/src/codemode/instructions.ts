@@ -22,8 +22,6 @@ const searchNote = `You can also look up tools that aren't listed with the globa
 
 - ${searchSignature}`
 
-const UPDATE_BUDGET = 1_000
-
 export function render(catalog: CodeModeCatalog.Summary) {
   if (catalog.total === 0)
     return "No Code Mode tools are currently available. Later Code Mode catalog updates may add or remove tools. Do not call `execute` unless there is at least one available Code Mode tool."
@@ -39,7 +37,8 @@ ${tools.join("\n")}`
 
 // An update names what changed for the model: namespaces and tools that came or went, and signatures it was shown
 // that changed, even if they are no longer shown. Shown tools shifting because other namespaces came or went is left
-// out. New signatures share a fixed budget while the catalog is partial, and the rest are counted.
+// out. openforge: a new tool is listed as the current catalog lists it (the workspace's task apwm0ahjafbz): with its
+// signature while the catalog is complete or the tool is pinned, otherwise counted, its signature through `search`.
 export function update(
   previous: CodeModeCatalog.Summary,
   current: CodeModeCatalog.Summary,
@@ -75,24 +74,23 @@ ${render(current)}`
       const listing = lookup(entry.path)
       return listing === undefined || listing.line === entry.line ? [] : [listing]
     })
-  const budget = complete(current) ? Infinity : UPDATE_BUDGET / (restated.length + (added.length > 0 ? 1 : 0) || 1)
+  const shownNow = new Map(
+    current.namespaces.flatMap((namespace) => namespace.entries).map((entry) => [entry.path, entry]),
+  )
 
   const parts = ["The Code Mode tool catalog has changed."]
   if (restated.length > 0) {
     parts.push(
       [
         "New tools are available:",
-        ...restated.map((namespace) => {
-          const shown = fit(namespace.tools, lookup, budget)
-          return [CodeModeCatalog.namespaceLine(namespace, shown.length), ...shown.map((entry) => entry.line)].join(
-            "\n",
-          )
-        }),
+        ...restated.map((namespace) =>
+          [CodeModeCatalog.namespaceLine(namespace), ...namespace.entries.map((entry) => entry.line)].join("\n"),
+        ),
       ].join("\n"),
     )
   }
   if (added.length > 0) {
-    const shown = fit(added, lookup, budget)
+    const shown = added.flatMap((path) => shownNow.get(path) ?? [])
     const rest = added.length - shown.length
     parts.push(
       [
@@ -128,24 +126,6 @@ ${render(current)}`
 
 function complete(catalog: CodeModeCatalog.Summary) {
   return catalog.namespaces.every((namespace) => namespace.entries.length === namespace.tools.length)
-}
-
-/** The leading listings whose cost fits `budget`, looked up only until it is spent. */
-function fit(
-  paths: ReadonlyArray<string>,
-  lookup: (path: string) => CodeModeCatalog.Listing | undefined,
-  budget: number,
-) {
-  const listings: CodeModeCatalog.Listing[] = []
-  let total = 0
-  for (const path of paths) {
-    const listing = lookup(path)
-    if (listing === undefined) continue
-    total += CodeModeCatalog.cost(listing.line)
-    if (total > budget) break
-    listings.push(listing)
-  }
-  return listings
 }
 
 const key = Instructions.Key.make("core/codemode")

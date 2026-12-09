@@ -13,6 +13,7 @@ import { SessionErrors } from "./session/error.js"
 import { SessionSchema } from "./session/schema.js"
 import { SessionStore } from "./session/store.js"
 import { PermissionPolicy } from "./permission/policy.js"
+import { PermissionRefusal } from "./permission/refusal.js"
 import { PermissionSaved } from "./permission/saved.js"
 import { PluginHooks } from "./plugin/hooks.js"
 
@@ -86,7 +87,8 @@ export class BlockedError extends Schema.TaggedError<BlockedError>()("Permission
   reason: Schema.String.pipe(Schema.optional),
 }) {
   override get message() {
-    return this.reason ?? `Permission denied: ${this.permission}`
+    // openforge: the rule that denies it and what the agent may do instead (`PermissionRefusal`).
+    return this.reason ?? PermissionRefusal.message(this)
   }
 }
 

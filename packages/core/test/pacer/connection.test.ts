@@ -542,6 +542,14 @@ const harness = Effect.fnUntraced(function* (server?: Cpp) {
   const refreshes: Harness["refreshes"] = { count: 0 }
   const lookups = { count: 0 }
   const execution = { active: new Set<SessionID>(), woken: [] as SessionID[] }
+  const executions = SessionExecution.Service.of({
+    active: Effect.sync(() => new Set(execution.active)),
+    isActive: (sessionID) => Effect.sync(() => execution.active.has(sessionID)),
+    resume: () => Effect.void,
+    wake: (sessionID) => Effect.sync(() => void execution.woken.push(sessionID)),
+    interrupt: () => Effect.succeed(false),
+    awaitIdle: () => Effect.void,
+  })
   const endpoints = Layer.succeed(
     PacerEndpoint.Service,
     PacerEndpoint.Service.of({
@@ -563,19 +571,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp) {
       ]),
       [
         Project.node.replace(globalProjectNode),
-        SessionExecution.node.replace(
-          Layer.succeed(
-            SessionExecution.Service,
-            SessionExecution.Service.of({
-              active: Effect.sync(() => new Set(execution.active)),
-              isActive: (sessionID) => Effect.sync(() => execution.active.has(sessionID)),
-              resume: () => Effect.void,
-              wake: (sessionID) => Effect.sync(() => void execution.woken.push(sessionID)),
-              interrupt: () => Effect.succeed(false),
-              awaitIdle: () => Effect.void,
-            }),
-          ),
-        ),
+        SessionExecution.node.replace(Layer.succeed(SessionExecution.Service, executions)),
       ],
     ),
   )
@@ -672,7 +668,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp) {
           Layer.succeed(PacerNotices.Service, notices),
           Layer.succeed(PacerAttention.Service, attention),
           Layer.succeed(PacerNews.Service, news),
-          Layer.succeed(SessionExecution.Service, Context.get(context, SessionExecution.Service)),
+          Layer.succeed(SessionExecution.Service, executions),
         ),
       ),
     ),
@@ -3813,7 +3809,7 @@ describe("PacerConnection news", () => {
     )
   const bodies = (h: Harness, uuid: string) => claims(h, uuid).map((call) => call.body)
 
-  it.effect("holds a working chat's news for its next step, which claims it and puts it in as one Board news message", () =>
+  it.effect("holds a working chat's news for its next step, which puts it in as one Board news message", () =>
     Effect.gen(function* () {
       const h = yield* harness()
       yield* withNews(h)

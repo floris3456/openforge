@@ -43,6 +43,7 @@ import { MAX_STEPS_PROMPT } from "./max-steps.js"
 import { ImageBudget } from "../../image/budget.js"
 import { MemoryStart } from "../../memory/start.js"
 import { PacerEndpoint } from "../../pacer/endpoint.js"
+import { PacerNews } from "../../pacer/news.js"
 
 const CONTINUE_AFTER_OUTPUT_LIMIT =
   "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces."
@@ -75,6 +76,7 @@ const layer = Layer.effect(
     const continuity = yield* SessionContinuity.Service
     const memory = yield* MemoryStart.Service
     const endpoints = yield* PacerEndpoint.Service
+    const news = yield* PacerNews.Service
     const steps = yield* SessionStep.make
     const cwd = yield* SessionCwd.make
     // Title generation starts once input is visible and must not delay model execution.
@@ -299,7 +301,8 @@ const layer = Layer.effect(
     })
 
     // openforge: memory's start block goes in once the prompt is in and before the request is built, so the first
-    // call holds it; after an automatic compaction too, which reloads here without a boundary.
+    // call holds it; after an automatic compaction too, which reloads here without a boundary. Then the board's news
+    // CLIProxyPacer named the working chat with (`PacerNews`), at the chat's end.
     const load = (selected: SessionContext.Selection) => {
       // A chat has a tool when it is a direct definition or a top-level tool of Code Mode's catalog (`task` is one
       // when CLIProxyPacer's list puts it in Code Mode); a namespaced tool (`foo.task`) is not the tool itself.
@@ -314,7 +317,7 @@ const layer = Layer.effect(
           remember: holds("remember"),
           task: holds("task"),
         })
-        .pipe(Effect.andThen(context.load(selected)))
+        .pipe(Effect.andThen(news.between(selected.session.id)), Effect.andThen(context.load(selected)))
     }
 
     /**
@@ -657,5 +660,6 @@ export const node = makeLocationNode({
     SessionContinuity.node,
     MemoryStart.node,
     PacerEndpoint.node,
+    PacerNews.node,
   ],
 })

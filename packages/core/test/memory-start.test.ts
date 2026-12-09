@@ -1446,9 +1446,7 @@ describe("Board news between steps through the runner", () => {
       ] as const) {
         expect(JSON.stringify(after?.system)).toBe(JSON.stringify(before?.system))
         expect(JSON.stringify(after?.tools)).toBe(JSON.stringify(before?.tools))
-        expect(JSON.stringify(after?.messages.slice(0, before?.messages.length))).toBe(
-          JSON.stringify(before?.messages),
-        )
+        expect(JSON.stringify(after?.messages.slice(0, before?.messages.length))).toBe(JSON.stringify(before?.messages))
       }
       const told = (yield* h.session.messages({ sessionID: h.sessionID, order: "asc" })).flatMap((message) =>
         message.type === "synthetic" && message.metadata?.source === "pacer.news" ? [message.description] : [],

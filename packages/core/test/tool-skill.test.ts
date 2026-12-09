@@ -169,7 +169,10 @@ describe("SkillTool", () => {
               }),
             ).toEqual({
               status: "error",
-              error: { type: "permission.rejected", message: "Permission denied: skill" },
+              error: {
+                type: "permission.rejected",
+                message: "Permission denied: skill `effect`. A permission policy refuses it. Don't retry it.",
+              },
             })
             deny = false
             const flat = Skill.Info.make({

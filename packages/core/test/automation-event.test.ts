@@ -548,7 +548,8 @@ it.effect("does not checkpoint a rejected handoff or commit its terminal state",
     expect(yield* f.automations.get(a.id)).toMatchObject({
       status: "paused",
       lastOutcome: "failed",
-      lastOutput: "Cannot start subagent helper: Permission denied: subagent",
+      lastOutput:
+        "Cannot start subagent helper: Permission denied: subagent `helper`. The rule `subagent helper: deny` refuses it. Other subagent targets are allowed.",
       state: { first: "p1" },
       runCount: 1,
     })

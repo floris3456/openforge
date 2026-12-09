@@ -6986,7 +6986,7 @@ describe("SessionRunnerLLM", () => {
           {
             error: {
               type: "permission.rejected",
-              message: "Permission denied: edit",
+              message: "Permission denied: edit `src/index.ts`. A permission policy refuses it. Don't retry it.",
             },
           },
         ),

@@ -380,7 +380,12 @@ describe("WriteTool", () => {
             ),
           ).toEqual({
             status: "error",
-            error: { type: "permission.rejected", message: "Permission denied: external_directory" },
+            error: {
+              type: "permission.rejected",
+              message: expect.stringMatching(
+                /^Permission denied: external_directory `\S+\/\*`\. A permission policy refuses it\. Don't retry it\.$/,
+              ),
+            },
           })
           expect(fixture.assertions.map((input) => input.action)).toEqual(["external_directory"])
           expect(fixture.writes).toEqual([])
@@ -393,7 +398,10 @@ describe("WriteTool", () => {
             ),
           ).toEqual({
             status: "error",
-            error: { type: "permission.rejected", message: "Permission denied: edit" },
+            error: {
+              type: "permission.rejected",
+              message: "Permission denied: edit `denied.txt`. A permission policy refuses it. Don't retry it.",
+            },
           })
           expect(deniedEdit.assertions.map((input) => input.action)).toEqual(["edit"])
           expect(deniedEdit.writes).toEqual([])

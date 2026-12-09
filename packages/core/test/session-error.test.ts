@@ -207,11 +207,11 @@ describe("toSessionError", () => {
     const blocked = new Permission.BlockedError({ rules: [], permission: "external_directory", resources: [] })
     expect(toSessionError(blocked)).toEqual({
       type: "permission.rejected",
-      message: "Permission denied: external_directory",
+      message: "Permission denied: external_directory. A permission policy refuses it. Don't retry it.",
     })
     expect(toSessionError(new ToolFailure({ message: blocked.message, error: blocked }))).toEqual({
       type: "permission.rejected",
-      message: "Permission denied: external_directory",
+      message: "Permission denied: external_directory. A permission policy refuses it. Don't retry it.",
     })
     expect(toSessionError(new Tool.Error({ message: "failed" }))).toEqual({
       type: "tool.execution",

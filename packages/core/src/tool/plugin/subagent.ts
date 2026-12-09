@@ -13,6 +13,7 @@ import { MemoryTask } from "../../memory/task.js"
 import { Model } from "../../model.js"
 import { PacerModels } from "../../pacer/models.js"
 import { Permission } from "../../permission.js"
+import { PermissionRefusal } from "../../permission/refusal.js"
 import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentCaps } from "../../session/subagent-caps.js"
@@ -39,27 +40,28 @@ const backgroundResult = (sessionID: SessionSchema.ID) => ({
 const Attached = Schema.Struct({ childSessionID: SessionSchema.ID, agent: Schema.String })
 const decodeAttached = Schema.decodeUnknownOption(Attached)
 
+// openforge: every text the model reads is as short as it can be (the workspace's task apwm0ahjafbz); a wrong model or
+// agent gets an answer that says what to send instead, so the schema need not.
 export const Input = Schema.Struct({
   agent: Schema.String.annotate({
     description:
-      "The type of specialized agent to use for this task. If the user asks for a subagent by a name that is not one of the available subagents, they most likely mean a model: pick a suitable agent and pass the name through the model parameter instead.",
+      "An available subagent's name. A name the user gives that isn't one most likely means a model: pick an agent and pass the name as model.",
   }),
-  description: Schema.String.annotate({ description: "A short 3-5 word label for the task, displayed to the user" }),
-  prompt: Schema.String.annotate({ description: "The task for the subagent to perform" }),
+  description: Schema.String.annotate({ description: "A 3-5 word label shown to the user" }),
+  prompt: Schema.String.annotate({ description: "The task for the subagent" }),
   model: Schema.optionalKey(Schema.String).annotate({
     description:
-      'NEVER set this unless the user explicitly asks for a particular model or variant. It must be a chat model; image and decision models can\'t run subagents. The value is written as "providerID/modelID", or "providerID/modelID#variant" to include a variant. Do not guess the ID: look the model up with the models tool, filtering to your own provider first.',
+      'Only when the user asks for a model: "providerID/modelID" or "providerID/modelID#variant", a chat model from the models tool.',
   }),
   sessionID: Schema.optionalKey(SessionSchema.ID).annotate({
-    description: "Send a follow-up to an existing subagent, running or finished. Omit to start a new one.",
+    description: "A child to follow up, running or finished. Omit to start a new one.",
   }),
   background: Schema.optionalKey(Schema.Boolean).annotate({
-    description:
-      'Run the subagent in the background and return immediately. You will receive a <background-result kind="subagent"> message when it finishes, fails or asks for you. DO NOT sleep, poll, or proactively check on its progress.',
+    description: "Return at once; the result comes later.",
   }),
   taskID: Schema.optionalKey(Schema.String).annotate({
     description:
-      "The id of the task or subtask (the task tool) this subagent is to work on: the subtask's when it does one step of a plan; give it whenever the work is a task. While you are on a step of a task, that task's own id is refused.",
+      "Give it whenever the work is a task (task tool): for a plan's step, the subtask's id, since your own task's id is refused while you are on one of its steps.",
   }),
 })
 
@@ -70,12 +72,10 @@ export const Output = Schema.Struct({
 })
 // openforge: foreground subagents stay the default (specs v0.0.2-tool-runner-and-live-switch, cliproxypacer-step-1).
 export const description = [
-  "Spawns an agent in a child session to work on the specified task.",
-  "The output includes a sessionID you can pass back later to continue that specific conversation with the subagent.",
-  "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
-  "Foreground (default) runs the subagent to completion and returns its final response.",
-  'Background mode (background=true) launches it and returns immediately; you receive a `<background-result kind="subagent">` message when it finishes, fails or asks for you; an update it sends while its own subagents or jobs still run waits as a quiet note, read at your next turn. Do not sleep, poll, or proactively check on it.',
-  "Use background only for independent work that can run while you continue elsewhere. A follow-up to a running child joins its current run.",
+  "Starts an agent in a child session, or sends a follow-up to one you started (sessionID).",
+  "A new child starts with fresh context: put everything it needs in the prompt.",
+  "By default the call waits for the child's final answer. With background: true it returns at once, for independent work, and a `<background-result kind=\"subagent\">` message comes when the child finishes, fails or asks for you; updates it sends meanwhile wait as quiet notes. Don't sleep or poll for it.",
+  "A follow-up to a running child joins its run.",
 ].join("\n")
 
 /**
@@ -191,9 +191,16 @@ export const Plugin = {
                   message: `Subagent depth limit reached (${limit}): a subagent can't start its own subagents here. Do this work yourself, or tell your lead what needs another helper.`,
                 })
               const agent = yield* agents.resolve(input.agent)
-              if (agent === undefined) return yield* new ToolFailure({ message: `Unknown agent: ${input.agent}` })
+              // openforge: each refusal names the subagents this caller may start (the workspace's task apwm0ahjafbz).
+              const offer = Effect.gen(function* () {
+                return offered(startable(yield* agents.list(), yield* agents.resolve(context.agent)))
+              })
+              if (agent === undefined)
+                return yield* new ToolFailure({ message: `Unknown agent: ${input.agent}. ${yield* offer}` })
               if (agent.mode === "primary")
-                return yield* new ToolFailure({ message: `Agent ${input.agent} cannot run as a subagent` })
+                return yield* new ToolFailure({
+                  message: `Agent ${input.agent} is a primary agent and cannot run as a subagent. ${yield* offer}`,
+                })
               yield* permission
                 .assert({
                   action: name,
@@ -201,7 +208,12 @@ export const Plugin = {
                   save: [agent.id],
                   ...Permission.invocation(context),
                 })
-                .pipe(Effect.mapError((error) => new ToolFailure({ message: `Subagent denied: ${agent.id}`, error })))
+                .pipe(
+                  Effect.catchTag("Permission.BlockedError", (error) =>
+                    Effect.flatMap(offer, (instead) => Effect.fail(refused(error, instead))),
+                  ),
+                  Effect.mapError((error) => new ToolFailure({ message: `Subagent denied: ${agent.id}`, error })),
+                )
 
               const existing =
                 input.sessionID === undefined
@@ -399,14 +411,7 @@ export const Plugin = {
         if (memory?.reviewOwed === true && memory.tools === true && selected?.subagents?.judges !== false)
           tool.description = `${tool.description}\n${HELD}`
         if (!selected) return
-        const available = (yield* agents.list())
-          .filter(
-            (agent) =>
-              agent.mode !== "primary" &&
-              !agent.hidden &&
-              Permission.evaluate(name, agent.id, selected.permissions).effect !== "deny",
-          )
-          .toSorted((a, b) => a.id.localeCompare(b.id))
+        const available = startable(yield* agents.list(), selected)
         if (available.length === 0) return
         tool.description = [
           tool.description,
@@ -423,6 +428,34 @@ export const Plugin = {
     yield* ctx.session.hook("generate", hook)
   }),
 }
+
+/** The subagents an agent may start, by its own rules, in its tool's description and its refusals: none for no agent. */
+export const startable = (list: ReadonlyArray<Agent.Info>, caller: Agent.Info | undefined) =>
+  caller === undefined
+    ? []
+    : list
+        .filter(
+          (agent) =>
+            agent.mode !== "primary" &&
+            !agent.hidden &&
+            Permission.evaluate(name, agent.id, caller.permissions).effect !== "deny",
+        )
+        .toSorted((a, b) => a.id.localeCompare(b.id))
+
+/** What a refusal to start a subagent says to do instead. */
+export const offered = (list: ReadonlyArray<Agent.Info>) =>
+  list.length === 0
+    ? "You may start no subagent: do this work yourself."
+    : `You may start: ${list.map((agent) => agent.id).join(", ")}.`
+
+/** A refusal by the rules, saying the rule and `instead` (`PermissionRefusal`); one with a reason of its own keeps it. */
+export const refused = (error: Permission.BlockedError, instead: string) =>
+  new Permission.BlockedError({
+    rules: error.rules,
+    permission: error.permission,
+    resources: error.resources,
+    reason: error.reason === undefined ? PermissionRefusal.message(error, instead) : `${error.reason}. ${instead}`,
+  })
 
 /** A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model. */
 export const resolveModelRef = Effect.fn("SubagentTool.resolveModel")(function* (

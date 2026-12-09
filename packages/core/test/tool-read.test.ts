@@ -741,7 +741,13 @@ describe("ReadTool", () => {
           ...toolIdentity,
           call: { type: "tool-call", id: "call-read", name: "read", input: { path: "README.md" } },
         }),
-      ).toEqual({ status: "error", error: { type: "permission.rejected", message: "Permission denied: read" } })
+      ).toEqual({
+        status: "error",
+        error: {
+          type: "permission.rejected",
+          message: "Permission denied: read `README.md`. A permission policy refuses it. Don't retry it.",
+        },
+      })
       expect(readPaths()).toEqual([])
     }),
   )
@@ -1097,7 +1103,13 @@ describe("ReadTool", () => {
           ...toolIdentity,
           call: { type: "tool-call", id: "call-read-directory-denied", name: "read", input: { path: "src" } },
         }),
-      ).toEqual({ status: "error", error: { type: "permission.rejected", message: "Permission denied: read" } })
+      ).toEqual({
+        status: "error",
+        error: {
+          type: "permission.rejected",
+          message: "Permission denied: read `src`. A permission policy refuses it. Don't retry it.",
+        },
+      })
       expect(readPaths()).toEqual([])
     }),
   )
@@ -1324,7 +1336,13 @@ describe("ReadTool", () => {
                 input: { path: "skill://guide/SKILL.md" },
               },
             }),
-          ).toEqual({ status: "error", error: { type: "permission.rejected", message: "Permission denied: skill" } })
+          ).toEqual({
+            status: "error",
+            error: {
+              type: "permission.rejected",
+              message: "Permission denied: skill `guide`. A permission policy refuses it. Don't retry it.",
+            },
+          })
 
           deniedResource = "skill://guide/SKILL.md"
           for (const path of ["skill://guide/SKILL.md", "skill://guide/SKILL.md/"]) {
@@ -1334,7 +1352,14 @@ describe("ReadTool", () => {
                 ...toolIdentity,
                 call: { type: "tool-call", id: `call-skill-read-denied-${path}`, name: "read", input: { path } },
               }),
-            ).toEqual({ status: "error", error: { type: "permission.rejected", message: "Permission denied: read" } })
+            ).toEqual({
+              status: "error",
+              error: {
+                type: "permission.rejected",
+                message:
+                  "Permission denied: read `skill://guide/SKILL.md`. A permission policy refuses it. Don't retry it.",
+              },
+            })
           }
         }),
       )

@@ -41,6 +41,7 @@ import { SessionMessage } from "@opencode/core/session/message"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
+import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { Tool } from "@opencode/core/tool"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
@@ -193,6 +194,7 @@ const supervisor = makeLocationNode({
     MemoryHeld.node,
     PacerModels.node,
     SubagentEnded.node,
+    SubagentCaps.node,
     Tool.node,
     PluginHooks.node,
     SessionContinuity.node,

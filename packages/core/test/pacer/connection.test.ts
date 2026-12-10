@@ -19,6 +19,7 @@ import { PacerEnv } from "@opencode/core/pacer/env"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerNews } from "@opencode/core/pacer/news"
+import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { PacerNotices } from "@opencode/core/pacer/notices"
 import { PacerAttention } from "@opencode/core/pacer/attention"
 import { PacerBadges } from "@opencode/core/pacer/badges"
@@ -205,7 +206,15 @@ const fakeCpp = (now: () => number) =>
         if (news && method === "POST") {
           const items = cpp.news.get(news[1])?.items ?? []
           const working = (body as Json | undefined)?.working === true
-          if (!news[2]) return answer({ items: untold(items).filter((item) => (item.kind === "rule") === working) })
+          // `agents: false` (`memory.news_held`): only the news no agent caused, which a test's item marks with
+          // `agent: true`; CPP keeps that flag on its row and doesn't send it.
+          const agents = (body as Json | undefined)?.agents !== false
+          if (!news[2])
+            return answer({
+              items: untold(items).filter(
+                (item) => (item.kind === "rule") === working && (agents || item.agent !== true),
+              ),
+            })
           if (cpp.ackFails) return answer({ error: { type: "internal", message: "synthetic 500" } }, 500)
           const ids = ((body as Json).ids as string[]).filter((id) => untold(items).some((item) => item.id === id))
           for (const id of ids) cpp.told.add(id)
@@ -460,10 +469,11 @@ const catalog = (at: number, pacer = true): PacerModels.Catalog => ({
 })
 
 /**
- * A catalog of a CPP with memory, whose memory block says it has blocker news (`memory.news`) when `news` is set, and
- * gives each chat's agent's badge (`memory.badges`) when `badges` is.
+ * A catalog of a CPP with memory, whose memory block says it has blocker news (`memory.news`) when `news` is set,
+ * gives each chat's agent's badge (`memory.badges`) when `badges` is, and answers a claim of the news no agent caused
+ * (`memory.news_held`) when `held` is.
  */
-const memoryCatalog = (at: number, news: boolean, badges = false): PacerModels.Catalog => ({
+const memoryCatalog = (at: number, news: boolean, badges = false, held = false): PacerModels.Catalog => ({
   at,
   pacer: {
     compactTokens: ["auto", "before-cold"],
@@ -490,6 +500,7 @@ const memoryCatalog = (at: number, news: boolean, badges = false): PacerModels.C
       identities: false,
       badges,
       news,
+      newsHeld: news && held,
       rules: false,
     },
   },
@@ -535,7 +546,7 @@ interface Harness {
  * The connection over the real Bus and Session store, with CPP's endpoint and catalog in the test's hands; over
  * `server`, another install of the same key, with its own sessions.
  */
-const harness = Effect.fnUntraced(function* (server?: Cpp) {
+const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.Interface) {
   const clock = yield* TestClock.testClockWith(Effect.succeed)
   const cpp = server ?? (yield* fakeCpp(() => clock.currentTimeMillisUnsafe()))
   const folder = yield* tmpdirScoped("opencode-pacer-connection-")
@@ -674,6 +685,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp) {
           Layer.succeed(PacerNotices.Service, notices),
           Layer.succeed(PacerAttention.Service, attention),
           Layer.succeed(PacerNews.Service, news),
+          caps ? Layer.succeed(SubagentCaps.Service, caps) : Layer.empty,
         ),
       ),
     ),
@@ -3773,6 +3785,71 @@ describe("PacerConnection news", () => {
       expect(other.execution.woken).toEqual([theirs])
       expect(yield* admitted(h, mine)).toEqual(["msg_pacer_news_news-1"])
       expect(yield* admitted(other, theirs)).toEqual(["msg_pacer_news_news-2"])
+    }),
+  )
+
+  /** A subagent's caps that are full: each wake waits, told so, until the test runs it with room. */
+  const full = () => {
+    const waiting: SubagentCaps.Admit[] = []
+    const caps = SubagentCaps.Service.of({
+      reserve: () => Effect.succeed(undefined),
+      release: () => Effect.void,
+      wake: (_, admit) => Effect.sync(() => void waiting.push(admit)).pipe(Effect.andThen(admit(false))),
+    })
+    return { caps, waiting }
+  }
+
+  // The workspace's task d1nf3z10qxkw: a lead's deny woke its worker past the lead's cap.
+  it.effect(
+    "while a chat's parent has no place for it, claims only the news no agent caused, the rest once one frees",
+    () =>
+      Effect.gen(function* () {
+        const caps = full()
+        const h = yield* harness(undefined, caps.caps)
+        yield* SubscriptionRef.set(h.catalog, memoryCatalog(0, true, false, true))
+        yield* online(h)
+        yield* listed(h)
+        const sessionID = yield* chat(h)
+        const uuid = PacerSessionID.make(sessionID)
+        h.cpp.news.set(uuid, {
+          chat: sessionID,
+          items: [item("deny-1", { kind: "verdict", agent: true }), item("verdict-2", { kind: "verdict" })],
+        })
+        notice(h, { session: uuid, chat: sessionID })
+        yield* until("the person's verdict acked", () => acks(h, uuid).length === 1)
+        expect(claims(h, uuid).map((claim) => claim.body)).toEqual([{ agents: false }])
+        expect(acks(h, uuid)).toEqual([["verdict-2"]])
+        expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_verdict-2"])
+        expect(h.execution.woken).toEqual([sessionID])
+
+        // A place frees: the wake waiting runs with room and takes the lead's deny.
+        yield* caps.waiting[0]!(true)
+        expect(claims(h, uuid).map((claim) => claim.body)).toEqual([{ agents: false }, {}])
+        expect(acks(h, uuid)).toEqual([["verdict-2"], ["deny-1"]])
+        expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_verdict-2", "msg_pacer_news_deny-1"])
+      }),
+  )
+
+  it.effect("from a CPP that can't hold an agent's news, claims nothing while the parent has no place", () =>
+    Effect.gen(function* () {
+      const caps = full()
+      const h = yield* harness(undefined, caps.caps)
+      yield* withNews(h)
+      yield* online(h)
+      yield* listed(h)
+      const sessionID = yield* chat(h)
+      const uuid = PacerSessionID.make(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("deny-1", { kind: "verdict", agent: true })] })
+      notice(h, { session: uuid, chat: sessionID })
+      yield* until("the wake held", () => caps.waiting.length === 1)
+      yield* heartbeat(h)
+      yield* settle
+      expect(claims(h, uuid)).toEqual([])
+      expect(h.execution.woken).toEqual([])
+
+      yield* caps.waiting[0]!(true)
+      expect(acks(h, uuid)).toEqual([["deny-1"]])
+      expect(h.execution.woken).toEqual([sessionID])
     }),
   )
 

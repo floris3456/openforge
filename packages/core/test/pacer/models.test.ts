@@ -548,6 +548,7 @@ describe("PacerModels", () => {
             identities: false,
             badges: false,
             news: false,
+            newsHeld: false,
             rules: false,
           },
         })
@@ -626,6 +627,17 @@ describe("PacerModels", () => {
         expect((yield* told({ ...block, embedding: null, news: true }))?.pacer?.memory).toMatchObject({
           inspect: false,
           news: true,
+          newsHeld: false,
+        })
+        // One whose claim answers the news no agent caused alone says so (workspace spec nested-agents, section 2);
+        // without news there is nothing to claim.
+        expect((yield* told({ ...block, embedding: null, news: true, news_held: true }))?.pacer?.memory).toMatchObject({
+          news: true,
+          newsHeld: true,
+        })
+        expect((yield* told({ ...block, embedding: null, news_held: true }))?.pacer?.memory).toMatchObject({
+          news: false,
+          newsHeld: false,
         })
         // A server that keeps standing rules says so (workspace spec standing-rules, section 6).
         expect((yield* told({ ...block, embedding: null, rules: true }))?.pacer?.memory).toMatchObject({

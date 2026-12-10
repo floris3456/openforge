@@ -11,6 +11,7 @@ import { Bus } from "../bus.js"
 import { Job } from "../job.js"
 import { Session } from "../session.js"
 import { SessionEvent } from "../session/event.js"
+import { SubagentCaps } from "../session/subagent-caps.js"
 import { PacerEndpoint } from "./endpoint.js"
 import { PacerEnv } from "./env.js"
 import { PacerHttp } from "./http.js"
@@ -338,6 +339,8 @@ export const layer = Layer.effect(
     const env = yield* Effect.serviceOption(PacerEnv.Service)
     // The chats with rule news, which their next step takes in: the step can't depend on this service.
     const news = yield* PacerNews.Service
+    // A subagent's wake by news waits while its parent's caps are full (workspace spec nested-agents, section 2).
+    const caps = yield* Effect.serviceOption(SubagentCaps.Service)
 
     const link: Link = {
       endpoint: undefined,
@@ -1128,13 +1131,26 @@ export const layer = Layer.effect(
         )
       }),
     )
-    /** The chat's news, when this install holds it: claimed, admitted as one message, then acked. */
+    /**
+     * The chat's news, when this install holds it: claimed, admitted as one message, then acked. A subagent whose
+     * parent's caps are full gets only the news no agent caused, such as the person's verdict, which a CPP with
+     * `news_held` answers alone; the rest stays with CPP until a place frees (`SubagentCaps.wake`).
+     */
     const wakeNews = Effect.fnUntraced(function* (named: PacerNews.Named) {
       const uuid = named.session.toLowerCase()
       const sessionID = yield* PacerNews.holder(sessions, named, byUuid.get(uuid))
       if (!sessionID) return
+      const admit = (room: boolean) =>
+        claimNews(uuid, sessionID, room).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("CLIProxyPacer: waking a chat with its news failed", cause)),
+        )
+      if (Option.isNone(caps)) return yield* admit(true)
+      yield* caps.value.wake(sessionID, admit)
+    })
+    const claimNews = Effect.fnUntraced(function* (uuid: string, sessionID: SessionID, room: boolean) {
+      if (!room && (yield* models.get())?.pacer?.memory?.newsHeld !== true) return
       const path = `/pacer/v1/sessions/${encodeURIComponent(uuid)}/news`
-      const claimed = yield* send("post", path, {}, PacerNews.Claimed)
+      const claimed = yield* send("post", path, room ? {} : { agents: false }, PacerNews.Claimed)
       yield* PacerNews.admit(sessions, sessionID, claimed.items)
       for (let at = 0; at < claimed.items.length; at += PacerNews.ACKED)
         yield* send(
@@ -1852,6 +1868,7 @@ export const node = makeGlobalNode({
     PacerStatus.node,
     PacerWarmth.node,
     PacerNews.node,
+    SubagentCaps.node,
     Bus.node,
     Job.node,
     Session.node,

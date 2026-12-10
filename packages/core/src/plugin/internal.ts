@@ -69,6 +69,7 @@ import { MemoryHeld } from "../memory/held.js"
 import { MemoryPlans } from "../memory/plans.js"
 import { MemoryTask } from "../memory/task.js"
 import { SubagentEnded } from "../session/subagent-ended.js"
+import { SubagentCaps } from "../session/subagent-caps.js"
 import { Npm } from "@opencode/util/npm"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerInspect } from "../pacer/inspect.js"
@@ -222,6 +223,7 @@ const nodes = [
   SessionSearchBuild.node,
   SubagentJob.node,
   SubagentEnded.node,
+  SubagentCaps.node,
   SharedCache.node,
   Shell.node,
   ShellSelect.node,

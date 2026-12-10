@@ -720,15 +720,27 @@ const subscribe = async (
   const { createWrapper } = await import("@parcel/watcher/wrapper.js")
   const { default: loadBinding } = await import("../../filesystem/watcher-binding.js")
   const native = createWrapper(loadBinding()) as typeof import("@parcel/watcher")
-  const subscription = await native.subscribe(
-    message.target,
-    (error, events) => {
-      if (error) return
-      for (const event of events) publish({ type: event.type, path: event.path })
-    },
-    { ignore: [...message.ignore], backend },
+  const subscription = await parcel(() =>
+    native.subscribe(
+      message.target,
+      (error, events) => {
+        if (error) return
+        for (const event of events) publish({ type: event.type, path: event.path })
+      },
+      { ignore: [...message.ignore], backend },
+    ),
   )
-  return () => subscription.unsubscribe()
+  return () => parcel(() => subscription.unsubscribe())
+}
+
+// Parcel's calls, one at a time. Parcel lets its shared backend go once its last subscription ends, even while a
+// subscribe that already holds that backend is under way; what that subscribe adds then dies with the backend, without
+// an error. A link that comes back sends every watch again, which ends each and starts it anew at once (`watch`).
+let parcelCalls: Promise<unknown> = Promise.resolve()
+const parcel = <A>(call: () => Promise<A>): Promise<A> => {
+  const result = parcelCalls.then(call)
+  parcelCalls = result.catch(() => undefined)
+  return result
 }
 
 /** Collects the heap once the daemon has been quiet a moment, so what a burst of work held goes back to the system. */

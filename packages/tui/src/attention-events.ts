@@ -36,7 +36,7 @@ export function createAttentionEvents(input: {
   readonly shells: (location: Location | undefined) => Promise<readonly Shell[]>
   readonly settings: () => Resolved["attention"]
   readonly raise: (request: AttentionRequest) => Promise<unknown>
-  /** Whether the TUI raises this chat's events at all (its own chats), so nothing is asked about any other. */
+  /** Whether the TUI raises this chat's events at all (the chat it shows), so nothing is asked about any other. */
   readonly ours: (sessionID: string) => Promise<boolean>
   /** A failed turn's toast, as upstream shows it. */
   readonly failed: (sessionID: string, message: string) => void

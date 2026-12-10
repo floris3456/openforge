@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { createChatFilter } from "../src/attention-chats"
 
-// openforge (notifications step 2, fixes 1 and 2): which requests a TUI raises.
+// openforge (notifications step 2, fixes 1 and 2; task "Notify once, shown chats"): which requests a TUI raises.
 
 const parents: Record<string, string | undefined> = {
   ses_shown: undefined,
@@ -12,7 +12,7 @@ const parents: Record<string, string | undefined> = {
   ses_other: undefined,
 }
 
-function setup(options: { open?: string[]; autoReplied?: string[]; loaded?: string[] } = {}) {
+function setup(options: { shown?: string | null; autoReplied?: string[]; loaded?: string[] } = {}) {
   const loaded = new Set(options.loaded ?? Object.keys(parents))
   const synced: string[] = []
   const filter = createChatFilter({
@@ -24,7 +24,7 @@ function setup(options: { open?: string[]; autoReplied?: string[]; loaded?: stri
         loaded.add(id)
       },
     },
-    open: () => options.open ?? ["ses_shown", "ses_tab"],
+    shown: () => (options.shown === null ? undefined : (options.shown ?? "ses_shown")),
     autoReplied: (id) => (options.autoReplied ?? []).includes(id),
   })
   return { filter, synced }
@@ -34,25 +34,24 @@ function setup(options: { open?: string[]; autoReplied?: string[]; loaded?: stri
 const done = (sessionID?: string) => ({ kind: "done" as const, sessionID })
 const permission = (sessionID: string) => ({ kind: "permission" as const, sessionID })
 
-describe("own chats", () => {
-  test("the chats in its tabs and the one it shows, with their subagents at any depth, raise", async () => {
+describe("the chat it shows", () => {
+  test("the chat it shows and its subagents at any depth raise", async () => {
     const tui = setup()
-    for (const id of ["ses_shown", "ses_tab", "ses_child", "ses_grand", "ses_tabchild"])
-      expect(await tui.filter(done(id))).toBeUndefined()
+    for (const id of ["ses_shown", "ses_child", "ses_grand"]) expect(await tui.filter(done(id))).toBeUndefined()
   })
 
-  test("a chat open in no tab raises nothing, nor do its subagents", async () => {
-    const tui = setup({ open: ["ses_tab"] })
-    expect(await tui.filter(done("ses_other"))).toBe("session_not_open")
-    expect(await tui.filter(done("ses_grand"))).toBe("session_not_open")
+  test("any other chat raises nothing, a tab it doesn't show included, nor do their subagents", async () => {
+    const tui = setup()
+    for (const id of ["ses_tab", "ses_tabchild", "ses_other"])
+      expect(await tui.filter(done(id))).toBe("session_not_open")
   })
 
-  test("a TUI with no chat open raises no chat's events", async () => {
-    expect(await setup({ open: [] }).filter(done("ses_shown"))).toBe("session_not_open")
+  test("a TUI that shows no chat (the home screen) raises no chat's events", async () => {
+    expect(await setup({ shown: null }).filter(done("ses_shown"))).toBe("session_not_open")
   })
 
   test("a request about no chat, or a form no chat asked for, passes as before", async () => {
-    const tui = setup({ open: [] })
+    const tui = setup({ shown: null })
     expect(await tui.filter(done())).toBeUndefined()
     expect(await tui.filter(done("global"))).toBeUndefined()
   })
@@ -63,7 +62,7 @@ describe("own chats", () => {
     expect(tui.synced).toEqual(["ses_grand", "ses_child"])
   })
 
-  test("a session that cannot be looked up is a chat of its own, and not an open one", async () => {
+  test("a session that cannot be looked up is a chat of its own, and not the one it shows", async () => {
     expect(await setup().filter(done("ses_gone"))).toBe("session_not_open")
   })
 })
@@ -75,13 +74,11 @@ describe("permissions", () => {
     expect(await tui.filter(done("ses_child"))).toBeUndefined()
   })
 
-  test("a permission of a chat the TUI doesn't accept for (another tab) waits for you, so it raises", async () => {
-    const tui = setup({ autoReplied: ["ses_shown", "ses_child"] })
-    expect(await tui.filter(permission("ses_tab"))).toBeUndefined()
-    expect(await tui.filter(permission("ses_tabchild"))).toBeUndefined()
+  test("without autoaccept every permission of the chat it shows raises", async () => {
+    expect(await setup().filter(permission("ses_grand"))).toBeUndefined()
   })
 
-  test("without autoaccept every permission of its own chats raises", async () => {
-    expect(await setup().filter(permission("ses_grand"))).toBeUndefined()
+  test("a permission of a chat it doesn't show raises nothing", async () => {
+    expect(await setup().filter(permission("ses_tabchild"))).toBe("session_not_open")
   })
 })

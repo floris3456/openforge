@@ -318,7 +318,7 @@ export type AttentionNotifySkipReason =
   | "blurred"
   | "focused"
   | "focus_unknown"
-  /** openforge: the request is about a chat this TUI doesn't have open. */
+  /** openforge: the request is about a chat this TUI doesn't show (another tab, or no tab). */
   | "session_not_open"
   /** openforge: a permission this TUI accepts itself. */
   | "permission_answered"

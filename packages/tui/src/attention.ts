@@ -47,7 +47,7 @@ export type AttentionHost = Attention & {
   raise(request: AttentionRequest): Promise<AttentionNotifyResult>
   /** openforge: the settings of the TUI's own events. */
   settings(): Config.Resolved["attention"]
-  /** openforge: whether the TUI raises this chat's events (one of its own chats). */
+  /** openforge: whether the TUI raises this chat's events (the chat it shows, or one of its subagents). */
   ours(sessionID: string): Promise<boolean>
   dispose(): void
 }

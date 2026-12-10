@@ -74,7 +74,7 @@ const eventRows = (
     help: [
       event === "pacer"
         ? `A system notification for ${what}: an account that needs signing in, quota running out, a failing client and the rest of its dashboard's Needs attention, each once when it appears (again only after it was gone 30 minutes). Only one TUI raises it, with a link to the dashboard page where it is fixed; with no TUI open, \`openforge notify\` still gets it. Needs the owner to turn on "Needs attention" for this client key on CLIProxyPacer. It shows only while the terminal is not focused.`
-        : `A system notification for ${what}. It shows only while the terminal is not focused (a terminal that doesn't report focus counts as not focused), and only for chats open in this TUI: its tabs and the chat it shows, with their subagents.`,
+        : `A system notification for ${what}. It shows only while the terminal is not focused (a terminal that doesn't report focus counts as not focused), and only for the chat this TUI shows, with its subagents: its other tabs raise none, and of several TUIs on one chat only one plays and shows it.`,
       ...(event === "question"
         ? ["A permission this TUI accepts by itself (Permissions: auto accept) raises none."]
         : []),
@@ -90,7 +90,7 @@ const eventRows = (
     category: event === "pacer" ? "CLIProxyPacer" : "Alerts",
     path: ["attention", "events", event, "sound"],
     description: `The sound for ${what}; a file set in cli.json shows as its path`,
-    help: `The sound played for ${what}, also while the terminal is focused, for chats open in this TUI. Moving to a sound plays it once. A sound file set in cli.json shows here as its path. Needs "Sounds" on; "Volume" sets how loud. When \`openforge notify\` runs on the machine you sit at, the sound plays there instead.`,
+    help: `The sound played for ${what}, also while the terminal is focused, for the chat this TUI shows and its subagents, once however many TUIs show it. Moving to a sound plays it once. A sound file set in cli.json shows here as its path. Needs "Sounds" on; "Volume" sets how loud. When \`openforge notify\` runs on the machine you sit at, the sound plays there instead.`,
     default: attentionEventDefaults[event].sound,
     values: ["off", ...Attention.sounds],
     keywords: ["alerts", "audio", "sound effects", event.replace("_", " ")],
@@ -481,7 +481,7 @@ export const settings: Setting[] = [
     category: "Alerts",
     path: ["attention", "notifications"],
     description: "Whether to notify when a session needs attention",
-    help: "The main switch for system notifications; each event below has its own switch too. A notification shows only while the terminal is not focused (a terminal that doesn't report focus counts as not focused), and only for chats open in this TUI: its tabs and the chat it shows, with their subagents.",
+    help: "The main switch for system notifications; each event below has its own switch too. A notification shows only while the terminal is not focused (a terminal that doesn't report focus counts as not focused), and only for the chat this TUI shows, with its subagents: its other tabs raise none, and of several TUIs on one chat only one plays and shows it.",
     default: true,
     values: [false, true],
     labels: ["off", "on"],
@@ -492,7 +492,7 @@ export const settings: Setting[] = [
     category: "Alerts",
     path: ["attention", "sound"],
     description: "Whether a sound plays when a session needs attention",
-    help: "The main switch for alert sounds; each event below picks its own sound too. Sounds play also while the terminal is focused, only for chats open in this TUI. When `openforge notify` runs on the machine you sit at, the sound plays there instead.",
+    help: "The main switch for alert sounds; each event below picks its own sound too. Sounds play also while the terminal is focused, only for the chat this TUI shows and its subagents, once however many TUIs show it. When `openforge notify` runs on the machine you sit at, the sound plays there instead.",
     default: true,
     values: [false, true],
     labels: ["off", "on"],

@@ -35,11 +35,7 @@ export function AttentionProvider(props: ParentProps) {
     report: createReport(() => client.api, log.debug),
     skip: createChatFilter({
       session: data.session,
-      open: () => {
-        const shown = tabs.current()
-        const open = tabs.enabled() ? tabs.tabs().map((tab) => tab.sessionID) : []
-        return shown ? [...open, shown] : open
-      },
+      shown: tabs.current,
       autoReplied: (sessionID) => autoReplied()().includes(sessionID),
     }),
   })

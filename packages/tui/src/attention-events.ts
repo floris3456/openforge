@@ -17,6 +17,9 @@ import type { AttentionEventSound, Resolved, ResolvedAttentionEvent } from "./co
 // - Error: a failed turn of a top-level chat, or of a subagent within `levels` while Subagent done is on.
 //
 // An interrupted turn raises nothing.
+//
+// Each occurrence carries its key: the session and the ID of the event that ended its turn, or of its form or
+// permission, the same in every TUI, so the service plays it once however many TUIs raise it.
 
 /**
  * How long a permission waits before it raises anything. Most asks need no one: another TUI on the chat, or this one
@@ -57,7 +60,7 @@ export function createAttentionEvents(input: {
   const raise = (
     event: ResolvedAttentionEvent,
     sound: AttentionEventSound,
-    request: Pick<AttentionRequest, "kind" | "sessionID" | "title" | "message">,
+    request: Pick<AttentionRequest, "kind" | "sessionID" | "key" | "title" | "message">,
   ) => {
     if (!on({ notification: event.notification, sound })) return
     void input.raise({
@@ -67,7 +70,7 @@ export function createAttentionEvents(input: {
     })
   }
 
-  const succeeded = async (sessionID: string) => {
+  const succeeded = async (sessionID: string, key: string) => {
     const turn = turns.get(sessionID)
     const events = input.settings().events
     const level = await depth(session, sessionID)
@@ -77,8 +80,14 @@ export function createAttentionEvents(input: {
       if (!(await input.ours(sessionID))) return
       const done = on(events.done) && !(await busy(sessionID)) && turns.get(sessionID) === turn
       if (done)
-        return raise(events.done, events.done.sound, { kind: "done", sessionID, title, message: "Session done" })
-      return raise(events.reply, events.reply.sound, { kind: "reply", sessionID, title, message: "Session replied" })
+        return raise(events.done, events.done.sound, { kind: "done", sessionID, key, title, message: "Session done" })
+      return raise(events.reply, events.reply.sound, {
+        kind: "reply",
+        sessionID,
+        key,
+        title,
+        message: "Session replied",
+      })
     }
     if (!on(events.subagent_done) || level > events.subagent_done.levels) return
     if (!(await input.ours(sessionID))) return
@@ -86,16 +95,23 @@ export function createAttentionEvents(input: {
     raise(events.subagent_done, events.subagent_done.sound, {
       kind: "subagent_done",
       sessionID,
+      key,
       title,
       message: "Subagent done",
     })
   }
 
-  const failed = async (sessionID: string, message: string) => {
+  const failed = async (sessionID: string, key: string, message: string) => {
     const events = input.settings().events
     const level = await depth(session, sessionID)
     if (level > 0 && (!on(events.subagent_done) || level > events.subagent_done.levels)) return
-    raise(events.error, events.error.sound, { kind: "error", sessionID, title: session.get(sessionID)?.title, message })
+    raise(events.error, events.error.sound, {
+      kind: "error",
+      sessionID,
+      key,
+      title: session.get(sessionID)?.title,
+      message,
+    })
   }
 
   // Work the session started that still runs: a subagent at any depth, or a shell of it or of one of its subagents.
@@ -117,7 +133,12 @@ export function createAttentionEvents(input: {
         (mine) => {
           if (!mine) return
           input.shown(event.data)
-          raise(pacer, pacer.sound, { kind: "default", title: event.data.title, message: event.data.message })
+          raise(pacer, pacer.sound, {
+            kind: "default",
+            key: `pacer/${event.data.batch}`,
+            title: event.data.title,
+            message: event.data.message,
+          })
         },
         () => undefined,
       )
@@ -130,6 +151,7 @@ export function createAttentionEvents(input: {
       raise(question, question.sound, {
         kind: "question",
         sessionID: form.sessionID,
+        key: `${form.sessionID}/${form.id}`,
         title: form.title,
         message: "Input needs response",
       })
@@ -149,6 +171,7 @@ export function createAttentionEvents(input: {
           raise(question, question.permission, {
             kind: "permission",
             sessionID: event.data.sessionID,
+            key: `${event.data.sessionID}/${id}`,
             title: session.get(event.data.sessionID)?.title,
             message: "Permission needs input",
           })
@@ -168,7 +191,7 @@ export function createAttentionEvents(input: {
     input.data.on("session.execution.succeeded", (event) => {
       if (ended.has(event.data.sessionID)) return
       ended.add(event.data.sessionID)
-      void succeeded(event.data.sessionID)
+      void succeeded(event.data.sessionID, `${event.data.sessionID}/${event.id}`)
     }),
     input.data.on("session.execution.interrupted", (event) => void ended.add(event.data.sessionID)),
     input.data.on("session.execution.failed", (event) => {
@@ -178,7 +201,7 @@ export function createAttentionEvents(input: {
       // The free-tier and Go limits raise nothing, as upstream.
       if (event.data.error.type === "provider.free-limit" || event.data.error.type === "provider.go-limit") return
       input.failed(sessionID, event.data.error.message)
-      void failed(sessionID, event.data.error.message)
+      void failed(sessionID, `${sessionID}/${event.id}`, event.data.error.message)
     }),
   ]
   return () => dispose.reverse().forEach((cleanup) => cleanup())

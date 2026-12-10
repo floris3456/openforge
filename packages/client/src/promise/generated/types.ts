@@ -432,7 +432,7 @@ export type ContinuityState = "running" | "pausing" | "paused"
 
 export type ContinuityRunner = { version: string; reachable: boolean; reason?: string }
 
-export type AttentionPlayers = { sound: boolean; desktop: boolean }
+export type AttentionPlayers = { sound: boolean; desktop: boolean; handled?: true }
 
 export type AttentionKind = "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
 
@@ -2858,6 +2858,7 @@ export type ArtifactContent = { info: ArtifactInfo; files: { [x: string]: string
 export type AttentionOccurrence = {
   kind: AttentionKind
   sessionID?: SessionID
+  key?: string
   title: string
   message: string
   notify: boolean
@@ -5543,6 +5544,7 @@ export type ExperimentalServiceResumeOutput = { data: ContinuityStatus }["data"]
 export type ExperimentalAttentionOccurrenceInput = {
   readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
   readonly sessionID?: string | undefined
+  readonly key?: string | undefined
   readonly title: string
   readonly message: string
   readonly notify: boolean

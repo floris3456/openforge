@@ -1876,6 +1876,7 @@ const EndpointExperimentalAttentionOccurrence =
         payload: {
           kind: input["kind"],
           sessionID: input["sessionID"],
+          key: input["key"],
           title: input["title"],
           message: input["message"],
           notify: input["notify"],

@@ -1,12 +1,23 @@
 import { PacerAttention } from "@opencode/core/pacer/attention"
 import { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
-import { Effect, Queue, Stream } from "effect"
+import { Clock, Effect, Queue, Stream } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { ServerInfo } from "../server-info"
 
 // A player that falls this far behind loses the newest occurrences rather than holding up the TUI that reports them.
 const PLAYER_BACKLOG = 64
+
+// How long the service knows an occurrence by its key. The TUIs on a chat report it within moments of each other.
+const KEYED_MS = 10 * 60_000
+// An occurrence without a key (a plugin's request) is the same as one of its kind, chat, title and message this recent.
+export const UNKEYED_MS = 3_000
+// The most occurrences it knows at once, should TUIs report very many; the oldest goes first.
+const REMEMBERED = 1_000
+
+// The answer to every TUI but the first that reports an occurrence. `sound` and `desktop` say so to a TUI that knows no
+// `handled` too.
+const HANDLED: Attention.Players = { sound: true, desktop: true, handled: true }
 
 // A test reads as one: its title is "openforge test".
 const TEST_MESSAGES: Record<Attention.TestKind, string> = {
@@ -20,11 +31,14 @@ const TEST_MESSAGES: Record<Attention.TestKind, string> = {
 
 /**
  * `attention.*` in the `server.experimental` group: TUIs report the notifications they show, and the players that
- * follow this service (`openforge notify`) get each one. Only the connected players are kept; with none, a report
- * costs nothing but its answer.
+ * follow this service (`openforge notify`) get each one. Every TUI that shows a chat reports its occurrences: the first
+ * report of one plays and shows it, the others are told it is handled, and the players get it once. Only the
+ * connected players and the occurrences of the last minutes are kept, in memory; with no player, a report costs
+ * nothing but its answer.
  */
 export const makeAttention = Effect.gen(function* () {
   const pacer = yield* PacerAttention.Service
+  const first = createFirsts()
   // Each player's queue, and whether it shows desktop notifications.
   const players = new Map<Queue.Queue<string>, boolean>()
   const connected = (): Attention.Players => ({
@@ -59,7 +73,15 @@ export const makeAttention = Effect.gen(function* () {
   return {
     claim: (batch: string) => Effect.map(pacer.claim(batch), (data) => ({ data })),
     occurrence: (occurrence: Attention.Occurrence) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        const mine = first(occurrence, yield* Clock.currentTimeMillis)
+        yield* Effect.logDebug("attention occurrence reported", {
+          kind: occurrence.kind,
+          sessionID: occurrence.sessionID,
+          key: occurrence.key,
+          answer: mine ? "play" : "handled",
+        })
+        if (!mine) return { data: HANDLED }
         deliver({ type: "occurrence", occurrence })
         return { data: connected() }
       }),
@@ -115,4 +137,22 @@ export const makeAttention = Effect.gen(function* () {
 
 function frame(event: Attention.FollowEvent) {
   return `data: ${JSON.stringify(event)}\n\n`
+}
+
+/** Whether a report at `now` (ms) is the first of its occurrence: by its key, else by what it says, for a while. */
+export function createFirsts() {
+  // Each occurrence the service knows, until when.
+  const known = new Map<string, number>()
+  return (occurrence: Attention.Occurrence, now: number) => {
+    for (const [id, until] of known) if (until <= now) known.delete(id)
+    const id =
+      occurrence.key === undefined
+        ? JSON.stringify([occurrence.kind, occurrence.sessionID ?? null, occurrence.title, occurrence.message])
+        : `key:${occurrence.key}`
+    if (known.has(id)) return false
+    const oldest = known.keys().next()
+    if (known.size >= REMEMBERED && !oldest.done) known.delete(oldest.value)
+    known.set(id, now + (occurrence.key === undefined ? UNKEYED_MS : KEYED_MS))
+    return true
+  }
 }

@@ -942,10 +942,12 @@ export function DialogConfig(props: { current?: string }) {
       .finally(() => setSaving(false))
   }
 
-  // Through the same report as an event, so a connected player plays it where you sit; never a notification.
+  // Through the same report as an event, so a connected player plays it where you sit; never a notification. Each
+  // preview has a key of its own: moving back to a sound plays it again, however soon.
   function preview(event: AttentionEvent, id: Attention.SoundID) {
     void attention?.raise({
       kind: event === "pacer" ? "default" : event,
+      key: `preview/${crypto.randomUUID()}`,
       message: `Sound preview: ${id}`,
       notification: false,
       sound: { when: "always", id },

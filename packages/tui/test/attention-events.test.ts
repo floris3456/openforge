@@ -398,7 +398,7 @@ describe("CLIProxyPacer", () => {
     tui.emit("pacer.attention.raised", raised)
     await tui.settle()
     expect(tui.seen()).toEqual(["default:undefined notify alert-01"])
-    expect(tui.raised[0]).toMatchObject({ title: "CLIProxyPacer", message: raised.message })
+    expect(tui.raised[0]).toMatchObject({ title: "CLIProxyPacer", message: raised.message, key: "pacer/b1" })
     expect(tui.toasts).toEqual([`CLIProxyPacer: ${raised.message} ${raised.link}`])
   })
 
@@ -424,6 +424,32 @@ describe("CLIProxyPacer", () => {
     loud.emit("pacer.attention.raised", raised)
     await loud.settle()
     expect(loud.seen()).toEqual(["default:undefined - yup-02"])
+  })
+})
+
+// Every TUI that shows a chat raises its occurrences; the service plays each once by its key, which comes from the
+// event that caused it and so is the same in every TUI.
+describe("keys", () => {
+  afterEach(() => jest.useRealTimers())
+
+  test("the session and the event that ended its turn, or its form or permission", async () => {
+    const tui = setup({ events: { subagent_done: { notification: true }, reply: { notification: true } } })
+    await tui.turn("chat")
+    tui.running.add("child")
+    await tui.turn("chat")
+    tui.running.delete("child")
+    await tui.fail("child")
+    jest.useFakeTimers()
+    tui.emit("form.created", { form: { id: "frm_1", sessionID: "grand", title: "Pick one", fields: [] } })
+    tui.emit("permission.asked", { id: "per_1", sessionID: "chat", action: "edit", resources: [], metadata: {}, save: [] })
+    jest.advanceTimersByTime(PERMISSION_GRACE)
+    expect(tui.raised.map((item) => `${item.kind} ${item.key}`)).toEqual([
+      "done chat/evt_2",
+      "reply chat/evt_4",
+      "error child/evt_6",
+      "question grand/frm_1",
+      "permission chat/per_1",
+    ])
   })
 })
 

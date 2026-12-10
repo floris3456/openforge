@@ -1954,9 +1954,9 @@ describe("SubagentTool caps", () => {
     }).pipe(Effect.scoped),
   )
 
-  // The workspace's task d1nf3z10qxkw (TheorySnap's issue 8ahn19y669tx): a lead's deny woke its worker past the lead's
-  // cap. The connection wakes a chat with its news through `SubagentCaps.wake`, which tells it whether there is room:
-  // without, it claims only the news no agent caused (the person's verdict, which wakes it at once).
+  // The workspace's task d1nf3z10qxkw (TheorySnap's issue 8ahn19y669tx): a worker woke from a board notice past its
+  // lead's cap. The connection wakes a chat with its news through `SubagentCaps.wake`, which tells it whether there is
+  // room: without, it claims only the news no agent caused (the person's verdict, which wakes it at once).
   it.live("news waking that idle stager waits while three work, one wake a chat, and runs once one ends", () =>
     Effect.gen(function* () {
       const fixture = yield* capsFixture({ roles: { stager: 3 } }, ["Stage 1", "Stage 2", "Stage 3", "Idle stage"], 3)
@@ -1974,10 +1974,10 @@ describe("SubagentTool caps", () => {
                 ? PacerNews.admit(fixture.sessions, idle.id, [
                     {
                       id: `news-${name}`,
-                      kind: "verdict",
+                      kind: "note",
                       task: "t1",
-                      summary: "Task t1 was denied in review",
-                      text: "The board's news for this chat (CLIProxyPacer, not the person):\n- t1 Stage: denied 1 of 1 → todo",
+                      summary: "A note on task t1",
+                      text: "The board's news for this chat (CLIProxyPacer, not the person):\n- lead wrote on your task [t1] 'Stage': \"too dark\".",
                     },
                   ])
                 : Effect.void,

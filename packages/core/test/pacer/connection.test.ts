@@ -3799,7 +3799,7 @@ describe("PacerConnection news", () => {
     return { caps, waiting }
   }
 
-  // The workspace's task d1nf3z10qxkw: a lead's deny woke its worker past the lead's cap.
+  // The workspace's task d1nf3z10qxkw: a worker woke from a board notice past its lead's cap.
   it.effect(
     "while a chat's parent has no place for it, claims only the news no agent caused, the rest once one frees",
     () =>
@@ -3813,7 +3813,7 @@ describe("PacerConnection news", () => {
         const uuid = PacerSessionID.make(sessionID)
         h.cpp.news.set(uuid, {
           chat: sessionID,
-          items: [item("deny-1", { kind: "verdict", agent: true }), item("verdict-2", { kind: "verdict" })],
+          items: [item("note-1", { kind: "note", agent: true }), item("verdict-2", { kind: "verdict" })],
         })
         notice(h, { session: uuid, chat: sessionID })
         yield* until("the person's verdict acked", () => acks(h, uuid).length === 1)
@@ -3822,11 +3822,11 @@ describe("PacerConnection news", () => {
         expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_verdict-2"])
         expect(h.execution.woken).toEqual([sessionID])
 
-        // A place frees: the wake waiting runs with room and takes the lead's deny.
+        // A place frees: the wake waiting runs with room and takes the lead's note.
         yield* caps.waiting[0]!(true)
         expect(claims(h, uuid).map((claim) => claim.body)).toEqual([{ agents: false }, {}])
-        expect(acks(h, uuid)).toEqual([["verdict-2"], ["deny-1"]])
-        expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_verdict-2", "msg_pacer_news_deny-1"])
+        expect(acks(h, uuid)).toEqual([["verdict-2"], ["note-1"]])
+        expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_verdict-2", "msg_pacer_news_note-1"])
       }),
   )
 
@@ -3839,7 +3839,7 @@ describe("PacerConnection news", () => {
       yield* listed(h)
       const sessionID = yield* chat(h)
       const uuid = PacerSessionID.make(sessionID)
-      h.cpp.news.set(uuid, { chat: sessionID, items: [item("deny-1", { kind: "verdict", agent: true })] })
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("note-1", { kind: "note", agent: true })] })
       notice(h, { session: uuid, chat: sessionID })
       yield* until("the wake held", () => caps.waiting.length === 1)
       yield* heartbeat(h)
@@ -3848,7 +3848,7 @@ describe("PacerConnection news", () => {
       expect(h.execution.woken).toEqual([])
 
       yield* caps.waiting[0]!(true)
-      expect(acks(h, uuid)).toEqual([["deny-1"]])
+      expect(acks(h, uuid)).toEqual([["note-1"]])
       expect(h.execution.woken).toEqual([sessionID])
     }),
   )

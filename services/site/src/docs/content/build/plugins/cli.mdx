@@ -215,8 +215,10 @@ console.log(result.ok, result.notification, result.sound, result.skipped)
 
 Each request also goes to the service, for the players that follow it ([`openforge notify`](/cli/commands#notify)).
 While one is connected, it plays the sound instead of the TUI, and with `--desktop` shows the notification: then
-`sound` or `notification` is `false` and `ok` is `true`. Pass `sessionID` when the request is about a session, so two
-TUIs on that session make one sound.
+`sound` or `notification` is `false` and `ok` is `true`. Pass `sessionID` when the request is about a session: only a
+TUI that shows that session (or its parent chat) raises it. The service plays the same request once: when two TUIs ask
+for the same kind, session, title and message within 3 seconds, only the first plays and shows it, and the other gets
+`ok` with `sound` and `notification` `false`.
 
 `sound.name` picks the built-in sound of that kind (`done`, `question`, `permission`, `error`, `subagent_done` or
 `default`), or the file `attention.sounds` sets for it in `cli.json`. The TUI's own events (done, reply, subagent done,

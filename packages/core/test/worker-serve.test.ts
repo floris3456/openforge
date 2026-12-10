@@ -306,6 +306,39 @@ describe("worker", () => {
     await worker.stop()
   })
 
+  test("keeps a folder watch alive when the link that comes back sends it again", async () => {
+    // A link that comes back sends every watch again, and the worker ends each and starts it anew. Parcel could let its
+    // backend go under the new subscription, which then saw nothing, without an error: in about one resend in ten, so
+    // the watch is sent again many times, and each round waits, by a deadline, for a change to reach the new link.
+    await using tmp = await tmpdir()
+    const worker = WorkerServe.make()
+    const watch = {
+      type: "watch" as const,
+      id: "w",
+      target: tmp.path,
+      kind: "directory" as const,
+      names: [],
+      ignore: [],
+    }
+    let served = worker.connect(link().end)
+    for (let round = 0; round < 60; round++) {
+      served.closed()
+      const wire = link()
+      served = worker.connect(wire.end)
+      served.receive(watch)
+      const file = path.join(tmp.path, `round-${round}.txt`)
+      const seen = () =>
+        wire.messages.some(is("watched", (message) => message.events.some((event) => event.path === file)))
+      const deadline = Date.now() + 3_000
+      while (!seen() && Date.now() < deadline) {
+        await fs.writeFile(file, String(Date.now()))
+        await Bun.sleep(20)
+      }
+      expect({ round, seen: seen() }).toEqual({ round, seen: true })
+    }
+    await worker.stop()
+  })
+
   test("runs the terminal program for the TUI's terminals, carries connections to it and keeps it through a lost link", async () => {
     await using tmp = await tmpdir()
     const before = process.env.OPENFORGE_WORKER_DIR

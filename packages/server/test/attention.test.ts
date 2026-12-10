@@ -1,8 +1,11 @@
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { OpenCode } from "@opencode/client"
+import type { Attention } from "@opencode/schema/attention"
+import { SessionID } from "@opencode/schema/session-id"
 import { Effect, Schedule } from "effect"
 import { HttpServer } from "effect/http"
 import { it } from "../../core/test/lib/effect"
+import { createFirsts, UNKEYED_MS } from "../src/handlers/attention"
 import { ServerProcess } from "../src/process"
 
 const authorization = `Basic ${btoa("opencode:secret")}`
@@ -30,7 +33,11 @@ it.live("a report reaches every following player and says which kinds of player 
   Effect.gen(function* () {
     const server = yield* start
     const api = OpenCode.make({ baseUrl: HttpServer.formatAddress(server.address), headers: { authorization } })
-    const report = () => Effect.promise(() => api.experimental.attention.occurrence(occurrence))
+    // Each report is another event's occurrence, also each time a repeat runs it again.
+    let events = 0
+    const next = () => ({ ...occurrence, key: `ses_attention/evt_${++events}` })
+    const report = (item?: ReturnType<typeof next>) =>
+      Effect.promise(() => api.experimental.attention.occurrence(item ?? next()))
 
     expect(yield* report()).toEqual({ sound: false, desktop: false })
 
@@ -40,14 +47,16 @@ it.live("a report reaches every following player and says which kinds of player 
       api.experimental.attention.follow({ desktop }, { signal: stop.signal })[Symbol.asyncIterator]()
     const quiet = follow(false)
     expect((yield* Effect.promise(() => quiet.next())).value).toEqual({ type: "following", version: "test-version" })
-    expect(yield* report()).toEqual({ sound: true, desktop: false })
-    expect((yield* Effect.promise(() => quiet.next())).value).toEqual({ type: "occurrence", occurrence })
+    const second = next()
+    expect(yield* report(second)).toEqual({ sound: true, desktop: false })
+    expect((yield* Effect.promise(() => quiet.next())).value).toEqual({ type: "occurrence", occurrence: second })
 
     const desktop = follow(true)
     expect((yield* Effect.promise(() => desktop.next())).value).toMatchObject({ type: "following" })
-    expect(yield* report()).toEqual({ sound: true, desktop: true })
+    const third = next()
+    expect(yield* report(third)).toEqual({ sound: true, desktop: true })
     for (const player of [quiet, desktop])
-      expect((yield* Effect.promise(() => player.next())).value).toEqual({ type: "occurrence", occurrence })
+      expect((yield* Effect.promise(() => player.next())).value).toEqual({ type: "occurrence", occurrence: third })
 
     expect(yield* Effect.promise(() => api.experimental.attention.test({ kind: "question" }))).toEqual({
       sound: true,
@@ -79,6 +88,54 @@ it.live("a report reaches every following player and says which kinds of player 
     expect(answer).toEqual({ sound: false, desktop: false })
   }),
 )
+
+// The owner, 2026-12-10: the ones that are open notify "from every single open instance, so that results in a sound
+// duplicated however many clients I have open". Every TUI on a chat reports its occurrence, keyed by the event that
+// caused it: the first is told to play and show it, the others that it is handled, and a player gets it once.
+it.live("two TUIs' reports of one event give one play", () =>
+  Effect.gen(function* () {
+    const server = yield* start
+    const api = OpenCode.make({ baseUrl: HttpServer.formatAddress(server.address), headers: { authorization } })
+    const report = (item: Parameters<typeof api.experimental.attention.occurrence>[0]) =>
+      Effect.promise(() => api.experimental.attention.occurrence(item))
+    const handled = { sound: true, desktop: true, handled: true } as const
+
+    // No player: the first TUI plays and shows it itself, the second neither.
+    const first = { ...occurrence, key: "ses_attention/evt_one" }
+    expect(yield* report(first)).toEqual({ sound: false, desktop: false })
+    expect(yield* report({ ...first, focused: true, notify: false })).toEqual(handled)
+
+    // A player follows: it gets the event once, whichever TUIs report it.
+    const stop = new AbortController()
+    yield* Effect.addFinalizer(() => Effect.sync(() => stop.abort()))
+    const player = api.experimental.attention.follow({ desktop: true }, { signal: stop.signal })[Symbol.asyncIterator]()
+    expect((yield* Effect.promise(() => player.next())).value).toMatchObject({ type: "following" })
+    const second = { ...occurrence, key: "ses_attention/evt_two" }
+    expect(yield* report(second)).toEqual({ sound: true, desktop: true })
+    expect(yield* report(second)).toEqual(handled)
+    const third = { ...occurrence, key: "ses_attention/evt_three" }
+    expect(yield* report(third)).toEqual({ sound: true, desktop: true })
+    expect((yield* Effect.promise(() => player.next())).value).toEqual({ type: "occurrence", occurrence: second })
+    expect((yield* Effect.promise(() => player.next())).value).toEqual({ type: "occurrence", occurrence: third })
+  }),
+)
+
+// A plugin's request has no key: the same kind, chat, title and message within a few seconds are one occurrence.
+test("without a key, the same occurrence within a few seconds is one; later, or saying something else, another", () => {
+  const first = createFirsts()
+  const plugin: Attention.Occurrence = { ...occurrence, sessionID: SessionID.make(occurrence.sessionID) }
+  expect(first(plugin, 0)).toBe(true)
+  expect(first({ ...plugin, focused: true, notify: false }, UNKEYED_MS - 1)).toBe(false)
+  expect(first({ ...plugin, message: "Session replied" }, 1)).toBe(true)
+  expect(first({ ...plugin, title: "Another chat" }, 1)).toBe(true)
+  expect(first({ ...plugin, sessionID: undefined }, 1)).toBe(true)
+  expect(first(plugin, UNKEYED_MS)).toBe(true)
+  // A key is the event's, long after: a TUI that reports it late is still told it is handled.
+  const keyed = { ...plugin, key: "ses_attention/evt_late" }
+  expect(first(keyed, 0)).toBe(true)
+  expect(first(keyed, 5 * 60_000)).toBe(false)
+  expect(first({ ...plugin, key: "ses_attention/evt_other" }, 1)).toBe(true)
+})
 
 it.live("a report with a field out of its bounds is refused", () =>
   Effect.gen(function* () {

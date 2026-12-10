@@ -4,9 +4,10 @@ import type { LogTags } from "./context/log"
 
 // openforge: a TUI tells its service of every notification it shows, so the players that follow the service
 // (`openforge notify`) play and show it on the machine you sit at. The answer says which of them are connected: the
-// TUI then leaves its sound, or also its own notification, to them.
+// TUI then leaves its sound, or also its own notification, to them. Of several TUIs that report the same occurrence,
+// only the first is told to play and show it; the others are told it is handled.
 
-/** Tells the service of one occurrence; answers which players it leaves the sound and the notification to. */
+/** Tells the service of one occurrence; answers to whom it leaves the sound and the notification. */
 export type Report = (occurrence: Attention.Occurrence) => Promise<Attention.Players>
 
 /** No player: the TUI plays and shows everything itself. */
@@ -24,6 +25,7 @@ export function createReport(api: () => OpenCodeClient, log: (message: string, t
           log("attention occurrence reported", {
             kind: occurrence.kind,
             sessionID: occurrence.sessionID,
+            key: occurrence.key,
             ...summary(occurrence, players),
           })
           return players
@@ -35,10 +37,11 @@ export function createReport(api: () => OpenCodeClient, log: (message: string, t
       )
 }
 
-// What the TUI itself does with it, for the log.
+// What the TUI itself does with it, for the log: `handled` when another TUI reported it first.
 function summary(occurrence: Attention.Occurrence, players: Attention.Players) {
+  const other = players.handled ? "handled" : "player"
   return {
-    sound: occurrence.sound === undefined ? "none" : players.sound ? "player" : "own",
-    notification: !occurrence.notify ? "none" : players.desktop ? "player" : "own",
+    sound: occurrence.sound === undefined ? "none" : players.sound ? other : "own",
+    notification: !occurrence.notify ? "none" : players.desktop ? other : "own",
   }
 }

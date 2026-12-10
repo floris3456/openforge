@@ -69,6 +69,8 @@ test("moving a sound row plays the sound it moves to as a preview, and writes cl
   expect(reported).toEqual([
     {
       kind: "done",
+      // A key of its own, so moving back to the sound plays it again.
+      key: expect.stringMatching(/^preview\/.+/),
       title: "openforge",
       message: "Sound preview: bip-bop-02",
       notify: false,

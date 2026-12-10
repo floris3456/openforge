@@ -32,6 +32,8 @@ type AttentionRenderer = {
 export type AttentionRequest = {
   readonly kind: Kind
   readonly sessionID?: string
+  /** What caused it, the same in every TUI that raises it, so the service plays it once (`Attention.Occurrence`). */
+  readonly key?: string
   readonly title?: string
   readonly message: string
   /** When it may show a desktop notification; false for none. */
@@ -47,7 +49,7 @@ export type AttentionHost = Attention & {
   raise(request: AttentionRequest): Promise<AttentionNotifyResult>
   /** openforge: the settings of the TUI's own events. */
   settings(): Config.Resolved["attention"]
-  /** openforge: whether the TUI raises this chat's events (one of its own chats). */
+  /** openforge: whether the TUI raises this chat's events (the chat it shows, or one of its subagents). */
   ours(sessionID: string): Promise<boolean>
   dispose(): void
 }
@@ -178,10 +180,12 @@ export function createTuiAttention(input: {
       const soundSkip = sound === false ? undefined : focusSkip(sound.when, focus)
       const playable = sound !== false && !soundSkip
       // openforge: the service's players (`openforge notify`) play the sound, and with --desktop show the
-      // notification, on the machine you sit at; this TUI then doesn't, so nothing comes twice.
+      // notification, on the machine you sit at; this TUI then doesn't, so nothing comes twice. Nor does it when
+      // another TUI reported the same occurrence first (`handled`).
       const players = await (input.report?.({
         kind: request.kind,
         sessionID: Schema.is(SessionID)(request.sessionID) ? request.sessionID : undefined,
+        key: request.key,
         title,
         message,
         notify: shouldNotify,

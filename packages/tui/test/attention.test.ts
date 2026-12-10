@@ -151,6 +151,20 @@ describe("what a TUI tells its service", () => {
     expect(silent.reported[0]).toMatchObject({ notify: false, sound: { name: "done" } })
   })
 
+  test("an event's key goes with it, so the service plays it once; a plugin's request has none", async () => {
+    const tui = setup()
+    await tui.attention.raise({
+      kind: "done",
+      sessionID,
+      key: "ses_attention/evt_1",
+      message: "Session done",
+      notification: "blurred",
+      sound: { when: "always" },
+    })
+    await tui.attention.notify(done)
+    expect(tui.reported.map((occurrence) => occurrence.key)).toEqual(["ses_attention/evt_1", undefined])
+  })
+
   test("nothing is reported while attention is off or the message is empty", async () => {
     const off = setup({ attention: { notifications: false, sound: false } })
     expect((await off.attention.notify(done)).skipped).toBe("attention_disabled")
@@ -177,6 +191,13 @@ describe("no doubles", () => {
 
   test("while a --desktop player is connected the TUI sends no escape sequence either", async () => {
     const tui = setup({ players: { sound: true, desktop: true } })
+    expect(await tui.attention.notify(done)).toEqual({ ok: true, notification: false, sound: false })
+    expect(tui.played).toEqual([])
+    expect(tui.shown).toEqual([])
+  })
+
+  test("an occurrence another TUI reported first is handled: this TUI plays and shows nothing", async () => {
+    const tui = setup({ players: { sound: true, desktop: true, handled: true } })
     expect(await tui.attention.notify(done)).toEqual({ ok: true, notification: false, sound: false })
     expect(tui.played).toEqual([])
     expect(tui.shown).toEqual([])
@@ -219,6 +240,26 @@ describe("the report", () => {
         sessionID: undefined,
         sound: "player",
         notification: "own",
+      },
+    ])
+  })
+
+  test("logs an occurrence another TUI reported first as handled", async () => {
+    const lines: unknown[] = []
+    const handled = { sound: true, desktop: true, handled: true } as const
+    const report = createReport(
+      () => api(async () => handled),
+      (message, tags) => lines.push({ message, ...tags }),
+    )
+    expect(await report({ ...occurrence, key: "ses_attention/evt_1", sound: { name: "done" } })).toEqual(handled)
+    expect(lines).toEqual([
+      {
+        message: "attention occurrence reported",
+        kind: "done",
+        sessionID: undefined,
+        key: "ses_attention/evt_1",
+        sound: "handled",
+        notification: "handled",
       },
     ])
   })

@@ -288,9 +288,11 @@ kitty and foot, and OSC 9 for iTerm2 and Terminal.app. For a terminal it doesn't
 `attention.protocol` to a sequence your terminal's documentation lists. OSC 99 is kitty's protocol, OSC 9 is iTerm2's,
 and OSC 777 comes from urxvt.
 
-A TUI notifies only for its own chats: the chats in its tabs and the one it shows, with their subagents. A chat that no
-TUI has open stays quiet. With `session.permissions` set to `autoaccept`, a permission the TUI accepts by itself makes
-no notification and no sound; one that waits for you still does.
+A TUI notifies only for the chat it shows, with its subagents. Its other tabs stay quiet and keep their badges, and a
+chat that no TUI shows makes no notification and no sound. When several TUIs show the same chat, each event plays and
+shows once: the service tells the first TUI that reports it to play it, and the others that it is handled. With
+`session.permissions` set to `autoaccept`, a permission the TUI accepts by itself makes no notification and no sound;
+one that waits for you still does.
 
 For a terminal that shows no notifications (Terminal.app), or for openforge on another machine, run
 [`openforge notify`](/cli/commands#notify) on the machine you sit at: it plays the sounds there and with `--desktop`

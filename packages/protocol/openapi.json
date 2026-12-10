@@ -21328,6 +21328,10 @@
           "sessionID": {
             "$ref": "#/components/schemas/Session.ID"
           },
+          "key": {
+            "type": "string",
+            "maxLength": 400
+          },
           "title": {
             "type": "string",
             "maxLength": 400
@@ -21357,6 +21361,10 @@
           },
           "desktop": {
             "type": "boolean"
+          },
+          "handled": {
+            "type": "boolean",
+            "enum": [true]
           }
         },
         "required": ["sound", "desktop"],

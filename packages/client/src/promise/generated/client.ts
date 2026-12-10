@@ -1927,6 +1927,7 @@ export function make(options: ClientOptions) {
               body: {
                 kind: input["kind"],
                 sessionID: input["sessionID"],
+                key: input["key"],
                 title: input["title"],
                 message: input["message"],
                 notify: input["notify"],

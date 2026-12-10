@@ -113,6 +113,12 @@ export const Occurrence = Schema.Struct({
   kind: Kind,
   /** The chat it is about. */
   sessionID: SessionID.pipe(optional),
+  /**
+   * What caused it, the same in every TUI that raises it: the session and the ID of the event that ended its turn, or
+   * of its form or permission. The service plays an occurrence once per key; one without a key once per kind, chat,
+   * title and message within a few seconds.
+   */
+  key: Schema.String.check(Schema.isMaxLength(400)).pipe(optional),
   title: Schema.String.check(Schema.isMaxLength(400)),
   message: Schema.String.check(Schema.isMaxLength(1000)),
   /** The TUI shows a desktop notification for it, unless its window is focused. */
@@ -123,13 +129,21 @@ export const Occurrence = Schema.Struct({
   focused: Schema.Boolean,
 }).annotate({ identifier: "Attention.Occurrence" })
 
-/** The players connected to a service when it got an occurrence, which the TUI leaves the sound or the notification to. */
+/**
+ * The answer to a report: what the TUI leaves to others, the players connected to the service when it got an
+ * occurrence, or the TUI that reported it first.
+ */
 export interface Players extends Schema.Schema.Type<typeof Players> {}
 export const Players = Schema.Struct({
   /** A player is connected: it plays the sound. */
   sound: Schema.Boolean,
   /** A player that shows desktop notifications (`--desktop`) is connected. */
   desktop: Schema.Boolean,
+  /**
+   * Another TUI reported the same occurrence first and plays and shows it, or leaves it to the players: this TUI does
+   * neither. `sound` and `desktop` are then true as well, so a TUI that knows no `handled` does nothing either.
+   */
+  handled: Schema.Literal(true).pipe(optional),
 }).annotate({ identifier: "Attention.Players" })
 
 /** What a service sends a player that follows it: first `following`, then every occurrence its TUIs report. */

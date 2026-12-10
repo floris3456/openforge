@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test"
+import { mkdir } from "node:fs/promises"
 import type { OpenCodeEvent } from "@opencode/client"
 import type { Attention } from "@opencode/schema/attention"
 import type { Config } from "../src/config"
 import { createAppFixture } from "./fixture/app"
+import { tmpdir } from "./fixture/fixture"
 import { directory, json } from "./fixture/tui-client"
 
-// openforge (notifications step 2, fixes 1 and 2): a TUI raises only the events of its own chats, and no permission
-// that it accepts itself. The whole TUI runs against a fixture service, which records what the TUI reports.
+// openforge (notifications step 2, fixes 1 and 2; task "Notify once, shown chats"): a TUI raises only the events of
+// the chat it shows, with its subagents, and no permission that it accepts itself. Its other tabs raise nothing. The
+// whole TUI runs against a fixture service, which records what the TUI reports.
 
 const session = (id: string, parentID?: string) => ({
   id,
@@ -22,29 +25,47 @@ const session = (id: string, parentID?: string) => ({
 })
 
 // ses_open is the chat this TUI shows; ses_child its subagent, ses_grand the subagent's; ses_other is open in no TUI.
+// ses_tab is a tab this TUI doesn't show, with its subagent ses_tabchild.
 const sessions = {
   ses_open: session("ses_open"),
   ses_child: session("ses_child", "ses_open"),
   ses_grand: session("ses_grand", "ses_child"),
   ses_other: session("ses_other"),
+  ses_tab: session("ses_tab"),
+  ses_tabchild: session("ses_tabchild", "ses_tab"),
 }
 type Chat = keyof typeof sessions
 
-async function setup(permissions: "prompt" | "autoaccept") {
+async function setup(permissions: "prompt" | "autoaccept", options: { tabs?: Chat[] } = {}) {
   const reported: Attention.Occurrence[] = []
   const replies: string[] = []
   const served = new Set<string>()
   const changed = Promise.withResolvers<void>()
   let wake = changed
-  const fixture = await createAppFixture({
+  // The tab list every TUI on the machine shares, there before the TUI starts.
+  const state = options.tabs ? await tmpdir() : undefined
+  if (state && options.tabs) {
+    await mkdir(`${state.path}/test/tui`, { recursive: true })
+    await Bun.write(
+      `${state.path}/test/tui/tabs.json`,
+      JSON.stringify({
+        global: { tabs: options.tabs.map((sessionID) => ({ sessionID, title: sessions[sessionID].title })), unread: {} },
+        cwd: {},
+      }),
+    )
+  }
+  const children = (parentID: string) =>
+    Object.values(sessions).filter((info) => "parentID" in info && info.parentID === parentID)
+  const app = await createAppFixture({
     config: {
       animations: false,
-      tabs: { mode: "off" },
+      tabs: options.tabs ? { mode: "on", scope: "global" } : { mode: "off" },
       session: { sidebar: "hide", permissions },
       // Subagent done is off by default; on here, two levels deep, so a subagent's own subagent raises it.
       attention: { notifications: true, sound: true, events: { subagent_done: { notification: true, levels: 2 } } },
     } as Config.Info,
     args: { sessionID: "ses_open" },
+    state: state?.path,
     fetch: async (url, request) => {
       served.add(url.pathname)
       const notify = () => {
@@ -63,9 +84,8 @@ async function setup(permissions: "prompt" | "autoaccept") {
         notify()
         return new Response(null, { status: 204 })
       }
-      if (url.pathname === "/api/session" && url.searchParams.get("parentID") === "ses_open")
-        return json({ data: [sessions.ses_child], cursor: {} })
-      if (url.pathname === "/api/session" && url.searchParams.has("parentID")) return json({ data: [], cursor: {} })
+      const parentID = url.searchParams.get("parentID")
+      if (url.pathname === "/api/session" && parentID) return json({ data: children(parentID), cursor: {} })
       const info = url.pathname.match(/^\/api\/session\/(ses_\w+)$/)?.[1]
       if (info && info in sessions) {
         notify()
@@ -84,6 +104,14 @@ async function setup(permissions: "prompt" | "autoaccept") {
       return undefined
     },
   })
+  // The state folder goes after the TUI that writes to it.
+  const fixture = {
+    ...app,
+    async [Symbol.asyncDispose]() {
+      await app[Symbol.asyncDispose]()
+      await state?.[Symbol.asyncDispose]()
+    },
+  }
   await fixture.ready
   const until = async (condition: () => boolean) => {
     const deadline = Date.now() + 10_000
@@ -133,7 +161,7 @@ async function setup(permissions: "prompt" | "autoaccept") {
   }
 }
 
-test("a TUI raises only its own chats' events, its subagents' at any depth included", async () => {
+test("a TUI raises only the events of the chat it shows, its subagents' at any depth included", async () => {
   const tui = await setup("prompt")
   await using _ = tui.fixture
   // The subagent's subagent starts while the TUI runs, so the TUI knows it as a subagent.
@@ -148,6 +176,36 @@ test("a TUI raises only its own chats' events, its subagents' at any depth inclu
   expect(tui.kinds().toSorted()).toEqual(["done:ses_open", "subagent_done:ses_grand"])
 })
 
+// The owner, 2026-12-10: "I get desktop and sound notifications from chats that aren't even open on the screen". The
+// tab list is shared by every TUI on the machine, so a tab is no sign that anyone looks at its chat.
+test("a chat in a tab this TUI doesn't show raises nothing, nor do its subagents", async () => {
+  const tui = await setup("prompt", { tabs: ["ses_open", "ses_tab"] })
+  await using _ = tui.fixture
+  await tui.until(() => tui.served.has("/api/session/ses_tab"))
+  tui.created("ses_tabchild")
+  tui.created("ses_grand")
+  await tui.until(() => tui.served.has("/api/session/ses_tabchild") && tui.served.has("/api/session/ses_grand"))
+  tui.done("ses_tabchild")
+  tui.done("ses_tab")
+  // The shown chat's events come last, a subagent as deep as the tab's among them; by then the tab's events have gone
+  // the same way.
+  tui.done("ses_grand")
+  tui.done("ses_open")
+  await tui.until(() => tui.kinds().includes("done:ses_open") && tui.kinds().includes("subagent_done:ses_grand"))
+  expect(tui.kinds().toSorted()).toEqual(["done:ses_open", "subagent_done:ses_grand"])
+})
+
+test("the chat it shows still raises with its subagents at any depth, while it has other tabs", async () => {
+  const tui = await setup("prompt", { tabs: ["ses_tab", "ses_open"] })
+  await using _ = tui.fixture
+  tui.created("ses_grand")
+  await tui.until(() => tui.served.has("/api/session/ses_grand"))
+  tui.done("ses_grand")
+  tui.done("ses_child")
+  await tui.until(() => tui.reported.length >= 2)
+  expect(tui.kinds().toSorted()).toEqual(["subagent_done:ses_child", "subagent_done:ses_grand"])
+})
+
 test("with autoaccept, a permission the TUI accepts itself raises nothing; one that waits for you raises one", async () => {
   const tui = await setup("autoaccept")
   await using _ = tui.fixture
@@ -159,7 +217,7 @@ test("with autoaccept, a permission the TUI accepts itself raises nothing; one t
   expect(tui.kinds()).toEqual(["done:ses_open"])
 })
 
-test("in prompt mode every permission of its own chats raises one occurrence", async () => {
+test("in prompt mode every permission of the chat it shows raises one occurrence", async () => {
   const tui = await setup("prompt")
   await using _ = tui.fixture
   tui.ask("ses_child", "per_one")

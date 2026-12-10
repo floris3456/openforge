@@ -553,8 +553,8 @@ $ openforge notify --volume 0.2 --verbose
 
 - While a player is connected, the service's TUIs play no sound of their own. While one with `--desktop` is connected,
   they show no notification of their own either.
-- Two TUIs on the same chat make one sound: the same notification within 300 ms plays once. A chat that no TUI has
-  open makes none.
+- Two TUIs on the same chat make one sound: the service passes each event on once, however many TUIs report it. A
+  chat that no TUI shows makes none.
 - No desktop notification shows for a chat whose TUI window is focused.
 - Each sound is the one the TUI's settings chose for its event (`attention.events`), played from this install, or a
   sound file from the TUI's machine.

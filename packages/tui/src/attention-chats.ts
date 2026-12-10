@@ -3,8 +3,9 @@ import { Schema } from "effect"
 import { SessionID } from "@opencode/schema/session-id"
 
 // openforge: which notifications a TUI raises. A TUI follows the events of every chat of its service, so it raises
-// only those of its own chats: the chats in its tabs and the one it shows, with their subagents at any depth. A
-// permission it accepts itself (`session.permissions: autoaccept`) raises nothing.
+// only those of the chat it shows, with its subagents at any depth. Its other tabs raise nothing: the tab list is
+// shared by every TUI on the machine, so a tab is no sign that anyone looks at its chat. A permission it accepts
+// itself (`session.permissions: autoaccept`) raises nothing.
 
 type Sessions = {
   get(sessionID: string): { readonly parentID?: string } | undefined
@@ -13,8 +14,8 @@ type Sessions = {
 
 export function createChatFilter(input: {
   session: Sessions
-  /** The chats this TUI has open, each by its top session: its tabs and the one it shows. */
-  open: () => readonly string[]
+  /** The chat this TUI shows, by its top session; none on the home screen. */
+  shown: () => string | undefined
   /** Whether this TUI accepts this chat's permissions itself. */
   autoReplied: (sessionID: string) => boolean
 }) {
@@ -26,7 +27,8 @@ export function createChatFilter(input: {
     if (!Schema.is(SessionID)(request.sessionID)) return
     const sessionID = request.sessionID
     if (request.kind === "permission" && input.autoReplied(sessionID)) return "permission_answered"
-    if (!input.open().includes(await rootOf(input.session, sessionID))) return "session_not_open"
+    const shown = input.shown()
+    if (shown === undefined || (await rootOf(input.session, sessionID)) !== shown) return "session_not_open"
   }
 }
 

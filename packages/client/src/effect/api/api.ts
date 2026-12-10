@@ -2648,6 +2648,7 @@ export type ExperimentalServiceResumeOperation<E = never> = () => Effect.Effect<
 export type ExperimentalAttentionOccurrenceInput = {
   readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
   readonly sessionID?: Session.ID | undefined
+  readonly key?: string | undefined
   readonly title: string
   readonly message: string
   readonly notify: boolean
@@ -2708,7 +2709,11 @@ export type ExperimentalAttentionOccurrenceInput = {
     | undefined
   readonly focused: boolean
 }
-export type ExperimentalAttentionOccurrenceOutput = { readonly sound: boolean; readonly desktop: boolean }
+export type ExperimentalAttentionOccurrenceOutput = {
+  readonly sound: boolean
+  readonly desktop: boolean
+  readonly handled?: true | undefined
+}
 export type ExperimentalAttentionOccurrenceOperation<E = never> = (
   input: ExperimentalAttentionOccurrenceInput,
 ) => Effect.Effect<ExperimentalAttentionOccurrenceOutput, E>
@@ -2721,6 +2726,7 @@ export type ExperimentalAttentionFollowOutput =
       readonly occurrence: {
         readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
         readonly sessionID?: Session.ID | undefined
+        readonly key?: string | undefined
         readonly title: string
         readonly message: string
         readonly notify: boolean
@@ -2796,7 +2802,11 @@ export type ExperimentalAttentionClaimOperation<E = never> = (
 export type ExperimentalAttentionTestInput = {
   readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error"
 }
-export type ExperimentalAttentionTestOutput = { readonly sound: boolean; readonly desktop: boolean }
+export type ExperimentalAttentionTestOutput = {
+  readonly sound: boolean
+  readonly desktop: boolean
+  readonly handled?: true | undefined
+}
 export type ExperimentalAttentionTestOperation<E = never> = (
   input: ExperimentalAttentionTestInput,
 ) => Effect.Effect<ExperimentalAttentionTestOutput, E>

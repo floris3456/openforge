@@ -5,6 +5,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Model } from "@opencode/schema/model"
 import { Effect } from "effect"
+import { ToolReach } from "../tool/reach.js"
 import { OptimizePlugin } from "./optimize.js"
 
 export function identity(model: { readonly name: string; readonly ref: Model.Ref }) {
@@ -16,11 +17,18 @@ export function identity(model: { readonly name: string; readonly ref: Model.Ref
   ].join("\n")
 }
 
+// openforge (workspace spec `docs/specs/standing-text.md`, rule 6): the block goes only where something reads it. An
+// agent that writes files names its model in what it writes (an OKF document's `generated.by`); the models tool, and
+// the image and video tools' model fields through it, send it to its own provider first. A read-only agent has neither.
+const WRITERS = ["edit", "write", "patch"]
+
 export const Plugin = define({
   id: "opencode.prompt.identity",
   effect: Effect.fn("IdentityPlugin")(function* (ctx) {
+    const reach = yield* ToolReach.make
     const hook = (event: SessionHooks["context"]) =>
       Effect.gen(function* () {
+        if (!WRITERS.some((tool) => tool in event.tools) && !(yield* reach(event, "openforge_models"))) return
         const model = yield* OptimizePlugin.resolveModel(ctx, event)
         event.system.splice(1, 0, SystemPart.make(identity({ name: model.name, ref: event.model })))
       }).pipe(Effect.catch(() => Effect.void))

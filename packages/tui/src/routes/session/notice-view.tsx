@@ -9,7 +9,7 @@ import { INLINE_TOOL_ICON_WIDTH, InlineToolRow } from "./message-parts"
 // openforge: a notice line opens to what its message gave the chat (spec notice-view). Only the view reads the stored
 // text; what the model gets is unchanged. The person's words and his rulings read as the dashboard labels them: his
 // words, his decision (workspace spec decisions-in-memory); what his words answered and how they were read follow
-// their text.
+// their text. An entry in CLIProxyPacer's short form (workspace spec standing-text) has only its id and that label.
 
 /** The label of an entry of the person's own, in place of its author line's kind. */
 const HIS: Partial<Record<MemoryLines.Kind, string>> = { words: "his words", decision: "his decision" }
@@ -65,7 +65,7 @@ function TextNoticeLine(props: { message: SessionMessageInfo; icon: string; desc
             <For each={open().blocks}>
               {(block) => (
                 <Switch>
-                  <Match when={block.type === "entry" && block.entry}>
+                  <Match when={block.type === "entry" && "author" in block.entry && block.entry}>
                     {(entry) => (
                       <box flexDirection="column">
                         <text wrapMode="word">
@@ -125,6 +125,26 @@ function TextNoticeLine(props: { message: SessionMessageInfo; icon: string; desc
                             </text>
                           )}
                         </Show>
+                      </box>
+                    )}
+                  </Match>
+                  <Match when={block.type === "entry" && !("author" in block.entry) && block.entry}>
+                    {(entry) => (
+                      <box flexDirection="column">
+                        <text wrapMode="word">
+                          <span style={{ fg: theme.text.base }}>{entry().id}</span>
+                          <Show when={entry().kind}>
+                            {(kind) => (
+                              <span style={{ fg: theme.text.base }}>
+                                {"  "}
+                                {HIS[kind()]}
+                              </span>
+                            )}
+                          </Show>
+                        </text>
+                        <text fg={theme.text.base} wrapMode="word">
+                          {entry().text}
+                        </text>
                       </box>
                     )}
                   </Match>

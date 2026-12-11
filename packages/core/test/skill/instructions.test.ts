@@ -58,18 +58,12 @@ describe("SkillInstructions", () => {
         .load(PermissionPolicy.fromRules(agent.permissions))
         .pipe(Effect.flatMap(readInitial))
 
+      // One line that says how skills load, then one line per skill: the id the skill tool takes and its description
+      // (workspace spec `docs/specs/standing-text.md`, rule 5).
       expect(initialized.text).toBe(
         [
-          "Skills provide specialized instructions and workflows for specific tasks.",
-          "Use the skill tool to load a skill when a task matches its description.",
-          "The user may also invoke a skill directly. When that happens, its instructions appear in the conversation as a <skill_content> block, the same shape the skill tool returns. A skill that is already present this way does not need to be invoked again.",
-          "<available_skills>",
-          "  <skill>",
-          "    <id>effect</id>",
-          "    <name>Effect</name>",
-          "    <description>Build applications with Effect</description>",
-          "  </skill>",
-          "</available_skills>",
+          "Skills: load one with the skill tool by its id when the work matches its description; one shown in a <skill_content> block is already loaded.",
+          "- effect: Build applications with Effect",
         ].join("\n"),
       )
       expect(initialized.text).not.toContain("manual")
@@ -104,14 +98,9 @@ describe("SkillInstructions", () => {
         .load(PermissionPolicy.fromRules(agent.permissions))
         .pipe(Effect.flatMap((context) => readUpdate(context, initialized)))
       expect(added.text).toBe(
-        [
-          "New skills are available in addition to those previously listed:",
-          "  <skill>",
-          "    <id>debugging</id>",
-          "    <name>Debugging</name>",
-          "    <description>Diagnose hard bugs</description>",
-          "  </skill>",
-        ].join("\n"),
+        ["New skills are available in addition to those previously listed:", "- debugging: Diagnose hard bugs"].join(
+          "\n",
+        ),
       )
 
       skills = [debugging]
@@ -138,14 +127,26 @@ describe("SkillInstructions", () => {
       expect(changed.text).toBe(
         [
           "The following skills have changed. Each entry replaces the previously listed skill with the same ID:",
-          "  <skill>",
-          "    <id>effect</id>",
-          "    <name>Effect</name>",
-          "    <description>Build applications with Effect v4</description>",
-          "  </skill>",
+          "- effect: Build applications with Effect v4",
         ].join("\n"),
       )
     }).pipe(Effect.provide(layer(() => skills)))
+  })
+
+  it.effect("lists a skill whose description runs over several lines on one line", () => {
+    const agent = Agent.Info.make(Agent.Info.default(build))
+    const wrapped = Skill.Info.make({
+      ...effect,
+      description: "Build applications with Effect.\n  Load it before\twriting a service.",
+    })
+    return Effect.gen(function* () {
+      const instructions = yield* SkillInstructions.Service
+      expect(
+        (yield* instructions.load(PermissionPolicy.fromRules(agent.permissions)).pipe(Effect.flatMap(readInitial)))
+          .text.split("\n")
+          .slice(1),
+      ).toEqual(["- effect: Build applications with Effect. Load it before writing a service."])
+    }).pipe(Effect.provide(layer(() => [wrapped])))
   })
 
   it.effect("omits instructions when the selected agent denies all skills", () => {
@@ -192,7 +193,7 @@ describe("SkillInstructions", () => {
       expect(
         (yield* instructions.load(PermissionPolicy.fromRules(agent.permissions)).pipe(Effect.flatMap(readInitial)))
           .text,
-      ).toContain("<name>Effect</name>")
+      ).toContain("- effect: Build applications with Effect")
     }).pipe(Effect.provide(layer(() => [effect])))
   })
 

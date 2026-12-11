@@ -6620,8 +6620,9 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests[0]?.promptCacheKey).toBe(parentID)
   })
 
-  // openforge: a subagent's question belongs to its lead, never on the person's screen (workspace task qty37j716xs8).
-  scenario("offers a subagent no question tool and tells it to put its question in its reply", function* (s) {
+  // openforge: a subagent's question never goes on the person's screen (workspace task qty37j716xs8); whom it asks is
+  // its role's rule (workspace spec `docs/specs/standing-text.md`).
+  scenario("offers a subagent no question tool and tells it so, without saying whom to ask", function* (s) {
     const registry = yield* Tool.Service
     yield* transformTools(
       registry,
@@ -6645,8 +6646,10 @@ describe("SessionRunnerLLM", () => {
     expect(leadStep?.tools.map((tool) => tool.name)).toContain(QuestionTool.name)
     expect(helperStep?.tools.map((tool) => tool.name)).toContain("echo")
     expect(helperStep?.tools.map((tool) => tool.name)).not.toContain(QuestionTool.name)
-    expect(helperStep?.system.map((part) => part.text).join("\n")).toMatch(/question for your lead in your reply/i)
-    expect(leadStep?.system.map((part) => part.text).join("\n")).not.toMatch(/your lead/i)
+    const helperSystem = helperStep?.system.map((part) => part.text).join("\n")
+    expect(helperSystem).toContain("You are a subagent, so you have no question tool.")
+    expect(helperSystem).not.toMatch(/your lead|in your reply/i)
+    expect(leadStep?.system.map((part) => part.text).join("\n")).not.toContain("You are a subagent")
   })
 
   scenario("runs different sessions concurrently", function* (s) {

@@ -21,7 +21,13 @@ const done: AttentionNotifyOptions = {
 }
 
 function setup(
-  options: { players?: Attention.Players; attention?: Partial<Resolved["attention"]>; report?: boolean } = {},
+  options: {
+    players?: Attention.Players
+    attention?: Partial<Resolved["attention"]>
+    report?: boolean
+    /** Whether the terminal shows desktop notifications (OpenTUI's capability); null before it is known. */
+    notifications?: boolean | null
+  } = {},
 ) {
   const listeners = { focus: new Set<() => void>(), blur: new Set<() => void>() }
   const shown: { message: string; title?: string }[] = []
@@ -30,6 +36,7 @@ function setup(
   const attention = createTuiAttention({
     renderer: {
       isDestroyed: false,
+      capabilities: options.notifications === null ? null : { notifications: options.notifications ?? true },
       on: (event, listener) => listeners[event].add(listener),
       off: (event, listener) => listeners[event].delete(listener),
       triggerNotification: (message, title) => {
@@ -119,6 +126,7 @@ describe("what a TUI tells its service", () => {
         notify: true,
         sound: { name: "done", file: undefined },
         focused: false,
+        canShow: true,
       },
       {
         kind: "question",
@@ -128,6 +136,7 @@ describe("what a TUI tells its service", () => {
         notify: false,
         sound: { name: "question", file: "/sounds/question.wav" },
         focused: true,
+        canShow: true,
       },
     ])
   })
@@ -203,6 +212,29 @@ describe("no doubles", () => {
     expect(tui.shown).toEqual([])
   })
 
+  // The owner's PC, 2026-12-11: a TUI inside tmux, whose terminal shows no notification, logged `notification=own`
+  // and told the service nothing of it, so the service gave it the notification and the TUI in Ghostty none.
+  test("a terminal that shows no notification says so, shows none, and still plays the sound", async () => {
+    const tui = setup({ notifications: false })
+    expect(await tui.attention.notify(done)).toEqual({ ok: true, notification: false, sound: true })
+    expect(tui.shown).toEqual([])
+    expect(tui.played).toHaveLength(1)
+    expect(tui.reported[0]).toMatchObject({ notify: true, canShow: false })
+  })
+
+  test("before the terminal's capabilities are known, it counts as able to show one", async () => {
+    const tui = setup({ notifications: null })
+    expect(await tui.attention.notify(done)).toEqual({ ok: true, notification: true, sound: true })
+    expect(tui.reported[0]).toMatchObject({ canShow: true })
+  })
+
+  test("a later TUI told to show the notification and leave the sound shows it and plays nothing", async () => {
+    const tui = setup({ players: { sound: true, desktop: false, handled: true } })
+    expect(await tui.attention.notify(done)).toEqual({ ok: true, notification: true, sound: false })
+    expect(tui.played).toEqual([])
+    expect(tui.shown).toHaveLength(1)
+  })
+
   test("without a report (no service) the TUI does it all itself", async () => {
     const tui = setup({ report: false })
     await tui.attention.notify(done)
@@ -262,6 +294,40 @@ describe("the report", () => {
         notification: "handled",
       },
     ])
+  })
+
+  test("logs no notification of its own when its terminal can't show one, and the player's when one takes it", async () => {
+    const lines: unknown[] = []
+    const log = (message: string, tags: object) => lines.push({ message, ...tags })
+    const reported = { ...occurrence, sound: { name: "done" as const }, canShow: false }
+    await createReport(() => api(async () => noPlayers), log)(reported)
+    await createReport(() => api(async () => ({ sound: true, desktop: true })), log)(reported)
+    expect(lines).toEqual([
+      {
+        message: "attention occurrence reported",
+        kind: "done",
+        sessionID: undefined,
+        sound: "own",
+        notification: "none",
+      },
+      {
+        message: "attention occurrence reported",
+        kind: "done",
+        sessionID: undefined,
+        sound: "player",
+        notification: "player",
+      },
+    ])
+  })
+
+  test("logs the notification as its own when the service gives it that and the sound to another TUI", async () => {
+    const lines: unknown[] = []
+    const report = createReport(
+      () => api(async () => ({ sound: true, desktop: false, handled: true })),
+      (message, tags) => lines.push({ message, ...tags }),
+    )
+    await report({ ...occurrence, key: "ses_attention/evt_1", sound: { name: "done" }, canShow: true })
+    expect(lines).toMatchObject([{ sound: "handled", notification: "own" }])
   })
 
   test("a service that fails, or doesn't answer within a second, leaves everything to the TUI", async () => {

@@ -1882,6 +1882,7 @@ const EndpointExperimentalAttentionOccurrence =
           notify: input["notify"],
           sound: input["sound"],
           focused: input["focused"],
+          canShow: input["canShow"],
         },
       }).pipe(
         Effect.mapError(mapClientError),

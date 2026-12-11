@@ -5,7 +5,8 @@ import type { LogTags } from "./context/log"
 // openforge: a TUI tells its service of every notification it shows, so the players that follow the service
 // (`openforge notify`) play and show it on the machine you sit at. The answer says which of them are connected: the
 // TUI then leaves its sound, or also its own notification, to them. Of several TUIs that report the same occurrence,
-// only the first is told to play and show it; the others are told it is handled.
+// only the first is told to play it, and only the first that can show a notification to show it; the others are told
+// it is handled.
 
 /** Tells the service of one occurrence; answers to whom it leaves the sound and the notification. */
 export type Report = (occurrence: Attention.Occurrence) => Promise<Attention.Players>
@@ -42,6 +43,6 @@ function summary(occurrence: Attention.Occurrence, players: Attention.Players) {
   const other = players.handled ? "handled" : "player"
   return {
     sound: occurrence.sound === undefined ? "none" : players.sound ? other : "own",
-    notification: !occurrence.notify ? "none" : players.desktop ? other : "own",
+    notification: !occurrence.notify ? "none" : players.desktop ? other : occurrence.canShow === false ? "none" : "own",
   }
 }

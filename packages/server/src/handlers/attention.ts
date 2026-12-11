@@ -15,10 +15,6 @@ export const UNKEYED_MS = 3_000
 // The most occurrences it knows at once, should TUIs report very many; the oldest goes first.
 const REMEMBERED = 1_000
 
-// The answer to every TUI but the first that reports an occurrence. `sound` and `desktop` say so to a TUI that knows no
-// `handled` too.
-const HANDLED: Attention.Players = { sound: true, desktop: true, handled: true }
-
 // A test reads as one: its title is "openforge test".
 const TEST_MESSAGES: Record<Attention.TestKind, string> = {
   done: "A chat is done",
@@ -32,13 +28,16 @@ const TEST_MESSAGES: Record<Attention.TestKind, string> = {
 /**
  * `attention.*` in the `server.experimental` group: TUIs report the notifications they show, and the players that
  * follow this service (`openforge notify`) get each one. Every TUI that shows a chat reports its occurrences: the first
- * report of one plays and shows it, the others are told it is handled, and the players get it once. Only the
- * connected players and the occurrences of the last minutes are kept, in memory; with no player, a report costs
- * nothing but its answer.
+ * report of one plays its sound, the first from a TUI that can show a notification shows it, the others are told it
+ * is handled, and the players get it once. Only the connected players and the occurrences of the last minutes are
+ * kept, in memory; with no player, a report costs nothing but its answer.
  */
 export const makeAttention = Effect.gen(function* () {
   const pacer = yield* PacerAttention.Service
   const first = createFirsts()
+  // Whose the notification is: a player's that shows them, else the first TUI's that can show one. A TUI in tmux
+  // without its terminal's sequence can't, and must not take it from one in a terminal that can.
+  const shown = createFirsts()
   // Each player's queue, and whether it shows desktop notifications.
   const players = new Map<Queue.Queue<string>, boolean>()
   const connected = (): Attention.Players => ({
@@ -74,16 +73,29 @@ export const makeAttention = Effect.gen(function* () {
     claim: (batch: string) => Effect.map(pacer.claim(batch), (data) => ({ data })),
     occurrence: (occurrence: Attention.Occurrence) =>
       Effect.gen(function* () {
-        const mine = first(occurrence, yield* Clock.currentTimeMillis)
+        const now = yield* Clock.currentTimeMillis
+        const mine = first(occurrence, now)
+        const players = connected()
+        const player = mine && players.desktop
+        // A TUI that says nothing of it (before 0.0.126) counts as able to show one.
+        const shows = (player || occurrence.canShow !== false) && shown(occurrence, now)
         yield* Effect.logDebug("attention occurrence reported", {
           kind: occurrence.kind,
           sessionID: occurrence.sessionID,
           key: occurrence.key,
           answer: mine ? "play" : "handled",
+          notification: player
+            ? "player"
+            : shows
+              ? "reporter"
+              : occurrence.canShow === false
+                ? "cannot_show"
+                : "handled",
         })
-        if (!mine) return { data: HANDLED }
+        // `sound` and `desktop` say so to a TUI that knows no `handled` too.
+        if (!mine) return { data: { sound: true, desktop: !shows, handled: true as const } }
         deliver({ type: "occurrence", occurrence })
-        return { data: connected() }
+        return { data: players }
       }),
     test: (kind: Attention.TestKind) =>
       Effect.sync(() => {
@@ -139,7 +151,7 @@ function frame(event: Attention.FollowEvent) {
   return `data: ${JSON.stringify(event)}\n\n`
 }
 
-/** Whether a report at `now` (ms) is the first of its occurrence: by its key, else by what it says, for a while. */
+/** Whether a call at `now` (ms) is the first of its occurrence: by its key, else by what it says, for a while. */
 export function createFirsts() {
   // Each occurrence the service knows, until when.
   const known = new Map<string, number>()

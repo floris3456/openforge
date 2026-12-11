@@ -76,6 +76,8 @@ test("moving a sound row plays the sound it moves to as a preview, and writes cl
       notify: false,
       sound: { name: "done", id: "bip-bop-02" },
       focused: false,
+      // The test's terminal has no notification sequence.
+      canShow: false,
     },
   ])
 })

@@ -127,6 +127,11 @@ export const Occurrence = Schema.Struct({
   sound: Sound.pipe(optional),
   /** The TUI's window was focused. Unknown focus counts as not focused. */
   focused: Schema.Boolean,
+  /**
+   * The TUI's terminal shows desktop notifications: it knows the terminal's notification sequence. The service gives
+   * the notification to the first TUI that can show it; a report without this field counts as able.
+   */
+  canShow: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Attention.Occurrence" })
 
 /**
@@ -137,11 +142,15 @@ export interface Players extends Schema.Schema.Type<typeof Players> {}
 export const Players = Schema.Struct({
   /** A player is connected: it plays the sound. */
   sound: Schema.Boolean,
-  /** A player that shows desktop notifications (`--desktop`) is connected. */
+  /**
+   * A player that shows desktop notifications (`--desktop`) is connected, or another TUI that can show the
+   * notification reported it first: this TUI shows none.
+   */
   desktop: Schema.Boolean,
   /**
-   * Another TUI reported the same occurrence first and plays and shows it, or leaves it to the players: this TUI does
-   * neither. `sound` and `desktop` are then true as well, so a TUI that knows no `handled` does nothing either.
+   * Another TUI reported the same occurrence first and plays its sound, or leaves it to the players: this TUI plays
+   * none. `sound` is then true as well, and `desktop` too unless this TUI is the first that can show the notification,
+   * so a TUI that knows no `handled` does the same.
    */
   handled: Schema.Literal(true).pipe(optional),
 }).annotate({ identifier: "Attention.Players" })

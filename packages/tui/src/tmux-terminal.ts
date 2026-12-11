@@ -22,6 +22,11 @@ export type TmuxClient = {
   /** Whether tmux passes this pane's sequences through to the terminal (`allow-passthrough` isn't `off`). */
   readonly passthrough: boolean
   /**
+   * Whether a client is attached to this pane's session, so the pane is on a screen; a tmux that doesn't say counts as
+   * attached. Undefined when the terminal was asked instead.
+   */
+  readonly attached?: boolean
+  /**
    * Whether the terminal said it draws Kitty graphics, when it was asked itself through tmux's passthrough
    * (./tmux-passthrough); undefined when tmux was asked.
    */
@@ -45,7 +50,7 @@ export async function askTmux(
     "-p",
     "-t",
     env.TMUX_PANE,
-    "#{client_termtype}\t#{allow-passthrough}\t#{client_cell_width}\t#{client_cell_height}",
+    "#{client_termtype}\t#{allow-passthrough}\t#{client_cell_width}\t#{client_cell_height}\t#{session_attached}",
     ";",
     "list-clients",
     "-F",
@@ -53,13 +58,23 @@ export async function askTmux(
   ])
   if (answer === undefined) return
   const lines = answer.split("\n").filter((line) => line.includes("\t"))
-  const [termtype = "", passthrough = ""] = (lines[0] ?? "").split("\t")
+  const [termtype = "", passthrough = "", , , attached = ""] = (lines[0] ?? "").split("\t")
   const cell = lines.map(cellOf).find((found) => found !== undefined)
   return {
     termtype: env.OPENFORGE_TEST_TERMINAL ?? termtype.trim(),
     passthrough: passthrough.trim() !== "off",
+    attached: attached.trim() !== "0",
     ...(cell && { cell }),
   }
+}
+
+/**
+ * Whether the TUI is on a screen: outside tmux it is; inside, while a client is attached to its pane's session. Asked
+ * when it raises a notification, as clients come and go (the owner's ruling of 2026-12-10: only the chat a window
+ * shows notifies).
+ */
+export async function onScreen(env: Environment, ask?: Ask) {
+  return (await askTmux(env, ask))?.attached ?? true
 }
 
 /** The renderer's environment for a notification protocol: the one set, or behind tmux the attached terminal's. */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { askTmux, notificationEnvironment, protocolFor, showsPlaceholders } from "../src/tmux-terminal"
+import { askTmux, notificationEnvironment, onScreen, protocolFor, showsPlaceholders } from "../src/tmux-terminal"
 
 // openforge (notifications step 2, fix 3; image-view): behind tmux, the TUI asks tmux once which terminal the client
 // attached to its pane's session is, whether it passes sequences through, and the cell size it knows. Notifications
@@ -11,7 +11,7 @@ const QUESTION = [
   "-p",
   "-t",
   "%3",
-  "#{client_termtype}\t#{allow-passthrough}\t#{client_cell_width}\t#{client_cell_height}",
+  "#{client_termtype}\t#{allow-passthrough}\t#{client_cell_width}\t#{client_cell_height}\t#{session_attached}",
   ";",
   "list-clients",
   "-F",
@@ -62,11 +62,12 @@ describe("the question to tmux", () => {
     return text
   }
 
-  test("asks once for this pane's client: its terminal, passthrough and cell size", async () => {
+  test("asks once for this pane's client: its terminal, passthrough, cell size and whether one is attached", async () => {
     asked.length = 0
-    expect(await askTmux(tmux, answer("ghostty 1.4.0\ton\t19\t42\n\t\t19\t42\n"))).toEqual({
+    expect(await askTmux(tmux, answer("ghostty 1.4.0\ton\t19\t42\t1\n\t\t19\t42\n"))).toEqual({
       termtype: "ghostty 1.4.0",
       passthrough: true,
+      attached: true,
       cell: { width: 19, height: 42 },
     })
     expect(asked).toEqual([QUESTION])
@@ -78,13 +79,20 @@ describe("the question to tmux", () => {
       height: 42,
     })
     const none = await askTmux(tmux, answer("ghostty 1.4.0\ton\t0\t0\n\t\t0\t0\n"))
-    expect(none).toEqual({ termtype: "ghostty 1.4.0", passthrough: true })
+    expect(none).toEqual({ termtype: "ghostty 1.4.0", passthrough: true, attached: true })
   })
 
   test("passthrough off is told; an older tmux without the option passes through", async () => {
     expect((await askTmux(tmux, answer("kitty(0.36.4)\toff\t9\t20\n")))?.passthrough).toBe(false)
     expect((await askTmux(tmux, answer("kitty(0.36.4)\tall\t9\t20\n")))?.passthrough).toBe(true)
     expect((await askTmux(tmux, answer("kitty(0.36.4)\t\t9\t20\n")))?.passthrough).toBe(true)
+  })
+
+  // The owner's PC, 2026-12-11: a TUI in a session no client had been attached to since the day before.
+  test("a session no client is attached to is told; an answer without the count counts as attached", async () => {
+    expect((await askTmux(tmux, answer("\ton\t0\t0\t0\n")))?.attached).toBe(false)
+    expect((await askTmux(tmux, answer("ghostty 1.4.0\ton\t19\t42\t2\n")))?.attached).toBe(true)
+    expect((await askTmux(tmux, answer("ghostty 1.4.0\ton\t19\t42\n")))?.attached).toBe(true)
   })
 
   test("OPENFORGE_TEST_TERMINAL names the client's terminal instead", async () => {
@@ -114,6 +122,22 @@ describe("the question to tmux", () => {
 
   test("a tmux that fails is no client", async () => {
     expect(await askTmux(tmux, undefined, { command: ["false"] })).toBeUndefined()
+  })
+})
+
+// The owner's ruling of 2026-12-10: only the chat a window shows notifies. A TUI in a tmux session with no client
+// attached shows its chat on no screen.
+describe("on a screen", () => {
+  const answer = (text: string | undefined) => async () => text
+
+  test("inside tmux, while a client is attached to the pane's session", async () => {
+    expect(await onScreen(tmux, answer("ghostty 1.4.0\ton\t19\t42\t1\n"))).toBe(true)
+    expect(await onScreen(tmux, answer("\ton\t0\t0\t0\n"))).toBe(false)
+  })
+
+  test("outside tmux, or when tmux doesn't answer, it counts as on a screen", async () => {
+    expect(await onScreen({}, answer("\ton\t0\t0\t0\n"))).toBe(true)
+    expect(await onScreen(tmux, answer(undefined))).toBe(true)
   })
 })
 

@@ -3,6 +3,7 @@ import { createContext, createSignal, onCleanup, useContext, type Accessor, type
 import { createTuiAttention, type AttentionHost } from "../attention"
 import { createChatFilter } from "../attention-chats"
 import { createReport } from "../attention-report"
+import { onScreen } from "../tmux-terminal"
 import { useConfig } from "../config"
 import { useClient } from "./client"
 import { useData } from "./data"
@@ -37,6 +38,7 @@ export function AttentionProvider(props: ParentProps) {
       session: data.session,
       shown: tabs.current,
       autoReplied: (sessionID) => autoReplied()().includes(sessionID),
+      onScreen: () => onScreen(process.env),
     }),
   })
   onCleanup(() => attention.dispose())

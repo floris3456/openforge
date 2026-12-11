@@ -20,6 +20,8 @@ type FocusState = "unknown" | "focused" | "blurred"
 
 type AttentionRenderer = {
   readonly isDestroyed: boolean
+  /** OpenTUI's: `notifications` says the terminal has a notification sequence; null before it is known. */
+  readonly capabilities: { readonly notifications: boolean } | null
   on(event: "focus" | "blur", listener: () => void): unknown
   off(event: "focus" | "blur", listener: () => void): unknown
   triggerNotification(message: string, title?: string): boolean
@@ -40,8 +42,7 @@ export type AttentionRequest = {
   readonly notification: AttentionWhen | false
   /** Its sound: a file, else a built-in one by ID, else the kind's; false for none. */
   readonly sound:
-    | { readonly when: AttentionWhen; readonly volume?: number; readonly id?: SoundID; readonly file?: string }
-    | false
+    { readonly when: AttentionWhen; readonly volume?: number; readonly id?: SoundID; readonly file?: string } | false
 }
 
 export type AttentionHost = Attention & {
@@ -51,6 +52,8 @@ export type AttentionHost = Attention & {
   settings(): Config.Resolved["attention"]
   /** openforge: whether the TUI raises this chat's events (the chat it shows, or one of its subagents). */
   ours(sessionID: string): Promise<boolean>
+  /** openforge: whether the TUI is on a screen, so it raises anything at all (not in a tmux session no one sees). */
+  onScreen(): Promise<boolean>
   dispose(): void
 }
 
@@ -120,7 +123,10 @@ export function createTuiAttention(input: {
   audio?: Pick<typeof TuiAudio, "loadSoundFile" | "play">
   /** openforge: tells the service of each occurrence; its players then take the sound or the notification. */
   report?: Report
-  /** openforge: a reason this TUI raises nothing for a request (not its chat, or a permission it accepts itself). */
+  /**
+   * openforge: a reason this TUI raises nothing for a request (not its chat, a permission it accepts itself, or no
+   * screen).
+   */
   skip?: (request: Pick<AttentionRequest, "kind" | "sessionID">) => Promise<AttentionNotifySkipReason | undefined>
 }): AttentionHost {
   let focus: FocusState = "unknown"
@@ -179,6 +185,9 @@ export function createTuiAttention(input: {
       const sound = input.config.attention.sound ? request.sound : false
       const soundSkip = sound === false ? undefined : focusSkip(sound.when, focus)
       const playable = sound !== false && !soundSkip
+      // openforge: a terminal without a notification sequence (tmux without `attention.protocol` set, unless tmux
+      // named its terminal) shows none; the report says so, and the service gives the notification to a TUI that can.
+      const canShow = input.renderer.capabilities?.notifications ?? true
       // openforge: the service's players (`openforge notify`) play the sound, and with --desktop show the
       // notification, on the machine you sit at; this TUI then doesn't, so nothing comes twice. Nor does it when
       // another TUI reported the same occurrence first (`handled`).
@@ -191,9 +200,10 @@ export function createTuiAttention(input: {
         notify: shouldNotify,
         sound: playable ? { name: request.kind, id: sound.id, file: sound.file } : undefined,
         focused: focus === "focused",
+        canShow,
       }) ?? noPlayers)
       const notification =
-        shouldNotify && !players.desktop
+        shouldNotify && canShow && !players.desktop
           ? (() => {
               try {
                 return input.renderer.triggerNotification(message, title)
@@ -234,6 +244,7 @@ export function createTuiAttention(input: {
     raise,
     settings: () => input.config.attention,
     ours: async (sessionID) => (await input.skip?.({ kind: "default", sessionID })) === undefined,
+    onScreen: async () => (await input.skip?.({ kind: "default" })) === undefined,
     dispose() {
       if (disposed) return
       disposed = true

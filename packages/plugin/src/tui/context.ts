@@ -322,6 +322,8 @@ export type AttentionNotifySkipReason =
   | "session_not_open"
   /** openforge: a permission this TUI accepts itself. */
   | "permission_answered"
+  /** openforge: this TUI is on no screen (in a tmux session no client is attached to). */
+  | "not_on_screen"
   | "renderer_destroyed"
 
 export interface AttentionNotifyResult {

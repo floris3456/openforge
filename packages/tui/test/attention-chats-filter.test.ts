@@ -12,9 +12,10 @@ const parents: Record<string, string | undefined> = {
   ses_other: undefined,
 }
 
-function setup(options: { shown?: string | null; autoReplied?: string[]; loaded?: string[] } = {}) {
+function setup(options: { shown?: string | null; autoReplied?: string[]; loaded?: string[]; onScreen?: boolean } = {}) {
   const loaded = new Set(options.loaded ?? Object.keys(parents))
   const synced: string[] = []
+  const asked = { screen: 0 }
   const filter = createChatFilter({
     session: {
       get: (id) => (loaded.has(id) && id in parents ? { parentID: parents[id] } : undefined),
@@ -26,8 +27,12 @@ function setup(options: { shown?: string | null; autoReplied?: string[]; loaded?
     },
     shown: () => (options.shown === null ? undefined : (options.shown ?? "ses_shown")),
     autoReplied: (id) => (options.autoReplied ?? []).includes(id),
+    onScreen: async () => {
+      asked.screen++
+      return options.onScreen ?? true
+    },
   })
-  return { filter, synced }
+  return { filter, synced, asked }
 }
 
 // Each request by its kind: a permission's kind is `permission`, whatever sound it plays.
@@ -80,5 +85,30 @@ describe("permissions", () => {
 
   test("a permission of a chat it doesn't show raises nothing", async () => {
     expect(await setup().filter(permission("ses_tabchild"))).toBe("session_not_open")
+  })
+})
+
+// The owner's PC, 2026-12-11: a TUI in a tmux session no client was attached to showed his chat on no screen, and
+// took its notification. A TUI on no screen raises nothing (his ruling of 2026-12-10: only the chat a window shows).
+describe("on a screen", () => {
+  test("a TUI on no screen raises nothing: not its chat's events, a request about no chat, or a permission", async () => {
+    const tui = setup({ onScreen: false })
+    for (const request of [done("ses_shown"), done("ses_grand"), done(), permission("ses_shown")])
+      expect(await tui.filter(request)).toBe("not_on_screen")
+  })
+
+  test("it asks whether it is on a screen only for what it would raise, so other chats ask nothing", async () => {
+    const tui = setup({ onScreen: false, autoReplied: ["ses_shown"] })
+    expect(await tui.filter(done("ses_other"))).toBe("session_not_open")
+    expect(await tui.filter(permission("ses_shown"))).toBe("permission_answered")
+    expect(tui.asked.screen).toBe(0)
+    expect(await tui.filter(done("ses_shown"))).toBe("not_on_screen")
+    expect(tui.asked.screen).toBe(1)
+  })
+
+  test("on a screen it raises as before", async () => {
+    const tui = setup({ onScreen: true })
+    expect(await tui.filter(done("ses_shown"))).toBeUndefined()
+    expect(await tui.filter(done())).toBeUndefined()
   })
 })

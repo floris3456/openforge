@@ -21348,6 +21348,9 @@
           },
           "focused": {
             "type": "boolean"
+          },
+          "canShow": {
+            "type": "boolean"
           }
         },
         "required": ["kind", "title", "message", "notify", "focused"],

@@ -197,6 +197,13 @@ describe("the sidebar's edge", () => {
     await width(setup, widest)
     await drag(setup, widest, 10)
     await width(setup, 30)
+    // Its sections take the width they are given: the folder's path is shortened to fit its 26 columns, by its
+    // folders, its end whole.
+    await within(
+      () => setup.captureCharFrame().includes("/…/open…/packages/tui:main"),
+      5_000,
+      () => `the sidebar's path was not shortened to fit:\n${setup.captureCharFrame()}`,
+    )
   })
 
   test("a width larger than the window allows is shown clamped and kept as set", async () => {

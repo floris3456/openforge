@@ -654,6 +654,68 @@ describe("SubagentTool", () => {
     ),
   )
 
+  // openforge (the workspace's task 91hkcb8qbn5c): on 11 Dec TheorySnap's planner (depth 2, `subagent general` allowed)
+  // started a general, and that general four more, under a config that allows `* *`.
+  productionIt.live("a planner's general can't start a general, though the config allows everything", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(
+              path.join(dir.path, "opencode.json"),
+              JSON.stringify({
+                permissions: [{ action: "*", resource: "*", effect: "allow" }],
+                agents: {
+                  planner: {
+                    mode: "primary",
+                    subagents: { depth: 2 },
+                    permissions: [
+                      { action: "subagent", resource: "*", effect: "deny" },
+                      { action: "subagent", resource: "general", effect: "allow" },
+                    ],
+                  },
+                },
+              }),
+            ),
+          )
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const planner = yield* sessions.create({ location, agent: Agent.ID.make("planner"), model: parentModel })
+          const general = yield* sessions.create({
+            parentID: planner.id,
+            title: "general",
+            agent: Agent.ID.make("general"),
+            model: parentModel,
+          })
+          yield* withSubagent(location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+
+          expect(
+            yield* executeTool(registry, {
+              sessionID: general.id,
+              ...toolIdentity,
+              agent: Agent.ID.make("general"),
+              call: {
+                type: "tool-call",
+                id: "call-general-general",
+                name: SubagentTool.name,
+                input: { background: true, agent: "general", description: "nested general", prompt: "should fail" },
+              },
+            }),
+          ).toMatchObject({
+            status: "error",
+            error: {
+              type: "permission.rejected",
+              message: expect.stringMatching(/^Permission denied: subagent\b.*The rule `subagent \*: deny` refuses it/),
+            },
+          })
+          expect((yield* sessions.list({ parentID: general.id })).data).toHaveLength(0)
+        }),
+      ),
+    ),
+  )
+
   it.live("starts a child session and returns the running handle", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((dir) =>

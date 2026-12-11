@@ -180,7 +180,7 @@ Agent definitions merge in configuration order. Later scalar values replace earl
 }
 ```
 
-Global `permissions` apply before agent-specific rules, so later agent rules can refine them.
+Global `permissions` apply before agent-specific rules, so later agent rules can refine them. A built-in agent's own denies hold whatever the global rules allow; only its agent-specific rules can lift them.
 
 ## Options
 

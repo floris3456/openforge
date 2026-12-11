@@ -89,6 +89,12 @@ OpenCode combines rules in order and uses the last match. Lower-priority
 configuration is loaded first, global rules are appended next, and agent rules
 are appended last.
 
+A built-in agent's own denies hold whatever the global rules allow or ask: even
+a global `*` allow doesn't let General start subagents, Explore edit, or Plan
+edit outside its plan files. A global deny or ask still applies to what a
+built-in agent allows. To lift a built-in agent's deny, write the rule for that
+agent in `agents.<id>.permissions`.
+
 ```jsonc
 {
   "permissions": [

@@ -10,6 +10,7 @@ import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
 import { ConfigAgentSources } from "../agent-sources.js"
 import { ConfigMarkdown } from "../markdown.js"
+import { ConfigOwnDenies } from "../own-denies.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { ConfigAgentV1 } from "../../v1/config/agent.js"
@@ -73,7 +74,11 @@ export const Plugin = define({
       const configuredDefault = Config.latest(loaded.documents, "default_agent")
       if (configuredDefault !== undefined) editor.default(Agent.ID.make(configuredDefault))
       for (const current of editor.list()) {
-        editor.update(current.id, (agent) => agent.permissions.push(...permissions))
+        editor.update(current.id, (agent) =>
+          agent.permissions.push(
+            ...ConfigOwnDenies.under(agent.permissions.slice(Agent.Info.default(agent.id).permissions.length), permissions),
+          ),
+        )
       }
 
       for (const document of loaded.documents) {

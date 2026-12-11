@@ -287,6 +287,38 @@ describe("Ctrl+X Shift+B", () => {
       () => `the sidebar stayed open:\n${setup.captureCharFrame()}`,
     )
   })
+
+  test("in a subagent's chat, the composer's line of hints says it, and ← → resize instead of switching its tabs", async () => {
+    await using state = await tmpdir()
+    await using setup = await window({ state: state.path, sessionID: CHILD.id })
+    // The composer, always open in a subagent's chat, at its Subagents tab.
+    const subagents = (frame: string) => frame.includes("No subagents")
+    await width(setup, 42)
+    resize(setup)
+    await within(
+      () => setup.captureCharFrame().includes(HINT),
+      5_000,
+      () => `no hint:\n${setup.captureCharFrame()}`,
+    )
+    expect(setup.captureCharFrame()).not.toContain("tabs ←/→")
+    setup.mockInput.pressArrow("left")
+    await width(setup, 44)
+    expect(subagents(setup.captureCharFrame())).toBe(true)
+    setup.mockInput.pressEnter()
+    await within(
+      () => !setup.captureCharFrame().includes(HINT) && setup.captureCharFrame().includes("tabs ←/→"),
+      5_000,
+      () => `the hint stayed:\n${setup.captureCharFrame()}`,
+    )
+    // ← is the composer's again: it goes to another tab, and the width stays.
+    setup.mockInput.pressArrow("left")
+    await within(
+      () => !subagents(setup.captureCharFrame()),
+      5_000,
+      () => `the composer kept its tab:\n${setup.captureCharFrame()}`,
+    )
+    expect(drawn(setup)).toBe(44)
+  })
 })
 
 describe("the width of each chat", () => {
@@ -321,6 +353,11 @@ describe("the width of each chat", () => {
     {
       await using parent = await window({ state: state.path, sessionID: PARENT.id })
       await width(parent, 48)
+    }
+    {
+      // Its lead's own width, not the one set last.
+      await using child = await window({ state: state.path, sessionID: CHILD.id })
+      await width(child, 48)
     }
     await using fresh = await window({ state: state.path, sessionID: FRESH.id })
     await width(fresh, 40)

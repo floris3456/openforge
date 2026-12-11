@@ -1,5 +1,6 @@
 import { createContext, createEffect, createSignal, on, onCleanup, useContext, type Accessor } from "solid-js"
 import { Keymap } from "../context/keymap"
+import { useTheme } from "../context/theme"
 import { useSidebarState } from "../context/sidebar-state"
 import { SESSION_CONTENT_MIN_WIDTH, SESSION_SIDEBAR_MAX_WIDTH, SESSION_SIDEBAR_WIDTH } from "../ui/layout"
 import { createPaneResize } from "../ui/pane-resize"
@@ -26,6 +27,17 @@ export const SidebarResizingProvider = Resizing.Provider
 /** Whether the sidebar of the chat on screen is resized by keys: the line of hints says how. */
 export function useSidebarResizing() {
   return useContext(Resizing)
+}
+
+/** The line of hints while the sidebar is resized by keys: the prompt's, or the composer's in its place. */
+export function SidebarResizeHint() {
+  const theme = useTheme()
+  return (
+    <text fg={theme.text.base} wrapMode="none" truncate flexShrink={1}>
+      ← →<span style={{ fg: theme.text.muted }}> width · </span>Enter or Esc
+      <span style={{ fg: theme.text.muted }}> done</span>
+    </text>
+  )
 }
 
 export function createSidebarWidth(props: {

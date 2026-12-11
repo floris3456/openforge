@@ -13,6 +13,7 @@ import { ComposerContext } from "./context"
 import { createComposerTabs } from "./tabs"
 import { ActiveTab, COMPOSER_FRAME, composerBar } from "./bar"
 import { context as sessionContext } from "../render-context"
+import { SidebarResizeHint, useSidebarResizing } from "../../../component/sidebar-width"
 
 export type ComposerProps = {
   sessionID: string
@@ -35,6 +36,8 @@ export function Composer(props: ComposerProps) {
   const footerHints = createMemo(() => activeTab()?.hints?.() ?? [])
   const session = useContext(sessionContext)
   const dimensions = useTerminalDimensions()
+  // openforge: while the sidebar is resized by keys, ← and → are its, and the hints say so (workspace spec sidebar-width).
+  const sidebarResizing = useSidebarResizing()
   const bar = createMemo(() =>
     composerBar({
       width: (session?.width ?? dimensions().width - 4) - COMPOSER_FRAME,
@@ -137,7 +140,10 @@ export function Composer(props: ComposerProps) {
             </Show>
             <RequestsTab sessionID={props.sessionID} />
             <box flexDirection="row" gap={2} paddingLeft={1} flexShrink={0}>
-              <For each={bar().hints}>
+              <Show when={sidebarResizing()}>
+                <SidebarResizeHint />
+              </Show>
+              <For each={sidebarResizing() ? [] : bar().hints}>
                 {(hint) => (
                   <text>
                     <span style={{ fg: theme.text.base }}>
@@ -147,7 +153,7 @@ export function Composer(props: ComposerProps) {
                   </text>
                 )}
               </For>
-              <Show when={bar().tabs}>
+              <Show when={bar().tabs && !sidebarResizing()}>
                 <text>
                   <span style={{ fg: theme.text.base }}>
                     <b>tabs</b>{" "}

@@ -2864,6 +2864,7 @@ export type AttentionOccurrence = {
   notify: boolean
   sound?: AttentionSound
   focused: boolean
+  canShow?: boolean
 }
 
 export type PacerRequests = { items: Array<PacerRequest>; cursor?: string; after?: string; asOf: number }
@@ -5601,6 +5602,7 @@ export type ExperimentalAttentionOccurrenceInput = {
       }
     | undefined
   readonly focused: boolean
+  readonly canShow?: boolean | undefined
 }
 
 export type ExperimentalAttentionOccurrenceOutput = { data: AttentionPlayers }["data"]

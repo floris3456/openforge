@@ -1933,6 +1933,7 @@ export function make(options: ClientOptions) {
                 notify: input["notify"],
                 sound: input["sound"],
                 focused: input["focused"],
+                canShow: input["canShow"],
               },
               successStatus: 200,
               declaredStatuses: [400, 401],

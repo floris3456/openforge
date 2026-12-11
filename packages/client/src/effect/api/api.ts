@@ -2708,6 +2708,7 @@ export type ExperimentalAttentionOccurrenceInput = {
       }
     | undefined
   readonly focused: boolean
+  readonly canShow?: boolean | undefined
 }
 export type ExperimentalAttentionOccurrenceOutput = {
   readonly sound: boolean
@@ -2786,6 +2787,7 @@ export type ExperimentalAttentionFollowOutput =
             }
           | undefined
         readonly focused: boolean
+        readonly canShow?: boolean | undefined
       }
       readonly test?: true | undefined
     }

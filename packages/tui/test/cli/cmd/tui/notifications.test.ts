@@ -55,6 +55,7 @@ test("raises the events through the TUI's attention host, with the chat's shells
     },
     settings: () => resolve({}, { terminalSuspend: true, environment: {} }).attention,
     ours: async () => true,
+    onScreen: async () => true,
   }
   const plugin = setup(host)
   const dispose = await Notifications.setup(plugin.context)

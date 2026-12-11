@@ -18,7 +18,10 @@ const sessions: Record<string, { id: string; title: string; parentID?: string; l
 
 type Shell = { status: string; metadata: Record<string, unknown> }
 
-function setup(attention: Info["attention"] = {}, options: { ours?: string[]; claims?: Set<string> } = {}) {
+function setup(
+  attention: Info["attention"] = {},
+  options: { ours?: string[]; claims?: Set<string>; onScreen?: boolean } = {},
+) {
   const handlers = new Map<string, ((event: OpenCodeEvent) => void)[]>()
   const raised: AttentionRequest[] = []
   const toasts: string[] = []
@@ -54,6 +57,7 @@ function setup(attention: Info["attention"] = {}, options: { ours?: string[]; cl
       raised.push(request)
     },
     ours: async (id) => (options.ours ?? ["chat"]).includes(root(id)),
+    onScreen: async () => options.onScreen ?? true,
     failed: (sessionID, message) => toasts.push(`${sessionID}: ${message}`),
     // The service's claim: the first TUI to ask for a batch gets it.
     claim: async (batch) => {
@@ -413,6 +417,21 @@ describe("CLIProxyPacer", () => {
     expect([...first.seen(), ...second.seen()]).toEqual(["default:undefined notify alert-01"])
   })
 
+  // A TUI on no screen (tmux with no client attached) raises nothing, so it claims nothing either: a batch it claimed
+  // would reach no one, while one no TUI claims goes to the players.
+  test("a TUI on no screen leaves the batch to one on a screen", async () => {
+    const claims = new Set<string>()
+    const hidden = setup({}, { claims, onScreen: false })
+    const seen = setup({}, { claims })
+    hidden.emit("pacer.attention.raised", raised)
+    await hidden.settle()
+    seen.emit("pacer.attention.raised", raised)
+    await seen.settle()
+    expect(hidden.seen()).toEqual([])
+    expect(hidden.toasts).toEqual([])
+    expect(seen.seen()).toEqual(["default:undefined notify alert-01"])
+  })
+
   test("its own switch and sound; off claims nothing", async () => {
     const claims = new Set<string>()
     const tui = setup({ events: { pacer: { notification: false, sound: "off" } } }, { claims })
@@ -441,7 +460,14 @@ describe("keys", () => {
     await tui.fail("child")
     jest.useFakeTimers()
     tui.emit("form.created", { form: { id: "frm_1", sessionID: "grand", title: "Pick one", fields: [] } })
-    tui.emit("permission.asked", { id: "per_1", sessionID: "chat", action: "edit", resources: [], metadata: {}, save: [] })
+    tui.emit("permission.asked", {
+      id: "per_1",
+      sessionID: "chat",
+      action: "edit",
+      resources: [],
+      metadata: {},
+      save: [],
+    })
     jest.advanceTimersByTime(PERMISSION_GRACE)
     expect(tui.raised.map((item) => `${item.kind} ${item.key}`)).toEqual([
       "done chat/evt_2",

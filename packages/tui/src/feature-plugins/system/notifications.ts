@@ -18,6 +18,7 @@ export default Plugin.define({
       settings: host.settings,
       raise: host.raise,
       ours: host.ours,
+      onScreen: host.onScreen,
       failed: (sessionID, message) =>
         context.ui.toast.show({ sessionID, title: "Session failed", message, variant: "error" }),
       claim: (batch) => context.client.experimental.attention.claim({ batch }),
@@ -32,5 +33,5 @@ export default Plugin.define({
 })
 
 function isHost(attention: Attention): attention is AttentionHost {
-  return "raise" in attention && "settings" in attention && "ours" in attention
+  return "raise" in attention && "settings" in attention && "ours" in attention && "onScreen" in attention
 }

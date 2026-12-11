@@ -371,6 +371,95 @@ permissions: [{ action: edit, resource: "*", effect: deny }]`,
     }),
   )
 
+  // openforge (the workspace's task 91hkcb8qbn5c): TheorySnap's service allowed `* *` in its config, which came after
+  // the built-in agents' own rules: its planner's general started four generals, and its explorers were offered edits.
+  it.effect("keeps a built-in agent's own denies under a global allow", () =>
+    Effect.gen(function* () {
+      const agents = yield* Agent.Service
+      yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agents) }))
+      yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+        Effect.provide(
+          Config.testLayer([
+            new Document({
+              type: "document",
+              info: decode({ permissions: [{ action: "*", resource: "*", effect: "allow" }] }),
+            }),
+          ]),
+        ),
+      )
+      const rules = (id: string) => agents.get(Agent.ID.make(id)).pipe(Effect.map((agent) => agent?.permissions ?? []))
+
+      const general = yield* rules("general")
+      expect(Permission.evaluate("subagent", "general", general).effect).toBe("deny")
+      expect(Permission.evaluate("question", "*", general).effect).toBe("deny")
+      expect(Permission.evaluate("edit", "src/index.ts", general).effect).toBe("allow")
+      const explore = yield* rules("explore")
+      expect(Permission.evaluate("edit", "src/index.ts", explore).effect).toBe("deny")
+      expect(Permission.evaluate("subagent", "general", explore).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "git log -5", explore).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "ls", yield* rules("title")).effect).toBe("deny")
+      expect(Permission.evaluate("edit", "src/index.ts", yield* rules("summary")).effect).toBe("deny")
+    }),
+  )
+
+  it.effect("lets rules written for a built-in agent lift its own denies", () =>
+    Effect.gen(function* () {
+      const agents = yield* Agent.Service
+      yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agents) }))
+      yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+        Effect.provide(
+          Config.testLayer([
+            new Document({
+              type: "document",
+              info: decode({
+                permissions: [{ action: "*", resource: "*", effect: "allow" }],
+                agents: { general: { permissions: [{ action: "subagent", resource: "explore", effect: "allow" }] } },
+              }),
+            }),
+          ]),
+        ),
+      )
+      const general = (yield* agents.get(Agent.ID.make("general")))?.permissions ?? []
+      expect(Permission.evaluate("subagent", "explore", general).effect).toBe("allow")
+      expect(Permission.evaluate("subagent", "general", general).effect).toBe("deny")
+    }),
+  )
+
+  // What already holds, and must go on holding: a role file's own deny comes after the global rules, and a global deny
+  // still binds a built-in agent's allow.
+  it.effect("keeps a role's own deny under a global allow, and a global deny over a built-in agent's allow", () =>
+    Effect.gen(function* () {
+      const agents = yield* Agent.Service
+      yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agents) }))
+      yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+        Effect.provide(
+          Config.testLayer([
+            new Document({
+              type: "document",
+              info: decode({
+                permissions: [
+                  { action: "*", resource: "*", effect: "allow" },
+                  { action: "read", resource: "*.pem", effect: "deny" },
+                  { action: "webfetch", resource: "*", effect: "ask" },
+                ],
+                agents: {
+                  stager: { mode: "all", permissions: [{ action: "subagent", resource: "*", effect: "deny" }] },
+                },
+              }),
+            }),
+          ]),
+        ),
+      )
+      const rules = (id: string) => agents.get(Agent.ID.make(id)).pipe(Effect.map((agent) => agent?.permissions ?? []))
+
+      expect(Permission.evaluate("subagent", "stager", yield* rules("stager")).effect).toBe("deny")
+      const explore = yield* rules("explore")
+      expect(Permission.evaluate("read", "key.pem", explore).effect).toBe("deny")
+      expect(Permission.evaluate("read", "src/index.ts", explore).effect).toBe("allow")
+      expect(Permission.evaluate("webfetch", "https://example.com", explore).effect).toBe("ask")
+    }),
+  )
+
   it.effect("maps configured agent fields and preserves an unspecified model variant", () =>
     Effect.gen(function* () {
       const agents = yield* Agent.Service

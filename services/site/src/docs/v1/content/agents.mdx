@@ -68,7 +68,7 @@ By default, Plan:
 
 With `OPENCODE_EXPERIMENTAL_PLAN_MODE` enabled, Plan saves its plan to `.opencode/plans/` for Git projects, or to the `plans/` directory under OpenCode's data directory otherwise.
 
-Plan's defaults are applied before your top-level `permission` config, and the last matching rule wins. A global rule such as `"edit": "allow"` or `"*": "allow"` therefore also applies to Plan. To deny all file edits and require approval for its commands, set its permissions directly:
+Plan's own denies hold whatever your top-level `permission` config allows: a global rule such as `"edit": "allow"` or `"*": "allow"` doesn't let Plan edit project files, while a global deny or ask still applies to it. To change what Plan may do, such as requiring approval for its commands, set its permissions directly:
 
 ```json title="opencode.json"
 {

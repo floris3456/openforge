@@ -20,6 +20,7 @@ import { Mime } from "../mime.js"
 import { Plugin } from "../plugin/service.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { Skill } from "../skill.js"
+import { SkillParts } from "../skill/parts.js"
 import { SessionBlob } from "./blob.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { AttachmentError, SkillNotFoundError } from "./error.js"
@@ -79,11 +80,11 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
         if (!skill) return yield* new SkillNotFoundError({ skill: attachment.id })
         prepared.set(skill.id, skill.name)
         const content = yield* skillService.instructions(skill.id)
-        const files = yield* skillService.files(skill.id)
         return {
           id: skill.id,
           name: skill.name,
-          text: (yield* Skill.prepare(fs, { ...skill, content }, files).pipe(Effect.orDie)).output,
+          // openforge: a skill in parts comes as its core with the index of its parts (SkillParts).
+          text: (yield* SkillParts.prepare(fs, skillService, { ...skill, content }).pipe(Effect.orDie)).output,
           mention: attachment.mention,
         }
       }),

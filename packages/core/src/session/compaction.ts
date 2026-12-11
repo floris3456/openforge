@@ -18,6 +18,7 @@ import { applyCachePolicy, EventLoop, type StreamOptions } from "@opencode/ai/ro
 import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { FSUtil } from "@opencode/util/fs-util"
 import { Cause, Clock, Context, DateTime, Effect, Exit, Fiber, Layer, Result, Scope, Stream } from "effect"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
@@ -31,9 +32,11 @@ import { Model } from "../model.js"
 import { PacerAnswers } from "../pacer/answers.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerSummaries } from "../pacer/summaries.js"
+import { Skill } from "../skill.js"
 import { State } from "../state.js"
 import { Token } from "../util/token.js"
 import { SessionCompactionBackground } from "./compaction-background.js"
+import { SessionCompactionSkills } from "./compaction-skills.js"
 import { SessionCompactionSubagents } from "./compaction-subagents.js"
 import type { SessionContext } from "./context.js"
 import { SessionEvent } from "./event.js"
@@ -345,6 +348,8 @@ export const layer = Layer.effect(
     const summaries = yield* PacerSummaries.Service
     const endpoints = yield* PacerEndpoint.Service
     const store = yield* SessionStore.Service
+    const skills = yield* Skill.Service
+    const fs = yield* FSUtil.Service
 
     const scope = yield* Scope.Scope
     const precomputed = new Map<SessionContext.Loaded["session"]["id"], Precomputed>()
@@ -1309,7 +1314,11 @@ export const layer = Layer.effect(
             background: yield* SessionCompactionBackground.collect(jobs, sessionID),
           }
         : {}
-      const listed = Object.fromEntries(Object.entries(lists).filter(([, items]) => items.length > 0))
+      // openforge: the cores of the skills the chat opened since the summary before come back after this one.
+      const cores = yield* SessionCompactionSkills.collect(fs, skills, context.messages)
+      const listed = Object.fromEntries(
+        Object.entries({ ...lists, [SessionCompactionSkills.KEY]: cores }).filter(([, items]) => items.length > 0),
+      )
       const metadata = Object.keys(listed).length > 0 ? { ...listed, ...outcome.metadata } : outcome.metadata
 
       yield* bus.publish(
@@ -1372,6 +1381,8 @@ export const node = makeLocationNode({
     SessionModelRequest.node,
     SessionRunnerModel.node,
     SessionStore.node,
+    Skill.node,
+    FSUtil.node,
   ],
 })
 

@@ -50,7 +50,7 @@ import { Provider } from "@opencode/core/provider"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Money } from "@opencode/schema/money"
-import { Skill } from "@opencode/schema/skill"
+import { Skill } from "@opencode/core/skill"
 import { Shell } from "@opencode/schema/shell"
 import { DateTime, Deferred, Effect, Fiber, Layer, Schema, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
@@ -127,6 +127,7 @@ const layer = AppNodeBuilder.build(
     SessionCompaction.node,
     SessionModelRequest.node,
     PluginHooks.node,
+    Skill.node,
   ]),
   [
     Bus.node.replace(Bus.configured({ persist: true })),
@@ -2453,5 +2454,103 @@ flagged.effect("a fork drops the subagents and background jobs its parent's chec
     })
     expect(forked?.metadata).not.toHaveProperty("subagents")
     expect(forked?.metadata).not.toHaveProperty("background")
+  }),
+)
+
+// openforge (workspace spec `docs/specs/skills-after-summary.md`, point 3): after a summary, the core of each skill
+// the chat opened since the summary before comes back once; its parts stay out.
+const cards = Skill.Info.make({
+  id: Skill.ID.make("cards"),
+  name: Skill.Name.make("cards"),
+  path: AbsolutePath.make(Skill.uri("cards", Skill.manifest)),
+  content: "Check every card in this order.",
+})
+const review = Skill.Info.make({
+  id: Skill.ID.make("review"),
+  name: Skill.Name.make("review"),
+  path: AbsolutePath.make(Skill.uri("review", Skill.manifest)),
+  content: "Review in three passes.",
+})
+
+/** A completed call of the skill tool, with the metadata it records. */
+const skillCall = (id: string, metadata: Record<string, string>) =>
+  Schema.decodeUnknownSync(SessionMessage.Assistant)({
+    id: SessionMessage.ID.create(),
+    type: "assistant",
+    agent: Agent.defaultID,
+    model: { id: "summary-model", providerID: "test" },
+    content: [
+      {
+        type: "tool",
+        id: `call_${id}`,
+        name: "skill",
+        state: { status: "completed", input: { id }, content: [{ type: "text", text: `Loaded ${id}` }], metadata },
+        time: { created: 0 },
+      },
+    ],
+    time: { created: 0, completed: 1 },
+  })
+
+const checkpointText = (message: SessionMessage.Info | undefined) =>
+  message
+    ? toLLMMessages([message], resolved.ref)
+        .map((item) => JSON.stringify(item.content))
+        .join("")
+    : ""
+
+it.effect("after a summary the core of each skill opened since the summary before comes back once, not its parts", () =>
+  Effect.gen(function* () {
+    const skills = yield* Skill.Service
+    const store = yield* SessionStore.Service
+    yield* skills.transform((editor) => {
+      editor.add(cards, { "parts/readable.md": "---\ndescription: How a card reads aloud\n---\nRead it aloud." })
+      editor.add(review)
+    })
+    const session = yield* insertSession(Session.ID.make("ses_skills_put_back"))
+    const messages = [
+      {
+        ...textUser("Check the cards"),
+        skills: [{ id: review.id, name: review.name, text: "Review in three passes." }],
+      },
+      skillCall("cards/readable", { name: "cards", id: "cards", part: "readable", directory: "skill://cards" }),
+      skillCall("cards", { name: "cards", id: "cards", directory: "skill://cards" }),
+      reply("Checked."),
+    ]
+    yield* storeMessages(session.id, messages)
+    expect(yield* compactManually(session, messages)).toEqual({ status: "completed" })
+
+    const [checkpoint] = yield* store.context(session.id)
+    expect(checkpoint?.metadata?.skills).toMatchObject([{ id: "review" }, { id: "cards" }])
+    const text = checkpointText(checkpoint)
+    expect(text).toContain("Check every card in this order.")
+    expect(text).toContain("- readable: How a card reads aloud")
+    expect(text).toContain("Review in three passes.")
+    expect(text).not.toContain("Read it aloud.")
+    expect(text.split("Check every card in this order.")).toHaveLength(2)
+
+    // Stored with the checkpoint, so the chat's requests after it send the same bytes even when the skill changes.
+    yield* skills.transform((editor) => editor.update("cards", (skill) => void (skill.content = "Changed.")))
+    const [again] = yield* store.context(session.id)
+    expect(checkpointText(again)).toBe(text)
+
+    // Nothing opened since that summary: the next one puts no core back, and the one it put back doesn't count.
+    const next = [checkpoint, textUser("Go on"), reply("Done.")]
+    expect(yield* compactManually(session, next)).toEqual({ status: "completed" })
+    const [second] = yield* store.context(session.id)
+    expect(second?.id).not.toBe(checkpoint?.id)
+    expect(second?.metadata).not.toHaveProperty("skills")
+    expect(checkpointText(second)).not.toContain("<skill_content")
+  }),
+)
+
+it.effect("a summary after no skill load puts nothing back", () =>
+  Effect.gen(function* () {
+    const session = yield* insertSession(Session.ID.make("ses_skills_none"))
+    const messages = [textUser("Question"), reply("Answer.")]
+    yield* storeMessages(session.id, messages)
+    expect(yield* compactManually(session, messages)).toEqual({ status: "completed" })
+    const [checkpoint] = yield* SessionStore.Service.use((store) => store.context(session.id))
+    expect(checkpoint?.metadata).not.toHaveProperty("skills")
+    expect(checkpointText(checkpoint)).not.toContain("<skill_content")
   }),
 )

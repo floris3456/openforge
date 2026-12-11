@@ -5,12 +5,16 @@ import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Schema } from "effect"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Skill } from "../../skill.js"
+import { SkillParts } from "../../skill/parts.js"
 import { Permission } from "../../permission.js"
 
 export const name = "skill"
 
 export const Input = Schema.Struct({
-  id: Skill.ID.annotate({ description: "The ID of an available skill or a skill explicitly referenced by the user" }),
+  id: Skill.ID.annotate({
+    description:
+      "The ID of an available skill or a skill explicitly referenced by the user, or <skill>/<part> for one of its parts",
+  }),
 })
 
 export const Output = Schema.Struct({
@@ -44,27 +48,43 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
-              const skill = yield* skills
-                .resolve(input.id)
-                .pipe(Effect.mapError((error) => unableToLoad(input.id, error)))
-              if (!skill) return yield* unableToLoad(input.id)
-              return yield* Effect.gen(function* () {
+              // openforge: `<skill>/<part>` loads one part of a skill (SkillParts), under the skill's permission.
+              const target = yield* SkillParts.find(skills, input.id).pipe(
+                Effect.mapError((error) => unableToLoad(input.id, error)),
+              )
+              if (!target) return yield* unableToLoad(input.id)
+              const skill = target.skill
+              const loaded = yield* Effect.gen(function* () {
                 yield* permission.assert({
                   action: name,
                   ...(yield* skills.approval(skill.id)),
                   ...Permission.invocation(context),
                 })
-                const { directory, output: content } = yield* Skill.prepare(
-                  fs,
-                  { ...skill, content: yield* skills.instructions(skill.id) },
-                  yield* skills.files(skill.id),
+                if (target.part === undefined)
+                  return yield* SkillParts.prepare(fs, skills, {
+                    ...skill,
+                    content: yield* skills.instructions(skill.id),
+                  })
+                return (
+                  (yield* SkillParts.load(fs, skills, skill, target.part)) ?? {
+                    missing: yield* SkillParts.list(fs, skills, skill),
+                  }
                 )
-                return {
-                  output: { directory, content },
-                  content,
-                  metadata: { name: skill.name, directory },
-                }
               }).pipe(Effect.mapError((error) => unableToLoad(input.id, error)))
+              if ("missing" in loaded)
+                return yield* new ToolFailure({ message: SkillParts.missing(skill, target.part ?? "", loaded.missing) })
+              const directory = loaded.directory
+              const content = loaded.output
+              return {
+                output: { directory, content },
+                content,
+                metadata: {
+                  name: skill.name,
+                  id: skill.id,
+                  directory,
+                  ...(target.part === undefined ? {} : { part: target.part }),
+                },
+              }
             }),
         }),
       )

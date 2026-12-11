@@ -167,6 +167,7 @@ export const toolInput = Schema.decodeUnknownSync(
 export const toolMetadata = Schema.decodeUnknownSync(
   Schema.Struct({
     name: optional(Schema.String),
+    part: optional(Schema.String),
     provider: optional(Schema.String),
     sessionID: optional(Schema.String),
     command: optional(Schema.String),
@@ -273,6 +274,8 @@ function readArgs(input: ToolInput) {
 }
 
 function skillToolName(input: ToolInput, metadata: ToolMetadata) {
+  // openforge: a call that loaded one part of a skill names it (workspace spec `docs/specs/skills-after-summary.md`).
+  if (metadata.name && metadata.part) return `${metadata.name} · ${metadata.part}`
   return metadata.name ?? input.id ?? input.name
 }
 

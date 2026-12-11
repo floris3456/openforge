@@ -53,8 +53,20 @@ export function createSidebarWidth(props: {
 }) {
   const state = useSidebarState()
   // The width last kept here, until the store has it: a press while the previous one is still being written must not
-  // see the store's older width, nor bring it back on screen.
+  // see the store's older width, nor bring it back on screen. The writes go one after another, in the order of the
+  // presses: the storage's file lock lets a later one in first.
   const [kept, setKept] = createSignal<{ sessionID: string; width: number }>()
+  let writes = Promise.resolve()
+  const keep = (width: number) => {
+    const change = { sessionID: props.sessionID(), width }
+    setKept(change)
+    writes = writes
+      .then(() => state.set(change.sessionID, { width }))
+      .catch((error) => console.error("Failed to keep the sidebar's width", error))
+      .finally(() => {
+        if (kept() === change) setKept(undefined)
+      })
+  }
   const resize = createPaneResize({
     value: () => {
       const width = kept()
@@ -64,16 +76,9 @@ export function createSidebarWidth(props: {
     clamp: (width) => clampSidebarWidth(width, props.available()),
     fromMouse: (event) => props.columns() - event.x - 1,
     contains: (event, width) => event.x >= props.columns() - width - 1 && event.x <= props.columns() - width,
-    onCommit: (width) => {
-      const change = { sessionID: props.sessionID(), width }
-      setKept(change)
-      void state
-        .set(change.sessionID, { width })
-        .catch((error) => console.error("Failed to keep the sidebar's width", error))
-        .finally(() => {
-          if (kept() === change) setKept(undefined)
-        })
-    },
+    onCommit: keep,
+    // The default as set, as a narrow window shows a wider width it keeps: a wider window shows it whole.
+    onReset: () => keep(SESSION_SIDEBAR_WIDTH),
   })
   const [keys, setKeys] = createSignal(false)
   const keymap = Keymap.use()

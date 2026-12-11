@@ -8,6 +8,8 @@ export function createPaneResize(options: {
   fromMouse: (event: MouseEvent) => number
   contains: (event: MouseEvent, size: number) => boolean
   onCommit: (size: number) => void
+  /** Puts the default back on a double click, in place of keeping it as the window clamps it. */
+  onReset?: () => void
 }) {
   const [preferredSize, setPreferredSize] = createSignal(options.value())
   const [hovered, setHovered] = createSignal(false)
@@ -55,7 +57,8 @@ export function createPaneResize(options: {
         lastBoundaryClick = 0
         setResizing(false)
         setHovered(false)
-        commit(options.defaultValue())
+        if (options.onReset) options.onReset()
+        else commit(options.defaultValue())
         event.preventDefault()
         event.stopPropagation()
         return

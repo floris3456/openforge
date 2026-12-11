@@ -220,6 +220,14 @@ describe("the sidebar's edge", () => {
     expect(stored(state.path).sessions[PARENT.id]?.width).toBe(72)
     setup.resize(200, 30)
     await width(setup, 72)
+    // A double click in the narrow window puts the default back as set, so a wider window shows it whole.
+    setup.resize(80, 30)
+    await width(setup, 36)
+    await setup.mockMouse.doubleClick(edge(setup, 36), 10)
+    await until(() => stored(state.path).sessions[PARENT.id]?.width === 42, 5_000, "the default stored as set")
+    expect(drawn(setup)).toBe(36)
+    setup.resize(200, 30)
+    await width(setup, 42)
   })
 })
 

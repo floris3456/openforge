@@ -303,6 +303,24 @@ describe("Ctrl+X Shift+B", () => {
     )
   })
 
+  test("a click elsewhere ends it with the width kept", async () => {
+    await using state = await tmpdir()
+    await using setup = await window({ state: state.path, sessionID: FRESH.id })
+    await width(setup, 42)
+    resize(setup)
+    setup.mockInput.pressArrow("left")
+    await width(setup, 44)
+    expect(setup.captureCharFrame()).toContain(HINT)
+    await setup.mockMouse.click(20, 10)
+    await within(
+      () => !setup.captureCharFrame().includes(HINT),
+      5_000,
+      () => `the hint stayed:\n${setup.captureCharFrame()}`,
+    )
+    await until(() => stored(state.path).sessions[FRESH.id]?.width === 44, 5_000, "the width kept")
+    expect(drawn(setup)).toBe(44)
+  })
+
   test("in a subagent's chat, the composer's line of hints says it, and ← → resize instead of switching its tabs", async () => {
     await using state = await tmpdir()
     await using setup = await window({ state: state.path, sessionID: CHILD.id })

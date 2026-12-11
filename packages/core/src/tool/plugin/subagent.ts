@@ -101,7 +101,7 @@ export const Plugin = {
     const continuity = yield* SessionContinuity.Service
     const held = yield* MemoryHeld.Service
     const catalogs = yield* PacerModels.Service
-    const caps = SubagentCaps.make({ sessions, jobs })
+    const caps = yield* SubagentCaps.Service
 
     // A foreground call starts the child as a job it waits for. The wait survives a stop: the child rests and resumes
     // itself, and the rerun of this call waits for it again.

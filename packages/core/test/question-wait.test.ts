@@ -2,6 +2,7 @@ import { describe, expect } from "bun:test"
 import fs from "fs"
 import path from "path"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
+import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { eq } from "drizzle-orm"
 import { Context, Deferred, Effect, Exit, Layer, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
@@ -93,6 +94,7 @@ const plugins = makeLocationNode({
     MemoryHeld.node,
     PacerModels.node,
     SubagentEnded.node,
+    SubagentCaps.node,
     Tool.node,
     PluginHooks.node,
     SessionContinuity.node,

@@ -111,6 +111,7 @@ export const catalogOf = (
                   identities: options.identities ?? false,
                   badges: options.badges ?? false,
                   news: false,
+                  newsHeld: false,
                   rules: options.rules ?? false,
                 },
               }

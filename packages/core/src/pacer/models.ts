@@ -159,6 +159,12 @@ export interface Memory {
    */
   readonly news: boolean
   /**
+   * Whether a claim of a chat's news with `{"agents": false}` answers only the news no agent caused, the person's
+   * verdict among it (workspace spec `docs/specs/nested-agents.md`, section 2): while a subagent's parent has no free
+   * place for it, the connection claims so, and claims nothing from a server without it (`SubagentCaps.wake`).
+   */
+  readonly newsHeld: boolean
+  /**
    * Whether the server keeps a project's standing rules and takes them posted from another project by a key the owner
    * switched on (workspace spec `docs/specs/standing-rules.md`, section 6): `PacerInspect` relays `openforge cpp rule`'s
    * writes only then.
@@ -347,6 +353,7 @@ const MemoryBlock = Schema.Struct({
   identities: Schema.optional(Schema.Unknown),
   badges: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
+  news_held: Schema.optional(Schema.Unknown),
   rules: Schema.optional(Schema.Unknown),
 })
 const decodeMemory = Schema.decodeUnknownOption(MemoryBlock)
@@ -549,6 +556,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           identities: memory.identities === true,
           badges: memory.badges === true,
           news: memory.news === true,
+          newsHeld: memory.news === true && memory.news_held === true,
           rules: memory.rules === true,
         },
       }),

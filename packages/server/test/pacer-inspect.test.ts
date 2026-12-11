@@ -70,6 +70,7 @@ const catalog = (inspect: boolean): PacerModels.Catalog => ({
       identities: false,
       badges: false,
       news: false,
+      newsHeld: false,
       rules: inspect,
     },
   },

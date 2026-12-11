@@ -37,6 +37,7 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
+import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { MemoryHeld } from "@opencode/core/memory/held"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { MemoryClient } from "@opencode/core/memory/client"
@@ -158,6 +159,7 @@ const subagentPluginSupervisor = makeLocationNode({
     MemoryHeld.node,
     PacerModels.node,
     SubagentEnded.node,
+    SubagentCaps.node,
     Tool.node,
     PluginHooks.node,
     SessionContinuity.node,
@@ -172,6 +174,7 @@ const nodes = LayerNode.group([
   SessionExecution.node,
   LocationServiceMap.node,
   SessionStore.node,
+  SubagentCaps.node,
 ])
 const replacements = [
   SessionExecution.node.replace(executionNode),
@@ -1951,23 +1954,75 @@ describe("SubagentTool caps", () => {
     }).pipe(Effect.scoped),
   )
 
-  it.live("news waking that idle stager runs it: the caps never hold a wake", () =>
+  // The workspace's task d1nf3z10qxkw (TheorySnap's issue 8ahn19y669tx): a worker woke from a board notice past its
+  // lead's cap. The connection wakes a chat with its news through `SubagentCaps.wake`, which tells it whether there is
+  // room: without, it claims only the news no agent caused (the person's verdict, which wakes it at once).
+  it.live("news waking that idle stager waits while three work, one wake a chat, and runs once one ends", () =>
     Effect.gen(function* () {
       const fixture = yield* capsFixture({ roles: { stager: 3 } }, ["Stage 1", "Stage 2", "Stage 3", "Idle stage"], 3)
       const idle = fixture.children[3]!
+      const caps = yield* SubagentCaps.Service
+      const bus = yield* Bus.Service
       woken.length = 0
-      yield* PacerNews.admit(fixture.sessions, idle.id, [
-        {
-          id: "news-caps",
-          kind: "denied",
-          task: "t1",
-          summary: "Your hand-in was denied",
-          text: "The board's news for this chat (CLIProxyPacer, not the person):\n- [t1] was denied.",
-        },
+      const told: Array<[string, boolean]> = []
+      const admit =
+        (name: string): SubagentCaps.Admit =>
+        (room) =>
+          Effect.sync(() => void told.push([name, room])).pipe(
+            Effect.andThen(
+              room
+                ? PacerNews.admit(fixture.sessions, idle.id, [
+                    {
+                      id: `news-${name}`,
+                      kind: "note",
+                      task: "t1",
+                      summary: "A note on task t1",
+                      text: "The board's news for this chat (CLIProxyPacer, not the person):\n- lead wrote on your task [t1] 'Stage': \"too dark\".",
+                    },
+                  ])
+                : Effect.void,
+            ),
+            Effect.orDie,
+          )
+      yield* caps.wake(idle.id, admit("first"))
+      yield* caps.wake(idle.id, admit("second"))
+      expect(told).toEqual([
+        ["first", false],
+        ["second", false],
       ])
+      expect(woken).not.toContain(idle.id)
+      expect(yield* fixture.sessions.inbox(idle.id)).toEqual([])
+
+      // One ends: once its run is over a place frees, and the wake waiting, the newer, runs with it.
+      working.delete(fixture.children[0]!.id)
+      yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: fixture.children[0]!.id })
+      yield* poll("the wake waiting run", () => told.length === 3)
+      expect(told[2]).toEqual(["second", true])
       expect(woken).toContain(idle.id)
       expect((yield* fixture.sessions.inbox(idle.id)).map((item) => String(item.id))).toEqual([
-        "msg_pacer_news_news-caps",
+        "msg_pacer_news_news-second",
+      ])
+      // A wake of a stager that works joins its run, at once, while three work.
+      working.add(idle.id)
+      yield* caps.wake(fixture.children[1]!.id, admit("working"))
+      expect(told[3]).toEqual(["working", true])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("a wake of a chat that is no subagent, or whose parent has no caps, runs at once", () =>
+    Effect.gen(function* () {
+      const fixture = yield* capsFixture({}, ["Stage 1", "Stage 2"], 2)
+      const caps = yield* SubagentCaps.Service
+      const told: Array<[string, boolean]> = []
+      const admit =
+        (name: string): SubagentCaps.Admit =>
+        (room) =>
+          Effect.sync(() => void told.push([name, room]))
+      yield* caps.wake(fixture.lead.id, admit("lead"))
+      yield* caps.wake(fixture.children[0]!.id, admit("stager"))
+      expect(told).toEqual([
+        ["lead", true],
+        ["stager", true],
       ])
     }).pipe(Effect.scoped),
   )

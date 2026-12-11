@@ -4,6 +4,7 @@ import { MemoryHeld } from "@opencode/core/memory/held"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
+import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import path from "path"
 import { LanguageModel } from "@opencode/ai/effect"
 import type { LLMClientService } from "@opencode/ai/effect"
@@ -87,6 +88,7 @@ const pluginSupervisor = makeLocationNode({
     MemoryHeld.node,
     PacerModels.node,
     SubagentEnded.node,
+    SubagentCaps.node,
     SessionContinuity.node,
     Tool.node,
   ],

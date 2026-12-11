@@ -25,6 +25,8 @@ export async function createAppFixture(
     /** Custom themes in the global themes folder, by name, there before the app reads it. */
     themes?: Record<string, unknown>
     clipboard?: TuiInput["clipboard"]
+    /** What the server answers a WebSocket upgrade with, such as a docked terminal's connection. */
+    websocket?: Bun.WebSocketHandler<undefined>
   } = {},
 ) {
   const { run } = await import("../../src/app")
@@ -53,7 +55,15 @@ export async function createAppFixture(
     experimental: { "new-designs": false, ...base.experimental },
     theme: { name: "opencode-classic", ...base.theme },
   })
-  const server = Bun.serve({ port: 0, fetch: (request) => calls.fetch(request) })
+  const websocket = input.websocket
+  const server = websocket
+    ? Bun.serve({
+        port: 0,
+        idleTimeout: 0,
+        fetch: (request, server) => (server.upgrade(request) ? undefined : calls.fetch(request)),
+        websocket,
+      })
+    : Bun.serve({ port: 0, fetch: (request) => calls.fetch(request) })
   const task = Effect.runPromise(
     run({
       app: { name: "test", version: "test", channel: "test" },

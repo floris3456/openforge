@@ -158,21 +158,24 @@ The retired `diff.toggle`, `diff.expand`, `diff.expand_all`, `diff.collapse`, an
 
 ## Appearance and navigation
 
-| ID                         | Default         | Description                              |
-| -------------------------- | --------------- | ---------------------------------------- |
-| `prompt.editor`            | `<leader>e`     | Open external editor                     |
-| `theme.switch`             | `none`          | List available themes                    |
-| `theme.switch_mode`        | `none`          | Switch between light and dark theme mode |
-| `theme.mode.lock`          | `none`          | Lock or unlock theme mode                |
-| `session.sidebar.toggle`   | `<leader>b`     | Toggle sidebar                           |
-| `pane.focus.left`          | `<leader>left`  | Focus session pane                       |
-| `pane.focus.right`         | `<leader>right` | Focus right pane                         |
-| `terminal.select`          | `<leader>down`  | Select terminal                          |
-| `terminal.toggle`          | `<leader>t`     | Toggle terminal pane                     |
-| `terminal.close`           | `<leader>up`    | Close terminal pane                      |
-| `session.toggle.scrollbar` | `none`          | Toggle session scrollbar                 |
-| `opencode.status`          | `<leader>s`     | View status                              |
-| `opencode.debug`           | `none`          | View debug info                          |
+| ID                         | Default           | Description                              |
+| -------------------------- | ----------------- | ---------------------------------------- |
+| `prompt.editor`            | `<leader>e`       | Open external editor                     |
+| `theme.switch`             | `none`            | List available themes                    |
+| `theme.switch_mode`        | `none`            | Switch between light and dark theme mode |
+| `theme.mode.lock`          | `none`            | Lock or unlock theme mode                |
+| `session.sidebar.toggle`   | `<leader>b`       | Toggle sidebar                           |
+| `session.sidebar.resize`   | `<leader>shift+b` | Resize sidebar                           |
+| `pane.focus.left`          | `<leader>left`    | Focus session pane                       |
+| `pane.focus.right`         | `<leader>right`   | Focus right pane                         |
+| `terminal.select`          | `<leader>down`    | Select terminal                          |
+| `terminal.toggle`          | `<leader>t`       | Toggle terminal pane                     |
+| `terminal.close`           | `<leader>up`      | Close terminal pane                      |
+| `session.toggle.scrollbar` | `none`            | Toggle session scrollbar                 |
+| `opencode.status`          | `<leader>s`       | View status                              |
+| `opencode.debug`           | `none`            | View debug info                          |
+
+Drag the sidebar's left edge to change its width, or press `<leader>shift+b` and then `←` to widen it and `→` to narrow it. `Enter` or `Esc` ends the resize, and the width is kept either way. A double click on the edge puts the default width back. Each chat keeps its own width on this computer. A subagent's chat opens as wide as its lead's, and a new chat opens at the width you set last.
 
 ## Sessions
 

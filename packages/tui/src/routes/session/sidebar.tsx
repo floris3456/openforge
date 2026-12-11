@@ -10,12 +10,12 @@ import { TextAttributes } from "@opentui/core"
 import "../../component/title-shimmer"
 
 import { getScrollAcceleration } from "../../util/scroll"
-import { SESSION_SIDEBAR_WIDTH } from "../../ui/layout"
 import { PacerUsage } from "../../pacer/usage"
 import { useTitleColour } from "../../pacer/title-colour"
 import { sidebarModel } from "./sidebar-model"
 
-export function Sidebar(props: { sessionID: string }) {
+/** `width`: the columns it is shown at (component/sidebar-width.tsx). */
+export function Sidebar(props: { sessionID: string; width: number }) {
   const data = useData()
   const local = useLocal()
   const theme = useTheme()
@@ -36,7 +36,7 @@ export function Sidebar(props: { sessionID: string }) {
     <Show when={session()}>
       <box
         backgroundColor={theme.background.raised.base}
-        width={SESSION_SIDEBAR_WIDTH}
+        width={props.width}
         height="100%"
         paddingTop={1}
         paddingBottom={1}

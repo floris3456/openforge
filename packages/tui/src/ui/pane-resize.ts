@@ -44,6 +44,8 @@ export function createPaneResize(options: {
     size,
     hovered,
     resizing,
+    /** Sets and keeps a size, clamped, as the end of a drag does: a resize by keys. */
+    commit,
     onMouseOver: () => setHovered(true),
     onMouseOut: () => setHovered(false),
     onMouseDown: (event: MouseEvent) => {

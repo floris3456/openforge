@@ -77,6 +77,7 @@ import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
 import { createModelHold } from "./model-hold"
 import { limitLabel, useUsageLimits } from "../usage"
+import { useSidebarResizing } from "../sidebar-width"
 
 export type PromptProps = {
   sessionID?: string
@@ -1765,6 +1766,7 @@ export function Prompt(props: PromptProps) {
     const branch = data.location.vcs.info(location)?.branch.current
     return branch ? `${directory}:${branch}` : directory
   })
+  const sidebarResizing = useSidebarResizing()
   const machineNotice = useMachineNotice(
     () =>
       (props.sessionID ? data.session.get(props.sessionID)?.location : (currentLocation.ref ?? data.location.default()))
@@ -2057,6 +2059,18 @@ export function Prompt(props: PromptProps) {
                 }}
               >
                 <Switch>
+                  <Match when={sidebarResizing()}>
+                    <text
+                      id="prompt.footer.sidebar-resize"
+                      fg={theme.text.base}
+                      wrapMode="none"
+                      truncate
+                      flexShrink={1}
+                    >
+                      ← →<span style={{ fg: theme.text.muted }}> width · </span>Enter or Esc
+                      <span style={{ fg: theme.text.muted }}> done</span>
+                    </text>
+                  </Match>
                   <Match when={machineNotice()}>
                     {(notice) => (
                       <text

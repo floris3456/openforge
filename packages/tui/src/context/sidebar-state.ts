@@ -4,20 +4,28 @@ import { useClient } from "./client"
 import { useData } from "./data"
 import { useEvent } from "./event"
 import { useStorage } from "./storage"
+import { SESSION_SIDEBAR_WIDTH } from "../ui/layout"
 
-// openforge: the sidebar's visibility and the state of its sections belong to the chat they were changed in, kept in
-// the TUI's client-local storage by session ID, which every TUI window of the machine shares. A chat without its own
-// state follows its root chat's; then the Sidebar setting is the visibility's default, and open the sections'.
+// openforge: the sidebar's visibility, its width and the state of its sections belong to the chat they were changed
+// in, kept in the TUI's client-local storage by session ID, which every TUI window of the machine shares. A chat
+// without its own state follows its root chat's; then the Sidebar setting is the visibility's default, the width last
+// set on this client the width's, and open the sections'.
 
 type Chat = {
   sidebar?: "auto" | "hide"
+  /** The sidebar's width in columns, as set: the window may show it narrower (workspace spec sidebar-width). */
+  width?: number
   /** Whether the Todo section is unfolded. */
   todo?: boolean
   /** Whether the MCP section is unfolded. */
   mcp?: boolean
 }
 
-type State = { sessions: Record<string, Chat> }
+type State = {
+  sessions: Record<string, Chat>
+  /** The width last set in any chat on this client: a chat with no width of its own, nor its root chat, opens at it. */
+  width?: number
+}
 
 function useStore() {
   return useStorage().store<State>("session-sidebar", { initial: { sessions: {} } })
@@ -31,10 +39,13 @@ export function useSidebarState() {
   return {
     /** The chat's own visibility, else its root chat's; undefined leaves it to the Sidebar setting. */
     sidebar: (sessionID: string) => own(sessionID, "sidebar"),
+    /** The chat's own width, else its root chat's, else the width last set on this client, else the default. */
+    width: (sessionID: string) => own(sessionID, "width") ?? store.width ?? SESSION_SIDEBAR_WIDTH,
     open: (sessionID: string, section: "todo" | "mcp") => own(sessionID, section) ?? true,
     set: (sessionID: string, change: Chat) =>
       update((draft) => {
         draft.sessions[sessionID] = { ...draft.sessions[sessionID], ...change }
+        if (change.width !== undefined) draft.width = change.width
       }),
   }
 }

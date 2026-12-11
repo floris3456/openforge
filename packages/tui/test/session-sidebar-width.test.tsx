@@ -14,10 +14,13 @@ import { until, within } from "./fixture/wait"
 // chat without its own taking its root chat's, then the width last set on this client; 30 to 72 columns, and the
 // session keeps at least its 44.
 
+const location = { directory, project: { id: "proj_test", directory, canonical: directory } }
 const session = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo => ({
   id,
   projectID: "proj_test",
   location: { directory },
+  agent: "build",
+  model: { providerID: "fixture", id: "model" },
   cost: 0,
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   time: { created: 1, updated: 2 },
@@ -51,6 +54,8 @@ const PTY_TEXT = "Terminal ready"
 /** A TUI window on `sessionID`, its client-local storage in `state` (shared by every window and restart of a test). */
 async function window(input: { state: string; sessionID: string; width?: number; terminal?: boolean }) {
   const width = input.width ?? WIDE
+  // What the prompt sent: a resize's Enter must send nothing.
+  const sent: string[] = []
   const setup = await createAppFixture({
     width,
     height: 30,
@@ -58,6 +63,16 @@ async function window(input: { state: string; sessionID: string; width?: number;
     config: { animations: false, tabs: { mode: "off" } },
     args: { sessionID: input.sessionID },
     fetch: (url, request) => {
+      if (url.pathname.endsWith("/prompt")) {
+        sent.push(url.pathname)
+        return json({ data: {} })
+      }
+      // A model the prompt can send with, so an Enter that reached it would send.
+      if (url.pathname === "/api/agent")
+        return json({ location, data: [{ id: "build", mode: "primary", hidden: false, permissions: [] }] })
+      if (url.pathname === "/api/model")
+        return json({ location, data: [{ id: "model", providerID: "fixture", name: "Model", variants: [] }] })
+      if (url.pathname === "/api/provider") return json({ location, data: [{ id: "fixture", name: "Fixture" }] })
       const known = CHATS.find((item) => url.pathname === `/api/session/${item.id}`)
       if (known) return json({ data: known })
       if (/^\/api\/session\/ses_\w+\/(message|inbox|permission|form)$/.test(url.pathname))
@@ -101,7 +116,7 @@ async function window(input: { state: string; sessionID: string; width?: number;
     10_000,
     () => `the chat's screen is not up:\n${setup.captureCharFrame()}`,
   )
-  return Object.assign(setup, { sessionID: input.sessionID })
+  return Object.assign(setup, { sessionID: input.sessionID, sent })
 }
 
 type Window = Awaited<ReturnType<typeof window>>
@@ -226,7 +241,10 @@ describe("Ctrl+X Shift+B", () => {
       () => `the hint stayed:\n${setup.captureCharFrame()}`,
     )
     await until(() => stored(state.path).sessions[OTHER.id]?.width === 48, 5_000, "the width kept")
-    // The arrows and Enter went to the resize, not to the prompt: its draft is whole, its cursor at the end.
+    // The arrows and Enter went to the resize, not to the prompt: nothing was sent, the draft is whole, its cursor at
+    // the end.
+    await setup.waitForVisualIdle({ quietFrames: 2 })
+    expect(setup.sent).toEqual([])
     await setup.mockInput.typeText("!")
     await within(
       () => setup.captureCharFrame().includes("draft!"),

@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { Product } from "@opencode/schema/product"
-import { createMemo, Show } from "solid-js"
+import { createMemo, createSignal, Show } from "solid-js"
+import type { BoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { FilePath } from "../../ui/file-path"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
@@ -93,6 +94,8 @@ function SidebarFooter(props: { context: Plugin.Context; sessionID: string }) {
     const branch = props.context.data.location.vcs.info(props.context.location)?.branch.current
     return branch ? `${value}:${branch}` : value
   })
+  // openforge: the path takes the sidebar's width, whatever it is set to (workspace spec sidebar-width).
+  const [pathWidth, setPathWidth] = createSignal(38)
   return (
     <box gap={1}>
       <SidebarOnboarding context={props.context} sessionID={props.sessionID} />
@@ -103,10 +106,13 @@ function SidebarFooter(props: { context: Plugin.Context; sessionID: string }) {
             onMouseOver={actions.onMouseOver}
             onMouseOut={actions.onMouseOut}
             onMouseUp={actions.onMouseUp}
+            onSizeChange={function (this: BoxRenderable) {
+              setPathWidth(this.width)
+            }}
           >
             <FilePath
               value={value()}
-              maxWidth={38}
+              maxWidth={pathWidth()}
               fg={actions.hovered() ? props.context.theme.text.base : props.context.theme.text.muted}
             />
           </box>

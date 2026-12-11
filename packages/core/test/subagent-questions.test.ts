@@ -28,6 +28,7 @@ import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { Tool } from "@opencode/core/tool"
+import { AskParentTool } from "@opencode/core/tool/plugin/ask-parent"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -39,11 +40,14 @@ import { permissionLayer } from "./lib/permission"
 import { registerToolPlugin, toolIdentity } from "./lib/tool"
 
 // Workspace task qty37j716xs8: a subagent (a chat with a parent, whatever agent it runs) is offered no question tool,
-// which would put its question on the person's screen; its instructions tell it to put the question in its reply to
-// its lead. A top-level chat keeps the tool.
+// which would put its question on the person's screen. Its instructions say only that, and name `ask_parent` where it
+// has it: whom it asks is its role's rule (workspace spec `docs/specs/standing-text.md`). A top-level chat keeps the
+// tool.
 
 const lead = Session.ID.make("ses_questions_lead")
 const helper = Session.ID.make("ses_questions_helper")
+/** A helper whose rules deny `ask_parent`. */
+const quiet = Session.ID.make("ses_questions_quiet")
 const asked: Form.CreateInput[] = []
 const answer = (input: Form.CreateInput) =>
   Effect.sync((): Form.TerminalState => {
@@ -65,6 +69,17 @@ const questionTool = makeLocationNode({
           input: Schema.Struct({ text: Schema.String }),
           output: Schema.Struct({ text: Schema.String }),
           execute: ({ text }) => Effect.succeed({ output: { text }, content: text }),
+        }),
+      )
+      // A stand-in under ask_parent's name: the note names the tool where the chat's list holds it.
+      yield* registry.transform((editor) =>
+        editor.add({
+          name: AskParentTool.name,
+          options: { codemode: false },
+          description: AskParentTool.description,
+          input: AskParentTool.Input,
+          output: Schema.String,
+          execute: () => Effect.succeed({ output: AskParentTool.ANSWER }),
         }),
       )
     }),
@@ -165,15 +180,17 @@ const chats = Effect.gen(function* () {
   const db = (yield* Database.Service).db
   const projects = yield* Project.Service
   const project = (yield* projects.resolve(AbsolutePath.make("/project"))).id
-  for (const [id, parent] of [
-    [lead, undefined],
-    [helper, lead],
+  for (const [id, parent, permission] of [
+    [lead, undefined, undefined],
+    [helper, lead, undefined],
+    [quiet, lead, [{ action: "ask_parent", resource: "*", effect: "deny" as const }]],
   ] as const)
     yield* db
       .insert(SessionTable)
       .values({
         id,
         parent_id: parent,
+        permission: permission && [...permission],
         project_id: project,
         slug: id,
         directory: "/project",
@@ -241,12 +258,19 @@ describe("a subagent's questions", () => {
     }),
   )
 
-  it.effect("a subagent's instructions say to put a question for its lead in its reply; a lead's do not", () =>
+  it.effect("a subagent's instructions say only that it has no question tool, and name ask_parent where it has it", () =>
     Effect.gen(function* () {
       const context = yield* chats
-      const said = yield* instructions(yield* context.select(helper))
-      expect(said).toMatch(/put (a|any|your) question for your lead in your reply/i)
-      expect(yield* instructions(yield* context.select(lead))).not.toMatch(/your lead/i)
+      const asks = yield* instructions(yield* context.select(helper))
+      expect(asks).toContain(
+        "You are a subagent, so you have no question tool; `ask_parent` asks the agent that started you.",
+      )
+      const without = yield* instructions(yield* context.select(quiet))
+      expect(without).toContain("You are a subagent, so you have no question tool.")
+      expect(without).not.toContain("ask_parent")
+      // Whom it asks is its role's rule: nothing here sends it to its lead or into its reply.
+      for (const said of [asks, without]) expect(said).not.toMatch(/your lead|in your reply|asks the person/i)
+      expect(yield* instructions(yield* context.select(lead))).not.toContain("subagent")
     }),
   )
 

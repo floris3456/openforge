@@ -403,7 +403,7 @@ const layer = Layer.effect(
           const codemodeEntries: Array<[string, Tool.Info]> = []
           for (const [name, registered] of data.tools) {
             if (hidden?.has(name)) continue
-            if (PermissionPolicy.isActionDenied(policy, registered.options?.permission ?? name)) continue
+            if (!offeredUnder(policy, name, registered)) continue
             const tool = variant ? offered(data, variant, registered) : registered
             if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name)) {
               codemodeEntries.push([name, tool])
@@ -552,7 +552,7 @@ const layer = Layer.effect(
         const data = state.get()
         const tools = new Map(
           codeModeTools(data.tools, input.tools)
-            .filter(([, tool]) => !PermissionPolicy.isActionDenied(input.policy, tool.options?.permission ?? tool.id))
+            .filter(([, tool]) => offeredUnder(input.policy, tool.id, tool))
             .map(([, tool]) => [tool.id, tool] as const),
         )
         const callSeq = yield* Ref.make(0)
@@ -618,6 +618,20 @@ function* codeModeTools(registered: Data["tools"], paths: ReadonlyArray<string>)
     if (tool && defaultCodeMode(tool) && CodeModeTool.qualifiedName(tool) === path) yield [path, tool] as const
   }
 }
+
+/**
+ * Whether the policy leaves a tool offered: the action it asks not wholly denied, nor, for a tool in a namespace, its
+ * own name. openforge: so a role's rules take out a whole Code Mode group by its names (`openforge_*`), with a tool in
+ * it that asks another action (`openforge_worktree_remove` asks `edit`) (workspace spec `docs/specs/standing-text.md`,
+ * rule 6).
+ */
+const offeredUnder = (
+  policy: PermissionPolicy.Policy,
+  id: string,
+  tool: { readonly options?: { readonly permission?: string; readonly namespace?: string } },
+) =>
+  !PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? id) &&
+  (tool.options?.namespace === undefined || !PermissionPolicy.isActionDenied(policy, id))
 
 /** Whether the policy leaves Code Mode's `execute` reachable, as `snapshot` decides it. */
 export const codeModeAvailable = (policy: PermissionPolicy.Policy) =>

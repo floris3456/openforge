@@ -135,3 +135,55 @@ test("keeps lines that are not entries as they are", () => {
     ],
   )
 })
+
+// CLIProxyPacer's form since the standing-text rule (workspace spec `docs/specs/standing-text.md`): an entry is its id,
+// its statement and, for the owner's ruling or words, whose word it is. A list of them follows memory's own line, which
+// tells them from other `- [id] …` lines of a block (its done steps, the board's news).
+test("reads the short form after memory's line: the id, the statement and whose word it is", () => {
+  const block = [
+    "Your task [t1]: Draw the counter (active)",
+    "Done steps, newest first:",
+    "- [s1] Fix the table: passed in review: run `bun run gen` first",
+    "What memory holds nearest to this prompt; it may not be about it:",
+    "- [e1] Keep secure_delete on (and WAL; always)",
+    "- [e3] Keep secure_delete on (the owner's decision)",
+    "- [e4] Keep [it] on (the owner's words)",
+  ].join("\n")
+  expect(MemoryLines.lines(block)).toEqual([
+    { type: "text", text: "Your task [t1]: Draw the counter (active)" },
+    { type: "text", text: "Done steps, newest first:" },
+    { type: "text", text: "- [s1] Fix the table: passed in review: run `bun run gen` first" },
+    { type: "text", text: "What memory holds nearest to this prompt; it may not be about it:" },
+    { type: "entry", entry: { id: "e1", text: "Keep secure_delete on (and WAL; always)" } },
+    { type: "entry", entry: { id: "e3", text: "Keep secure_delete on", kind: "decision" } },
+    { type: "entry", entry: { id: "e4", text: "Keep [it] on", kind: "words" } },
+  ])
+})
+
+test("reads the short form after a prompt's and a summary's line, until a line that is no entry", () => {
+  const read = (text: string) =>
+    MemoryLines.lines(text).map((line) => (line.type === "entry" ? `entry ${line.entry.id}` : line.text))
+  expect(
+    read(
+      [
+        "Memory holds these entries close to this prompt:",
+        "- [a1] One",
+        "- [a2] Two (the owner's decision)",
+        "Reviewed since you last heard:",
+        "- [q2m8vd4tkx7c] Fix the login: passed → done",
+      ].join("\n"),
+    ),
+  ).toEqual([
+    "Memory holds these entries close to this prompt:",
+    "entry a1",
+    "entry a2",
+    "Reviewed since you last heard:",
+    "- [q2m8vd4tkx7c] Fix the login: passed → done",
+  ])
+  expect(read("Memory holds these entries close to this chat's summary:\n- [b1] Three")).toEqual([
+    "Memory holds these entries close to this chat's summary:",
+    "entry b1",
+  ])
+  // Without memory's line before it, a short line is no entry.
+  expect(read("- [c1] Four (the owner's words)")).toEqual(["- [c1] Four (the owner's words)"])
+})

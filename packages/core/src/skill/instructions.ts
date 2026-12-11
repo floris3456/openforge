@@ -13,23 +13,16 @@ const Summary = Schema.Struct({
 })
 type Summary = typeof Summary.Type
 
+// openforge (workspace spec `docs/specs/standing-text.md`, rule 5): one line on how skills load, then one line per
+// skill, the id the skill tool takes and its description. Its name, which the model never passes, isn't shown; it stays
+// in the stored summary, so a chat recorded before keeps its values.
 const entries = (skills: ReadonlyArray<Summary>) =>
-  skills.flatMap((skill) => [
-    "  <skill>",
-    `    <id>${skill.id}</id>`,
-    `    <name>${skill.name}</name>`,
-    `    <description>${skill.description}</description>`,
-    "  </skill>",
-  ])
+  skills.map((skill) => `- ${skill.id}: ${skill.description.replace(/\s+/g, " ").trim()}`)
 
 const render = (skills: ReadonlyArray<Summary>) =>
   [
-    "Skills provide specialized instructions and workflows for specific tasks.",
-    "Use the skill tool to load a skill when a task matches its description.",
-    "The user may also invoke a skill directly. When that happens, its instructions appear in the conversation as a <skill_content> block, the same shape the skill tool returns. A skill that is already present this way does not need to be invoked again.",
-    ...(skills.length === 0
-      ? ["No skills are currently available."]
-      : ["<available_skills>", ...entries(skills), "</available_skills>"]),
+    "Skills: load one with the skill tool by its id when the work matches its description; one shown in a <skill_content> block is already loaded.",
+    ...(skills.length === 0 ? ["No skills are currently available."] : entries(skills)),
   ].join("\n")
 
 const update = Instructions.listUpdate<Summary>({

@@ -206,3 +206,135 @@ test.each([44, 120])("a notice opens to its text, memory's entries laid out, at 
     await server.stop()
   }
 })
+
+// CLIProxyPacer's short form since the standing-text rule (workspace spec `docs/specs/standing-text.md`): an entry is
+// its id and statement, labelled when it is the owner's decision or words; the start block's other `- [id]` lines (its
+// done steps) stay text.
+test("memory's short entries open one block each, the owner's labelled", async () => {
+  await using state = await tmpdir()
+  const setup = await createTestRenderer({ width: 100, height: 60, kittyKeyboard: true })
+  await setup.renderer.setupTerminal()
+  setup.renderer.start()
+  const session = {
+    id: "ses_notice_short",
+    title: "Short entries",
+    projectID: "project",
+    location: { directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 0, updated: 0 },
+  }
+  const START = "Memory"
+  const messages = [
+    {
+      id: "notice-start",
+      type: "synthetic",
+      description: START,
+      text: [
+        "Your task [t1]: Draw the counter (active)",
+        "Done steps, newest first:",
+        "- [s1] Fix the table: passed in review: run `bun run gen` first",
+        "What memory holds nearest to this prompt; it may not be about it:",
+        "- [k3m9x2v7p0qa] The counter is drawn from its card (the owner's decision)",
+      ].join("\n"),
+      metadata: { memory: { project: "p", entries: ["k3m9x2v7p0qa"] } },
+      time: { created: 0 },
+    },
+    { id: "user-0", type: "user", text: "Draw the bakery counter", time: { created: 1 } },
+    {
+      id: "notice-prompt",
+      type: "synthetic",
+      description: MEMORY,
+      text: [
+        "Memory holds these entries close to this prompt:",
+        "- [7k9fxkcbmav3] Restart the test server after a put (and drop it; always)",
+        "- [478p7693cnd7] The badge stays violet (the owner's decision)",
+        "- [0ga7ba99k1nc] It must read at 675 x 450 (the owner's words)",
+      ].join("\n"),
+      metadata: {
+        memoryPrompt: {
+          project: "p",
+          recall: "r",
+          entries: ["7k9fxkcbmav3", "478p7693cnd7", "0ga7ba99k1nc"],
+          prompt: "user-0",
+        },
+      },
+      time: { created: 2 },
+    },
+  ]
+  const calls = createFetch((url) => {
+    if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
+    if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+    if (url.pathname === `/api/session/${session.id}/message`) return json({ data: messages.toReversed(), cursor: {} })
+    if (url.pathname.endsWith("/inbox") || url.pathname.endsWith("/permission")) return json({ data: [] })
+    return undefined
+  }, createEventStream())
+  const server = Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
+  const { run } = await import("../src/app")
+  const task = Effect.runPromise(
+    run({
+      app: { name: "test", version: "test", channel: "test" },
+      server: { endpoint: { url: server.url.toString() } },
+      config: {
+        get: async () => ({ animations: false, tabs: { mode: "off" } }),
+        update: async () => ({}),
+      },
+      packages: { prepare: async () => ({ directory: "" }) },
+      args: { sessionID: session.id },
+      terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: () => {} }),
+      log: () => {},
+    }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
+  )
+  const flat = () => setup.captureCharFrame().replace(/\s+/g, "")
+  const click = async (label: string) => {
+    setup.renderer.clearSelection()
+    const lines = setup.captureCharFrame().split("\n")
+    const y = lines.findIndex((line) => line.trimStart().startsWith(`◈ ${label}`))
+    expect(y).toBeGreaterThanOrEqual(0)
+    await setup.mockMouse.click(lines[y].indexOf(label) + 1, y)
+  }
+  const inOrder = (parts: string[]) => {
+    const open = flat()
+    const at = parts.map((part) => open.indexOf(part.replace(/\s+/g, "")))
+    expect(at.every((index) => index >= 0)).toBe(true)
+    expect(at).toEqual(at.toSorted((a, b) => a - b))
+  }
+  try {
+    await setup.waitForFrame((frame) => frame.replace(/\s+/g, "").includes(`${MEMORY}·3entries`.replace(/\s+/g, "")))
+    await setup.waitForVisualIdle()
+    expect(flat()).toContain(`${START}·1entry`)
+
+    await click(MEMORY)
+    await setup.waitForFrame((frame) => frame.includes("0ga7ba99k1nc"))
+    inOrder([
+      "Memory holds these entries close to this prompt:",
+      "7k9fxkcbmav3",
+      "Restart the test server after a put (and drop it; always)",
+      "478p7693cnd7",
+      "his decision",
+      "The badge stays violet",
+      "0ga7ba99k1nc",
+      "his words",
+      "It must read at 675 x 450",
+    ])
+    expect(flat()).not.toContain("(theowner's")
+    await click(MEMORY)
+    await setup.waitForFrame((frame) => !frame.includes("0ga7ba99k1nc"))
+
+    await click(`${START} ·`)
+    await setup.waitForFrame((frame) => frame.includes("k3m9x2v7p0qa"))
+    inOrder([
+      "Your task [t1]: Draw the counter (active)",
+      "- [s1] Fix the table: passed in review: run `bun run gen` first",
+      "What memory holds nearest to this prompt; it may not be about it:",
+      "k3m9x2v7p0qa",
+      "his decision",
+      "The counter is drawn from its card",
+    ])
+    expect(flat()).not.toContain("(theowner'sdecision)")
+  } finally {
+    setup.renderer.destroy()
+    await task
+    await server.stop()
+  }
+})

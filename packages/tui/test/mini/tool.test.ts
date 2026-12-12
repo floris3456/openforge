@@ -162,6 +162,35 @@ describe("Mini tool presentation", () => {
     ).toBe('→ Skill "effect"')
   })
 
+  // openforge (workspace spec `docs/specs/skills-after-summary.md`): a part of a skill is named after it.
+  test("names the part of a skill a call loaded", () => {
+    const part = canonicalToolPart(
+      "skill",
+      {
+        status: "completed",
+        input: { id: "card-check/readable" },
+        metadata: { name: "card-check", id: "card-check", part: "readable" },
+        content: [{ type: "text", text: "" }],
+      },
+      "call-skill-part",
+    )
+    expect(toolInlineInfo(part).title).toBe('Skill "card-check" · readable')
+    expect(
+      toolScroll("start", {
+        directory: "/work/project",
+        raw: "",
+        name: "skill",
+        input: { id: "card-check/readable" },
+        meta: { name: "card-check", part: "readable" },
+        state: {},
+        status: "completed",
+        error: "",
+        output: "",
+        time: {},
+      }),
+    ).toBe('→ Skill "card-check" · readable')
+  })
+
   test("renders compact search metadata", () => {
     expect(
       toolInlineInfo(

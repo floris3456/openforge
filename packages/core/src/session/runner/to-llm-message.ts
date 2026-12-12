@@ -15,6 +15,7 @@ import { fileURLToPath } from "url"
 import { ImageBudget } from "../../image/budget.js"
 import { SessionMessage } from "../message.js"
 import { SessionCompactionBackground } from "../compaction-background.js"
+import { SessionCompactionSkills } from "../compaction-skills.js"
 import { SessionCompactionSubagents } from "../compaction-subagents.js"
 import { SessionHistory } from "../history.js"
 import { SessionRecentText } from "../recent-text.js"
@@ -321,11 +322,14 @@ function toLLMMessage(
       // Tags hold only their lists; what they mean is said once, outside them.
       const notes = lists.map((list) => list.note).join(" ")
       const listed = lists.map((list) => list.block).join("\n\n")
+      // openforge: the cores of the skills the chat used before it, put back as live instructions after it.
+      const skills = SessionCompactionSkills.format(message)
       // History selection only keeps native windows the target model can replay.
       if (message.native?.messages !== undefined) {
         const window = decodeNativeWindow(message.native.messages)
-        if (!listed) return [...window]
-        return [...window, Message.make({ id: message.id, role: "user", content: `${notes}\n\n${listed}` })]
+        const after = [...(listed ? [`${notes}\n\n${listed}`] : []), ...(skills ? [skills] : [])].join("\n\n")
+        if (!after) return [...window]
+        return [...window, Message.make({ id: message.id, role: "user", content: after })]
       }
       // A background summary can be older than the checkpoint; the lists are read when it is saved.
       const intro =
@@ -347,6 +351,7 @@ function toLLMMessage(
             ...(kept ? ["", `<recent-context>\n${kept}\n</recent-context>`] : []),
             ...(listed ? ["", listed] : []),
             "</conversation-checkpoint>",
+            ...(skills ? ["", skills] : []),
           ].join("\n"),
         }),
       ]

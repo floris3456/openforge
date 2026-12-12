@@ -3,6 +3,9 @@ import { Mcp } from "@opencode/core/mcp/index"
 import type { McpClient } from "@opencode/core/mcp/client"
 import { McpSkillPlugin } from "@opencode/core/plugin/mcp-skill"
 import { Skill } from "@opencode/core/skill"
+import { SkillParts } from "@opencode/core/skill/parts"
+import { FSUtil } from "@opencode/util/fs-util"
+import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer } from "effect"
 import { testEffect } from "../lib/effect"
 import { serve } from "./fixture/http"
@@ -126,5 +129,29 @@ describe("MCP skills", () => {
         check: "digest",
       })
     }),
+  )
+
+  // openforge (workspace spec `docs/specs/skills-after-summary.md`): an MCP skill's parts are files it lists.
+  it.live("an MCP skill's parts are listed with its core and load on their own", () =>
+    Effect.gen(function* () {
+      const server = yield* serve({ era: "modern", skills: true })
+      const place = yield* (yield* world).open({ servers: { team: remote(server.url) } })
+      const deploy = Skill.ID.make("team:deploy")
+      const listed = yield* until("the skill", place.skills.list(), (list) => list.some((skill) => skill.id === deploy))
+      const info = listed.find((skill) => skill.id === deploy)
+      if (!info) return yield* Effect.die(new Error("team:deploy is listed"))
+      const fs = yield* FSUtil.Service
+      const core = yield* SkillParts.prepare(fs, place.skills, {
+        ...info,
+        content: yield* place.skills.instructions(deploy),
+      })
+      expect(core.output).toContain("Run scripts/run.sh.")
+      expect(core.output).toContain("- rollback: Roll a deploy back")
+      expect(core.output).not.toContain("<skill_files>")
+      expect((yield* SkillParts.load(fs, place.skills, info, "rollback"))?.output).toContain(
+        "Run scripts/run.sh --back.",
+      )
+      expect(yield* SkillParts.load(fs, place.skills, info, "missing")).toBeUndefined()
+    }).pipe(Effect.provide(LayerNode.compile(FSUtil.node))),
   )
 })

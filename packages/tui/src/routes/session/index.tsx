@@ -4061,9 +4061,11 @@ function Question(props: ToolProps) {
 
 function Skill(props: ToolProps) {
   const name = createMemo(() => stringValue(props.metadata.name) ?? stringValue(props.input.id))
+  // openforge: a call that loaded one part of a skill names it (workspace spec `docs/specs/skills-after-summary.md`).
+  const part = createMemo(() => stringValue(props.metadata.part))
   return (
     <InlineTool icon="→" pending="Loading skill…" complete={name()} part={props.part}>
-      Skill "{name()}"
+      Skill "{name()}"{part() ? ` · ${part()}` : ""}
     </InlineTool>
   )
 }

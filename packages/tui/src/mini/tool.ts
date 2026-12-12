@@ -73,6 +73,7 @@ type ToolInput = ToolDict & {
 
 type ToolMetadata = ToolDict & {
   name?: string
+  part?: string
   count?: number
   matches?: number
   diff?: string
@@ -454,11 +455,16 @@ function runTask(p: ToolProps): ToolInline {
 }
 
 function runSkill(p: ToolProps): ToolInline {
-  const name = p.metadata.name ?? p.input.id ?? ""
   return {
     icon: "→",
-    title: `Skill "${name}"`,
+    title: skillTitle(p),
   }
+}
+
+// openforge: a call that loaded one part of a skill names it (workspace spec `docs/specs/skills-after-summary.md`).
+function skillTitle(p: ToolProps) {
+  const title = `Skill "${p.metadata.name ?? p.input.id ?? ""}"`
+  return p.metadata.part ? `${title} · ${p.metadata.part}` : title
 }
 
 function runPatch(p: ToolProps): ToolInline {
@@ -871,7 +877,7 @@ function scrollLspStart(p: ToolProps): string {
 }
 
 function scrollSkillStart(p: ToolProps): string {
-  return `→ Skill "${p.metadata.name ?? p.input.id ?? ""}"`
+  return `→ ${skillTitle(p)}`
 }
 
 function scrollGlobStart(p: ToolProps): string {

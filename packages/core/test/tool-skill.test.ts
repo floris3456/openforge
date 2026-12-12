@@ -144,7 +144,7 @@ describe("SkillTool", () => {
               status: "completed",
               output: { directory, content: Skill.toModelOutput(info, [reference]) },
               content: [{ type: "text", text: Skill.toModelOutput(info, [reference]) }],
-              metadata: { name: "Effect", directory },
+              metadata: { name: "Effect", id: "effect", directory },
             })
             expect(assertions).toMatchObject([
               { sessionID, action: "skill", resources: ["effect"], save: ["effect"] },

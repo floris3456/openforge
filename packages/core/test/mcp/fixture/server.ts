@@ -34,7 +34,8 @@ export interface State {
 }
 
 export const SKILL = "---\nname: deploy\ndescription: Deploy the app\n---\n# Deploy\n\nRun scripts/run.sh.\n"
-export const SKILL_FILES = { "SKILL.md": SKILL, "scripts/run.sh": "echo run" }
+export const ROLLBACK = "---\ndescription: Roll a deploy back\n---\n# Rollback\n\nRun scripts/run.sh --back.\n"
+export const SKILL_FILES = { "SKILL.md": SKILL, "scripts/run.sh": "echo run", "parts/rollback.md": ROLLBACK }
 export const INSTRUCTIONS = "Use the fixture tools."
 export const README = { uri: "docs://readme", text: "hello", mimeType: "text/plain" }
 export const LOGO = { uri: "docs://logo", blob: "aGVsbG8=", mimeType: "image/png" }

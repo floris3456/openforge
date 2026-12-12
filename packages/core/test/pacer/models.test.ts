@@ -550,6 +550,7 @@ describe("PacerModels", () => {
             news: false,
             newsHeld: false,
             rules: false,
+            posts: false,
           },
         })
         expect((yield* told({ ...block, embedding: null, tasks: true }))?.pacer?.memory).toMatchObject({
@@ -643,6 +644,13 @@ describe("PacerModels", () => {
         expect((yield* told({ ...block, embedding: null, rules: true }))?.pacer?.memory).toMatchObject({
           news: false,
           rules: true,
+          posts: false,
+        })
+        // One that takes tasks and goals filed from another project says so (workspace spec cpp-inspect-cli, change of
+        // 2026-12-12).
+        expect((yield* told({ ...block, embedding: null, posts: true }))?.pacer?.memory).toMatchObject({
+          rules: false,
+          posts: true,
         })
         // A server whose start takes a compaction's summary says so.
         expect((yield* told({ ...block, embedding: null, prompt: true, summary: true }))?.pacer?.memory).toMatchObject({

@@ -502,6 +502,7 @@ const memoryCatalog = (at: number, news: boolean, badges = false, held = false):
       news,
       newsHeld: news && held,
       rules: false,
+      posts: false,
     },
   },
   models: [],

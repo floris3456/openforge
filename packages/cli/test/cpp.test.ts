@@ -10,7 +10,7 @@ import { isolatedEnv, stopLeftovers } from "./fixture/environment"
 // next page is the command as given with the cursor, refusals exit 1 and wrong arguments 2, and every text the CLI
 // says itself. The CLI runs from source in an isolated home, so no service of the machine is reached or started.
 // `openforge cpp rule` (workspace spec docs/specs/standing-rules.md, section 6): its writes send their fields as JSON with
-// the chat they run in.
+// the chat they run in. `openforge cpp task` and `goal` (the spec's change of 2026-12-12) send theirs the same way.
 
 const TOKEN = "inspect-test-token"
 const PASSWORD = "inspect-test-password"
@@ -20,7 +20,7 @@ const FORBIDDEN =
 const NO_CPP = "openforge has no CLIProxyPacer set up: openforge auth login cliproxypacer."
 const STATES = "state: passed, denied, dismissed, review or open"
 const POST_OFF =
-  "This client key may not post rules to other projects: the owner turns on May post rules to other projects in its settings on CLIProxyPacer's Chats page."
+  "This client key may not post to other projects: the owner turns on May post to other projects in its settings on CLIProxyPacer's Chats page."
 
 type Seen = { readonly path: string; readonly authorization: string | null }
 type Written = { readonly method: string; readonly path: string; readonly body: unknown }
@@ -55,7 +55,7 @@ async function answer(request: Request) {
   const route = at.pathname.slice(PREFIX.length)
   if (route === "projects/closed/goals")
     return Response.json({ error: { type: "project_forbidden", message: FORBIDDEN } }, { status: 403 })
-  if (route === "projects/closed/rules")
+  if (route === "projects/closed/rules" || route === "projects/closed/tasks")
     return Response.json({ error: { type: "not_allowed", message: POST_OFF } }, { status: 403 })
   if (route === "projects/unset/goals")
     return Response.json({ error: { type: "not_set_up", message: NO_CPP } }, { status: 503 })
@@ -66,7 +66,7 @@ async function answer(request: Request) {
   return new Response(`answer of ${route}\n`, {
     headers: {
       "content-type": "text/plain; charset=utf-8",
-      ...(route.endsWith("/tasks") ? { "x-pacer-next": "c1.50" } : {}),
+      ...(request.method === "GET" && route.endsWith("/tasks") ? { "x-pacer-next": "c1.50" } : {}),
     },
   })
 }
@@ -370,6 +370,98 @@ describe("openforge cpp", () => {
             path: `${PREFIX}projects/theorysnap/rules/r2/end`,
             body: { note: "the box has room now", session: "ses_cpp_test" },
           },
+        ].toSorted((a, b) => a.path.localeCompare(b.path)),
+      )
+    },
+    { timeout: 60_000 },
+  )
+
+  test(
+    "files, edits, notes and drops a task, and makes and edits a goal, with the chat it runs in",
+    async () => {
+      const described = path.join(root, "description.md")
+      await Bun.write(described, "From a file.\n\nTwo paragraphs.")
+      const [added, edited, cleared, noted, dropped, made, renamed, terminal, refused, both, untitled, unreasoned, unread] =
+        await Promise.all([
+          cpp([
+            ...["task", "add", "theorysnap", "--title", "Rig the arm", "--description", "The arm rig."],
+            ...["--goal", "g1", "--category", "Release", "--after", "t1, t2"],
+            ...["--step", "Model it: the mesh first", "--step", "Rig it", "--step", "Test: a pose: and its shadow"],
+          ]),
+          cpp(["task", "edit", "t/3", "--title", "Rig both arms", "--description-file", described, "--note", "asked"]),
+          cpp(["task", "edit", "t4", "--goal", "none", "--category", "none", "--after", "none", "--json"]),
+          cpp(["task", "note", "t3", "The mesh is in r2."]),
+          cpp(["task", "drop", "t5", "Filed twice."]),
+          cpp(["goal", "add", "theorysnap", "--title", "Arms ship", "--category", "Release", "--description", "Both."]),
+          cpp(["goal", "edit", "g2", "--title", "Arms and legs", "--json"]),
+          cpp(["task", "add", "dictu-evals", "--title", "Ask first", "--server", url()], {
+            OPENCODE_PASSWORD: PASSWORD,
+            OPENFORGE_CPP_TOKEN: undefined,
+          }),
+          cpp(["task", "add", "closed", "--title", "Ask first"]),
+          cpp(["task", "add", "theorysnap", "--title", "Both", "--description", "x", "--description-file", described]),
+          cpp(["task", "add", "theorysnap", "--description", "No title"]),
+          cpp(["task", "drop", "t5"]),
+          cpp(["goal", "add", "theorysnap", "--title", "Arms", "--category", "Release", "--description-file", "nope.md"]),
+        ])
+      expect(added).toEqual({ stdout: "answer of projects/theorysnap/tasks\n", stderr: "", exitCode: 0 })
+      expect(edited).toEqual({ stdout: "answer of tasks/t%2F3\n", stderr: "", exitCode: 0 })
+      expect(cleared.exitCode).toBe(0)
+      expect(JSON.parse(cleared.stdout)).toEqual({ route: "tasks/t4", next: "c1.50" })
+      expect(noted).toEqual({ stdout: "answer of tasks/t3/note\n", stderr: "", exitCode: 0 })
+      expect(dropped).toEqual({ stdout: "answer of tasks/t5/drop\n", stderr: "", exitCode: 0 })
+      expect(made).toEqual({ stdout: "answer of projects/theorysnap/goals\n", stderr: "", exitCode: 0 })
+      expect(JSON.parse(renamed.stdout)).toEqual({ route: "goals/g2", next: "c1.50" })
+      expect(terminal).toEqual({ stdout: "answer of projects/dictu-evals/tasks\n", stderr: "", exitCode: 0 })
+      expect(refused).toEqual({ stdout: "", stderr: `${POST_OFF}\n`, exitCode: 1 })
+      // Wrong arguments exit 2 with the command's help, and send nothing.
+      expect([both.exitCode, untitled.exitCode, unreasoned.exitCode]).toEqual([2, 2, 2])
+      expect(both.stdout + both.stderr).toContain("--description or --description-file, not both")
+      expect(untitled.stdout + untitled.stderr).toContain("openforge cpp task add")
+      expect(unreasoned.stdout + unreasoned.stderr).toContain("openforge cpp task drop")
+      expect(unread).toEqual({ stdout: "", stderr: expect.stringContaining("nope.md"), exitCode: 1 })
+      const session = "ses_cpp_test"
+      expect(
+        writes
+          .filter((one) => !one.path.includes("/rules"))
+          .toSorted((a, b) => a.path.localeCompare(b.path)),
+      ).toEqual(
+        [
+          {
+            method: "POST",
+            path: `${PREFIX}projects/theorysnap/tasks?format=text`,
+            body: {
+              title: "Rig the arm",
+              description: "The arm rig.",
+              goal: "g1",
+              category: "Release",
+              after: ["t1", "t2"],
+              subtasks: [
+                { title: "Model it", description: "the mesh first" },
+                { title: "Rig it" },
+                { title: "Test", description: "a pose: and its shadow" },
+              ],
+              session,
+            },
+          },
+          {
+            method: "PATCH",
+            path: `${PREFIX}tasks/t%2F3?format=text`,
+            body: { title: "Rig both arms", description: "From a file.\n\nTwo paragraphs.", note: "asked", session },
+          },
+          // `none` takes it out of its goal and clears its category and what it waits for.
+          { method: "PATCH", path: `${PREFIX}tasks/t4`, body: { goal: "none", category: null, after: [], session } },
+          { method: "POST", path: `${PREFIX}tasks/t3/note?format=text`, body: { note: "The mesh is in r2.", session } },
+          { method: "POST", path: `${PREFIX}tasks/t5/drop?format=text`, body: { note: "Filed twice.", session } },
+          {
+            method: "POST",
+            path: `${PREFIX}projects/theorysnap/goals?format=text`,
+            body: { title: "Arms ship", category: "Release", description: "Both.", session },
+          },
+          { method: "PATCH", path: `${PREFIX}goals/g2`, body: { title: "Arms and legs", session } },
+          // From the person's own terminal, no chat to name.
+          { method: "POST", path: `${PREFIX}projects/dictu-evals/tasks?format=text`, body: { title: "Ask first" } },
+          { method: "POST", path: `${PREFIX}projects/closed/tasks?format=text`, body: { title: "Ask first", session } },
         ].toSorted((a, b) => a.path.localeCompare(b.path)),
       )
     },

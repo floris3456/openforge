@@ -381,29 +381,42 @@ describe("openforge cpp", () => {
     async () => {
       const described = path.join(root, "description.md")
       await Bun.write(described, "From a file.\n\nTwo paragraphs.")
-      const [added, edited, cleared, noted, dropped, made, renamed, terminal, refused, both, untitled, unreasoned, unread] =
-        await Promise.all([
-          cpp([
-            ...["task", "add", "theorysnap", "--title", "Rig the arm", "--description", "The arm rig."],
-            ...["--goal", "g1", "--category", "Release", "--after", "t1, t2"],
-            ...["--step", "Model it: the mesh first", "--step", "Rig it", "--step", "Test: a pose: and its shadow"],
-          ]),
-          cpp(["task", "edit", "t/3", "--title", "Rig both arms", "--description-file", described, "--note", "asked"]),
-          cpp(["task", "edit", "t4", "--goal", "none", "--category", "none", "--after", "none", "--json"]),
-          cpp(["task", "note", "t3", "The mesh is in r2."]),
-          cpp(["task", "drop", "t5", "Filed twice."]),
-          cpp(["goal", "add", "theorysnap", "--title", "Arms ship", "--category", "Release", "--description", "Both."]),
-          cpp(["goal", "edit", "g2", "--title", "Arms and legs", "--json"]),
-          cpp(["task", "add", "dictu-evals", "--title", "Ask first", "--server", url()], {
-            OPENCODE_PASSWORD: PASSWORD,
-            OPENFORGE_CPP_TOKEN: undefined,
-          }),
-          cpp(["task", "add", "closed", "--title", "Ask first"]),
-          cpp(["task", "add", "theorysnap", "--title", "Both", "--description", "x", "--description-file", described]),
-          cpp(["task", "add", "theorysnap", "--description", "No title"]),
-          cpp(["task", "drop", "t5"]),
-          cpp(["goal", "add", "theorysnap", "--title", "Arms", "--category", "Release", "--description-file", "nope.md"]),
-        ])
+      const [
+        added,
+        edited,
+        cleared,
+        noted,
+        dropped,
+        made,
+        renamed,
+        terminal,
+        refused,
+        both,
+        untitled,
+        unreasoned,
+        unread,
+      ] = await Promise.all([
+        cpp([
+          ...["task", "add", "theorysnap", "--title", "Rig the arm", "--description", "The arm rig."],
+          ...["--goal", "g1", "--category", "Release", "--after", "t1, t2"],
+          ...["--step", "Model it: the mesh first", "--step", "Rig it", "--step", "Test: a pose: and its shadow"],
+        ]),
+        cpp(["task", "edit", "t/3", "--title", "Rig both arms", "--description-file", described, "--note", "asked"]),
+        cpp(["task", "edit", "t4", "--goal", "none", "--category", "none", "--after", "none", "--json"]),
+        cpp(["task", "note", "t3", "The mesh is in r2."]),
+        cpp(["task", "drop", "t5", "Filed twice."]),
+        cpp(["goal", "add", "theorysnap", "--title", "Arms ship", "--category", "Release", "--description", "Both."]),
+        cpp(["goal", "edit", "g2", "--title", "Arms and legs", "--json"]),
+        cpp(["task", "add", "dictu-evals", "--title", "Ask first", "--server", url()], {
+          OPENCODE_PASSWORD: PASSWORD,
+          OPENFORGE_CPP_TOKEN: undefined,
+        }),
+        cpp(["task", "add", "closed", "--title", "Ask first"]),
+        cpp(["task", "add", "theorysnap", "--title", "Both", "--description", "x", "--description-file", described]),
+        cpp(["task", "add", "theorysnap", "--description", "No title"]),
+        cpp(["task", "drop", "t5"]),
+        cpp(["goal", "add", "theorysnap", "--title", "Arms", "--category", "Release", "--description-file", "nope.md"]),
+      ])
       expect(added).toEqual({ stdout: "answer of projects/theorysnap/tasks\n", stderr: "", exitCode: 0 })
       expect(edited).toEqual({ stdout: "answer of tasks/t%2F3\n", stderr: "", exitCode: 0 })
       expect(cleared.exitCode).toBe(0)
@@ -422,9 +435,7 @@ describe("openforge cpp", () => {
       expect(unread).toEqual({ stdout: "", stderr: expect.stringContaining("nope.md"), exitCode: 1 })
       const session = "ses_cpp_test"
       expect(
-        writes
-          .filter((one) => !one.path.includes("/rules"))
-          .toSorted((a, b) => a.path.localeCompare(b.path)),
+        writes.filter((one) => !one.path.includes("/rules")).toSorted((a, b) => a.path.localeCompare(b.path)),
       ).toEqual(
         [
           {

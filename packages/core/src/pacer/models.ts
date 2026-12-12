@@ -170,6 +170,12 @@ export interface Memory {
    * writes only then.
    */
   readonly rules: boolean
+  /**
+   * Whether the server takes tasks and goals filed into another project by a key the owner switched on (workspace spec
+   * `docs/specs/cpp-inspect-cli.md`, change of 2026-12-12): `PacerInspect` relays `openforge cpp task` and `goal` only
+   * then.
+   */
+  readonly posts: boolean
 }
 
 /** USD per million tokens; undefined where CPP has no rate, which it counts as unpriced. */
@@ -355,6 +361,7 @@ const MemoryBlock = Schema.Struct({
   news: Schema.optional(Schema.Unknown),
   news_held: Schema.optional(Schema.Unknown),
   rules: Schema.optional(Schema.Unknown),
+  posts: Schema.optional(Schema.Unknown),
 })
 const decodeMemory = Schema.decodeUnknownOption(MemoryBlock)
 const decodeRedaction = Schema.decodeUnknownOption(Schema.Struct({ env: Schema.optional(Schema.Unknown) }))
@@ -558,6 +565,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           news: memory.news === true,
           newsHeld: memory.news === true && memory.news_held === true,
           rules: memory.rules === true,
+          posts: memory.posts === true,
         },
       }),
     }),

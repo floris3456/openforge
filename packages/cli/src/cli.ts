@@ -128,6 +128,16 @@ const Handlers = Runtime.handlers(Commands, {
       edit: () => import("./commands/handlers/cpp/rule/edit"),
       end: () => import("./commands/handlers/cpp/rule/end"),
     },
+    task: {
+      add: () => import("./commands/handlers/cpp/task/add"),
+      edit: () => import("./commands/handlers/cpp/task/edit"),
+      note: () => import("./commands/handlers/cpp/task/note"),
+      drop: () => import("./commands/handlers/cpp/task/drop"),
+    },
+    goal: {
+      add: () => import("./commands/handlers/cpp/goal/add"),
+      edit: () => import("./commands/handlers/cpp/goal/edit"),
+    },
   },
 })
 

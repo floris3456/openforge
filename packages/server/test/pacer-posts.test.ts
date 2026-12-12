@@ -112,7 +112,7 @@ const service = Effect.fnUntraced(function* (origin: string, posts: boolean) {
 })
 
 /** Each write of the commands: its method, the service's path and CPP's, and the body sent without the chat. */
-const WRITES = [
+const WRITES: ReadonlyArray<{ readonly method: string; readonly path: string; readonly body: object }> = [
   {
     method: "POST",
     path: "projects/theorysnap/tasks?format=text",
@@ -133,7 +133,7 @@ const WRITES = [
     body: { title: "Arms ship", category: "Release", description: "Both." },
   },
   { method: "PATCH", path: "goals/g2?format=text", body: { title: "Arms and legs" } },
-] as const
+]
 
 it.live("sends each write once with its body and the asking chat's headers, the chat's id no further", () =>
   Effect.gen(function* () {

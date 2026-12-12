@@ -57,6 +57,24 @@ export const makePacer = Effect.gen(function* () {
       headers: found.chat.headers,
     } satisfies PacerIdentity.Chat
   })
+  /**
+   * A write's chat as CPP names it (its headers), so CPP names the chat's project as the author's; none for a chat the
+   * service can't name (gone, in no project), and CPP says "another project".
+   */
+  const asking = (session: Session.ID | undefined) =>
+    session
+      ? identityChat(session).pipe(
+          Effect.map((found) =>
+            PacerHeaders.chat({
+              sessionID: found.sessionID,
+              parentID: found.parentID,
+              project: found.headers,
+              agent: found.agent,
+            }),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : Effect.succeed(undefined)
   // The model picker's read of CPP's models outlives its request. While one runs, another call starts none: the read
   // under way already brings what a second would.
   const reading = yield* FiberHandle.make<void, never>()
@@ -125,37 +143,36 @@ export const makePacer = Effect.gen(function* () {
      * project as the rule's origin; a chat the service can't name (gone, in no project) sends none, and CPP says
      * "another project". The field goes no further.
      */
-    rules: (
-      path: string,
-      query: Readonly<Record<string, string | undefined>>,
-      write?: {
-        readonly method: "POST" | "PATCH"
-        readonly payload: { readonly session?: Session.ID } & Readonly<Record<string, string | undefined>>
-      },
-    ) =>
+    rules: (path: string, query: Readonly<Record<string, string | undefined>>, write?: Write) =>
       Effect.gen(function* () {
         if (!write) return relayed(yield* inspect.rules(withFields(path, query)))
-        const session = write.payload.session
-        const chat = session
-          ? yield* identityChat(session).pipe(
-              Effect.map((found) =>
-                PacerHeaders.chat({
-                  sessionID: found.sessionID,
-                  parentID: found.parentID,
-                  project: found.headers,
-                  agent: found.agent,
-                }),
-              ),
-              Effect.orElseSucceed(() => undefined),
-            )
-          : undefined
-        const body = Object.fromEntries(
-          Object.entries(write.payload).filter(([name, value]) => name !== "session" && value !== undefined),
-        )
-        return relayed(yield* inspect.rules(withFields(path, query), { method: write.method, body }, chat))
+        const chat = yield* asking(write.payload.session)
+        return relayed(yield* inspect.rules(withFields(path, query), { method: write.method, body: sent(write) }, chat))
+      }),
+    /**
+     * `pacer.inspect.task*` and `goal*` (workspace spec cpp-inspect-cli.md, change of 2026-12-12): CPP's routes that
+     * file and edit tasks and goals in another project, a write sent once with the asking chat's headers as a rule's.
+     */
+    posts: (path: string, query: Readonly<Record<string, string | undefined>>, write: Write) =>
+      Effect.gen(function* () {
+        const chat = yield* asking(write.payload.session)
+        return relayed(yield* inspect.posts(withFields(path, query), { method: write.method, body: sent(write) }, chat))
       }),
   }
 })
+
+/** A write of `openforge cpp`: its method, and its fields with the asking chat. */
+interface Write {
+  readonly method: "POST" | "PATCH"
+  readonly payload: { readonly session?: Session.ID } & Readonly<Record<string, unknown>>
+}
+
+/** A write's body as CPP gets it: the fields given, without the chat. */
+function sent(write: Write) {
+  return Object.fromEntries(
+    Object.entries(write.payload).filter(([name, value]) => name !== "session" && value !== undefined),
+  )
+}
 
 /** `path` with the fields of `query` that are given. */
 function withFields(path: string, query: Readonly<Record<string, string | undefined>>) {

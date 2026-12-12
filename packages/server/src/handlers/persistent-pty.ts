@@ -168,6 +168,42 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
           { method: "POST", payload: ctx.payload },
         ),
       )
+      .handle("pacer.inspect.taskAdd", (ctx) =>
+        pacer.posts(`projects/${encodeURIComponent(ctx.params.project)}/tasks`, ctx.query, {
+          method: "POST",
+          payload: ctx.payload,
+        }),
+      )
+      .handle("pacer.inspect.taskEdit", (ctx) =>
+        pacer.posts(`tasks/${encodeURIComponent(ctx.params.id)}`, ctx.query, {
+          method: "PATCH",
+          payload: ctx.payload,
+        }),
+      )
+      .handle("pacer.inspect.taskNote", (ctx) =>
+        pacer.posts(`tasks/${encodeURIComponent(ctx.params.id)}/note`, ctx.query, {
+          method: "POST",
+          payload: ctx.payload,
+        }),
+      )
+      .handle("pacer.inspect.taskDrop", (ctx) =>
+        pacer.posts(`tasks/${encodeURIComponent(ctx.params.id)}/drop`, ctx.query, {
+          method: "POST",
+          payload: ctx.payload,
+        }),
+      )
+      .handle("pacer.inspect.goalAdd", (ctx) =>
+        pacer.posts(`projects/${encodeURIComponent(ctx.params.project)}/goals`, ctx.query, {
+          method: "POST",
+          payload: ctx.payload,
+        }),
+      )
+      .handle("pacer.inspect.goalEdit", (ctx) =>
+        pacer.posts(`goals/${encodeURIComponent(ctx.params.id)}`, ctx.query, {
+          method: "PATCH",
+          payload: ctx.payload,
+        }),
+      )
       .handle(
         "persistentPty.read",
         Effect.fn(function* (ctx) {

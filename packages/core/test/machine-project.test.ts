@@ -208,6 +208,20 @@ describe.skipIf(!TestMachine.available)("the project of a chat in a folder on a 
       }).pipe(Effect.provide(services())),
     180_000,
   )
+
+  it.live(
+    "can be had on a machine once it is back, after one made while it couldn't be reached failed",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const create = sessions.create({ location: ref("/work/repo") })
+        expect(yield* Effect.flip(create)).toMatchObject({ reason: "unreachable" })
+        // The machine is reached now, as one whose link came back is.
+        const location = yield* onMachine(Location.Service, "/work/repo")
+        expect((yield* create).projectID).toBe(location.project.id)
+      }).pipe(Effect.provide(services())),
+    180_000,
+  )
 })
 
 /** A service's own folders and database, which the next release starts on. */

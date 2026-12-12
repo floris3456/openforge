@@ -18,7 +18,15 @@ import {
   type ThemeDocumentSource,
 } from "../theme"
 import { generateSystem, terminalMode } from "../theme/system"
-import { AGENT_SAMPLE_HUE, AGENT_THEME, agentHue, agentSettings, agentTheme, type AgentSettings } from "../theme/agent"
+import {
+  AGENT_SAMPLE_HUE,
+  AGENT_THEME,
+  agentHue,
+  agentSettings,
+  agentTheme,
+  type AgentColour,
+  type AgentSettings,
+} from "../theme/agent"
 import { discoverThemes } from "../theme/discovery"
 import { createComponentTheme, type ComponentTheme } from "../theme/component"
 import {
@@ -109,9 +117,10 @@ const THEME_REFRESH_DELAYS = [250, 1000] as const
 
 /**
  * openforge (spec project-themes): what the screen shows, whose theme applies. `project` is openforge's project of the
- * shown chat or of the folder a new chat starts in; the catch-all project has none.
+ * shown chat or of the folder a new chat starts in; the catch-all project has none. `chat` is the chat on screen, a
+ * subagent's too, and `root` the chat that started it (the chat itself for a top chat).
  */
-export type ThemeSubject = { project?: { id: string; name: string }; chat?: string }
+export type ThemeSubject = { project?: { id: string; name: string }; chat?: string; root?: string }
 
 type State = {
   mode: "dark" | "light"
@@ -142,7 +151,7 @@ type Themes = {
   /** Whose theme shows: the project's own or the global one. */
   readonly level: "project" | "global"
   readonly project: ThemeSubject["project"]
-  /** The root chat on screen, whose agent's colour the agent theme takes. */
+  /** The chat on screen, whose agent's colour the agent theme takes. */
   readonly chat: string | undefined
   all: typeof allThemes
   has: typeof hasTheme
@@ -176,10 +185,11 @@ type Themes = {
   /** Shows the agent theme with these settings over the ones in force, on this screen only, until cleared. */
   previewAgent(settings: Partial<AgentSettings> | undefined): void
   /**
-   * openforge (workspace spec agent-badges, 3.3): where a chat's agent's hue comes from, its badge's, which its title
-   * shows in too; a chat it gives none for, or with none set, takes the hash of its id (`agentHue`).
+   * openforge (workspace spec agent-badges, 2.3 and 3.3): where a chat's agent's colour comes from, its badge's, which
+   * its title shows in too. A chat it gives none for takes its root chat's; with none for either, or none set, the hash
+   * of the root chat's id (`agentHue`).
    */
-  hues(source: ((chat: string) => number | undefined) | undefined): void
+  colours(source: ((chat: string) => AgentColour | undefined) | undefined): void
   show(subject: ThemeSubject): void
   afterPaint(): void
   onError(handler: ThemeErrorHandler): () => void
@@ -400,34 +410,36 @@ const themeContext = createSimpleContext({
 
     createEffect(on(shown, (name) => name === "system" && refreshPalette(), { defer: true }))
 
-    // openforge (spec agent-theme): the agent theme is its base theme, with the chosen parts in the hue of the chat on
-    // screen; with no chat its base theme shows, or a sample hue while it is previewed. One document per hue and
-    // settings, kept while its base theme's source is.
+    // openforge (spec agent-theme): the agent theme is its base theme, with the chosen parts in the colour of the chat
+    // on screen, a subagent's own shade too; with no chat its base theme shows, or a sample hue while it is previewed.
+    // One document per colour and settings, kept while its base theme's source is.
     // A base theme this TUI doesn't have counts as opencode.
     const agent = (): AgentSettings => {
       const settings = store.pending.agent ?? agentSettings(config.theme?.agent)
       return available()[settings.base] ? settings : { ...settings, base: "opencode" }
     }
     const agentDocuments = new WeakMap<object, Map<string, ThemeDocumentSource>>()
-    const [hueSource, setHueSource] = createSignal<(chat: string) => number | undefined>()
+    const [colourSource, setColourSource] = createSignal<(chat: string) => AgentColour | undefined>()
     function loadAgent() {
       const settings = { ...agent(), ...store.agentPreview }
       const sources = available()
       const base = sources[settings.base] ? settings.base : "opencode"
       const source = sources[base]!
       const chat = store.subject.chat
-      const hue = chat
-        ? (hueSource()?.(chat) ?? agentHue(chat))
-        : store.preview === AGENT_THEME
-          ? AGENT_SAMPLE_HUE
-          : undefined
-      if (hue === undefined || !settings.follow.length) return loadTheme(source, base, store.mode, newDesigns())
-      const key = `${hue}|${[...settings.follow].sort().join(",")}|${settings.strength}|${newDesigns()}`
+      const root = store.subject.root ?? chat
+      const colour =
+        chat && root
+          ? (colourSource()?.(chat) ?? colourSource()?.(root) ?? { hue: agentHue(root), shade: 0 })
+          : store.preview === AGENT_THEME
+            ? { hue: AGENT_SAMPLE_HUE, shade: 0 }
+            : undefined
+      if (colour === undefined || !settings.follow.length) return loadTheme(source, base, store.mode, newDesigns())
+      const key = `${colour.hue}|${colour.shade}|${[...settings.follow].sort().join(",")}|${settings.strength}|${newDesigns()}`
       const documents = agentDocuments.get(source) ?? new Map<string, ThemeDocumentSource>()
       agentDocuments.set(source, documents)
       const document =
         documents.get(key) ??
-        (agentTheme(parseTheme(source, base, { newDesigns: newDesigns() }), hue, settings) as ThemeDocumentSource)
+        (agentTheme(parseTheme(source, base, { newDesigns: newDesigns() }), colour, settings) as ThemeDocumentSource)
       documents.set(key, document)
       return loadTheme(document, AGENT_THEME, store.mode, newDesigns())
     }
@@ -590,8 +602,8 @@ const themeContext = createSimpleContext({
       previewAgent(settings) {
         setStore("agentPreview", settings ? reconcile(settings) : undefined)
       },
-      hues(source) {
-        setHueSource(() => source)
+      colours(source) {
+        setColourSource(() => source)
       },
       show(subject) {
         const project = subject.project && subject.project.id !== "global" ? subject.project : undefined

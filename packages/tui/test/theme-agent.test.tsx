@@ -42,10 +42,14 @@ const content: Record<string, string> = {
   [child.id]: "Child transcript line",
 }
 
-/** The screen's background for a chat under the agent theme with its default settings. */
+/** The screen's background for a chat without an identity under the agent theme with its default settings. */
 function colour(chat: string, settings: Config.AgentTheme = {}) {
   const resolved = agentSettings(settings)
-  const document = agentTheme(parseTheme(allThemes()[resolved.base]!, resolved.base), agentHue(chat), resolved)
+  const document = agentTheme(
+    parseTheme(allThemes()[resolved.base]!, resolved.base),
+    { hue: agentHue(chat), shade: 0 },
+    resolved,
+  )
   return resolveThemeDocument(parseThemeDocument(document, "agent"), "dark")
 }
 
@@ -161,7 +165,7 @@ test.each([100, 50])(
   },
 )
 
-test("a subagent's chat shows its root chat's agent colour", async () => {
+test("a subagent's chat without an identity shows its root chat's agent colour", async () => {
   await using setup = await app({
     width: 100,
     sessionID: child.id,

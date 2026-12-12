@@ -64,10 +64,34 @@ export function agentHue(chat: string) {
 /** The hue shown while the agent theme is previewed with no chat on screen. */
 export const AGENT_SAMPLE_HUE = 285
 
-/** The base theme with the followed parts in the agent's hue, in every mode the base theme has. */
-export function agentTheme(base: ThemeDocument, hue: number, settings: Omit<AgentSettings, "base">): ThemeDocument {
+/**
+ * The colour the agent theme draws a chat in: its agent's hue, and its shade, the lightness steps its badge scheme's
+ * background sits from a lead's (spec agent-badges, Appendix B: L 0.30 to 0.88 in steps of 0.12, a lead's L 0.42).
+ * A subagent's scheme is a shade of its parent's hue first, so its shade is what tells its chat from its parent's.
+ */
+export type AgentColour = { hue: number; shade: number }
+
+/** A badge scheme's colour: its hue, and the shade of its background (`#rrggbb`), -1 to 4. */
+export function agentColour(badge: { hue: number; background: string }): AgentColour {
+  const background = RGBA.fromHex(badge.background)
+  const lightness = rgbToOklch(background.r, background.g, background.b).l
+  // `|| 0`: a lead's background a hair darker than L 0.42 rounds to -0.
+  return { hue: badge.hue, shade: Math.round((lightness - LEAD_LIGHTNESS) / SCHEME_STEP) || 0 }
+}
+
+const LEAD_LIGHTNESS = 0.42
+const SCHEME_STEP = 0.12
+/** How far one shade moves the followed surfaces' lightness: lighter on a dark mode, darker on a light one. */
+export const SHADE_STEP = 0.025
+
+/** The base theme with the followed parts in the agent's colour, in every mode the base theme has. */
+export function agentTheme(
+  base: ThemeDocument,
+  colour: AgentColour,
+  settings: Omit<AgentSettings, "base">,
+): ThemeDocument {
   const modes = themeModes(base)
-  const [first, second] = modes.map((mode) => recolour(base, mode, hue, settings))
+  const [first, second] = modes.map((mode) => recolour(base, mode, colour, settings))
   const { hue: hues, ...tokens } = first!
   const document: Record<string, unknown> = { base: tokens, [modes[0]!]: { hue: hues } }
   if (!second) return document as unknown as ThemeDocument
@@ -93,11 +117,12 @@ const chroma: Record<AgentThemePart, readonly [number, number, number]> = {
   accents: [0.08, 0.11, 0.14],
 }
 
-function recolour(document: ThemeDocument, mode: Mode, hue: number, settings: Omit<AgentSettings, "base">) {
+function recolour(document: ThemeDocument, mode: Mode, colour: AgentColour, settings: Omit<AgentSettings, "base">) {
   const follows = new Set(settings.follow)
   const level = Math.max(0, agentStrengths.indexOf(settings.strength))
   const original = resolveThemeDocument(document, mode)
   const definition = expandTheme(selectThemeMode(document, mode).theme)
+  const shift = colour.shade * SHADE_STEP * (mode === "light" ? -1 : 1)
   const tint = (part: AgentThemePart | undefined, color: RGBA, opaque = false) => {
     if (!part || !follows.has(part) || (color.a === 0 && !opaque)) return color
     const own = rgbToOklch(color.r, color.g, color.b)
@@ -105,9 +130,12 @@ function recolour(document: ThemeDocument, mode: Mode, hue: number, settings: Om
     const c = part === "headings" || part === "accents" ? Math.max(own.c, target) : target
     // Pure white or black hold no colour: surfaces and text that near them are drawn a little further in, in the same
     // order (the opencode theme's dark text is pure white since upstream 2.4).
-    const drawnIn = part === "background" || part === "panels" || part === "borders" || part === "text"
-    const l = !drawnIn ? own.l : own.l > 0.94 ? 0.94 + (own.l - 0.94) / 2 : own.l < 0.16 ? 0.08 + own.l / 2 : own.l
-    const result = RGBA.fromHex(oklchToHex({ l, c, h: hue }))
+    const surface = part === "background" || part === "panels" || part === "borders"
+    const drawnIn = surface || part === "text"
+    const kept = !drawnIn ? own.l : own.l > 0.94 ? 0.94 + (own.l - 0.94) / 2 : own.l < 0.16 ? 0.08 + own.l / 2 : own.l
+    // A shade moves the surfaces, and the borders drawn on them, all alike, so their order stays; text keeps its own.
+    const l = surface ? Math.min(1, Math.max(0, kept + shift)) : kept
+    const result = RGBA.fromHex(oklchToHex({ l, c, h: colour.hue }))
     return color.a > 0 && color.a < 1 ? RGBA.fromValues(result.r, result.g, result.b, color.a) : result
   }
 

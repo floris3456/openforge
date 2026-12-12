@@ -18,7 +18,7 @@ import { pacerFake, status } from "./fixture"
 // title shows (the session tabs, the session list, the sidebar's title, the subagents tab, a subagent's row in the
 // chat), a chat with an identity has its title in its badge scheme's background colour, lightened or darkened until it
 // reaches 4.5:1 against what it is drawn on. Only while CLIProxyPacer says `memory.badges`; a chat without an identity
-// keeps its title's colour. The agent theme takes the root chat's scheme hue from the same badges.
+// keeps its title's colour. The agent theme takes the shown chat's scheme, its hue and shade, from the same badges.
 
 function session(id: string, title: string, extra: { parentID?: string; agent?: string } = {}) {
   return {
@@ -415,10 +415,10 @@ test("the horizontal tab strip shows each chat with an identity in its colour", 
   inColour(places.tabBeta, BETA.id)
 })
 
-/** The screen's background under the agent theme with its default settings, for the hue given. */
+/** The screen's background under the agent theme with its default settings, for the hue given, a lead's shade. */
 function agentBackground(hue: number) {
   const settings = agentSettings({})
-  const document = agentTheme(parseTheme(allThemes()[settings.base]!, settings.base), hue, settings)
+  const document = agentTheme(parseTheme(allThemes()[settings.base]!, settings.base), { hue, shade: 0 }, settings)
   return resolveThemeDocument(parseThemeDocument(document, "agent"), "dark").background.base
 }
 
@@ -428,7 +428,7 @@ function screen(setup: Setup) {
   return lines[lines.length - 1]!.spans.at(-1)!.bg
 }
 
-test("the agent theme takes the root chat's scheme hue, and the hash of its id for a chat without an identity", async () => {
+test("the agent theme takes the shown chat's scheme, and the hash of its id for a chat without an identity", async () => {
   expect(agentHue(ALPHA.id)).not.toBe(240)
   await using setup = await app({ badges: BADGES, theme: { name: "agent", mode: "dark" }, sidebar: "hide" })
   await setup.waitForFrame(() => screen(setup).equals(agentBackground(240)), { maxPasses: 100 })
@@ -436,6 +436,33 @@ test("the agent theme takes the root chat's scheme hue, and the hash of its id f
   setup.mockInput.pressKey("3", { ctrl: true })
   await setup.waitForFrame(() => screen(setup).equals(agentBackground(agentHue(GAMMA.id))), { maxPasses: 100 })
 })
+
+// The owner, 2026-12-13 (task n779cgda40bb): he typed into a subagent's chat believing it was its parent's, both drawn
+// in the parent's colour. A subagent's chat shows its own scheme, a shade of its parent's (spec agent-badges, 2.3).
+test.each(["dark", "light"] as const)(
+  "on %s the agent theme draws a subagent's chat in its own shade of its parent's colour, apart from its parent's",
+  async (mode) => {
+    await using setup = await app({ badges: BADGES, theme: { name: "agent", mode }, sidebar: "hide" })
+    await setup.waitForFrame(() => near(hue(screen(setup)), 240), { maxPasses: 100 })
+    const parent = screen(setup)
+    // Its subagent's row, the way the owner opens it: ↓ to the subagents, Enter on its row, ↑ into its chat.
+    setup.mockInput.pressArrow("down")
+    await setup.waitForFrame((frame) => frame.includes("Subagents"), { maxPasses: 100 })
+    setup.mockInput.pressKey("a", { ctrl: true })
+    await setup.waitForFrame((frame) => frame.includes("General: Alpha subagent"), { maxPasses: 100 })
+    setup.mockInput.pressEnter()
+    await setup.waitForFrame(() => !screen(setup).equals(parent), { maxPasses: 100 })
+    const child = screen(setup)
+    // A shade of the same hue: the pale shade (L 0.88 against its lead's 0.42) lightens a dark screen and darkens a
+    // light one.
+    expect(near(hue(child), 240)).toBeTrue()
+    const lighter = rgbToOklch(child.r, child.g, child.b).l - rgbToOklch(parent.r, parent.g, parent.b).l
+    expect(mode === "dark" ? lighter : -lighter).toBeGreaterThan(0.05)
+    setup.mockInput.pressArrow("up")
+    await setup.waitForFrame((frame) => !frame.includes("General: Alpha subagent"), { maxPasses: 100 })
+    expect(screen(setup).equals(child)).toBeTrue()
+  },
+)
 
 test("without memory.badges the agent theme keeps the hash of the chat's id", async () => {
   await using setup = await app({

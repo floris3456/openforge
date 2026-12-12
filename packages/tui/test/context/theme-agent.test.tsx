@@ -6,7 +6,7 @@ import type { RGBA } from "@opentui/core"
 import { ConfigProvider, type Info } from "../../src/config"
 import { ThemeProvider, useTheme, useThemes } from "../../src/context/theme"
 import { allThemes, parseTheme } from "../../src/theme"
-import { AGENT_SAMPLE_HUE, agentHue } from "../../src/theme/agent"
+import { AGENT_SAMPLE_HUE, agentHue, type AgentColour } from "../../src/theme/agent"
 import { tmpdir } from "../fixture/fixture"
 import { TestTuiContexts } from "../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
@@ -92,6 +92,29 @@ test("the agent theme takes each chat's hue on its background and panels, and th
   view.themes.show({ project, chat: one })
   expect(view.theme.background.base.equals(first)).toBeTrue()
   expect(view.writes).toEqual([])
+})
+
+// The owner, 2026-12-13 (task n779cgda40bb): a subagent's chat in its own colour, a shade of its parent's.
+test("a chat takes its badge's colour, a subagent its own shade; one without a badge its root chat's", async () => {
+  await using view = await mount({ theme: { name: "agent", mode: "dark" } })
+  const badges: Record<string, AgentColour> = { [one]: { hue: 240, shade: 0 }, ses_sub: { hue: 240, shade: 4 } }
+  view.themes.colours((chat) => badges[chat])
+  view.themes.show({ project, chat: one, root: one })
+  const lead = view.theme.background.base
+  expect(near(lead, 240)).toBeTrue()
+
+  view.themes.show({ project, chat: "ses_sub", root: one })
+  const sub = view.theme.background.base
+  expect(near(sub, 240)).toBeTrue()
+  expect(rgbToOklch(sub.r, sub.g, sub.b).l).toBeGreaterThan(rgbToOklch(lead.r, lead.g, lead.b).l + 0.05)
+
+  view.themes.show({ project, chat: "ses_bare", root: one })
+  expect(view.theme.background.base.equals(lead)).toBeTrue()
+
+  // Without badges, the hash of the root chat's id.
+  view.themes.colours(undefined)
+  view.themes.show({ project, chat: "ses_sub", root: one })
+  expect(near(view.theme.background.base, agentHue(one))).toBeTrue()
 })
 
 test("its settings choose the base theme, the parts that follow and how strongly; the rest stays the base's", async () => {

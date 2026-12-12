@@ -88,6 +88,25 @@ const CppRuleFields = {
   ),
 }
 const CppRuleText = (description: string) => Argument.String("text").pipe(Argument.withDescription(description))
+// openforge: `openforge cpp task` and `goal` (workspace spec cpp-inspect-cli.md, change of 2026-12-12).
+const CppItem = (what: string) => Argument.String("id").pipe(Argument.withDescription(`The ${what}'s id`))
+const CppTitle = (what: string) =>
+  Flag.String("title").pipe(Flag.withDescription(`The ${what}'s name, at most 4 words`))
+const CppDescribed = {
+  description: Flag.String("description").pipe(
+    Flag.withDescription("Its description, at most 2,000 characters of Markdown"),
+    Flag.optional,
+  ),
+  descriptionFile: Flag.String("description-file").pipe(
+    Flag.withDescription("A file holding its description, instead of --description"),
+    Flag.optional,
+  ),
+}
+const CppCategory = (description: string) => Flag.String("category").pipe(Flag.withDescription(description))
+const CppEditNote = Flag.String("note").pipe(
+  Flag.withDescription("Why it changes, said with the change"),
+  Flag.optional,
+)
 
 const LoginParams = {
   target: Argument.String("target").pipe(
@@ -598,7 +617,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
     }),
     Spec.make("cpp", {
       description:
-        "Read other projects' tasks, reviews and memory on CLIProxyPacer, and post standing rules into them, as far as its owner lets this install's key",
+        "Read other projects' tasks, reviews and memory on CLIProxyPacer, and post standing rules, tasks and goals into them, as far as its owner lets this install's key",
       commands: [
         Spec.make("projects", {
           description:
@@ -738,7 +757,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         }),
         Spec.make("rule", {
           description:
-            "A project's standing rules: list them, or post one into it, edit or end one this project posted, on a key the owner lets post rules to other projects",
+            "A project's standing rules: list them, or post one into it, edit or end one this project posted, on a key the owner lets post to other projects",
           commands: [
             Spec.make("list", {
               description: "A project's rules in force: id, name, whom it is for, author, since, until and text",
@@ -787,6 +806,105 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
                 project: CppProject,
                 id: CppRule,
                 note: Flag.String("note").pipe(Flag.withDescription("Why it ends: whose word, or what changed")),
+                json: CppJson,
+              },
+            }),
+          ],
+        }),
+        Spec.make("task", {
+          description:
+            "File a task into a project, or edit, note on or drop one this project filed, on a key the owner lets post to other projects; the project's own agents take and finish it",
+          commands: [
+            Spec.make("add", {
+              description:
+                "File a task, with its steps in order: to do, taken by nobody, as found work; an open task of the same title is named instead",
+              globalFlags: ServerFlags,
+              params: {
+                project: CppProject,
+                title: CppTitle("task"),
+                ...CppDescribed,
+                goal: Flag.String("goal").pipe(
+                  Flag.withDescription("The goal's id it belongs to; it takes that goal's category"),
+                  Flag.optional,
+                ),
+                category: CppCategory("A category of the project, at most 3 words").pipe(Flag.optional),
+                after: Flag.String("after").pipe(
+                  Flag.withDescription("The ids of the tasks it waits for, comma-separated"),
+                  Flag.optional,
+                ),
+                step: Flag.String("step").pipe(
+                  Flag.withDescription(
+                    'A step, in order: "Title: description", the title at most 4 words; repeatable, at most 20',
+                  ),
+                  Flag.atMost(20),
+                ),
+                json: CppJson,
+              },
+            }),
+            Spec.make("edit", {
+              description: "Change a task or step this project filed: what is given replaces its, the rest stays",
+              globalFlags: ServerFlags,
+              params: {
+                id: CppItem("task or step"),
+                title: CppTitle("task").pipe(Flag.optional),
+                ...CppDescribed,
+                goal: Flag.String("goal").pipe(
+                  Flag.withDescription("A goal's id, or none to take it out of its goal"),
+                  Flag.optional,
+                ),
+                category: CppCategory("A category of the project, or none to clear it").pipe(Flag.optional),
+                after: Flag.String("after").pipe(
+                  Flag.withDescription("The ids of the tasks it waits for, comma-separated, or none to clear them"),
+                  Flag.optional,
+                ),
+                note: CppEditNote,
+                json: CppJson,
+              },
+            }),
+            Spec.make("note", {
+              description: "A note on any task or step this key may read, as the task tool's: its worker hears it",
+              globalFlags: ServerFlags,
+              params: {
+                id: CppItem("task or step"),
+                text: Argument.String("text").pipe(Argument.withDescription("The note, Markdown")),
+                json: CppJson,
+              },
+            }),
+            Spec.make("drop", {
+              description: "Drop a task or step this project filed that nobody works on yet, with its open steps",
+              globalFlags: ServerFlags,
+              params: {
+                id: CppItem("task or step"),
+                reason: Argument.String("reason").pipe(Argument.withDescription("Why it is dropped")),
+                json: CppJson,
+              },
+            }),
+          ],
+        }),
+        Spec.make("goal", {
+          description:
+            "Make a goal in a project, or edit one this project made, on a key the owner lets post to other projects",
+          commands: [
+            Spec.make("add", {
+              description: "Make a goal, as a lead makes one",
+              globalFlags: ServerFlags,
+              params: {
+                project: CppProject,
+                title: CppTitle("goal"),
+                category: CppCategory("A category of the project, at most 3 words"),
+                ...CppDescribed,
+                json: CppJson,
+              },
+            }),
+            Spec.make("edit", {
+              description: "Change a goal this project made: what is given replaces its, the rest stays",
+              globalFlags: ServerFlags,
+              params: {
+                id: CppItem("goal"),
+                title: CppTitle("goal").pipe(Flag.optional),
+                ...CppDescribed,
+                category: CppCategory("A category of the project, at most 3 words").pipe(Flag.optional),
+                note: CppEditNote,
                 json: CppJson,
               },
             }),

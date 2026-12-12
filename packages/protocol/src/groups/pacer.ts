@@ -73,6 +73,29 @@ const ruleFields = {
   ),
 }
 
+// Tasks and goals filed into another project (workspace spec docs/specs/cpp-inspect-cli.md, change of 2026-12-12).
+const POSTS =
+  "Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post to other projects, for the projects that key may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task the key may read. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
+const posts = (name: string, summary: string, description: string) =>
+  annotations(`inspect.${name}`, summary, `${description} ${POSTS}`)
+const ItemParams = (what: string) => ({ id: Schema.String.annotate({ description: `The ${what}'s id.` }) })
+const titled = (what: string) => field(`The ${what}'s name, at most 4 words.`)
+const described = (what: string) => field(`The ${what}'s description, at most 2,000 characters of Markdown.`)
+const asking = Schema.optional(
+  Session.ID.annotate({
+    description:
+      "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as the author's, and passes this field on no further.",
+  }),
+)
+const waitsFor = Schema.optional(
+  Schema.Array(Schema.String).annotate({
+    description: "The ids of the tasks it waits for; an empty list clears them.",
+  }),
+)
+const categorized = Schema.optional(
+  Schema.NullOr(Schema.String).annotate({ description: "A category of the project, at most 3 words; null clears it." }),
+)
+
 const InspectEndpoints = [
   HttpApiEndpoint.get("pacer.inspect.projects", "/api/experimental/pacer/inspect/projects", {
     query: Schema.Struct({ all: field("`1` adds the projects that allow the key with memory off."), cursor, format }),
@@ -240,6 +263,105 @@ const InspectEndpoints = [
     success: InspectAnswer,
   }).annotateMerge(
     rules("ruleEnd", "End a standing rule posted into another project", "The chats in its scope hear it ended."),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.taskAdd", "/api/experimental/pacer/inspect/projects/:project/tasks", {
+    params: ProjectParams,
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct({
+      title: titled("task"),
+      description: described("task"),
+      subtasks: Schema.optional(
+        Schema.Array(Schema.Struct({ title: Schema.String, description: Schema.optional(Schema.String) })).annotate({
+          description: "Its steps in order, 1 to 20, each a title of at most 4 words and an optional description.",
+        }),
+      ),
+      goal: field("The goal's id it belongs to; it takes that goal's category."),
+      category: categorized,
+      after: waitsFor,
+      session: asking,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    posts(
+      "taskAdd",
+      "File a task into another project",
+      "A task, with its steps, all to do and taken by nobody, as a lead files found work; an open task of the same title is answered instead, nothing filed. Needs `title`.",
+    ),
+  ),
+  HttpApiEndpoint.patch("pacer.inspect.taskEdit", "/api/experimental/pacer/inspect/tasks/:id", {
+    params: ItemParams("task or step"),
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct({
+      title: titled("task"),
+      description: described("task"),
+      goal: field("A goal's id, or `none` to take it out of its goal."),
+      category: categorized,
+      after: waitsFor,
+      note: field("Why it changes, said with the change."),
+      session: asking,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    posts(
+      "taskEdit",
+      "Edit a task filed into another project",
+      "The fields given replace the task's or step's; what it does not name stays.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.taskNote", "/api/experimental/pacer/inspect/tasks/:id/note", {
+    params: ItemParams("task or step"),
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct({ note: field("The note, Markdown. Needed."), session: asking }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    posts(
+      "taskNote",
+      "Note on a task of another project",
+      "A note on any task or step the key may read, as the task tool's note: its worker hears it.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.taskDrop", "/api/experimental/pacer/inspect/tasks/:id/drop", {
+    params: ItemParams("task or step"),
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct({ note: field("Why it is dropped. Needed."), session: asking }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    posts(
+      "taskDrop",
+      "Drop a task filed into another project",
+      "Drops a task or step this project filed that nobody works on yet, with its open steps.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.goalAdd", "/api/experimental/pacer/inspect/projects/:project/goals", {
+    params: ProjectParams,
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct({
+      title: titled("goal"),
+      description: described("goal"),
+      category: field("A category of the project, at most 3 words. Needed."),
+      session: asking,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    posts("goalAdd", "Make a goal in another project", "A goal, as a lead makes one. Needs `title` and `category`."),
+  ),
+  HttpApiEndpoint.patch("pacer.inspect.goalEdit", "/api/experimental/pacer/inspect/goals/:id", {
+    params: ItemParams("goal"),
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct({
+      title: titled("goal"),
+      description: described("goal"),
+      category: categorized,
+      note: field("Why it changes, said with the change."),
+      session: asking,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    posts(
+      "goalEdit",
+      "Edit a goal made from another project",
+      "The fields given replace the goal's; what it does not name stays.",
+    ),
   ),
 ] as const
 

@@ -48,13 +48,13 @@ const InspectAnswer = Schema.Unknown.annotate({
     "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
 })
 const INSPECT =
-  "Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other."
+  "Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page; outside any project the key's Other projects on its Chats page; for the chat's role, else all roles), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other."
 const inspect = (name: string, summary: string, description: string) =>
   annotations(`inspect.${name}`, summary, `${description} ${INSPECT}`)
 
 // Standing rules posted into another project (workspace spec docs/specs/standing-rules.md, section 6).
 const RULES =
-  "Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page), for the projects it may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
+  "Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
 const rules = (name: string, summary: string, description: string) =>
   annotations(`inspect.${name}`, summary, `${description} ${RULES}`)
 const RuleParams = { ...ProjectParams, rule: Schema.String.annotate({ description: "The rule's id." }) }
@@ -86,7 +86,7 @@ const ruleFields = {
 
 // Tasks and goals filed into another project (workspace spec docs/specs/cpp-inspect-cli.md, change of 2026-12-12).
 const POSTS =
-  "Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
+  "Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
 const posts = (name: string, summary: string, description: string) =>
   annotations(`inspect.${name}`, summary, `${description} ${POSTS}`)
 const ItemParams = (what: string) => ({ id: Schema.String.annotate({ description: `The ${what}'s id.` }) })
@@ -113,7 +113,7 @@ const InspectEndpoints = [
   }).annotateMerge(
     inspect(
       "projects",
-      "List the projects the asking project may read",
+      "List the projects the asking project, or outside any project the key, may read",
       "Its own and the other projects it may read, whose memory is on and whose allowed keys take the install's key, oldest first, with their counts.",
     ),
   ),
@@ -242,7 +242,7 @@ const InspectEndpoints = [
     rules(
       "rules",
       "List another project's standing rules",
-      "Its rules in force, newest first: each one's id, name, whom it is for, its author and since, until when, and its text. Open to a project the owner lets read other projects.",
+      "Its rules in force, newest first: each one's id, name, whom it is for, its author and since, until when, and its text. Open to a project, or outside any project a key, the owner lets read other projects.",
     ),
   ),
   HttpApiEndpoint.post("pacer.inspect.ruleAdd", "/api/experimental/pacer/inspect/projects/:project/rules", {

@@ -82,8 +82,8 @@ const ask = Effect.fnUntraced(function* (
   const format = json || plain.text === false ? undefined : "text"
   // A write names where it comes from in its body.
   const query = new URLSearchParams(
-    Object.entries<string | number | boolean | undefined>({ ...fields, format, ...(send ? {} : from()) }).flatMap(([name, value]) =>
-      value === undefined || value === false ? [] : [[name, value === true ? "1" : String(value)]],
+    Object.entries<string | number | boolean | undefined>({ ...fields, format, ...(send ? {} : from()) }).flatMap(
+      ([name, value]) => (value === undefined || value === false ? [] : [[name, value === true ? "1" : String(value)]]),
     ),
   ).toString()
   const way = yield* connect()

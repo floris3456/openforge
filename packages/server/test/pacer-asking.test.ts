@@ -172,7 +172,12 @@ it.live("a call from a folder that is no project, or none, carries no project", 
     const stand = yield* cpp
     const svc = yield* service(stand.origin)
     const outside = yield* svc.session(plain)
-    const froms: Record<string, string>[] = [{ directory: plain }, { directory: `${plain}/gone` }, { session: outside }, {}]
+    const froms: Record<string, string>[] = [
+      { directory: plain },
+      { directory: `${plain}/gone` },
+      { session: outside },
+      {},
+    ]
     for (const from of froms) {
       expect(yield* svc.call("GET", read(from))).toEqual({ status: 200, body: "read" })
       expect((yield* svc.call("POST", `${BASE}/projects/theorysnap/tasks`, { ...task, ...from })).status).toBe(200)

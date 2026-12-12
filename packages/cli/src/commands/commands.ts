@@ -617,7 +617,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
     }),
     Spec.make("cpp", {
       description:
-        "Read other projects' tasks, reviews and memory on CLIProxyPacer, and post standing rules, tasks and goals into them, as far as the owner lets the project it runs in (its settings on CLIProxyPacer's Projects page)",
+        "Read other projects' tasks, reviews and memory on CLIProxyPacer, and post standing rules, tasks and goals into them, as far as the owner lets the project it runs in (its settings on CLIProxyPacer's Projects page), or outside any project this install's key",
       commands: [
         Spec.make("projects", {
           description:
@@ -757,7 +757,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         }),
         Spec.make("rule", {
           description:
-            "A project's standing rules: list them, or post one into it, edit or end one this project posted, from a project the owner lets post into other projects",
+            "A project's standing rules: list them, or post one into it, edit or end one this project posted, from a project, or outside any project a key, the owner lets post into other projects",
           commands: [
             Spec.make("list", {
               description: "A project's rules in force: id, name, whom it is for, author, since, until and text",
@@ -813,7 +813,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         }),
         Spec.make("task", {
           description:
-            "File a task into a project, or edit, note on or drop one this project filed, from a project the owner lets post into other projects; the project's own agents take and finish it",
+            "File a task into a project, or edit, note on or drop one this project filed, from a project, or outside any project a key, the owner lets post into other projects; the project's own agents take and finish it",
           commands: [
             Spec.make("add", {
               description:
@@ -862,7 +862,8 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
               },
             }),
             Spec.make("note", {
-              description: "A note on any task or step of a project it may post into, as the task tool's: its worker hears it",
+              description:
+                "A note on any task or step of a project it may post into, as the task tool's: its worker hears it",
               globalFlags: ServerFlags,
               params: {
                 id: CppItem("task or step"),
@@ -883,7 +884,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         }),
         Spec.make("goal", {
           description:
-            "Make a goal in a project, or edit one this project made, from a project the owner lets post into other projects",
+            "Make a goal in a project, or edit one this project made, from a project, or outside any project a key, the owner lets post into other projects",
           commands: [
             Spec.make("add", {
               description: "Make a goal, as a lead makes one",

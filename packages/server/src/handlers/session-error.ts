@@ -1,7 +1,14 @@
 import { Session } from "@opencode/core/session"
 import type { Snapshot } from "@opencode/core/snapshot"
 import { Skill } from "@opencode/core/skill"
-import { MessageNotFoundError, SessionNotFoundError, SkillLoadError, UnknownError } from "@opencode/protocol/errors"
+import {
+  LocationNotFoundError,
+  MessageNotFoundError,
+  ServiceUnavailableError,
+  SessionNotFoundError,
+  SkillLoadError,
+  UnknownError,
+} from "@opencode/protocol/errors"
 import { Effect } from "effect"
 
 export function missingSession(error: Session.NotFoundError) {
@@ -9,6 +16,15 @@ export function missingSession(error: Session.NotFoundError) {
     sessionID: error.sessionID,
     message: `Session not found: ${error.sessionID}`,
   })
+}
+
+/** openforge: a chat can't be placed in a folder on a machine: the folder isn't there, or the machine can't be reached. */
+export function unavailableMachineFolder(error: Session.MachineFolderUnavailableError) {
+  return Effect.fail<LocationNotFoundError | ServiceUnavailableError>(
+    error.reason === "missing"
+      ? new LocationNotFoundError({ location: { directory: error.directory }, message: error.message })
+      : new ServiceUnavailableError({ service: error.machine, message: error.message }),
+  )
 }
 
 export function skillLoadFailed(error: Skill.LoadError) {

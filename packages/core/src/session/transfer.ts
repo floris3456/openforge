@@ -12,7 +12,7 @@ import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { DatabaseBatch } from "../database/batch.js"
 import { Location } from "../location.js"
-import { LocationServiceMap } from "../location-service-map.js"
+import { MachinePlace } from "../machine/place.js"
 import { Project } from "../project.js"
 import { AbsolutePath } from "../schema.js"
 import { Session } from "../session.js"
@@ -40,7 +40,7 @@ export interface Interface {
   readonly import: (input: {
     data: Data
     location: Location.Ref
-  }) => Effect.Effect<Session.Info, ImportConflictError | Session.NotFoundError>
+  }) => Effect.Effect<Session.Info, ImportConflictError | Session.NotFoundError | Session.MachineFolderUnavailableError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionTransfer") {}
@@ -52,7 +52,7 @@ const layer = Layer.effect(
     const bus = yield* Bus.Service
     const { db } = yield* Database.Service
     const projects = yield* Project.Service
-    const locations = yield* LocationServiceMap.Service
+    const places = yield* MachinePlace.Service
     const sessions = yield* Session.Service
     const encodeMessage = Schema.encodeSync(SessionMessage.Info)
 
@@ -74,7 +74,7 @@ const layer = Layer.effect(
           .pipe(Effect.orDie)
         if (recorded) return yield* new ImportConflictError({ sessionID })
         if (input.data.info.parentID) yield* sessions.get(input.data.info.parentID)
-        const placed = yield* SessionPlacement.resolve({ projects, locations }, input.location)
+        const placed = yield* SessionPlacement.resolve({ projects, places }, input.location)
         const importedAt = yield* Clock.currentTimeMillis
         const messages = input.data.messages.filter(isSettled).map((message, index) => {
           const encoded = encodeMessage(message)
@@ -186,7 +186,7 @@ const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [App.node, Bus.node, Database.node, Project.node, LocationServiceMap.node, Session.node],
+  deps: [App.node, Bus.node, Database.node, Project.node, MachinePlace.node, Session.node],
 })
 
 function isSettled(message: SessionMessage.Info) {

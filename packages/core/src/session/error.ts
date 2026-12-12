@@ -6,6 +6,8 @@ import { Skill } from "@opencode/schema/skill"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { SessionError } from "@opencode/schema/session-error"
+import { AbsolutePath } from "@opencode/schema/schema"
+import { MachinePlacePath } from "../machine/place-path.js"
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Session.NotFoundError", {
   sessionID: SessionSchema.ID,
@@ -90,6 +92,26 @@ export class CwdError extends Schema.TaggedError<CwdError>()("Session.CwdError",
   cwd: Schema.String,
   message: Schema.String,
 }) {}
+
+/** openforge: a chat can't be placed in a folder on a machine: the folder isn't there, or the machine can't be reached. */
+export class MachineFolderUnavailableError extends Schema.TaggedError<MachineFolderUnavailableError>()(
+  "Session.MachineFolderUnavailableError",
+  {
+    /** The folder, named on its machine: `devbox:/root/x`. */
+    directory: AbsolutePath,
+    machine: Schema.String,
+    reason: Schema.Literals(["missing", "unreachable"]),
+    /** Why the machine can't be reached. */
+    detail: Schema.optional(Schema.String),
+  },
+) {
+  override get message() {
+    if (this.reason === "unreachable")
+      return `Machine ${this.machine} can't be reached for ${this.directory}${this.detail ? `: ${this.detail}` : ""}`
+    const folder = MachinePlacePath.parse(this.directory)?.path ?? this.directory
+    return `Folder ${folder} not found on machine ${this.machine} (${this.directory})`
+  }
+}
 
 export class BusyError extends Schema.TaggedError<BusyError>()("Session.BusyError", {
   sessionID: SessionSchema.ID,

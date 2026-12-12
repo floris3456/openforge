@@ -15,20 +15,28 @@ import { MachinePlacePath } from "../machine/place-path.js"
 import type { Project } from "../project.js"
 import { ProjectTable } from "../project/sql.js"
 import { AbsolutePath, RelativePath } from "../schema.js"
+import { MachineFolderUnavailableError } from "./error.js"
 import { SessionTable } from "./sql.js"
 
 /**
  * The project a chat in `location` is stored under, and its subpath in it. openforge: a folder on a machine
- * (`devbox:/root/x`) takes its Location's, worked out on the machine, which the TUI lists the folder's chats by; this
- * computer's lookup would take the path for a folder of its own under the service's working folder. A folder there
- * that can't be reached or isn't there fails as its Location does.
+ * (`devbox:/root/x`) takes the project its Location has, worked out on the machine as the Location does it, which the
+ * TUI lists the folder's chats by; this computer's lookup would take the path for a folder of its own under the
+ * service's working folder. A folder the machine hasn't, or a machine that can't be reached, fails with
+ * `MachineFolderUnavailableError`.
  */
 export const resolve = Effect.fnUntraced(function* (
-  services: { readonly projects: Project.Interface; readonly locations: LocationServiceMap.Interface },
+  services: { readonly projects: Project.Interface; readonly places: MachinePlace.Interface },
   location: Location.Ref,
 ) {
-  if (MachinePlacePath.isMachinePath(location.directory)) {
-    const placed = yield* Location.Service.pipe(Effect.provide(services.locations.get(location)), Effect.orDie)
+  const place = MachinePlacePath.parse(location.directory)
+  if (place) {
+    const unavailable = (reason: "missing" | "unreachable", detail?: string) =>
+      new MachineFolderUnavailableError({ directory: location.directory, machine: place.machine, reason, detail })
+    const placed = yield* services.places
+      .resolve(Environment.ID.make(place.machine), place.path)
+      .pipe(Effect.mapError((error) => unavailable("unreachable", error.reason)))
+    if (!placed) return yield* unavailable("missing")
     return {
       projectID: placed.project.id,
       subpath: RelativePath.make(path.posix.relative(placed.project.directory, placed.directory)),

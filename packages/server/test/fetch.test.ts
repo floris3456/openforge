@@ -71,6 +71,31 @@ it.live("returns LocationNotFoundError for a missing folder and recovers once it
   }),
 )
 
+it.live("answers a chat in a folder on a machine that can't be reached with the machine and the folder", () =>
+  Effect.gen(function* () {
+    const config = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-machine-errors-")))
+    const handler = yield* ServerFetch.make({ ...options, config: { directory: config.path } })
+    // No command reaches `nobox`: a machine not added, or taken off the list.
+    const response = yield* Effect.promise(() =>
+      handler(
+        new Request("http://opencode.local/api/session", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ location: { directory: "nobox:/work" } }),
+        }),
+      ),
+    )
+    expect({ status: response.status, body: yield* Effect.promise(() => response.json()) }).toEqual({
+      status: 503,
+      body: {
+        _tag: "ServiceUnavailableError",
+        service: "nobox",
+        message: "Machine nobox can't be reached for nobox:/work: no command reaches it",
+      },
+    })
+  }),
+)
+
 it.live("manages a session whose directory was deleted", () =>
   Effect.gen(function* () {
     const config = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-deleted-directory-")))

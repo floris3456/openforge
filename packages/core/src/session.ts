@@ -34,6 +34,7 @@ import {
   ForkEmptyError,
   InboxConflictError,
   InvalidListCursorError,
+  MachineFolderUnavailableError,
   MessageDecodeError,
   MessageNotFoundError,
   NotFoundError,
@@ -61,6 +62,7 @@ import { Snapshot } from "./snapshot.js"
 import { Session } from "./session/session.js"
 import { SessionDiff, TurnRangeError } from "./session/diff.js"
 import { LocationServiceMap } from "./location-service-map.js"
+import { MachinePlace } from "./machine/place.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { EventLog } from "@opencode/schema/event-log"
 import type { FileDiff } from "@opencode/schema/file-diff"
@@ -116,6 +118,7 @@ export {
   ForkEmptyError,
   InboxConflictError,
   InvalidListCursorError,
+  MachineFolderUnavailableError,
   MessageDecodeError,
   MessageNotFoundError,
   NotFoundError,
@@ -138,7 +141,9 @@ export interface Interface {
     },
     InvalidListCursorError
   >
-  readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError>
+  readonly create: (
+    input: CreateInput,
+  ) => Effect.Effect<SessionSchema.Info, NotFoundError | MachineFolderUnavailableError>
   readonly fork: (
     input: ForkInput,
   ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
@@ -302,6 +307,7 @@ const layer = Layer.effect(
     const jobs = yield* Job.Service
     const environments = yield* SessionEnvironment.Service
     const locations = yield* LocationServiceMap.Service
+    const places = yield* MachinePlace.Service
     const kv = yield* KV.Service
     const sessions = yield* Session.make()
     const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
@@ -317,7 +323,7 @@ const layer = Layer.effect(
         const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
-        const placed = yield* SessionPlacement.resolve({ projects, locations }, location)
+        const placed = yield* SessionPlacement.resolve({ projects, places }, location)
         const projected = yield* bus
           .publish(
             SessionEvent.Created,
@@ -601,6 +607,7 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     SessionMove.node,
     SessionProjector.node,
     LocationServiceMap.node,
+    MachinePlace.node,
     FSUtil.node,
     App.node,
   ],

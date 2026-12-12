@@ -19,12 +19,13 @@ import { useSidebarState } from "../context/sidebar-state"
 import { useDialog } from "../ui/dialog"
 import { Session } from "../routes/session"
 import { Sidebar } from "../routes/session/sidebar"
-import { clampSessionPaneWidth, SESSION_SIDEBAR_WIDTH } from "../ui/layout"
+import { clampSessionPaneWidth } from "../ui/layout"
 import { createPaneResize } from "../ui/pane-resize"
 import { PaneResizeHandle } from "../ui/pane-resize-handle"
 import { useToast } from "../ui/toast"
 import { TerminalPane } from "./terminal-pane"
 import { PanelHost } from "./panel-host"
+import { createSidebarWidth, SidebarResizingProvider } from "./sidebar-width"
 
 export function SessionFrame(props: { sessionID: string; verticalTabsWidth: number }) {
   const sessions = useSessionTerminals()
@@ -63,6 +64,7 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
       })
     }
     paneResize.onMouseUp(event)
+    sidebarWidth.resize.onMouseUp(event)
   }
   const sidebarState = useSidebarState()
   const [sidebarOpen, setSidebarOpen] = createSignal(false)
@@ -114,11 +116,18 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
     if (selectedTerminal()) return "terminal"
     if (sidebarVisible()) return "sidebar"
   })
+  const sidebarWidth = createSidebarWidth({
+    sessionID: () => props.sessionID,
+    available: availableWidth,
+    columns: () => dimensions().width,
+    shown: () => !fullscreen() && rightPane() === "sidebar",
+    dialog: () => dialog.stack.length > 0,
+  })
   // The right pane takes its width in the row; its resize handle and a narrow window's sidebar lie over the session.
   const rightPaneShown = () =>
     rightPane() === "terminal" || rightPane() === "panel" || (rightPane() === "sidebar" && wide())
   const rightPaneWidth = () =>
-    fullscreen() ? availableWidth() : rightPane() === "sidebar" ? SESSION_SIDEBAR_WIDTH : paneResize.size()
+    fullscreen() ? availableWidth() : rightPane() === "sidebar" ? sidebarWidth.size() : paneResize.size()
   // The session pane's width as the row lays it out, known before a frame at a new size is drawn. Read from the pane's
   // onSizeChange, it came a frame late: OpenTUI calls that while it draws the frame, and text and <Show> branches that
   // change with it are drawn only in the next one, so the first frame after a resize had the old width's layout.
@@ -191,6 +200,17 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
   Keymap.createLayer(() => ({
     mode: "global",
     commands: [
+      {
+        id: "session.sidebar.resize",
+        title: "Resize sidebar",
+        group: "Session",
+        palette: true,
+        enabled: rightPane() === "sidebar",
+        run: () => {
+          dialog.clear()
+          sidebarWidth.toggle()
+        },
+      },
       {
         id: "session.sidebar.toggle",
         title: rightPane() === "sidebar" ? "Hide sidebar" : "Show sidebar",
@@ -273,9 +293,14 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
       minHeight={0}
       flexDirection="row"
       position="relative"
-      onMouseDrag={paneResize.onMouseDrag}
+      onMouseDrag={(event) => {
+        paneResize.onMouseDrag(event)
+        sidebarWidth.resize.onMouseDrag(event)
+      }}
       onMouseDragEnd={finishPaneResize}
       onMouseUp={finishPaneResize}
+      // A click elsewhere ends a resize by keys; one on the sidebar's edge stops at the edge.
+      onMouseDown={sidebarWidth.stop}
     >
       <box
         id="session-pane"
@@ -290,17 +315,19 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
         height="100%"
       >
         <InteractivityProvider enabled={activePane() === "session" && !fullscreen()}>
-          <Session
-            scrollRef={(value) => (sessionScroll = value)}
-            verticalTabsWidth={props.verticalTabsWidth}
-            promptMuted={activePane() !== "session"}
-            sidebarVisible={rightPane() === "sidebar"}
-            onToggleSidebar={toggleSidebar}
-            terminals={sessions.available()}
-            visibleTerminalID={rightPane() === "terminal" ? selectedTerminal()?.id : undefined}
-            onTerminalPicker={(show) => (showTerminals = show)}
-            width={sessionWidth()}
-          />
+          <SidebarResizingProvider value={sidebarWidth.keys}>
+            <Session
+              scrollRef={(value) => (sessionScroll = value)}
+              verticalTabsWidth={props.verticalTabsWidth}
+              promptMuted={activePane() !== "session"}
+              sidebarVisible={rightPane() === "sidebar"}
+              onToggleSidebar={toggleSidebar}
+              terminals={sessions.available()}
+              visibleTerminalID={rightPane() === "terminal" ? selectedTerminal()?.id : undefined}
+              onTerminalPicker={(show) => (showTerminals = show)}
+              width={sessionWidth()}
+            />
+          </SidebarResizingProvider>
         </InteractivityProvider>
         <Show when={activePane() === "right"}>
           <box
@@ -378,7 +405,7 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
               </Show>
             }
           >
-            <Sidebar sessionID={props.sessionID} />
+            <Sidebar sessionID={props.sessionID} width={sidebarWidth.size()} />
           </Show>
         </box>
       </Show>
@@ -395,8 +422,16 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
           alignItems="flex-end"
           backgroundColor={RGBA.fromInts(0, 0, 0, 70)}
         >
-          <Sidebar sessionID={props.sessionID} />
+          <Sidebar sessionID={props.sessionID} width={sidebarWidth.size()} />
         </box>
+      </Show>
+      <Show when={sidebarWidth.shown() && availableWidth() >= 3}>
+        <PaneResizeHandle
+          resize={sidebarWidth.resize}
+          left={availableWidth() - sidebarWidth.size() - 1}
+          highlight="right"
+          active={sidebarWidth.keys()}
+        />
       </Show>
     </box>
   )

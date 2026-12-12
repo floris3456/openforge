@@ -5,6 +5,8 @@ export function PaneResizeHandle(props: {
   resize: ReturnType<typeof createPaneResize>
   left: number
   highlight?: "left" | "right"
+  /** Lit as while dragged, such as while the pane is resized by keys. */
+  active?: boolean
 }) {
   const theme = useTheme()
 
@@ -25,7 +27,7 @@ export function PaneResizeHandle(props: {
         height="100%"
         marginLeft={props.highlight === "right" ? 1 : 0}
         backgroundColor={
-          props.resize.hovered() || props.resize.resizing() ? theme.background.raised.high : undefined
+          props.active || props.resize.hovered() || props.resize.resizing() ? theme.background.raised.high : undefined
         }
       />
     </box>

@@ -166,6 +166,48 @@ describe.skipIf(!TestMachine.available)("the project of a chat in a folder on a 
       }).pipe(Effect.provide(services())),
     180_000,
   )
+
+  it.live(
+    "can't be had in a folder the machine hasn't, or on a machine that can't be reached: an error names both",
+    () =>
+      Effect.gen(function* () {
+        yield* onMachine(Effect.void, "/work/repo")
+        const sessions = yield* Session.Service
+        const failure = (directory: string) =>
+          Effect.flip(sessions.create({ location: Location.Ref.make({ directory: AbsolutePath.make(directory) }) }))
+        // A failure, not a defect: `flip` lets a defect through, which fails the test.
+        const missing = yield* failure("box:/work/nowhere")
+        expect(missing).toMatchObject({
+          _tag: "Session.MachineFolderUnavailableError",
+          directory: "box:/work/nowhere",
+          machine: "box",
+          reason: "missing",
+        })
+        expect(missing.message).toBe("Folder /work/nowhere not found on machine box (box:/work/nowhere)")
+        // A machine no command reaches, as one taken off the list is.
+        const unreachable = yield* failure("nobox:/work")
+        expect(unreachable).toMatchObject({
+          _tag: "Session.MachineFolderUnavailableError",
+          directory: "nobox:/work",
+          machine: "nobox",
+          reason: "unreachable",
+        })
+        expect(unreachable.message).toBe("Machine nobox can't be reached for nobox:/work: no command reaches it")
+        // Imported there, the same.
+        const transfer = yield* SessionTransfer.Service
+        const chat = yield* sessions.create({ location: ref("/work/repo") })
+        const exported = yield* transfer.export({ sessionID: chat.id })
+        expect(
+          yield* Effect.flip(
+            transfer.import({
+              data: { ...exported, info: { ...exported.info, id: Session.ID.create() } },
+              location: ref("/work/nowhere"),
+            }),
+          ),
+        ).toMatchObject({ _tag: "Session.MachineFolderUnavailableError", reason: "missing" })
+      }).pipe(Effect.provide(services())),
+    180_000,
+  )
 })
 
 /** A service's own folders and database, which the next release starts on. */

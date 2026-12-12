@@ -19,12 +19,11 @@ import { Database } from "./database/database.js"
 import { SessionProjector } from "./session/projector.js"
 import { SessionMessageTable } from "./session/sql.js"
 import { SessionSchema } from "./session/schema.js"
-import { RelativePath } from "./schema.js"
 import { Agent } from "@opencode/schema/agent"
 import type { Permission } from "@opencode/schema/permission"
 import { App } from "./app.js"
 import { Slug } from "./util/slug.js"
-import path from "path"
+import { SessionPlacement } from "./session/placement.js"
 import { SessionRunner } from "./session/runner/index.js"
 import { SessionStore } from "./session/store.js"
 import { SessionExecution } from "./session/execution.js"
@@ -318,7 +317,7 @@ const layer = Layer.effect(
         const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
-        const project = yield* projects.resolve(location.directory)
+        const placed = yield* SessionPlacement.resolve({ projects, locations }, location)
         const projected = yield* bus
           .publish(
             SessionEvent.Created,
@@ -326,10 +325,10 @@ const layer = Layer.effect(
               sessionID,
               slug: Slug.create(),
               version: app.version,
-              projectID: project.id,
+              projectID: placed.projectID,
               parentID: input.parentID,
               location,
-              subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
+              subpath: placed.subpath,
               title: input.title,
               agent: input.agent,
               // Children inherit metadata and permissions the way they inherit

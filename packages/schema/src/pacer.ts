@@ -307,7 +307,7 @@ export const Features = Schema.Struct({
 /**
  * A chat's agent's badge as the TUI uses it (the workspace's spec `docs/specs/agent-badges.md`, section 3, item 3): the
  * background of the identity's one colour scheme, which the chat's title shows in, made readable on what it is drawn
- * on, and its hue, which the agent theme takes for the root chat.
+ * on, and its hue. The agent theme draws the chat in both: the hue, and the background's lightness as its shade.
  */
 export interface Badge extends Schema.Schema.Type<typeof Badge> {}
 export const Badge = Schema.Struct({

@@ -24,6 +24,7 @@ import { VideoGeneration } from "@opencode/core/video-generation"
 import { Worktree } from "@opencode/core/worktree"
 import { Session } from "@opencode/core/session"
 import { Instance } from "@opencode/core/instance/service"
+import { SessionPlacement } from "@opencode/core/session/placement"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { ShellRunner } from "@opencode/core/shell/runner"
@@ -108,6 +109,8 @@ const applicationServiceNodes = [
   Project.sweepNode,
   Worktree.node,
   Session.node,
+  // openforge: chats an earlier release stored under a project made up from their machine path get their folder's.
+  SessionPlacement.repairNode,
   Instance.node,
   SessionTransfer.node,
   InstructionEntry.node,

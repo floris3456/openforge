@@ -1,10 +1,14 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
+import path from "node:path"
+import { eq } from "drizzle-orm"
 import { Effect, Layer } from "effect"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Environment } from "@opencode/core/environment/index"
+import { EventTable } from "@opencode/core/event/sql"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { MachineCommand } from "@opencode/core/machine/command"
@@ -16,12 +20,15 @@ import { Project } from "@opencode/core/project"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath, RelativePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionEvent } from "@opencode/core/session/event"
+import { SessionPlacement } from "@opencode/core/session/placement"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import * as TestMachine from "./fixture/test-machine"
 import { tmpdir } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
+import { eventually } from "./lib/eventually"
 import { permissionLayer } from "./lib/permission"
 
 // A chat in a folder on a machine is stored under the project its Location has there, as the TUI lists it: by that
@@ -60,35 +67,49 @@ afterAll(async () => {
   await scratch?.[Symbol.asyncDispose]()
 })
 
+const nodes = [
+  Database.node,
+  Bus.node,
+  Session.node,
+  SessionTransfer.node,
+  Project.node,
+  LocationServiceMap.node,
+  Machines.node,
+  MachineCommand.node,
+  MachineShell.node,
+  MachinePlace.node,
+] as const
+
+const replacements = (global: Layer.Layer<Global.Service>, database?: string): LayerNode.Replacements => [
+  Global.node.replace(global),
+  ...(database ? [Database.node.replace(Database.configured({ path: database }))] : []),
+  offlineModels,
+  Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
+  MachineCommand.node.replace(
+    MachineCommand.configured({ worker: { file: worker, version: "test-1" }, wait: "40 seconds" }),
+  ),
+  ...(rg
+    ? [
+        RipgrepBinary.node.replace(
+          Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(rg) })),
+        ),
+      ]
+    : []),
+]
+
+/** A service on its own folders and database, or a fresh one's. */
 const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, database?: string) =>
-  AppNodeBuilder.build(
-    LayerNode.group([
-      Session.node,
-      SessionTransfer.node,
-      Project.node,
-      LocationServiceMap.node,
-      Machines.node,
-      MachineCommand.node,
-      MachineShell.node,
-      MachinePlace.node,
-    ]),
-    [
-      Global.node.replace(global),
-      ...(database ? [Database.node.replace(Database.configured({ path: database }))] : []),
-      offlineModels,
-      Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
-      MachineCommand.node.replace(
-        MachineCommand.configured({ worker: { file: worker, version: "test-1" }, wait: "40 seconds" }),
-      ),
-      ...(rg
-        ? [
-            RipgrepBinary.node.replace(
-              Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(rg) })),
-            ),
-          ]
-        : []),
-    ],
-  )
+  AppNodeBuilder.build(LayerNode.group(nodes), replacements(global, database))
+
+/**
+ * The same, with the server's repair of the chats stored under a made-up project, keeping its durable events in the
+ * database as a service that syncs them does.
+ */
+const repairing = (global: Layer.Layer<Global.Service>, database: string) =>
+  AppNodeBuilder.build(LayerNode.group([SessionPlacement.repairNode, ...nodes]), [
+    ...replacements(global, database),
+    Bus.node.replace(Bus.configured({ persist: true })),
+  ])
 
 const ref = (directory: string) => Location.Ref.make({ directory: AbsolutePath.make(`box:${directory}`) })
 
@@ -146,3 +167,127 @@ describe.skipIf(!TestMachine.available)("the project of a chat in a folder on a 
     180_000,
   )
 })
+
+/** A service's own folders and database, which the next release starts on. */
+const serviceHome = Effect.gen(function* () {
+  const home = yield* Effect.acquireRelease(
+    Effect.promise(() => tmpdir()),
+    (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+  )
+  return {
+    path: home.path,
+    global: Global.layerWith({
+      data: path.join(home.path, "data"),
+      cache: path.join(home.path, "cache"),
+      config: path.join(home.path, "config"),
+      state: path.join(home.path, "state"),
+      tmp: path.join(home.path, "tmp"),
+      bin: path.join(home.path, "cache", "bin"),
+      log: path.join(home.path, "data", "log"),
+      repos: path.join(home.path, "data", "repos"),
+    }),
+    database: path.join(home.path, "openforge.db"),
+  }
+})
+
+describe.skipIf(!TestMachine.available)(
+  "chats an earlier release stored under a project made up from their machine path",
+  () => {
+    it.live(
+      "go to their folder's project on the machine once it is reached, and nothing else moves",
+      () =>
+        Effect.gen(function* () {
+          const home = yield* serviceHome
+          // The earlier release: a chat in a folder on a machine took the project this computer's lookup gave its path.
+          const before = yield* Effect.gen(function* () {
+            yield* onMachine(Effect.void, "/work/repo")
+            const projects = yield* Project.Service
+            const bus = yield* Bus.Service
+            const sessions = yield* Session.Service
+            const stray = (directory: string, project: Project.Resolved, subpath: string, parentID?: Session.ID) =>
+              Effect.gen(function* () {
+                const sessionID = Session.ID.create()
+                yield* bus.publish(SessionEvent.Created, {
+                  sessionID,
+                  slug: "stray",
+                  version: "0.0.127",
+                  projectID: project.id,
+                  parentID,
+                  location: ref(directory),
+                  subpath: RelativePath.make(subpath),
+                })
+                return yield* sessions.get(sessionID)
+              })
+            // A service working in a git checkout (as this test runs): the path is a folder of the checkout's project.
+            const checkout = yield* projects.resolve(AbsolutePath.make("box:/work/repo/src"))
+            const nested = yield* stray(
+              "/work/repo/src",
+              checkout,
+              path.relative(checkout.directory, "box:/work/repo/src").replaceAll("\\", "/"),
+            )
+            const child = yield* stray("/work/repo/src", checkout, nested.subpath ?? "", nested.id)
+            // A service working outside git, as TheorySnap's: a project of its own, `<working folder>/box:/work/repo`.
+            const joined = yield* projects.resolve(AbsolutePath.make(path.join(home.path, "box:/work/repo")))
+            const root = yield* stray("/work/repo", joined, "")
+            // Left as they are: a chat of this computer in the checkout's project, and one this release made on the box.
+            const local = yield* sessions.create({ location: { directory: AbsolutePath.make(process.cwd()) } })
+            const placed = yield* sessions.create({ location: ref("/work/repo") })
+            return { checkout, joined, nested, child, root, local, placed }
+          }).pipe(Effect.provide(services(home.global, home.database)))
+          expect(before.local.projectID).toBe(before.checkout.id)
+
+          // The next release starts on the same database; opening a folder on the machine reaches it.
+          yield* Effect.gen(function* () {
+            const location = yield* onMachine(Location.Service, "/work/repo")
+            const sessions = yield* Session.Service
+            const ids = [before.nested, before.child, before.root].map((session) => session.id)
+            const repaired = yield* eventually(
+              Effect.forEach(ids, (id) => sessions.get(id)),
+              (found) => found.every((session) => session.projectID === location.project.id),
+            )
+            expect(repaired.map((session) => [session.projectID, session.subpath])).toEqual([
+              [location.project.id, RelativePath.make("src")],
+              [location.project.id, RelativePath.make("src")],
+              [location.project.id, undefined],
+            ])
+            // They did not move: the same folder, no message in the chat, no new activity.
+            expect(repaired.map((session) => [session.location, session.time.updated])).toEqual(
+              [before.nested, before.child, before.root].map((session) => [session.location, session.time.updated]),
+            )
+            expect(yield* sessions.messages({ sessionID: before.nested.id })).toEqual([])
+            // A local chat in the checkout's project and one already in the right project stay as they were.
+            expect(yield* sessions.get(before.local.id)).toEqual(before.local)
+            expect(yield* sessions.get(before.placed.id)).toEqual(before.placed)
+            // The TUI lists them with their folders.
+            const listed = (subpath: string) =>
+              sessions
+                .list({ project: location.project.id, subpath: RelativePath.make(subpath), parentID: null })
+                .pipe(Effect.map((page) => page.data.map((session) => session.id).toSorted()))
+            expect(yield* listed("src")).toEqual([before.nested.id])
+            expect(yield* listed("")).toEqual([before.root.id, before.placed.id].toSorted())
+
+            // One durable fact per made-up project and folder, which a replay folds the same way; then nothing is left.
+            const database = yield* Database.Service
+            const events = yield* database.db
+              .select({ data: EventTable.data })
+              .from(EventTable)
+              .where(eq(EventTable.type, "worktree.resolved.1"))
+              .all()
+              .pipe(Effect.orDie)
+            expect(
+              events
+                .map((event) => event.data)
+                .filter((data) => String(data.directory).startsWith("box:"))
+                .toSorted((a, b) => String(a.previous).localeCompare(String(b.previous))),
+            ).toEqual(
+              [before.checkout.id, before.joined.id]
+                .map((previous) => ({ projectID: location.project.id, directory: "box:/work/repo", previous }))
+                .toSorted((a, b) => a.previous.localeCompare(b.previous)),
+            )
+            expect(yield* SessionPlacement.misplaced(database.db)).toEqual([])
+          }).pipe(Effect.provide(repairing(home.global, home.database)))
+        }),
+      180_000,
+    )
+  },
+)

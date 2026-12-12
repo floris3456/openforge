@@ -10,7 +10,10 @@ import { errorMessage } from "../../../util/error"
 // section 6) and `task`'s and `goal`'s (the spec's change of 2026-12-12) are the writes. Inside a chat the shell tool
 // gives the service's address and a
 // token of this start of the service (core's `PacerInspect`, whose names these are); elsewhere the CLI signs in with
-// the service's password as every command does, and starts the service when it is not running.
+// the service's password as every command does, and starts the service when it is not running. Every call names where
+// it comes from (the spec's change of 2026-12-12, "the rights to other projects belong to the project"): the chat it
+// runs in, else its folder, whose project the service names to CLIProxyPacer, which judges the call by that project's
+// rights to other projects.
 export const URL_VARIABLE = "OPENFORGE_CPP_URL"
 export const TOKEN_VARIABLE = "OPENFORGE_CPP_TOKEN"
 
@@ -35,7 +38,8 @@ export interface Plain {
 }
 
 /**
- * Reads `path` under the service's inspection routes with `fields` (those undefined left out), and prints the answer:
+ * Reads `path` under the service's inspection routes with `fields` (those undefined left out) and where it comes from
+ * ({@link from}), and prints the answer:
  * the text on stdout with a last line naming the next page's command, or with `json` CLIProxyPacer's JSON as it came.
  * A refusal or a failure is one line on stderr (with `json`, the error's JSON on stdout) and exit status 1.
  */
@@ -49,9 +53,9 @@ export const read = Effect.fn("cli.cpp.read")(function* (
 })
 
 /**
- * Sends `body` (those fields undefined left out) as `method` to `path` under the service's inspection routes, with the
- * chat it runs in (`OPENCODE_SESSION_ID`), whose project CLIProxyPacer names as the author's; prints the answer as
- * {@link read} does.
+ * Sends `body` (those fields undefined left out) as `method` to `path` under the service's inspection routes, with where
+ * it comes from ({@link from}), whose project CLIProxyPacer also names as the author's; prints the answer as {@link read}
+ * does.
  */
 export const write = Effect.fn("cli.cpp.write")(function* (
   method: "POST" | "PATCH",
@@ -59,8 +63,14 @@ export const write = Effect.fn("cli.cpp.write")(function* (
   body: Readonly<Record<string, unknown>>,
   json: boolean,
 ) {
-  yield* ask(path, {}, json, {}, { method, body: { ...body, session: process.env.OPENCODE_SESSION_ID } })
+  yield* ask(path, {}, json, {}, { method, body: { ...body, ...from() } })
 })
+
+/** Where a command comes from: the chat it runs in (`OPENCODE_SESSION_ID`), else the folder it runs in. */
+function from() {
+  const session = process.env.OPENCODE_SESSION_ID
+  return session ? { session } : { directory: process.cwd() }
+}
 
 const ask = Effect.fnUntraced(function* (
   path: string,
@@ -70,8 +80,9 @@ const ask = Effect.fnUntraced(function* (
   send?: { readonly method: "POST" | "PATCH"; readonly body: Readonly<Record<string, unknown>> },
 ) {
   const format = json || plain.text === false ? undefined : "text"
+  // A write names where it comes from in its body.
   const query = new URLSearchParams(
-    Object.entries<string | number | boolean | undefined>({ ...fields, format }).flatMap(([name, value]) =>
+    Object.entries<string | number | boolean | undefined>({ ...fields, format, ...(send ? {} : from()) }).flatMap(([name, value]) =>
       value === undefined || value === false ? [] : [[name, value === true ? "1" : String(value)]],
     ),
   ).toString()

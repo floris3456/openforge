@@ -48,16 +48,32 @@ const InspectAnswer = Schema.Unknown.annotate({
     "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
 })
 const INSPECT =
-  "Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other."
+  "Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other."
 const inspect = (name: string, summary: string, description: string) =>
   annotations(`inspect.${name}`, summary, `${description} ${INSPECT}`)
 
 // Standing rules posted into another project (workspace spec docs/specs/standing-rules.md, section 6).
 const RULES =
-  "Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post rules to other projects, for the projects that key may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
+  "Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page), for the projects it may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
 const rules = (name: string, summary: string, description: string) =>
   annotations(`inspect.${name}`, summary, `${description} ${RULES}`)
 const RuleParams = { ...ProjectParams, rule: Schema.String.annotate({ description: "The rule's id." }) }
+/**
+ * Where a call comes from (workspace spec docs/specs/cpp-inspect-cli.md, change of 2026-12-12, "the rights to other
+ * projects belong to the project"): the service names its project to CLIProxyPacer, which judges the call by that
+ * project's rights to other projects and names it as a write's author's.
+ */
+const from = {
+  session: Schema.optional(
+    Session.ID.annotate({
+      description:
+        "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as where the call comes from, and passes this field on no further.",
+    }),
+  ),
+  directory: field(
+    "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further.",
+  ),
+}
 const ruleFields = {
   title: field("The rule's name, at most 4 words."),
   text: field(
@@ -65,28 +81,17 @@ const ruleFields = {
   ),
   for: field("Whom it is for: `every` agent, or roles comma-separated (`stager, asset-modeller`)."),
   note: field("Whose word it is: a decision's id or the owner's words in quotes, else the reason."),
-  session: Schema.optional(
-    Session.ID.annotate({
-      description:
-        "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as the rule's origin, and passes this field on no further.",
-    }),
-  ),
+  ...from,
 }
 
 // Tasks and goals filed into another project (workspace spec docs/specs/cpp-inspect-cli.md, change of 2026-12-12).
 const POSTS =
-  "Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post to other projects, for the projects that key may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task the key may read. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
+  "Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
 const posts = (name: string, summary: string, description: string) =>
   annotations(`inspect.${name}`, summary, `${description} ${POSTS}`)
 const ItemParams = (what: string) => ({ id: Schema.String.annotate({ description: `The ${what}'s id.` }) })
 const titled = (what: string) => field(`The ${what}'s name, at most 4 words.`)
 const described = (what: string) => field(`The ${what}'s description, at most 2,000 characters of Markdown.`)
-const asking = Schema.optional(
-  Session.ID.annotate({
-    description:
-      "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as the author's, and passes this field on no further.",
-  }),
-)
 const waitsFor = Schema.optional(
   Schema.Array(Schema.String).annotate({
     description: "The ids of the tasks it waits for; an empty list clears them.",
@@ -98,13 +103,18 @@ const categorized = Schema.optional(
 
 const InspectEndpoints = [
   HttpApiEndpoint.get("pacer.inspect.projects", "/api/experimental/pacer/inspect/projects", {
-    query: Schema.Struct({ all: field("`1` adds the projects that allow the key with memory off."), cursor, format }),
+    query: Schema.Struct({
+      all: field("`1` adds the projects that allow the key with memory off."),
+      cursor,
+      format,
+      ...from,
+    }),
     success: InspectAnswer,
   }).annotateMerge(
     inspect(
       "projects",
-      "List the projects this key may inspect",
-      "The projects whose memory is on and whose allowed keys take the install's key, oldest first, with their counts.",
+      "List the projects the asking project may read",
+      "Its own and the other projects it may read, whose memory is on and whose allowed keys take the install's key, oldest first, with their counts.",
     ),
   ),
   HttpApiEndpoint.get("pacer.inspect.tasks", "/api/experimental/pacer/inspect/projects/:project/tasks", {
@@ -115,6 +125,7 @@ const InspectEndpoints = [
       limit: field("1 to 50, 50 when omitted."),
       cursor,
       format,
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(
@@ -126,7 +137,7 @@ const InspectEndpoints = [
   ),
   HttpApiEndpoint.get("pacer.inspect.goals", "/api/experimental/pacer/inspect/projects/:project/goals", {
     params: ProjectParams,
-    query: Schema.Struct({ all: field("`1` adds the dropped goals."), format }),
+    query: Schema.Struct({ all: field("`1` adds the dropped goals."), format, ...from }),
     success: InspectAnswer,
   }).annotateMerge(inspect("goals", "List another project's goals", "The board's goals with their counts.")),
   HttpApiEndpoint.get("pacer.inspect.recall", "/api/experimental/pacer/inspect/projects/:project/recall", {
@@ -138,6 +149,7 @@ const InspectEndpoints = [
       limit: field("1 to 20, 5 when omitted."),
       cursor,
       format,
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(
@@ -157,6 +169,7 @@ const InspectEndpoints = [
       limit: field("1 to 100, 20 when omitted."),
       cursor,
       format,
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(inspect("entries", "List another project's entries", "Entries newest first.")),
@@ -164,6 +177,7 @@ const InspectEndpoints = [
     query: Schema.Struct({
       ids: field("1 to 20 ids of tasks, steps, goals or entries, comma-separated."),
       format,
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(
@@ -175,7 +189,7 @@ const InspectEndpoints = [
   ),
   HttpApiEndpoint.get("pacer.inspect.review", "/api/experimental/pacer/inspect/tasks/:id/review", {
     params: { id: Schema.String },
-    query: Schema.Struct({ format }),
+    query: Schema.Struct({ format, ...from }),
     success: InspectAnswer,
   }).annotateMerge(
     inspect(
@@ -195,6 +209,7 @@ const InspectEndpoints = [
       until: field("A UTC day, `YYYY-MM-DD`: subjects before it."),
       list: field("`1` adds a line per subject (with JSON, every subject)."),
       format: field("`text` for the task tool's lines (`text/plain`), `csv`, or JSON when omitted."),
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(
@@ -209,6 +224,7 @@ const InspectEndpoints = [
     query: Schema.Struct({
       since: field("A feed id: only the events after it; 0 when omitted."),
       limit: field("1 to 10,000, 1,000 when omitted."),
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(
@@ -220,13 +236,13 @@ const InspectEndpoints = [
   ),
   HttpApiEndpoint.get("pacer.inspect.rules", "/api/experimental/pacer/inspect/projects/:project/rules", {
     params: ProjectParams,
-    query: Schema.Struct({ all: field("`1` adds the ended and dropped rules."), format }),
+    query: Schema.Struct({ all: field("`1` adds the ended and dropped rules."), format, ...from }),
     success: InspectAnswer,
   }).annotateMerge(
     rules(
       "rules",
       "List another project's standing rules",
-      "Its rules in force, newest first: each one's id, name, whom it is for, its author and since, until when, and its text. Open to a key the owner lets inspect other projects or post rules to them.",
+      "Its rules in force, newest first: each one's id, name, whom it is for, its author and since, until when, and its text. Open to a project the owner lets read other projects.",
     ),
   ),
   HttpApiEndpoint.post("pacer.inspect.ruleAdd", "/api/experimental/pacer/inspect/projects/:project/rules", {
@@ -258,7 +274,7 @@ const InspectEndpoints = [
     query: Schema.Struct({ format }),
     payload: Schema.Struct({
       note: field("Why it ends: whose word, or what changed. Needed."),
-      session: ruleFields.session,
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(
@@ -278,7 +294,7 @@ const InspectEndpoints = [
       goal: field("The goal's id it belongs to; it takes that goal's category."),
       category: categorized,
       after: waitsFor,
-      session: asking,
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(
@@ -298,7 +314,7 @@ const InspectEndpoints = [
       category: categorized,
       after: waitsFor,
       note: field("Why it changes, said with the change."),
-      session: asking,
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(
@@ -311,19 +327,19 @@ const InspectEndpoints = [
   HttpApiEndpoint.post("pacer.inspect.taskNote", "/api/experimental/pacer/inspect/tasks/:id/note", {
     params: ItemParams("task or step"),
     query: Schema.Struct({ format }),
-    payload: Schema.Struct({ note: field("The note, Markdown. Needed."), session: asking }),
+    payload: Schema.Struct({ note: field("The note, Markdown. Needed."), ...from }),
     success: InspectAnswer,
   }).annotateMerge(
     posts(
       "taskNote",
       "Note on a task of another project",
-      "A note on any task or step the key may read, as the task tool's note: its worker hears it.",
+      "A note on any task or step of a project the asking project may post into, as the task tool's note: its worker hears it.",
     ),
   ),
   HttpApiEndpoint.post("pacer.inspect.taskDrop", "/api/experimental/pacer/inspect/tasks/:id/drop", {
     params: ItemParams("task or step"),
     query: Schema.Struct({ format }),
-    payload: Schema.Struct({ note: field("Why it is dropped. Needed."), session: asking }),
+    payload: Schema.Struct({ note: field("Why it is dropped. Needed."), ...from }),
     success: InspectAnswer,
   }).annotateMerge(
     posts(
@@ -339,7 +355,7 @@ const InspectEndpoints = [
       title: titled("goal"),
       description: described("goal"),
       category: field("A category of the project, at most 3 words. Needed."),
-      session: asking,
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(
@@ -353,7 +369,7 @@ const InspectEndpoints = [
       description: described("goal"),
       category: categorized,
       note: field("Why it changes, said with the change."),
-      session: asking,
+      ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(

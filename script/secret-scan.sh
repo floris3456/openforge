@@ -1,11 +1,16 @@
 #!/bin/sh
 # Pre-push secret scan: reads git's pre-push lines on stdin and scans only the pushed commits
 # that no remote-tracking ref has yet, so a release push scans a few commits, not the history.
-# Merge commits carry no diff in `git log -p` and are not scanned.
+# `git log -p` shows a merge commit no diff, so --diff-merges=remerge (git 2.36 or newer) adds what each merge
+# changes itself, such as a conflict resolved by hand. Not -m: it would also flag what the other side brought in.
 set -eu
 
 if ! command -v gitleaks >/dev/null 2>&1; then
   echo "secret scan: gitleaks not found, push stopped. Install gitleaks v8.28.0 or newer (see .gitleaks.toml)." >&2
+  exit 1
+fi
+if ! git --version | awk '{ split($3, v, "."); exit !(v[1] > 2 || (v[1] == 2 && v[2] >= 36)) }'; then
+  echo "secret scan: $(git --version) is older than 2.36, which the scan needs to read merge commits, push stopped." >&2
   exit 1
 fi
 
@@ -28,7 +33,7 @@ root=$(git rev-parse --show-toplevel)
 echo "secret scan: $count new commit(s)"
 # Gitleaks exits 0 when its own `git log` fails, so an error line also stops the push.
 status=0
-output=$(gitleaks git "$root" --log-opts="$tips --not --remotes" --config "$root/.gitleaks.toml" \
+output=$(gitleaks git "$root" --log-opts="--diff-merges=remerge $tips --not --remotes" --config "$root/.gitleaks.toml" \
   --redact --no-banner --no-color --verbose 2>&1) || status=$?
 printf '%s\n' "$output"
 if [ "$status" -ne 0 ]; then

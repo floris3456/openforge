@@ -6,21 +6,21 @@ import { Skill } from "@opencode/schema/skill"
 import { eq } from "drizzle-orm"
 import { Clock, Context, DateTime, Effect, Layer, Schema } from "effect"
 import { map } from "effect/Array"
-import path from "path"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { App } from "../app.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { DatabaseBatch } from "../database/batch.js"
 import { Location } from "../location.js"
+import { MachinePlace } from "../machine/place.js"
 import { Project } from "../project.js"
-import { upsertProject } from "../project/sql.js"
-import { AbsolutePath, RelativePath } from "../schema.js"
+import { AbsolutePath } from "../schema.js"
 import { Session } from "../session.js"
 import { Slug } from "../util/slug.js"
 import { SessionBlob } from "./blob.js"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
+import { SessionPlacement } from "./placement.js"
 import { SessionProjector } from "./projector.js"
 import { SessionMessageTable, SessionTable } from "./sql.js"
 
@@ -40,7 +40,7 @@ export interface Interface {
   readonly import: (input: {
     data: Data
     location: Location.Ref
-  }) => Effect.Effect<Session.Info, ImportConflictError | Session.NotFoundError>
+  }) => Effect.Effect<Session.Info, ImportConflictError | Session.NotFoundError | Session.MachineFolderUnavailableError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionTransfer") {}
@@ -52,6 +52,7 @@ const layer = Layer.effect(
     const bus = yield* Bus.Service
     const { db } = yield* Database.Service
     const projects = yield* Project.Service
+    const places = yield* MachinePlace.Service
     const sessions = yield* Session.Service
     const encodeMessage = Schema.encodeSync(SessionMessage.Info)
 
@@ -73,12 +74,8 @@ const layer = Layer.effect(
           .pipe(Effect.orDie)
         if (recorded) return yield* new ImportConflictError({ sessionID })
         if (input.data.info.parentID) yield* sessions.get(input.data.info.parentID)
-        const project = yield* projects.resolve(input.location.directory)
-        yield* upsertProject(db, project).pipe(Effect.orDie)
+        const placed = yield* SessionPlacement.resolve({ projects, places }, input.location)
         const importedAt = yield* Clock.currentTimeMillis
-        const subpath = RelativePath.make(
-          path.relative(project.directory, input.location.directory).replaceAll("\\", "/"),
-        )
         const messages = input.data.messages.filter(isSettled).map((message, index) => {
           const encoded = encodeMessage(message)
           const { id: _, type, ...data } = encoded
@@ -103,9 +100,9 @@ const layer = Layer.effect(
               parentID: input.data.info.parentID,
               slug: Slug.create(),
               version: app.version,
-              projectID: project.id,
+              projectID: placed.projectID,
               location: input.location,
-              subpath,
+              subpath: placed.subpath,
               title: input.data.info.title,
               agent: input.data.info.agent,
               model: input.data.info.model,
@@ -189,7 +186,7 @@ const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [App.node, Bus.node, Database.node, Project.node, Session.node],
+  deps: [App.node, Bus.node, Database.node, Project.node, MachinePlace.node, Session.node],
 })
 
 function isSettled(message: SessionMessage.Info) {

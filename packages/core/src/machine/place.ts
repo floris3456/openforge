@@ -14,7 +14,9 @@ import {
   ByteSize,
   Cache,
   Context,
+  Duration,
   Effect,
+  Exit,
   FileSystem,
   Layer,
   Option,
@@ -108,9 +110,8 @@ const layer = Layer.effect(
       return route(machine ?? Environment.unavailable(id, new Error(`no machine named ${id}`)), here, roots)
     })
 
-    const machines = yield* Cache.make({
-      capacity: 64,
-      lookup: Effect.fnUntraced(function* (id: Environment.ID) {
+    const machines = yield* Cache.makeWith(
+      Effect.fnUntraced(function* (id: Environment.ID) {
         const hello = yield* commands.ready(id)
         const place = yield* environment(id)
         const fileSystem = files(place, local, roots, id)
@@ -176,7 +177,12 @@ const layer = Layer.effect(
         )
         return { services, project, fs: machineFs } satisfies Machine
       }, Scope.provide(scope)),
-    })
+      {
+        capacity: 64,
+        // A machine that couldn't be reached is asked again next time, as one whose link came back is reached.
+        timeToLive: (exit) => (Exit.isFailure(exit) ? Duration.zero : Duration.infinity),
+      },
+    )
 
     const resolve = Effect.fn("MachinePlace.resolve")(function* (id: Environment.ID, directory: string) {
       const machine = yield* Cache.get(machines, id)

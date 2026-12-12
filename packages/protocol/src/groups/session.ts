@@ -215,7 +215,8 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: Schema.Struct({ data: PublicSessionInfo }),
-        error: SessionNotFoundError,
+        // openforge: a folder on a machine that isn't there (404), or whose machine can't be reached (503).
+        error: [SessionNotFoundError, LocationNotFoundError, ServiceUnavailableError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.create",
@@ -233,7 +234,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           location: Location.PublicRef.pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: PublicSessionInfo }),
-        error: [ConflictError, SessionNotFoundError],
+        error: [ConflictError, SessionNotFoundError, LocationNotFoundError, ServiceUnavailableError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "experimental.session.import",

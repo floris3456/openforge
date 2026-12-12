@@ -19,12 +19,11 @@ import { Database } from "./database/database.js"
 import { SessionProjector } from "./session/projector.js"
 import { SessionMessageTable } from "./session/sql.js"
 import { SessionSchema } from "./session/schema.js"
-import { RelativePath } from "./schema.js"
 import { Agent } from "@opencode/schema/agent"
 import type { Permission } from "@opencode/schema/permission"
 import { App } from "./app.js"
 import { Slug } from "./util/slug.js"
-import path from "path"
+import { SessionPlacement } from "./session/placement.js"
 import { SessionRunner } from "./session/runner/index.js"
 import { SessionStore } from "./session/store.js"
 import { SessionExecution } from "./session/execution.js"
@@ -35,6 +34,7 @@ import {
   ForkEmptyError,
   InboxConflictError,
   InvalidListCursorError,
+  MachineFolderUnavailableError,
   MessageDecodeError,
   MessageNotFoundError,
   NotFoundError,
@@ -62,6 +62,7 @@ import { Snapshot } from "./snapshot.js"
 import { Session } from "./session/session.js"
 import { SessionDiff, TurnRangeError } from "./session/diff.js"
 import { LocationServiceMap } from "./location-service-map.js"
+import { MachinePlace } from "./machine/place.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { EventLog } from "@opencode/schema/event-log"
 import type { FileDiff } from "@opencode/schema/file-diff"
@@ -117,6 +118,7 @@ export {
   ForkEmptyError,
   InboxConflictError,
   InvalidListCursorError,
+  MachineFolderUnavailableError,
   MessageDecodeError,
   MessageNotFoundError,
   NotFoundError,
@@ -139,7 +141,9 @@ export interface Interface {
     },
     InvalidListCursorError
   >
-  readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError>
+  readonly create: (
+    input: CreateInput,
+  ) => Effect.Effect<SessionSchema.Info, NotFoundError | MachineFolderUnavailableError>
   readonly fork: (
     input: ForkInput,
   ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
@@ -303,6 +307,7 @@ const layer = Layer.effect(
     const jobs = yield* Job.Service
     const environments = yield* SessionEnvironment.Service
     const locations = yield* LocationServiceMap.Service
+    const places = yield* MachinePlace.Service
     const kv = yield* KV.Service
     const sessions = yield* Session.make()
     const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
@@ -318,7 +323,7 @@ const layer = Layer.effect(
         const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
-        const project = yield* projects.resolve(location.directory)
+        const placed = yield* SessionPlacement.resolve({ projects, places }, location)
         const projected = yield* bus
           .publish(
             SessionEvent.Created,
@@ -326,10 +331,10 @@ const layer = Layer.effect(
               sessionID,
               slug: Slug.create(),
               version: app.version,
-              projectID: project.id,
+              projectID: placed.projectID,
               parentID: input.parentID,
               location,
-              subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
+              subpath: placed.subpath,
               title: input.title,
               agent: input.agent,
               // Children inherit metadata and permissions the way they inherit
@@ -602,6 +607,7 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     SessionMove.node,
     SessionProjector.node,
     LocationServiceMap.node,
+    MachinePlace.node,
     FSUtil.node,
     App.node,
   ],

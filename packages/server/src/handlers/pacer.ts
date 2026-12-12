@@ -1,4 +1,6 @@
+import { isAbsolute } from "node:path"
 import { Agent } from "@opencode/core/agent"
+import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { PacerBadges } from "@opencode/core/pacer/badges"
 import { PacerConnection } from "@opencode/core/pacer/connection"
@@ -7,6 +9,7 @@ import { PacerIdentity } from "@opencode/core/pacer/identity"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
+import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
 import type { RequestsQuery } from "@opencode/protocol/groups/pacer"
@@ -58,23 +61,35 @@ export const makePacer = Effect.gen(function* () {
     } satisfies PacerIdentity.Chat
   })
   /**
-   * A write's chat as CPP names it (its headers), so CPP names the chat's project as the author's; none for a chat the
-   * service can't name (gone, in no project), and CPP says "another project".
+   * Where an `openforge cpp` call comes from, as CPP names it (workspace spec cpp-inspect-cli.md, change of 2026-12-12,
+   * "the rights to other projects belong to the project"): its chat's headers, else those of its folder's project (a
+   * terminal's call), which CPP judges the call by and names as a write's author's; none for a chat or folder the
+   * service can't name (gone, in no project), and CPP then reads and posts nothing.
    */
-  const asking = (session: Session.ID | undefined) =>
-    session
-      ? identityChat(session).pipe(
-          Effect.map((found) =>
-            PacerHeaders.chat({
-              sessionID: found.sessionID,
-              parentID: found.parentID,
-              project: found.headers,
-              agent: found.agent,
-            }),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        )
-      : Effect.succeed(undefined)
+  const asking = (from: From) => {
+    if (from.session)
+      return identityChat(from.session).pipe(
+        Effect.map((found) =>
+          PacerHeaders.chat({
+            sessionID: found.sessionID,
+            parentID: found.parentID,
+            project: found.headers,
+            agent: found.agent,
+          }),
+        ),
+        Effect.orElseSucceed(() => undefined),
+      )
+    if (!from.directory || !isAbsolute(from.directory)) return Effect.succeed(undefined)
+    return Effect.gen(function* () {
+      const location = yield* Location.Service
+      const projects = yield* PacerProject.Service
+      const chat = yield* projects.chat(location.project.id)
+      return chat.project === undefined ? undefined : chat.headers
+    }).pipe(
+      Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(from.directory) }))),
+      Effect.orElseSucceed(() => undefined),
+    )
+  }
   // The model picker's read of CPP's models outlives its request. While one runs, another call starts none: the read
   // under way already brings what a second would.
   const reading = yield* FiberHandle.make<void, never>()
@@ -132,52 +147,68 @@ export const makePacer = Effect.gen(function* () {
         Effect.map((data) => ({ data })),
       ),
     /**
-     * `pacer.inspect.*`: CPP's `/pacer/v1/inspect/<path>` with the route's own fields, its answer as it came. Only the
-     * fields the route declares go on, so the key reaches these reads and no other.
+     * `pacer.inspect.*`: CPP's `/pacer/v1/inspect/<path>` with the route's own fields and the headers of where the call
+     * comes from ({@link asking}), its answer as it came. Only the fields the route declares go on, so the key reaches
+     * these reads and no other; `session` and `directory` go no further.
      */
-    inspect: (path: string, query: Readonly<Record<string, string | undefined>>) =>
-      inspect.relay(withFields(path, query)).pipe(Effect.map(relayed)),
+    inspect: (path: string, query: Query) =>
+      Effect.gen(function* () {
+        const from = yield* asking(query)
+        return relayed(yield* inspect.relay(withFields(path, query), from))
+      }),
     /**
      * `pacer.inspect.rule*` (workspace spec standing-rules.md, section 6): CPP's standing rules' routes, their list or
-     * a write sent once. A write's `session` names the asking chat: its headers go with it, so CPP names the chat's
-     * project as the rule's origin; a chat the service can't name (gone, in no project) sends none, and CPP says
-     * "another project". The field goes no further.
+     * a write sent once, each with the headers of where it comes from ({@link asking}), which CPP also names as a rule's
+     * origin. `session` and `directory` go no further.
      */
-    rules: (path: string, query: Readonly<Record<string, string | undefined>>, write?: Write) =>
+    rules: (path: string, query: Query, write?: Write) =>
       Effect.gen(function* () {
-        if (!write) return relayed(yield* inspect.rules(withFields(path, query)))
-        const chat = yield* asking(write.payload.session)
-        return relayed(yield* inspect.rules(withFields(path, query), { method: write.method, body: sent(write) }, chat))
+        const from = yield* asking(write?.payload ?? query)
+        if (!write) return relayed(yield* inspect.rules(withFields(path, query), undefined, from))
+        return relayed(yield* inspect.rules(withFields(path, query), { method: write.method, body: sent(write) }, from))
       }),
     /**
      * `pacer.inspect.task*` and `goal*` (workspace spec cpp-inspect-cli.md, change of 2026-12-12): CPP's routes that
-     * file and edit tasks and goals in another project, a write sent once with the asking chat's headers as a rule's.
+     * file and edit tasks and goals in another project, a write sent once with the headers of where it comes from as a
+     * rule's.
      */
-    posts: (path: string, query: Readonly<Record<string, string | undefined>>, write: Write) =>
+    posts: (path: string, query: Query, write: Write) =>
       Effect.gen(function* () {
-        const chat = yield* asking(write.payload.session)
-        return relayed(yield* inspect.posts(withFields(path, query), { method: write.method, body: sent(write) }, chat))
+        const from = yield* asking(write.payload)
+        return relayed(yield* inspect.posts(withFields(path, query), { method: write.method, body: sent(write) }, from))
       }),
   }
 })
 
-/** A write of `openforge cpp`: its method, and its fields with the asking chat. */
-interface Write {
-  readonly method: "POST" | "PATCH"
-  readonly payload: { readonly session?: Session.ID } & Readonly<Record<string, unknown>>
+/** Where an `openforge cpp` call comes from: the chat it runs in, else (outside a chat) the folder it runs in. */
+interface From {
+  readonly session?: Session.ID
+  readonly directory?: string
 }
 
-/** A write's body as CPP gets it: the fields given, without the chat. */
+/** A route's query fields, with where the call comes from. */
+type Query = Readonly<Record<string, string | undefined>> & From
+
+/** The fields naming where a call comes from, which the service turns into headers and passes on no further. */
+const FROM = new Set(["session", "directory"])
+
+/** A write of `openforge cpp`: its method, and its fields with where it comes from. */
+interface Write {
+  readonly method: "POST" | "PATCH"
+  readonly payload: From & Readonly<Record<string, unknown>>
+}
+
+/** A write's body as CPP gets it: the fields given, without where it comes from. */
 function sent(write: Write) {
   return Object.fromEntries(
-    Object.entries(write.payload).filter(([name, value]) => name !== "session" && value !== undefined),
+    Object.entries(write.payload).filter(([name, value]) => !FROM.has(name) && value !== undefined),
   )
 }
 
-/** `path` with the fields of `query` that are given. */
+/** `path` with the fields of `query` that are given, without where it comes from. */
 function withFields(path: string, query: Readonly<Record<string, string | undefined>>) {
   const fields = new URLSearchParams(
-    Object.entries(query).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])),
+    Object.entries(query).flatMap(([name, value]) => (value === undefined || FROM.has(name) ? [] : [[name, value]])),
   ).toString()
   return fields ? `${path}?${fields}` : path
 }

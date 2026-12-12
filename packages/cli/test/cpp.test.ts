@@ -20,7 +20,12 @@ const FORBIDDEN =
 const NO_CPP = "openforge has no CLIProxyPacer set up: openforge auth login cliproxypacer."
 const STATES = "state: passed, denied, dismissed, review or open"
 const POST_OFF =
-  "This client key may not post to other projects: the owner turns on May post to other projects in its settings on CLIProxyPacer's Chats page."
+  "QuettaForge may not post into other projects: the owner turns on Posts into other projects in QuettaForge's settings on the Projects page."
+
+/** The folder the CLI runs in, which a command outside a chat names as where it comes from. */
+const HERE = path.join(import.meta.dir, "..")
+/** What a read in the test's chat names as where it comes from. */
+const FROM_CHAT = "session=ses_cpp_test"
 
 type Seen = { readonly path: string; readonly authorization: string | null }
 type Written = { readonly method: string; readonly path: string; readonly body: unknown }
@@ -91,7 +96,7 @@ const events = [1, 2, 3].map((id) => `${JSON.stringify({ id, task: "t1", answer:
 /** Runs `openforge cpp <args>` in a chat of the stand-in service (its address and token), or with `env` instead. */
 async function cpp(args: string[], env: Record<string, string | undefined> = chat()) {
   const child = Bun.spawn([process.execPath, "run", path.join(import.meta.dir, "../src/index.ts"), "cpp", ...args], {
-    cwd: path.join(import.meta.dir, ".."),
+    cwd: HERE,
     env: isolatedEnv(root, {
       OPENCODE_SESSION_ID: undefined,
       OPENFORGE_CPP_URL: undefined,
@@ -165,6 +170,7 @@ describe("openforge cpp", () => {
         ]),
       ])
       expect(runs.map((run) => [run.exitCode, run.stderr])).toEqual(runs.map(() => [0, ""]))
+      // Each read names the chat it runs in, whose project CLIProxyPacer judges it by.
       const paths = [
         "projects?all=1&cursor=c0&format=text",
         "projects/theorysnap/tasks?state=all&query=rotate+keys&limit=10&cursor=c0&format=text",
@@ -176,7 +182,9 @@ describe("openforge cpp", () => {
         "projects/dictu-evals/recall?q=badge&kind=words%2Cunverified%2Cverified%2Cdecision&format=text",
       ]
       for (const one of paths)
-        expect(reached(one.split("?")[0]!)).toEqual([{ path: `${PREFIX}${one}`, authorization: `Bearer ${TOKEN}` }])
+        expect(reached(one.split("?")[0]!)).toEqual([
+          { path: `${PREFIX}${one}&${FROM_CHAT}`, authorization: `Bearer ${TOKEN}` },
+        ])
 
       expect(runs[0]!.stdout).toBe("answer of projects\n")
       // The text as it came, then the command as given with the next cursor in place of the one before.
@@ -249,7 +257,7 @@ describe("openforge cpp", () => {
           .toSorted(),
       ).toEqual(
         [`verdicts?${filters}`, "verdicts?list=1", "verdicts?state=bogus&format=text"]
-          .map((route) => `${PREFIX}projects/theorysnap/${route}`)
+          .map((route) => `${PREFIX}projects/theorysnap/${route}&${FROM_CHAT}`)
           .toSorted(),
       )
       expect(
@@ -257,8 +265,13 @@ describe("openforge cpp", () => {
           .map((item) => item.path)
           .toSorted(),
       ).toEqual(
-        ["theorysnap/feed?since=0&limit=2", "theorysnap/feed?since=2", "theorysnap/feed?limit=2", "dictu-evals/feed"]
-          .map((route) => `${PREFIX}projects/${route}`)
+        [
+          "theorysnap/feed?since=0&limit=2&",
+          "theorysnap/feed?since=2&",
+          "theorysnap/feed?limit=2&",
+          "dictu-evals/feed?",
+        ]
+          .map((route) => `${PREFIX}projects/${route}${FROM_CHAT}`)
           .toSorted(),
       )
 
@@ -326,7 +339,10 @@ describe("openforge cpp", () => {
       ])
       expect(listed).toEqual({ stdout: "answer of projects/theorysnap/rules\n", stderr: "", exitCode: 0 })
       expect(reached("projects/theorysnap/rules").filter((item) => item.path.includes("all="))).toEqual([
-        { path: `${PREFIX}projects/theorysnap/rules?all=1&format=text`, authorization: `Bearer ${TOKEN}` },
+        {
+          path: `${PREFIX}projects/theorysnap/rules?all=1&format=text&${FROM_CHAT}`,
+          authorization: `Bearer ${TOKEN}`,
+        },
       ])
       expect(added).toEqual({ stdout: "answer of projects/theorysnap/rules\n", stderr: "", exitCode: 0 })
       expect(edited).toEqual({ stdout: "answer of projects/theorysnap/rules/r%2F1\n", stderr: "", exitCode: 0 })
@@ -343,11 +359,11 @@ describe("openforge cpp", () => {
             path: `${PREFIX}projects/closed/rules?format=text`,
             body: { title: "Ask first", text: "Ask before a release.", for: "every", session: "ses_cpp_test" },
           },
-          // From the person's own terminal, no chat to name.
+          // From the person's own terminal: no chat to name, its folder instead.
           {
             method: "POST",
             path: `${PREFIX}projects/dictu-evals/rules?format=text`,
-            body: { title: "Ask first", text: "Ask before a release.", for: "every" },
+            body: { title: "Ask first", text: "Ask before a release.", for: "every", directory: HERE },
           },
           {
             method: "POST",
@@ -470,8 +486,12 @@ describe("openforge cpp", () => {
             body: { title: "Arms ship", category: "Release", description: "Both.", session },
           },
           { method: "PATCH", path: `${PREFIX}goals/g2`, body: { title: "Arms and legs", session } },
-          // From the person's own terminal, no chat to name.
-          { method: "POST", path: `${PREFIX}projects/dictu-evals/tasks?format=text`, body: { title: "Ask first" } },
+          // From the person's own terminal: no chat to name, its folder instead.
+          {
+            method: "POST",
+            path: `${PREFIX}projects/dictu-evals/tasks?format=text`,
+            body: { title: "Ask first", directory: HERE },
+          },
           { method: "POST", path: `${PREFIX}projects/closed/tasks?format=text`, body: { title: "Ask first", session } },
         ].toSorted((a, b) => a.path.localeCompare(b.path)),
       )
@@ -515,7 +535,7 @@ describe("openforge cpp", () => {
       expect(terminal).toEqual({ stdout: "answer of tasks/t-terminal/review\n", stderr: "", exitCode: 0 })
       expect(reached("tasks/t-terminal/review")).toEqual([
         {
-          path: `${PREFIX}tasks/t-terminal/review?format=text`,
+          path: `${PREFIX}tasks/t-terminal/review?format=text&directory=${encodeURIComponent(HERE)}`,
           authorization: `Basic ${btoa(`opencode:${PASSWORD}`)}`,
         },
       ])

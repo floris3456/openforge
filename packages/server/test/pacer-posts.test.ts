@@ -189,7 +189,7 @@ it.live("posts without a chat's headers when no chat or a chat in no project ask
       error: {
         type: "not_allowed",
         message:
-          "This client key may not post to other projects: the owner turns on May post to other projects in its settings on CLIProxyPacer's Chats page.",
+          "QuettaForge may not post into other projects: the owner turns on Posts into other projects in QuettaForge's settings on the Projects page.",
       },
     }
     const stand = yield* cpp(

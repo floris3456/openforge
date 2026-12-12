@@ -139,8 +139,8 @@ export interface Memory {
    */
   readonly reviewOwed: boolean
   /**
-   * Whether the server has the read-only routes of other projects for a key the owner lets (workspace spec
-   * `docs/specs/cpp-inspect-cli.md`): `PacerInspect` relays `openforge cpp` only then.
+   * Whether the server has the read-only routes of other projects, for a project the owner lets read them (workspace
+   * spec `docs/specs/cpp-inspect-cli.md`): `PacerInspect` relays `openforge cpp` only then.
    */
   readonly inspect: boolean
   /**
@@ -165,15 +165,15 @@ export interface Memory {
    */
   readonly newsHeld: boolean
   /**
-   * Whether the server keeps a project's standing rules and takes them posted from another project by a key the owner
-   * switched on (workspace spec `docs/specs/standing-rules.md`, section 6): `PacerInspect` relays `openforge cpp rule`'s
+   * Whether the server keeps a project's standing rules and takes them posted from another project the owner lets post
+   * into it (workspace spec `docs/specs/standing-rules.md`, section 6): `PacerInspect` relays `openforge cpp rule`'s
    * writes only then.
    */
   readonly rules: boolean
   /**
-   * Whether the server takes tasks and goals filed into another project by a key the owner switched on (workspace spec
-   * `docs/specs/cpp-inspect-cli.md`, change of 2026-12-12): `PacerInspect` relays `openforge cpp task` and `goal` only
-   * then.
+   * Whether the server takes tasks and goals filed into another project from a project the owner lets post into it
+   * (workspace spec `docs/specs/cpp-inspect-cli.md`, change of 2026-12-12): `PacerInspect` relays `openforge cpp task`
+   * and `goal` only then.
    */
   readonly posts: boolean
 }

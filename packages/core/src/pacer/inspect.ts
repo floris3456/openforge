@@ -12,8 +12,9 @@ import { PacerModels } from "./models.js"
  * cpp` asks the service, which asks CPP with the install's client key, so the key never enters the shell. A chat's
  * command gets the service's address and a token made at each start of the service and held only in its memory; the
  * token opens the inspection routes alone. Their writes are a standing rule posted into another project (workspace
- * spec `docs/specs/standing-rules.md`, section 6), and tasks and goals filed there (the spec's change of 2026-12-12),
- * which CPP takes only from a key its owner switched on.
+ * spec `docs/specs/standing-rules.md`, section 6), and tasks and goals filed there (the spec's change of 2026-12-12).
+ * Every call carries the headers of the project it comes from, which CPP judges it by: what that project may read of
+ * other projects and post into them, as the owner sets it in its settings (the spec's second change of 2026-12-12).
  */
 
 /** The service's inspection routes: the token opens these and no other. */
@@ -39,12 +40,15 @@ export interface Interface {
   readonly env: () => Readonly<Record<string, string>>
   /** Whether `token` is this start's. */
   readonly accepts: (token: string) => boolean
-  /** One read under CPP's `/pacer/v1/inspect/` (`path` with its query), with the key; CPP's answer unchanged. */
-  readonly relay: (path: string) => Effect.Effect<Answer>
+  /**
+   * One read under CPP's `/pacer/v1/inspect/` (`path` with its query), with the key and `headers` naming the project
+   * the call comes from; CPP's answer unchanged.
+   */
+  readonly relay: (path: string, headers?: Readonly<Record<string, string>>) => Effect.Effect<Answer>
   /**
    * One call of the standing rules' routes under CPP's `/pacer/v1/inspect/` (`openforge cpp rule`): their list, or with
-   * `write` a post, edit or end, sent once, with `headers` naming the asking chat, whose project CPP names as the rule's
-   * origin. CPP's answer unchanged.
+   * `write` a post, edit or end, sent once, with `headers` naming the project the call comes from, which CPP also names
+   * as the rule's origin. CPP's answer unchanged.
    */
   readonly rules: (
     path: string,
@@ -53,8 +57,8 @@ export interface Interface {
   ) => Effect.Effect<Answer>
   /**
    * One write of the tasks' and goals' routes under CPP's `/pacer/v1/inspect/` (`openforge cpp task` and `goal`): a
-   * filing, an edit, a note or a drop, sent once, with `headers` naming the asking chat, whose project CPP names as the
-   * author's. CPP's answer unchanged.
+   * filing, an edit, a note or a drop, sent once, with `headers` naming the project the call comes from, which CPP also
+   * names as the author's. CPP's answer unchanged.
    */
   readonly posts: (
     path: string,
@@ -139,7 +143,7 @@ export const layer = (options: Options = {}) =>
           const bytes = Buffer.from(given, "base64url")
           return given === bytes.toString("base64url") && bytes.length === token.length && timingSafeEqual(bytes, token)
         },
-        relay: (path) => relay(path, "inspect"),
+        relay: (path, headers) => relay(path, "inspect", undefined, headers),
         rules: (path, write, headers) => relay(path, "rules", write, headers),
         posts: (path, write, headers) => relay(path, "posts", write, headers),
       })

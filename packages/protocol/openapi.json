@@ -15691,6 +15691,23 @@
             },
             "required": false,
             "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
           }
         ],
         "security": [],
@@ -15724,8 +15741,8 @@
             }
           }
         },
-        "description": "The projects whose memory is on and whose allowed keys take the install's key, oldest first, with their counts. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
-        "summary": "List the projects this key may inspect"
+        "description": "Its own and the other projects it may read, whose memory is on and whose allowed keys take the install's key, oldest first, with their counts. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page; outside any project the key's Other projects on its Chats page; for the chat's role, else all roles), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "summary": "List the projects the asking project, or outside any project the key, may read"
       }
     },
     "/api/experimental/pacer/inspect/projects/{project}/tasks": {
@@ -15786,6 +15803,23 @@
             },
             "required": false,
             "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
           }
         ],
         "security": [],
@@ -15819,7 +15853,7 @@
             }
           }
         },
-        "description": "Its top-level tasks newest first, each with its open subtasks and those the words matched, as the task tool lists them. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "description": "Its top-level tasks newest first, each with its open subtasks and those the words matched, as the task tool lists them. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page; outside any project the key's Other projects on its Chats page; for the chat's role, else all roles), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
         "summary": "List another project's tasks"
       },
       "post": {
@@ -15876,7 +15910,7 @@
             }
           }
         },
-        "description": "A task, with its steps, all to do and taken by nobody, as a lead files found work; an open task of the same title is answered instead, nothing filed. Needs `title`. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post to other projects, for the projects that key may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task the key may read. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "A task, with its steps, all to do and taken by nobody, as a lead files found work; an open task of the same title is answered instead, nothing filed. Needs `title`. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "File a task into another project",
         "requestBody": {
           "content": {
@@ -15983,7 +16017,18 @@
                   "session": {
                     "anyOf": [
                       {
-                        "$ref": "#/components/schemas/Session.ID_2"
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
                       },
                       {
                         "type": "null"
@@ -16030,6 +16075,23 @@
             },
             "required": false,
             "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
           }
         ],
         "security": [],
@@ -16063,7 +16125,7 @@
             }
           }
         },
-        "description": "The board's goals with their counts. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "description": "The board's goals with their counts. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page; outside any project the key's Other projects on its Chats page; for the chat's role, else all roles), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
         "summary": "List another project's goals"
       },
       "post": {
@@ -16120,7 +16182,7 @@
             }
           }
         },
-        "description": "A goal, as a lead makes one. Needs `title` and `category`. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post to other projects, for the projects that key may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task the key may read. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "A goal, as a lead makes one. Needs `title` and `category`. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "Make a goal in another project",
         "requestBody": {
           "content": {
@@ -16164,7 +16226,18 @@
                   "session": {
                     "anyOf": [
                       {
-                        "$ref": "#/components/schemas/Session.ID_2"
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
                       },
                       {
                         "type": "null"
@@ -16247,6 +16320,23 @@
             },
             "required": false,
             "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
           }
         ],
         "security": [],
@@ -16280,7 +16370,7 @@
             }
           }
         },
-        "description": "Live entries best first, as recall finds them, without a recall row. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "description": "Live entries best first, as recall finds them, without a recall row. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page; outside any project the key's Other projects on its Chats page; for the chat's role, else all roles), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
         "summary": "Recall another project's memory"
       }
     },
@@ -16360,6 +16450,23 @@
             },
             "required": false,
             "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
           }
         ],
         "security": [],
@@ -16393,7 +16500,7 @@
             }
           }
         },
-        "description": "Entries newest first. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "description": "Entries newest first. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page; outside any project the key's Other projects on its Chats page; for the chat's role, else all roles), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
         "summary": "List another project's entries"
       }
     },
@@ -16419,6 +16526,23 @@
             },
             "required": false,
             "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
           }
         ],
         "security": [],
@@ -16452,7 +16576,7 @@
             }
           }
         },
-        "description": "Each id found, under its project; the ids not found named. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "description": "Each id found, under its project; the ids not found named. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page; outside any project the key's Other projects on its Chats page; for the chat's role, else all roles), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
         "summary": "Read tasks, goals and entries of other projects by id"
       }
     },
@@ -16477,6 +16601,23 @@
             },
             "required": false,
             "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
           }
         ],
         "security": [],
@@ -16510,7 +16651,7 @@
             }
           }
         },
-        "description": "Its rounds oldest first, each item with its answer and every note. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "description": "Its rounds oldest first, each item with its answer and every note. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page; outside any project the key's Other projects on its Chats page; for the chat's role, else all roles), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
         "summary": "Read every review round of another project's task"
       }
     },
@@ -16599,6 +16740,23 @@
             },
             "required": false,
             "description": "`text` for the task tool's lines (`text/plain`), `csv`, or JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
           }
         ],
         "security": [],
@@ -16632,7 +16790,7 @@
             }
           }
         },
-        "description": "Its keyed review items by subject, each by its newest occurrence: counts by state first, a line per subject on request. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "description": "Its keyed review items by subject, each by its newest occurrence: counts by state first, a line per subject on request. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page; outside any project the key's Other projects on its Chats page; for the chat's role, else all roles), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
         "summary": "Read another project's verdict ledger"
       }
     },
@@ -16667,6 +16825,23 @@
             },
             "required": false,
             "description": "1 to 10,000, 1,000 when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
           }
         ],
         "security": [],
@@ -16700,7 +16875,7 @@
             }
           }
         },
-        "description": "The person's verdict events oldest first, as NDJSON (`application/x-ndjson`); `X-Feed-Head` gives the project's largest id, and a page shorter than `limit` means caught up. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key, which CLIProxyPacer answers only for a key its owner lets inspect other projects. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
+        "description": "The person's verdict events oldest first, as NDJSON (`application/x-ndjson`); `X-Feed-Head` gives the project's largest id, and a page shorter than `limit` means caught up. Read only, relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer answers only as far as the owner lets that project read other projects (its Reads other projects on CLIProxyPacer's Projects page; outside any project the key's Other projects on its Chats page; for the chat's role, else all roles), for the projects whose allowed keys take the key. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, and no other. Experimental: may change without compatibility guarantees.",
         "summary": "Read another project's verdict feed"
       }
     },
@@ -16735,6 +16910,23 @@
             },
             "required": false,
             "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
           }
         ],
         "security": [],
@@ -16768,7 +16960,7 @@
             }
           }
         },
-        "description": "Its rules in force, newest first: each one's id, name, whom it is for, its author and since, until when, and its text. Open to a key the owner lets inspect other projects or post rules to them. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post rules to other projects, for the projects that key may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "Its rules in force, newest first: each one's id, name, whom it is for, its author and since, until when, and its text. Open to a project, or outside any project a key, the owner lets read other projects. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "List another project's standing rules"
       },
       "post": {
@@ -16825,7 +17017,7 @@
             }
           }
         },
-        "description": "A rule for every agent of the project or the roles named, in each new chat's start block and told once to the chats running in its scope. Needs `title`, `text` and `for`. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post rules to other projects, for the projects that key may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "A rule for every agent of the project or the roles named, in each new chat's start block and told once to the chats running in its scope. Needs `title`, `text` and `for`. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "Post a standing rule into another project",
         "requestBody": {
           "content": {
@@ -16881,6 +17073,17 @@
                     "anyOf": [
                       {
                         "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
                       },
                       {
                         "type": "null"
@@ -16960,7 +17163,7 @@
             }
           }
         },
-        "description": "The fields given replace the rule's; the chats in its scope hear it changed. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post rules to other projects, for the projects that key may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "The fields given replace the rule's; the chats in its scope hear it changed. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "Edit a standing rule posted into another project",
         "requestBody": {
           "content": {
@@ -17016,6 +17219,17 @@
                     "anyOf": [
                       {
                         "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
                       },
                       {
                         "type": "null"
@@ -17095,7 +17309,7 @@
             }
           }
         },
-        "description": "The chats in its scope hear it ended. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post rules to other projects, for the projects that key may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "The chats in its scope hear it ended. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; the rule names its author's key and the project it came from. Rules are all it writes, and a project edits or ends only those it posted. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "End a standing rule posted into another project",
         "requestBody": {
           "content": {
@@ -17118,6 +17332,17 @@
                     "anyOf": [
                       {
                         "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
                       },
                       {
                         "type": "null"
@@ -17188,7 +17413,7 @@
             }
           }
         },
-        "description": "The fields given replace the task's or step's; what it does not name stays. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post to other projects, for the projects that key may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task the key may read. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "The fields given replace the task's or step's; what it does not name stays. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "Edit a task filed into another project",
         "requestBody": {
           "content": {
@@ -17275,7 +17500,18 @@
                   "session": {
                     "anyOf": [
                       {
-                        "$ref": "#/components/schemas/Session.ID_2"
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
                       },
                       {
                         "type": "null"
@@ -17346,7 +17582,7 @@
             }
           }
         },
-        "description": "A note on any task or step the key may read, as the task tool's note: its worker hears it. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post to other projects, for the projects that key may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task the key may read. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "A note on any task or step of a project the asking project may post into, as the task tool's note: its worker hears it. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "Note on a task of another project",
         "requestBody": {
           "content": {
@@ -17368,7 +17604,18 @@
                   "session": {
                     "anyOf": [
                       {
-                        "$ref": "#/components/schemas/Session.ID_2"
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
                       },
                       {
                         "type": "null"
@@ -17439,7 +17686,7 @@
             }
           }
         },
-        "description": "Drops a task or step this project filed that nobody works on yet, with its open steps. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post to other projects, for the projects that key may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task the key may read. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "Drops a task or step this project filed that nobody works on yet, with its open steps. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "Drop a task filed into another project",
         "requestBody": {
           "content": {
@@ -17461,7 +17708,18 @@
                   "session": {
                     "anyOf": [
                       {
-                        "$ref": "#/components/schemas/Session.ID_2"
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
                       },
                       {
                         "type": "null"
@@ -17532,7 +17790,7 @@
             }
           }
         },
-        "description": "The fields given replace the goal's; what it does not name stays. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the asking chat's project, which CLIProxyPacer takes only from a key its owner lets post to other projects, for the projects that key may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task the key may read. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "The fields given replace the goal's; what it does not name stays. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "Edit a goal made from another project",
         "requestBody": {
           "content": {
@@ -17594,7 +17852,18 @@
                   "session": {
                     "anyOf": [
                       {
-                        "$ref": "#/components/schemas/Session.ID_2"
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
                       },
                       {
                         "type": "null"
@@ -31314,12 +31583,7 @@
       "Session.ID_1": {
         "type": "string",
         "pattern": "^ses",
-        "description": "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as the rule's origin, and passes this field on no further."
-      },
-      "Session.ID_2": {
-        "type": "string",
-        "pattern": "^ses",
-        "description": "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as the author's, and passes this field on no further."
+        "description": "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as where the call comes from, and passes this field on no further."
       },
       "Session.Inbox.Compaction": {
         "type": "object",

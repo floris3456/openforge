@@ -1207,6 +1207,31 @@ describe("Session.create", () => {
     ),
   )
 
+  // A TUI sends its environment for the chat it shows; a subagent's chat never gets one of its own.
+  liveIt.live("runs a subagent chat's shell command in its parent chat's environment", () =>
+    withTmp((directory) =>
+      Effect.gen(function* () {
+        const session = yield* Session.Service
+        const parent = yield* session.create({
+          location: Location.Ref.make({ directory: AbsolutePath.make(directory) }),
+        })
+        const child = yield* session.create({ parentID: parent.id })
+        yield* session.environment({ sessionID: parent.id, variables: { OPENCODE_SESSION_ENV_TEST: "from-parent" } })
+
+        const command =
+          process.platform === "win32"
+            ? "[Console]::Out.Write($env:OPENCODE_SESSION_ENV_TEST)"
+            : 'printf %s "$OPENCODE_SESSION_ENV_TEST"'
+        yield* session.shell({ sessionID: child.id, command })
+
+        const messages = yield* session.messages({ sessionID: child.id, order: "asc" })
+        const shell = messages.find((message): message is SessionMessage.Shell => message.type === "shell")
+        expect(shell).toMatchObject({ type: "shell", command, status: "exited", exit: 0 })
+        expect(shell?.output?.output).toBe("from-parent")
+      }),
+    ),
+  )
+
   it.effect("switches the selected agent through the durable Session event", () =>
     Effect.gen(function* () {
       const session = yield* Session.Service

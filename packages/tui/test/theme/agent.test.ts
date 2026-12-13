@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { RGBA } from "@opentui/core"
-import { parseThemeDocument, resolveThemeDocument, rgbToOklch } from "@opencode/theme/tui"
+import { oklchToHex, parseThemeDocument, resolveThemeDocument, rgbToOklch } from "@opencode/theme/tui"
 import { allThemes, parseTheme } from "../../src/theme"
-import { agentHue, agentSettings, agentTheme } from "../../src/theme/agent"
+import { agentColour, agentHue, agentSettings, agentTheme, SHADE_STEP } from "../../src/theme/agent"
 import { hex } from "../../src/theme/custom"
 import type { AgentThemePart } from "../../src/config"
 
@@ -22,9 +22,15 @@ function colours(theme: object, prefix = ""): Record<string, string> {
   )
 }
 
-function agent(name: string, follow: AgentThemePart[], hue = 150, strength: "subtle" | "clear" | "strong" = "clear") {
+function agent(
+  name: string,
+  follow: AgentThemePart[],
+  hue = 150,
+  strength: "subtle" | "clear" | "strong" = "clear",
+  shade = 0,
+) {
   const base = parseTheme(allThemes()[name]!, name)
-  return { base, theme: parseThemeDocument(agentTheme(base, hue, { follow, strength }), "agent") }
+  return { base, theme: parseThemeDocument(agentTheme(base, { hue, shade }, { follow, strength }), "agent") }
 }
 
 const oklch = (color: RGBA) => rgbToOklch(color.r, color.g, color.b)
@@ -113,11 +119,76 @@ describe("agent theme", () => {
     expect(oklch(strong.text.base).c).toBeGreaterThan(oklch(subtle.text.base).c)
   })
 
+  // The owner, 2026-12-13 (task n779cgda40bb): a subagent's chat in its own colour, a shade of its parent's.
+  test("a badge's colour is its hue and its background's shade: lightness steps from a lead's, -1 to 4", () => {
+    // The palette's six backgrounds (spec agent-badges, Appendix B), clipped to sRGB as CPP clips them, at every hue.
+    for (const hue of Array.from({ length: 24 }, (_, index) => index * 15))
+      expect(
+        [0.3, 0.42, 0.54, 0.66, 0.78, 0.88].map((l) =>
+          agentColour({ hue, background: oklchToHex({ l, c: 0.14, h: hue }) }),
+        ),
+      ).toEqual([-1, 0, 1, 2, 3, 4].map((shade) => ({ hue, shade })))
+    // Production's: a lead and its first subagent (CPP 01eb52b7, the live check of this task), and those of CPP 236985ae.
+    expect(agentColour({ hue: 165, background: "#005c41" })).toEqual({ hue: 165, shade: 0 })
+    expect(agentColour({ hue: 165, background: "#6ff5c0" })).toEqual({ hue: 165, shade: 4 })
+    expect(agentColour({ hue: 240, background: "#00537c" })).toEqual({ hue: 240, shade: 0 })
+    expect(agentColour({ hue: 240, background: "#bde4ff" })).toEqual({ hue: 240, shade: 4 })
+  })
+
+  test.each(["opencode", "dracula", "github", "nord"])(
+    "%s: a shade moves the followed surfaces and borders alike, lighter on dark and darker on light; text, status, diff and code stay",
+    (name) => {
+      const parts: AgentThemePart[] = ["background", "panels", "borders"]
+      const lead = agent(name, parts, 165).theme
+      for (const shade of [-1, 2, 4]) {
+        const sub = agent(name, parts, 165, "clear", shade).theme
+        for (const mode of ["dark", "light"] as const) {
+          const a = resolveThemeDocument(lead, mode)
+          const b = resolveThemeDocument(sub, mode)
+          const toward = mode === "dark" ? 1 : -1
+          for (const pick of [
+            (theme: typeof a) => theme.background.base,
+            (theme: typeof a) => theme.background.raised.base,
+            (theme: typeof a) => theme.border.base,
+          ]) {
+            const moved = oklch(pick(b)).l - oklch(pick(a)).l
+            // By a step a shade, but where the lead's colour is already as light or dark as a colour gets.
+            const room = toward * shade > 0 ? (toward > 0 ? 1 - oklch(pick(a)).l : oklch(pick(a)).l) : Infinity
+            expect(Math.abs(moved - toward * shade * SHADE_STEP)).toBeLessThan(
+              Math.max(0.012, Math.abs(shade * SHADE_STEP) - room + 0.012),
+            )
+            expect(Math.abs(((oklch(pick(b)).h - 165 + 540) % 360) - 180)).toBeLessThan(8)
+          }
+          const before = colours(a)
+          const after = colours(b)
+          const kept = Object.keys(before).filter((key) =>
+            /^(syntax|diff)\.|^text\.(feedback\.|base$|muted$)/.test(key),
+          )
+          expect(kept.filter((key) => before[key] !== after[key])).toEqual([])
+        }
+      }
+    },
+  )
+
+  test("a lead's shade is the theme as it was; a stronger shade moves further", () => {
+    const parts: AgentThemePart[] = ["background", "panels"]
+    const lead = resolveThemeDocument(agent("opencode", parts, 240, "clear", 0).theme, "dark")
+    const pale = resolveThemeDocument(agent("opencode", parts, 240, "clear", 4).theme, "dark")
+    const mid = resolveThemeDocument(agent("opencode", parts, 240, "clear", 2).theme, "dark")
+    expect(colours(resolveThemeDocument(agent("opencode", parts, 240).theme, "dark"))).toEqual(colours(lead))
+    expect(oklch(pale.background.base).l).toBeGreaterThan(oklch(mid.background.base).l)
+    expect(oklch(mid.background.base).l).toBeGreaterThan(oklch(lead.background.base).l)
+  })
+
   test("two chats of different hues get different backgrounds; a theme with one mode keeps one mode", () => {
     const one = resolveThemeDocument(agent("dracula", ["background"], 30).theme, "dark")
     const two = resolveThemeDocument(agent("dracula", ["background"], 210).theme, "dark")
     expect(one.background.base.equals(two.background.base)).toBeFalse()
-    const single = agentTheme(parseTheme(allThemes().vesper!, "vesper"), 30, { follow: all, strength: "clear" })
+    const single = agentTheme(
+      parseTheme(allThemes().vesper!, "vesper"),
+      { hue: 30, shade: 0 },
+      { follow: all, strength: "clear" },
+    )
     expect(Object.keys(single).filter((key) => key === "dark" || key === "light")).toEqual(
       Object.keys(parseTheme(allThemes().vesper!, "vesper")).filter((key) => key === "dark" || key === "light"),
     )

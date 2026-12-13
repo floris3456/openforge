@@ -244,7 +244,8 @@ const layer = () =>
         const target = input.environment ?? workingDirectory.environment
         const here = target.local && location.workspaceID === undefined
         const baseEnv = here
-          ? ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.get(sessionID) : undefined) ?? process.env)
+          ? ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.resolve(sessionID) : undefined) ??
+            process.env)
           : undefined
         const invocation: ShellCreateBefore = {
           command: input.command,

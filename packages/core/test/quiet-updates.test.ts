@@ -106,9 +106,11 @@ describe("quiet updates: what wakes the parent", () => {
       ])
       const rendered = toLLMMessages(read, model).map(content)
       expect(rendered[0]).toStartWith(
-        `Quiet updates from your subagents, oldest first:\n\n<background-result kind="subagent" sessionID="${t.lead}" state="running"`,
+        `Quiet updates from your subagents, oldest first:\n\n<system-reminder>\n<background-result kind="subagent" sessionID="${t.lead}" state="running"`,
       )
-      expect(rendered[1]).toStartWith(`<background-result kind="subagent" sessionID="${t.lead}" state="completed"`)
+      expect(rendered[1]).toStartWith(
+        `<system-reminder>\n<background-result kind="subagent" sessionID="${t.lead}" state="completed"`,
+      )
       expect(rendered[1]).toContain("The door kit is done; nothing left.")
     }),
   )
@@ -306,35 +308,37 @@ describe("quiet updates: a subagent owed its finish", () => {
 })
 
 describe("quiet updates: the digest", () => {
-  it.effect("notes unread for the planner's digest wake it once, with all of them, and the next note starts again", () =>
-    Effect.gen(function* () {
-      const h = yield* harness({ digest: 15 })
-      const t = yield* tree(h, "digest")
-      yield* h.work(t.worker)
-      yield* h.turn(t.lead, () => h.say(t.lead, answer("Update at 0.")))
-      yield* h.minutes(10)
-      yield* h.turn(t.lead, () => h.say(t.lead, answer("Update at 10.")))
-      yield* h.minutes(4, 59)
-      expect(h.wakes(t.planner)).toBe(0)
-      yield* h.minutes(0, 1)
-      yield* h.until(() => h.wakes(t.planner) === 1)
-      yield* h.idle(t.planner)
-      const read = yield* h.read(t.planner)
-      expect(read.filter((message) => message.metadata?.source === "subagent").map(text)).toEqual([
-        expect.stringContaining("Update at 0."),
-        expect.stringContaining("Update at 10."),
-      ])
-      expect(toLLMMessages(read, model).map(content)[0]).toStartWith(
-        "Quiet updates from your subagents, oldest first (they waited 15 minutes; none asks for you):\n\n",
-      )
+  it.effect(
+    "notes unread for the planner's digest wake it once, with all of them, and the next note starts again",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness({ digest: 15 })
+        const t = yield* tree(h, "digest")
+        yield* h.work(t.worker)
+        yield* h.turn(t.lead, () => h.say(t.lead, answer("Update at 0.")))
+        yield* h.minutes(10)
+        yield* h.turn(t.lead, () => h.say(t.lead, answer("Update at 10.")))
+        yield* h.minutes(4, 59)
+        expect(h.wakes(t.planner)).toBe(0)
+        yield* h.minutes(0, 1)
+        yield* h.until(() => h.wakes(t.planner) === 1)
+        yield* h.idle(t.planner)
+        const read = yield* h.read(t.planner)
+        expect(read.filter((message) => message.metadata?.source === "subagent").map(text)).toEqual([
+          expect.stringContaining("Update at 0."),
+          expect.stringContaining("Update at 10."),
+        ])
+        expect(toLLMMessages(read, model).map(content)[0]).toStartWith(
+          "Quiet updates from your subagents, oldest first (they waited 15 minutes; none asks for you):\n\n",
+        )
 
-      yield* h.minutes(1)
-      yield* h.turn(t.lead, () => h.say(t.lead, answer("Update at 16.")))
-      yield* h.minutes(14, 59)
-      expect(h.wakes(t.planner)).toBe(1)
-      yield* h.minutes(0, 1)
-      yield* h.until(() => h.wakes(t.planner) === 2)
-    }),
+        yield* h.minutes(1)
+        yield* h.turn(t.lead, () => h.say(t.lead, answer("Update at 16.")))
+        yield* h.minutes(14, 59)
+        expect(h.wakes(t.planner)).toBe(1)
+        yield* h.minutes(0, 1)
+        yield* h.until(() => h.wakes(t.planner) === 2)
+      }),
   )
 
   it.effect("a digest of 0 wakes the planner at each update, as before", () =>
@@ -376,24 +380,26 @@ describe("quiet updates: the digest", () => {
     }),
   )
 
-  it.effect("the restart's sweep wakes a chat whose note waited past its digest, and arms the clock of a newer one", () =>
-    Effect.gen(function* () {
-      const h = yield* harness({ digest: 15 })
-      const old = id("ses_sweep_old")
-      const fresh = id("ses_sweep_fresh")
-      yield* seed(h, [old, fresh], { agent: "planner" })
-      const now = yield* Clock.currentTimeMillis
-      yield* h.note(old, now - 20 * MINUTE)
-      yield* h.note(fresh, now - 5 * MINUTE)
-      yield* h.execution.sweepQuiet?.() ?? Effect.void
-      yield* settle
-      yield* h.idle(old, fresh)
-      expect([h.wakes(old), h.wakes(fresh)]).toEqual([1, 0])
-      yield* h.minutes(9, 59)
-      expect(h.wakes(fresh)).toBe(0)
-      yield* h.minutes(0, 1)
-      yield* h.until(() => h.wakes(fresh) === 1)
-    }),
+  it.effect(
+    "the restart's sweep wakes a chat whose note waited past its digest, and arms the clock of a newer one",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness({ digest: 15 })
+        const old = id("ses_sweep_old")
+        const fresh = id("ses_sweep_fresh")
+        yield* seed(h, [old, fresh], { agent: "planner" })
+        const now = yield* Clock.currentTimeMillis
+        yield* h.note(old, now - 20 * MINUTE)
+        yield* h.note(fresh, now - 5 * MINUTE)
+        yield* h.execution.sweepQuiet?.() ?? Effect.void
+        yield* settle
+        yield* h.idle(old, fresh)
+        expect([h.wakes(old), h.wakes(fresh)]).toEqual([1, 0])
+        yield* h.minutes(9, 59)
+        expect(h.wakes(fresh)).toBe(0)
+        yield* h.minutes(0, 1)
+        yield* h.until(() => h.wakes(fresh) === 1)
+      }),
   )
 })
 
@@ -467,10 +473,12 @@ describe("quiet updates: replay", () => {
       return h.wakes(planner)
     })
 
-  it.effect("60 worker reports in an hour: the planner is woken for each lead's update before, and after only for the 4 finishes and 3 digests", () =>
-    Effect.gen(function* () {
-      expect({ before: yield* replay(0), after: yield* replay(15) }).toEqual({ before: 60, after: 7 })
-    }),
+  it.effect(
+    "60 worker reports in an hour: the planner is woken for each lead's update before, and after only for the 4 finishes and 3 digests",
+    () =>
+      Effect.gen(function* () {
+        expect({ before: yield* replay(0), after: yield* replay(15) }).toEqual({ before: 60, after: 7 })
+      }),
   )
 })
 
@@ -491,39 +499,43 @@ describe("quiet updates: notes an earlier release stored", () => {
       metadata: { source: "subagent", childID: lead, agent: "lead", state: "completed", quiet: kind },
     })
 
-  it.effect("the person's talk and a hand-in 0.0.113 stored render as 0.0.113 rendered them, also before new notes", () =>
-    Effect.gen(function* () {
-      const h = yield* harness()
-      const t = yield* tree(h, "stored")
-      const person = stored(t.lead, "person", "The person wrote to lead: Paint it red. It answered: It is red now.")
-      const handed = stored(t.lead, "handed", "lead handed in t1 and waits for the person.")
-      yield* h.say(t.planner, person)
-      yield* h.say(t.planner, handed)
-      const done = yield* h.work(t.worker, "Door kit done.")
-      yield* h.turn(t.lead, () => h.say(t.lead, answer("Told the worker to use oak.")))
-      h.scripts.set(t.lead, () => h.say(t.lead, answer("The door kit is done; nothing left.")))
-      yield* Deferred.succeed(done, undefined)
-      yield* h.jobs.wait({ id: t.worker })
-      yield* h.idle(t.lead, t.planner)
+  it.effect(
+    "the person's talk and a hand-in 0.0.113 stored render as 0.0.113 rendered them, also before new notes",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        const t = yield* tree(h, "stored")
+        const person = stored(t.lead, "person", "The person wrote to lead: Paint it red. It answered: It is red now.")
+        const handed = stored(t.lead, "handed", "lead handed in t1 and waits for the person.")
+        yield* h.say(t.planner, person)
+        yield* h.say(t.planner, handed)
+        const done = yield* h.work(t.worker, "Door kit done.")
+        yield* h.turn(t.lead, () => h.say(t.lead, answer("Told the worker to use oak.")))
+        h.scripts.set(t.lead, () => h.say(t.lead, answer("The door kit is done; nothing left.")))
+        yield* Deferred.succeed(done, undefined)
+        yield* h.jobs.wait({ id: t.worker })
+        yield* h.idle(t.lead, t.planner)
 
-      const read = yield* h.read(t.planner)
-      expect(read.map((message) => message.metadata?.quiet ?? message.metadata?.state)).toEqual([
-        "person",
-        "handed",
-        "running",
-        "completed",
-      ])
-      const rendered = toLLMMessages(read, model)
-      // 0.0.113's rendering of a stored synthetic message: its text, as a user message of its own.
-      expect(rendered.slice(0, 2)).toEqual([
-        Message.make({ id: person.id, role: "user", content: person.text }),
-        Message.make({ id: handed.id, role: "user", content: handed.text }),
-      ])
-      expect(content(rendered[2]!)).toStartWith(
-        `Quiet updates from your subagents, oldest first:\n\n<background-result kind="subagent" sessionID="${t.lead}" state="running"`,
-      )
-      expect(content(rendered[3]!)).toStartWith(`<background-result kind="subagent" sessionID="${t.lead}" state="completed"`)
-    }),
+        const read = yield* h.read(t.planner)
+        expect(read.map((message) => message.metadata?.quiet ?? message.metadata?.state)).toEqual([
+          "person",
+          "handed",
+          "running",
+          "completed",
+        ])
+        const rendered = toLLMMessages(read, model)
+        // 0.0.113's rendering of a stored synthetic message: its text, as a user message of its own.
+        expect(rendered.slice(0, 2)).toEqual([
+          Message.make({ id: person.id, role: "user", content: person.text }),
+          Message.make({ id: handed.id, role: "user", content: handed.text }),
+        ])
+        expect(content(rendered[2]!)).toStartWith(
+          `Quiet updates from your subagents, oldest first:\n\n<system-reminder>\n<background-result kind="subagent" sessionID="${t.lead}" state="running"`,
+        )
+        expect(content(rendered[3]!)).toStartWith(
+          `<system-reminder>\n<background-result kind="subagent" sessionID="${t.lead}" state="completed"`,
+        )
+      }),
   )
 })
 
@@ -531,7 +543,8 @@ describe("quiet updates: what a turn's end reads", () => {
   // Task qsvpq62rk2fq: 0.0.114 read each chat's inbox for its oldest quiet note at the end of every busy period, notes
   // or none: once a turn in the load check's chats, some 22 µs. Once the restart's sweep has run, as it does at each
   // start of the service, a chat reads it only while it may hold notes: the sweep found some, or one was stored since.
-  const oldest = (sql: string) => sql.includes("min(") && sql.includes("'$.metadata.quiet'") && !sql.includes("group by")
+  const oldest = (sql: string) =>
+    sql.includes("min(") && sql.includes("'$.metadata.quiet'") && !sql.includes("group by")
   const reads = () => statements.filter(oldest).length
 
   counted.effect("a chat without quiet notes reads none when its turn ends; one stored a note reads once", () =>

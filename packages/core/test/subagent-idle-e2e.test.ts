@@ -527,9 +527,12 @@ describe("subagent idle reports end to end", () => {
           (requests) => requests.filter((request) => request.model.id === "build").length,
         )
         const parent = (yield* h.llm.requests()).find((request) => request.model.id === "build")
+        // The model gets the report inside <system-reminder> (spec checkpoint); the stored text is the report alone.
         expect(parent?.messages).toContainEqual(
           expect.objectContaining({
-            content: expect.arrayContaining([expect.objectContaining({ type: "text", text })]),
+            content: expect.arrayContaining([
+              expect.objectContaining({ type: "text", text: `<system-reminder>\n${text}\n</system-reminder>` }),
+            ]),
           }),
         )
         yield* h.sessions.wait(childID)

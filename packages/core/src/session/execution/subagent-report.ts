@@ -112,6 +112,9 @@ export const make = (deps: Deps) => {
                 text: notice.text,
                 description: notice.description,
                 metadata: notice.metadata,
+                // openforge: marked as `Session.synthetic` marks its notes (spec checkpoint, section 1), so the model
+                // gets the report inside `<system-reminder>` and CLIProxyPacer leaves it out of the person's messages.
+                reminder: true,
               }),
               delivery: "steer",
             },

@@ -176,6 +176,11 @@ export interface Memory {
    * and `goal` only then.
    */
   readonly posts: boolean
+  /**
+   * Whether the server serves its datasets to a client key (`GET /pacer/v1/datasets`, …; workspace spec
+   * `docs/specs/cpp-cli.md`, the Jobs family): `PacerInspect` relays `openforge cpp dataset` only then.
+   */
+  readonly datasets: boolean
 }
 
 /** USD per million tokens; undefined where CPP has no rate, which it counts as unpriced. */
@@ -362,6 +367,7 @@ const MemoryBlock = Schema.Struct({
   news_held: Schema.optional(Schema.Unknown),
   rules: Schema.optional(Schema.Unknown),
   posts: Schema.optional(Schema.Unknown),
+  datasets: Schema.optional(Schema.Unknown),
 })
 const decodeMemory = Schema.decodeUnknownOption(MemoryBlock)
 const decodeRedaction = Schema.decodeUnknownOption(Schema.Struct({ env: Schema.optional(Schema.Unknown) }))
@@ -566,6 +572,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           newsHeld: memory.news === true && memory.news_held === true,
           rules: memory.rules === true,
           posts: memory.posts === true,
+          datasets: memory.datasets === true,
         },
       }),
     }),

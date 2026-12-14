@@ -17879,6 +17879,499 @@
         }
       }
     },
+    "/api/experimental/pacer/inspect/datasets": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.datasets",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Every set with the type of its labels, its version and counts. Relayed to CLIProxyPacer's `/pacer/v1/datasets` with the install's client key and the project and role the call comes from. Every set is read, without the items of a project that place may not read; an item is added only from a project, by a chat whose role the owner gives the job tool (CLIProxyPacer's Tools settings) or a terminal in the project's folder, each item of that project and labelled by the agent, never by the person. Making a set and removing an item are the owner's. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "List CLIProxyPacer's datasets"
+      }
+    },
+    "/api/experimental/pacer/inspect/datasets/{name}": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.dataset",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The dataset's name, its id."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Items a page, 1 to 1,000; 50 when omitted."
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The `next` of the page before (in a text answer, its `X-Pacer-Next` header)."
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "`learn` or `prove`."
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Kinds of label, comma-separated: the items holding any of them."
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Tags, comma-separated: the items holding any of them."
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The items up to this place only."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The set, a page of its items newest first with the next page's cursor, and its newest changes with who made each. Relayed to CLIProxyPacer's `/pacer/v1/datasets` with the install's client key and the project and role the call comes from. Every set is read, without the items of a project that place may not read; an item is added only from a project, by a chat whose role the owner gives the job tool (CLIProxyPacer's Tools settings) or a terminal in the project's folder, each item of that project and labelled by the agent, never by the person. Making a set and removing an item are the owner's. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Show a dataset's items"
+      }
+    },
+    "/api/experimental/pacer/inspect/datasets/{name}/export": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.datasetExport",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The dataset's name, its id."
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "`learn` or `prove`."
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Kinds of label, comma-separated: the items holding any of them."
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Tags, comma-separated: the items holding any of them."
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The items up to this place only."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Every item the filters take, oldest first, one JSON object a line (`application/x-ndjson`), as an import reads them back. Relayed to CLIProxyPacer's `/pacer/v1/datasets` with the install's client key and the project and role the call comes from. Every set is read, without the items of a project that place may not read; an item is added only from a project, by a chat whose role the owner gives the job tool (CLIProxyPacer's Tools settings) or a terminal in the project's folder, each item of that project and labelled by the agent, never by the person. Making a set and removing an item are the owner's. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Export a dataset's items"
+      }
+    },
+    "/api/experimental/pacer/inspect/datasets/{name}/items": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.datasetAdd",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The dataset's name, its id."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "One item, once by its key: its place, or the place of the item its key has. Relayed to CLIProxyPacer's `/pacer/v1/datasets` with the install's client key and the project and role the call comes from. Every set is read, without the items of a project that place may not read; an item is added only from a project, by a chat whose role the owner gives the job tool (CLIProxyPacer's Tools settings) or a terminal in the project's folder, each item of that project and labelled by the agent, never by the person. Making a set and removing an item are the owner's. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Add an item to a dataset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "item": {},
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["item"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/inspect/datasets/{name}/import": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.datasetImport",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The dataset's name, its id."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "`text` for the memory tools' own lines (`text/plain`); JSON when omitted."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The items in one transaction, each key once: what came of each by its line (added, already there, or wrong). One the place may not add refuses the whole import. Relayed to CLIProxyPacer's `/pacer/v1/datasets` with the install's client key and the project and role the call comes from. Every set is read, without the items of a project that place may not read; an item is added only from a project, by a chat whose role the owner gives the job tool (CLIProxyPacer's Tools settings) or a terminal in the project's folder, each item of that project and labelled by the agent, never by the person. Making a set and removing an item are the owner's. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Import items into a dataset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "description": "The items, as `datasetAdd` takes one or an export gives them; at most 20,000."
+                  },
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["items"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/pacer/notices": {
       "get": {
         "tags": ["experimental"],

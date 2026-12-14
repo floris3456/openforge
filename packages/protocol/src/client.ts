@@ -134,6 +134,11 @@ export const promiseOmitEndpoints = new Set([
   "pacer.inspect.taskDrop",
   "pacer.inspect.goalAdd",
   "pacer.inspect.goalEdit",
+  "pacer.inspect.datasets",
+  "pacer.inspect.dataset",
+  "pacer.inspect.datasetExport",
+  "pacer.inspect.datasetAdd",
+  "pacer.inspect.datasetImport",
 ])
 export const effectOmitEndpoints = new Set([
   "fs.read",
@@ -167,4 +172,9 @@ export const effectOmitEndpoints = new Set([
   "pacer.inspect.taskDrop",
   "pacer.inspect.goalAdd",
   "pacer.inspect.goalEdit",
+  "pacer.inspect.datasets",
+  "pacer.inspect.dataset",
+  "pacer.inspect.datasetExport",
+  "pacer.inspect.datasetAdd",
+  "pacer.inspect.datasetImport",
 ])

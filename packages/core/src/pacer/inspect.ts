@@ -15,6 +15,8 @@ import { PacerModels } from "./models.js"
  * spec `docs/specs/standing-rules.md`, section 6), and tasks and goals filed there (the spec's change of 2026-12-12).
  * Every call carries the headers of the project it comes from, which CPP judges it by: what that project may read of
  * other projects and post into them, as the owner sets it in its settings (the spec's second change of 2026-12-12).
+ * `openforge cpp dataset` (workspace spec cpp-cli.md, the Jobs family) reads and adds to CPP's datasets under
+ * `/pacer/v1/datasets`, through the same token and headers.
  */
 
 /** The service's inspection routes: the token opens these and no other. */
@@ -65,6 +67,16 @@ export interface Interface {
     write: PacerHttp.Write,
     headers?: Readonly<Record<string, string>>,
   ) => Effect.Effect<Answer>
+  /**
+   * One call of CPP's datasets under `/pacer/v1/datasets` (`openforge cpp dataset`; `path` after it, with its query): a
+   * read, or with `write` an item added or an import, sent once, with `headers` naming the project the call comes from,
+   * which CPP judges a write by and names as its writer. CPP's answer unchanged.
+   */
+  readonly datasets: (
+    path: string,
+    write?: PacerHttp.Write,
+    headers?: Readonly<Record<string, string>>,
+  ) => Effect.Effect<Answer>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerInspect") {}
@@ -78,13 +90,23 @@ export const NO_CPP = "openforge has no CLIProxyPacer set up: openforge auth log
 export const NO_INSPECTION = "This CLIProxyPacer has no inspection yet."
 export const NO_RULES = "This CLIProxyPacer has no standing rules yet."
 export const NO_POSTS = "This CLIProxyPacer takes no tasks or goals from other projects yet."
+export const NO_DATASETS = "This CLIProxyPacer has no datasets for agents yet."
 
 /** What a route needs of CPP's capabilities, and the refusal of a CPP without it. */
 const NEEDS = {
   inspect: { type: "no_inspection", message: NO_INSPECTION },
   rules: { type: "no_rules", message: NO_RULES },
   posts: { type: "no_posts", message: NO_POSTS },
+  datasets: { type: "no_datasets", message: NO_DATASETS },
 } as const
+
+/** Where each kind of call goes under CPP's client API. */
+const BASE: Record<keyof typeof NEEDS, string> = {
+  inspect: "/pacer/v1/inspect/",
+  rules: "/pacer/v1/inspect/",
+  posts: "/pacer/v1/inspect/",
+  datasets: "/pacer/v1/",
+}
 
 export const layer = (options: Options = {}) =>
   Layer.effect(
@@ -109,17 +131,15 @@ export const layer = (options: Options = {}) =>
         if (catalog?.pacer === null || (memory && !memory[needs]))
           return refused(404, NEEDS[needs].type, NEEDS[needs].message)
         return yield* http
-          .relay(`/pacer/v1/inspect/${path}`, { failover: true, timeout: "30 seconds", headers }, write)
+          .relay(`${BASE[needs]}${path}`, { failover: true, timeout: "30 seconds", headers }, write)
           .pipe(
-            Effect.map(
-              (answer): Answer => ({
-                status: answer.status,
-                contentType: answer.headers["content-type"] ?? "application/json",
-                ...(answer.headers["x-pacer-next"] ? { next: answer.headers["x-pacer-next"] } : {}),
-                ...(answer.headers["x-feed-head"] ? { head: answer.headers["x-feed-head"] } : {}),
-                body: answer.body,
-              }),
-            ),
+            Effect.map((answer): Answer => ({
+              status: answer.status,
+              contentType: answer.headers["content-type"] ?? "application/json",
+              ...(answer.headers["x-pacer-next"] ? { next: answer.headers["x-pacer-next"] } : {}),
+              ...(answer.headers["x-feed-head"] ? { head: answer.headers["x-feed-head"] } : {}),
+              body: answer.body,
+            })),
             Effect.catch((error) =>
               Effect.gen(function* () {
                 if (error._tag === "PacerHttp.NotSetUp") return refused(503, "not_set_up", NO_CPP)
@@ -146,6 +166,7 @@ export const layer = (options: Options = {}) =>
         relay: (path, headers) => relay(path, "inspect", undefined, headers),
         rules: (path, write, headers) => relay(path, "rules", write, headers),
         posts: (path, write, headers) => relay(path, "posts", write, headers),
+        datasets: (path, write, headers) => relay(path, "datasets", write, headers),
       })
     }),
   )

@@ -101,6 +101,19 @@ const categorized = Schema.optional(
   Schema.NullOr(Schema.String).annotate({ description: "A category of the project, at most 3 words; null clears it." }),
 )
 
+// CLIProxyPacer's datasets for agents (workspace spec docs/specs/cpp-cli.md, the Jobs family).
+const DATASETS =
+  "Relayed to CLIProxyPacer's `/pacer/v1/datasets` with the install's client key and the project and role the call comes from. Every set is read, without the items of a project that place may not read; an item is added only from a project, by a chat whose role the owner gives the job tool (CLIProxyPacer's Tools settings) or a terminal in the project's folder, each item of that project and labelled by the agent, never by the person. Making a set and removing an item are the owner's. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
+const datasets = (name: string, summary: string, description: string) =>
+  annotations(`inspect.${name}`, summary, `${description} ${DATASETS}`)
+const DatasetParams = { name: Schema.String.annotate({ description: "The dataset's name, its id." }) }
+const datasetFilters = {
+  part: field("`learn` or `prove`."),
+  label: field("Kinds of label, comma-separated: the items holding any of them."),
+  tag: field("Tags, comma-separated: the items holding any of them."),
+  version: field("The items up to this place only."),
+}
+
 const InspectEndpoints = [
   HttpApiEndpoint.get("pacer.inspect.projects", "/api/experimental/pacer/inspect/projects", {
     query: Schema.Struct({
@@ -377,6 +390,79 @@ const InspectEndpoints = [
       "goalEdit",
       "Edit a goal made from another project",
       "The fields given replace the goal's; what it does not name stays.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.datasets", "/api/experimental/pacer/inspect/datasets", {
+    query: Schema.Struct({ format, ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    datasets(
+      "datasets",
+      "List CLIProxyPacer's datasets",
+      "Every set with the type of its labels, its version and counts.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.dataset", "/api/experimental/pacer/inspect/datasets/:name", {
+    params: DatasetParams,
+    query: Schema.Struct({
+      limit: field("Items a page, 1 to 1,000; 50 when omitted."),
+      before: field("The `next` of the page before (in a text answer, its `X-Pacer-Next` header)."),
+      ...datasetFilters,
+      format,
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    datasets(
+      "dataset",
+      "Show a dataset's items",
+      "The set, a page of its items newest first with the next page's cursor, and its newest changes with who made each.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.datasetExport", "/api/experimental/pacer/inspect/datasets/:name/export", {
+    params: DatasetParams,
+    query: Schema.Struct({ ...datasetFilters, ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    datasets(
+      "datasetExport",
+      "Export a dataset's items",
+      "Every item the filters take, oldest first, one JSON object a line (`application/x-ndjson`), as an import reads them back.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.datasetAdd", "/api/experimental/pacer/inspect/datasets/:name/items", {
+    params: DatasetParams,
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct({
+      item: Schema.Unknown.annotate({
+        description:
+          "The item as CLIProxyPacer takes it: `{key, label, part?, input?, tags?, saw?, answers?, run?, labelled?, as_of?}`, its label typed as the set's.",
+      }),
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    datasets(
+      "datasetAdd",
+      "Add an item to a dataset",
+      "One item, once by its key: its place, or the place of the item its key has.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.datasetImport", "/api/experimental/pacer/inspect/datasets/:name/import", {
+    params: DatasetParams,
+    query: Schema.Struct({ format }),
+    payload: Schema.Struct({
+      items: Schema.Array(Schema.Unknown).annotate({
+        description: "The items, as `datasetAdd` takes one or an export gives them; at most 20,000.",
+      }),
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    datasets(
+      "datasetImport",
+      "Import items into a dataset",
+      "The items in one transaction, each key once: what came of each by its line (added, already there, or wrong). One the place may not add refuses the whole import.",
     ),
   ),
 ] as const

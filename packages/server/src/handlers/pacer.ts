@@ -177,6 +177,17 @@ export const makePacer = Effect.gen(function* () {
         const from = yield* asking(write.payload)
         return relayed(yield* inspect.posts(withFields(path, query), { method: write.method, body: sent(write) }, from))
       }),
+    /**
+     * `pacer.inspect.dataset*` (workspace spec cpp-cli.md, the Jobs family): CPP's `/pacer/v1/datasets…`, a read or a
+     * write sent once (`body` when it is not the payload's fields, as an item added is its `item`), each with the
+     * headers of where it comes from ({@link asking}), which CPP judges a write by and names as its writer.
+     */
+    datasets: (path: string, query: Query, write?: Write, body?: unknown) =>
+      Effect.gen(function* () {
+        const from = yield* asking(write?.payload ?? query)
+        const send = write ? { method: write.method, body: body ?? sent(write) } : undefined
+        return relayed(yield* inspect.datasets(withFields(path, query), send, from))
+      }),
   }
 })
 

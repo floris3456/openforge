@@ -11,6 +11,8 @@ import { isolatedEnv, stopLeftovers } from "./fixture/environment"
 // says itself. The CLI runs from source in an isolated home, so no service of the machine is reached or started.
 // `openforge cpp rule` (workspace spec docs/specs/standing-rules.md, section 6): its writes send their fields as JSON with
 // the chat they run in. `openforge cpp task` and `goal` (the spec's change of 2026-12-12) send theirs the same way.
+// `openforge cpp dataset` (workspace spec docs/specs/cpp-cli.md, the Jobs family): its reads take the filters as fields,
+// its export prints JSON lines as they came, and its writes send the items a file holds, a line not JSON named first.
 
 const TOKEN = "inspect-test-token"
 const PASSWORD = "inspect-test-password"
@@ -67,11 +69,16 @@ async function answer(request: Request) {
   if (at.searchParams.get("state") === "bogus")
     return Response.json({ error: { type: "invalid_request", message: STATES } }, { status: 400 })
   if (route.endsWith("/feed")) return feed(at)
+  if (route.endsWith("/export"))
+    return new Response('{"n":1,"key":"a"}\n{"n":2,"key":"b"}\n', {
+      headers: { "content-type": "application/x-ndjson" },
+    })
   if (at.searchParams.get("format") !== "text") return Response.json({ route, next: "c1.50" })
   return new Response(`answer of ${route}\n`, {
     headers: {
       "content-type": "text/plain; charset=utf-8",
       ...(request.method === "GET" && route.endsWith("/tasks") ? { "x-pacer-next": "c1.50" } : {}),
+      ...(request.method === "GET" && route === "datasets/review" ? { "x-pacer-next": "7" } : {}),
     },
   })
 }
@@ -495,6 +502,67 @@ describe("openforge cpp", () => {
           { method: "POST", path: `${PREFIX}projects/closed/tasks?format=text`, body: { title: "Ask first", session } },
         ].toSorted((a, b) => a.path.localeCompare(b.path)),
       )
+    },
+    { timeout: 60_000 },
+  )
+
+  test(
+    "reads datasets with their filters, prints an export as it came, and sends the items a file holds",
+    async () => {
+      const item = { key: "round:t1#2", label: { items: [{ id: "t1#2#1", verdict: "deny" }] } }
+      const one = path.join(root, "item.json")
+      const lines = path.join(root, "items.jsonl")
+      const broken = path.join(root, "broken.jsonl")
+      await fs.writeFile(one, JSON.stringify(item))
+      await fs.writeFile(lines, `${JSON.stringify(item)}\n\n${JSON.stringify({ ...item, key: "k2" })}\n`)
+      await fs.writeFile(broken, `${JSON.stringify(item)}\n{not json\n`)
+      const [list, show, shown, exported, added, imported, notJson, missing] = await Promise.all([
+        cpp(["dataset", "list"]),
+        cpp(["dataset", "show", "review", "--part", "learn", "--label", "deny,pass", "--tag", "hard", "--limit", "2"]),
+        cpp(["dataset", "show", "copy", "--cursor", "9", "--json"]),
+        cpp(["dataset", "export", "review", "--part", "prove", "--version", "5"]),
+        cpp(["dataset", "add", "review", one]),
+        cpp(["dataset", "import", "imports", lines]),
+        cpp(["dataset", "import", "imports", broken]),
+        cpp(["dataset", "add", "review", path.join(root, "none.json")]),
+      ])
+      expect([list, show, shown, exported, added, imported].map((run) => [run.exitCode, run.stderr])).toEqual(
+        Array.from({ length: 6 }, () => [0, ""]),
+      )
+      for (const one of [
+        "datasets?format=text",
+        "datasets/review?part=learn&label=deny%2Cpass&tag=hard&limit=2&format=text",
+        "datasets/copy?before=9",
+        "datasets/review/export?part=prove&version=5",
+      ])
+        expect(reached(one.split("?")[0]!)).toContainEqual({
+          path: `${PREFIX}${one}&${FROM_CHAT}`,
+          authorization: `Bearer ${TOKEN}`,
+        })
+      expect(show.stdout).toBe(
+        [
+          "answer of datasets/review",
+          "Next page: openforge cpp dataset show review --part learn --label deny,pass --tag hard --limit 2 --cursor 7",
+          "",
+        ].join("\n"),
+      )
+      expect(exported.stdout).toBe('{"n":1,"key":"a"}\n{"n":2,"key":"b"}\n')
+      const session = "ses_cpp_test"
+      const byPath = (a: Written, b: Written) => a.path.localeCompare(b.path)
+      expect(writes.filter((one) => one.path.includes("/datasets/")).toSorted(byPath)).toEqual(
+        [
+          { method: "POST", path: `${PREFIX}datasets/review/items?format=text`, body: { item, session } },
+          {
+            method: "POST",
+            path: `${PREFIX}datasets/imports/import?format=text`,
+            body: { items: [item, { ...item, key: "k2" }], session },
+          },
+        ].toSorted(byPath),
+      )
+      expect(notJson.exitCode).toBe(1)
+      expect(notJson.stderr).toStartWith(`Line 2 of ${broken} is not JSON: `)
+      expect(missing.exitCode).toBe(1)
+      expect(missing.stderr).toStartWith(`Can't read ${path.join(root, "none.json")}: `)
     },
     { timeout: 60_000 },
   )

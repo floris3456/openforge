@@ -51,7 +51,8 @@ export const catalogOf = (
    * other projects (`openforge cpp`); `identities`: whether it keeps agents' identities (`/identity`); `badges`: whether
    * it gives each chat's agent's badge (coloured titles, workspace spec agent-badges 3.3); `rules`: whether it keeps
    * standing rules and takes them posted from another project (`openforge cpp rule`); `posts`: whether it takes tasks
-   * and goals filed into another project (`openforge cpp task` and `goal`); `codemode`: the
+   * and goals filed into another project (`openforge cpp task` and `goal`); `datasets`: whether it serves its datasets
+   * (`openforge cpp dataset`); `codemode`: the
    * tools its capabilities say run in Code Mode (`tools.task_codemode`), whose list keeps them direct otherwise.
    */
   options: {
@@ -69,6 +70,7 @@ export const catalogOf = (
     readonly badges?: boolean
     readonly rules?: boolean
     readonly posts?: boolean
+    readonly datasets?: boolean
     readonly codemode?: ReadonlyArray<string>
   } = {},
 ): PacerModels.Catalog => ({
@@ -116,6 +118,7 @@ export const catalogOf = (
                   newsHeld: false,
                   rules: options.rules ?? false,
                   posts: options.posts ?? false,
+                  datasets: options.datasets ?? false,
                 },
               }
             : {}),

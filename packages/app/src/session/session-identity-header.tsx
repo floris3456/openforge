@@ -41,6 +41,7 @@ import { isProjectDirectory, workspaceDirectories } from "@/workspaces/paths"
 import { sessionHref } from "@/shell/routes/session"
 import { showToast } from "@/shell/notifications/toast"
 import { sessionTitle } from "./title"
+import { SessionSnoozeLines } from "./snooze/snooze"
 import { SessionHeaderSeparator } from "./header/separator"
 import { createSessionHeaderFit } from "./header/fit"
 import { SessionWorkingIndicator } from "./header/session-working-indicator"
@@ -685,6 +686,7 @@ export function SessionIdentityHeader(props: { sessionID: string; session?: Sess
               </h1>
             )}
           </Show>
+          <SessionSnoozeLines sessionID={props.sessionID} />
         </SessionHeaderLayout>
       </SessionTitleHeader>
     </Show>

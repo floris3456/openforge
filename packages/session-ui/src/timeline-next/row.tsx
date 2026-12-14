@@ -954,6 +954,14 @@ export function createNextTimelineRowRenderer(input: {
 
     const clickable = createMemo(() => !!shellID() || !!(childID() && (data.navigateToSession || href())))
 
+    // What the host offers at the end of the line, such as snoozing a check.
+    const action = createMemo(() => {
+      const value = message()
+      const sessionID = data.sessionID
+
+      if (value && sessionID) return data.noticeAction?.({ sessionID, message: value })
+    })
+
     const open = () => {
       const shell = shellID()
 
@@ -1060,6 +1068,7 @@ export function createNextTimelineRowRenderer(input: {
                               </span>
                             )}
                           </Show>
+                          <Show when={action()}>{(action) => <span class="ms-2">{action()}</span>}</Show>
                         </Dynamic>
                       }
                     >

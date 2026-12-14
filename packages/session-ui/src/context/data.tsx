@@ -1,5 +1,7 @@
+import type { JSX } from "solid-js"
 import type {
   FileDiffInfo,
+  SessionMessageInfo,
   SessionInfo,
   SessionStatus,
   ShellOutputInput,
@@ -54,6 +56,9 @@ export type TurnDiffSource = {
 
 export type NavigateToSessionFn = (sessionID: string) => void
 
+/** An action the host offers at the end of a notice's line, such as snoozing a check; undefined for none. */
+export type NoticeActionFn = (input: { sessionID: string; message: SessionMessageInfo }) => JSX.Element | undefined
+
 export type SessionHrefFn = (sessionID: string) => string
 
 export type ReadMediaUrlFn = (uri: string, mime: string, signal?: AbortSignal) => Promise<string | undefined>
@@ -89,6 +94,7 @@ export const {
     toolFile?: ToolFileSource
     onNavigateToSession?: NavigateToSessionFn
     onSessionHref?: SessionHrefFn
+    noticeAction?: NoticeActionFn
     /** Resolved feature flags of the session's location, from the server's experimental flag endpoint. */
     flags?: Readonly<Record<string, boolean>>
   }) => {
@@ -114,6 +120,7 @@ export const {
       },
       navigateToSession: props.onNavigateToSession,
       sessionHref: props.onSessionHref,
+      noticeAction: props.noticeAction,
       shellRunning: props.shellRunning,
       shellOutput: props.shellOutput,
       get turnDiff() {

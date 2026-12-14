@@ -8,6 +8,7 @@ import type { ServerConnection } from "@/runtime/server/registry"
 import { sessionHref } from "@/shell/routes/session"
 import { useData } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
+import { checkOf, SnoozeControl } from "@/session/snooze/snooze"
 import { formatServerError, isSessionNotFoundError } from "@/runtime/server/errors"
 import { findSessionTab, useTabs } from "@/shell/tabs/tabs"
 import { readLocalImage } from "@/runtime/server/image"
@@ -272,6 +273,11 @@ export function SessionUIProvider(
         turnDiff={turnDiff()}
         onNavigateToSession={navigateToSession}
         onSessionHref={href}
+        noticeAction={(input) => {
+          const check = checkOf(input.message)
+
+          return check && <SnoozeControl sessionID={input.sessionID} check={check} />
+        }}
       >
         <MarkdownProvider
           readImage={readImage()}

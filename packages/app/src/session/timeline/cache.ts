@@ -127,6 +127,7 @@ export function createTimelineCache(
                 flag: (key) => flags()?.[key] === true,
                 navigateToSession: data.navigateToSession,
                 sessionHref: data.sessionHref,
+                noticeAction: data.noticeAction,
                 readMedia: data.readMedia,
                 peekMedia: data.peekMedia,
                 toolFile: data.toolFile,

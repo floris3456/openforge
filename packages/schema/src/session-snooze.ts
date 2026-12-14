@@ -65,7 +65,10 @@ export function set<M extends Metadata>(
 }
 
 /** `incoming` with the snoozes `stored` holds instead of its own: only `session.snoozed` changes them. */
-export function keep<M extends Metadata>(incoming: M | null | undefined, stored: Metadata | null | undefined): M | null {
+export function keep<M extends Metadata>(
+  incoming: M | null | undefined,
+  stored: Metadata | null | undefined,
+): M | null {
   const rest = Object.entries(incoming ?? {}).filter(([key]) => key !== KEY)
   const held = stored?.[KEY]
   const next = Object.fromEntries(held === undefined ? rest : [...rest, [KEY, held]])

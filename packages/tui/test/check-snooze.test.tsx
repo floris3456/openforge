@@ -123,7 +123,8 @@ test.each([60, 140])("a check's line snoozes it, and the chat says until when, a
     // The field takes focus on a timer; keys before it would be lost.
     await setup.waitForFrame(
       (frame) =>
-        frame.includes("Snooze Task check for") && setup.renderer.currentFocusedRenderable instanceof TextareaRenderable,
+        frame.includes("Snooze Task check for") &&
+        setup.renderer.currentFocusedRenderable instanceof TextareaRenderable,
     )
     await setup.mockInput.typeText("1.5h")
     setup.mockInput.pressEnter()

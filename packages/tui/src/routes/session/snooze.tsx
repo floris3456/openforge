@@ -96,15 +96,17 @@ export function SnoozeLines(props: { sessionID: string }) {
   )
 }
 
-type Choice = { readonly type: "end" } | { readonly type: "for"; readonly duration: number } | { readonly type: "custom" }
+type Choice =
+  | { readonly type: "end" }
+  | { readonly type: "for"; readonly duration: number }
+  | { readonly type: "custom" }
 
 /** The choices: End snooze first while one holds, the presets, and a typed time. */
 export function DialogSnooze(props: { sessionID: string; check: Check }) {
   const dialog = useDialog()
   const data = useData()
   const snooze = useSnooze()
-  const until = () =>
-    SessionSnooze.until(data.session.get(props.sessionID)?.metadata, props.check.source, Date.now())
+  const until = () => SessionSnooze.until(data.session.get(props.sessionID)?.metadata, props.check.source, Date.now())
   const options = () => [
     ...(until() === undefined
       ? []

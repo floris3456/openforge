@@ -49,7 +49,11 @@ export function SnoozeControl(props: { sessionID: string; check: Check; header?:
     if (effect.type === "toast")
       return showToast({ variant: "error", title: language.t("session.snooze.failed"), description: effect.message })
     void Promise.try(() =>
-      sdk.api.experimental.session.snooze({ sessionID: props.sessionID, source: props.check.source, until: effect.until }),
+      sdk.api.experimental.session.snooze({
+        sessionID: props.sessionID,
+        source: props.check.source,
+        until: effect.until,
+      }),
     ).then(
       () => dispatch({ type: "saved", attempt: effect.attempt }),
       (cause: unknown) =>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { SessionSnooze } from "../src/session-snooze"
+import { SessionSnooze } from "../src/session-snooze.js"
 
 const minute = 60_000
 const hour = 60 * minute

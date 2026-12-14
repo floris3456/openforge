@@ -214,7 +214,7 @@ export function ContextGroup(props: {
             action={
               !props.open && folded().length > 0 ? (
                 <span data-slot="context-tool-group-actions">
-                  <For each={folded()}>{(action) => action}</For>
+                  <For each={folded()}>{(action) => action()}</For>
                 </span>
               ) : undefined
             }

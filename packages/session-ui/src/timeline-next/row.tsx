@@ -1079,7 +1079,7 @@ export function createNextTimelineRowRenderer(input: {
                               </span>
                             )}
                           </Show>
-                          <Show when={action()}>{(action) => <span class="ms-2">{action()}</span>}</Show>
+                          <Show when={action()}>{(draw) => <span class="ms-2">{draw()()}</span>}</Show>
                         </Dynamic>
                       }
                     >

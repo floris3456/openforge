@@ -374,8 +374,8 @@ export type ContextGroupPart =
       type: "notice" | "shell" | "text"
       id: string
       render: () => JSX.Element
-      /** What the host offers for a notice on its folded group's row, such as snoozing a check. */
-      folded?: JSX.Element
+      /** Draws what the host offers for a notice on its folded group's row, such as snoozing a check. */
+      folded?: () => JSX.Element
     }
   | { type: "file"; id: string; file: FileFact; render: () => JSX.Element }
 
@@ -548,7 +548,7 @@ export function CurrentContextToolGroup(props: {
         action={
           !props.open && folded().length > 0 ? (
             <span data-slot="context-tool-group-actions">
-              <For each={folded()}>{(action) => action}</For>
+              <For each={folded()}>{(action) => action()}</For>
             </span>
           ) : undefined
         }

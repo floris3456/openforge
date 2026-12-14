@@ -57,14 +57,15 @@ export type TurnDiffSource = {
 export type NavigateToSessionFn = (sessionID: string) => void
 
 /**
- * An action the host offers at the end of a notice's line, such as snoozing a check; undefined for none. With `folded`
- * it goes on the row of the folded group that holds the notice, beside others, so it names the notice.
+ * An action the host offers at the end of a notice's line, such as snoozing a check, as the function that draws it;
+ * undefined for none. It is asked again whenever the line is, so it draws only when called. With `folded` it goes on
+ * the row of the folded group that holds the notice, beside others, so it names the notice.
  */
 export type NoticeActionFn = (input: {
   sessionID: string
   message: SessionMessageInfo
   folded?: boolean
-}) => JSX.Element | undefined
+}) => (() => JSX.Element) | undefined
 
 export type SessionHrefFn = (sessionID: string) => string
 

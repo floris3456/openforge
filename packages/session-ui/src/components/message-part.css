@@ -1485,7 +1485,8 @@
 
 /* What the host offers for a folded group's notices shows at all times, not on hover only: it is what the row is for
    while folded. */
-[data-component="collapsed-tool-group"] [data-slot="basic-tool-action"]:has(> [data-slot="context-tool-group-actions"]) {
+[data-component="collapsed-tool-group"]
+  [data-slot="basic-tool-action"]:has(> [data-slot="context-tool-group-actions"]) {
   opacity: 1;
 }
 

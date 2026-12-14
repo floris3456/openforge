@@ -403,6 +403,10 @@ export function CurrentContextToolGroup(props: {
     () => props.busy || tools().some((tool) => tool.state.status === "streaming" || tool.state.status === "running"),
   )
 
+  // While folded, what the host offers for the notices inside goes on the group's own row, one click away.
+  const folded = createMemo(() =>
+    props.parts.flatMap((part) => (part.type === "notice" && part.folded ? [part.folded] : [])),
+  )
   const reasoning = createMemo(() => props.parts.flatMap((part) => (part.type === "reasoning" ? [part] : [])))
   // Thoughts alone are not finished work yet, so the live group reads as Thinking, in place of Working, rather than
   // "Used 1 Thought".
@@ -541,6 +545,13 @@ export function CurrentContextToolGroup(props: {
         allowOpenWhilePending
         open={props.open}
         onOpenChange={change}
+        action={
+          !props.open && folded().length > 0 ? (
+            <span data-slot="context-tool-group-actions">
+              <For each={folded()}>{(action) => action}</For>
+            </span>
+          ) : undefined
+        }
         trigger={
           <div data-component="context-tool-group-trigger" aria-label={label().text}>
             <span data-slot="context-tool-group-title">

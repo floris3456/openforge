@@ -427,8 +427,19 @@ export function createSessionTimelineRowRenderer(input: {
           if (message.type === "shell")
             return [{ type: "shell", id: ref.partID, render: () => <Shell messageID={ref.messageID} grouped /> }]
 
-          if (message.type !== "assistant" && message.type !== "user")
-            return [{ type: "notice", id: ref.partID, render: () => <Notice messageID={ref.messageID} grouped /> }]
+          if (message.type !== "assistant" && message.type !== "user") {
+            const sessionID = data.sessionID
+            const folded = sessionID ? data.noticeAction?.({ sessionID, message, folded: true }) : undefined
+
+            return [
+              {
+                type: "notice",
+                id: ref.partID,
+                render: () => <Notice messageID={ref.messageID} grouped />,
+                ...(folded ? { folded } : {}),
+              },
+            ]
+          }
 
           return []
         })

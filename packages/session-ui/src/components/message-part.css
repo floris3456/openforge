@@ -1483,6 +1483,19 @@
   --tool-content-gap: 0px;
 }
 
+/* What the host offers for a folded group's notices shows at all times, not on hover only: it is what the row is for
+   while folded. */
+[data-component="collapsed-tool-group"] [data-slot="basic-tool-action"]:has(> [data-slot="context-tool-group-actions"]) {
+  opacity: 1;
+}
+
+[data-slot="context-tool-group-actions"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: 8px;
+}
+
 [data-component="context-tool-group-list"] {
   padding: 0;
   display: flex;

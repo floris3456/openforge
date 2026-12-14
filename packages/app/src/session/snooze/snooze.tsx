@@ -30,8 +30,11 @@ function createNow() {
   return now
 }
 
-/** The Snooze button of a check, with its menu; `header` shows the line a snoozed chat's header has. */
-export function SnoozeControl(props: { sessionID: string; check: Check; header?: boolean }) {
+/**
+ * The Snooze button of a check, with its menu. `named` puts the check's description in its label, where it stands
+ * apart from the check's own row: the chat's header and a folded group's row, beside other checks' controls.
+ */
+export function SnoozeControl(props: { sessionID: string; check: Check; named?: boolean }) {
   const language = useLanguage()
   const server = useServer()
   const sdk = useServerSDK()
@@ -66,9 +69,12 @@ export function SnoozeControl(props: { sessionID: string; check: Check; header?:
   }
   const label = () => {
     const time = until()
-    if (time === undefined) return language.t("session.snooze.button")
+    if (time === undefined)
+      return props.named
+        ? language.t("session.snooze.named", { check: props.check.description })
+        : language.t("session.snooze.button")
     const when = SessionSnooze.when(time, now())
-    return props.header
+    return props.named
       ? language.t("session.snooze.header", { check: props.check.description, when })
       : language.t("session.snooze.until", { when })
   }
@@ -167,7 +173,7 @@ export function SessionSnoozeLines(props: { sessionID: string }) {
     <For each={held()}>
       {(source) => (
         <span data-slot="session-snooze" class="shrink-0">
-          <SnoozeControl sessionID={props.sessionID} check={{ source, description: description(source) }} header />
+          <SnoozeControl sessionID={props.sessionID} check={{ source, description: description(source) }} named />
         </span>
       )}
     </For>

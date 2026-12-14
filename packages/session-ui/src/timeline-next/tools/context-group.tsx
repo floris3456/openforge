@@ -78,6 +78,11 @@ export function ContextGroup(props: {
 
   const label = createMemo(() => activityText(activity()) ?? usedLabel(props.parts, i18n))
 
+  // While folded, what the host offers for the notices inside goes on the group's own row, one click away.
+  const folded = createMemo(() =>
+    props.parts.flatMap((part) => (part.type === "notice" && part.folded ? [part.folded] : [])),
+  )
+
   const items = createMemo(() =>
     (props.open ? props.parts : []).reduce<
       (
@@ -206,6 +211,13 @@ export function ContextGroup(props: {
             allowOpenWhilePending
             open={props.open}
             onOpenChange={change}
+            action={
+              !props.open && folded().length > 0 ? (
+                <span data-slot="context-tool-group-actions">
+                  <For each={folded()}>{(action) => action}</For>
+                </span>
+              ) : undefined
+            }
             trigger={
               <div data-component="context-tool-group-trigger" aria-label={label().text}>
                 <Show when={activity()} fallback={<UsedTitle label={usedLabel(props.parts, i18n)} />}>

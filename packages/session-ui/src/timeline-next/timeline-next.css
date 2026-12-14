@@ -528,6 +528,19 @@
     }
   }
 
+  /* What the host offers for a folded group's notices shows at all times, not on hover only: it is what the row is for
+     while folded. */
+  [data-slot="basic-tool-action"]:has(> [data-slot="context-tool-group-actions"]) {
+    opacity: 1;
+  }
+
+  [data-slot="context-tool-group-actions"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-inline-start: 8px;
+  }
+
   /* A row's action is as tall as its line, so its button never makes the row taller. It sits at the top, on the line
      of text, because an open header also holds the gap below it. */
   [data-slot="basic-tool-action"] {

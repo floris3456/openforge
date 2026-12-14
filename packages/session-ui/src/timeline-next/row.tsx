@@ -408,8 +408,19 @@ export function createNextTimelineRowRenderer(input: {
 
           if (event) return [{ type: "event", id: ref.partID, event }]
 
-          if (message.type !== "assistant" && message.type !== "user")
-            return [{ type: "notice", id: ref.partID, render: () => <Notice messageID={ref.messageID} grouped /> }]
+          if (message.type !== "assistant" && message.type !== "user") {
+            const sessionID = data.sessionID
+            const folded = sessionID ? data.noticeAction?.({ sessionID, message, folded: true }) : undefined
+
+            return [
+              {
+                type: "notice",
+                id: ref.partID,
+                render: () => <Notice messageID={ref.messageID} grouped />,
+                ...(folded ? { folded } : {}),
+              },
+            ]
+          }
 
           return []
         })

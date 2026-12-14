@@ -370,7 +370,13 @@ export function ExaOutput(props: { output?: string }) {
 export type ContextGroupPart =
   | SessionMessageAssistantTool
   | (SessionMessageAssistantReasoning & { id: string; streaming?: boolean })
-  | { type: "notice" | "shell" | "text"; id: string; render: () => JSX.Element }
+  | {
+      type: "notice" | "shell" | "text"
+      id: string
+      render: () => JSX.Element
+      /** What the host offers for a notice on its folded group's row, such as snoozing a check. */
+      folded?: JSX.Element
+    }
   | { type: "file"; id: string; file: FileFact; render: () => JSX.Element }
 
 export function CurrentContextToolGroup(props: {

@@ -276,7 +276,7 @@ export function SessionUIProvider(
         noticeAction={(input) => {
           const check = checkOf(input.message)
 
-          return check && <SnoozeControl sessionID={input.sessionID} check={check} />
+          return check && <SnoozeControl sessionID={input.sessionID} check={check} named={input.folded} />
         }}
       >
         <MarkdownProvider

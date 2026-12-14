@@ -1478,6 +1478,7 @@ export const dict = {
   "session.copy": "Copy",
   "session.copy.id": "Session ID",
   "session.snooze.button": "Snooze",
+  "session.snooze.named": "Snooze {{check}}",
   "session.snooze.until": "Snoozed until {{when}}",
   "session.snooze.header": "{{check}} snoozed until {{when}}",
   "session.snooze.end": "End snooze",

@@ -895,7 +895,7 @@ describe("PacerToolsPlugin files", () => {
       const after = sha(png)
       h.cpp.files.set(after, { bytes: png, type: "image/png" })
       const gone = "f".repeat(64)
-      const text = "Task t1's round 1, item 1, after.png: picture 1×1."
+      const text = "Task t1's item 1, after.png: picture 1×1."
       h.cpp.answers.call = () =>
         Response.json({
           text,

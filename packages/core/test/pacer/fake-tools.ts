@@ -57,8 +57,7 @@ type Answer = (request: Received) => Response | Promise<Response>
  * CPP's tool routes on a local server: `GET /pacer/v1/tools` and `POST /pacer/v1/tools/{name}`, each answered by a
  * function the test may change. It records what it gets, can hold answers until released, and counts the requests the
  * client gave up on. Its files route (`HEAD` and `PUT /pacer/v1/files/{sha256}`) keeps the bytes it is sent, answered
- * `200` once held and `404` before, and gives them back (`GET`); a review item's read (`GET
- * /pacer/v1/memory/{project}/tasks/{id}/items/{n}`) is answered by a function the test sets.
+ * `200` once held and `404` before, and gives them back (`GET`).
  */
 export const fakeCpp = Effect.acquireRelease(
   Effect.sync(() => {
@@ -66,7 +65,7 @@ export const fakeCpp = Effect.acquireRelease(
     /** The files CPP holds, by their SHA-256. */
     const files = new Map<string, { readonly bytes: Uint8Array; readonly type: string | null }>()
     const uploads: ReceivedFile[] = []
-    const answers: { list: Answer; call: Answer; item: Answer; env: Answer } = {
+    const answers: { list: Answer; call: Answer; env: Answer } = {
       list: () => Response.json(owner),
       call: (request) =>
         Response.json({
@@ -75,7 +74,6 @@ export const fakeCpp = Effect.acquireRelease(
           error: null,
           metadata: { provider: "Tavily" },
         }),
-      item: () => Response.json({ error: { type: "not_found", message: "no such item" } }, { status: 404 }),
       env: () => new Response(null, { status: 204 }),
     }
     const gate = { held: false, release: () => {}, aborted: 0 }
@@ -128,8 +126,6 @@ export const fakeCpp = Effect.acquireRelease(
         if (gate.held) await opened
         if (item.path === "/pacer/v1/tools" && item.method === "GET") return answers.list(item)
         if (item.path.startsWith("/pacer/v1/tools/") && item.method === "POST") return answers.call(item)
-        if (/^\/pacer\/v1\/memory\/[^/]+\/tasks\/[^/]+\/items\/\d+$/.test(item.path) && item.method === "GET")
-          return answers.item(item)
         if (item.path === "/pacer/v1/redaction/env" && item.method === "PUT") return answers.env(item)
         return new Response("404 page not found", { status: 404 })
       },

@@ -84,6 +84,12 @@ export function agent(name: string | undefined): Readonly<Record<string, string>
 
 export const WHERE = "X-Pacer-Where"
 
+/**
+ * On a tool call: the client shows the pictures an answer's metadata names (`pictures: [{sha256, name}]`), as the task
+ * tool's read of a review item gives them (workspace spec agent-notes, change of 2026-12-14).
+ */
+export const SHOWS = { "X-Pacer-Shows": "pictures" } as const
+
 /** The digest of the chat's .env values on a model request (`PacerEnv`), set as the request goes out. */
 export const ENV = "X-Pacer-Env"
 

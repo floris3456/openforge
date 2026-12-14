@@ -3,19 +3,12 @@ export * as ImageTool from "./image.js"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { optional } from "@opencode/schema/schema"
-import { Effect, Option, Schema, Stream } from "effect"
+import { Effect, Schema } from "effect"
 import { Config } from "../../config.js"
 import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
-import type { Database } from "../../database/database.js"
 import { ImageBank } from "../../image/bank.js"
 import { ImageFit } from "../../image/fit.js"
 import { ImageRuler } from "../../image/ruler.js"
-import { PacerModels } from "../../pacer/models.js"
-import { PacerProject } from "../../pacer/project.js"
-import { PacerTools } from "../../pacer/tools.js"
-import { Session } from "../../session.js"
-import { SessionBlob } from "../../session/blob.js"
-import type { SessionSchema } from "../../session/schema.js"
 import type { Tool } from "../../tool.js"
 import { PictureRemoved } from "@opencode/util/picture-removed"
 
@@ -23,9 +16,9 @@ import { PictureRemoved } from "@opencode/util/picture-removed"
 // of its full-resolution original. Registered only while Settings › Session "Optimize images" is on; a Code Mode tool in
 // the `image` group, beside opencode's `image.generate` (spec image-tools). What it shows is an image arriving like any
 // other: numbered with its line, counted toward the limits. A model whose entry has `zoom` gets the enlarging zoom, with
-// the owner's ruler when the entry has it, and a description of it with its own numbers (spec image-zoom). A review
-// item's picture (`task`, `item`, `compare`; workspace spec agent-notes) only while the connected CLIProxyPacer says it
-// has review items (`pacer.memory.review_items`): without them the tool and its text are as they were before.
+// the owner's ruler when the entry has it, and a description of it with its own numbers (spec image-zoom). A task's
+// review item is read with CLIProxyPacer's task tool, `task({ id, item })`, whose picture arrives as an image here too
+// (workspace spec agent-notes, change of 2026-12-14).
 
 const Pixels = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
@@ -71,31 +64,15 @@ const fields = (zoom: string) => ({
     .pipe(optional),
 })
 
-const REVIEW_FIELDS = {
-  task: Schema.String.annotate({
-    description: "A task's id, with item: shows that review item's picture, in its own pixels",
-  }).pipe(optional),
-  item: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
-    .annotate({ description: "The review item's place in the task's round, with task" })
-    .pipe(optional),
-  compare: Schema.Boolean.annotate({ description: "With task and item: show its comparison instead" }).pipe(optional),
-}
-
 const input = (zoom: string) => Schema.Struct(fields(zoom))
-const reviewInput = (zoom: string) => Schema.Struct({ ...fields(zoom), ...REVIEW_FIELDS })
 
 export const Input = input(ZOOM)
-/** The input while CLIProxyPacer has review items. */
-export const ReviewInput = reviewInput(ZOOM)
 
 // The catalog shows the first line; the zoom's limits are in its signature, where `zoom` is described.
 export const DESCRIPTION = [
   "See this chat's images again, zoom into them, or list them; each result says the scale it is shown at.",
   "Every image in the chat is numbered; the line before it gives its number, original size and the size it is shown at. `image.show({ id })` shows image `id` again, whole, such as after a compaction. `image.show({ id, zoom: { x, y, width, height } })` cuts that region, in pixels of the image as shown, from the full-resolution original. `image.show({})` lists the images.",
 ].join("\n")
-
-/** The description while CLIProxyPacer has review items. */
-export const REVIEW_DESCRIPTION = `${DESCRIPTION} \`image.show({ task, item })\` shows a review item's picture (\`compare: true\` its comparison) in its own pixels, the ones the task tool's marks take.`
 
 /** The Code Mode group of the image tools: `image.show` here, `image.generate` in image-generate.ts. */
 export const GROUP = "image"
@@ -106,16 +83,7 @@ const ID = `${GROUP}_show`
 const VARIANTS = new Map(
   Object.entries(ImageFit.MODELS).map(([id, model]): [ImageFit.Model, Tool.Variant] => {
     const shaped = input(zoomFor(id, model))
-    const reviewShaped = reviewInput(zoomFor(id, model))
-    // The registration says whether CLIProxyPacer has review items: its description names them only then.
-    return [
-      model,
-      {
-        key: `${ID}:${id}`,
-        tool: (tool) =>
-          tool.id === ID ? { ...tool, input: tool.description === REVIEW_DESCRIPTION ? reviewShaped : shaped } : tool,
-      },
-    ]
+    return [model, { key: `${ID}:${id}`, tool: (tool) => (tool.id === ID ? { ...tool, input: shaped } : tool) }]
   }),
 )
 
@@ -135,100 +103,6 @@ export const Plugin = {
     const config = yield* Config.Service
     const loaded = yield* ConfigEntryObserver.observe(config, ctx.event, ctx.tool.reload())
     const failure = (message: string) => new ToolFailure({ message })
-    // A review item comes from CLIProxyPacer (spec agent-notes): optional, so a host without it still has the tool.
-    const review = {
-      calls: Option.getOrUndefined(yield* Effect.serviceOption(PacerTools.Service)),
-      sessions: Option.getOrUndefined(yield* Effect.serviceOption(Session.Service)),
-      projects: Option.getOrUndefined(yield* Effect.serviceOption(PacerProject.Service)),
-    }
-    // Whether the connected CLIProxyPacer has review items; a change of it registers the tool again.
-    const models = Option.getOrUndefined(yield* Effect.serviceOption(PacerModels.Service))
-    const offers = { review: models ? (yield* models.get())?.pacer?.memory?.reviewItems === true : false }
-    if (models)
-      yield* models.changes().pipe(
-        Stream.runForEach((catalog) => {
-          const review = catalog?.pacer?.memory?.reviewItems === true
-          if (review === offers.review) return Effect.void
-          offers.review = review
-          return ctx.tool.reload()
-        }),
-        Effect.forkScoped({ startImmediately: true }),
-      )
-
-    /** A review item's picture or comparison, whole, from the chat's store or else CLIProxyPacer, by its hash. */
-    const reviewItem = Effect.fnUntraced(function* (
-      chat: { readonly db: Database.Interface["db"]; readonly model: ImageFit.Model },
-      sessionID: SessionSchema.ID,
-      input: { readonly task: string; readonly item?: number; readonly compare?: boolean },
-    ) {
-      if (input.item === undefined) return yield* failure("A review item needs its place too: image.show({ task, item }).")
-      const calls = review.calls
-      const session = review.sessions
-        ? yield* review.sessions.get(sessionID).pipe(Effect.orElseSucceed(() => undefined))
-        : undefined
-      const project = session && review.projects ? yield* review.projects.session(session) : undefined
-      if (project !== undefined && project.project === undefined)
-        return yield* failure(`Review items are on CLIProxyPacer's task board. ${project.why}`)
-      if (!calls || !session || project?.project === undefined)
-        return yield* failure("Review items are on CLIProxyPacer, and this chat has no project there.")
-      const found = yield* calls
-        .reviewItem({
-          sessionID,
-          parentID: session.parentID,
-          identity: project.project,
-          project: project.headers,
-          task: input.task,
-          item: input.item,
-        })
-        .pipe(Effect.mapError((error) => failure(error.message)))
-      const named = `Item ${found.n} of task ${found.task}`
-      if (found.kind === "decision") return yield* failure(`${named} is a decision: it has no picture.`)
-      if (found.kind === "text")
-        return yield* failure(`${named} is a text of ${found.file?.lines ?? 0} lines: mark it by its lines.`)
-      if (input.compare === true && !found.compare) return yield* failure(`${named} has no comparison.`)
-      const file = input.compare === true ? found.compare : found.file
-      if (!file) return yield* failure(`${named} has no picture.`)
-      // A picture item's own file is always a picture: only its comparison may be a text.
-      if (file.mime.startsWith("text/"))
-        return yield* failure(
-          `${named}: its comparison is a text of ${file.lines ?? 0} lines; mark it by its lines, with compare: true.`,
-        )
-      if (file.mime === "image/svg+xml") return yield* failure(`${named} is an SVG drawing, which image.show cannot show.`)
-      const held = yield* SessionBlob.read(chat.db, file.sha256)
-      const bytes = held
-        ? { bytes: held.data, mime: held.mime }
-        : yield* calls
-            .download(file.sha256)
-            .pipe(
-              Effect.mapError((error) =>
-                failure(
-                  error._tag === "PacerHttp.NotFound"
-                    ? `Item ${found.n}'s picture is no longer kept by CLIProxyPacer.`
-                    : error.message,
-                ),
-              ),
-            )
-      const name = input.compare === true ? (found.compare_name ?? "comparison") : found.name
-      const which = input.compare === true ? `item ${found.n}'s comparison` : `item ${found.n}`
-      const read = chat.model.zoom?.ruler
-        ? "zoom into it by the number on its line and read them off the ruler."
-        : "zoom into it by the number on its line; each zoom says which of these pixels it shows."
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: `Task ${found.task}'s round ${found.round}, ${which}, ${name}: ${file.width}×${file.height}. Marks take these pixels: ${read}`,
-          },
-          {
-            type: "file" as const,
-            uri: `data:${bytes.mime};base64,${Buffer.from(bytes.bytes).toString("base64")}`,
-            mime: bytes.mime,
-            name: `task ${found.task} ${which}, ${name}`,
-          },
-        ],
-      }
-    })
-
     yield* ctx.tool
       .transform((editor) => {
         editor.namespace({
@@ -236,18 +110,15 @@ export const Plugin = {
           description: "See this chat's images again and zoom into them, or make new ones.",
         })
         if (!ImageBank.setting(loaded.entries)) return
-        const review = offers.review
         editor.add({
           name: "show",
-          description: review ? REVIEW_DESCRIPTION : DESCRIPTION,
-          input: review ? ReviewInput : Input,
+          description: DESCRIPTION,
+          input: Input,
           options: { namespace: GROUP },
-          execute: (input, context) =>
+          execute: (input) =>
             Effect.gen(function* () {
               const chat = yield* ImageBank.Current
               if (!chat) return yield* failure(NOT_HERE)
-              if (review && "task" in input && input.task !== undefined)
-                return yield* reviewItem(chat, context.sessionID, { ...input, task: input.task })
               if (input.id === undefined) {
                 const images = yield* ImageBank.list(chat.db, chat.sessionID)
                 return {

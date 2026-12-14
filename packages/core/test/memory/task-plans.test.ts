@@ -45,6 +45,7 @@ import { ProjectTable } from "@opencode/core/project/sql"
 import { ReferenceInstructions } from "@opencode/core/reference/instructions"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionSnooze } from "@opencode/schema/session-snooze"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionRunCoordinator } from "@opencode/core/session/run-coordinator"
@@ -817,6 +818,83 @@ describe("the check at the end of a turn", () => {
       yield* h.session.synthetic({ sessionID: h.sessionID, text: "Subagent finished" })
       yield* h.session.wait(h.sessionID)
       expect(yield* h.checks()).toHaveLength(1)
+    }),
+  )
+})
+
+// The snooze (the workspace's spec `docs/specs/check-snooze.md`): while it holds, a chat gets no check and asks CPP
+// nothing for one; it never stops the refusal of an edit outside a task.
+describe("a snoozed check", () => {
+  const chatReads = (project: string) =>
+    server.calls().filter((call) => call.method === "GET" && call.path === `/pacer/v1/memory/${project}/chat`)
+  /** A turn that changes something; with `checked`, the model answers the check that ends it too. */
+  const turn = (h: Effect.Success<ReturnType<typeof setup>>, name: string, checked: boolean) =>
+    h.llm
+      .push(
+        TestLLM.toolCall(`call-${name}`, "shell", { command: "bun test" }),
+        TestLLM.text("Ran.", `ran-${name}`),
+        ...(checked ? [TestLLM.text("It goes on.", `goes-on-${name}`)] : []),
+      )
+      .pipe(Effect.andThen(h.prompt(`run the tests, ${name}`)))
+
+  it.live("the check's message asks for the snooze button", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ inside: "task" })
+      yield* turn(h, "marked", true)
+      const [check] = yield* h.checks()
+      expect(check?.type === "synthetic" && SessionSnooze.snoozable(check.metadata)).toBe(TaskPlansPlugin.SOURCE)
+    }),
+  )
+
+  it.live("a snoozed chat gets no check and asks CPP nothing for one", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ inside: "task" })
+      yield* h.session.snooze({ sessionID: h.sessionID, source: TaskPlansPlugin.SOURCE, until: Date.now() + 3_600_000 })
+      const before = chatReads(h.project).length
+      yield* turn(h, "snoozed", false)
+      expect(yield* h.checks()).toEqual([])
+      expect(chatReads(h.project)).toHaveLength(before)
+    }),
+  )
+
+  it.live("the check comes back once the time has passed, and after the snooze is ended", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ inside: "task" })
+      // A snooze that has run out, as one does once its time passes.
+      yield* h.session.snooze({ sessionID: h.sessionID, source: TaskPlansPlugin.SOURCE, until: Date.now() - 1 })
+      yield* turn(h, "passed", true)
+      expect(yield* h.checks()).toHaveLength(1)
+
+      yield* h.session.snooze({ sessionID: h.sessionID, source: TaskPlansPlugin.SOURCE, until: Date.now() + 3_600_000 })
+      yield* turn(h, "held", false)
+      expect(yield* h.checks()).toHaveLength(1)
+      yield* h.session.snooze({ sessionID: h.sessionID, source: TaskPlansPlugin.SOURCE, until: null })
+      yield* turn(h, "ended", true)
+      expect(yield* h.checks()).toHaveLength(2)
+    }),
+  )
+
+  it.live("another check's snooze leaves the task check alone", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ inside: "task" })
+      yield* h.session.snooze({ sessionID: h.sessionID, source: "other-check", until: Date.now() + 3_600_000 })
+      yield* turn(h, "other", true)
+      expect(yield* h.checks()).toHaveLength(1)
+    }),
+  )
+
+  it.live("an edit outside a task is still refused while the check is snoozed", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      yield* h.session.snooze({ sessionID: h.sessionID, source: TaskPlansPlugin.SOURCE, until: Date.now() + 3_600_000 })
+      const written = file("snoozed.txt")
+      yield* h.llm.push(
+        TestLLM.toolCall("call-write", "write", { path: written.name, content: "new" }),
+        TestLLM.text("I make the task first next time.", "after"),
+      )
+      yield* h.prompt("write the file")
+      expect(yield* h.results()).toEqual([{ name: "write", status: "error", error: refused }])
+      expect(written.read()).toBeUndefined()
     }),
   )
 })

@@ -11,6 +11,7 @@ import { Bus } from "../bus.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Model } from "@opencode/schema/model"
 import { SessionCwdStore } from "./cwd-store.js"
+import { SessionSnooze } from "@opencode/schema/session-snooze"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionMessageUpdater } from "./message-updater.js"
@@ -121,6 +122,20 @@ const publishSessionUsage = Effect.fn("SessionProjector.publishUsage")(function*
   })
 })
 
+/** The session's metadata as stored, hidden keys included. */
+const storedMetadata = Effect.fn("SessionProjector.storedMetadata")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+) {
+  const row = yield* db
+    .select({ metadata: SessionTable.metadata })
+    .from(SessionTable)
+    .where(eq(SessionTable.id, sessionID))
+    .get()
+    .pipe(Effect.orDie)
+  return row?.metadata
+})
+
 const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
   db: DatabaseService,
   event: typeof SessionEvent.Forked.Type,
@@ -177,7 +192,8 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       title: forkTitle(parent.title ?? undefined),
       agent: parent.agent,
       model: parent.model,
-      metadata: parent.metadata,
+      // A fork starts without its parent's snoozes.
+      metadata: SessionSnooze.keep(parent.metadata, undefined),
       permission: parent.permission,
       version: parent.version,
       cost: 0,
@@ -906,7 +922,8 @@ const layer = Layer.effectDiscard(
             title: event.data.title,
             agent: event.data.agent,
             model: event.data.model,
-            metadata: SessionCwdStore.writeStored(event.data.metadata, undefined),
+            // A child starts without its parent's snoozes.
+            metadata: SessionCwdStore.writeStored(SessionSnooze.keep(event.data.metadata, undefined), undefined),
             permission: event.data.permissions,
             version: event.data.version,
             time_created: event.created,
@@ -1009,9 +1026,25 @@ const layer = Layer.effectDiscard(
     )
     yield* bus.project(SessionEvent.MetadataUpdated, (event) =>
       Effect.gen(function* () {
-        const existing = yield* SessionCwdStore.read(db, event.data.sessionID)
+        const stored = yield* storedMetadata(db, event.data.sessionID)
         yield* setSession(db, event.data.sessionID, {
-          metadata: SessionCwdStore.writeStored(event.data.metadata, existing),
+          metadata: SessionCwdStore.writeStored(
+            SessionSnooze.keep(event.data.metadata, stored),
+            SessionCwdStore.readStored(stored).cwd,
+          ),
+          time_updated: event.created,
+        })
+      }),
+    )
+    yield* bus.project(SessionEvent.Snoozed, (event) =>
+      Effect.gen(function* () {
+        const stored = yield* storedMetadata(db, event.data.sessionID)
+        yield* setSession(db, event.data.sessionID, {
+          metadata: SessionSnooze.set(stored, {
+            source: event.data.source,
+            until: event.data.until,
+            now: event.created,
+          }),
           time_updated: event.created,
         })
       }),

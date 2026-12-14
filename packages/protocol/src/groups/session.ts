@@ -535,6 +535,26 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
       ),
     )
     .add(
+      HttpApiEndpoint.post("session.snooze", "/api/experimental/session/:sessionID/snooze", {
+        params: { sessionID: Session.ID },
+        payload: Schema.Struct({
+          source: Schema.String.annotate({ description: "The check's `metadata.source`." }),
+          until: Schema.NullOr(NonNegativeInt).annotate({
+            description: "Until when, in epoch milliseconds, or null to end the snooze.",
+          }),
+        }),
+        success: HttpApiSchema.NoContent,
+        error: SessionNotFoundError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.snooze",
+          summary: "Snooze a check",
+          description:
+            "Hold off one end-of-turn check (a synthetic message whose metadata says `snooze: true`) in the session until a time, or end its snooze. It changes only that check's entry under the session metadata's `snoozed` key. Experimental: may change without compatibility guarantees.",
+        }),
+      ),
+    )
+    .add(
       HttpApiEndpoint.post("session.wait", "/api/experimental/session/:sessionID/wait", {
         params: { sessionID: Session.ID },
         success: HttpApiSchema.NoContent,

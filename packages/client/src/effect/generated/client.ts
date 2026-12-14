@@ -99,6 +99,8 @@ import type {
   ExperimentalSessionExportOutput,
   ExperimentalSessionSkillInput,
   ExperimentalSessionSkillOutput,
+  ExperimentalSessionSnoozeInput,
+  ExperimentalSessionSnoozeOutput,
   ExperimentalSessionWaitInput,
   ExperimentalSessionWaitOutput,
   ExperimentalSessionInstructionsEntryListInput,
@@ -925,6 +927,15 @@ const EndpointExperimentalSessionSkill = (raw: RawClient["server.session"]) => (
     }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointExperimentalSessionSnooze =
+  (raw: RawClient["server.session"]) => (input: ExperimentalSessionSnoozeInput) =>
+    preserveEffect<ExperimentalSessionSnoozeOutput>()(
+      raw["session.snooze"]({
+        params: { sessionID: input["sessionID"] },
+        payload: { source: input["source"], until: input["until"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointExperimentalSessionWait = (raw: RawClient["server.session"]) => (input: ExperimentalSessionWaitInput) =>
   preserveEffect<ExperimentalSessionWaitOutput>()(
     raw["session.wait"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
@@ -974,6 +985,7 @@ const adaptGroupExperimentalSession = (raw: RawClient["server.session"]) => ({
   import: EndpointExperimentalSessionImport(raw),
   export: EndpointExperimentalSessionExport(raw),
   skill: EndpointExperimentalSessionSkill(raw),
+  snooze: EndpointExperimentalSessionSnooze(raw),
   wait: EndpointExperimentalSessionWait(raw),
   instructions: {
     entry: {

@@ -2860,6 +2860,91 @@
         }
       }
     },
+    "/api/experimental/session/{sessionID}/snooze": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "experimental.session.snooze",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Hold off one end-of-turn check (a synthetic message whose metadata says `snooze: true`) in the session until a time, or end its snooze. It changes only that check's entry under the session metadata's `snoozed` key. Experimental: may change without compatibility guarantees.",
+        "summary": "Snooze a check",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "description": "The check's `metadata.source`."
+                  },
+                  "until": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Until when, in epoch milliseconds, or null to end the snooze."
+                  }
+                },
+                "required": ["source", "until"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/session/{sessionID}/wait": {
       "post": {
         "tags": ["session"],
@@ -10617,6 +10702,7 @@
                     "session.moved",
                     "session.renamed",
                     "session.metadata.updated",
+                    "session.snoozed",
                     "session.permissions",
                     "session.viewed",
                     "session.archived",
@@ -10745,6 +10831,7 @@
                           "session.moved",
                           "session.renamed",
                           "session.metadata.updated",
+                          "session.snoozed",
                           "session.permissions",
                           "session.viewed",
                           "session.archived",
@@ -31910,6 +31997,9 @@
             "$ref": "#/components/schemas/session.metadata.updated"
           },
           {
+            "$ref": "#/components/schemas/session.snoozed"
+          },
+          {
             "$ref": "#/components/schemas/session.permissions"
           },
           {
@@ -34722,6 +34812,9 @@
           },
           {
             "$ref": "#/components/schemas/session.metadata.updated"
+          },
+          {
+            "$ref": "#/components/schemas/session.snoozed"
           },
           {
             "$ref": "#/components/schemas/session.permissions"
@@ -39392,6 +39485,70 @@
               }
             },
             "required": ["sessionID", "id", "name", "text"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "durable", "data"],
+        "additionalProperties": false
+      },
+      "session.snoozed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["session.snoozed"]
+          },
+          "durable": {
+            "type": "object",
+            "properties": {
+              "aggregateID": {
+                "type": "string"
+              },
+              "seq": {
+                "$ref": "#/components/schemas/Event.Seq"
+              },
+              "version": {
+                "$ref": "#/components/schemas/Event.VersionEncoded_c77c5abcb68d"
+              }
+            },
+            "required": ["aggregateID", "seq", "version"],
+            "additionalProperties": false
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "source": {
+                "type": "string"
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["sessionID", "source", "until"],
             "additionalProperties": false
           }
         },

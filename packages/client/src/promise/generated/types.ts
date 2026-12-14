@@ -1593,6 +1593,16 @@ export type SessionMetadataUpdated = {
   data: { sessionID: SessionID; metadata: SessionMetadata }
 }
 
+export type SessionSnoozed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.snoozed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; source: string; until: number | null }
+}
+
 export type SessionViewed = {
   id: EventID
   created: number
@@ -3544,6 +3554,7 @@ export type SessionEventDurable =
   | SessionMoved
   | SessionRenamed
   | SessionMetadataUpdated
+  | SessionSnoozed
   | SessionPermissions
   | SessionViewed
   | SessionArchived
@@ -3602,6 +3613,7 @@ export type V2Event =
   | SessionMoved
   | SessionRenamed
   | SessionMetadataUpdated
+  | SessionSnoozed
   | SessionPermissions
   | SessionViewed
   | SessionArchived
@@ -4672,6 +4684,14 @@ export type ExperimentalSessionSkillInput = {
 
 export type ExperimentalSessionSkillOutput = void
 
+export type ExperimentalSessionSnoozeInput = {
+  readonly sessionID: string
+  readonly source: string
+  readonly until: number | null
+}
+
+export type ExperimentalSessionSnoozeOutput = void
+
 export type ExperimentalSessionWaitInput = { readonly sessionID: string }
 
 export type ExperimentalSessionWaitOutput = void
@@ -5192,6 +5212,7 @@ export type EventSubscribeInput = {
         | "session.moved"
         | "session.renamed"
         | "session.metadata.updated"
+        | "session.snoozed"
         | "session.permissions"
         | "session.viewed"
         | "session.archived"

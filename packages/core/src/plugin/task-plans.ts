@@ -4,7 +4,8 @@ import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { SessionIdleBackground } from "@opencode/plugin/effect/session"
 import type { Session } from "@opencode/schema/session"
-import { Cause, Effect, Option, Schema } from "effect"
+import { SessionSnooze } from "@opencode/schema/session-snooze"
+import { Cause, Clock, Effect, Option, Schema } from "effect"
 import { CodeModeTool } from "../codemode/tool.js"
 import { MemoryPlans } from "../memory/plans.js"
 import { MemoryTask } from "../memory/task.js"
@@ -85,6 +86,8 @@ export const Plugin = {
       if (changed.get(sessionID) === false) return
       changed.set(sessionID, false)
       const session = yield* ctx.session.get({ sessionID })
+      // A snoozed chat asks CPP nothing; edits outside a task are still refused above.
+      if (SessionSnooze.until(session.metadata, SOURCE, yield* Clock.currentTimeMillis) !== undefined) return
       if (!MemoryTask.inside(session.metadata)) return
       if (!(yield* plans.planned(session))) return
       // The turn: everything since the chat's newest prompt, or all it has in view when a compaction took that out.
@@ -106,7 +109,7 @@ export const Plugin = {
         sessionID,
         text,
         description: "Task check",
-        metadata: { source: SOURCE },
+        metadata: { source: SOURCE, [SessionSnooze.MARK]: true },
       })
     })
 

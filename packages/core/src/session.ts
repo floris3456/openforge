@@ -215,6 +215,12 @@ export interface Interface {
     sessionID: SessionSchema.ID
     metadata: SessionSchema.Metadata
   }) => Effect.Effect<void, NotFoundError>
+  /** Experimental: snooze one end-of-turn check (its `metadata.source`) in the Session until a time; null ends it. */
+  readonly snooze: (input: {
+    sessionID: SessionSchema.ID
+    source: string
+    until: number | null
+  }) => Effect.Effect<void, NotFoundError>
   readonly setPermissions: (input: {
     sessionID: SessionSchema.ID
     permissions: Permission.Ruleset
@@ -543,6 +549,7 @@ const layer = Layer.effect(
       archive: (sessionID) => sessions.forSession(sessionID).archive(),
       unarchive: (sessionID) => sessions.forSession(sessionID).unarchive(),
       setMetadata: (input) => sessions.forSession(input.sessionID).setMetadata(input),
+      snooze: (input) => sessions.forSession(input.sessionID).snooze(input),
       setPermissions: (input) => sessions.forSession(input.sessionID).setPermissions(input),
       cwd: Effect.fn("Session.cwd")(function* (sessionID) {
         yield* result.get(sessionID)

@@ -45,6 +45,7 @@ import type {
 } from "../promise"
 import { Worktree } from "@opencode/schema/worktree"
 import { SessionID } from "@opencode/schema/session-id"
+import { SessionSnooze } from "@opencode/schema/session-snooze"
 import { SessionMessage } from "@opencode/schema/session-message"
 import {
   ClientError,
@@ -1128,11 +1129,38 @@ export function createData(config: CreateDataInput) {
         if (store.session.info[event.data.sessionID])
           setStore("session", "info", event.data.sessionID, "permissions", event.data.permissions)
         return
-      case "session.metadata.updated":
-        // The event carries the whole record, so keys it drops must go too.
-        if (store.session.info[event.data.sessionID])
-          setStore("session", "info", event.data.sessionID, "metadata", reconcile(event.data.metadata))
+      case "session.metadata.updated": {
+        // The event carries the whole record, so keys it drops must go too, except the snoozes: only
+        // `session.snoozed` changes them, as the server keeps them.
+        const current = store.session.info[event.data.sessionID]
+        if (current)
+          setStore(
+            "session",
+            "info",
+            event.data.sessionID,
+            "metadata",
+            reconcile(SessionSnooze.keep(event.data.metadata, current.metadata) ?? {}),
+          )
         return
+      }
+      case "session.snoozed": {
+        const current = store.session.info[event.data.sessionID]
+        if (current)
+          setStore(
+            "session",
+            "info",
+            event.data.sessionID,
+            "metadata",
+            reconcile(
+              SessionSnooze.set(current.metadata, {
+                source: event.data.source,
+                until: event.data.until,
+                now: event.created,
+              }) ?? {},
+            ),
+          )
+        return
+      }
       case "session.archived":
         if (store.session.info[event.data.sessionID])
           setStore("session", "info", event.data.sessionID, "time", "archived", event.created)

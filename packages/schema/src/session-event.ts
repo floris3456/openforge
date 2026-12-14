@@ -109,6 +109,20 @@ export const MetadataUpdated = Event.durable({
 })
 export type MetadataUpdated = typeof MetadataUpdated.Type
 
+/** One end-of-turn check snoozed in the session until a time, or its snooze ended (`until: null`). */
+export const Snoozed = Event.durable({
+  type: "session.snoozed",
+  ...options,
+  schema: {
+    ...Base,
+    /** The check's `metadata.source`. */
+    source: Schema.String,
+    /** Until when, in epoch milliseconds, or null to end the snooze. */
+    until: Schema.NullOr(NonNegativeInt),
+  },
+})
+export type Snoozed = typeof Snoozed.Type
+
 export const Permissions = Event.durable({
   type: "session.permissions",
   ...options,
@@ -679,6 +693,7 @@ export const Definitions = Event.inventory(
   Moved,
   Renamed,
   MetadataUpdated,
+  Snoozed,
   Permissions,
   Viewed,
   Archived,

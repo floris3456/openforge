@@ -92,6 +92,13 @@ export const make = Effect.fn("Session.make")(function* () {
     yield* get(sessionID)
     yield* bus.publish(SessionEvent.MetadataUpdated, { sessionID, metadata: input.metadata })
   })
+  const snooze = Effect.fn("Session.snooze")(function* (
+    sessionID: SessionSchema.ID,
+    input: { source: string; until: number | null },
+  ) {
+    yield* get(sessionID)
+    yield* bus.publish(SessionEvent.Snoozed, { sessionID, source: input.source, until: input.until })
+  })
   const setPermissions = Effect.fn("Session.setPermissions")(function* (
     sessionID: SessionSchema.ID,
     input: { permissions: Permission.Ruleset },
@@ -396,6 +403,7 @@ export const make = Effect.fn("Session.make")(function* () {
     archive,
     unarchive,
     setMetadata,
+    snooze,
     setPermissions,
     switchAgent,
     switchModel,
@@ -422,6 +430,7 @@ export const make = Effect.fn("Session.make")(function* () {
     const archive = operations.archive.bind(undefined, sessionID)
     const unarchive = operations.unarchive.bind(undefined, sessionID)
     const setMetadata = operations.setMetadata.bind(undefined, sessionID)
+    const snooze = operations.snooze.bind(undefined, sessionID)
     const setPermissions = operations.setPermissions.bind(undefined, sessionID)
     const switchAgent = operations.switchAgent.bind(undefined, sessionID)
     const switchModel = operations.switchModel.bind(undefined, sessionID)
@@ -451,6 +460,7 @@ export const make = Effect.fn("Session.make")(function* () {
       archive,
       unarchive,
       setMetadata,
+      snooze,
       setPermissions,
       switchAgent,
       switchModel,

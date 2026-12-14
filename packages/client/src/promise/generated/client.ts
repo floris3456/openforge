@@ -93,6 +93,8 @@ import type {
   ExperimentalSessionExportOutput,
   ExperimentalSessionSkillInput,
   ExperimentalSessionSkillOutput,
+  ExperimentalSessionSnoozeInput,
+  ExperimentalSessionSnoozeOutput,
   ExperimentalSessionWaitInput,
   ExperimentalSessionWaitOutput,
   ExperimentalSessionInstructionsEntryListInput,
@@ -1197,6 +1199,18 @@ export function make(options: ClientOptions) {
               body: { id: input["id"], resume: input["resume"] },
               successStatus: 204,
               declaredStatuses: [400, 401, 404, 502],
+              empty: true,
+            },
+            requestOptions,
+          ),
+        snooze: (input: ExperimentalSessionSnoozeInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalSessionSnoozeOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/snooze`,
+              body: { source: input["source"], until: input["until"] },
+              successStatus: 204,
+              declaredStatuses: [400, 401, 404],
               empty: true,
             },
             requestOptions,

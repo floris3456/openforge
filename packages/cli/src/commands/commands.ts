@@ -103,6 +103,21 @@ const CppDescribed = {
   ),
 }
 const CppCategory = (description: string) => Flag.String("category").pipe(Flag.withDescription(description))
+// openforge: `openforge cpp dataset` (workspace spec cpp-cli.md, the Jobs family).
+const CppDataset = Argument.String("name").pipe(Argument.withDescription("The dataset's name, its id"))
+const CppDatasetFilters = {
+  part: Flag.String("part").pipe(Flag.withDescription("learn or prove"), Flag.optional),
+  label: Flag.String("label").pipe(
+    Flag.withDescription("Kinds of label, comma-separated: the items holding any of them"),
+    Flag.optional,
+  ),
+  tag: Flag.String("tag").pipe(
+    Flag.withDescription("Tags, comma-separated: the items holding any of them"),
+    Flag.optional,
+  ),
+  version: Flag.Int("version").pipe(Flag.withDescription("The items up to this place only"), Flag.optional),
+}
+const CppItemsFile = (description: string) => Argument.String("file").pipe(Argument.withDescription(description))
 const CppEditNote = Flag.String("note").pipe(
   Flag.withDescription("Why it changes, said with the change"),
   Flag.optional,
@@ -906,6 +921,56 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
                 ...CppDescribed,
                 category: CppCategory("A category of the project, at most 3 words").pipe(Flag.optional),
                 note: CppEditNote,
+                json: CppJson,
+              },
+            }),
+          ],
+        }),
+        Spec.make("dataset", {
+          description:
+            "CLIProxyPacer's datasets, where verdicts and results become labelled items a job learns from or is proved on: list and show them, export their items, and add or import items from a project, as a role the owner gives the job tool",
+          commands: [
+            Spec.make("list", {
+              description: "Every dataset: name, title, type of labels, version and counts",
+              globalFlags: ServerFlags,
+              params: { json: CppJson },
+            }),
+            Spec.make("show", {
+              description:
+                "A dataset's items newest first, a page at a time (place, part, key, label, who labelled it), and its newest changes with who made each",
+              globalFlags: ServerFlags,
+              params: {
+                name: CppDataset,
+                ...CppDatasetFilters,
+                ...CppLimit("1 to 1,000 a page, 50 when omitted"),
+                ...CppPage,
+              },
+            }),
+            Spec.make("export", {
+              description:
+                "Every item the filters take, oldest first, one JSON object a line, as import reads them back",
+              globalFlags: ServerFlags,
+              params: { name: CppDataset, ...CppDatasetFilters },
+            }),
+            Spec.make("add", {
+              description:
+                "Add one item, once by its key: of this project, labelled by you (never by the person); its label typed as the set's",
+              globalFlags: ServerFlags,
+              params: {
+                name: CppDataset,
+                file: CppItemsFile(
+                  'A file holding the item as JSON ({"key", "label", "part"?, "input"?, "tags"?, …}), or - for stdin',
+                ),
+                json: CppJson,
+              },
+            }),
+            Spec.make("import", {
+              description:
+                "Add items in one go, each key once, as JSON lines (as export gives them): what came of each, by its line",
+              globalFlags: ServerFlags,
+              params: {
+                name: CppDataset,
+                file: CppItemsFile("A file of JSON lines, one item a line, or - for stdin"),
                 json: CppJson,
               },
             }),

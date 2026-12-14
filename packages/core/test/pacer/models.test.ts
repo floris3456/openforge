@@ -551,6 +551,7 @@ describe("PacerModels", () => {
             newsHeld: false,
             rules: false,
             posts: false,
+            datasets: false,
           },
         })
         expect((yield* told({ ...block, embedding: null, tasks: true }))?.pacer?.memory).toMatchObject({
@@ -651,6 +652,12 @@ describe("PacerModels", () => {
         expect((yield* told({ ...block, embedding: null, posts: true }))?.pacer?.memory).toMatchObject({
           rules: false,
           posts: true,
+          datasets: false,
+        })
+        // One that serves its datasets to a client key says so (workspace spec cpp-cli, the Jobs family).
+        expect((yield* told({ ...block, embedding: null, datasets: true }))?.pacer?.memory).toMatchObject({
+          posts: false,
+          datasets: true,
         })
         // A server whose start takes a compaction's summary says so.
         expect((yield* told({ ...block, embedding: null, prompt: true, summary: true }))?.pacer?.memory).toMatchObject({

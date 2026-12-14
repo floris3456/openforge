@@ -204,6 +204,28 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
           payload: ctx.payload,
         }),
       )
+      .handleRaw("pacer.inspect.datasets", (ctx) => pacer.datasets("datasets", ctx.query))
+      .handleRaw("pacer.inspect.dataset", (ctx) =>
+        pacer.datasets(`datasets/${encodeURIComponent(ctx.params.name)}`, ctx.query),
+      )
+      .handleRaw("pacer.inspect.datasetExport", (ctx) =>
+        pacer.datasets(`datasets/${encodeURIComponent(ctx.params.name)}/export`, ctx.query),
+      )
+      // An item added is sent as the item itself; an import as its `{items}`.
+      .handle("pacer.inspect.datasetAdd", (ctx) =>
+        pacer.datasets(
+          `datasets/${encodeURIComponent(ctx.params.name)}/items`,
+          ctx.query,
+          { method: "POST", payload: ctx.payload },
+          ctx.payload.item,
+        ),
+      )
+      .handle("pacer.inspect.datasetImport", (ctx) =>
+        pacer.datasets(`datasets/${encodeURIComponent(ctx.params.name)}/import`, ctx.query, {
+          method: "POST",
+          payload: ctx.payload,
+        }),
+      )
       .handle(
         "persistentPty.read",
         Effect.fn(function* (ctx) {

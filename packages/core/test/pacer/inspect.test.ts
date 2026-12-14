@@ -225,6 +225,38 @@ describe("PacerInspect", () => {
     }),
   )
 
+  // `openforge cpp dataset` (workspace spec cpp-cli.md, the Jobs family): CPP's datasets are under /pacer/v1/datasets,
+  // not its inspection routes; a CPP from before them is refused in its own shape.
+  it.live("reads and writes datasets under /pacer/v1/datasets, and refuses for a CPP from before them", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(() => new Response("Added as #3.\n", { status: 201 }))
+      const serving = catalogOf(true, { inspect: true, datasets: true })
+      const [listed, added] = yield* withInspect(inspector(cpp.origin, serving), (inspect) =>
+        Effect.all([
+          inspect.datasets("datasets?format=text"),
+          inspect.datasets(
+            "datasets/review/items",
+            { method: "POST", body: { key: "a" } },
+            { "X-Pacer-Project": "p1" },
+          ),
+        ]),
+      )
+      expect([listed.status, added.body]).toEqual([201, "Added as #3.\n"])
+      expect(cpp.seen.map((item) => item.path)).toEqual([
+        "/pacer/v1/datasets?format=text",
+        "/pacer/v1/datasets/review/items",
+      ])
+      expect(cpp.writes.map((one) => one.body)).toEqual([JSON.stringify({ key: "a" })])
+      const before = yield* withInspect(inspector(cpp.origin, inspecting), (inspect) => inspect.datasets("datasets"))
+      expect(before).toEqual({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { type: "no_datasets", message: PacerInspect.NO_DATASETS } }),
+      })
+      expect(cpp.seen.length).toBe(2)
+    }),
+  )
+
   it.live("says when no CPP is set up, and when CPP can't be reached", () =>
     Effect.gen(function* () {
       const none = yield* withInspect(inspector(undefined, inspecting), (inspect) => inspect.relay("projects"))

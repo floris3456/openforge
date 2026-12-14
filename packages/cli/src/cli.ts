@@ -138,6 +138,13 @@ const Handlers = Runtime.handlers(Commands, {
       add: () => import("./commands/handlers/cpp/goal/add"),
       edit: () => import("./commands/handlers/cpp/goal/edit"),
     },
+    dataset: {
+      list: () => import("./commands/handlers/cpp/dataset/list"),
+      show: () => import("./commands/handlers/cpp/dataset/show"),
+      export: () => import("./commands/handlers/cpp/dataset/export"),
+      add: () => import("./commands/handlers/cpp/dataset/add"),
+      import: () => import("./commands/handlers/cpp/dataset/import"),
+    },
   },
 })
 

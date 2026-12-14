@@ -41,6 +41,7 @@ import {
 } from "../session-identity-header"
 import { SessionHeaderSpacer } from "@/session/header/session-header"
 import { SessionHeaderGap } from "@/session/header/drag-area"
+import { SessionSnoozeLines } from "@/session/snooze/snooze"
 import { SessionWorkingIndicator } from "@/session/header/session-working-indicator"
 import type { BlockingTask } from "@/session/requests/background"
 
@@ -782,6 +783,7 @@ function MessageTimelineView(
                   </Menu>
                 )}
               </Show>
+              <Show when={sessionID()}>{(id) => <SessionSnoozeLines sessionID={id()} />}</Show>
               <Show when={!title().editing}>
                 <SessionHeaderGap active={props.active !== false} register={props.registerHeaderGap} />
               </Show>

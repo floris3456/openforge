@@ -72,6 +72,19 @@ export function keep<M extends Metadata>(incoming: M | null | undefined, stored:
   return Object.keys(next).length > 0 ? (next as M) : null
 }
 
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/** When a snooze ends, in local time: `15:30` today, `Tue 09:00` within the week, else `Dec 20 09:00`. */
+export function when(until: number, now: number) {
+  const end = new Date(until)
+  const start = new Date(now)
+  const clock = `${String(end.getHours()).padStart(2, "0")}:${String(end.getMinutes()).padStart(2, "0")}`
+  if (end.toDateString() === start.toDateString()) return clock
+  if (until - now < 6 * DAY) return `${DAYS[end.getDay()]} ${clock}`
+  return `${MONTHS[end.getMonth()]} ${end.getDate()} ${clock}`
+}
+
 /** A typed time, one whole number and a unit (`90m`, `3h`, `2d`), in milliseconds; undefined when it can't be used. */
 export function parse(text: string) {
   const match = /^(\d+)\s*([mhd])$/.exec(text.trim().toLowerCase())

@@ -49,3 +49,12 @@ describe("SessionSnooze.snoozable", () => {
     expect(SessionSnooze.snoozable(undefined)).toBeUndefined()
   })
 })
+
+describe("SessionSnooze.when", () => {
+  test("says the time today, the day within the week, and the date beyond", () => {
+    const now = new Date(2026, 11, 14, 10, 0).getTime()
+    expect(SessionSnooze.when(new Date(2026, 11, 14, 15, 30).getTime(), now)).toBe("15:30")
+    expect(SessionSnooze.when(new Date(2026, 11, 15, 9, 5).getTime(), now)).toBe("Tue 09:05")
+    expect(SessionSnooze.when(new Date(2026, 11, 24, 9, 0).getTime(), now)).toBe("Dec 24 09:00")
+  })
+})

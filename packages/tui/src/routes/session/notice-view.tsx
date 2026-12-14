@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
+import { createMemo, createSignal, For, type JSX, Match, Show, Switch } from "solid-js"
 import { useRenderer } from "@opentui/solid"
 import type { SessionMessageInfo } from "@opencode/client"
 import { MemoryLines } from "@opencode/util/memory-lines"
@@ -25,7 +25,13 @@ type Block =
  * A notice's line, and below it, once clicked, its message's text: memory's entries one block each, a change of the
  * chat's prompt or instructions laid out by the transcript's verbosity.
  */
-export function NoticeLine(props: { message: SessionMessageInfo; icon: string; description: string }) {
+export function NoticeLine(props: {
+  message: SessionMessageInfo
+  icon: string
+  description: string
+  /** Shown after the line's text, such as an action of its own. */
+  status?: JSX.Element
+}) {
   const change = createMemo(() => changeNotice(props.message))
   return (
     <Show when={change()} fallback={<TextNoticeLine {...props} />}>
@@ -34,7 +40,12 @@ export function NoticeLine(props: { message: SessionMessageInfo; icon: string; d
   )
 }
 
-function TextNoticeLine(props: { message: SessionMessageInfo; icon: string; description: string }) {
+function TextNoticeLine(props: {
+  message: SessionMessageInfo
+  icon: string
+  description: string
+  status?: JSX.Element
+}) {
   const theme = useTheme()
   const renderer = useRenderer()
   const [expanded, setExpanded] = createSignal(false)
@@ -49,6 +60,7 @@ function TextNoticeLine(props: { message: SessionMessageInfo; icon: string; desc
         color={hover() && view() ? theme.text.base : theme.text.muted}
         pending="Notice"
         complete={true}
+        status={props.status}
         onMouseOver={() => view() && setHover(true)}
         onMouseOut={() => setHover(false)}
         onMouseUp={() => {

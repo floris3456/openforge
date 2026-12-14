@@ -70,6 +70,7 @@ import { DialogImage } from "../../image/viewer"
 import { statusLabel } from "../../component/dialog-workspace-file-changes"
 import { DialogMessage } from "./dialog-message"
 import { DialogFork } from "./dialog-fork"
+import { checkOf, DialogSnooze, SnoozeLabel } from "./snooze"
 import { DialogTimeline } from "./dialog-timeline"
 import { DialogGoUpsell } from "../../component/dialog-go-upsell"
 import { UsageLimitNotice, useLimitNotice, useUsageAlerts } from "../../component/usage"
@@ -191,6 +192,8 @@ export function Session(props: {
   const promptRef = usePromptRef()
   const session = createMemo(() => data.session.get(route.sessionID))
   const messages = () => data.session.message.list(route.sessionID)
+  /** The chat's newest check that can be snoozed. */
+  const newestCheck = createMemo(() => messages().flatMap((message) => checkOf(message) ?? []).at(-1))
   const messageIndexes = createMemo(() => new Map(messages().map((message, index) => [message.id, index])))
   const legacy = createMemo(() => SessionTurn.legacy(messages()))
   const messagesBeforeRevert = () => {
@@ -1271,6 +1274,16 @@ export function Session(props: {
             }}
           />
         ))
+      },
+    },
+    {
+      title: "Snooze check",
+      id: "session.snooze",
+      group: "Session",
+      enabled: () => newestCheck() !== undefined,
+      run: () => {
+        const check = newestCheck()
+        if (check) DialogSnooze.show(dialog, route.sessionID, check)
       },
     },
     {
@@ -2379,6 +2392,7 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   const metadata = () => (props.message.type === "synthetic" ? props.message.metadata : undefined)
   const source = () => stringValue(metadata()?.source)
   const completion = () => source() === "subagent" || source() === "shell" || source() === "codemode"
+  const check = () => checkOf(props.message)
   const childID = () => (source() === "subagent" ? stringValue(metadata()?.childID) : undefined)
   const state = () => stringValue(metadata()?.state)
   // openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): a subagent's quiet update or stop by its
@@ -2421,7 +2435,14 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   return (
     <Show
       when={completion()}
-      fallback={<NoticeLine message={props.message} icon={source() === "goal" ? "◎" : "◈"} description={text()} />}
+      fallback={
+        <NoticeLine
+          message={props.message}
+          icon={source() === "goal" ? "◎" : "◈"}
+          description={text()}
+          status={check() && <SnoozeLabel sessionID={ctx.sessionID} check={check()!} />}
+        />
+      }
     >
       <box
         marginLeft={3}

@@ -13,6 +13,7 @@ import { getScrollAcceleration } from "../../util/scroll"
 import { PacerUsage } from "../../pacer/usage"
 import { useTitleColour } from "../../pacer/title-colour"
 import { sidebarModel } from "./sidebar-model"
+import { SnoozeLines } from "./snooze"
 
 /** `width`: the columns it is shown at (component/sidebar-width.tsx). */
 export function Sidebar(props: { sessionID: string; width: number }) {
@@ -82,6 +83,7 @@ export function Sidebar(props: { sessionID: string; width: number }) {
           }}
         >
           <box flexShrink={0} gap={1} paddingRight={1}>
+            <SnoozeLines sessionID={props.sessionID} />
             <PacerUsage sessionID={props.sessionID} model={pacerModel()} />
             <Slot path="sidebar.content" input={{ sessionID: props.sessionID }} />
           </box>

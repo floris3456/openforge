@@ -89,6 +89,11 @@ export interface Interface {
    * at the current endpoint.
    */
   readonly failover?: (from?: Endpoint) => Effect.Effect<boolean>
+  /**
+   * Whether the address at `root` answers `/healthz` with a 200 within {@link PROBE_TIMEOUT}: a CPP that takes requests
+   * answers it at once, also while it holds one in its pacing queue. Absent in stand-ins.
+   */
+  readonly healthy?: (root: string) => Effect.Effect<boolean>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerEndpoint") {}
@@ -100,6 +105,9 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pa
  * A failure meanwhile waits its retry's own gap and `Retry-After`.
  */
 export const MOVE_HOLD = 30_000
+
+/** How long a `/healthz` probe waits for its answer. */
+export const PROBE_TIMEOUT = "2 seconds"
 
 /**
  * Where CPP is, from provider settings and the integration's active credential: the settings' `baseURL`, else the
@@ -292,7 +300,7 @@ export function layer(options?: Config.Options) {
         http.execute(HttpClientRequest.get(`${root}/healthz`)).pipe(
           Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
           Effect.map((response) => response.status === 200),
-          Effect.timeout("2 seconds"),
+          Effect.timeout(PROBE_TIMEOUT),
           Effect.orElseSucceed(() => false),
         )
 
@@ -378,6 +386,7 @@ export function layer(options?: Config.Options) {
         // In the layer's scope, so a caller interrupted by the move it caused (a read that follows the endpoint) does
         // not cut the move short.
         failover: (from) => Effect.forkIn(move(from), scope).pipe(Effect.flatMap(Fiber.join)),
+        healthy,
       })
     }),
   )

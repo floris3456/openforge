@@ -40,8 +40,12 @@ describe("the cells", () => {
 describe("the numbers", () => {
   test("a number's colour is a cube index that is neither a grey nor one of the 16 basic colours", () => {
     const seen = new Set<number>()
-    for (let draw = 0; draw < 2000; draw++) {
-      const number = randomNumber()
+    // Draws spread evenly over [0, 1), not random ones: 2000 random draws missed one of the 204 colours about once in a
+    // hundred runs (204 × (203/204)^2000), which failed the test.
+    const draws = 2040
+    for (let draw = 0; draw < draws; draw++) {
+      const values = [(draw + 0.5) / draws, ((draw * 7919) % draws) / draws]
+      const number = randomNumber(() => values.shift()!)
       seen.add(number.index)
       expect(number.index).toBeGreaterThanOrEqual(16)
       expect(number.index).toBeLessThanOrEqual(231)

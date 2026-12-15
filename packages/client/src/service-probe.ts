@@ -39,20 +39,23 @@ function fail(message: string) {
 export type Unanswered = { readonly info: Info; readonly count: number; readonly since: number }
 
 /**
- * After a health check of a registered service went unanswered: whether `ensure()` stops it now. A service whose
- * process runs is stalled or still starting, so it gets `unresponsiveLimit` of silence (see service-timing.ts)
- * before it is stopped; one whose process is gone, three checks. Until then the client neither stops it nor starts
- * another.
+ * After a health check of a registered service went unanswered: whether `ensure()` stops it now, and how long it is
+ * still waited for. A service that registered less than `startingLimit` ago and whose process runs is starting (see
+ * service-timing.ts): it is waited for until then, and meanwhile the client starts no other. Any other is stopped
+ * after three unanswered checks.
  */
-export function unanswered(previous: Unanswered | undefined, info: Info, timing: EnsureTiming, now = Date.now()) {
+export function unanswered(
+  previous: Unanswered | undefined,
+  info: Info,
+  registeredAt: number | undefined,
+  timing: EnsureTiming,
+  now = Date.now(),
+) {
   const since = previous !== undefined && same(previous.info, info) ? previous.since : now - timing.requestTimeout
   const state = { info, count: previous !== undefined && same(previous.info, info) ? previous.count + 1 : 1, since }
-  const silent = now - since
-  return {
-    state,
-    silent,
-    stop: state.count >= 3 && (!running(info.pid) || silent >= timing.unresponsiveLimit),
-  }
+  const waiting =
+    registeredAt !== undefined && running(info.pid) ? Math.max(0, registeredAt + timing.startingLimit - now) : 0
+  return { state, silent: now - since, waiting, stop: state.count >= 3 && waiting === 0 }
 }
 
 /** Why `ensure()` stops a service that did not answer, for the service record. */

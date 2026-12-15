@@ -33,8 +33,8 @@ export type EnsureOptions = DiscoverOptions & {
   /** Called once before spawning a new service process. */
   readonly onStart?: (reason: EnsureReason, previousVersion?: string) => void
   /**
-   * Called once when the registered service leaves a health check unanswered while its process runs: it is stalled or
-   * still starting, and is waited for up to `limit` ms before it is stopped.
+   * Called once when the registered service leaves a health check unanswered while it is starting: it is waited for
+   * up to `limit` ms more before it is stopped.
    */
   readonly onWait?: (pid: number, limit: number) => void
 }

@@ -97,12 +97,14 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
     const info = registration.info
     const service = registration.service
     if (registration.timedOut && info !== undefined) {
-      const check = unanswered(timeouts, info, timing)
+      const check = unanswered(timeouts, info, registration.registeredAt, timing)
       timeouts = check.state
       if (!check.stop) {
-        if (check.state.count === 1) {
-          yield* Effect.logInfo("Background service does not answer yet; waiting for it", { pid: info.pid })
-          options.onWait?.(info.pid, timing.unresponsiveLimit)
+        if (check.state.count === 1 && check.waiting > 0) {
+          yield* Effect.logInfo("Background service is starting and does not answer yet; waiting for it", {
+            pid: info.pid,
+          })
+          options.onWait?.(info.pid, check.waiting)
         }
         return Option.none()
       }
@@ -227,7 +229,13 @@ const read = Effect.fnUntraced(function* (file?: string) {
 const registered = Effect.fnUntraced(function* (file?: string, timeout?: number) {
   const info = yield* read(file)
   if (info === undefined) return { info: undefined, service: undefined, timedOut: false }
-  return { info, ...(yield* Effect.promise(() => probeResult(info, timeout))) }
+  // The service writes its registration once, when it starts listening: its time is the service's start.
+  const fs = yield* FileSystem.FileSystem
+  const registeredAt = yield* fs.stat(file ?? fallback()).pipe(
+    Effect.map((stat) => Option.getOrUndefined(stat.mtime)?.getTime()),
+    Effect.orElseSucceed(() => undefined),
+  )
+  return { info, registeredAt, ...(yield* Effect.promise(() => probeResult(info, timeout))) }
 })
 
 // 50ms cadence bounded by wall clock: stopTimeout after SIGTERM, killTimeout after SIGKILL.

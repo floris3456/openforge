@@ -9,8 +9,11 @@ export type EnsureTiming = {
   readonly stopTimeout: number
   /** How long a killed service gets to disappear before stopping fails. */
   readonly killTimeout: number
-  /** How long a registered service whose process runs may leave health checks unanswered before a client stops it. */
-  readonly unresponsiveLimit: number
+  /**
+   * How long after it registered a service counts as starting. A starting service that does not answer is waited for
+   * until then; a running one is stopped after 3 unanswered checks.
+   */
+  readonly startingLimit: number
 }
 
 const timings = new WeakMap<object, EnsureTiming>()
@@ -20,15 +23,17 @@ const timings = new WeakMap<object, EnsureTiming>()
 // the connection is refused; both variants give up after promiseTimeout of wall-clock time.
 // A service bounds its own shutdown at 10 s plus a log flush (ShutdownDeadline in the CLI), so a stop
 // waits 12 s before SIGKILL and never cuts that shutdown short.
-// A service whose process runs but does not answer is stalled, not dead. What its own record (service-record.log)
-// measured, December 2026:
-// - in a container 33 GB into swap, 4 of 5 fresh services stalled 5.4 to 7.9 s within 15 s of starting: 3 with the
-//   main thread computing (0.0.135 after its switch: 7.7 s, 2.7 s of CPU, nothing swapped), 1 waiting on the disk;
-//   later in their lives, stalls of up to 16 s;
-// - on a desktop under memory pressure, stalls of up to 58 s, mostly waits on swap or the disk; there 3 unanswered
-//   checks (6 s) had stopped 5 services in a stall, one of them 6 s after it started.
-// So a client waits 90 s, half again the longest stall seen, before it stops one; promiseTimeout leaves 30 s after
-// that for the next.
+// Only a starting service gets patience (the owner's decision pr8ngnay75ar): stopping it only restarts the start. A
+// running service that stops answering is stopped after 3 unanswered checks (6 s): a client can't tell slow from
+// stuck, and a restart is faster. Starts measured in the services' own records (service-record.log), December 2026:
+// - in a container 33 GB into swap, 4 of 5 fresh services stalled 5.4 to 7.9 s, the last stall over 7.5 to 13.6 s
+//   after the start: 3 with the main thread computing (0.0.135 after its switch: 7.7 s, 2.7 s of CPU, nothing
+//   swapped), 1 waiting on the disk;
+// - on a desktop under memory pressure, a start stalled until 21 s after it, and one until 60 s (a stall of 58 s,
+//   waiting on the disk); there 3 unanswered checks had also stopped a service 6 s after it started.
+// So a service counts as starting for 90 s after it registered, half again the longest start seen; promiseTimeout
+// leaves 30 s after that for the next. A release switch starts the new service, which registers then, so it counts
+// as starting too; while the switch runs, the CLI waits for it before it ensures a service (server-connection.ts).
 export const defaultEnsureTiming: EnsureTiming = {
   pollInterval: 25,
   requestTimeout: 2_000,
@@ -38,7 +43,7 @@ export const defaultEnsureTiming: EnsureTiming = {
   stopPollInterval: 50,
   stopTimeout: 12_000,
   killTimeout: 5_000,
-  unresponsiveLimit: 90_000,
+  startingLimit: 90_000,
 }
 
 export function ensureTiming(options: object) {

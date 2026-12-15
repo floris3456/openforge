@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises"
+import { readFile, rm, stat } from "node:fs/promises"
 import type { DiscoverOptions, Endpoint, Info, EnsureOptions, StopOptions } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
@@ -66,10 +66,10 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
         throw pool.failure() ?? new Error("Timed out waiting for the background service to start")
       const registration = await registered(options.file, timing.requestTimeout)
       if (registration.timedOut && registration.info !== undefined) {
-        const check = unanswered(timeouts, registration.info, timing)
+        const check = unanswered(timeouts, registration.info, registration.registeredAt, timing)
         timeouts = check.state
         if (!check.stop) {
-          if (check.state.count === 1) options.onWait?.(registration.info.pid, timing.unresponsiveLimit)
+          if (check.state.count === 1 && check.waiting > 0) options.onWait?.(registration.info.pid, check.waiting)
           await delay(timing.pollInterval)
           continue
         }
@@ -149,7 +149,12 @@ async function read(file?: string) {
 async function registered(file?: string, timeout?: number) {
   const info = await read(file)
   if (info === undefined) return { info: undefined, service: undefined, timedOut: false }
-  return { info, ...(await probeResult(info, timeout)) }
+  // The service writes its registration once, when it starts listening: its time is the service's start.
+  const registeredAt = await stat(file ?? fallback()).then(
+    (found) => found.mtimeMs,
+    () => undefined,
+  )
+  return { info, registeredAt, ...(await probeResult(info, timeout)) }
 }
 
 function signal(pid: number, name: NodeJS.Signals) {

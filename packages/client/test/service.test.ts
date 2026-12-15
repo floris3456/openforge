@@ -224,19 +224,15 @@ test("records why it stops an unresponsive service, and tells its replacement", 
       "m",
     ),
   )
-  // Not before the limit the test timing sets (400 ms).
-  expect(
-    Number(new RegExp(`${original.pid} stopping: .* over (\\d+\\.\\d) s`).exec(record)?.[1]),
-  ).toBeGreaterThanOrEqual(0.4)
   expect(await Bun.file(registration + ".start-reason").text()).toStartWith(
     `replaces ${original.pid}, which did not answer; started by pid ${process.pid} (`,
   )
 })
 
-test("waits for a registered service that stalls, without stopping it or starting another", async () => {
+test("waits for a starting service that stalls, without stopping it or starting another", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
-  // Longer than three unanswered checks (3 × 100 ms), shorter than the limit.
+  // Longer than three unanswered checks (3 × 100 ms), shorter than the time it counts as starting.
   const existing = fixture.spawn("stalled", "1500")
   await fixture.waitForFile()
   const original = await Bun.file(registration).json()
@@ -252,7 +248,7 @@ test("waits for a registered service that stalls, without stopping it or startin
         onStart: (reason) => starts.push(reason),
         onWait: (pid, limit) => waits.push(`${pid} ${limit}`),
       },
-      { unresponsiveLimit: 5_000 },
+      { startingLimit: 5_000 },
     ),
   )
 
@@ -261,9 +257,83 @@ test("waits for a registered service that stalls, without stopping it or startin
   expect(existing.exitCode).toBe(null)
   expect(await fixture.signal()).toBeUndefined()
   expect(starts).toEqual([])
-  expect(waits).toEqual([`${original.pid} 5000`])
+  expect(waits).toHaveLength(1)
+  expect(waits[0]).toStartWith(`${original.pid} `)
+  expect(Number(waits[0]!.split(" ")[1])).toBeGreaterThan(3_000)
   expect(await Bun.file(registration + ".start-reason").exists()).toBe(false)
   expect((await Bun.file(registration).json()).pid).toBe(original.pid)
+})
+
+test("replaces a running service that stops answering after three checks", async () => {
+  await using fixture = await serviceFixture()
+  const registration = fixture.registration
+  const existing = fixture.spawn("freezes", "5000")
+  await fixture.waitForFile()
+  const original = await Bun.file(registration).json()
+  expect((await run(ensure({ file: registration, version: "test", command: [] }, { startingLimit: 300 }))).url).toBe(
+    original.url,
+  )
+  // Past the time it counts as starting, it freezes for longer than the client would wait for a starting one.
+  await Bun.sleep(400)
+  await Bun.write(registration + ".freeze", "")
+  await Bun.sleep(100)
+
+  const started = Date.now()
+  const waits: string[] = []
+  const endpoint = await run(
+    ensure(
+      {
+        file: registration,
+        version: "test",
+        command: fixture.command("environment"),
+        onWait: (pid, limit) => waits.push(`${pid} ${limit}`),
+      },
+      { startingLimit: 300 },
+    ),
+  )
+  const replacement = await Bun.file(registration).json()
+  fixture.track(replacement.pid)
+
+  expect(Date.now() - started).toBeLessThan(2_500)
+  expect(waits).toEqual([])
+  expect(replacement.pid).not.toBe(original.pid)
+  expect(endpoint.url).toBe(replacement.url)
+  expect(await Bun.file(join(fixture.directory, "service-record.log")).text()).toMatch(
+    new RegExp(`^\\S+ ${original.pid} stopping: unresponsive, 3 health checks unanswered`, "m"),
+  )
+  existing.kill("SIGKILL")
+})
+
+test("replaces a starting service whose process is gone after three checks", async () => {
+  await using fixture = await serviceFixture()
+  const registration = fixture.registration
+  // Its port answers nothing, and its registration, just written, names a process that is gone.
+  fixture.spawn("hanging")
+  await fixture.waitForFile()
+  const dead = Bun.spawnSync(["true"]).pid
+  await Bun.write(registration, JSON.stringify({ ...(await Bun.file(registration).json()), pid: dead }))
+
+  const started = Date.now()
+  const waits: string[] = []
+  const endpoint = await run(
+    ensure(
+      {
+        file: registration,
+        version: "test",
+        command: fixture.command("delayed", "10"),
+        onWait: (pid, limit) => waits.push(`${pid} ${limit}`),
+      },
+      { startingLimit: 5_000 },
+    ),
+  )
+  const replacement = await Bun.file(registration).json()
+  fixture.track(replacement.pid)
+
+  expect(Date.now() - started).toBeLessThan(2_500)
+  expect(waits).toEqual([])
+  expect(replacement.pid).not.toBe(dead)
+  expect(endpoint.url).toBe(replacement.url)
+  expect((await Bun.file(registration + ".requests").text()).trim().split("\n")).toHaveLength(3)
 })
 
 test("records a stop it is asked for, and the reason of a start with none registered", async () => {

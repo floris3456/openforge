@@ -69,7 +69,7 @@ export default Runtime.handler(Commands, (input) =>
       },
       onWait: (pid, limit) =>
         process.stderr.write(
-          `The background server (pid ${pid}) does not answer yet; waiting for it, at most ${limit / 1_000} s...\n`,
+          `The background server (pid ${pid}) is starting and does not answer yet; waiting for it, at most ${Math.ceil(limit / 1_000)} s more...\n`,
         ),
     }).pipe(
       Effect.tapError(() =>

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { appendFile, rename, rm, writeFile } from "node:fs/promises"
 
 const [registration, mode, delay] = process.argv.slice(2)
@@ -130,6 +131,14 @@ await rename(registration + ".tmp", registration)
 if (mode === "stalled") {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(delay))
   await writeFile(registration + ".resumed", "")
+}
+// A running service that answers until a test writes `.freeze`, then stalls for `delay` ms.
+if (mode === "freezes") {
+  const freeze = setInterval(() => {
+    if (!existsSync(registration + ".freeze")) return
+    clearInterval(freeze)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(delay))
+  }, 10)
 }
 
 async function shutdown(signal?: NodeJS.Signals) {

@@ -306,10 +306,13 @@ export const layer = Layer.effect(
     const base = (project: string) => `/pacer/v1/memory/${encodeURIComponent(project)}`
     const task = (project: string, id: string) => `${base(project)}/tasks/${encodeURIComponent(id)}`
     const recall = (project: string, id: string) => `${base(project)}/recalls/${encodeURIComponent(id)}`
+    // Memory's reads, the start block and a prompt's entries among them, move to another of CPP's addresses while
+    // this one is away (`PacerHttp.down`); its writes are never sent twice.
+    const read = { failover: true }
 
     const make = (headers: Readonly<Record<string, string>>): Interface => ({
       start: (project, input, options) =>
-        http.post(`${base(project)}/start`, input, StartedAnswer, { ...options, headers }).pipe(
+        http.post(`${base(project)}/start`, input, StartedAnswer, { ...options, ...read, headers }).pipe(
           Effect.map((answer) => ({
             text: answer.body.text,
             recall: answer.body.recall,
@@ -324,7 +327,7 @@ export const layer = Layer.effect(
           Effect.mapError(failure()),
         ),
       prompt: (project, input, options) =>
-        http.post(`${base(project)}/prompt`, input, PromptedAnswer, { ...options, headers }).pipe(
+        http.post(`${base(project)}/prompt`, input, PromptedAnswer, { ...options, ...read, headers }).pipe(
           Effect.map((answer) => ({
             recall: answer.body.recall,
             entries: answer.body.entries.map((item) => item.id),
@@ -336,7 +339,7 @@ export const layer = Layer.effect(
           Effect.mapError(failure()),
         ),
       chat: (project, options) =>
-        http.get(`${base(project)}/chat`, ChatAnswer, { ...options, headers }).pipe(
+        http.get(`${base(project)}/chat`, ChatAnswer, { ...options, ...read, headers }).pipe(
           Effect.map((answer) => ({
             ...(answer.body.place === undefined ? {} : { place: placeOf(answer.body.place) }),
             check: answer.body.check ?? null,
@@ -354,18 +357,22 @@ export const layer = Layer.effect(
           Effect.mapError(failure(id, "task")),
         ),
       task: (project, id, options) =>
-        http.get(task(project, id), TaskRead, { ...options, headers }).pipe(
+        http.get(task(project, id), TaskRead, { ...options, ...read, headers }).pipe(
           Effect.map((answer) => answer.body),
           Effect.mapError(failure(id, "task")),
         ),
       ended: (project, id) =>
-        http.get(`${task(project, id)}/ended`, EndedAnswer, { headers }).pipe(
+        http.get(`${task(project, id)}/ended`, EndedAnswer, { ...read, headers }).pipe(
           Effect.map((answer) => answer.body.text ?? null),
           Effect.mapError(failure(id, "task")),
         ),
       owed: (project, helper, options) =>
         http
-          .get(`${base(project)}/owed?helper=${encodeURIComponent(helper)}`, OwedAnswer, { ...options, headers })
+          .get(`${base(project)}/owed?helper=${encodeURIComponent(helper)}`, OwedAnswer, {
+            ...options,
+            ...read,
+            headers,
+          })
           .pipe(
             Effect.map((answer) => answer.body.owed),
             Effect.mapError(failure()),
@@ -376,7 +383,7 @@ export const layer = Layer.effect(
           Effect.mapError(failure(id, "recall")),
         ),
       recall: (project, id) =>
-        http.get(recall(project, id), RecallAnswer, { headers }).pipe(
+        http.get(recall(project, id), RecallAnswer, { ...read, headers }).pipe(
           Effect.map((answer) => answer.body.recall),
           Effect.mapError(failure(id, "recall")),
         ),
@@ -386,7 +393,7 @@ export const layer = Layer.effect(
           Effect.mapError(failure()),
         ),
       texts: (options) =>
-        http.get("/pacer/v1/memory/texts", TextsAnswer, { ...options, headers }).pipe(
+        http.get("/pacer/v1/memory/texts", TextsAnswer, { ...options, ...read, headers }).pipe(
           Effect.map((answer) => answer.body),
           Effect.mapError(failure()),
         ),

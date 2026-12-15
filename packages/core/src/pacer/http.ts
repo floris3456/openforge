@@ -21,6 +21,10 @@ export class Unreachable extends Schema.TaggedError<Unreachable>()("PacerHttp.Un
   /** Milliseconds the answer's `Retry-After` asks to wait. */
   retryAfter: Schema.optional(Schema.Number),
   reason: Schema.String,
+  /** No answer came within the call's timeout: CPP may be away, or slow. */
+  timedOut: Schema.optional(Schema.Boolean),
+  /** CPP's own "CPP is down" (`cpp_down`): this instance cannot serve now (it stops, or reaches no active). */
+  cppDown: Schema.optional(Schema.Boolean),
 }) {
   override get message() {
     return `CLIProxyPacer is unreachable: ${this.reason}`
@@ -90,13 +94,13 @@ export class Unexpected extends Schema.TaggedError<Unexpected>()("PacerHttp.Unex
 export type Error = NotSetUp | Unreachable | Refused | NoPacer | NotFound | Unexpected
 
 /**
- * CPP did not answer at all (refused, reset, no answer in time), or its gateway said it is down: the address is away,
- * and another of CPP's addresses may answer (`PacerEndpoint.failover`).
+ * CPP did not answer at all (refused, reset, no answer in time), its gateway said it is down, or it said "CPP is down"
+ * itself: the address is away, and another of CPP's addresses may answer (`PacerEndpoint.failover`).
  */
 export function down(error: Error) {
   return (
     error._tag === "PacerHttp.Unreachable" &&
-    (error.status === undefined || error.status === 502 || error.status === 504)
+    (error.status === undefined || error.status === 502 || error.status === 504 || error.cppDown === true)
   )
 }
 
@@ -250,6 +254,11 @@ export const layer = Layer.effect(
         return yield* call({ ...options, endpoint: at }).pipe(
           Effect.catchIf(down, (error) =>
             Effect.gen(function* () {
+              // No answer in time may be a slow answer from an address that is there: it stays unless its `/healthz`
+              // goes unanswered too.
+              const healthy = endpoints.healthy
+              if (error._tag === "PacerHttp.Unreachable" && error.timedOut && healthy && (yield* healthy(at.root)))
+                return yield* error
               yield* failover(at)
               const now = yield* endpoints.get()
               if (!now || PacerEndpoint.same(now, at)) return yield* error
@@ -402,8 +411,25 @@ function refusal(response: HttpClientResponse.HttpClientResponse, text: string) 
   if (status === 401 || status === 403) return new Refused({ status, ...named, reason })
   if (status === 404 && error?.type === "not_found") return new NotFound({ reason })
   if (status === 404) return new NoPacer({ status, ...named, reason })
-  if (status >= 500) return new Unreachable({ status, retryAfter: retryAfter(response.headers["retry-after"]), reason })
+  if (status >= 500)
+    return new Unreachable({
+      status,
+      retryAfter: retryAfter(response.headers["retry-after"]),
+      reason,
+      ...(status === 503 && cppDown(error) ? { cppDown: true } : {}),
+    })
   return new Unexpected({ status, reason })
+}
+
+/**
+ * CPP's "CPP is down" (`pair_forward.rs`'s `cpp_down`: `code: "cpp_down"`, or only its message on older routes); not
+ * the "CPP is down: no account for <model> can be reached from here" of a model blocked by the pair's network rule,
+ * which the other instance would forward back here.
+ */
+function cppDown(error: { readonly code?: string; readonly message?: string } | undefined) {
+  if (error?.code === "cpp_down") return true
+  const message = error?.message ?? ""
+  return message.startsWith("CPP is down") && !/^CPP is down: no account for .+ can be reached from here/.test(message)
 }
 
 function timeout(options: Options | undefined) {
@@ -414,7 +440,10 @@ function timeout(options: Options | undefined) {
         duration,
         orElse: () =>
           Effect.fail(
-            new Unreachable({ reason: `no answer within ${Duration.format(Duration.fromInputUnsafe(duration))}` }),
+            new Unreachable({
+              reason: `no answer within ${Duration.format(Duration.fromInputUnsafe(duration))}`,
+              timedOut: true,
+            }),
           ),
       }),
     )

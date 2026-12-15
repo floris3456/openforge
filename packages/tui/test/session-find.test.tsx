@@ -321,12 +321,13 @@ test("Find highlights prompts and markdown, moves between matches, and clears on
   await search("typescript")
   await app.waitForFrame((frame) => frame.includes("Find · 1 of 1"))
   await app.waitFor(() => currentOn("typescript")[0] === "We use typescript, foobar.")
-  // A code block streamed in after the current match while Find is open is counted and painted.
+  // A code block streamed in after the current match while Find is open is counted and painted. Its language is one
+  // whose grammar ships with OpenTUI: another's is downloaded first, which took about 4 s on the Mac and failed the wait.
   app.events.emit({
     id: "evt_find_stream",
     created: 100,
     type: "session.text.delta",
-    data: { sessionID, assistantMessageID: "message-01a", ordinal: 0, delta: "\n\n```sh\necho typescript\n```" },
+    data: { sessionID, assistantMessageID: "message-01a", ordinal: 0, delta: "\n\n```js\nlog(typescript)\n```" },
   })
   await app.waitForFrame((frame) => frame.includes("Find · 1 of 2"))
   await app.waitFor(() => painted("typescript").length === 2)

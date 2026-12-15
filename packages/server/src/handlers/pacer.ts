@@ -188,6 +188,16 @@ export const makePacer = Effect.gen(function* () {
         const send = write ? { method: write.method, body: body ?? sent(write) } : undefined
         return relayed(yield* inspect.datasets(withFields(path, query), send, from))
       }),
+    /**
+     * `pacer.inspect.cloud*` (workspace spec claude-cloud-sessions.md): CPP's `/pacer/v1/cloud/…`, a read or a write
+     * sent once, each with the headers of where it comes from ({@link asking}), which CPP records with the call.
+     */
+    cloud: (path: string, query: Query, write?: Write) =>
+      Effect.gen(function* () {
+        const from = yield* asking(write?.payload ?? query)
+        const send = write ? { method: write.method, body: sent(write) } : undefined
+        return relayed(yield* inspect.cloud(withFields(path, query), send, from))
+      }),
   }
 })
 

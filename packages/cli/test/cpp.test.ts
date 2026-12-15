@@ -13,6 +13,9 @@ import { isolatedEnv, stopLeftovers } from "./fixture/environment"
 // the chat they run in. `openforge cpp task` and `goal` (the spec's change of 2026-12-12) send theirs the same way.
 // `openforge cpp dataset` (workspace spec docs/specs/cpp-cli.md, the Jobs family): its reads take the filters as fields,
 // its export prints JSON lines as they came, and its writes send the items a file holds, a line not JSON named first.
+// `openforge cpp cloud` (workspace spec docs/specs/claude-cloud-sessions.md): its reads and writes go to the cloud
+// routes with the account named, each prints lines of its own or with --json the answer as it came, and a refusal
+// prints CLIProxyPacer's message and exits 1.
 
 const TOKEN = "inspect-test-token"
 const PASSWORD = "inspect-test-password"
@@ -68,6 +71,7 @@ async function answer(request: Request) {
     return Response.json({ error: { type: "not_set_up", message: NO_CPP } }, { status: 503 })
   if (at.searchParams.get("state") === "bogus")
     return Response.json({ error: { type: "invalid_request", message: STATES } }, { status: 400 })
+  if (route.startsWith("cloud/")) return cloud(route, at, request.method)
   if (route.endsWith("/feed")) return feed(at)
   if (route.endsWith("/export"))
     return new Response('{"n":1,"key":"a"}\n{"n":2,"key":"b"}\n', {
@@ -96,6 +100,66 @@ function feed(at: URL) {
       .join(""),
     { headers: { "content-type": "application/x-ndjson", "x-feed-head": String(head) } },
   )
+}
+
+const SESSION = {
+  id: "cse_1",
+  title: "Fix the flaky test",
+  status: "active",
+  activity: "running",
+  account: "a1",
+  model: "claude-haiku-5-5",
+  served_model: "claude-haiku-5-5",
+  repo: "owner/repo",
+  branch: "claude/fix",
+  context_tokens: 1200,
+  usage: { input_tokens: 2, output_tokens: 30, cache_read_tokens: 900, cache_write_tokens: 300, cost_usd: 0.01 },
+  url: "https://claude.ai/code/cse_1",
+  started_by: { own: true },
+}
+const NOT_ACTIVE = "Session cse_old is archived: unarchive it first."
+
+/** A stand-in for CPP's cloud routes, as the service relays them. */
+function cloud(route: string, at: URL, method: string) {
+  const refuse = (status: number, type: string, message: string) =>
+    Response.json({ error: { type, message } }, { status })
+  if (at.searchParams.get("account") === "nobody")
+    return refuse(404, "unknown_account", "No Claude account nobody this key may use.")
+  if (route === "cloud/accounts")
+    return Response.json({
+      accounts: [
+        { id: "a1", name: "Tests", state: "ready", paused: true },
+        { id: "a2", name: "Work", state: "limited", until: Date.UTC(2026, 11, 15, 18), paused: false },
+      ],
+    })
+  if (route === "cloud/sessions" && method === "POST")
+    return Response.json({ id: "cse_1", account: "a1", url: SESSION.url, status: "starting" }, { status: 201 })
+  if (route === "cloud/sessions") return Response.json({ sessions: [SESSION], next: null })
+  if (route === "cloud/sessions/cse_1") return Response.json(SESSION)
+  if (route === "cloud/sessions/cse_old/messages") return refuse(409, "archived", NOT_ACTIVE)
+  if (route === "cloud/sessions/cse_1/messages") return Response.json({ queued: true }, { status: 202 })
+  if (route === "cloud/sessions/cse_1/archive") return Response.json({ id: "cse_1", archived: true })
+  if (route === "cloud/sessions/cse_1/transcript")
+    return Response.json({
+      events: [
+        { sequence_num: "3", event_type: "result", payload: { type: "result", subtype: "success", result: "Done." } },
+        {
+          sequence_num: "2",
+          event_type: "assistant",
+          payload: {
+            type: "assistant",
+            message: {
+              content: [
+                { type: "text", text: "Looking." },
+                { type: "tool_use", name: "Bash" },
+              ],
+            },
+          },
+        },
+      ],
+      next: "ev_1",
+    })
+  return refuse(404, "unknown_session", `No route ${route}.`)
 }
 
 const events = [1, 2, 3].map((id) => `${JSON.stringify({ id, task: "t1", answer: "pass" })}\n`)
@@ -606,6 +670,96 @@ describe("openforge cpp", () => {
           path: `${PREFIX}tasks/t-terminal/review?format=text&directory=${encodeURIComponent(HERE)}`,
           authorization: `Basic ${btoa(`opencode:${PASSWORD}`)}`,
         },
+      ])
+    },
+    { timeout: 60_000 },
+  )
+  test(
+    "drives cloud sessions: names the account, prints its own lines or the answer as it came, and says a refusal",
+    async () => {
+      const [accounts, list, unknown, started, unnamed, shown, sent, archived, closed, transcript] = await Promise.all([
+        cpp(["cloud", "accounts"]),
+        cpp(["cloud", "list", "--account", "Tests", "--archived", "--limit", "5"]),
+        cpp(["cloud", "list", "--account", "nobody"]),
+        cpp([
+          "cloud",
+          "start",
+          "Fix the flaky test",
+          "--account",
+          "Tests",
+          "--repo",
+          "owner/repo",
+          "--branch",
+          "main",
+          "--model",
+          "claude-haiku-5-5",
+        ]),
+        cpp(["cloud", "start", "Fix it", "--repo", "owner/repo"]),
+        cpp(["cloud", "show", "cse_1"]),
+        cpp(["cloud", "send", "cse_1", "also the docs", "--account", "Tests"]),
+        cpp(["cloud", "archive", "cse_1", "--json"]),
+        cpp(["cloud", "send", "cse_old", "more"]),
+        cpp(["cloud", "transcript", "cse_1", "--limit", "2"]),
+      ])
+      expect(accounts).toEqual({
+        stdout: "Tests  a1  ready  paused for routing\nWork  a2  limited until 2026-12-15T18:00:00.000Z\n",
+        stderr: "",
+        exitCode: 0,
+      })
+      expect(list).toEqual({
+        stdout:
+          "cse_1  active/running  claude-haiku-5-5  a1  owner/repo@claude/fix  Fix the flaky test  (started here)\n",
+        stderr: "",
+        exitCode: 0,
+      })
+      expect(reached("cloud/sessions").filter((one) => one.path.includes("archived"))).toEqual([
+        {
+          path: `${PREFIX}cloud/sessions?account=Tests&archived=1&limit=5&session=ses_cpp_test`,
+          authorization: `Bearer ${TOKEN}`,
+        },
+      ])
+      expect(unknown).toEqual({ stdout: "", stderr: "No Claude account nobody this key may use.\n", exitCode: 1 })
+      expect(started).toEqual({
+        stdout: "Started cse_1 on a1.\nhttps://claude.ai/code/cse_1\n",
+        stderr: "",
+        exitCode: 0,
+      })
+      expect(unnamed.exitCode).toBe(1)
+      expect(unnamed.stderr).toBe("Name the account: --account (openforge cpp cloud accounts lists them).\n")
+      expect(shown.stdout.split("\n")).toContain("Model:       claude-haiku-5-5")
+      expect(shown.stdout.split("\n")).toContain(
+        "Spend:       2 in, 30 out, 900 cache read, 300 cache write, $0.01 at API prices",
+      )
+      expect(sent).toEqual({ stdout: "Queued for cse_1.\n", stderr: "", exitCode: 0 })
+      expect(archived).toEqual({ stdout: '{"id":"cse_1","archived":true}\n', stderr: "", exitCode: 0 })
+      expect(closed).toEqual({ stdout: "", stderr: `${NOT_ACTIVE}\n`, exitCode: 1 })
+      expect(transcript.stdout.split("\n").slice(0, 2)).toEqual([
+        "#2  assistant  Looking. [Bash]",
+        "#3  result/success  Done.",
+      ])
+      expect(transcript.stdout).toContain("--cursor ev_1")
+      const session = "ses_cpp_test"
+      const byPath = (a: Written, b: Written) => a.path.localeCompare(b.path)
+      expect(writes.filter((one) => one.path.includes("/cloud/")).toSorted(byPath)).toEqual([
+        {
+          method: "POST",
+          path: `${PREFIX}cloud/sessions`,
+          body: {
+            account: "Tests",
+            repo: "owner/repo",
+            branch: "main",
+            model: "claude-haiku-5-5",
+            prompt: "Fix the flaky test",
+            session,
+          },
+        },
+        { method: "POST", path: `${PREFIX}cloud/sessions/cse_1/archive`, body: { session } },
+        {
+          method: "POST",
+          path: `${PREFIX}cloud/sessions/cse_1/messages?account=Tests`,
+          body: { text: "also the docs", session },
+        },
+        { method: "POST", path: `${PREFIX}cloud/sessions/cse_old/messages`, body: { text: "more", session } },
       ])
     },
     { timeout: 60_000 },

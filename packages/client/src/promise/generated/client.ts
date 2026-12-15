@@ -318,6 +318,26 @@ import type {
   ExperimentalPacerChatIdentitiesOutput,
   ExperimentalPacerChatIdentityInput,
   ExperimentalPacerChatIdentityOutput,
+  ExperimentalPacerInspectCloudAccountsInput,
+  ExperimentalPacerInspectCloudAccountsOutput,
+  ExperimentalPacerInspectCloudEnvironmentsInput,
+  ExperimentalPacerInspectCloudEnvironmentsOutput,
+  ExperimentalPacerInspectCloudSessionsInput,
+  ExperimentalPacerInspectCloudSessionsOutput,
+  ExperimentalPacerInspectCloudStartInput,
+  ExperimentalPacerInspectCloudStartOutput,
+  ExperimentalPacerInspectCloudSessionInput,
+  ExperimentalPacerInspectCloudSessionOutput,
+  ExperimentalPacerInspectCloudSendInput,
+  ExperimentalPacerInspectCloudSendOutput,
+  ExperimentalPacerInspectCloudTranscriptInput,
+  ExperimentalPacerInspectCloudTranscriptOutput,
+  ExperimentalPacerInspectCloudInterruptInput,
+  ExperimentalPacerInspectCloudInterruptOutput,
+  ExperimentalPacerInspectCloudArchiveInput,
+  ExperimentalPacerInspectCloudArchiveOutput,
+  ExperimentalPacerInspectCloudUnarchiveInput,
+  ExperimentalPacerInspectCloudUnarchiveOutput,
   ExperimentalPacerNoticesListOutput,
   ExperimentalPacerNoticesDismissInput,
   ExperimentalPacerNoticesDismissOutput,
@@ -2173,6 +2193,157 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ).then((value) => value.data),
+        inspect: {
+          cloudAccounts: (input?: ExperimentalPacerInspectCloudAccountsInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalPacerInspectCloudAccountsOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/inspect/cloud/accounts`,
+                query: { session: input?.["session"], directory: input?.["directory"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          cloudEnvironments: (
+            input?: ExperimentalPacerInspectCloudEnvironmentsInput,
+            requestOptions?: RequestOptions,
+          ) =>
+            request<ExperimentalPacerInspectCloudEnvironmentsOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/inspect/cloud/environments`,
+                query: { account: input?.["account"], session: input?.["session"], directory: input?.["directory"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          cloudSessions: (input?: ExperimentalPacerInspectCloudSessionsInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalPacerInspectCloudSessionsOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/inspect/cloud/sessions`,
+                query: {
+                  account: input?.["account"],
+                  archived: input?.["archived"],
+                  limit: input?.["limit"],
+                  session: input?.["session"],
+                  directory: input?.["directory"],
+                },
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          cloudStart: (input: ExperimentalPacerInspectCloudStartInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalPacerInspectCloudStartOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/inspect/cloud/sessions`,
+                body: {
+                  account: input["account"],
+                  repo: input["repo"],
+                  branch: input["branch"],
+                  environment: input["environment"],
+                  model: input["model"],
+                  title: input["title"],
+                  prompt: input["prompt"],
+                  session: input["session"],
+                  directory: input["directory"],
+                },
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          cloudSession: (input: ExperimentalPacerInspectCloudSessionInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalPacerInspectCloudSessionOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/inspect/cloud/sessions/${encodeURIComponent(input.id)}`,
+                query: { account: input["account"], session: input["session"], directory: input["directory"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          cloudSend: (input: ExperimentalPacerInspectCloudSendInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalPacerInspectCloudSendOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/inspect/cloud/sessions/${encodeURIComponent(input.id)}/messages`,
+                query: { account: input["account"] },
+                body: { text: input["text"], session: input["session"], directory: input["directory"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          cloudTranscript: (input: ExperimentalPacerInspectCloudTranscriptInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalPacerInspectCloudTranscriptOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/inspect/cloud/sessions/${encodeURIComponent(input.id)}/transcript`,
+                query: {
+                  account: input["account"],
+                  cursor: input["cursor"],
+                  limit: input["limit"],
+                  session: input["session"],
+                  directory: input["directory"],
+                },
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          cloudInterrupt: (input: ExperimentalPacerInspectCloudInterruptInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalPacerInspectCloudInterruptOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/inspect/cloud/sessions/${encodeURIComponent(input.id)}/interrupt`,
+                query: { account: input["account"] },
+                body: { session: input["session"], directory: input["directory"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          cloudArchive: (input: ExperimentalPacerInspectCloudArchiveInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalPacerInspectCloudArchiveOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/inspect/cloud/sessions/${encodeURIComponent(input.id)}/archive`,
+                query: { account: input["account"] },
+                body: { session: input["session"], directory: input["directory"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          cloudUnarchive: (input: ExperimentalPacerInspectCloudUnarchiveInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalPacerInspectCloudUnarchiveOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/inspect/cloud/sessions/${encodeURIComponent(input.id)}/unarchive`,
+                query: { account: input["account"] },
+                body: { session: input["session"], directory: input["directory"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+        },
         notices: {
           list: (requestOptions?: RequestOptions) =>
             request<{ readonly data: ExperimentalPacerNoticesListOutput }>(

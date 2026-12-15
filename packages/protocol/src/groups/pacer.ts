@@ -114,6 +114,16 @@ const datasetFilters = {
   version: field("The items up to this place only."),
 }
 
+// Claude Code's cloud sessions on CLIProxyPacer's own Claude accounts (workspace spec docs/specs/claude-cloud-sessions.md).
+const CLOUD =
+  "Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
+const cloud = (name: string, summary: string, description: string) =>
+  annotations(`inspect.${name}`, summary, `${description} ${CLOUD}`)
+const CloudParams = { id: Schema.String.annotate({ description: "The session's id (`cse_…` or `session_…`)." }) }
+const cloudAccount = field(
+  "The account: its id, credential ID or name as CLIProxyPacer shows it to the key. A session CLIProxyPacer knows always goes to its own account.",
+)
+
 const InspectEndpoints = [
   HttpApiEndpoint.get("pacer.inspect.projects", "/api/experimental/pacer/inspect/projects", {
     query: Schema.Struct({
@@ -465,6 +475,109 @@ const InspectEndpoints = [
       "The items in one transaction, each key once: what came of each by its line (added, already there, or wrong). One the place may not add refuses the whole import.",
     ),
   ),
+  HttpApiEndpoint.get("pacer.inspect.cloudAccounts", "/api/experimental/pacer/inspect/cloud/accounts", {
+    query: Schema.Struct({ ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    cloud(
+      "cloudAccounts",
+      "List the Claude accounts for cloud sessions",
+      "The Claude accounts the key may use for cloud sessions, each with its state (ready, logged out, limited, no access) and whether it is paused for routing.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.cloudEnvironments", "/api/experimental/pacer/inspect/cloud/environments", {
+    query: Schema.Struct({ account: cloudAccount, ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    cloud("cloudEnvironments", "List an account's cloud environments", "Each with its id, name, kind and state."),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.cloudSessions", "/api/experimental/pacer/inspect/cloud/sessions", {
+    query: Schema.Struct({
+      account: cloudAccount,
+      archived: field("`1` lists the archived sessions."),
+      limit: field("Sessions a page, 1 to 100; 20 when omitted."),
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    cloud(
+      "cloudSessions",
+      "List cloud sessions",
+      "With an account, its sessions as the service lists them, each marked with who started it through CLIProxyPacer; without, the sessions this key started.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.cloudStart", "/api/experimental/pacer/inspect/cloud/sessions", {
+    payload: Schema.Struct({
+      account: Schema.String.annotate({ description: "The account it runs on, as `account` names one." }),
+      repo: Schema.String.annotate({ description: "A GitHub repository, `owner/name` or its URL." }),
+      branch: field("The branch it starts from; the repository's default when omitted."),
+      environment: field("The environment's id; the account's default when omitted."),
+      model: field("The model it runs on."),
+      title: field("Its title; the prompt's first line when omitted."),
+      prompt: Schema.String.annotate({ description: "What it is asked first." }),
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    cloud("cloudStart", "Start a cloud session", "Starts it on the account named and sends its prompt."),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.cloudSession", "/api/experimental/pacer/inspect/cloud/sessions/:id", {
+    params: CloudParams,
+    query: Schema.Struct({ account: cloudAccount, ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    cloud(
+      "cloudSession",
+      "Show a cloud session",
+      "Its status, what it does now, its model, repository and branch, its context's tokens and its spend so far.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.cloudSend", "/api/experimental/pacer/inspect/cloud/sessions/:id/messages", {
+    params: CloudParams,
+    query: Schema.Struct({ account: cloudAccount }),
+    payload: Schema.Struct({ text: Schema.String.annotate({ description: "The message." }), ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(cloud("cloudSend", "Send a cloud session a message", "Queues it, without waiting for the answer.")),
+  HttpApiEndpoint.get(
+    "pacer.inspect.cloudTranscript",
+    "/api/experimental/pacer/inspect/cloud/sessions/:id/transcript",
+    {
+      params: CloudParams,
+      query: Schema.Struct({
+        account: cloudAccount,
+        cursor: field("The `next` of the page after (newer) this one: pages go back from the newest."),
+        limit: field("Events a page, 1 to 1,000; 100 when omitted."),
+        ...from,
+      }),
+      success: InspectAnswer,
+    },
+  ).annotateMerge(
+    cloud(
+      "cloudTranscript",
+      "Read a cloud session's events",
+      "A page of its events, newest page first, each page oldest first, with the cursor of the page before.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.cloudInterrupt", "/api/experimental/pacer/inspect/cloud/sessions/:id/interrupt", {
+    params: CloudParams,
+    query: Schema.Struct({ account: cloudAccount }),
+    payload: Schema.Struct({ ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    cloud("cloudInterrupt", "Stop a cloud session's turn", "Stops what it is doing now; it stays open."),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.cloudArchive", "/api/experimental/pacer/inspect/cloud/sessions/:id/archive", {
+    params: CloudParams,
+    query: Schema.Struct({ account: cloudAccount }),
+    payload: Schema.Struct({ ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(cloud("cloudArchive", "Archive a cloud session", "It stops and takes no more messages.")),
+  HttpApiEndpoint.post("pacer.inspect.cloudUnarchive", "/api/experimental/pacer/inspect/cloud/sessions/:id/unarchive", {
+    params: CloudParams,
+    query: Schema.Struct({ account: cloudAccount }),
+    payload: Schema.Struct({ ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(cloud("cloudUnarchive", "Put back an archived cloud session", "It takes messages again.")),
 ] as const
 
 /**

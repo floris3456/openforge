@@ -123,6 +123,16 @@ const CppEditNote = Flag.String("note").pipe(
   Flag.optional,
 )
 
+// openforge: `openforge cpp cloud` (workspace spec claude-cloud-sessions.md).
+const CloudId = Argument.String("id").pipe(Argument.withDescription("The session's id (cse_… or session_…)"))
+const CloudAccount = Flag.String("account").pipe(
+  Flag.withDescription(
+    "The Claude account: its id, credential ID or name as `cpp cloud accounts` shows it; a session CLIProxyPacer knows goes to its own",
+  ),
+  Flag.optional,
+)
+const CloudOn = { account: CloudAccount, json: CppJson }
+
 const LoginParams = {
   target: Argument.String("target").pipe(
     Argument.withDescription("Integration ID, name, or well-known provider URL"),
@@ -923,6 +933,118 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
                 note: CppEditNote,
                 json: CppJson,
               },
+            }),
+          ],
+        }),
+        Spec.make("cloud", {
+          description:
+            "Claude Code's cloud sessions (claude.ai/code) on CLIProxyPacer's Claude accounts: start one on a repository, list, follow, message, stop and archive them, and bring one to this checkout, as far as the owner lets this install's key",
+          commands: [
+            Spec.make("accounts", {
+              description: "The Claude accounts this key may use for cloud sessions: name, id, state, whether paused",
+              globalFlags: ServerFlags,
+              params: { json: CppJson },
+            }),
+            Spec.make("envs", {
+              description: "An account's cloud environments: id, name, kind, state",
+              globalFlags: ServerFlags,
+              params: { ...CloudOn },
+            }),
+            Spec.make("list", {
+              description:
+                "With --account, that account's sessions; without, the sessions this key started: id, status, model, repository, title",
+              globalFlags: ServerFlags,
+              params: {
+                ...CloudOn,
+                archived: Flag.Boolean("archived").pipe(
+                  Flag.withDescription("The archived sessions instead"),
+                  Flag.withDefault(false),
+                ),
+                ...CppLimit("1 to 100, 20 when omitted"),
+              },
+            }),
+            Spec.make("show", {
+              description: "One session: status, what it does now, model, repository and branch, context tokens, spend",
+              globalFlags: ServerFlags,
+              params: { id: CloudId, ...CloudOn },
+            }),
+            Spec.make("start", {
+              description:
+                "Start a session on --account with this prompt, on this folder's GitHub repository and branch unless --repo and --branch say otherwise (push first: it clones from GitHub)",
+              globalFlags: ServerFlags,
+              params: {
+                prompt: Argument.String("prompt").pipe(Argument.withDescription("What it is asked first")),
+                ...CloudOn,
+                repo: Flag.String("repo").pipe(
+                  Flag.withDescription("A GitHub repository, owner/name or its URL"),
+                  Flag.optional,
+                ),
+                branch: Flag.String("branch").pipe(Flag.withDescription("The branch it starts from"), Flag.optional),
+                env: Flag.String("env").pipe(
+                  Flag.withDescription("The environment's id (cpp cloud envs); the account's default when omitted"),
+                  Flag.optional,
+                ),
+                model: Flag.String("model").pipe(Flag.withDescription("The model it runs on"), Flag.optional),
+                title: Flag.String("title").pipe(
+                  Flag.withDescription("Its title; the prompt's first line when omitted"),
+                  Flag.optional,
+                ),
+              },
+            }),
+            Spec.make("send", {
+              description: "Queue a message into a session, without waiting for its answer",
+              globalFlags: ServerFlags,
+              params: {
+                id: CloudId,
+                text: Argument.String("text").pipe(
+                  Argument.withDescription("The message; read from stdin when omitted"),
+                  Argument.optional,
+                ),
+                ...CloudOn,
+              },
+            }),
+            Spec.make("transcript", {
+              description: "A page of a session's events, newest page first, each page oldest first",
+              globalFlags: ServerFlags,
+              params: { id: CloudId, ...CloudOn, ...CppLimit("1 to 1,000 a page, 100 when omitted"), ...CppPage },
+            }),
+            Spec.make("follow", {
+              description:
+                "Print a session's events as they come, from its start or after --from, until it is archived",
+              globalFlags: ServerFlags,
+              params: {
+                id: CloudId,
+                ...CloudOn,
+                from: Flag.Int("from").pipe(
+                  Flag.withDescription("The sequence number of the last event already seen"),
+                  Flag.optional,
+                ),
+                untilIdle: Flag.Boolean("until-idle").pipe(
+                  Flag.withDescription("Stop once its turn has ended and it is idle"),
+                  Flag.withDefault(false),
+                ),
+              },
+            }),
+            Spec.make("stop", {
+              description: "Stop what a session is doing now; it stays open",
+              globalFlags: ServerFlags,
+              params: { id: CloudId, ...CloudOn },
+            }),
+            Spec.make("archive", {
+              description: "Archive a session: it stops and takes no more messages",
+              globalFlags: ServerFlags,
+              params: { id: CloudId, ...CloudOn },
+            }),
+            Spec.make("unarchive", {
+              description: "Put an archived session back, so it takes messages again",
+              globalFlags: ServerFlags,
+              params: { id: CloudId, ...CloudOn },
+            }),
+            Spec.make("teleport", {
+              description:
+                "Bring a session here: in a clean checkout of its repository, fetch and check out its branch and save its events to a file",
+              globalFlags: ServerFlags,
+              params: { id: CloudId, ...CloudOn },
             }),
           ],
         }),

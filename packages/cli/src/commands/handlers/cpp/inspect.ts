@@ -23,7 +23,7 @@ export const NO_WAY =
   "openforge's service can't be reached from here: run this in an openforge chat or in your own terminal."
 export const RESTARTED = "openforge's service restarted since this command began: run it again."
 
-const PREFIX = "/api/experimental/pacer/inspect/"
+export const PREFIX = "/api/experimental/pacer/inspect/"
 
 const decodeError = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ message: Schema.String }) })),
@@ -67,7 +67,7 @@ export const write = Effect.fn("cli.cpp.write")(function* (
 })
 
 /** Where a command comes from: the chat it runs in (`OPENCODE_SESSION_ID`), else the folder it runs in. */
-function from() {
+export function from() {
   const session = process.env.OPENCODE_SESSION_ID
   return session ? { session } : { directory: process.cwd() }
 }
@@ -125,7 +125,7 @@ const ask = Effect.fnUntraced(function* (
 })
 
 /** The service's address and the headers that open its inspection routes, or why there is none. */
-function connect() {
+export function connect() {
   const url = process.env[URL_VARIABLE]
   const token = process.env[TOKEN_VARIABLE]
   if (url && token) return Effect.succeed({ url, headers: { authorization: `Bearer ${token}` }, token: true })

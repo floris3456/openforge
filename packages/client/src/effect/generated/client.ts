@@ -312,6 +312,26 @@ import type {
   ExperimentalPacerChatIdentitiesOutput,
   ExperimentalPacerChatIdentityInput,
   ExperimentalPacerChatIdentityOutput,
+  ExperimentalPacerInspectCloudAccountsInput,
+  ExperimentalPacerInspectCloudAccountsOutput,
+  ExperimentalPacerInspectCloudEnvironmentsInput,
+  ExperimentalPacerInspectCloudEnvironmentsOutput,
+  ExperimentalPacerInspectCloudSessionsInput,
+  ExperimentalPacerInspectCloudSessionsOutput,
+  ExperimentalPacerInspectCloudStartInput,
+  ExperimentalPacerInspectCloudStartOutput,
+  ExperimentalPacerInspectCloudSessionInput,
+  ExperimentalPacerInspectCloudSessionOutput,
+  ExperimentalPacerInspectCloudSendInput,
+  ExperimentalPacerInspectCloudSendOutput,
+  ExperimentalPacerInspectCloudTranscriptInput,
+  ExperimentalPacerInspectCloudTranscriptOutput,
+  ExperimentalPacerInspectCloudInterruptInput,
+  ExperimentalPacerInspectCloudInterruptOutput,
+  ExperimentalPacerInspectCloudArchiveInput,
+  ExperimentalPacerInspectCloudArchiveOutput,
+  ExperimentalPacerInspectCloudUnarchiveInput,
+  ExperimentalPacerInspectCloudUnarchiveOutput,
   ExperimentalPacerNoticesListOutput,
   ExperimentalPacerNoticesDismissInput,
   ExperimentalPacerNoticesDismissOutput,
@@ -2066,6 +2086,118 @@ const EndpointExperimentalPacerChatIdentity =
       ),
     )
 
+const EndpointExperimentalPacerInspectCloudAccounts =
+  (raw: RawClient["server.experimental"]) => (input?: ExperimentalPacerInspectCloudAccountsInput) =>
+    preserveEffect<ExperimentalPacerInspectCloudAccountsOutput>()(
+      raw["pacer.inspect.cloudAccounts"]({
+        query: { session: input?.["session"], directory: input?.["directory"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalPacerInspectCloudEnvironments =
+  (raw: RawClient["server.experimental"]) => (input?: ExperimentalPacerInspectCloudEnvironmentsInput) =>
+    preserveEffect<ExperimentalPacerInspectCloudEnvironmentsOutput>()(
+      raw["pacer.inspect.cloudEnvironments"]({
+        query: { account: input?.["account"], session: input?.["session"], directory: input?.["directory"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalPacerInspectCloudSessions =
+  (raw: RawClient["server.experimental"]) => (input?: ExperimentalPacerInspectCloudSessionsInput) =>
+    preserveEffect<ExperimentalPacerInspectCloudSessionsOutput>()(
+      raw["pacer.inspect.cloudSessions"]({
+        query: {
+          account: input?.["account"],
+          archived: input?.["archived"],
+          limit: input?.["limit"],
+          session: input?.["session"],
+          directory: input?.["directory"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalPacerInspectCloudStart =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerInspectCloudStartInput) =>
+    preserveEffect<ExperimentalPacerInspectCloudStartOutput>()(
+      raw["pacer.inspect.cloudStart"]({
+        payload: {
+          account: input["account"],
+          repo: input["repo"],
+          branch: input["branch"],
+          environment: input["environment"],
+          model: input["model"],
+          title: input["title"],
+          prompt: input["prompt"],
+          session: input["session"],
+          directory: input["directory"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalPacerInspectCloudSession =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerInspectCloudSessionInput) =>
+    preserveEffect<ExperimentalPacerInspectCloudSessionOutput>()(
+      raw["pacer.inspect.cloudSession"]({
+        params: { id: input["id"] },
+        query: { account: input["account"], session: input["session"], directory: input["directory"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalPacerInspectCloudSend =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerInspectCloudSendInput) =>
+    preserveEffect<ExperimentalPacerInspectCloudSendOutput>()(
+      raw["pacer.inspect.cloudSend"]({
+        params: { id: input["id"] },
+        query: { account: input["account"] },
+        payload: { text: input["text"], session: input["session"], directory: input["directory"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalPacerInspectCloudTranscript =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerInspectCloudTranscriptInput) =>
+    preserveEffect<ExperimentalPacerInspectCloudTranscriptOutput>()(
+      raw["pacer.inspect.cloudTranscript"]({
+        params: { id: input["id"] },
+        query: {
+          account: input["account"],
+          cursor: input["cursor"],
+          limit: input["limit"],
+          session: input["session"],
+          directory: input["directory"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalPacerInspectCloudInterrupt =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerInspectCloudInterruptInput) =>
+    preserveEffect<ExperimentalPacerInspectCloudInterruptOutput>()(
+      raw["pacer.inspect.cloudInterrupt"]({
+        params: { id: input["id"] },
+        query: { account: input["account"] },
+        payload: { session: input["session"], directory: input["directory"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalPacerInspectCloudArchive =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerInspectCloudArchiveInput) =>
+    preserveEffect<ExperimentalPacerInspectCloudArchiveOutput>()(
+      raw["pacer.inspect.cloudArchive"]({
+        params: { id: input["id"] },
+        query: { account: input["account"] },
+        payload: { session: input["session"], directory: input["directory"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalPacerInspectCloudUnarchive =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerInspectCloudUnarchiveInput) =>
+    preserveEffect<ExperimentalPacerInspectCloudUnarchiveOutput>()(
+      raw["pacer.inspect.cloudUnarchive"]({
+        params: { id: input["id"] },
+        query: { account: input["account"] },
+        payload: { session: input["session"], directory: input["directory"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointExperimentalPacerNoticesList = (raw: RawClient["server.experimental"]) => () =>
   preserveEffect<ExperimentalPacerNoticesListOutput>()(
     raw["pacer.notices.list"]({}).pipe(
@@ -2327,6 +2459,18 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     settings: { get: EndpointExperimentalPacerSettingsGet(raw), update: EndpointExperimentalPacerSettingsUpdate(raw) },
     features: EndpointExperimentalPacerFeatures(raw),
     badges: EndpointExperimentalPacerBadges(raw),
+    inspect: {
+      cloudAccounts: EndpointExperimentalPacerInspectCloudAccounts(raw),
+      cloudEnvironments: EndpointExperimentalPacerInspectCloudEnvironments(raw),
+      cloudSessions: EndpointExperimentalPacerInspectCloudSessions(raw),
+      cloudStart: EndpointExperimentalPacerInspectCloudStart(raw),
+      cloudSession: EndpointExperimentalPacerInspectCloudSession(raw),
+      cloudSend: EndpointExperimentalPacerInspectCloudSend(raw),
+      cloudTranscript: EndpointExperimentalPacerInspectCloudTranscript(raw),
+      cloudInterrupt: EndpointExperimentalPacerInspectCloudInterrupt(raw),
+      cloudArchive: EndpointExperimentalPacerInspectCloudArchive(raw),
+      cloudUnarchive: EndpointExperimentalPacerInspectCloudUnarchive(raw),
+    },
     notices: { list: EndpointExperimentalPacerNoticesList(raw), dismiss: EndpointExperimentalPacerNoticesDismiss(raw) },
   },
   permission: { request: { list: EndpointExperimentalPermissionRequestList(raw) } },

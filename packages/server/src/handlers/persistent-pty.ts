@@ -226,6 +226,43 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
           payload: ctx.payload,
         }),
       )
+      // Claude cloud sessions (workspace spec claude-cloud-sessions.md): CPP's answers as they came.
+      .handleRaw("pacer.inspect.cloudAccounts", (ctx) => pacer.cloud("accounts", ctx.query))
+      .handleRaw("pacer.inspect.cloudEnvironments", (ctx) => pacer.cloud("environments", ctx.query))
+      .handleRaw("pacer.inspect.cloudSessions", (ctx) => pacer.cloud("sessions", ctx.query))
+      .handle("pacer.inspect.cloudStart", (ctx) =>
+        pacer.cloud("sessions", {}, { method: "POST", payload: ctx.payload }),
+      )
+      .handleRaw("pacer.inspect.cloudSession", (ctx) =>
+        pacer.cloud(`sessions/${encodeURIComponent(ctx.params.id)}`, ctx.query),
+      )
+      .handle("pacer.inspect.cloudSend", (ctx) =>
+        pacer.cloud(`sessions/${encodeURIComponent(ctx.params.id)}/messages`, ctx.query, {
+          method: "POST",
+          payload: ctx.payload,
+        }),
+      )
+      .handleRaw("pacer.inspect.cloudTranscript", (ctx) =>
+        pacer.cloud(`sessions/${encodeURIComponent(ctx.params.id)}/transcript`, ctx.query),
+      )
+      .handle("pacer.inspect.cloudInterrupt", (ctx) =>
+        pacer.cloud(`sessions/${encodeURIComponent(ctx.params.id)}/interrupt`, ctx.query, {
+          method: "POST",
+          payload: ctx.payload,
+        }),
+      )
+      .handle("pacer.inspect.cloudArchive", (ctx) =>
+        pacer.cloud(`sessions/${encodeURIComponent(ctx.params.id)}/archive`, ctx.query, {
+          method: "POST",
+          payload: ctx.payload,
+        }),
+      )
+      .handle("pacer.inspect.cloudUnarchive", (ctx) =>
+        pacer.cloud(`sessions/${encodeURIComponent(ctx.params.id)}/unarchive`, ctx.query, {
+          method: "POST",
+          payload: ctx.payload,
+        }),
+      )
       .handle(
         "persistentPty.read",
         Effect.fn(function* (ctx) {

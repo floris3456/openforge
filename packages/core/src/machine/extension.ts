@@ -110,6 +110,7 @@ export const ToWorkerExtension = Schema.Union([
     socket: Schema.String,
     command: Schema.Array(Schema.String),
     session: Schema.optional(Schema.String),
+    chat: Schema.optional(Schema.String),
     project: Schema.optional(Schema.String),
   }),
   /**

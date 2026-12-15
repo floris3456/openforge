@@ -1779,10 +1779,17 @@ describe("ShellTool", () => {
           expect(content.text).toContain("[refused by admission (exit 75): it would not fit]")
           expect(content.text).not.toContain("ran")
           const asked = fake.heard[0] as { ask: Record<string, unknown> }
-          expect(asked.ask).toMatchObject({ cwd: tmp.path, session: sessionID, lock: "auto", place: "later" })
+          // The board's names: the chat's title, and the project's name, its folder's while it has none of its own.
+          expect(asked.ask).toMatchObject({
+            cwd: tmp.path,
+            session: sessionID,
+            chat: "shell test",
+            project: path.basename(tmp.path),
+            lock: "auto",
+            place: "later",
+          })
           // The shell and the script as the agent gave them, before any sandbox; zsh adds its options before `-c`.
           expect((asked.ask.cmd as string[]).slice(-2)).toEqual(["-c", "printf ran"])
-          expect(asked.ask.project).toEqual(expect.any(String))
         }).pipe(Effect.scoped)
       }),
   )

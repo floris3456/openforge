@@ -595,6 +595,7 @@ export const make = (
           socket: message.socket,
           command: message.command,
           ...(message.session ? { session: message.session } : {}),
+          ...(message.chat ? { chat: message.chat } : {}),
           ...(message.project ? { project: message.project } : {}),
         })
       case "x-output":

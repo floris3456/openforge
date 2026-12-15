@@ -20,7 +20,14 @@ const admitted = (
     Effect.gen(function* () {
       const connection = yield* RunnerClient.connect(runner)
       const input = command(directory, script, {
-        admission: { socket, command: ["sh", "-c", script], session: "ses_test", project: "prj_test", ...extra },
+        admission: {
+          socket,
+          command: ["sh", "-c", script],
+          session: "ses_test",
+          chat: "Fix the parser",
+          project: "proj-a",
+          ...extra,
+        },
       })
       const started = yield* connection.start(input)
       const events = yield* connection.watch(input.id, { offset: 0, output: true }).pipe(Stream.runCollect)
@@ -60,7 +67,8 @@ describe("admission", () => {
           cmd: ["sh", "-c", `touch ${marker}; echo hello; exit 4`],
           cwd: host.path,
           session: "ses_test",
-          project: "prj_test",
+          chat: "Fix the parser",
+          project: "proj-a",
           lock: "auto",
           place: "later",
         },

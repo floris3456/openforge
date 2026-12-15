@@ -20,6 +20,9 @@ export type Ask = {
   readonly cwd: string
   /** The chat that runs it. */
   readonly session?: string
+  /** The chat's title. */
+  readonly chat?: string
+  /** The project's name. */
   readonly project?: string
 }
 
@@ -121,6 +124,7 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
           cmd: ask.command,
           cwd: ask.cwd,
           ...(ask.session ? { session: ask.session } : {}),
+          ...(ask.chat ? { chat: ask.chat } : {}),
           ...(ask.project ? { project: ask.project } : {}),
           lock: "auto",
           place: "later",

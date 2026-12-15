@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
@@ -14,6 +15,7 @@ import { Machine } from "../src/machine/index"
 import { Link } from "../src/machine/link"
 import { environmentConformance } from "./lib/environment-conformance"
 import { tmpdir } from "./fixture/tmpdir"
+import { service, start } from "../../runner/test/fixture/admission"
 
 type Message = MachineExtension.FromWorkerAny | Hello
 
@@ -196,6 +198,88 @@ describe("worker", () => {
     served.receive({ type: "start", id: plain, argv: ["true"], cwd: os.tmpdir(), env: {}, stdin: false })
     await wire.until(is("exit", (message) => message.id === plain))
     expect((await fs.readdir(folder)).toSorted()).toEqual(["sh_new.out", "sh_recent.out"])
+  })
+
+  test("asks the admission service x-admission names, runs a started process once placed, and fails a refused one", async () => {
+    await using tmp = await tmpdir()
+    const socket = path.join(tmp.path, "admission.sock")
+    const marker = path.join(tmp.path, "ran")
+    const parked: boolean[] = []
+    let jobs = 0
+    await using fake = await service(socket, {
+      onAsk: (asked) => {
+        const job = ++jobs
+        if (asked.ask.session === "ses_refused") return asked.reply({ op: "refused", job, code: 73, why: "no room" })
+        asked.reply({ op: "wait", job, why: "a slot is busy", ahead: 1 })
+        asked.reply(start(job))
+      },
+      onPlace: () => {
+        parked.push(!fsSync.existsSync(marker))
+        return true
+      },
+    })
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const run = id()
+    const script = `touch ${marker}; printf done`
+    served.receive({
+      type: "x-admission",
+      id: run,
+      socket,
+      command: ["sh", "-c", script],
+      session: "ses_a",
+      project: "prj_a",
+    })
+    served.receive({ type: "start", id: run, argv: ["sh", "-c", script], cwd: tmp.path, env: {}, stdin: false })
+    const started = await wire.until(is("started", (message) => message.id === run))
+    expect(await wire.until(is("exit", (message) => message.id === run))).toMatchObject({ code: 0 })
+    expect(text(wire.messages, run)).toMatch(
+      /^\[waiting for admission: a slot is busy; 1 ahead\]\n\[admitted after [\d.]+ s\]\ndone$/,
+    )
+    expect(parked).toEqual([true])
+    expect(fake.heard.slice(0, 3)).toEqual([
+      {
+        op: "ask",
+        ask: {
+          cmd: ["sh", "-c", script],
+          cwd: tmp.path,
+          session: "ses_a",
+          project: "prj_a",
+          lock: "auto",
+          place: "later",
+        },
+      },
+      { op: "place", job: 1, pid: started.pid },
+      { op: "end", job: 1, exit: 0 },
+    ])
+
+    const refused = id()
+    await fs.rm(marker)
+    served.receive({ type: "x-admission", id: refused, socket, command: ["touch", marker], session: "ses_refused" })
+    served.receive({ type: "start", id: refused, argv: ["touch", marker], cwd: tmp.path, env: {}, stdin: false })
+    expect(await wire.until(is("exit", (message) => message.id === refused))).toMatchObject({ code: 73 })
+    expect(text(wire.messages, refused)).toBe("[refused by admission (exit 73): no room]\n")
+    expect(await fs.exists(marker)).toBe(false)
+  })
+
+  test("runs a process at once when the admission service is absent, warning once", async () => {
+    await using tmp = await tmpdir()
+    const warnings: string[] = []
+    const worker = WorkerServe.make({ log: (line) => void warnings.push(line) })
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const socket = path.join(tmp.path, "absent.sock")
+    for (const word of ["one", "two"]) {
+      const run = id()
+      served.receive({ type: "x-admission", id: run, socket, command: ["echo", word] })
+      served.receive({ type: "start", id: run, argv: ["echo", word], cwd: tmp.path, env: {}, stdin: false })
+      expect(await wire.until(is("exit", (message) => message.id === run))).toMatchObject({ code: 0 })
+      expect(text(wire.messages, run)).toBe(`${word}\n`)
+    }
+    expect(warnings).toEqual([
+      `the admission service at ${socket} is absent; commands run without it, and this is said only once`,
+    ])
   })
 
   test("writes stdin and closes it", async () => {

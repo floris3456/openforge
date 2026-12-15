@@ -26,6 +26,7 @@ import { ConfigWebSearch } from "./config/websearch.js"
 import { ConfigToolOutput } from "./config/tool-output.js"
 import { ConfigWatcher } from "./config/watcher.js"
 import { ConfigWarming } from "./config/warming.js"
+import { ConfigAdmission } from "./config/admission.js"
 import { ConfigWorktree } from "./config/worktree.js"
 
 export class Info extends Schema.Class<Info>("Config.Info")({
@@ -135,6 +136,10 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   warming: ConfigWarming.Warming.pipe(optional).annotate({
     description: "Keep recently active sessions warm with transient model requests (default: false)",
+  }),
+  admission: ConfigAdmission.Info.pipe(optional).annotate({
+    description:
+      "An admission service asked before each shell command of an agent starts, which answers start, wait or refused. Without it, or when it doesn't answer, commands start at once.",
   }),
   freeze_prompt: Schema.Boolean.pipe(optional).annotate({
     description:

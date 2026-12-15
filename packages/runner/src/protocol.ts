@@ -72,6 +72,15 @@ export const Hello = Schema.Struct({
 })
 export type Hello = typeof Hello.Type
 
+export const Admission = Schema.Struct({
+  socket: Schema.String,
+  /** The command as the agent gave it, before any sandbox. */
+  command: Schema.Array(Schema.String),
+  session: Schema.optional(Schema.String),
+  project: Schema.optional(Schema.String),
+})
+export type Admission = typeof Admission.Type
+
 export const Start = Schema.Struct({
   id: Schema.String,
   /** Final: the client has already wrapped it (for example in a sandbox). */
@@ -82,6 +91,11 @@ export const Start = Schema.Struct({
   deadline: Schema.NullOr(Schema.Number),
   output: Schema.String,
   meta: Meta,
+  /**
+   * The admission service the runner asks before the command runs (`RunnerAdmission`). Added within version 1: a
+   * runner of an earlier release ignores it and runs the command at once.
+   */
+  admission: Schema.optional(Admission),
 })
 export type Start = typeof Start.Type
 

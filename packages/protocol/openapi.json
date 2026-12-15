@@ -18459,6 +18459,892 @@
         }
       }
     },
+    "/api/experimental/pacer/inspect/cloud/accounts": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.cloudAccounts",
+        "parameters": [
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The Claude accounts the key may use for cloud sessions, each with its state (ready, logged out, limited, no access) and whether it is paused for routing. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "List the Claude accounts for cloud sessions"
+      }
+    },
+    "/api/experimental/pacer/inspect/cloud/environments": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.cloudEnvironments",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The account: its id, credential ID or name as CLIProxyPacer shows it to the key. A session CLIProxyPacer knows always goes to its own account."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Each with its id, name, kind and state. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "List an account's cloud environments"
+      }
+    },
+    "/api/experimental/pacer/inspect/cloud/sessions": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.cloudSessions",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The account: its id, credential ID or name as CLIProxyPacer shows it to the key. A session CLIProxyPacer knows always goes to its own account."
+          },
+          {
+            "name": "archived",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "`1` lists the archived sessions."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Sessions a page, 1 to 100; 20 when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "With an account, its sessions as the service lists them, each marked with who started it through CLIProxyPacer; without, the sessions this key started. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "List cloud sessions"
+      },
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.cloudStart",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Starts it on the account named and sends its prompt. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Start a cloud session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "account": {
+                    "type": "string",
+                    "description": "The account it runs on, as `account` names one."
+                  },
+                  "repo": {
+                    "type": "string",
+                    "description": "A GitHub repository, `owner/name` or its URL."
+                  },
+                  "branch": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "The branch it starts from; the repository's default when omitted."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "environment": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "The environment's id; the account's default when omitted."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "The model it runs on."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "title": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Its title; the prompt's first line when omitted."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "prompt": {
+                    "type": "string",
+                    "description": "What it is asked first."
+                  },
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["account", "repo", "prompt"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/inspect/cloud/sessions/{id}": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.cloudSession",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The session's id (`cse_…` or `session_…`)."
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The account: its id, credential ID or name as CLIProxyPacer shows it to the key. A session CLIProxyPacer knows always goes to its own account."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Its status, what it does now, its model, repository and branch, its context's tokens and its spend so far. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Show a cloud session"
+      }
+    },
+    "/api/experimental/pacer/inspect/cloud/sessions/{id}/messages": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.cloudSend",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The session's id (`cse_…` or `session_…`)."
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The account: its id, credential ID or name as CLIProxyPacer shows it to the key. A session CLIProxyPacer knows always goes to its own account."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Queues it, without waiting for the answer. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Send a cloud session a message",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "The message."
+                  },
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["text"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/inspect/cloud/sessions/{id}/transcript": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.cloudTranscript",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The session's id (`cse_…` or `session_…`)."
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The account: its id, credential ID or name as CLIProxyPacer shows it to the key. A session CLIProxyPacer knows always goes to its own account."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The `next` of the page after (newer) this one: pages go back from the newest."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Events a page, 1 to 1,000; 100 when omitted."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "A page of its events, newest page first, each page oldest first, with the cursor of the page before. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Read a cloud session's events"
+      }
+    },
+    "/api/experimental/pacer/inspect/cloud/sessions/{id}/interrupt": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.cloudInterrupt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The session's id (`cse_…` or `session_…`)."
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The account: its id, credential ID or name as CLIProxyPacer shows it to the key. A session CLIProxyPacer knows always goes to its own account."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Stops what it is doing now; it stays open. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Stop a cloud session's turn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/inspect/cloud/sessions/{id}/archive": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.cloudArchive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The session's id (`cse_…` or `session_…`)."
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The account: its id, credential ID or name as CLIProxyPacer shows it to the key. A session CLIProxyPacer knows always goes to its own account."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "It stops and takes no more messages. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Archive a cloud session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/inspect/cloud/sessions/{id}/unarchive": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.cloudUnarchive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The session's id (`cse_…` or `session_…`)."
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "The account: its id, credential ID or name as CLIProxyPacer shows it to the key. A session CLIProxyPacer knows always goes to its own account."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "It takes messages again. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Put back an archived cloud session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/pacer/notices": {
       "get": {
         "tags": ["experimental"],
@@ -24266,6 +25152,17 @@
                 "$ref": "#/components/schemas/Config.WarmingEncoded"
               }
             ]
+          },
+          "admission": {
+            "type": "object",
+            "properties": {
+              "socket": {
+                "type": "string",
+                "description": "Absolute path of the admission service's Unix socket. A command on a machine asks the socket at the same path there."
+              }
+            },
+            "required": ["socket"],
+            "additionalProperties": false
           },
           "freeze_prompt": {
             "type": "boolean"

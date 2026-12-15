@@ -6,6 +6,8 @@ import { realpath } from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
+import type { Writable } from "node:stream"
+import { RunnerAdmission } from "@opencode/runner/admission"
 import { RunnerLock } from "@opencode/runner/lock"
 import { RunnerOutput } from "@opencode/runner/output"
 import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
@@ -55,6 +57,8 @@ interface Process {
   sent?: number
   ended?: Ended
   released: boolean
+  /** openforge: the exit code an admission service that stopped it gave (`x-admission`); it ends with this code. */
+  stopped?: number
   /** openforge: the copy of its output on this machine (`x-output`), until it has ended. */
   copy?: RunnerOutput.Writer
 }
@@ -88,6 +92,10 @@ export const make = (
     /** The release and service this daemon is for, so it never takes itself for an earlier one (`x-adopt`). */
     readonly version?: string
     readonly service?: string
+    /** Where the daemon reports what went wrong: its stderr, which is its log, by default. */
+    readonly log?: (line: string) => void
+    /** How long an admission service gets to answer (`RunnerAdmission.TIMEOUTS` by default). */
+    readonly admission?: Partial<RunnerAdmission.Timeouts>
   } = {},
 ): Interface => {
   const instance = crypto.randomUUID() as Instance
@@ -100,6 +108,12 @@ export const make = (
   const sockets = new Map<string, net.Socket>()
   // openforge: where the next `start` of a process writes its copy of the output (`x-output`).
   const copies = new Map<ProcessID, string>()
+  // openforge: the admission service the next `start` of a process asks first (`x-admission`).
+  const asks = new Map<ProcessID, Omit<RunnerAdmission.Ask, "cwd">>()
+  const admission = RunnerAdmission.make({
+    warn: options.log ?? ((line) => void process.stderr.write(`${new Date().toISOString()} ${line}\n`)),
+    timeouts: options.admission,
+  })
   let pruned = 0
   let link: Link | undefined
 
@@ -248,16 +262,19 @@ export const make = (
   const start = (message: Extract<ToWorkerAny, { type: "start" }>) => {
     const copy = copies.get(message.id)
     copies.delete(message.id)
+    const asked = process.platform === "win32" ? undefined : asks.get(message.id)
+    asks.delete(message.id)
     const existing = processes.get(message.id)
     if (existing) return emit({ type: "started", id: message.id, pid: existing.pid })
     const failed = (cause: unknown) =>
       emit({ type: "failed", id: message.id, request: "start", message: messageOf(cause) })
+    const argv = asked ? RunnerAdmission.gated(message.argv) : message.argv
     const spawned = attempt(() =>
-      spawn(message.argv[0] ?? "", message.argv.slice(1), {
+      spawn(argv[0] ?? "", argv.slice(1), {
         cwd: message.cwd,
         env: { ...process.env, ...message.env },
         detached: process.platform !== "win32",
-        stdio: [message.stdin ? "pipe" : "ignore", "pipe", "pipe"],
+        stdio: [message.stdin ? "pipe" : "ignore", "pipe", "pipe", ...(asked ? ["pipe" as const] : [])],
       }),
     )
     if (spawned instanceof Error) return failed(spawned)
@@ -279,6 +296,24 @@ export const make = (
     processes.set(message.id, entry)
     changed()
     emit({ type: "started", id: message.id, pid: spawned.pid })
+    // The parked process's gate (`RunnerAdmission.gated`): written once, then closed.
+    const gate = spawned.stdio[3] as Writable | null | undefined
+    gate?.on("error", () => {})
+    const admitted =
+      asked &&
+      admission(
+        { ...asked, cwd: message.cwd },
+        {
+          pid: spawned.pid,
+          open: (code) => gate?.end(code === undefined ? "\n" : `${code}\n`),
+          notice: (line) => output(entry, "stderr", new TextEncoder().encode(`${line}\n`)),
+          stop: (code) => {
+            if (entry.ended) return
+            entry.stopped = code
+            signal(entry, "SIGTERM")
+          },
+        },
+      )
     let open = 2
     let exit: Ended | undefined
     const settle = () => {
@@ -293,7 +328,14 @@ export const make = (
       })
     }
     spawned.once("exit", (code, name) => {
-      exit = code === null ? { code: null, signal: name ?? "SIGKILL" } : { code }
+      exit =
+        entry.stopped !== undefined
+          ? { code: entry.stopped }
+          : code === null
+            ? { code: null, signal: name ?? "SIGKILL" }
+            : { code }
+      admitted?.end(code === null ? { code: null, signal: name ?? "SIGKILL" } : { code, signal: null })
+      gate?.destroy()
       settle()
       // A child of the command may still hold its pipes: they are read a moment longer, then closed.
       setTimeout(() => {
@@ -548,6 +590,13 @@ export const make = (
         return void sockets.get(message.sid)?.destroy()
       case "ping":
         return emit({ type: "pong", n: message.n })
+      case "x-admission":
+        return void asks.set(message.id, {
+          socket: message.socket,
+          command: message.command,
+          ...(message.session ? { session: message.session } : {}),
+          ...(message.project ? { project: message.project } : {}),
+        })
       case "x-output":
         copies.set(message.id, message.path)
         return prune(path.dirname(message.path))

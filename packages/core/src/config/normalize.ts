@@ -242,6 +242,7 @@ export function normalize(input: unknown): Result {
     question: Info.fields.question,
     sandbox: Info.fields.sandbox,
     machines: Info.fields.machines,
+    admission: Info.fields.admission,
   }
   Object.entries(nativeAtomic).forEach(([key, schema]) => {
     if (!own(input, key)) return

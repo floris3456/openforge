@@ -32,12 +32,15 @@ export function todoMarker(status: TodoStatus, ascii = false) {
 /** The current list is the input of the latest completed `todowrite` call before the revert boundary. */
 export function sessionTodos(messages: ReadonlyArray<SessionMessageInfo>, boundary?: string): Todo[] {
   const boundaryIndex = boundary ? messages.findIndex((message) => message.id === boundary) : -1
-  const tool = messages
-    .slice(0, boundaryIndex === -1 ? messages.length : boundaryIndex)
-    .flatMap((message) => (message.type === "assistant" ? message.content : []))
-    .findLast(
+  // openforge: from the newest message back, stopping at the first list, instead of through every part of the chat.
+  for (let index = (boundaryIndex === -1 ? messages.length : boundaryIndex) - 1; index >= 0; index--) {
+    const message = messages[index]!
+    if (message.type !== "assistant") continue
+    const tool = message.content.findLast(
       (item): item is SessionMessageAssistantTool & { state: SessionMessageToolStateCompleted } =>
         item.type === "tool" && item.name === "todowrite" && item.state.status === "completed",
     )
-  return parseTodos(tool?.state.input.todos)
+    if (tool) return parseTodos(tool.state.input.todos)
+  }
+  return []
 }

@@ -1,6 +1,6 @@
 import type { SessionInboxEnqueued, SessionMessageAssistant, SessionMessageInfo } from "@opencode/client"
-import { createEffect, on, onCleanup, type Accessor } from "solid-js"
-import { createStore, produce, reconcile } from "solid-js/store"
+import { createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
+import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import { useConfig } from "../../config"
 import { useData } from "../../context/data"
 import { useClient } from "../../context/client"
@@ -8,7 +8,7 @@ import {
   append,
   completePrevious,
   groupRefs,
-  hasPart,
+  instructionPaths,
   messagePath,
   partitionPending,
   partPath,
@@ -52,7 +52,14 @@ export function createSessionRows(
   const data = useData()
   const client = useClient()
   const config = useConfig()
-  const [rows, setRows] = createStore<(SessionRow & { key?: string })[]>([])
+  // openforge: the rows live under a key. Solid unwraps a whole root array on each write to it, even one that
+  // changes nothing, which made every streamed delta walk every row of a long chat.
+  const [state, setState] = createStore<{ list: (SessionRow & { key?: string })[] }>({ list: [] })
+  const rows = state.list
+  const setRows = (update: (rows: (SessionRow & { key?: string })[]) => (SessionRow & { key?: string })[]) =>
+    setState("list", update)
+  // openforge: the parts that have a row, so a delta to a part already shown writes nothing.
+  const shown = new Set<string>()
   const revertBoundary = () => data.session.get(sessionID())?.revert?.messageID
   const turnTokens = () => Boolean(config.data.debug?.turn_tokens)
   const verbosity = () => config.data.session?.verbosity ?? defaultVerbosity
@@ -101,6 +108,11 @@ export function createSessionRows(
         { key: "key" },
       ),
     )
+    shown.clear()
+    unwrap(rows).forEach((row) => {
+      if (row.type === "part") shown.add(partKey(row.ref))
+      if (row.type === "group") groupRefs(row, true).forEach((ref) => shown.add(partKey(ref)))
+    })
   }
 
   function pendingPermissions() {
@@ -161,70 +173,109 @@ export function createSessionRows(
     ),
   )
 
+  // openforge: rebuilds only when the messages that shape the rows change, and not for those that the live appends
+  // below have already shown. A rebuild reduces every message, and it ran for each new assistant message.
+  const shape = createMemo(
+    () => data.session.message.list(sessionID()).flatMap((message) => shapeOf(message, sessionID())),
+    [],
+    { equals: (previous, next) => previous.length === next.length && previous.every((item, i) => item === next[i]) },
+  )
   createEffect(
     on(
-      () =>
-        data.session.message.list(sessionID()).flatMap((message) =>
-          message.type === "user" || message.type === "synthetic"
-            ? [
-                {
-                  id: message.id,
-                  created: message.time.created,
-                  input: data.session.input.has(sessionID(), message.id),
-                },
-              ]
-            : message.type === "compaction" || message.type === "idle"
-              ? [
-                  {
-                    id: message.id,
-                    created: message.time.created,
-                  },
-                ]
-              : [],
-        ),
-      rebuild,
+      shape,
+      (next, previous) => {
+        if (previous && appendedOnly(previous, next)) return
+        rebuild()
+      },
       { defer: true },
     ),
   )
 
+  function shapeOf(message: SessionMessageInfo, id: string) {
+    if (message.type === "user" || message.type === "synthetic")
+      return [
+        [
+          message.type,
+          message.id,
+          message.time.created,
+          data.session.input.has(id, message.id) ? "input" : "",
+          instructionPaths(message).length ? "instructions" : "",
+        ].join(" "),
+      ]
+    if (message.type === "compaction")
+      return [["compaction", message.id, message.time.created, message.status].join(" ")]
+    if (message.type === "idle")
+      return [["idle", message.id, message.time.created, message.error ? "error" : ""].join(" ")]
+    return []
+  }
+
+  // New messages at the end that change no row, or whose row an append below has already placed where a rebuild
+  // would: an idle marker without an error, and a prompt or note that has its row.
+  function appendedOnly(previous: string[], next: string[]) {
+    if (next.length <= previous.length || previous.some((item, i) => item !== next[i])) return false
+    const current = unwrap(rows)
+    return next.slice(previous.length).every((item) => {
+      const [type, messageID, , flag, instructions] = item.split(" ")
+      if (type === "idle") return flag !== "error" && !turnTokens()
+      if (instructions || (type === "user" && flag !== "input")) return false
+      return (
+        (type === "user" || type === "synthetic") &&
+        current.some((row) => row.type === "message" && row.messageID === messageID)
+      )
+    })
+  }
+
   createEffect(on([turnTokens, verbosity], rebuild, { defer: true }))
 
+  // openforge: the appends read the plain rows; reading them through the draft goes through a proxy for each row.
   const appendMessage = (messageID: string) =>
     setRows(
       produce((draft) => {
-        if (draft.some((row) => row.type === "message" && row.messageID === messageID)) return
+        const current = unwrap(draft)
+        if (current.some((row) => row.type === "message" && row.messageID === messageID)) return
         const pending = isPending(messageID)
         const message = data.session.message.get(sessionID(), messageID)
         const index =
-          message?.type === "compaction" && pending ? queuedStart(draft) : pending ? draft.length : queuedStart(draft)
+          message?.type === "compaction" && pending
+            ? queuedStart(current)
+            : pending
+              ? current.length
+              : queuedStart(current)
         if (!pending) completePrevious(draft, index)
         draft.splice(index, 0, { type: "message", messageID })
       }),
     )
 
-  const appendPart = (ref: PartRef, part: AppendPart) =>
-    setRows(
-      produce((draft) => {
-        if (!hasPart(draft, ref)) {
-          append(draft, ref, part, queuedStart(draft), verbosity())
-          return
-        }
-        if (part.type !== "reasoning" || part.time?.completed === undefined) return
-        const row = draft.find(
-          (row) =>
-            row.type === "group" &&
-            row.kind === "reasoning" &&
-            groupRefs(row).some((item) => item.messageID === ref.messageID && item.partID === ref.partID),
-        )
-        if (row?.type === "group" && row.kind === "reasoning") row.completed = true
+  const appendPart = (ref: PartRef, part: AppendPart) => {
+    if (!shown.has(partKey(ref))) {
+      shown.add(partKey(ref))
+      setRows(produce((draft) => append(draft, ref, part, queuedStart(unwrap(draft)), verbosity())))
+      return
+    }
+    if (part.type !== "reasoning" || part.time?.completed === undefined) return
+    const index = unwrap(rows).findIndex(
+      (row) =>
+        row.type === "group" &&
+        row.kind === "reasoning" &&
+        !row.completed &&
+        groupRefs(row).some((item) => item.messageID === ref.messageID && item.partID === ref.partID),
+    )
+    if (index === -1) return
+    setState(
+      "list",
+      index,
+      produce((row) => {
+        if (row.type === "group") row.completed = true
       }),
     )
+  }
 
   const appendFooter = (messageID: string) =>
     setRows(
       produce((draft) => {
-        if (draft.some((row) => row.type === "assistant-footer" && row.messageID === messageID)) return
-        const index = queuedStart(draft)
+        const current = unwrap(draft)
+        if (current.some((row) => row.type === "assistant-footer" && row.messageID === messageID)) return
+        const index = queuedStart(current)
         completePrevious(draft, index)
         draft.splice(index, 0, { type: "assistant-footer", messageID })
       }),
@@ -233,7 +284,7 @@ export function createSessionRows(
   const removeFooter = (messageID: string) =>
     setRows(
       produce((draft) => {
-        const index = draft.findIndex((row) => row.type === "assistant-footer" && row.messageID === messageID)
+        const index = unwrap(draft).findIndex((row) => row.type === "assistant-footer" && row.messageID === messageID)
         if (index !== -1) draft.splice(index, 1)
       }),
     )
@@ -324,6 +375,10 @@ export function createSessionRows(
   onCleanup(() => subscriptions.forEach((unsubscribe) => unsubscribe()))
 
   return rows
+}
+
+function partKey(ref: PartRef) {
+  return `${ref.messageID}\n${ref.partID}`
 }
 
 function rowKey(row: SessionRow) {
@@ -450,7 +505,7 @@ export function messageBoundaryIDs(rows: SessionRow[], messages: SessionMessageI
   const byID = new Map(messages.map((message) => [message.id, message]))
   const seen = new Set<string>()
   return rows.map((row) => {
-    const id = rowBoundaryMessageID(row, byID)
+    const id = rowBoundaryMessageID(row, (messageID) => byID.get(messageID))
     if (!id || seen.has(id)) return undefined
     seen.add(id)
     return id
@@ -462,9 +517,9 @@ export function sessionRowID(row: SessionRow, boundaryID?: string) {
   if (row.type === "part") return `session-part:${row.ref.messageID}:${row.ref.partID}`
 }
 
-function rowBoundaryMessageID(row: SessionRow, messages: Map<string, SessionMessageInfo>) {
+export function rowBoundaryMessageID(row: SessionRow, messages: (messageID: string) => SessionMessageInfo | undefined) {
   if (row.type === "message") {
-    const message = messages.get(row.messageID)
+    const message = messages(row.messageID)
     if (message?.type === "user" && message.text.trim()) return message.id
     return undefined
   }
@@ -479,7 +534,7 @@ function rowBoundaryMessageID(row: SessionRow, messages: Map<string, SessionMess
             ? row.messageIDs[0]
             : undefined
   if (!messageID) return undefined
-  const message = messages.get(messageID)
+  const message = messages(messageID)
   if (message?.type === "assistant") return message.id
 }
 

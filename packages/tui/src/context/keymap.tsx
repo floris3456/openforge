@@ -363,7 +363,9 @@ function useShortcuts() {
 
 function useShortcut(id: string) {
   const shortcuts = useShortcuts()
-  return () => shortcuts.get(id)
+  // openforge: a memo, so its readers rerun when the shortcut changes and not on every keymap change, which comes
+  // with each key typed.
+  return createMemo(() => shortcuts.get(id))
 }
 
 function useLeaderActive() {

@@ -113,13 +113,13 @@ import {
   cacheReuseDrop,
   completeGroupBoundary,
   createSessionRows,
-  messageBoundaryIDs,
   resolvePart,
   sessionRowID,
   type CacheUsage,
   type PartRef,
   type SessionRow,
 } from "./rows"
+import { createTranscriptBound, rowBoundaryAt } from "./window"
 import { switchLabel } from "../../util/model"
 import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
 import { finishTime, useToday } from "./finish-time"
@@ -193,7 +193,11 @@ export function Session(props: {
   const session = createMemo(() => data.session.get(route.sessionID))
   const messages = () => data.session.message.list(route.sessionID)
   /** The chat's newest check that can be snoozed. */
-  const newestCheck = createMemo(() => messages().flatMap((message) => checkOf(message) ?? []).at(-1))
+  const newestCheck = createMemo(() =>
+    messages()
+      .flatMap((message) => checkOf(message) ?? [])
+      .at(-1),
+  )
   const messageIndexes = createMemo(() => new Map(messages().map((message, index) => [message.id, index])))
   const legacy = createMemo(() => SessionTurn.legacy(messages()))
   const messagesBeforeRevert = () => {
@@ -339,7 +343,6 @@ export function Session(props: {
     // A scroll-triggered history load joins this boundary load instead of publishing its own page.
     () => pinAbove(),
   )
-  const boundaries = createMemo(() => messageBoundaryIDs(rows, messages()))
   const anchors = createTimelineAnchors()
   const [navigationMessage, setNavigationMessage] = createSignal<string>()
   const [navigationSlack, setNavigationSlack] = createSignal(0)
@@ -479,6 +482,16 @@ export function Session(props: {
   )
   const visibleEnd = createMemo(() => Math.max(hidden(), Math.min(visibleRowsEnd() ?? rows.length, rows.length)))
   const visibleRows = createMemo(() => rows.slice(hidden(), visibleEnd()))
+  createTranscriptBound({
+    sessionID: () => route.sessionID,
+    atBottom: () =>
+      !awayFromBottom() &&
+      hiddenRows() === undefined &&
+      visibleRowsEnd() === undefined &&
+      !firstJump() &&
+      !navigationMessage() &&
+      !navigationSlack(),
+  })
   const prependHistory = createHistoryPrepend({
     sessionID: () => route.sessionID,
     more: (id) => data.session.message.more(id),
@@ -983,7 +996,12 @@ export function Session(props: {
       },
     )
   })
-  const findIndex = createMemo(() => Math.max(0, findList().findIndex((match) => sameFindMatch(match, findSelected()))))
+  const findIndex = createMemo(() =>
+    Math.max(
+      0,
+      findList().findIndex((match) => sameFindMatch(match, findSelected())),
+    ),
+  )
   const findCurrent = () => findList()[findIndex()]
   // The match a reveal is waiting for, and where a part last rendered the current match.
   let findSeek: FindMatch | undefined
@@ -1805,7 +1823,9 @@ export function Session(props: {
                     <SessionRowView
                       row={row}
                       message={(messageID) => data.session.message.get(route.sessionID, messageID)}
-                      boundaryID={boundaries()[index() + hidden()]}
+                      boundaryID={rowBoundaryAt(rows, index() + hidden(), (messageID) =>
+                        data.session.message.get(route.sessionID, messageID),
+                      )}
                     />
                   )}
                 </For>
@@ -2160,9 +2180,10 @@ function BackgroundToolHint(props: { messages: SessionMessageInfo[] }) {
   const shortcut = Keymap.useShortcut("session.background")
   const running = createMemo(() => {
     if (!shortcut()) return
-    const current = props.messages.findLast(
-      (message): message is SessionMessageAssistant => message.type === "assistant" && !message.time.completed,
-    )
+    // openforge: only the newest step can run, so the search stops there instead of reading every message of a
+    // chat whose steps have all finished.
+    const latest = props.messages.findLast((message) => message.type === "assistant")
+    const current = latest?.type === "assistant" && !latest.time.completed ? latest : undefined
     const part = current?.content.find((part): part is SessionMessageAssistantTool => {
       if (part.type !== "tool" || part.state.status !== "running") return false
       return canonicalToolName(part.name) === "shell"
@@ -3526,9 +3547,7 @@ function Read(props: ToolProps) {
       <For each={loaded()}>
         {(filepath) => (
           <box paddingLeft={3}>
-            <text fg={theme.text.muted}>
-              ↳ Loaded {pathFormatter.format(filepath)}
-            </text>
+            <text fg={theme.text.muted}>↳ Loaded {pathFormatter.format(filepath)}</text>
           </box>
         )}
       </For>

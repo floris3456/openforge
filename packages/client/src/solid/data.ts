@@ -2391,6 +2391,29 @@ export function createData(config: CreateDataInput) {
         more(sessionID: string) {
           return store.session.messageCursor[sessionID] !== undefined
         },
+        /**
+         * openforge: keeps only the newest `keep` messages and the cursor to the ones before them, as a first read
+         * leaves a transcript, so a client open on a long chat for days holds no more than a new one. The older
+         * messages load again through loadMore. Nothing changes while a read of the transcript runs, or when `when`
+         * says no once the newest page is in.
+         */
+        async trim(sessionID: string, keep: number, options?: { when?: () => boolean }) {
+          const busy = () => messageLoads.has(sessionID) || sync.pending(`session.message:${sessionID}`)
+          if (busy() || !anchored.has(sessionID)) return
+          const started = deletionEpoch
+          const page = await api().message.list({ sessionID, limit: keep, order: "desc" })
+          if ((deletedAt.get(sessionID) ?? 0) > started || busy() || options?.when?.() === false) return
+          const oldest = page.data.at(-1)
+          const held = store.session.message[sessionID] ?? []
+          const at = oldest ? held.findIndex((item) => item.id === oldest.id) : -1
+          if (at <= 0 || !page.cursor.next) return
+          const messages = held.slice(at)
+          batch(() => {
+            messageIndex.set(sessionID, new Map(messages.map((item, index) => [item.id, index])))
+            setStore("session", "message", sessionID, messages)
+            setStore("session", "messageCursor", sessionID, page.cursor.next ?? undefined)
+          })
+        },
         loading(sessionID: string) {
           return store.session.messageLoading[sessionID] ?? false
         },

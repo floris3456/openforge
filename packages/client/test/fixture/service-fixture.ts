@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { mkdtemp, rename, rm } from "node:fs/promises"
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { waitForExit } from "./service-timing"
@@ -10,9 +10,46 @@ export const catchesSigterm = process.platform !== "win32"
 export const stopSignal = catchesSigterm ? "SIGTERM" : undefined
 export const stoppedExitCode = catchesSigterm ? 0 : 1
 
+/** Every fixture of this test run, for {@link leftovers}. */
+const fixtures = new Set<{ readonly registration: string; pids?: readonly number[] }>()
+
+/**
+ * The fixture services of this test run that still run, after every test disposed its fixture: a test that leaves one
+ * behind leaves a process on the machine that ran the suite.
+ */
+export async function leftovers() {
+  const pids = await Promise.all(
+    [...fixtures].map(async (fixture) => fixture.pids ?? (await recorded(fixture.registration))),
+  )
+  return pids.flat().filter((pid) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  })
+}
+
+/** The pids of the fixture services started for `registration`, each recorded by the service itself. */
+const recorded = async (registration: string) =>
+  (
+    await Bun.file(registration + ".pids")
+      .text()
+      .catch(() => "")
+  )
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map(Number)
+
 export async function serviceFixture() {
   const directory = await mkdtemp(join(tmpdir(), "opencode-client-service-"))
   const registration = join(directory, "service.json")
+  // Its services end when this test run is gone, also when it was killed before disposing them.
+  await writeFile(join(directory, "runner"), String(process.pid))
+  const entry: { readonly registration: string; pids?: readonly number[] } = { registration }
+  fixtures.add(entry)
   const processes: Bun.Subprocess[] = []
   const pids = new Set<number>()
   const starts = async () =>
@@ -85,8 +122,10 @@ export async function serviceFixture() {
       throw new Error(`Timed out waiting for ${file}`)
     },
     async [Symbol.asyncDispose]() {
-      // Include detached contenders that never registered, even when an assertion fails.
-      for (const pid of await starts()) pids.add(pid)
+      // Every service it started, tracked or not: detached contenders that never registered, and services a test
+      // started through `ensure` and failed before tracking.
+      entry.pids = await recorded(registration)
+      for (const pid of [...(await starts()), ...entry.pids]) pids.add(pid)
       await Promise.all([
         ...processes.map(async (subprocess) => {
           subprocess.kill("SIGTERM")

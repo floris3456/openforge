@@ -73,7 +73,14 @@ const chat = (id: string) =>
     const sessionID = Session.ID.make(id)
     yield* db
       .insert(SessionTable)
-      .values({ id: sessionID, project_id: Project.ID.global, slug: id, directory: "/project", title: id, version: "test" })
+      .values({
+        id: sessionID,
+        project_id: Project.ID.global,
+        slug: id,
+        directory: "/project",
+        title: id,
+        version: "test",
+      })
       .run()
       .pipe(Effect.orDie)
     return { db, sessionID }
@@ -124,20 +131,26 @@ const services = (sessionID: Session.ID, projects?: Layer.Layer<PacerProject.Ser
       Layer.succeed(
         PacerProject.Service,
         PacerProject.Service.of({
-          chat: () => Effect.succeed({ project: PROJECT, headers: { "X-Pacer-Project": PROJECT }, repository: "/project" }),
-          session: () => Effect.succeed({ project: PROJECT, headers: { "X-Pacer-Project": PROJECT }, repository: "/project" }),
+          chat: () =>
+            Effect.succeed({ project: PROJECT, headers: { "X-Pacer-Project": PROJECT }, repository: "/project" }),
+          session: () =>
+            Effect.succeed({ project: PROJECT, headers: { "X-Pacer-Project": PROJECT }, repository: "/project" }),
           headers: () => ({ "X-Pacer-Project": PROJECT }),
         }),
       ),
   )
 
-/** CLIProxyPacer's catalog in the test's hands, with or without review items; PacerModels over it. */
-const catalogs = (reviewItems: boolean) =>
+/**
+ * CLIProxyPacer's catalog in the test's hands, with or without review items, and with or without its task tool reading
+ * one itself (`itemRead`); PacerModels over it.
+ */
+const catalogs = (reviewItems: boolean, itemRead = false) =>
   Effect.gen(function* () {
-    const at = (on: boolean) => catalogOf(true, { tools: true, goals: true, later: true, reviewItems: on })
-    const ref = yield* SubscriptionRef.make<PacerModels.Catalog | undefined>(at(reviewItems))
+    const at = (on: boolean, read = false) =>
+      catalogOf(true, { tools: true, goals: true, later: true, reviewItems: on, itemRead: read })
+    const ref = yield* SubscriptionRef.make<PacerModels.Catalog | undefined>(at(reviewItems, itemRead))
     return {
-      set: (on: boolean) => SubscriptionRef.set(ref, at(on)),
+      set: (on: boolean, read = false) => SubscriptionRef.set(ref, at(on, read)),
       layer: Layer.succeed(
         PacerModels.Service,
         PacerModels.Service.of({
@@ -171,6 +184,16 @@ const BEFORE = {
   plain: "04a44bb4f936974b8686003fc9da46ef81745cba3d01d797635cce1e2929ac44",
   opus: "da32a3bd836b5c4f7b019668f92309f61d1fbb9e51071f1bc984cf21ceb21d45",
   deepseek: "c3521d80111211785ce377ae92f76242e4749483602200d681a8a87edee768c9",
+}
+
+/**
+ * image.show's definitions with review items, as main has them before the task tool reads an item (a822ee1f7a):
+ * against a server without `item_read` the tool is these, byte for byte.
+ */
+const REVIEW = {
+  plain: "361cd560784586f7f4145627338d054c493385b1f72d6f953933926ed90eee62",
+  opus: "ec8e61e1dc3f01009830d8f670f83c6d41fff1a006bdc82f126cb211055442fd",
+  deepseek: "6c70fc00a6f987784fd9d908a45ee88d08228442026279c77c02bee6e73dbe1b",
 }
 
 /** The input fields image.show offers, as registered and as a chat on Opus gets it. */
@@ -221,7 +244,13 @@ const show = Effect.fnUntraced(function* (
   const registry = yield* Tool.Service
   const tool = (yield* registry.list()).find((item) => item.id === "image_show")!
   const result = yield* tool
-    .execute(input, { ...toolIdentity, sessionID: bank.sessionID, id: Tool.CallID.make("call_review"), progress: () => Effect.void, tool: noToolCalls })
+    .execute(input, {
+      ...toolIdentity,
+      sessionID: bank.sessionID,
+      id: Tool.CallID.make("call_review"),
+      progress: () => Effect.void,
+      tool: noToolCalls,
+    })
     .pipe(Effect.provideService(ImageBank.Current, { db: bank.db, sessionID: bank.sessionID, model }), Effect.result)
   if (result._tag === "Failure") return { error: result.failure.message }
   // the list's answer is a plain text
@@ -249,7 +278,10 @@ describe("image.show of a review item", () => {
       cpp.answers.item = (request) =>
         request.path.endsWith("/items/2")
           ? Response.json(itemOf(2, fileOf(afterSha, after, 2400, 1600), fileOf(beforeSha, before, 1200, 800)))
-          : Response.json({ error: { type: "not_found", message: `the latest round of ${TASK} has no item 9` } }, { status: 404 })
+          : Response.json(
+              { error: { type: "not_found", message: `the latest round of ${TASK} has no item 9` } },
+              { status: 404 },
+            )
       const bank = yield* chat("ses_review_show")
       const catalog = yield* catalogs(true)
       yield* registerToolPlugin(ImageTool.Plugin).pipe(
@@ -291,7 +323,9 @@ describe("image.show of a review item", () => {
       // A model without the ruler is told how to read the pixels instead.
       const plain = yield* chat("ses_review_deepseek")
       const deep = yield* show(plain, deepseek, { task: TASK, item: 2 })
-      expect(deep.text).toEndWith("zoom into it by the number on its line; each zoom says which of these pixels it shows.")
+      expect(deep.text).toEndWith(
+        "zoom into it by the number on its line; each zoom says which of these pixels it shows.",
+      )
 
       // No such item: as the server says.
       expect(yield* show(bank, opus, { task: TASK, item: 9 })).toEqual({
@@ -331,7 +365,9 @@ describe("image.show of a review item", () => {
       const refused = (input: Record<string, unknown>) => show(bank, opus, input).pipe(Effect.map((r) => r.error))
       expect(yield* refused({ task: TASK })).toBe("A review item needs its place too: image.show({ task, item }).")
       expect(yield* refused({ task: TASK, item: 1 })).toBe(`Item 1 of task ${TASK} is a decision: it has no picture.`)
-      expect(yield* refused({ task: TASK, item: 2 })).toBe(`Item 2 of task ${TASK} is a text of 42 lines: mark it by its lines.`)
+      expect(yield* refused({ task: TASK, item: 2 })).toBe(
+        `Item 2 of task ${TASK} is a text of 42 lines: mark it by its lines.`,
+      )
       expect(yield* refused({ task: TASK, item: 3, compare: true })).toBe(`Item 3 of task ${TASK} has no comparison.`)
       expect(yield* refused({ task: TASK, item: 3 })).toBe("Item 3's picture is no longer kept by CLIProxyPacer.")
       expect(yield* refused({ task: TASK, item: 4 })).toBe(
@@ -397,7 +433,10 @@ describe("image.show of a review item", () => {
     Effect.gen(function* () {
       const bank = yield* chat("ses_review_with")
       const catalog = yield* catalogs(true)
-      yield* registerToolPlugin(ImageTool.Plugin).pipe(Effect.provide(services(bank.sessionID)), Effect.provide(catalog.layer))
+      yield* registerToolPlugin(ImageTool.Plugin).pipe(
+        Effect.provide(services(bank.sessionID)),
+        Effect.provide(catalog.layer),
+      )
       const offeredNow = yield* fields
       expect(offeredNow.plain).toEqual(["id", "zoom", "task", "item", "compare"])
       expect(offeredNow.opus).toEqual(["id", "zoom", "task", "item", "compare"])
@@ -405,7 +444,7 @@ describe("image.show of a review item", () => {
         "`image.show({ task, item })` shows a review item's picture (`compare: true` its comparison) in its own pixels, the ones the task tool's marks take.",
       )
       const hashes = yield* offered
-      expect([hashes.plain, hashes.opus, hashes.deepseek].some((hash) => Object.values(BEFORE).includes(hash))).toBe(false)
+      expect(hashes).toEqual(REVIEW)
       // The server no longer says so (another one connected): as before; and back.
       yield* catalog.set(false)
       yield* offeredBecomes((now) => now.plain === BEFORE.plain)
@@ -414,5 +453,32 @@ describe("image.show of a review item", () => {
       yield* offeredBecomes((now) => now.plain === hashes.plain)
       expect(yield* offered).toEqual(hashes)
     }).pipe(Effect.scoped),
+  )
+
+  it.live(
+    "when the server's task tool reads an item itself, image.show is as before review items, byte for byte, and asks nothing; against a server from before it reads them as it did",
+    () =>
+      Effect.gen(function* () {
+        const cpp = yield* fakeCpp
+        const started = yield* startTools(endpointOf(cpp.origin))
+        const bank = yield* chat("ses_review_read")
+        const catalog = yield* catalogs(true, true)
+        yield* registerToolPlugin(ImageTool.Plugin).pipe(
+          Effect.provideService(PacerTools.Service, started.tools),
+          Effect.provide(services(bank.sessionID)),
+          Effect.provide(catalog.layer),
+        )
+        expect(yield* offered).toEqual(BEFORE)
+        expect((yield* fields).plain).toEqual(["id", "zoom"])
+        expect((yield* show(bank, opus, { task: TASK, item: 1 })).text).toBe("This chat has no images yet.")
+        expect(cpp.received.some((request) => request.path.includes("/items/"))).toBe(false)
+        // A server from before connects: image.show reads review items again, as main did; then the new one again.
+        yield* catalog.set(true, false)
+        yield* offeredBecomes((now) => now.plain === REVIEW.plain)
+        expect(yield* offered).toEqual(REVIEW)
+        yield* catalog.set(true, true)
+        yield* offeredBecomes((now) => now.plain === BEFORE.plain)
+        expect(yield* offered).toEqual(BEFORE)
+      }).pipe(Effect.scoped),
   )
 })

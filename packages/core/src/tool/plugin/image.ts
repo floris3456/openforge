@@ -25,7 +25,9 @@ import { PictureRemoved } from "@opencode/util/picture-removed"
 // other: numbered with its line, counted toward the limits. A model whose entry has `zoom` gets the enlarging zoom, with
 // the owner's ruler when the entry has it, and a description of it with its own numbers (spec image-zoom). A review
 // item's picture (`task`, `item`, `compare`; workspace spec agent-notes) only while the connected CLIProxyPacer says it
-// has review items (`pacer.memory.review_items`): without them the tool and its text are as they were before.
+// has review items (`pacer.memory.review_items`) and its task tool does not read them itself (`item_read`, since
+// 2026-12-14: the task tool's answer brings the picture, `PacerToolsPlugin`): otherwise the tool and its text are as
+// they were before review items.
 
 const Pixels = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
@@ -141,13 +143,16 @@ export const Plugin = {
       sessions: Option.getOrUndefined(yield* Effect.serviceOption(Session.Service)),
       projects: Option.getOrUndefined(yield* Effect.serviceOption(PacerProject.Service)),
     }
-    // Whether the connected CLIProxyPacer has review items; a change of it registers the tool again.
+    // Whether image.show reads review items: while the connected CLIProxyPacer has them and its task tool does not read
+    // them itself. A change of either registers the tool again.
     const models = Option.getOrUndefined(yield* Effect.serviceOption(PacerModels.Service))
-    const offers = { review: models ? (yield* models.get())?.pacer?.memory?.reviewItems === true : false }
+    const reads = (memory: { readonly reviewItems: boolean; readonly itemRead: boolean } | undefined) =>
+      memory?.reviewItems === true && memory.itemRead !== true
+    const offers = { review: models ? reads((yield* models.get())?.pacer?.memory) : false }
     if (models)
       yield* models.changes().pipe(
         Stream.runForEach((catalog) => {
-          const review = catalog?.pacer?.memory?.reviewItems === true
+          const review = reads(catalog?.pacer?.memory)
           if (review === offers.review) return Effect.void
           offers.review = review
           return ctx.tool.reload()

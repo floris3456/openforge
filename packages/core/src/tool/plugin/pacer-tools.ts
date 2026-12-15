@@ -6,7 +6,7 @@ import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { PictureRemoved } from "@opencode/util/picture-removed"
 import { isRecord } from "@opencode/util/record"
-import { Effect, Stream } from "effect"
+import { Effect, Option, Schema, Stream } from "effect"
 import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { ImageBank } from "../../image/bank.js"
@@ -130,6 +130,27 @@ export const Plugin = {
       return sent
     })
 
+    /** A picture CPP names by its hash: from the chat's own store when it holds it, else CPP's; or why not. */
+    const picture = Effect.fnUntraced(function* (named: { readonly sha256: string; readonly name: string }) {
+      const chat = yield* ImageBank.Current
+      const held = chat ? yield* SessionBlob.read(chat.db, named.sha256) : undefined
+      const bytes = held
+        ? { bytes: held.data, mime: held.mime }
+        : yield* calls.download(named.sha256).pipe(Effect.option, Effect.map(Option.getOrUndefined))
+      if (!bytes) return { said: [`(${named.name}: CLIProxyPacer no longer keeps its picture.)`], file: [] }
+      return {
+        said: [],
+        file: [
+          {
+            type: "file" as const,
+            uri: `data:${bytes.mime};base64,${Buffer.from(bytes.bytes).toString("base64")}`,
+            mime: bytes.mime,
+            name: named.name,
+          },
+        ],
+      }
+    })
+
     const state = { known: yield* calls.known() }
     yield* calls.knownChanges().pipe(
       Stream.runForEach((known) => {
@@ -222,13 +243,30 @@ export const Plugin = {
                   MemoryTask.promotion(name, args) && typeof answer.metadata.title !== "string"
                     ? MemoryTask.promotedTitle(answer.data, args.id)
                     : undefined
-                return { content: answer.text, metadata: title ? { ...answer.metadata, title } : answer.metadata }
+                const metadata = title ? { ...answer.metadata, title } : answer.metadata
+                // The pictures an answer names (a review item the task tool read) arrive as images of the chat, after
+                // its text, so a zoom takes them by their numbers as any other.
+                const pictures = Option.getOrUndefined(decodePictures(answer.metadata.pictures)) ?? []
+                if (pictures.length === 0) return { content: answer.text, metadata }
+                const shown = yield* Effect.forEach(pictures, picture)
+                return {
+                  content: [
+                    { type: "text" as const, text: [answer.text, ...shown.flatMap((one) => one.said)].join("\n") },
+                    ...shown.flatMap((one) => one.file),
+                  ],
+                  metadata,
+                }
               }),
           })
       })
       .pipe(Effect.orDie)
   }),
 }
+
+/** The pictures a CPP tool's answer names in its metadata, to show after its text. */
+const decodePictures = Schema.decodeUnknownOption(
+  Schema.Array(Schema.Struct({ sha256: Schema.String, name: Schema.String })),
+)
 
 /** The values of the first subject argument the call holds, a string or a list's strings; `*` when it holds none. */
 function subject(args: Readonly<Record<string, unknown>>, names: ReadonlyArray<string>) {

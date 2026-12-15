@@ -575,7 +575,7 @@ export const layer = Layer.effect(
       const answer = yield* http
         .post(`/pacer/v1/tools/${encodeURIComponent(input.name)}`, input.args, CallAnswer, {
           timeout: CALL_TIMEOUT,
-          headers: PacerHeaders.chat(input),
+          headers: { ...PacerHeaders.chat(input), ...PacerHeaders.SHOWS },
         })
         .pipe(
           Effect.mapError((error) => {

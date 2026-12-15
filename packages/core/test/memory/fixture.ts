@@ -45,7 +45,8 @@ export const catalogOf = (
    * `prompt`: whether the server answers prompts; `summary`: whether its start takes a summary; `plans`: whether its
    * tasks are plans; `tools`: whether it serves the memory tools and memory's texts; as the small server says when
    * left out; `goals`: whether it has goals; `later`: whether it has the task system's later items; `reviewItems`:
-   * whether it has agents' notes on review items (`image.show({ task, item })`); `stepItems`: whether a step takes items
+   * whether it has agents' notes on review items (`image.show({ task, item })`); `itemRead`: whether its task tool reads
+   * one item itself (`task({ id, item })`, and image.show drops its review fields); `stepItems`: whether a step takes items
    * and holds rounds of its own; `reviewOwed`: whether it says what a lead owes its helper's rounds (`GET …/owed`);
    * `inspect`: whether it has the reads of
    * other projects (`openforge cpp`); `identities`: whether it keeps agents' identities (`/identity`); `badges`: whether
@@ -63,6 +64,7 @@ export const catalogOf = (
     readonly goals?: boolean
     readonly later?: boolean
     readonly reviewItems?: boolean
+    readonly itemRead?: boolean
     readonly stepItems?: boolean
     readonly reviewOwed?: boolean
     readonly inspect?: boolean
@@ -109,6 +111,7 @@ export const catalogOf = (
                   goals: options.goals ?? false,
                   later: options.later ?? false,
                   reviewItems: options.reviewItems ?? false,
+                  itemRead: options.itemRead ?? false,
                   stepItems: options.stepItems ?? false,
                   reviewOwed: options.reviewOwed ?? false,
                   inspect: options.inspect ?? false,

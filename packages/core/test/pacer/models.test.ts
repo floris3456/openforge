@@ -542,6 +542,7 @@ describe("PacerModels", () => {
             goals: false,
             later: false,
             reviewItems: false,
+            itemRead: false,
             stepItems: false,
             reviewOwed: false,
             inspect: false,
@@ -596,6 +597,14 @@ describe("PacerModels", () => {
         expect((yield* told({ ...block, embedding: null, review_items: true }))?.pacer?.memory).toMatchObject({
           later: false,
           reviewItems: true,
+        })
+        // A server whose task tool reads one review item itself says so (workspace spec agent-notes, change of
+        // 2026-12-14).
+        expect(
+          (yield* told({ ...block, embedding: null, review_items: true, item_read: true }))?.pacer?.memory,
+        ).toMatchObject({
+          reviewItems: true,
+          itemRead: true,
         })
         // A server whose steps take items and hold rounds of their own says so (workspace spec picture-hand-ins,
         // section 5).

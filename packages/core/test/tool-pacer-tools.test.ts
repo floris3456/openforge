@@ -889,6 +889,49 @@ describe("PacerToolsPlugin files", () => {
     }),
   )
 
+  it.effect("shows the pictures an answer names after its text, from CPP by hash, and says it shows them", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ list: taskList })
+      const after = sha(png)
+      h.cpp.files.set(after, { bytes: png, type: "image/png" })
+      const gone = "f".repeat(64)
+      const text = "Task t1's item 1, after.png: picture 1×1."
+      h.cpp.answers.call = () =>
+        Response.json({
+          text,
+          data: [],
+          error: null,
+          metadata: { item: 1, pictures: [{ sha256: after, name: "task t1 item 1, after.png" }] },
+        })
+      expect(yield* h.run("task", { id: "t1", item: 1 })).toEqual({
+        status: "completed",
+        content: [
+          { type: "text", text },
+          {
+            type: "file",
+            uri: `data:image/png;base64,${png.toString("base64")}`,
+            mime: "image/png",
+            name: "task t1 item 1, after.png",
+          },
+        ],
+        metadata: { item: 1, pictures: [{ sha256: after, name: "task t1 item 1, after.png" }] },
+      })
+      // CPP is told the call's answer may name pictures to show.
+      expect(h.cpp.calls()[0]!.headers.get("x-pacer-shows")).toBe("pictures")
+      expect(h.cpp.uploads.filter((one) => one.method === "GET").map((one) => one.sha256)).toEqual([after])
+      // One CPP no longer keeps is said after the text; the call still answers.
+      h.cpp.answers.call = () =>
+        Response.json({ text, data: [], error: null, metadata: { pictures: [{ sha256: gone, name: "gone.png" }] } })
+      expect(yield* h.run("task", { id: "t1", item: 1 })).toMatchObject({
+        status: "completed",
+        content: [{ type: "text", text: `${text}\n(gone.png: CLIProxyPacer no longer keeps its picture.)` }],
+      })
+      // An answer that names none, or names them in another shape, is its text alone.
+      h.cpp.answers.call = () => Response.json({ text, data: [], error: null, metadata: { pictures: "no" } })
+      expect((yield* h.run("task", { id: "t1" })).content).toEqual([{ type: "text", text }])
+    }),
+  )
+
   it.effect("answers a missing file, and one that is not a picture or is too big, without calling the tool", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()

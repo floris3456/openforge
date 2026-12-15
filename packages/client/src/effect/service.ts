@@ -100,8 +100,10 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
       const check = unanswered(timeouts, info, timing)
       timeouts = check.state
       if (!check.stop) {
-        if (check.state.count === 1)
+        if (check.state.count === 1) {
           yield* Effect.logInfo("Background service does not answer yet; waiting for it", { pid: info.pid })
+          options.onWait?.(info.pid, timing.unresponsiveLimit)
+        }
         return Option.none()
       }
       yield* announce("missing")

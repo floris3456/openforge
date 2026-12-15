@@ -67,6 +67,10 @@ export default Runtime.handler(Commands, (input) =>
             : "Starting background server...\n",
         )
       },
+      onWait: (pid, limit) =>
+        process.stderr.write(
+          `The background server (pid ${pid}) does not answer yet; waiting for it, at most ${limit / 1_000} s...\n`,
+        ),
     }).pipe(
       Effect.tapError(() =>
         Effect.promise(() => preflight.fail(`${Product.name} update could not start the new background service`)),

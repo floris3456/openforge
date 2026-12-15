@@ -242,6 +242,7 @@ test("waits for a registered service that stalls, without stopping it or startin
   const original = await Bun.file(registration).json()
 
   const starts: EnsureReason[] = []
+  const waits: string[] = []
   const endpoint = await run(
     ensure(
       {
@@ -249,6 +250,7 @@ test("waits for a registered service that stalls, without stopping it or startin
         version: "test",
         command: fixture.command("environment"),
         onStart: (reason) => starts.push(reason),
+        onWait: (pid, limit) => waits.push(`${pid} ${limit}`),
       },
       { unresponsiveLimit: 5_000 },
     ),
@@ -259,6 +261,7 @@ test("waits for a registered service that stalls, without stopping it or startin
   expect(existing.exitCode).toBe(null)
   expect(await fixture.signal()).toBeUndefined()
   expect(starts).toEqual([])
+  expect(waits).toEqual([`${original.pid} 5000`])
   expect(await Bun.file(registration + ".start-reason").exists()).toBe(false)
   expect((await Bun.file(registration).json()).pid).toBe(original.pid)
 })

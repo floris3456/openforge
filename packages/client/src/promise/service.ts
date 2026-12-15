@@ -69,6 +69,7 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
         const check = unanswered(timeouts, registration.info, timing)
         timeouts = check.state
         if (!check.stop) {
+          if (check.state.count === 1) options.onWait?.(registration.info.pid, timing.unresponsiveLimit)
           await delay(timing.pollInterval)
           continue
         }

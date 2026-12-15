@@ -76,7 +76,7 @@ const collected = async () => {
   const before = lines.filter((line) => line.gc).length
   const sampled = lines.findLast((line) => line.sample)
   writeFileSync(`${lagLog}.gc`, "")
-  for (let i = 0; i < 50 && existsSync(`${lagLog}.gc`); i++) await sleep(100)
+  for (let i = 0; i < 300 && existsSync(`${lagLog}.gc`); i++) await sleep(100)
   await sleep(200)
   const line = (await lagLines()).filter((item) => item.gc)[before]
   // Resident memory as the process had it, and after a full collection.

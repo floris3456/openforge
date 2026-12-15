@@ -26,7 +26,10 @@ export function createTranscriptBound(input: {
   let trimming = false
   createEffect(() => {
     const sessionID = input.sessionID()
-    if (trimming || data.session.message.list(sessionID).length <= keep * 2 || !input.atBottom()) return
+    // Both read first: a run that returns before reading them would not run again when they change.
+    const held = data.session.message.list(sessionID).length
+    const atBottom = input.atBottom()
+    if (trimming || held <= keep * 2 || !atBottom) return
     trimming = true
     void data.session.message
       .trim(sessionID, keep, { when: () => input.sessionID() === sessionID && input.atBottom() })

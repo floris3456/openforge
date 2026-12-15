@@ -2,11 +2,11 @@
 // each judged against budgets set from the same tree's short chat. It passes when every tree named with --expect
 // pass passes, and every tree named with --expect fail fails.
 //
-// Each round, for each tree:
+// Each round, for each tree, each run in a fresh home with its own copy:
 // - short: the short copy, whole transcript loaded, one measured turn (drive.ts --all): the reference;
 // - bottom: the full copy, whole transcript loaded, back at the bottom, one measured turn;
 // - top: the full copy, whole transcript loaded and the reader left at the top, one measured turn;
-// - long: a fresh home with the full copy, whole transcript loaded, back at the bottom, then a turn of --long quick
+// - long: the full copy, whole transcript loaded, back at the bottom, then a turn of --long quick
 //   steps, then one measured turn; its memory is read after a full collection.
 //
 // Budgets for bottom, top and long, against the tree's short runs (medians over the rounds):
@@ -16,8 +16,8 @@
 // - long only: the JS heap after a full collection at most 60 MB over a fresh window's.
 //
 // Usage: bun bench.ts <root> <out> --tree <label>=<source tree>=<pass|fail> ... [--rounds N] [--long N]
-//   homes "short" and "full" (home.sh) must exist with their services on 47640 and 47610; the fake model on 47611.
-import { mkdirSync, writeFileSync } from "node:fs"
+//   The copies are <root>/data/chat-0.02.json and chat-1.json (prep.ts); the fake model runs on 47611.
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 const [root, out] = process.argv.slice(2) as [string, string]
@@ -51,40 +51,29 @@ const run = async (cmd: string[], env: Record<string, string> = {}) => {
   await proc.exited
   return text
 }
-const drive = async (tree: (typeof trees)[number], name: string, port: number, dir: string, args: string[]) => {
-  await run([bun, path.join(root, "lc/drive.ts"), root, name, String(port), dir, ...args], { TUI_SRC: tree.source })
+
+let nextPort = 47700
+const openforge = path.join(root, "rel/0.0.131/openforge")
+// Each run in a home of its own, made from the copy: a run's turns add to its chat.
+const drive = async (tree: (typeof trees)[number], chat: string, dir: string, args: string[]) => {
+  const name = `bench-${path.basename(dir)}-${Date.now()}`
+  const port = String(nextPort++)
+  await run([path.join(root, "lc/home.sh"), root, name, openforge, port, "47611", path.join(root, "data", chat)])
+  await run([bun, path.join(root, "lc/drive.ts"), root, name, port, dir, ...args], { TUI_SRC: tree.source })
+  await run([path.join(root, "iso"), path.join(root, "homes", name), openforge, "service", "stop"])
+  rmSync(path.join(root, "homes", name), { recursive: true, force: true })
   return (await Bun.file(path.join(dir, "result.json")).json()) as Result
 }
 
-let nextPort = 47700
 const results: Record<string, Record<string, Result[]>> = {}
 for (let round = 1; round <= rounds; round++) {
   for (const tree of trees) {
     const mine = (results[tree.label] ??= {})
     const at = (scenario: string) => path.join(out, `${tree.label}-${scenario}-${round}`)
-    ;(mine.short ??= []).push(await drive(tree, "short", 47640, at("short"), ["--all"]))
-    ;(mine.bottom ??= []).push(await drive(tree, "full", 47610, at("bottom"), ["--all"]))
-    ;(mine.top ??= []).push(await drive(tree, "full", 47610, at("top"), ["--all", "--stay"]))
-    // A home of its own: the long turn adds hundreds of messages to the chat.
-    const name = `long-${tree.label}-${round}-${Date.now()}`
-    const port = nextPort++
-    await run([
-      path.join(root, "lc/home.sh"),
-      root,
-      name,
-      path.join(root, "rel/0.0.131/openforge"),
-      String(port),
-      "47611",
-      path.join(root, "data/chat-1.json"),
-    ])
-    ;(mine.long ??= []).push(await drive(tree, name, port, at("long"), ["--all", "--long", String(long)]))
-    await run([
-      path.join(root, "iso"),
-      path.join(root, "homes", name),
-      path.join(root, "rel/0.0.131/openforge"),
-      "service",
-      "stop",
-    ])
+    ;(mine.short ??= []).push(await drive(tree, "chat-0.02.json", at("short"), ["--all"]))
+    ;(mine.bottom ??= []).push(await drive(tree, "chat-1.json", at("bottom"), ["--all"]))
+    ;(mine.top ??= []).push(await drive(tree, "chat-1.json", at("top"), ["--all", "--stay"]))
+    ;(mine.long ??= []).push(await drive(tree, "chat-1.json", at("long"), ["--all", "--long", String(long)]))
     console.log(`round ${round} ${tree.label}: ${JSON.stringify(summary(tree.label))}`)
   }
 }

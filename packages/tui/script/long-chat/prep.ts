@@ -5,7 +5,7 @@
 const [source, fraction, out] = process.argv.slice(2)
 const exported = await Bun.file(source!).json()
 const data = exported.data ?? exported
-const messages: { type: string; model?: unknown }[] = data.messages
+const messages: { type: string; model?: unknown; content?: unknown }[] = data.messages
 const wanted = Math.max(1, Math.floor(messages.length * Number(fraction)))
 const idle = messages.findIndex((message, index) => index >= wanted - 1 && message.type === "idle")
 const kept = messages.slice(0, idle === -1 ? messages.length : idle + 1)
@@ -16,12 +16,5 @@ const result = {
   messages: kept.map((message) => ("model" in message ? { ...message, model: fake } : message)),
 }
 await Bun.write(out!, JSON.stringify(result))
-const parts = kept.reduce(
-  (sum, message) =>
-    sum +
-    (Array.isArray((message as { content?: unknown[] }).content)
-      ? (message as { content: unknown[] }).content.length
-      : 0),
-  0,
-)
+const parts = kept.reduce((sum, message) => sum + (Array.isArray(message.content) ? message.content.length : 0), 0)
 console.log(JSON.stringify({ messages: kept.length, of: messages.length, parts, bytes: Bun.file(out!).size }))

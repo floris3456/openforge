@@ -1,6 +1,8 @@
 // A fake OpenAI-compatible model that keeps a chat busy the way a working agent does: each step streams reasoning and
 // text at a steady rate, then calls the shell tool, until the turn has taken `[steps N]` steps (from the latest user
-// message, 8 by default); the last step only replies. Requests without `stream` (titles) are answered at once.
+// message, 8 by default); the last step only replies. With `[fast]` in that message, each step streams a few chunks
+// at once and its command prints about 30 KB, as a long-running chat's tool output does, to grow a transcript
+// quickly. Requests without `stream` (titles) are answered at once.
 // Usage: bun fake-model.ts <port> [chunks per second] [chunks per step]
 const port = Number(process.argv[2])
 const rate = Number(process.argv[3] ?? 25)
@@ -46,12 +48,20 @@ Bun.serve({
     const lastUser = messages.findLastIndex(
       (message) => message.role === "user" && !text(message.content).startsWith("<"),
     )
-    const steps = Number(/\[steps (\d+)\]/.exec(text(messages[lastUser]?.content))?.[1] ?? 8)
+    const prompt = text(messages[lastUser]?.content)
+    const steps = Number(/\[steps (\d+)\]/.exec(prompt)?.[1] ?? 8)
+    const fast = prompt.includes("[fast]")
+    const chunks = fast ? 12 : perStep
     const done = messages.slice(lastUser + 1).filter((message) => message.role === "tool").length
     const shell = body.tools?.map((tool) => tool.function?.name ?? "").find((name) => name.includes("shell"))
     const call =
       shell && done + 1 < steps
-        ? { name: shell, arguments: JSON.stringify({ command: `echo step ${done + 1}` }) }
+        ? {
+            name: shell,
+            arguments: JSON.stringify({
+              command: fast ? `echo step ${done + 1}; yes '${words.join(" ")}' | head -n 280` : `echo step ${done + 1}`,
+            }),
+          }
         : undefined
     const n = ++count
     console.log(JSON.stringify({ n, at: Date.now(), messages: messages.length, steps, done, call: !!call }))
@@ -67,10 +77,10 @@ Bun.serve({
     const stream = new ReadableStream({
       async start(controller) {
         const send = (value: string) => controller.enqueue(new TextEncoder().encode(value))
-        for (let i = 0; i < perStep; i++) {
+        for (let i = 0; i < chunks; i++) {
           const word = `${words[i % words.length]} `
-          send(chunk(i < perStep / 3 ? { reasoning_content: word } : { content: word }, null))
-          await Bun.sleep(1000 / rate)
+          send(chunk(i < chunks / 3 ? { reasoning_content: word } : { content: word }, null))
+          if (!fast) await Bun.sleep(1000 / rate)
         }
         if (call) {
           send(chunk({ tool_calls: [{ index: 0, id: `call_${n}`, type: "function", function: call }] }, null))

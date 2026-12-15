@@ -61,6 +61,37 @@ linuxTest("records a stall of the event loop with what the main thread did", asy
   }
 })
 
+test("names what the main thread ran in a stall", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "openforge-service-recorder-"))
+  const file = path.join(directory, "service-record.log")
+  const stop = ServiceRecorder.watch(file, 200)
+  try {
+    await Bun.sleep(300)
+    spinWithoutYielding(800)
+    const deadline = Date.now() + 10_000
+    const line = await (async () => {
+      while (Date.now() < deadline) {
+        const found = (await readFile(file, "utf8").catch(() => ""))
+          .split("\n")
+          .find((line) => line.includes(` ${process.pid} stalled in: `))
+        if (found) return found
+        await Bun.sleep(50)
+      }
+      throw new Error("no stalled in line")
+    })()
+    expect(line).toMatch(/stalled in: \d+\.\d s, \d+ samples; \d+% /)
+    expect(line).toContain("spinWithoutYielding test/service-recorder.test.ts:")
+  } finally {
+    await stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+function spinWithoutYielding(ms: number) {
+  const end = performance.now() + ms
+  while (performance.now() < end) {}
+}
+
 function cpu(usage: NodeJS.CpuUsage) {
   return usage.user + usage.system
 }

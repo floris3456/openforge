@@ -8,12 +8,22 @@ export * as ServiceRecorder from "./service-recorder"
 import { ServiceRecord } from "@opencode/client/service-record"
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { Worker } from "node:worker_threads"
+import { profile, samplingProfilerStackTraces, startSamplingProfiler, type SamplingProfileStackTraces } from "bun:jsc"
+
+// Bun's runtime has these, its types (1.4.4) not yet: JavaScriptCore's sampling profiler, left running, and the samples
+// it took since the last call.
+declare module "bun:jsc" {
+  function startSamplingProfiler(directory?: string): void
+  function samplingProfilerStackTraces(): SamplingProfileStackTraces
+}
 
 /** Bounded, as every log: past `limit` bytes at a start, only the last `kept` stay. */
 const limit = 1024 * 1024
 const kept = 256 * 1024
 /** How long the event loop may not run before a stall is recorded, unless OPENFORGE_STALL_MS says otherwise. */
 const stallMs = 5_000
+/** How often the samples are taken off the profiler and dropped when no stall came: each take costs, keeping them less. */
+const drainMs = 2_000
 /** Stalls one service records at most, to keep the record bounded while it runs; its next start trims it. */
 const stallLimit = 500
 
@@ -52,8 +62,15 @@ export function begin(registration: string, version: string, reason: string | un
  */
 export function watch(file: string, threshold: number) {
   const beats = new Int32Array(new SharedArrayBuffer(4))
+  const sampled = sample(file, threshold)
   // The loop beats well within the threshold, so a gap between two beats is never a stall.
-  const timer = setInterval(() => Atomics.add(beats, 0, 1), Math.min(250, threshold / 4))
+  const timer = setInterval(
+    () => {
+      Atomics.add(beats, 0, 1)
+      sampled.beat()
+    },
+    Math.min(250, threshold / 4),
+  )
   timer.unref()
   const worker = new Worker(watcher, {
     eval: true,
@@ -72,6 +89,96 @@ export function watch(file: string, threshold: number) {
     clearInterval(timer)
     return worker.terminate()
   }
+}
+
+/**
+ * What the main thread ran during each stall, from JavaScriptCore's sampling profiler: its own thread takes the main
+ * thread's stack every 50 ms, also while that thread is stuck in a native call, so a 5 s stall has about 100 samples.
+ * A beat that came `threshold` ms late takes the samples and writes a `stalled in` line naming the stacks the stall's
+ * samples share most; otherwise the samples are taken and dropped every 2 s.
+ * Its cost, measured on the Mac against a service without it, 40 s runs (run/evidence/b0vtwejpw7w2): a start with the
+ * owner's 1.7 GB store, 6 chats resumed and a TUI on a 35,000-message chat, 6.84 s of CPU without and 6.86 s with
+ * (4 runs each, ±0.2 s); a quiet one, 4.16 s both. A sample every 10 ms with the samples taken 4 times a second cost
+ * 0.2 to 0.6 s of those runs.
+ */
+function sample(file: string, threshold: number) {
+  // `profile` leaves its interval (in microseconds) set for the profiler started after it.
+  profile(() => {}, 50_000)
+  startSamplingProfiler()
+  const state = { last: performance.now(), drained: performance.now(), stalls: 0 }
+  return {
+    beat() {
+      const now = performance.now()
+      const late = now - state.last
+      state.last = now
+      if (late < threshold && now - state.drained < drainMs) return
+      state.drained = now
+      const traces = samplingProfilerStackTraces().traces
+      if (late < threshold || state.stalls++ >= stallLimit) return
+      // The samples since the last drain, of which the stall's are the last `late` ms.
+      const end = Math.max(...traces.map((trace) => trace.timestamp))
+      ServiceRecord.write(
+        file,
+        process.pid,
+        "stalled in",
+        stalledIn(
+          traces.filter((trace) => trace.timestamp >= end - late / 1000),
+          late,
+        ),
+      )
+    },
+  }
+}
+
+type Trace = SamplingProfileStackTraces["traces"][number]
+
+/**
+ * The stacks most of a stall's samples share, with their share of the samples. Each stack is its innermost frame, the
+ * call that held the thread, then the next 5 named frames out: the scheduler's and the array methods' own frames say
+ * nothing about which work it was, so they are left out.
+ */
+export function stalledIn(traces: readonly Trace[], late: number) {
+  const stacks = new Map<string, number>()
+  for (const trace of traces) {
+    const [inner, ...outer] = trace.frames
+    const key = [
+      ...(inner ? [inner] : []),
+      ...outer.filter((frame) => frame.name !== "" && !plumbing.has(frame.name)).slice(0, 5),
+    ]
+      .map(
+        (frame) => `${frame.name || "(anonymous)"}${frame.sourceURL ? ` ${place(frame.sourceURL)}:${frame.line}` : ""}`,
+      )
+      .filter((label, index, labels) => label !== labels[index - 1])
+      .join(" < ")
+    stacks.set(key || "(no JavaScript on the stack)", (stacks.get(key) ?? 0) + 1)
+  }
+  const top = [...stacks].sort((a, b) => b[1] - a[1]).slice(0, 3)
+  return (
+    `${(late / 1000).toFixed(1)} s, ${traces.length} samples` +
+    top.map(([stack, count]) => `; ${Math.round((count / Math.max(1, traces.length)) * 100)}% ${stack}`).join("")
+  ).slice(0, 1500)
+}
+
+const plumbing = new Set([
+  "(anonymous)",
+  "runLoop",
+  "evaluate",
+  "runTasks",
+  "afterScheduled",
+  "generatorResume",
+  "next",
+  "forEach",
+  "map",
+  "flatMap",
+  "filter",
+  "reduce",
+  "call",
+  "apply",
+])
+
+/** A source's place, its last two path parts: the package file, or the bundle's chunk in a release. */
+function place(url: string) {
+  return url.split("/").slice(-2).join("/")
 }
 
 /** How the last service before `self` ended, when it left no exit line and no longer runs. */

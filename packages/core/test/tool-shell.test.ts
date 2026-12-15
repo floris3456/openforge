@@ -1780,7 +1780,8 @@ describe("ShellTool", () => {
           expect(content.text).not.toContain("ran")
           const asked = fake.heard[0] as { ask: Record<string, unknown> }
           expect(asked.ask).toMatchObject({ cwd: tmp.path, session: sessionID, lock: "auto", place: "later" })
-          expect(asked.ask.cmd).toEqual([expect.any(String), "-c", "printf ran"])
+          // The shell and the script as the agent gave them, before any sandbox; zsh adds its options before `-c`.
+          expect((asked.ask.cmd as string[]).slice(-2)).toEqual(["-c", "printf ran"])
           expect(asked.ask.project).toEqual(expect.any(String))
         }).pipe(Effect.scoped)
       }),

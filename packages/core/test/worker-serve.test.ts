@@ -218,7 +218,8 @@ describe("worker", () => {
         return true
       },
     })
-    const worker = WorkerServe.make()
+    // Generous answer times: a loaded host's late answer would otherwise let the command run without the service.
+    const worker = WorkerServe.make({ admission: { answer: 30_000, placed: 30_000 } })
     const wire = link()
     const served = worker.connect(wire.end)
     const run = id()

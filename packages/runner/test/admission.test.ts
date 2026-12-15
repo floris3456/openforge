@@ -31,9 +31,13 @@ const admitted = (
     }),
   )
 
+// Generous answer times where a test isn't about them: a loaded host's late answer would otherwise let the command run
+// without the service.
+const patient = { admission: { answer: 30_000, placed: 30_000 } }
+
 describe("admission", () => {
   test("a started command is placed while parked, then runs, and its end is told", async () => {
-    await using host = await served()
+    await using host = await served(patient)
     const socket = path.join(host.path, "admission.sock")
     const marker = path.join(host.path, "ran")
     const parked: boolean[] = []
@@ -85,7 +89,7 @@ describe("admission", () => {
   })
 
   test("a command that isn't a shell's script is parked all the same", async () => {
-    await using host = await served()
+    await using host = await served(patient)
     const socket = path.join(host.path, "admission.sock")
     const marker = path.join(host.path, "ran")
     const parked: boolean[] = []
@@ -114,7 +118,7 @@ describe("admission", () => {
   })
 
   test("a waiting command says why in its output, then runs once started", async () => {
-    await using host = await served()
+    await using host = await served(patient)
     const socket = path.join(host.path, "admission.sock")
     const marker = path.join(host.path, "ran")
     await using _fake = await service(socket, {
@@ -137,7 +141,7 @@ describe("admission", () => {
   })
 
   test("a refused command never runs and ends with the service's code and reason", async () => {
-    await using host = await served()
+    await using host = await served(patient)
     const socket = path.join(host.path, "admission.sock")
     const marker = path.join(host.path, "ran")
     await using fake = await service(socket, {
@@ -151,7 +155,7 @@ describe("admission", () => {
   })
 
   test("a running command the service stops ends with its code", async () => {
-    await using host = await served()
+    await using host = await served(patient)
     const socket = path.join(host.path, "admission.sock")
     await using _fake = await service(socket, {
       onAsk: (asked) => asked.reply(start(9)),
@@ -207,7 +211,7 @@ describe("admission", () => {
 
   test("a service that does not place the command in time lets it run all the same", async () => {
     const warnings: string[] = []
-    await using host = await served({ log: (line) => warnings.push(line), admission: { placed: 100 } })
+    await using host = await served({ log: (line) => warnings.push(line), admission: { answer: 30_000, placed: 100 } })
     const socket = path.join(host.path, "admission.sock")
     await using _fake = await service(socket, { onAsk: (asked) => asked.reply(start(12)), onPlace: () => false })
     const result = await admitted(host.path, host.runner.directory, socket, "echo ran")
@@ -217,7 +221,7 @@ describe("admission", () => {
 
   test("a place the service refuses lets the command run", async () => {
     const warnings: string[] = []
-    await using host = await served({ log: (line) => warnings.push(line) })
+    await using host = await served({ ...patient, log: (line) => warnings.push(line) })
     const socket = path.join(host.path, "admission.sock")
     await using _fake = await service(socket, {
       onAsk: (asked) => asked.reply(start(13)),
@@ -232,7 +236,7 @@ describe("admission", () => {
   })
 
   test("a parked command that is stopped ends without running, and its job ends with the connection", async () => {
-    await using host = await served()
+    await using host = await served(patient)
     const socket = path.join(host.path, "admission.sock")
     const marker = path.join(host.path, "ran")
     await using fake = await service(socket, {

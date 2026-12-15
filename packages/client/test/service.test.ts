@@ -199,7 +199,7 @@ test("evicts an unresponsive registered service before starting its replacement"
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
 
-  expect((await Bun.file(registration + ".requests").text()).trim().split("\n")).toHaveLength(3)
+  expect((await Bun.file(registration + ".requests").text()).trim().split("\n").length).toBeGreaterThanOrEqual(3)
   expect(await existing.exited).toBe(stoppedExitCode)
   expect(replacement.pid).not.toBe(original.pid)
   expect(endpoint.url).toBe(replacement.url)
@@ -220,13 +220,47 @@ test("records why it stops an unresponsive service, and tells its replacement", 
   const record = await Bun.file(join(fixture.directory, "service-record.log")).text()
   expect(record).toMatch(
     new RegExp(
-      `^\\S+ ${original.pid} stopping: unresponsive, 3 health checks unanswered; SIGTERM from pid ${process.pid} \\(`,
+      `^\\S+ ${original.pid} stopping: unresponsive, \\d+ health checks unanswered over (\\d+\\.\\d) s; SIGTERM from pid ${process.pid} \\(`,
       "m",
     ),
   )
+  // Not before the limit the test timing sets (400 ms).
+  expect(
+    Number(new RegExp(`${original.pid} stopping: .* over (\\d+\\.\\d) s`).exec(record)?.[1]),
+  ).toBeGreaterThanOrEqual(0.4)
   expect(await Bun.file(registration + ".start-reason").text()).toStartWith(
     `replaces ${original.pid}, which did not answer; started by pid ${process.pid} (`,
   )
+})
+
+test("waits for a registered service that stalls, without stopping it or starting another", async () => {
+  await using fixture = await serviceFixture()
+  const registration = fixture.registration
+  // Longer than three unanswered checks (3 × 100 ms), shorter than the limit.
+  const existing = fixture.spawn("stalled", "1500")
+  await fixture.waitForFile()
+  const original = await Bun.file(registration).json()
+
+  const starts: EnsureReason[] = []
+  const endpoint = await run(
+    ensure(
+      {
+        file: registration,
+        version: "test",
+        command: fixture.command("environment"),
+        onStart: (reason) => starts.push(reason),
+      },
+      { unresponsiveLimit: 5_000 },
+    ),
+  )
+
+  expect(endpoint.url).toBe(original.url)
+  expect(await Bun.file(registration + ".resumed").exists()).toBe(true)
+  expect(existing.exitCode).toBe(null)
+  expect(await fixture.signal()).toBeUndefined()
+  expect(starts).toEqual([])
+  expect(await Bun.file(registration + ".start-reason").exists()).toBe(false)
+  expect((await Bun.file(registration).json()).pid).toBe(original.pid)
 })
 
 test("records a stop it is asked for, and the reason of a start with none registered", async () => {

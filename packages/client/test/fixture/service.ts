@@ -125,6 +125,13 @@ await writeFile(
 )
 await rename(registration + ".tmp", registration)
 
+// A service that registered and then stalls, as a fresh one under memory pressure does: its event loop does not run,
+// so it accepts no connection, for `delay` ms.
+if (mode === "stalled") {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(delay))
+  await writeFile(registration + ".resumed", "")
+}
+
 async function shutdown(signal?: NodeJS.Signals) {
   if (signal !== undefined) await writeFile(registration + ".signal", signal)
   // A lingering server unregisters on SIGTERM but keeps running, and holds its port, until killed.

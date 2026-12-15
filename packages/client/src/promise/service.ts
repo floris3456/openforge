@@ -5,7 +5,16 @@ import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
 import { ServiceRecord } from "../service-record.js"
-import { decide, fallback, headers, probeResult, same } from "../service-probe.js"
+import {
+  decide,
+  fallback,
+  headers,
+  probeResult,
+  same,
+  unanswered,
+  unresponsive,
+  type Unanswered,
+} from "../service-probe.js"
 
 export * from "../service.js"
 export { fallback, headers }
@@ -30,7 +39,7 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
   const timing = ensureTiming(options)
   const deadline = Date.now() + timing.promiseTimeout
   const pool = contenderPool(timing)
-  let timeouts: { readonly info: Info; readonly count: number } | undefined
+  let timeouts: Unanswered | undefined
   let announced = false
   // Why a contender starts, for the service record: the service it replaces, else whether one was registered.
   let replaced: string | undefined
@@ -57,25 +66,20 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
         throw pool.failure() ?? new Error("Timed out waiting for the background service to start")
       const registration = await registered(options.file, timing.requestTimeout)
       if (registration.timedOut && registration.info !== undefined) {
-        timeouts = {
-          info: registration.info,
-          count: timeouts !== undefined && same(timeouts.info, registration.info) ? timeouts.count + 1 : 1,
+        const check = unanswered(timeouts, registration.info, timing)
+        timeouts = check.state
+        if (!check.stop) {
+          await delay(timing.pollInterval)
+          continue
         }
-        if (timeouts.count >= 3) {
-          announce("missing")
-          console.warn("Background service is unresponsive; recovery cannot preserve persistent terminals")
-          await PtyHandoff.clear(options.file ?? fallback())
-          await terminate(
-            registration.info,
-            options,
-            timing,
-            `unresponsive, ${timeouts.count} health checks unanswered`,
-          )
-          replaced = `replaces ${registration.info.pid}, which did not answer`
-          pool.evict(registration.info.pid)
-          pool.recruitNow()
-          timeouts = undefined
-        }
+        announce("missing")
+        console.warn("Background service is unresponsive; recovery cannot preserve persistent terminals")
+        await PtyHandoff.clear(options.file ?? fallback())
+        await terminate(registration.info, options, timing, unresponsive(check))
+        replaced = `replaces ${registration.info.pid}, which did not answer`
+        pool.evict(registration.info.pid)
+        pool.recruitNow()
+        timeouts = undefined
       } else timeouts = undefined
 
       if (registration.service !== undefined) {

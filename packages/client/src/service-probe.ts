@@ -1,7 +1,7 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import type { DiscoverOptions, Endpoint, Info } from "./service.js"
-import { defaultEnsureTiming } from "./service-timing.js"
+import { defaultEnsureTiming, type EnsureTiming } from "./service-timing.js"
 import { matchesVersion } from "./service-version.js"
 
 // Shared by the Effect and Promise clients. Keep this module free of Effect so the
@@ -33,6 +33,41 @@ export function decide(service: LocalService, options: DiscoverOptions) {
 
 function fail(message: string) {
   return { _tag: "fail" as const, error: new Error(message) }
+}
+
+/** The health checks a registered service left unanswered in a row, since about when. */
+export type Unanswered = { readonly info: Info; readonly count: number; readonly since: number }
+
+/**
+ * After a health check of a registered service went unanswered: whether `ensure()` stops it now. A service whose
+ * process runs is stalled or still starting, so it gets `unresponsiveLimit` of silence (see service-timing.ts)
+ * before it is stopped; one whose process is gone, three checks. Until then the client neither stops it nor starts
+ * another.
+ */
+export function unanswered(previous: Unanswered | undefined, info: Info, timing: EnsureTiming, now = Date.now()) {
+  const since = previous !== undefined && same(previous.info, info) ? previous.since : now - timing.requestTimeout
+  const state = { info, count: previous !== undefined && same(previous.info, info) ? previous.count + 1 : 1, since }
+  const silent = now - since
+  return {
+    state,
+    silent,
+    stop: state.count >= 3 && (!running(info.pid) || silent >= timing.unresponsiveLimit),
+  }
+}
+
+/** Why `ensure()` stops a service that did not answer, for the service record. */
+export function unresponsive(check: { readonly state: Unanswered; readonly silent: number }) {
+  return `unresponsive, ${check.state.count} health checks unanswered over ${(check.silent / 1000).toFixed(1)} s`
+}
+
+function running(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // Another user's process runs too.
+    return error instanceof Error && "code" in error && error.code === "EPERM"
+  }
 }
 
 /**

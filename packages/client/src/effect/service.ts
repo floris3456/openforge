@@ -5,7 +5,16 @@ import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
 import { ServiceRecord } from "../service-record.js"
-import { decide, fallback, headers, probeResult, same } from "../service-probe.js"
+import {
+  decide,
+  fallback,
+  headers,
+  probeResult,
+  same,
+  unanswered,
+  unresponsive,
+  type Unanswered,
+} from "../service-probe.js"
 
 export * from "../service.js"
 export type { ServiceContender } from "../service-contender.js"
@@ -67,7 +76,7 @@ export const incumbent = Effect.fn("service.incumbent")(function* (
 export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOptions = {}) {
   const timing = ensureTiming(options)
   const pool = contenderPool(timing)
-  let timeouts: { readonly info: Info; readonly count: number } | undefined
+  let timeouts: Unanswered | undefined
   let announced = false
   // Why a contender starts, for the service record: the service it replaces, else whether one was registered.
   let replaced: string | undefined
@@ -88,20 +97,21 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
     const info = registration.info
     const service = registration.service
     if (registration.timedOut && info !== undefined) {
-      timeouts = {
-        info,
-        count: timeouts !== undefined && same(timeouts.info, info) ? timeouts.count + 1 : 1,
+      const check = unanswered(timeouts, info, timing)
+      timeouts = check.state
+      if (!check.stop) {
+        if (check.state.count === 1)
+          yield* Effect.logInfo("Background service does not answer yet; waiting for it", { pid: info.pid })
+        return Option.none()
       }
-      if (timeouts.count >= 3) {
-        yield* announce("missing")
-        yield* Effect.logWarning("Background service is unresponsive; recovery cannot preserve persistent terminals")
-        yield* Effect.tryPromise(() => PtyHandoff.clear(options.file ?? fallback()))
-        yield* terminate(info, options, timing, `unresponsive, ${timeouts.count} health checks unanswered`)
-        replaced = `replaces ${info.pid}, which did not answer`
-        pool.evict(info.pid)
-        pool.recruitNow()
-        timeouts = undefined
-      }
+      yield* announce("missing")
+      yield* Effect.logWarning("Background service is unresponsive; recovery cannot preserve persistent terminals")
+      yield* Effect.tryPromise(() => PtyHandoff.clear(options.file ?? fallback()))
+      yield* terminate(info, options, timing, unresponsive(check))
+      replaced = `replaces ${info.pid}, which did not answer`
+      pool.evict(info.pid)
+      pool.recruitNow()
+      timeouts = undefined
     } else timeouts = undefined
     if (service !== undefined) {
       pool.serviceAnswered()

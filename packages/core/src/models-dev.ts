@@ -16,6 +16,7 @@ import { AISDKNative } from "./aisdk-native.js"
 import { Provider } from "./provider.js"
 import { Variant } from "./variant.js"
 import { KV } from "./kv.js"
+import { EventLoop } from "@opencode/ai/route"
 import snapshotText from "./models-dev/snapshot.txt" with { type: "text" }
 import { isV1, toV2 } from "./models-dev/v1.js"
 
@@ -236,105 +237,118 @@ const normalize = Effect.fnUntraced(function* (
       return [[id, ids]]
     }),
   )
-  const snapshots = Object.values(source).flatMap((value) => {
+  const items = Object.values(source).flatMap((value) => {
     const item = Option.getOrUndefined(decodeProvider(value))
-    if (!item || OPENAI_SUBSCRIPTIONS.includes(item.id)) return []
-    const providerID = Provider.ID.make(item.id)
-    // Vertex needs separate handling for location and Express Mode.
-    const prefer = recommended && providerID !== Provider.ID.googleVertex
-    const voices: VoiceModel[] = []
-    const sources = Object.entries(item.models).flatMap(([key, value]) => {
-      const decoded = decodeModel(value)
-      if (Result.isFailure(decoded)) failed.push({ model: `${item.id}/${key}`, issue: decoded.failure })
-      const model = Result.isSuccess(decoded) ? decoded.success : undefined
-      // Translation and streaming models are realtime too, but don't answer in speech or call tools.
-      const api = model?.type === "realtime" ? Object.keys(model.api)[0] : undefined
-      const speaks = model?.modalities.output.some((output) => output.startsWith("audio"))
-      if (model && api && speaks && model.capabilities.tools.supported && model.status !== "deprecated")
-        voices.push({ id: model.id, name: model.name, api, releaseDate: model.release_date })
-      // The fetch already asks for these types, but custom files and v1 catalogs may hold any type.
-      const target = model && TYPES.includes(model.type) && route(providerID, model, unknown, prefer)
-      return model && target ? [{ model, route: target }] : []
-    })
-    if (sources.length === 0) return []
-    // v2 lists APIs per model, so the provider defaults are what most of its models use. A model that
-    // builds its own URL would inherit a provider baseURL, so then every model carries its own instead.
-    const packaged = sources.filter((source) => source.route.package !== undefined)
-    const packageName = mostCommon(packaged.map((source) => source.route.package))
-    if (!packageName) return []
-    const urls = packaged.map((source) => source.route.baseURL)
-    const baseURL = urls.every((url) => url !== undefined) ? mostCommon(urls) : undefined
-    const info = {
-      id: providerID,
-      name: item.name,
-      activation: "auto",
-      package: packageName,
-      ...(baseURL ? { settings: { baseURL } } : {}),
-    } satisfies Provider.Info
-    const ids = new Set(sources.map((source) => source.model.id))
-    const models = sources.flatMap((source) => {
-      const baseCost = cost(source.model.cost)
-      const id = Model.ID.make(source.model.id)
-      const base = modelInfo(providerID, { packageName, baseURL }, id, source, { cost: baseCost })
-      if (source.route.package === undefined) return [base]
-      const variants = Variant.resolve(
-        { ...base, package: source.route.package },
-        Variant.supports(source.model.capabilities.reasoning),
-      )
-      const modes = entries(source.model.experimental?.modes, decodeMode)
-      // Each service tier is a model of its own ("gpt-5.5-fast"), marked as a speed of this one. Only the request
-      // code of an @opencode/ai package knows where a tier goes in the request.
-      const tiers =
-        speeds && !Provider.isAISDK(source.route.package)
-          ? [...(source.model.capabilities.service_tier ?? [])].sort((a, b) => tierRank(a) - tierRank(b))
-          : []
-      const speed = (name: string, tier: string) => ({
-        name: `${source.model.name} ${name.charAt(0).toUpperCase()}${name.slice(1)}`,
-        variants,
-        ...(speeds ? { speed: { base: id, id: name, faster: !SLOWER.has(tier) } } : {}),
-      })
-      return [
-        { ...base, variants },
-        ...tiers.flatMap((tier) => {
-          // "priority" is the tier people know as fast.
-          const name = tier === "priority" && !tiers.includes("fast") ? "fast" : tier
-          const speedID = Model.ID.make(`${source.model.id}-${name}`)
-          if (ids.has(speedID)) return []
-          // Until every tier has a multiplier, a mode for the tier may still carry its price.
-          const mode = modes.find(([key, options]) => (options.service_tier ?? key) === tier)?.[1]
+    return item && !OPENAI_SUBSCRIPTIONS.includes(item.id) ? [item] : []
+  })
+  // The catalog holds about 11,000 models, which took 100-130 ms to normalize on a Mac's performance core and 3.4-5 s
+  // on a starved one (E-cores at background QoS beside 11 busy loops), all that time without the event loop: a
+  // starting service answered nothing for 4.7-5.9 s (run/evidence/b0vtwejpw7w2 in the QuettaForge workspace). So
+  // each model's two passes give the event loop its turns.
+  const turn = EventLoop.turnsFor(items.reduce((count, item) => count + Object.keys(item.models).length, 0))
+  const provider = (item: (typeof items)[number]) =>
+    Effect.gen(function* () {
+      const providerID = Provider.ID.make(item.id)
+      // Vertex needs separate handling for location and Express Mode.
+      const prefer = recommended && providerID !== Provider.ID.googleVertex
+      const voices: VoiceModel[] = []
+      const sources = (yield* Effect.forEach(Object.entries(item.models), ([key, value]) =>
+        Effect.sync(() => {
+          const decoded = decodeModel(value)
+          if (Result.isFailure(decoded)) failed.push({ model: `${item.id}/${key}`, issue: decoded.failure })
+          const model = Result.isSuccess(decoded) ? decoded.success : undefined
+          // Translation and streaming models are realtime too, but don't answer in speech or call tools.
+          const api = model?.type === "realtime" ? Object.keys(model.api)[0] : undefined
+          const speaks = model?.modalities.output.some((output) => output.startsWith("audio"))
+          if (model && api && speaks && model.capabilities.tools.supported && model.status !== "deprecated")
+            voices.push({ id: model.id, name: model.name, api, releaseDate: model.release_date })
+          // The fetch already asks for these types, but custom files and v1 catalogs may hold any type.
+          const target = model && TYPES.includes(model.type) && route(providerID, model, unknown, prefer)
+          return model && target ? [{ model, route: target }] : []
+        }).pipe(Effect.tap(() => turn)),
+      )).flat()
+      if (sources.length === 0) return []
+      // v2 lists APIs per model, so the provider defaults are what most of its models use. A model that
+      // builds its own URL would inherit a provider baseURL, so then every model carries its own instead.
+      const packaged = sources.filter((source) => source.route.package !== undefined)
+      const packageName = mostCommon(packaged.map((source) => source.route.package))
+      if (!packageName) return []
+      const urls = packaged.map((source) => source.route.baseURL)
+      const baseURL = urls.every((url) => url !== undefined) ? mostCommon(urls) : undefined
+      const info = {
+        id: providerID,
+        name: item.name,
+        activation: "auto",
+        package: packageName,
+        ...(baseURL ? { settings: { baseURL } } : {}),
+      } satisfies Provider.Info
+      const ids = new Set(sources.map((source) => source.model.id))
+      const models = (yield* Effect.forEach(sources, (source) =>
+        Effect.sync(() => {
+          const baseCost = cost(source.model.cost)
+          const id = Model.ID.make(source.model.id)
+          const base = modelInfo(providerID, { packageName, baseURL }, id, source, { cost: baseCost })
+          if (source.route.package === undefined) return [base]
+          const variants = Variant.resolve(
+            { ...base, package: source.route.package },
+            Variant.supports(source.model.capabilities.reasoning),
+          )
+          const modes = entries(source.model.experimental?.modes, decodeMode)
+          // Each service tier is a model of its own ("gpt-5.5-fast"), marked as a speed of this one. Only the request
+          // code of an @opencode/ai package knows where a tier goes in the request.
+          const tiers =
+            speeds && !Provider.isAISDK(source.route.package)
+              ? [...(source.model.capabilities.service_tier ?? [])].sort((a, b) => tierRank(a) - tierRank(b))
+              : []
+          const speed = (name: string, tier: string) => ({
+            name: `${source.model.name} ${name.charAt(0).toUpperCase()}${name.slice(1)}`,
+            variants,
+            ...(speeds ? { speed: { base: id, id: name, faster: !SLOWER.has(tier) } } : {}),
+          })
           return [
-            modelInfo(providerID, { packageName, baseURL }, speedID, source, {
-              ...speed(name, tier),
-              cost: modeCost(source.model, baseCost, tier, { cost: mode?.cost }),
-              request: tierRequest(source.route.protocol, tier),
+            { ...base, variants },
+            ...tiers.flatMap((tier) => {
+              // "priority" is the tier people know as fast.
+              const name = tier === "priority" && !tiers.includes("fast") ? "fast" : tier
+              const speedID = Model.ID.make(`${source.model.id}-${name}`)
+              if (ids.has(speedID)) return []
+              // Until every tier has a multiplier, a mode for the tier may still carry its price.
+              const mode = modes.find(([key, options]) => (options.service_tier ?? key) === tier)?.[1]
+              return [
+                modelInfo(providerID, { packageName, baseURL }, speedID, source, {
+                  ...speed(name, tier),
+                  cost: modeCost(source.model, baseCost, tier, { cost: mode?.cost }),
+                  request: tierRequest(source.route.protocol, tier),
+                }),
+              ]
             }),
+            // A mode says how to ask for it itself. models.dev keeps the modes of a service tier for versions that
+            // don't read the tiers, so here they only add what the tiers don't cover, such as OpenAI's "pro".
+            ...modes
+              .filter(([mode, options]) => !tiers.includes(options.service_tier ?? mode))
+              .map(([mode, options]) =>
+                modelInfo(providerID, { packageName, baseURL }, Model.ID.make(`${source.model.id}-${mode}`), source, {
+                  ...(TIERS.includes(mode)
+                    ? speed(mode, mode)
+                    : { name: `${source.model.name} ${mode.charAt(0).toUpperCase()}${mode.slice(1)}`, variants }),
+                  cost: modeCost(source.model, baseCost, mode, options),
+                  request: options,
+                }),
+              ),
           ]
-        }),
-        // A mode says how to ask for it itself. models.dev keeps the modes of a service tier for versions that
-        // don't read the tiers, so here they only add what the tiers don't cover, such as OpenAI's "pro".
-        ...modes
-          .filter(([mode, options]) => !tiers.includes(options.service_tier ?? mode))
-          .map(([mode, options]) =>
-            modelInfo(providerID, { packageName, baseURL }, Model.ID.make(`${source.model.id}-${mode}`), source, {
-              ...(TIERS.includes(mode)
-                ? speed(mode, mode)
-                : { name: `${source.model.name} ${mode.charAt(0).toUpperCase()}${mode.slice(1)}`, variants }),
-              cost: modeCost(source.model, baseCost, mode, options),
-              request: options,
-            }),
-          ),
+        }).pipe(Effect.tap(() => turn)),
+      )).flat()
+      return [
+        {
+          info,
+          models,
+          ...(voices.length > 0 ? { voices } : {}),
+          environment: [...item.env],
+          ...(providerID === Provider.ID.openai && Object.keys(subscriptions).length > 0 ? { subscriptions } : {}),
+        },
       ]
     })
-    return [
-      {
-        info,
-        models,
-        ...(voices.length > 0 ? { voices } : {}),
-        environment: [...item.env],
-        ...(providerID === Provider.ID.openai && Object.keys(subscriptions).length > 0 ? { subscriptions } : {}),
-      },
-    ]
-  })
+  const snapshots = (yield* Effect.forEach(items, provider)).flat()
   if (failed.length > 0)
     yield* Effect.logWarning("Skipped models.dev models that failed to parse", {
       count: failed.length,

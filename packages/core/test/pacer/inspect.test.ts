@@ -287,6 +287,37 @@ describe("PacerInspect", () => {
     }),
   )
 
+  // Until CPP's cloud routes are deployed, its 404 for them says so plainly; the routes' own 404s pass on unchanged.
+  it.live("says a CPP has no cloud sessions yet for its 404 of the routes, and passes their own 404s on", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve((url) =>
+        url.pathname.endsWith("/sessions/cse_gone")
+          ? Response.json({ error: { type: "unknown_session", message: "No session cse_gone." } }, { status: 404 })
+          : url.pathname.endsWith("/environments")
+            ? Response.json({ error: { type: "not_found", message: "not found" } }, { status: 404 })
+            : new Response(null, { status: 404 }),
+      )
+      const [accounts, environments, gone] = yield* withInspect(inspector(cpp.origin, inspecting), (inspect) =>
+        Effect.all([
+          inspect.cloud("accounts"),
+          inspect.cloud("environments?account=a1"),
+          inspect.cloud("sessions/cse_gone"),
+        ]),
+      )
+      const none = {
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { type: "no_cloud", message: PacerInspect.NO_CLOUD } }),
+      }
+      expect([accounts, environments]).toEqual([none, none])
+      expect(PacerInspect.NO_CLOUD).toContain(PacerInspect.CLOUD_SINCE)
+      expect([gone.status, gone.body]).toEqual([
+        404,
+        JSON.stringify({ error: { type: "unknown_session", message: "No session cse_gone." } }),
+      ])
+    }),
+  )
+
   it.live("says when no CPP is set up, and when CPP can't be reached", () =>
     Effect.gen(function* () {
       const none = yield* withInspect(inspector(undefined, inspecting), (inspect) => inspect.relay("projects"))

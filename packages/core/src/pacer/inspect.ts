@@ -1,7 +1,7 @@
 export * as PacerInspect from "./inspect.js"
 
 import { randomBytes, timingSafeEqual } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { PacerEndpoint } from "./endpoint.js"
 import { PacerHttp } from "./http.js"
@@ -102,7 +102,10 @@ export const NO_INSPECTION = "This CLIProxyPacer has no inspection yet."
 export const NO_RULES = "This CLIProxyPacer has no standing rules yet."
 export const NO_POSTS = "This CLIProxyPacer takes no tasks or goals from other projects yet."
 export const NO_DATASETS = "This CLIProxyPacer has no datasets for agents yet."
-export const NO_CLOUD = "This CLIProxyPacer has no Claude cloud sessions yet."
+/** The CLIProxyPacer release that brings cloud sessions. */
+export const CLOUD_SINCE = "next-14"
+export const NO_CLOUD =
+  `This CLIProxyPacer has no Claude cloud sessions yet: they need CLIProxyPacer ${CLOUD_SINCE} or later.`
 
 /** What a route needs of CPP's capabilities, and the refusal of a CPP without it. */
 const NEEDS = {
@@ -142,7 +145,7 @@ export const layer = (options: Options = {}) =>
         // A CPP whose capabilities say memory and not inspection (or not rules, or not posts) is one from before it;
         // unknown capabilities, or none of memory (CPP's memory off: CPP says so itself), go on to CPP.
         const memory = catalog?.pacer?.memory
-        // Cloud sessions are not memory's: CPP's own 404 says it has none.
+        // Cloud sessions are not memory's: a CPP without them answers 404 to the route itself (see `withoutCloud`).
         const named = needs === "cloud" ? undefined : needs
         if (catalog?.pacer === null || (memory && named && !memory[named]))
           return refused(404, NEEDS[needs].type, NEEDS[needs].message)
@@ -156,6 +159,9 @@ export const layer = (options: Options = {}) =>
               ...(answer.headers["x-feed-head"] ? { head: answer.headers["x-feed-head"] } : {}),
               body: answer.body,
             })),
+            Effect.map((answer) =>
+              needs === "cloud" && withoutCloud(answer) ? refused(404, "no_cloud", NO_CLOUD) : answer,
+            ),
             Effect.catch((error) =>
               Effect.gen(function* () {
                 if (error._tag === "PacerHttp.NotSetUp") return refused(503, "not_set_up", NO_CPP)
@@ -197,6 +203,19 @@ export function configured(options: Options = {}) {
 }
 
 export const node = configured()
+
+/** The 404 kinds CPP's cloud routes give; any other 404 is of a CPP that has no such routes. */
+const CLOUD_404 = new Set(["unknown_account", "unknown_session"])
+const decodeKind = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ type: Schema.String }) })),
+)
+
+/** Whether `answer` is a CPP's 404 for a cloud route it doesn't have. */
+function withoutCloud(answer: Answer) {
+  if (answer.status !== 404) return false
+  const said = decodeKind(answer.body)
+  return said._tag === "None" || !CLOUD_404.has(said.value.error.type)
+}
 
 function refused(status: number, type: string, message: string): Answer {
   return { status, contentType: "application/json", body: JSON.stringify({ error: { type, message } }) }

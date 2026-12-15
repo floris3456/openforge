@@ -60,6 +60,38 @@ describe("relay lines", () => {
     }
   })
 
+  test("a relay hears its player go: stdin closed, or quiet after it said it is there", async () => {
+    const stdin = () => {
+      const control = { stream: undefined as unknown as ReadableStreamDefaultController<Uint8Array> }
+      const stream = new ReadableStream<Uint8Array>({ start: (controller) => void (control.stream = controller) })
+      return {
+        stream,
+        say: () => control.stream.enqueue(Buffer.from(Relay.PLAYER_ALIVE)),
+        close: () => control.stream.close(),
+      }
+    }
+    const within = (promise: Promise<string>, ms: number) =>
+      Promise.race([promise, Bun.sleep(ms).then(() => "still there")])
+
+    const closed = stdin()
+    const closedGone = Relay.playerGone(closed.stream, 100)
+    closed.close()
+    expect(await within(closedGone, 1_000)).toBe("closed")
+
+    // A player that said it is there, then nothing, while stdin stays open: as a docker exec whose client ended.
+    const quiet = stdin()
+    const quietGone = Relay.playerGone(quiet.stream, 100)
+    quiet.say()
+    await Bun.sleep(60)
+    quiet.say()
+    expect(await within(quietGone, 60)).toBe("still there")
+    expect(await within(quietGone, 1_000)).toBe("quiet")
+
+    // A player from before the heartbeat says nothing: only the close counts.
+    const old = stdin()
+    expect(await within(Relay.playerGone(old.stream, 100), 400)).toBe("still there")
+  })
+
   test("what is not a relay line reads as none", () => {
     // What a shell startup file on the other machine prints, a line of a newer release, a broken occurrence.
     for (const text of [
@@ -577,6 +609,45 @@ describe("following", () => {
     },
   )
 
+  test.skipIf(process.platform === "win32")("through --via: the player tells its relay it is there", async () => {
+    await using dir = await tmpdir()
+    const bin = path.join(dir.path, ".local", "bin")
+    await mkdir(bin, { recursive: true })
+    // A stand-in relay that keeps what the player writes on its stdin, then ends.
+    await writeFile(
+      path.join(bin, "openforge"),
+      [
+        "#!/bin/sh",
+        `echo '${JSON.stringify({ type: "hello", version: Relay.VERSION })}'`,
+        'read first; read second; echo "$first" > "$HOME/heard"; echo "$second" >> "$HOME/heard"',
+        "exit 3",
+        "",
+      ].join("\n"),
+    )
+    await chmod(path.join(bin, "openforge"), 0o755)
+    const stop = new AbortController()
+    await Follow.remote(
+      {
+        route: { via: ["env", `HOME=${dir.path}`, `PATH=${await tools(dir.path)}`] },
+        label: "the container",
+        desktop: false,
+        verbose: false,
+        aliveMs: 50,
+        soundFile: () => {},
+        sleep: async () => stop.abort(),
+        say: () => {},
+        debug: () => {},
+        following: () => {},
+        occurrence: () => {},
+      },
+      stop.signal,
+    )
+    expect((await Bun.file(path.join(dir.path, "heard")).text()).trim().split("\n")).toEqual([
+      Relay.PLAYER_ALIVE.trim(),
+      Relay.PLAYER_ALIVE.trim(),
+    ])
+  })
+
   test.skipIf(process.platform === "win32")(
     "through --via: no openforge there, another release's lines, a relay gone quiet",
     async () => {
@@ -681,6 +752,50 @@ describe("the command", () => {
       { type: "hello", version: Relay.VERSION },
       { type: "status", text: "No openforge service runs here; waiting for one to start." },
     ])
+    expect(await registrations(dir.path)).toEqual([])
+  })
+
+  test("a player that restarts leaves one relay, though the old relay's stdin stays open", async () => {
+    await using dir = await tmpdir()
+    const relay = () => {
+      const child = Bun.spawn([process.execPath, cli, "notify", "--relay"], {
+        env: isolatedEnv(dir.path, { OPENFORGE_RELAY_QUIET_MS: "500" }),
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const say = () => {
+        child.stdin.write(Relay.PLAYER_ALIVE)
+        void child.stdin.flush()
+      }
+      say()
+      return { child, beats: setInterval(say, 100) }
+    }
+    const running = (child: Bun.Subprocess) => child.exitCode === null && child.signalCode === null
+    const first = relay()
+    const second = { started: undefined as ReturnType<typeof relay> | undefined }
+    try {
+      await within("the first relay's status", async () => {
+        await readUntil(first.child.stdout.getReader(), { text: "" }, (text) => text.includes('"status"'))
+      })
+      // The player restarts: the first relay hears no more from it, but its stdin is never closed.
+      clearInterval(first.beats)
+      second.started = relay()
+      await within("the first relay's end", async () => void (await first.child.exited))
+      await Bun.sleep(700)
+      expect([running(first.child), running(second.started.child)]).toEqual([false, true])
+      expect(first.child.exitCode).toBe(0)
+      clearInterval(second.started.beats)
+      second.started.child.stdin.end()
+      await within("the second relay's end", async () => void (await second.started!.child.exited))
+    } finally {
+      clearInterval(first.beats)
+      if (second.started) clearInterval(second.started.beats)
+      first.child.kill("SIGKILL")
+      second.started?.child.kill("SIGKILL")
+      expect(stopLeftovers(dir.path)).toEqual([])
+    }
+    expect(await new Response(first.child.stderr).text()).toBe("")
     expect(await registrations(dir.path)).toEqual([])
   })
 

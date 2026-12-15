@@ -16,6 +16,7 @@ export type Args = {
   /** Start the background service when none is running. When false, use a standalone server instead. */
   readonly autostart?: boolean
   readonly onStart?: EnsureOptions["onStart"]
+  readonly onWait?: EnsureOptions["onWait"]
 }
 
 export type Resolved = {
@@ -74,8 +75,8 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
     // One that starts during a switch does the same, rather than replace the service the switch started because it
     // runs another version.
     endpoint: switching
-      ? yield* duringSwitch({ ...options, version: undefined, onStart: args.onStart }, switched)
-      : yield* resolveManaged({ ...options, onStart: args.onStart }, mismatch),
+      ? yield* duringSwitch({ ...options, version: undefined, onStart: args.onStart, onWait: args.onWait }, switched)
+      : yield* resolveManaged({ ...options, onStart: args.onStart, onWait: args.onWait }, mismatch),
     service: managedService(options, switched),
   } satisfies Resolved
 })

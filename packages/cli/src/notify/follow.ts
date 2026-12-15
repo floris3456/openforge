@@ -36,6 +36,8 @@ export interface Events {
   readonly occurrence: (occurrence: Attention.Occurrence, test: boolean) => void
   /** How long a connection may stay quiet before it counts as dead; IDLE_MS unless a test shortens it. */
   readonly idleMs?: number
+  /** How often a player tells its relay it is there; Relay.ALIVE_MS unless a test shortens it. */
+  readonly aliveMs?: number
 }
 
 /** Reconnect wait after `failures` failed connections in a row (the first is 1). */
@@ -232,8 +234,17 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
   input.debug(
     `Starting the relay: ${argv.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word}'`)).join(" ")}`,
   )
-  // Its stdin stays open: the relay there stops when it closes. ssh asks for passwords on the terminal itself.
+  // Its stdin stays open: the relay there stops when it closes, or when this stops saying it is there on it. ssh asks
+  // for passwords on the terminal itself.
   const child = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "pipe" })
+  const beat = () => {
+    try {
+      child.stdin.write(Relay.PLAYER_ALIVE)
+      void Promise.resolve(child.stdin.flush()).catch(() => {})
+    } catch {}
+  }
+  beat()
+  const beats = setInterval(beat, input.aliveMs ?? Relay.ALIVE_MS)
   const stop = () => child.kill()
   signal.addEventListener("abort", stop, { once: true })
   const state = { hello: false, following: false, at: 0, last: "", quiet: false, mismatch: "" }
@@ -285,6 +296,7 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
   const code = await child.exited
   await stderr
   clearTimeout(idle.timer)
+  clearInterval(beats)
   signal.removeEventListener("abort", stop)
   const reason =
     state.mismatch ||

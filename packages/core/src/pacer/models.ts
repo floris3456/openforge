@@ -129,6 +129,11 @@ export interface Memory {
    */
   readonly reviewItems: boolean
   /**
+   * Whether the task tool reads one review item itself, `task({ id, item })`, naming its picture for openforge's task
+   * tool to show (workspace spec agent-notes, change of 2026-12-14): `image.show` then drops its review fields.
+   */
+  readonly itemRead: boolean
+  /**
    * Whether a step takes items and holds review rounds of its own (workspace spec `docs/specs/picture-hand-ins.md`,
    * section 5): a helper on a step then hands its pictures in on the step, and `MemoryHandIn` checks that hand-in.
    */
@@ -358,6 +363,7 @@ const MemoryBlock = Schema.Struct({
   goals: Schema.optional(Schema.Unknown),
   later: Schema.optional(Schema.Unknown),
   review_items: Schema.optional(Schema.Unknown),
+  item_read: Schema.optional(Schema.Unknown),
   step_items: Schema.optional(Schema.Unknown),
   review_owed: Schema.optional(Schema.Unknown),
   inspect: Schema.optional(Schema.Unknown),
@@ -563,6 +569,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           goals: memory.goals === true,
           later: memory.later === true,
           reviewItems: memory.review_items === true,
+          itemRead: memory.item_read === true,
           stepItems: memory.step_items === true,
           reviewOwed: memory.review_owed === true,
           inspect: memory.inspect === true,

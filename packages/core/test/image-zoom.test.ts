@@ -594,6 +594,7 @@ const selecting = testEffect(
             cold: () => {},
             call: () => Effect.die(new Error("unused")),
             upload: () => Effect.void,
+            reviewItem: () => Effect.die(new Error("unused")),
             download: () => Effect.die(new Error("unused")),
             known: () => Effect.succeed(new Map()),
             knownChanges: () => Stream.empty,

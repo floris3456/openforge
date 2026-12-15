@@ -494,6 +494,7 @@ const memoryCatalog = (at: number, news: boolean, badges = false, held = false):
       goals: true,
       later: true,
       reviewItems: true,
+      itemRead: false,
       stepItems: false,
       reviewOwed: false,
       inspect: false,

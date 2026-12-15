@@ -1,0 +1,86 @@
+// A fake OpenAI-compatible model that keeps a chat busy the way a working agent does: each step streams reasoning and
+// text at a steady rate, then calls the shell tool, until the turn has taken `[steps N]` steps (from the latest user
+// message, 8 by default); the last step only replies. Requests without `stream` (titles) are answered at once.
+// Usage: bun fake-model.ts <port> [chunks per second] [chunks per step]
+const port = Number(process.argv[2])
+const rate = Number(process.argv[3] ?? 25)
+const perStep = Number(process.argv[4] ?? 60)
+
+type Message = { role?: string; content?: unknown }
+type Body = { messages?: Message[]; tools?: { function?: { name?: string } }[]; stream?: boolean }
+
+const words =
+  "the renderer measures each row again when a part changes so the cost of one frame follows the length of the transcript".split(
+    " ",
+  )
+
+const chunk = (delta: Record<string, unknown>, finish: string | null) =>
+  `data: ${JSON.stringify({
+    id: "fake",
+    object: "chat.completion.chunk",
+    created: Math.floor(Date.now() / 1000),
+    model: "slow",
+    choices: [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: finish }],
+    ...(finish ? { usage: { prompt_tokens: 1000, completion_tokens: perStep, total_tokens: 1000 + perStep } } : {}),
+  })}\n\n`
+
+const text = (content: unknown) =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.map((part) => (typeof part?.text === "string" ? part.text : "")).join(" ")
+      : ""
+
+let count = 0
+Bun.serve({
+  hostname: "127.0.0.1",
+  port,
+  idleTimeout: 0,
+  async fetch(request) {
+    const url = new URL(request.url)
+    if (url.pathname.endsWith("/models"))
+      return Response.json({ object: "list", data: [{ id: "slow", object: "model", owned_by: "fake" }] })
+    if (!url.pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 })
+    const body = (await request.json()) as Body
+    const messages = body.messages ?? []
+    const lastUser = messages.findLastIndex(
+      (message) => message.role === "user" && !text(message.content).startsWith("<"),
+    )
+    const steps = Number(/\[steps (\d+)\]/.exec(text(messages[lastUser]?.content))?.[1] ?? 8)
+    const done = messages.slice(lastUser + 1).filter((message) => message.role === "tool").length
+    const shell = body.tools?.map((tool) => tool.function?.name ?? "").find((name) => name.includes("shell"))
+    const call =
+      shell && done + 1 < steps
+        ? { name: shell, arguments: JSON.stringify({ command: `echo step ${done + 1}` }) }
+        : undefined
+    const n = ++count
+    console.log(JSON.stringify({ n, at: Date.now(), messages: messages.length, steps, done, call: !!call }))
+    if (!body.stream)
+      return Response.json({
+        id: "fake",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "slow",
+        choices: [{ index: 0, message: { role: "assistant", content: "Fake title" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
+      })
+    const stream = new ReadableStream({
+      async start(controller) {
+        const send = (value: string) => controller.enqueue(new TextEncoder().encode(value))
+        for (let i = 0; i < perStep; i++) {
+          const word = `${words[i % words.length]} `
+          send(chunk(i < perStep / 3 ? { reasoning_content: word } : { content: word }, null))
+          await Bun.sleep(1000 / rate)
+        }
+        if (call) {
+          send(chunk({ tool_calls: [{ index: 0, id: `call_${n}`, type: "function", function: call }] }, null))
+          send(chunk({}, "tool_calls"))
+        } else send(chunk({}, "stop"))
+        send("data: [DONE]\n\n")
+        controller.close()
+      },
+    })
+    return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } })
+  },
+})
+console.log(`fake model on 127.0.0.1:${port}`)

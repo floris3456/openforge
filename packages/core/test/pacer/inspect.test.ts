@@ -257,6 +257,36 @@ describe("PacerInspect", () => {
     }),
   )
 
+  // `openforge cpp cloud` (workspace spec claude-cloud-sessions.md): CPP's cloud sessions are under /pacer/v1/cloud/,
+  // not memory's, so no memory capability holds them back; CPP's own answer says whether it has them.
+  it.live("sends cloud sessions' calls under /pacer/v1/cloud/ with the chat's headers, whatever memory offers", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(() => Response.json({ id: "cse_1" }, { status: 201 }))
+      const [listed, started] = yield* withInspect(inspector(cpp.origin, inspecting), (inspect) =>
+        Effect.all([
+          inspect.cloud("accounts"),
+          inspect.cloud(
+            "sessions",
+            { method: "POST", body: { account: "a1", repo: "owner/repo", prompt: "go" } },
+            { "X-Pacer-Session": "ses_1" },
+          ),
+        ]),
+      )
+      expect([listed.status, started.body]).toEqual([201, '{"id":"cse_1"}'])
+      expect(cpp.seen).toEqual([
+        { path: "/pacer/v1/cloud/accounts", authorization: "Bearer inspect-test-key" },
+        { path: "/pacer/v1/cloud/sessions", authorization: "Bearer inspect-test-key" },
+      ])
+      expect(cpp.writes).toEqual([
+        {
+          method: "POST",
+          body: JSON.stringify({ account: "a1", repo: "owner/repo", prompt: "go" }),
+          session: "ses_1",
+        },
+      ])
+    }),
+  )
+
   it.live("says when no CPP is set up, and when CPP can't be reached", () =>
     Effect.gen(function* () {
       const none = yield* withInspect(inspector(undefined, inspecting), (inspect) => inspect.relay("projects"))

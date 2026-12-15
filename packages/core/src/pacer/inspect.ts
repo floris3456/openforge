@@ -16,7 +16,8 @@ import { PacerModels } from "./models.js"
  * Every call carries the headers of the project it comes from, which CPP judges it by: what that project may read of
  * other projects and post into them, as the owner sets it in its settings (the spec's second change of 2026-12-12).
  * `openforge cpp dataset` (workspace spec cpp-cli.md, the Jobs family) reads and adds to CPP's datasets under
- * `/pacer/v1/datasets`, through the same token and headers.
+ * `/pacer/v1/datasets`, through the same token and headers. `openforge cpp cloud` (workspace spec
+ * claude-cloud-sessions.md) drives Claude Code's cloud sessions under CPP's `/pacer/v1/cloud`, the same way.
  */
 
 /** The service's inspection routes: the token opens these and no other. */
@@ -77,6 +78,16 @@ export interface Interface {
     write?: PacerHttp.Write,
     headers?: Readonly<Record<string, string>>,
   ) => Effect.Effect<Answer>
+  /**
+   * One call of CPP's Claude cloud sessions under `/pacer/v1/cloud/` (`openforge cpp cloud`; `path` after it, with its
+   * query): a read, or with `write` a start, a message or a change, sent once, with `headers` naming the project and
+   * chat the call comes from, which CPP records with it. CPP's answer unchanged.
+   */
+  readonly cloud: (
+    path: string,
+    write?: PacerHttp.Write,
+    headers?: Readonly<Record<string, string>>,
+  ) => Effect.Effect<Answer>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerInspect") {}
@@ -91,6 +102,7 @@ export const NO_INSPECTION = "This CLIProxyPacer has no inspection yet."
 export const NO_RULES = "This CLIProxyPacer has no standing rules yet."
 export const NO_POSTS = "This CLIProxyPacer takes no tasks or goals from other projects yet."
 export const NO_DATASETS = "This CLIProxyPacer has no datasets for agents yet."
+export const NO_CLOUD = "This CLIProxyPacer has no Claude cloud sessions yet."
 
 /** What a route needs of CPP's capabilities, and the refusal of a CPP without it. */
 const NEEDS = {
@@ -98,6 +110,7 @@ const NEEDS = {
   rules: { type: "no_rules", message: NO_RULES },
   posts: { type: "no_posts", message: NO_POSTS },
   datasets: { type: "no_datasets", message: NO_DATASETS },
+  cloud: { type: "no_cloud", message: NO_CLOUD },
 } as const
 
 /** Where each kind of call goes under CPP's client API. */
@@ -106,6 +119,7 @@ const BASE: Record<keyof typeof NEEDS, string> = {
   rules: "/pacer/v1/inspect/",
   posts: "/pacer/v1/inspect/",
   datasets: "/pacer/v1/",
+  cloud: "/pacer/v1/cloud/",
 }
 
 export const layer = (options: Options = {}) =>
@@ -128,7 +142,9 @@ export const layer = (options: Options = {}) =>
         // A CPP whose capabilities say memory and not inspection (or not rules, or not posts) is one from before it;
         // unknown capabilities, or none of memory (CPP's memory off: CPP says so itself), go on to CPP.
         const memory = catalog?.pacer?.memory
-        if (catalog?.pacer === null || (memory && !memory[needs]))
+        // Cloud sessions are not memory's: CPP's own 404 says it has none.
+        const named = needs === "cloud" ? undefined : needs
+        if (catalog?.pacer === null || (memory && named && !memory[named]))
           return refused(404, NEEDS[needs].type, NEEDS[needs].message)
         return yield* http
           .relay(`${BASE[needs]}${path}`, { failover: true, timeout: "30 seconds", headers }, write)
@@ -167,6 +183,7 @@ export const layer = (options: Options = {}) =>
         rules: (path, write, headers) => relay(path, "rules", write, headers),
         posts: (path, write, headers) => relay(path, "posts", write, headers),
         datasets: (path, write, headers) => relay(path, "datasets", write, headers),
+        cloud: (path, write, headers) => relay(path, "cloud", write, headers),
       })
     }),
   )

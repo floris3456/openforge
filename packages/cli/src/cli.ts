@@ -145,6 +145,20 @@ const Handlers = Runtime.handlers(Commands, {
       add: () => import("./commands/handlers/cpp/dataset/add"),
       import: () => import("./commands/handlers/cpp/dataset/import"),
     },
+    cloud: {
+      accounts: () => import("./commands/handlers/cpp/cloud/accounts"),
+      envs: () => import("./commands/handlers/cpp/cloud/envs"),
+      list: () => import("./commands/handlers/cpp/cloud/list"),
+      show: () => import("./commands/handlers/cpp/cloud/show"),
+      start: () => import("./commands/handlers/cpp/cloud/start"),
+      send: () => import("./commands/handlers/cpp/cloud/send"),
+      transcript: () => import("./commands/handlers/cpp/cloud/transcript"),
+      follow: () => import("./commands/handlers/cpp/cloud/follow"),
+      stop: () => import("./commands/handlers/cpp/cloud/stop"),
+      archive: () => import("./commands/handlers/cpp/cloud/archive"),
+      unarchive: () => import("./commands/handlers/cpp/cloud/unarchive"),
+      teleport: () => import("./commands/handlers/cpp/cloud/teleport"),
+    },
   },
 })
 

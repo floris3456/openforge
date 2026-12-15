@@ -1,8 +1,18 @@
 import { existsSync } from "node:fs"
 import { appendFile, rename, rm, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
 
 const [registration, mode, delay] = process.argv.slice(2)
 if (registration === undefined || mode === undefined) throw new Error("Missing service fixture arguments")
+// Every fixture service records itself, so its fixture stops it even when the test never learned its pid.
+await appendFile(registration + ".pids", process.pid + "\n")
+// A test run that was killed never disposes its fixtures: their services end with it.
+const runner = Number(
+  await Bun.file(join(dirname(registration), "runner"))
+    .text()
+    .catch(() => ""),
+)
+if (runner) setInterval(() => alive(runner) || process.exit(0), 500).unref()
 if (mode === "failed") process.exit(1)
 if (mode === "stderr-failed") {
   process.stderr.write("x".repeat(16_384) + "\nactionable startup failure\n")
@@ -151,4 +161,13 @@ async function shutdown(signal?: NodeJS.Signals) {
   }
   server.stop(true)
   process.exit()
+}
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
 }

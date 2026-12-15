@@ -77,6 +77,9 @@ export const Admission = Schema.Struct({
   /** The command as the agent gave it, before any sandbox. */
   command: Schema.Array(Schema.String),
   session: Schema.optional(Schema.String),
+  /** The chat's title, for the people who read the service's board. */
+  chat: Schema.optional(Schema.String),
+  /** The project's name, for the same. */
   project: Schema.optional(Schema.String),
 })
 export type Admission = typeof Admission.Type

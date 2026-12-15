@@ -230,7 +230,8 @@ describe("worker", () => {
       socket,
       command: ["sh", "-c", script],
       session: "ses_a",
-      project: "prj_a",
+      chat: "Fix the parser",
+      project: "proj-a",
     })
     served.receive({ type: "start", id: run, argv: ["sh", "-c", script], cwd: tmp.path, env: {}, stdin: false })
     const started = await wire.until(is("started", (message) => message.id === run))
@@ -246,7 +247,8 @@ describe("worker", () => {
           cmd: ["sh", "-c", script],
           cwd: tmp.path,
           session: "ses_a",
-          project: "prj_a",
+          chat: "Fix the parser",
+          project: "proj-a",
           lock: "auto",
           place: "later",
         },

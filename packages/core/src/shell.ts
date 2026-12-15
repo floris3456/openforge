@@ -17,6 +17,8 @@ import { ShellSelect } from "./shell/select.js"
 import { PluginHooks } from "./plugin/hooks.js"
 import { SessionEnvironment } from "./session/environment.js"
 import { SessionSchema } from "./session/schema.js"
+import { SessionStore } from "./session/store.js"
+import { Project } from "./project.js"
 import { Config } from "./config.js"
 import { ToolOutput } from "./tool-output.js"
 import { ShellInProcess } from "./shell/in-process.js"
@@ -136,6 +138,8 @@ const layer = () =>
       const hooks = yield* PluginHooks.Service
       const environments = yield* SessionEnvironment.Service
       const config = yield* Config.Service
+      const sessions = yield* SessionStore.Service
+      const projects = yield* Project.Service
       const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
       const ref = Location.ref(location)
 
@@ -233,6 +237,18 @@ const layer = () =>
         }
       })
 
+      // Who runs the command, as the admission service's board shows people: the chat and its title, the project's
+      // name as the TUI gives it.
+      const admissionNames = Effect.fnUntraced(function* (sessionID: unknown) {
+        const chat = Schema.is(SessionSchema.ID)(sessionID) ? yield* sessions.get(sessionID) : undefined
+        const project = (yield* projects.list()).find((item) => item.id === location.project.id)
+        return {
+          ...(typeof sessionID === "string" ? { session: sessionID } : {}),
+          ...(chat?.title ? { chat: chat.title } : {}),
+          project: project?.name || path.basename(location.project.canonical),
+        }
+      })
+
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(
         input: CreateInput,
         before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
@@ -291,8 +307,7 @@ const layer = () =>
         const admission = admitting && {
           socket: admitting.socket,
           command: unwrapped.argv,
-          ...(typeof sessionID === "string" ? { session: sessionID } : {}),
-          project: location.project.id,
+          ...(yield* admissionNames(sessionID)),
         }
         yield* annotate(info)
         // openforge: a command on a machine reached by a command outlives the link and this service (`MachineShell`).
@@ -356,6 +371,8 @@ export const node = makeLocationNode({
     PluginHooks.node,
     SessionEnvironment.node,
     Config.node,
+    SessionStore.node,
+    Project.node,
     cleanupNode,
   ],
 })

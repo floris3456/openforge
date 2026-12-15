@@ -20,7 +20,7 @@ const { values } = parseArgs({
     runner: { type: "string" },
     socket: { type: "string" },
     runs: { type: "string", default: "300" },
-    command: { type: "string", default: '["/bin/true"]' },
+    command: { type: "string", default: '["true"]' },
     session: { type: "string", default: "ses_admission_bench" },
     project: { type: "string", default: "prj_admission_bench" },
     out: { type: "string" },

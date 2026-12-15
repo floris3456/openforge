@@ -3,6 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { Effect, Stream } from "effect"
 import { RunnerClient } from "../src/client.js"
+import { RunnerAdmission } from "../src/admission.js"
 import { RunnerProtocol } from "../src/protocol.js"
 import { service, start } from "./fixture/admission.js"
 import { command, run, served, until } from "./fixture/runner.js"
@@ -64,6 +65,52 @@ describe("admission", () => {
       { op: "end", job: 7, exit: 4 },
       { op: "closed" },
     ])
+  })
+
+  test("a shell's script reads the gate itself; anything else runs under a shell that does", () => {
+    const [gate] = RunnerAdmission.gated(["/bin/bash", "-c", ""]).slice(2)
+    expect(RunnerAdmission.gated(["/bin/bash", "-c", "make"])).toEqual(["/bin/bash", "-c", `${gate}make`])
+    expect(RunnerAdmission.gated(["/bin/zsh", "+o", "nomatch", "-c", "ls *.x"])).toEqual([
+      "/bin/zsh",
+      "+o",
+      "nomatch",
+      "-c",
+      `${gate}ls *.x`,
+    ])
+    // A script file's argument named -c is no script of the shell's.
+    const wrapped = RunnerAdmission.gated(["bash", "build.sh", "-c", "x"])
+    expect(wrapped.slice(1, 2)).toEqual(["-c"])
+    expect(wrapped.slice(-4)).toEqual(["bash", "build.sh", "-c", "x"])
+    expect(RunnerAdmission.gated(["env", "make"]).slice(-3)).toEqual(["sh", "env", "make"])
+  })
+
+  test("a command that isn't a shell's script is parked all the same", async () => {
+    await using host = await served()
+    const socket = path.join(host.path, "admission.sock")
+    const marker = path.join(host.path, "ran")
+    const parked: boolean[] = []
+    await using _fake = await service(socket, {
+      onAsk: (asked) => asked.reply(start(8)),
+      onPlace: () => {
+        parked.push(!fs.existsSync(marker))
+        return true
+      },
+    })
+    const result = await run(
+      Effect.gen(function* () {
+        const connection = yield* RunnerClient.connect(host.runner.directory)
+        const input = command(host.path, "", {
+          argv: ["touch", marker],
+          admission: { socket, command: ["touch", marker] },
+        })
+        yield* connection.start(input)
+        const events = yield* connection.watch(input.id, { offset: 0, output: false }).pipe(Stream.runCollect)
+        return events.at(-1)
+      }),
+    )
+    expect(result).toMatchObject({ type: "exit", exit: { status: "exited", code: 0 } })
+    expect(parked).toEqual([true])
+    expect(fs.existsSync(marker)).toBe(true)
   })
 
   test("a waiting command says why in its output, then runs once started", async () => {

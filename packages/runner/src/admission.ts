@@ -1,7 +1,9 @@
 export * as RunnerAdmission from "./admission.js"
 
+import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
+import path from "node:path"
 
 // An admission service decides when a command may start: it answers an ask with any number of `wait`, then `start` or
 // `refused`, over JSON lines on a Unix socket, one connection per command. The command is spawned parked first (`gated`):
@@ -30,14 +32,31 @@ export type Timeouts = {
 
 export const TIMEOUTS: Timeouts = { answer: 1_000, placed: 500 }
 
-/** The command's argv, parked until a line on fd 3: empty runs it, a number ends it with that exit code. */
-export const gated = (argv: ReadonlyArray<string>): [string, ...string[]] => [
-  "/bin/sh",
-  "-c",
-  'IFS= read -r c <&3; exec 3<&-; [ -z "$c" ] || exit "$c"; exec "$@"',
-  "sh",
-  ...argv,
-]
+// Reads the line, closes fd 3 and ends with the code it names, if any. One line, so a script's line numbers stay.
+const GATE =
+  'IFS= read -r __admission <&3; exec 3<&-; [ -z "$__admission" ] || exit "$__admission"; unset __admission; '
+const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh"])
+// A shell's start that is cheapest to exec: on macOS /bin/sh is bash, whose start costs 2.5 ms, dash's 1.2 ms.
+const WRAPPER = ["/bin/dash", "/bin/sh"].find((shell) => fs.existsSync(shell)) ?? "/bin/sh"
+
+/**
+ * The command's argv, parked until a line on fd 3: empty runs it, a number ends it with that exit code. A POSIX
+ * shell's `-c` script (an agent's command as the service runs it) reads the line itself first, which costs nothing
+ * more; anything else (a sandbox's wrapper, a program) runs under a shell that reads it and then execs it, one exec
+ * more. Only what the shell runs at its own start comes before the gate (`BASH_ENV`, zsh's `.zshenv`).
+ */
+export function gated(argv: ReadonlyArray<string>): [string, ...string[]] {
+  const script = argv.indexOf("-c") + 1
+  // Only options before `-c` (`+o nomatch` included), so the script is the shell's, not an argument's.
+  const options = argv.slice(1, Math.max(1, script - 1))
+  const inShell =
+    script > 1 &&
+    script < argv.length &&
+    POSIX_SHELLS.has(path.basename(argv[0] ?? "")) &&
+    options.every((option, index) => /^[-+]/.test(option) || /^[-+]o$/.test(options[index - 1] ?? ""))
+  if (inShell) return [argv[0]!, ...argv.slice(1, script), GATE + argv[script], ...argv.slice(script + 1)]
+  return [WRAPPER, "-c", `${GATE}exec "$@"`, "sh", ...argv]
+}
 
 export type Command = {
   /** The parked command's pid, as this process sees it. */

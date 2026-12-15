@@ -12,8 +12,17 @@ import { errorMessage } from "../util/error"
 
 /** The line format; the relay's first line says which one it writes. */
 export const VERSION = 1
-/** How often a relay says it is alive, so the player notices a connection that died without closing. */
+/**
+ * How often a relay says it is alive, so the player notices a connection that died without closing; the player says
+ * so on the relay's stdin as often.
+ */
 export const ALIVE_MS = 15_000
+/**
+ * A relay whose player said it is there and then nothing for this long ends. Its stdin need not close when the player
+ * goes: a `docker exec` can leave it open after its client ended, and such a relay ran on for days beside the next
+ * one, which made the service count a player that was gone.
+ */
+export const PLAYER_QUIET_MS = 45_000
 /** What the remote command writes to stderr when it finds no openforge. */
 export const NOT_FOUND = `${Product.binary}-notify: ${Product.name} is not installed here`
 // A custom sound file larger than this is not sent; the player plays the built-in sound instead.
@@ -53,6 +62,36 @@ export function encode(line: Encoded) {
 /** A relay line, or none for anything else (what a shell startup file on the other machine printed). */
 export function decode(text: string) {
   return Option.getOrUndefined(decodeLine(text))
+}
+
+/** What a player writes on its relay's stdin every ALIVE_MS, from the start. */
+export const PLAYER_ALIVE = encode({ type: "alive" })
+
+/**
+ * Resolves once the player is gone: the relay's stdin closed, or, after the player said it is there, nothing came for
+ * `quietMs`. A player from before PLAYER_ALIVE says nothing, so for it only the close counts.
+ */
+export function playerGone(stdin: ReadableStream<Uint8Array>, quietMs = PLAYER_QUIET_MS) {
+  return new Promise<"closed" | "quiet">((resolve) => {
+    const reader = stdin.getReader()
+    const timer = { id: undefined as ReturnType<typeof setTimeout> | undefined }
+    const heard = () => {
+      clearTimeout(timer.id)
+      timer.id = setTimeout(() => {
+        resolve("quiet")
+        void reader.cancel().catch(() => {})
+      }, quietMs)
+    }
+    void (async () => {
+      while (true) {
+        const chunk = await reader.read().catch(() => ({ done: true as const }))
+        if (chunk.done) break
+        heard()
+      }
+      clearTimeout(timer.id)
+      resolve("closed")
+    })()
+  })
 }
 
 /** The relay's flags, passed on from the player: fixed words only. */

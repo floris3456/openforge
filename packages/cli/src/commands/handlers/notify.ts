@@ -51,13 +51,13 @@ export default Runtime.handler(
       const send = Relay.createSender(write, (file) => Bun.file(file).bytes())
       write({ type: "hello", version: Relay.VERSION })
       return yield* Effect.promise((signal) => {
-        // The player went away: ssh, or the --via command, closed this end's stdin.
+        // The player went away: ssh, or the --via command, closed this end's stdin, or the player stopped saying it
+        // is there. OPENFORGE_RELAY_QUIET_MS shortens the wait for tests.
         const gone = new AbortController()
-        void Bun.stdin
-          .stream()
-          .pipeTo(new WritableStream())
-          .catch(() => {})
-          .finally(() => gone.abort())
+        void Relay.playerGone(
+          Bun.stdin.stream(),
+          Number(process.env.OPENFORGE_RELAY_QUIET_MS) || Relay.PLAYER_QUIET_MS,
+        ).then(() => gone.abort())
         process.stdout.on("error", () => gone.abort())
         const alive = setInterval(() => write({ type: "alive" }), Relay.ALIVE_MS)
         return Follow.local(

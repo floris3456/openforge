@@ -48,6 +48,7 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { disabledPersistentPtyLayer } from "./fixture/persistent-pty"
+import { service } from "../../runner/test/fixture/admission"
 import { tmpdir, tmpdirScoped, withTempDir } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
@@ -1750,6 +1751,40 @@ describe("ShellTool", () => {
         expect(content.text).toContain("full output saved to ")
       })
     }),
+  )
+  ;(isWindows ? it.live.skip : it.live)(
+    "asks the configured admission service, naming the chat and project, and ends as it refuses",
+    () =>
+      withTempDir((tmp) => {
+        reset()
+        return Effect.gen(function* () {
+          const socket = path.join(tmp.path, "admission.sock")
+          const fake = yield* Effect.acquireRelease(
+            Effect.promise(() =>
+              service(socket, {
+                onAsk: (asked) => asked.reply({ op: "refused", job: 1, code: 75, why: "it would not fit" }),
+              }),
+            ),
+            (fake) => Effect.promise(() => fake[Symbol.asyncDispose]()),
+          )
+          yield* Effect.promise(() =>
+            Bun.write(path.join(tmp.path, "opencode.json"), JSON.stringify({ admission: { socket } })),
+          )
+          const settled = yield* withSession(tmp.path, (registry) =>
+            executeTool(registry, call({ command: "printf ran" }, "call-admission")),
+          )
+          expect(settled.metadata).toMatchObject({ exit: 75 })
+          const content = settled.content?.[0]
+          if (!content || content.type !== "text") throw new Error("Expected text content")
+          expect(content.text).toContain("[refused by admission (exit 75): it would not fit]")
+          expect(content.text).not.toContain("ran")
+          const asked = fake.heard[0] as { ask: Record<string, unknown> }
+          expect(asked.ask).toMatchObject({ cwd: tmp.path, session: sessionID, lock: "auto", place: "later" })
+          // The shell and the script as the agent gave them, before any sandbox; zsh adds its options before `-c`.
+          expect((asked.ask.cmd as string[]).slice(-2)).toEqual(["-c", "printf ran"])
+          expect(asked.ask.project).toEqual(expect.any(String))
+        }).pipe(Effect.scoped)
+      }),
   )
 
   const truncatedText = (tmp: string, contents: string | Uint8Array, callID: string) =>

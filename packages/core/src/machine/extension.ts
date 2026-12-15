@@ -100,6 +100,19 @@ export const ToWorkerExtension = Schema.Union([
    */
   Schema.Struct({ type: Schema.Literal("x-output"), id: ProcessID, path: Schema.String }),
   /**
+   * Sent just before the `start` of `id`: the worker asks the admission service at `socket` on the machine before the
+   * process runs, as the tool runner does (`RunnerAdmission`). Nothing is answered: a service it can't reach lets the
+   * process run as without one.
+   */
+  Schema.Struct({
+    type: Schema.Literal("x-admission"),
+    id: ProcessID,
+    socket: Schema.String,
+    command: Schema.Array(Schema.String),
+    session: Schema.optional(Schema.String),
+    project: Schema.optional(Schema.String),
+  }),
+  /**
    * Takes up `ids` from the daemons an earlier release's worker left on this machine for the same service, or one of a
    * release before workers were per service: the worker relays each it finds, and the daemon that runs it serves it
    * until it ends. Answered by one `x-adopted` with the same `req`.

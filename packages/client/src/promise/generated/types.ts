@@ -3197,6 +3197,7 @@ export type ConfigEntry =
         plugins?: Array<string | { package: string; options?: { [x: string]: JsonValue } }>
         worktree?: ConfigWorktree
         warming?: boolean | { prompt?: string; interval?: "auto" | (string & {}); duration?: string }
+        admission?: { socket: string }
         freeze_prompt?: boolean
         providers?: {
           [x: string]: {

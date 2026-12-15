@@ -4,6 +4,7 @@ import { Location } from "@opencode/schema/location"
 import { Shell } from "@opencode/schema/shell"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import type { RunnerProtocol } from "@opencode/runner/protocol"
 import { AppProcess } from "@opencode/util/process"
 import {
   Cause,
@@ -59,6 +60,8 @@ export interface Interface {
   readonly start: (
     input: ShellInProcess.Input,
     environment: Environment.Interface,
+    /** The admission service, at its path on the machine, that the worker asks before the command runs. */
+    admission?: RunnerProtocol.Admission,
   ) => Effect.Effect<Shell.Info, AppProcess.AppProcessError>
 }
 
@@ -72,7 +75,12 @@ const layer = Layer.effect(
     const kv = yield* KV.Service
 
     /** A spawner for one command: `start` starts it on the machine; `resume` takes up the one the worker still runs. */
-    const spawner = (machine: Environment.ID, record: Record, mode: "start" | "resume") =>
+    const spawner = (
+      machine: Environment.ID,
+      record: Record,
+      mode: "start" | "resume",
+      admission?: RunnerProtocol.Admission,
+    ) =>
       ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
           const id = Machine.ProcessID.make(`${MachineCommand.LASTING}${record.info.id}`)
@@ -90,6 +98,7 @@ const layer = Layer.effect(
           const begin = () => {
             if (!ChildProcess.isStandardCommand(command)) return fail(new Error("a pipeline cannot run on a machine"))
             if (record.info.copy) send({ type: "x-output", id, path: record.info.copy.file })
+            if (admission) send({ type: "x-admission", id, ...admission })
             send({
               type: "start",
               id,
@@ -217,7 +226,12 @@ const layer = Layer.effect(
         }),
       )
 
-    const run = (input: ShellInProcess.Input, environment: Environment.Interface, mode: "start" | "resume") =>
+    const run = (
+      input: ShellInProcess.Input,
+      environment: Environment.Interface,
+      mode: "start" | "resume",
+      admission?: RunnerProtocol.Admission,
+    ) =>
       ShellInProcess.start(input).pipe(
         Effect.provideService(Environment.Service, {
           ...environment,
@@ -231,6 +245,7 @@ const layer = Layer.effect(
               ...(input.sandboxNote ? { sandboxNote: input.sandboxNote } : {}),
             },
             mode,
+            admission,
           ),
         }),
         Effect.provideService(ShellRunner.Service, runner),
@@ -264,7 +279,7 @@ const layer = Layer.effect(
 
     return Service.of({
       handles: (environment) => commands.get(environment) !== undefined,
-      start: (input, environment) =>
+      start: (input, environment, admission) =>
         commands.ready(environment.id).pipe(
           Effect.mapError(
             (error) => new AppProcess.AppProcessError({ command: input.info.command, cause: platform("spawn", error) }),
@@ -280,6 +295,7 @@ const layer = Layer.effect(
               },
               environment,
               "start",
+              admission,
             ),
           ),
         ),

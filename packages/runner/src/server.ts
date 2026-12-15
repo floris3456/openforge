@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import net from "node:net"
 import path from "node:path"
+import { RunnerAdmission } from "./admission.js"
 import { RunnerLock } from "./lock.js"
 import { RunnerOutput } from "./output.js"
 import { RunnerPaths } from "./paths.js"
@@ -27,6 +28,8 @@ export type Options = {
   readonly bounds?: RunnerOutput.Bounds
   /** Where the runner reports what went wrong: its stderr, which is the folder's log, by default. */
   readonly log?: (line: string) => void
+  /** How long an admission service gets to answer (`RunnerAdmission.TIMEOUTS` by default). */
+  readonly admission?: Partial<RunnerAdmission.Timeouts>
 }
 
 export type Runner = {
@@ -70,6 +73,8 @@ type Entry = {
   readonly watches: Set<Watch>
   deadline: number | null
   reason?: "timeout" | "killed"
+  /** The exit code an admission service that stopped it gave; it ends with this code. */
+  stopped?: number
   removed: boolean
   /** Its pipes have closed; `exit` follows once the exit file is written. */
   ended: boolean
@@ -113,6 +118,7 @@ export async function serve(options: Options): Promise<Runner> {
       report(`${what}: ${RunnerProtocol.messageOf(cause)}`)
     }
   }
+  const admission = RunnerAdmission.make({ warn: report, timeouts: options.admission })
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
   const acquired = await acquire(RunnerPaths.lock(directory), options.wait ?? LOCK_WAIT)
   if (!acquired) throw new LockedError(directory)
@@ -223,17 +229,25 @@ export async function serve(options: Options): Promise<Runner> {
     }
     let writer: RunnerOutput.Writer | undefined
     let child: Bun.Subprocess<"ignore", "pipe", "pipe">
+    const asked = input.admission
     try {
       fs.mkdirSync(path.dirname(input.output), { recursive: true })
       writer = new RunnerOutput.Writer(input.output, options.bounds)
       // Not node:child_process: in Bun it backs every chunk read from a pipe with a fresh 256 KiB buffer, and an
       // ended command leaves several times the garbage.
-      child = Bun.spawn([...input.argv], {
-        cwd: input.cwd,
-        env: input.env,
-        detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      })
+      child = asked
+        ? Bun.spawn(RunnerAdmission.gated(input.argv), {
+            cwd: input.cwd,
+            env: input.env,
+            detached: true,
+            stdio: ["ignore", "pipe", "pipe", "pipe"],
+          })
+        : Bun.spawn([...input.argv], {
+            cwd: input.cwd,
+            env: input.env,
+            detached: true,
+            stdio: ["ignore", "pipe", "pipe"],
+          })
     } catch (cause) {
       return failed(cause)
     }
@@ -269,6 +283,37 @@ export async function serve(options: Options): Promise<Runner> {
         chunk.buffer.transfer(0)
       entry.watches.forEach((watch) => watch.output && !watch.paced && pump(watch))
     }
+    // The parked command's gate (`RunnerAdmission.gated`): written once, closed once it is or the command has ended.
+    const fd = child.stdio[3]
+    const gate = typeof fd === "number" ? { fd, open: true } : undefined
+    const closeGate = () => {
+      if (!gate?.open) return
+      gate.open = false
+      guarded(`cannot close the gate of ${input.id}`, () => fs.closeSync(gate.fd))
+    }
+    const admitted =
+      asked &&
+      admission(
+        { ...asked, cwd: input.cwd },
+        {
+          pid: child.pid,
+          open: (code) =>
+            guarded(`cannot let ${input.id} run`, () => {
+              if (!gate?.open) return
+              try {
+                fs.writeSync(gate.fd, code === undefined ? "\n" : `${code}\n`)
+              } finally {
+                closeGate()
+              }
+            }),
+          notice: (line) => append(Buffer.from(`${line}\n`)),
+          stop: (code) => {
+            if (entry.ended) return
+            entry.stopped = code
+            signal(entry, "SIGTERM")
+          },
+        },
+      )
     const readers = [child.stdout.getReader(), child.stderr.getReader()]
     const drained = readers.map(async (reader) => {
       while (true) {
@@ -299,7 +344,10 @@ export async function serve(options: Options): Promise<Runner> {
     })
     void Promise.all([child.exited, ...drained]).then(() => {
       clearTimeout(drain)
-      end(entry, { code: child.exitCode, signal: child.signalCode === null ? null : String(child.signalCode) })
+      const status = { code: child.exitCode, signal: child.signalCode === null ? null : String(child.signalCode) }
+      if (admitted) admitted.end(status)
+      closeGate()
+      end(entry, status)
       if (++endings % COLLECT_ENDED === 0) Bun.gc(true)
     })
     send(connection, { id, type: "started", command: describe(entry), existing: false })
@@ -343,11 +391,13 @@ export async function serve(options: Options): Promise<Runner> {
     entry.cancelDeadline?.()
     entry.ended = true
     const layout = finalize(entry)
+    const ended =
+      entry.stopped === undefined ? status : { code: entry.stopped, signal: null, status: "exited" as const }
     const exit: RunnerProtocol.Exit = {
       id: entry.id,
-      status: entry.reason ?? "exited",
-      ...(status.code !== null ? { code: status.code } : {}),
-      ...(status.signal !== null ? { signal: status.signal } : {}),
+      status: "status" in ended ? ended.status : (entry.reason ?? "exited"),
+      ...(ended.code !== null ? { code: ended.code } : {}),
+      ...(ended.signal !== null ? { signal: ended.signal } : {}),
       pid: entry.pid,
       started: entry.started,
       ended: Date.now(),

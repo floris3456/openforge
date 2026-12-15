@@ -74,6 +74,8 @@ export type StartInput = {
   readonly env: Readonly<Record<string, string>>
   /** Milliseconds since the epoch. */
   readonly deadline: number | undefined
+  /** The admission service the runner asks before the command runs. */
+  readonly admission?: RunnerProtocol.Admission
 }
 
 export interface Interface {
@@ -501,6 +503,7 @@ const layer = (options: Options) =>
           deadline: input.deadline ?? null,
           output: input.info.file,
           meta: meta(input.info, input.location, input.sandboxNote),
+          ...(input.admission ? { admission: input.admission } : {}),
         }
         const attempt = runner.pipe(
           Effect.flatMap((remote) =>

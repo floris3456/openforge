@@ -287,12 +287,20 @@ const layer = () =>
           time: { started },
         }
         const deadline = invocation.timeout > 0 ? started + invocation.timeout : undefined
+        const admitting = Config.latest(yield* config.entries(), "admission")
+        const admission = admitting && {
+          socket: admitting.socket,
+          command: unwrapped.argv,
+          ...(typeof sessionID === "string" ? { session: sessionID } : {}),
+          project: location.project.id,
+        }
         yield* annotate(info)
         // openforge: a command on a machine reached by a command outlives the link and this service (`MachineShell`).
         if (machineShell.handles(target.id))
           return yield* machineShell.start(
             { info, location: ref, command, deadline, sandboxNote: command.sandboxNote },
             target,
+            admission,
           )
         // openforge: a command a chat on a machine runs on this server (`local:`) is the tool runner's, as a local chat's.
         if (!here || process.platform === "win32" || target.id !== Environment.localID)
@@ -314,6 +322,7 @@ const layer = () =>
           cwd: command.cwd,
           env: command.env,
           deadline,
+          admission,
         })
       })
 

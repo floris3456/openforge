@@ -150,6 +150,19 @@ const wireReview = {
           by: { person: "floris", role: "lead", chat: "ses_lead", title: "Main" },
         },
         { id: "n3", item: 1, pane: "compare", text: "here", at: 4, line: 2, to: 3, quote: "x" },
+        {
+          id: "n4",
+          item: 1,
+          pane: "compare",
+          text: "given in openforge",
+          at: 5,
+          x: 1,
+          y: 1,
+          w: 2,
+          h: 2,
+          by: { person: "floris", role: "owner", chat: "dashboard" },
+          via: { client: "openforge", key: "floris-laptop" },
+        },
       ],
     },
   ],
@@ -219,6 +232,14 @@ describe("PacerReview", () => {
         { id: "n1", item: 1, pane: "item", text: "fine" },
         { id: "n2", item: 1, pane: "result", text: "bold", by: "Main", where: "box at 4,5 size 6×7" },
         { id: "n3", item: 1, pane: "compare", text: "here", where: "on the comparison, lines 2–3" },
+        // The person's own, given in openforge: his, as any of his.
+        {
+          id: "n4",
+          item: 1,
+          pane: "compare",
+          text: "given in openforge",
+          where: "on the comparison, box at 1,1 size 2×2",
+        },
       ])
     }),
   )

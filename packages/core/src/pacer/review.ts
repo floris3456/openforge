@@ -375,10 +375,13 @@ function skewOf(offset: PacerHttp.Offset | undefined) {
   return offset === undefined ? 0 : Math.round((offset.low + offset.high) / 2)
 }
 
-/** Who an actor is, in words: an agent's chat title, else "<person> as <role>"; none for the person himself. */
+/**
+ * Who an actor is, in words: an agent's chat title, else "<person> as <role>"; none for the person himself, whose writes
+ * CPP keeps as `chat: "dashboard"` wherever he gave them (one given in openforge says so only in its `via`).
+ */
 function who(actor: Actor | undefined) {
   if (!actor) return undefined
-  if (actor.chat === "dashboard" || actor.chat === "openforge" || actor.role === "owner") return undefined
+  if (actor.chat === "dashboard" || actor.role === "owner") return undefined
   if (actor.title) return actor.title
   if (actor.person && actor.role) return `${actor.person} as ${actor.role}`
   return actor.role ?? actor.person ?? undefined

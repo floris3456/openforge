@@ -1,0 +1,311 @@
+import { describe, expect } from "bun:test"
+import { Context, Effect, Layer, Stream } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
+import { PacerHttp } from "@opencode/core/pacer/http"
+import { PacerModels } from "@opencode/core/pacer/models"
+import { PacerReview } from "@opencode/core/pacer/review"
+import { PacerSessionID } from "@opencode/core/pacer/session-id"
+import { SessionID } from "@opencode/schema/session-id"
+import { catalogOf } from "../memory/fixture"
+import { testEffect } from "../lib/effect"
+
+// The person's review in the TUI (the workspace's spec docs/specs/review-in-openforge.md, sections 2, 4 and 5): which
+// words are tasks, asked in one read and kept; what waits by chat; a task's review in openforge's own shape; the
+// person's writes with the chat's headers and CPP's refusals in its words; files and their copies. Nothing is asked
+// of a CPP whose capabilities don't say `memory.person_review`.
+
+interface Seen {
+  readonly method: string
+  readonly path: string
+  readonly body: unknown
+  readonly session: string | null
+  readonly chat: string | null
+}
+
+/** A stand-in CPP that records each request and answers with `answer`. */
+const serve = (answer: (seen: Seen) => Response) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const seen: Seen[] = []
+      const server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: async (request) => {
+          const url = new URL(request.url)
+          const text = await request.text()
+          const one = {
+            method: request.method,
+            path: url.pathname + url.search,
+            body: text ? JSON.parse(text) : undefined,
+            session: request.headers.get("x-pacer-session"),
+            chat: request.headers.get("x-pacer-chat"),
+          }
+          seen.push(one)
+          return answer(one)
+        },
+      })
+      return { seen, origin: `http://127.0.0.1:${server.port}`, server }
+    }),
+    (served) => Effect.promise(() => served.server.stop(true)),
+  )
+
+const it = testEffect(Layer.empty)
+
+const setup = Effect.fnUntraced(function* (origin: string, offered: boolean) {
+  const current = PacerEndpoint.resolve({ baseURL: `${origin}/v1`, apiKey: "review-test-key" }, undefined)
+  const endpoints = Layer.succeed(
+    PacerEndpoint.Service,
+    PacerEndpoint.Service.of({ get: () => Effect.succeed(current), changes: () => Stream.make(current) }),
+  )
+  const catalog = catalogOf(true, { personReview: offered })
+  const models = Layer.succeed(
+    PacerModels.Service,
+    PacerModels.Service.of({
+      get: () => Effect.succeed(catalog),
+      changes: () => Stream.make(catalog),
+      refresh: () => Effect.void,
+    }),
+  )
+  const built = yield* Layer.build(
+    PacerReview.layer.pipe(
+      Layer.provide(PacerHttp.layer.pipe(Layer.provide(endpoints), Layer.provide(FetchHttpClient.layer))),
+      Layer.provide([endpoints, models]),
+    ),
+  )
+  return Context.get(built, PacerReview.Service)
+})
+
+const CHAT_ID = SessionID.make("ses_review_chat")
+const chat: PacerReview.Chat = {
+  sessionID: CHAT_ID,
+  agent: "build",
+  project: "proj_1",
+  headers: { "X-Pacer-Project": "proj_1" },
+}
+const TASK = "m08pfywx4es4"
+const SHA = "a".repeat(64)
+
+const wireReview = {
+  task: { id: TASK, title: "Draw the counter", short: "Draw the counter", state: "review", parent: null },
+  project: { id: "proj_1", name: "QuettaForge" },
+  goal: { id: "g1", title: "Badges on every card" },
+  rounds: [
+    {
+      round: 1,
+      opened: 1_000,
+      by: { person: "floris", role: "build", chat: "ses_lead", title: "Main" },
+      comment: null,
+      verdict: null,
+      decided: null,
+      stayed: null,
+      items: [
+        {
+          n: 1,
+          kind: "picture",
+          name: "after.png",
+          comment: "The counter, top right",
+          verdict: "pass",
+          judged: {
+            answer: "pass",
+            choice: null,
+            by: { person: "floris", role: "lead", chat: "ses_lead", title: null },
+          },
+          file: { sha256: SHA, mime: "image/png", bytes: 10, width: 2400, height: 1600 },
+          compare: { sha256: "b".repeat(64), mime: "text/markdown", bytes: 5, lines: 4 },
+          compare_name: "sheet.md",
+          compare_comment: "Readable from a metre",
+          kept: null,
+        },
+        {
+          n: 2,
+          kind: "decision",
+          name: "Which?",
+          question: "Which?",
+          options: ["A", "B"],
+          choice: null,
+          verdict: null,
+        },
+      ],
+      notes: [
+        {
+          id: "n1",
+          item: 1,
+          pane: "item",
+          text: "fine",
+          at: 2,
+          by: { person: "floris", role: "owner", chat: "dashboard" },
+        },
+        {
+          id: "n2",
+          item: 1,
+          pane: "result",
+          text: "bold",
+          at: 3,
+          x: 4,
+          y: 5,
+          w: 6,
+          h: 7,
+          points: null,
+          by: { person: "floris", role: "lead", chat: "ses_lead", title: "Main" },
+        },
+        { id: "n3", item: 1, pane: "compare", text: "here", at: 4, line: 2, to: 3, quote: "x" },
+      ],
+    },
+  ],
+  summary: null,
+}
+
+describe("PacerReview", () => {
+  it.live("asks which words are tasks in one read, keeps the answer, and asks again only for new words", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(() =>
+        Response.json({
+          tasks: [{ id: TASK, title: "Review inside openforge", state: "active", parent: null, round: 2, waiting: 3 }],
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      const line = { id: TASK, title: "Review inside openforge", state: "active", round: 2, waiting: 3 }
+      expect(yield* review.known(chat, [TASK, "zzzzzzzzzzzz", TASK])).toEqual({ items: [line] })
+      expect(cpp.seen).toEqual([
+        {
+          method: "POST",
+          path: "/pacer/v1/memory/proj_1/tasks/known",
+          body: { ids: [TASK, "zzzzzzzzzzzz"] },
+          session: PacerSessionID.make(CHAT_ID),
+          chat: CHAT_ID,
+        },
+      ])
+      // Both words are kept, the task and the word that is none.
+      expect(yield* review.known(chat, ["zzzzzzzzzzzz", TASK])).toEqual({ items: [line] })
+      expect(cpp.seen).toHaveLength(1)
+      yield* review.known(chat, [TASK, "yyyyyyyyyyyy"])
+      expect(cpp.seen.at(-1)?.body).toEqual({ ids: ["yyyyyyyyyyyy"] })
+    }),
+  )
+
+  it.live("reads a task's review in openforge's own shape", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(() => Response.json(wireReview))
+      const review = yield* setup(cpp.origin, true)
+      const read = yield* review.read(chat, TASK)
+      expect(cpp.seen[0]?.path).toBe(`/pacer/v1/memory/proj_1/tasks/${TASK}/review`)
+      expect(read.task).toEqual({ id: TASK, title: "Draw the counter", state: "review" })
+      expect(read.project).toEqual({ id: "proj_1", name: "QuettaForge" })
+      expect(read.goal).toEqual({ id: "g1", title: "Badges on every card" })
+      expect(read.summary).toBeUndefined()
+      const round = read.rounds[0]!
+      expect(round.by).toBe("Main")
+      expect(round.items[0]).toEqual({
+        n: 1,
+        kind: "picture",
+        name: "after.png",
+        comment: "The counter, top right",
+        verdict: "pass",
+        judged: { answer: "pass", by: "floris as lead" },
+        file: { sha256: SHA, mime: "image/png", width: 2400, height: 1600 },
+        compare: { sha256: "b".repeat(64), mime: "text/markdown", lines: 4 },
+        compareName: "sheet.md",
+        compareComment: "Readable from a metre",
+      })
+      expect(round.items[1]).toEqual({
+        n: 2,
+        kind: "decision",
+        name: "Which?",
+        question: "Which?",
+        options: ["A", "B"],
+      })
+      expect(round.notes).toEqual([
+        { id: "n1", item: 1, pane: "item", text: "fine" },
+        { id: "n2", item: 1, pane: "result", text: "bold", by: "Main", where: "box at 4,5 size 6×7" },
+        { id: "n3", item: 1, pane: "compare", text: "here", where: "on the comparison, lines 2–3" },
+      ])
+    }),
+  )
+
+  it.live("sends the person's writes with the chat's headers, and gives CPP's refusal in its words", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve((seen) =>
+        seen.path.endsWith("/verdict")
+          ? Response.json({ error: { message: "verdict: item 2 has no answer" } }, { status: 409 })
+          : Response.json({ item: 1, verdict: "deny", withdrawn: seen.path.endsWith("/comment") ? 2 : null }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      expect(yield* review.mark(chat, TASK, 1, { verdict: "deny" })).toEqual({})
+      expect(yield* review.mark(chat, TASK, 2, { verdict: "pass", choice: 2 })).toEqual({})
+      expect(yield* review.note(chat, TASK, "abcdefghjkmn", { item: 1, pane: "item", text: "too small" })).toEqual({})
+      expect(yield* review.unnote(chat, TASK, "abcdefghjkmn")).toEqual({})
+      expect(yield* review.comment(chat, TASK, "ok")).toEqual({ withdrawn: 2 })
+      const refused = yield* review.verdict(chat, TASK, { verdict: "pass", comment: "" }).pipe(Effect.flip)
+      expect(refused).toEqual(new PacerReview.Refused({ reason: "Verdict: item 2 has no answer." }))
+      const base = `/pacer/v1/memory/proj_1/tasks/${TASK}/review`
+      expect(cpp.seen.map((seen) => [seen.method, seen.path, seen.body, seen.chat])).toEqual([
+        ["PUT", `${base}/items/1`, { verdict: "deny" }, CHAT_ID],
+        ["PUT", `${base}/items/2`, { verdict: "pass", choice: 2 }, CHAT_ID],
+        ["PUT", `${base}/notes/abcdefghjkmn`, { item: 1, pane: "item", text: "too small" }, CHAT_ID],
+        ["DELETE", `${base}/notes/abcdefghjkmn`, {}, CHAT_ID],
+        ["PUT", `${base}/comment`, { text: "ok" }, CHAT_ID],
+        ["POST", `${base}/verdict`, { verdict: "pass", comment: "" }, CHAT_ID],
+      ])
+    }),
+  )
+
+  it.live("lists what waits for the person by chat", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(() =>
+        Response.json({
+          items: [
+            {
+              project: { id: "proj_1", name: "QuettaForge" },
+              task: { id: TASK, title: "Draw", short: "Draw", parent: { id: "t0", title: "Badges" } },
+              round: 1,
+              since: 5_000,
+              by: null,
+              items: 4,
+              kinds: { picture: 4, decision: 0, text: 0 },
+              first: null,
+              notes: 0,
+              marked: 0,
+              waiting: 2,
+            },
+          ],
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      const waiting = yield* review.waiting(chat)
+      expect(cpp.seen[0]?.path).toBe("/pacer/v1/memory/proj_1/review/waiting")
+      expect(cpp.seen[0]?.session).toBe(PacerSessionID.make(CHAT_ID))
+      expect(waiting.items).toHaveLength(1)
+      expect(waiting.items[0]?.task).toEqual({ id: TASK, title: "Draw", parent: { id: "t0", title: "Badges" } })
+      expect(waiting.items[0]?.waiting).toBe(2)
+    }),
+  )
+
+  it.live("reads a file once, its copy apart, and keeps it", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(
+        () => new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      expect(yield* review.file(SHA, 2560)).toEqual({ bytes: new Uint8Array([1, 2, 3]), mime: "image/png" })
+      yield* review.file(SHA, 2560)
+      yield* review.file(SHA)
+      expect(cpp.seen.map((seen) => seen.path)).toEqual([`/pacer/v1/files/${SHA}?copy=2560`, `/pacer/v1/files/${SHA}`])
+    }),
+  )
+
+  it.live("without memory.person_review it asks CPP nothing", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(() => Response.json(wireReview))
+      const review = yield* setup(cpp.origin, false)
+      expect(yield* review.offered()).toBe(false)
+      expect(yield* review.known(chat, [TASK])).toEqual({ items: [] })
+      expect((yield* review.read(chat, TASK).pipe(Effect.flip))._tag).toBe("PacerReview.Unavailable")
+      expect((yield* review.waiting(chat).pipe(Effect.flip))._tag).toBe("PacerReview.Unavailable")
+      expect((yield* review.mark(chat, TASK, 1, { verdict: "pass" }).pipe(Effect.flip))._tag).toBe(
+        "PacerReview.Unavailable",
+      )
+      expect(cpp.seen).toEqual([])
+    }),
+  )
+})

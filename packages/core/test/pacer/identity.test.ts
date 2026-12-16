@@ -137,7 +137,11 @@ describe("PacerIdentity", () => {
         [undefined, false],
       ] as const) {
         const layer = service(cpp.origin, catalog)
-        expect(yield* using(layer, (identity) => identity.features())).toEqual({ identities: offered, badges: false })
+        expect(yield* using(layer, (identity) => identity.features())).toEqual({
+          identities: offered,
+          badges: false,
+          review: false,
+        })
         if (offered) continue
         // Without them nothing is asked of CPP.
         const listed = yield* using(layer, (identity) => identity.list(chat).pipe(Effect.flip))
@@ -151,7 +155,7 @@ describe("PacerIdentity", () => {
         yield* using(service(cpp.origin, catalogOf(true, { identities: true, badges: true })), (identity) =>
           identity.features(),
         ),
-      ).toEqual({ identities: true, badges: true })
+      ).toEqual({ identities: true, badges: true, review: false })
     }),
   )
 

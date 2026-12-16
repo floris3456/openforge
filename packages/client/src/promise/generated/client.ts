@@ -318,6 +318,26 @@ import type {
   ExperimentalPacerChatIdentitiesOutput,
   ExperimentalPacerChatIdentityInput,
   ExperimentalPacerChatIdentityOutput,
+  ExperimentalPacerReviewKnownInput,
+  ExperimentalPacerReviewKnownOutput,
+  ExperimentalPacerReviewWaitingInput,
+  ExperimentalPacerReviewWaitingOutput,
+  ExperimentalPacerReviewGetInput,
+  ExperimentalPacerReviewGetOutput,
+  ExperimentalPacerReviewMarkInput,
+  ExperimentalPacerReviewMarkOutput,
+  ExperimentalPacerReviewNoteInput,
+  ExperimentalPacerReviewNoteOutput,
+  ExperimentalPacerReviewUnnoteInput,
+  ExperimentalPacerReviewUnnoteOutput,
+  ExperimentalPacerReviewCommentInput,
+  ExperimentalPacerReviewCommentOutput,
+  ExperimentalPacerReviewVerdictInput,
+  ExperimentalPacerReviewVerdictOutput,
+  ExperimentalPacerReviewUndoInput,
+  ExperimentalPacerReviewUndoOutput,
+  ExperimentalPacerReviewFileInput,
+  ExperimentalPacerReviewFileOutput,
   ExperimentalPacerNoticesListOutput,
   ExperimentalPacerNoticesDismissInput,
   ExperimentalPacerNoticesDismissOutput,
@@ -2173,6 +2193,126 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ).then((value) => value.data),
+        review: {
+          known: (input: ExperimentalPacerReviewKnownInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewKnownOutput }>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/known`,
+                body: { ids: input["ids"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          waiting: (input: ExperimentalPacerReviewWaitingInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewWaitingOutput }>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/waiting`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          get: (input: ExperimentalPacerReviewGetInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewGetOutput }>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          mark: (input: ExperimentalPacerReviewMarkInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewMarkOutput }>(
+              {
+                method: "PUT",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}/items/${encodeURIComponent(input.n)}`,
+                body: { verdict: input["verdict"], choice: input["choice"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          note: (input: ExperimentalPacerReviewNoteInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewNoteOutput }>(
+              {
+                method: "PUT",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}/notes/${encodeURIComponent(input.note)}`,
+                body: { item: input["item"], pane: input["pane"], text: input["text"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          unnote: (input: ExperimentalPacerReviewUnnoteInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewUnnoteOutput }>(
+              {
+                method: "DELETE",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}/notes/${encodeURIComponent(input.note)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          comment: (input: ExperimentalPacerReviewCommentInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewCommentOutput }>(
+              {
+                method: "PUT",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}/comment`,
+                body: { text: input["text"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          verdict: (input: ExperimentalPacerReviewVerdictInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewVerdictOutput }>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}/verdict`,
+                body: { verdict: input["verdict"], comment: input["comment"], unexplained: input["unexplained"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          undo: (input: ExperimentalPacerReviewUndoInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewUndoOutput }>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}/undo`,
+                body: { round: input["round"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          file: (input: ExperimentalPacerReviewFileInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalPacerReviewFileOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/review/file/${encodeURIComponent(input.sha256)}`,
+                query: { copy: input["copy"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 503],
+                empty: false,
+                binary: true,
+              },
+              requestOptions,
+            ),
+        },
         notices: {
           list: (requestOptions?: RequestOptions) =>
             request<{ readonly data: ExperimentalPacerNoticesListOutput }>(

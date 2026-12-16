@@ -515,6 +515,7 @@ const memoryCatalog = (
       inspect: false,
       identities: false,
       badges,
+      personReview: false,
       news,
       newsHeld: news && held,
       newsSteps: news && steps,

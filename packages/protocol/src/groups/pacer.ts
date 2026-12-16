@@ -596,6 +596,119 @@ const InspectEndpoints = [
  * `pacer.*`: CLIProxyPacer, through the service's one connection to it. Lives in the `server.experimental` group (see
  * `groups/experimental.ts`).
  */
+const ReviewParams = { sessionID: Session.ID, task: Schema.String }
+const reviewErrors = [InvalidRequestError, ServiceUnavailableError, SessionNotFoundError, LocationNotFoundError]
+const review = (identifier: string, summary: string, description: string) =>
+  annotations(
+    `review.${identifier}`,
+    summary,
+    `${description} The workspace's spec \`docs/specs/review-in-openforge.md\`. Only while CLIProxyPacer's capabilities say \`memory.person_review\`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it.`,
+  )
+const written = Schema.Struct({ data: Pacer.ReviewWritten })
+
+/** The person's review in the TUI, read from and written to CLIProxyPacer with the chat's project and headers. */
+const ReviewEndpoints = [
+  HttpApiEndpoint.post("pacer.review.known", "/api/experimental/pacer/chat/:sessionID/review/known", {
+    params: ChatParams,
+    payload: Pacer.ReviewKnownQuery,
+    success: Schema.Struct({ data: Pacer.ReviewKnown }),
+    error: reviewErrors,
+  }).annotateMerge(
+    review(
+      "known",
+      "Which of a chat's words are tasks",
+      "Of up to 200 words of the chat, those that are tasks or steps of its project, each with its title, state, latest round and how many of that round's items wait for the person. A word known is kept 10 minutes, one that is no task a minute, so most asks read nothing. Empty without the capability.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.review.waiting", "/api/experimental/pacer/chat/:sessionID/review/waiting", {
+    params: ChatParams,
+    success: Schema.Struct({ data: Pacer.ReviewWaiting }),
+    error: reviewErrors,
+  }).annotateMerge(
+    review(
+      "waiting",
+      "List the reviews waiting for the person by a chat",
+      "The tasks and steps with items waiting for the person's review that the chat or a chat under it made or handed in, the one waiting longest first.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.review.get", "/api/experimental/pacer/chat/:sessionID/review/task/:task", {
+    params: ReviewParams,
+    success: Schema.Struct({ data: Pacer.Review }),
+    error: reviewErrors,
+  }).annotateMerge(
+    review(
+      "get",
+      "Get a task's review",
+      "The task's review as CLIProxyPacer's dashboard shows it, every round with its items and notes, newest last, with its project and goal.",
+    ),
+  ),
+  HttpApiEndpoint.put("pacer.review.mark", "/api/experimental/pacer/chat/:sessionID/review/task/:task/items/:n", {
+    params: { ...ReviewParams, n: Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)) },
+    payload: Pacer.ReviewMark,
+    success: written,
+    error: reviewErrors,
+  }).annotateMerge(
+    review(
+      "mark",
+      "Answer a review item",
+      "The person's answer to item `n` of the task's open round: pass, deny or dismiss, a decision's option, or null to clear it.",
+    ),
+  ),
+  HttpApiEndpoint.put("pacer.review.note", "/api/experimental/pacer/chat/:sessionID/review/task/:task/notes/:note", {
+    params: { ...ReviewParams, note: Schema.String },
+    payload: Pacer.ReviewNoteWrite,
+    success: written,
+    error: reviewErrors,
+  }).annotateMerge(
+    review("note", "Write an item's comment", "The person's comment on an item, made or replaced by its note id."),
+  ),
+  HttpApiEndpoint.delete(
+    "pacer.review.unnote",
+    "/api/experimental/pacer/chat/:sessionID/review/task/:task/notes/:note",
+    {
+      params: { ...ReviewParams, note: Schema.String },
+      success: written,
+      error: reviewErrors,
+    },
+  ).annotateMerge(review("unnote", "Delete an item's comment", "Deletes the person's note by its id.")),
+  HttpApiEndpoint.put("pacer.review.comment", "/api/experimental/pacer/chat/:sessionID/review/task/:task/comment", {
+    params: ReviewParams,
+    payload: Schema.Struct({ text: Schema.String }),
+    success: written,
+    error: reviewErrors,
+  }).annotateMerge(review("comment", "Write a review's comment", "The comment on the whole open round, as typed.")),
+  HttpApiEndpoint.post("pacer.review.verdict", "/api/experimental/pacer/chat/:sessionID/review/task/:task/verdict", {
+    params: ReviewParams,
+    payload: Pacer.ReviewVerdict,
+    success: written,
+    error: reviewErrors,
+  }).annotateMerge(
+    review(
+      "verdict",
+      "End a review",
+      "The person's end of review, with the comment as the field shows it; answers where it left the task.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.review.undo", "/api/experimental/pacer/chat/:sessionID/review/task/:task/undo", {
+    params: ReviewParams,
+    payload: Schema.Struct({ round: Schema.Finite }),
+    success: written,
+    error: reviewErrors,
+  }).annotateMerge(review("undo", "Undo an end of review", "Takes the round's verdict back, within CPP's 60 seconds.")),
+  HttpApiEndpoint.get("pacer.review.file", "/api/experimental/pacer/review/file/:sha256", {
+    params: { sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)) },
+    query: Schema.Struct({ copy: Schema.optional(Schema.Literals(["2560", "320"])) }),
+    success: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
+    error: [InvalidRequestError, ServiceUnavailableError],
+  }).annotateMerge(
+    review(
+      "file",
+      "Read a review item's file",
+      "A picture or text of a review item by its SHA-256, from CLIProxyPacer; `copy` a picture's copy at most that many pixels long.",
+    ),
+  ),
+] as const
+
 export const PacerEndpoints = [
   HttpApiEndpoint.get("pacer.status", "/api/experimental/pacer/status", {
     success: Schema.Struct({ data: Pacer.Status }),
@@ -741,5 +854,6 @@ export const PacerEndpoints = [
       "The owner's `/identity`: from now on the chat's board actions are the named identity's (one of its project's, the one another chat is now, by its session ID, or with `new` the chat's own again), as an `identity` event on the chat's events on CLIProxyPacer. Answers the identity the chat is now. Invalid with CPP's reason in words (an unknown session or identity, another project's), unavailable when CPP can't be asked.",
     ),
   ),
+  ...ReviewEndpoints,
   ...InspectEndpoints,
 ] as const

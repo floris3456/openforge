@@ -302,7 +302,172 @@ export const Features = Schema.Struct({
    * the TUI colours titles only then.
    */
   badges: Schema.Boolean,
+  /**
+   * The person's review in the TUI (the workspace's spec `docs/specs/review-in-openforge.md`): its screen, task ids as
+   * links and the sidebar's Review section show only then.
+   */
+  review: Schema.Boolean,
 }).annotate({ identifier: "Pacer.Features" })
+
+// The person's review in the TUI (the workspace's spec `docs/specs/review-in-openforge.md`): a task's review as the
+// dashboard shows it, the tasks a chat's words name, what waits for the person by chat tree, and his answers.
+
+/** A task or step as a review names it. */
+export interface ReviewTask extends Schema.Schema.Type<typeof ReviewTask> {}
+export const ReviewTask = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  state: Schema.String,
+  /** A step's task. */
+  parent: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+}).annotate({ identifier: "Pacer.ReviewTask" })
+
+/** A file of a review item: a picture (its pixel size) or a text (its lines). */
+export interface ReviewFile extends Schema.Schema.Type<typeof ReviewFile> {}
+export const ReviewFile = Schema.Struct({
+  sha256: Schema.String,
+  mime: Schema.String,
+  width: Schema.Finite.pipe(optional),
+  height: Schema.Finite.pipe(optional),
+  lines: Schema.Finite.pipe(optional),
+}).annotate({ identifier: "Pacer.ReviewFile" })
+
+export const ReviewAnswer = Schema.Literals(["pass", "deny", "dismiss"]).annotate({ identifier: "Pacer.ReviewAnswer" })
+export type ReviewAnswer = typeof ReviewAnswer.Type
+
+/** One item of a round: a picture beside what it is compared with, a text, or a decision. */
+export interface ReviewItem extends Schema.Schema.Type<typeof ReviewItem> {}
+export const ReviewItem = Schema.Struct({
+  n: Schema.Finite,
+  kind: Schema.Literals(["picture", "text", "decision"]),
+  name: Schema.String,
+  /** The agent's words on the item. */
+  comment: Schema.String.pipe(optional),
+  /** The person's answer. */
+  verdict: ReviewAnswer.pipe(optional),
+  /** The option a decision took, from 1. */
+  choice: Schema.Finite.pipe(optional),
+  /** The reviewer's answer (a lead's or a judge's), and who gave it. */
+  judged: Schema.Struct({ answer: ReviewAnswer, choice: Schema.Finite.pipe(optional), by: Schema.String }).pipe(
+    optional,
+  ),
+  file: ReviewFile.pipe(optional),
+  compare: ReviewFile.pipe(optional),
+  compareName: Schema.String.pipe(optional),
+  /** The agent's words on what in the comparison the picture is checked against. */
+  compareComment: Schema.String.pipe(optional),
+  question: Schema.String.pipe(optional),
+  options: Schema.Array(Schema.String).pipe(optional),
+}).annotate({ identifier: "Pacer.ReviewItem" })
+
+/** A note on an item: the item's comment (`item`, a decision's `decision`), or a mark on a part of it. */
+export interface ReviewNote extends Schema.Schema.Type<typeof ReviewNote> {}
+export const ReviewNote = Schema.Struct({
+  id: Schema.String,
+  item: Schema.Finite,
+  pane: Schema.String,
+  text: Schema.String,
+  /** Who wrote it, in words; absent for the person's own. */
+  by: Schema.String.pipe(optional),
+  /** Where on the item, in words ("box at 412,230 size 200×80", "lines 3–5"); absent for a comment. */
+  where: Schema.String.pipe(optional),
+}).annotate({ identifier: "Pacer.ReviewNote" })
+
+export interface ReviewRound extends Schema.Schema.Type<typeof ReviewRound> {}
+export const ReviewRound = Schema.Struct({
+  round: Schema.Finite,
+  opened: Instant,
+  /** Who sent it, in words. */
+  by: Schema.String.pipe(optional),
+  comment: Schema.String.pipe(optional),
+  verdict: Schema.Literals(["pass", "deny"]).pipe(optional),
+  decided: Instant.pipe(optional),
+  items: Schema.Array(ReviewItem),
+  notes: Schema.Array(ReviewNote),
+}).annotate({ identifier: "Pacer.ReviewRound" })
+
+/** A task's review, every round, newest last. */
+export interface Review extends Schema.Schema.Type<typeof Review> {}
+export const Review = Schema.Struct({
+  task: ReviewTask,
+  project: Schema.Struct({ id: Schema.String, name: Schema.String }),
+  goal: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+  rounds: Schema.Array(ReviewRound),
+  /** The summary for the person of a round without items. */
+  summary: Schema.String.pipe(optional),
+}).annotate({ identifier: "Pacer.Review" })
+
+/** The words of a chat a TUI asks about: which of them are tasks. */
+export interface ReviewKnownQuery extends Schema.Schema.Type<typeof ReviewKnownQuery> {}
+export const ReviewKnownQuery = Schema.Struct({
+  ids: Schema.Array(Schema.String).check(Schema.isMaxLength(200)),
+}).annotate({ identifier: "Pacer.ReviewKnownQuery" })
+
+/** The words asked that are tasks of the chat's project. */
+export interface ReviewKnown extends Schema.Schema.Type<typeof ReviewKnown> {}
+export const ReviewKnown = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      ...ReviewTask.fields,
+      /** Its latest round. */
+      round: Schema.Finite.pipe(optional),
+      /** How many of its latest round's items wait for the person. */
+      waiting: NonNegativeInt,
+    }),
+  ),
+}).annotate({ identifier: "Pacer.ReviewKnown" })
+
+/** The reviews waiting for the person that a chat or the chats under it made or handed in, longest waiting first. */
+export interface ReviewWaiting extends Schema.Schema.Type<typeof ReviewWaiting> {}
+export const ReviewWaiting = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      task: Schema.Struct({
+        id: ReviewTask.fields.id,
+        title: ReviewTask.fields.title,
+        parent: ReviewTask.fields.parent,
+      }),
+      round: Schema.Finite,
+      /** When it started waiting. */
+      since: Instant,
+      /** Its round's items, and how many of them wait for the person. */
+      items: NonNegativeInt,
+      waiting: NonNegativeInt,
+    }),
+  ),
+}).annotate({ identifier: "Pacer.ReviewWaiting" })
+
+/** The person's answer to one item: `null` clears it; `choice` a decision's option. */
+export interface ReviewMark extends Schema.Schema.Type<typeof ReviewMark> {}
+export const ReviewMark = Schema.Struct({
+  verdict: Schema.NullOr(ReviewAnswer),
+  choice: Schema.Finite.pipe(optional),
+}).annotate({ identifier: "Pacer.ReviewMark" })
+
+/** An item's comment: a picture's or text's `item` note, a decision's `decision` note. */
+export interface ReviewNoteWrite extends Schema.Schema.Type<typeof ReviewNoteWrite> {}
+export const ReviewNoteWrite = Schema.Struct({
+  item: Schema.Finite,
+  pane: Schema.Literals(["item", "decision"]),
+  text: Schema.String,
+}).annotate({ identifier: "Pacer.ReviewNoteWrite" })
+
+/** The person's end of review. */
+export interface ReviewVerdict extends Schema.Schema.Type<typeof ReviewVerdict> {}
+export const ReviewVerdict = Schema.Struct({
+  verdict: Schema.Literals(["pass", "deny"]),
+  comment: Schema.String.pipe(optional),
+  /** He sent a deny without words after being asked why twice. */
+  unexplained: Schema.Boolean.pipe(optional),
+}).annotate({ identifier: "Pacer.ReviewVerdict" })
+
+/** What a write did: a round its change opened was withdrawn; where a verdict left the task. */
+export interface ReviewWritten extends Schema.Schema.Type<typeof ReviewWritten> {}
+export const ReviewWritten = Schema.Struct({
+  withdrawn: Schema.Finite.pipe(optional),
+  state: Schema.String.pipe(optional),
+  moved: Schema.Boolean.pipe(optional),
+}).annotate({ identifier: "Pacer.ReviewWritten" })
 
 /**
  * A chat's agent's badge as the TUI uses it (the workspace's spec `docs/specs/agent-badges.md`, section 3, item 3): the

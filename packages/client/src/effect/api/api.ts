@@ -2926,6 +2926,97 @@ export type ExperimentalPacerChatIdentityOperation<E = never> = (
   input: ExperimentalPacerChatIdentityInput,
 ) => Effect.Effect<ExperimentalPacerChatIdentityOutput, E>
 
+export type ExperimentalPacerReviewKnownInput = { readonly sessionID: Session.ID; readonly ids: ReadonlyArray<string> }
+export type ExperimentalPacerReviewKnownOutput = Pacer.ReviewKnown
+export type ExperimentalPacerReviewKnownOperation<E = never> = (
+  input: ExperimentalPacerReviewKnownInput,
+) => Effect.Effect<ExperimentalPacerReviewKnownOutput, E>
+
+export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: Session.ID }
+export type ExperimentalPacerReviewWaitingOutput = Pacer.ReviewWaiting
+export type ExperimentalPacerReviewWaitingOperation<E = never> = (
+  input: ExperimentalPacerReviewWaitingInput,
+) => Effect.Effect<ExperimentalPacerReviewWaitingOutput, E>
+
+export type ExperimentalPacerReviewGetInput = { readonly sessionID: Session.ID; readonly task: string }
+export type ExperimentalPacerReviewGetOutput = Pacer.Review
+export type ExperimentalPacerReviewGetOperation<E = never> = (
+  input: ExperimentalPacerReviewGetInput,
+) => Effect.Effect<ExperimentalPacerReviewGetOutput, E>
+
+export type ExperimentalPacerReviewMarkInput = {
+  readonly sessionID: Session.ID
+  readonly task: string
+  readonly n: number
+  readonly verdict: Pacer.ReviewAnswer | null
+  readonly choice?: number | undefined
+}
+export type ExperimentalPacerReviewMarkOutput = Pacer.ReviewWritten
+export type ExperimentalPacerReviewMarkOperation<E = never> = (
+  input: ExperimentalPacerReviewMarkInput,
+) => Effect.Effect<ExperimentalPacerReviewMarkOutput, E>
+
+export type ExperimentalPacerReviewNoteInput = {
+  readonly sessionID: Session.ID
+  readonly task: string
+  readonly note: string
+  readonly item: number
+  readonly pane: "item" | "decision"
+  readonly text: string
+}
+export type ExperimentalPacerReviewNoteOutput = Pacer.ReviewWritten
+export type ExperimentalPacerReviewNoteOperation<E = never> = (
+  input: ExperimentalPacerReviewNoteInput,
+) => Effect.Effect<ExperimentalPacerReviewNoteOutput, E>
+
+export type ExperimentalPacerReviewUnnoteInput = {
+  readonly sessionID: Session.ID
+  readonly task: string
+  readonly note: string
+}
+export type ExperimentalPacerReviewUnnoteOutput = Pacer.ReviewWritten
+export type ExperimentalPacerReviewUnnoteOperation<E = never> = (
+  input: ExperimentalPacerReviewUnnoteInput,
+) => Effect.Effect<ExperimentalPacerReviewUnnoteOutput, E>
+
+export type ExperimentalPacerReviewCommentInput = {
+  readonly sessionID: Session.ID
+  readonly task: string
+  readonly text: string
+}
+export type ExperimentalPacerReviewCommentOutput = Pacer.ReviewWritten
+export type ExperimentalPacerReviewCommentOperation<E = never> = (
+  input: ExperimentalPacerReviewCommentInput,
+) => Effect.Effect<ExperimentalPacerReviewCommentOutput, E>
+
+export type ExperimentalPacerReviewVerdictInput = {
+  readonly sessionID: Session.ID
+  readonly task: string
+  readonly verdict: "pass" | "deny"
+  readonly comment?: string | undefined
+  readonly unexplained?: boolean | undefined
+}
+export type ExperimentalPacerReviewVerdictOutput = Pacer.ReviewWritten
+export type ExperimentalPacerReviewVerdictOperation<E = never> = (
+  input: ExperimentalPacerReviewVerdictInput,
+) => Effect.Effect<ExperimentalPacerReviewVerdictOutput, E>
+
+export type ExperimentalPacerReviewUndoInput = {
+  readonly sessionID: Session.ID
+  readonly task: string
+  readonly round: number
+}
+export type ExperimentalPacerReviewUndoOutput = Pacer.ReviewWritten
+export type ExperimentalPacerReviewUndoOperation<E = never> = (
+  input: ExperimentalPacerReviewUndoInput,
+) => Effect.Effect<ExperimentalPacerReviewUndoOutput, E>
+
+export type ExperimentalPacerReviewFileInput = { readonly sha256: string; readonly copy?: "2560" | "320" | undefined }
+export type ExperimentalPacerReviewFileOutput = globalThis.Uint8Array
+export type ExperimentalPacerReviewFileOperation<E = never> = (
+  input: ExperimentalPacerReviewFileInput,
+) => Effect.Effect<ExperimentalPacerReviewFileOutput, E>
+
 export type ExperimentalPacerNoticesListOutput = ReadonlyArray<Pacer.Notice>
 export type ExperimentalPacerNoticesListOperation<E = never> = () => Effect.Effect<
   ExperimentalPacerNoticesListOutput,
@@ -3234,6 +3325,18 @@ export interface ExperimentalApi<E = never> {
     }
     readonly features: ExperimentalPacerFeaturesOperation<E>
     readonly badges: ExperimentalPacerBadgesOperation<E>
+    readonly review: {
+      readonly known: ExperimentalPacerReviewKnownOperation<E>
+      readonly waiting: ExperimentalPacerReviewWaitingOperation<E>
+      readonly get: ExperimentalPacerReviewGetOperation<E>
+      readonly mark: ExperimentalPacerReviewMarkOperation<E>
+      readonly note: ExperimentalPacerReviewNoteOperation<E>
+      readonly unnote: ExperimentalPacerReviewUnnoteOperation<E>
+      readonly comment: ExperimentalPacerReviewCommentOperation<E>
+      readonly verdict: ExperimentalPacerReviewVerdictOperation<E>
+      readonly undo: ExperimentalPacerReviewUndoOperation<E>
+      readonly file: ExperimentalPacerReviewFileOperation<E>
+    }
     readonly notices: {
       readonly list: ExperimentalPacerNoticesListOperation<E>
       readonly dismiss: ExperimentalPacerNoticesDismissOperation<E>

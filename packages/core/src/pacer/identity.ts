@@ -114,6 +114,7 @@ export const layer = Layer.effect(
         Effect.map(models.get(), (catalog) => ({
           identities: catalog?.pacer?.memory?.identities === true,
           badges: catalog?.pacer?.memory?.badges === true,
+          review: catalog?.pacer?.memory?.personReview === true,
         })),
 
       list: Effect.fn("PacerIdentity.list")(function* (chat: Chat) {

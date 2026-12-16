@@ -508,10 +508,18 @@ const InspectEndpoints = [
   ),
   HttpApiEndpoint.post("pacer.inspect.cloudStart", "/api/experimental/pacer/inspect/cloud/sessions", {
     payload: Schema.Struct({
-      account: Schema.String.annotate({ description: "The account it runs on, as `account` names one." }),
-      repo: Schema.String.annotate({ description: "A GitHub repository, `owner/name` or its URL." }),
-      branch: field("The branch it starts from; the repository's default when omitted."),
-      environment: field("The environment's id; the account's default when omitted."),
+      account: Schema.String.annotate({
+        description:
+          "The account it runs on, as `account` names one, or `auto` for CLIProxyPacer to choose one by the owner's rules (the answer's `chosen` says which and why).",
+      }),
+      repo: field("A GitHub repository, `owner/name` or its URL; or `bundle`."),
+      bundle: field(
+        "A git bundle of a repository with no GitHub remote, base64 (at most 32 MB); CLIProxyPacer uploads it as Claude Code does.",
+      ),
+      branch: field("The branch it starts from, with `repo`; the repository's default when omitted."),
+      environment: field(
+        "The environment's id or name; with `auto`, only an account that has it is chosen. The account's default when omitted.",
+      ),
       model: field("The model it runs on."),
       title: field("Its title; the prompt's first line when omitted."),
       prompt: Schema.String.annotate({ description: "What it is asked first." }),
@@ -519,7 +527,11 @@ const InspectEndpoints = [
     }),
     success: InspectAnswer,
   }).annotateMerge(
-    cloud("cloudStart", "Start a cloud session", "Starts it on the account named and sends its prompt."),
+    cloud(
+      "cloudStart",
+      "Start a cloud session",
+      "Starts it on the account named or chosen, from a GitHub repository or a git bundle, with its prompt.",
+    ),
   ),
   HttpApiEndpoint.get("pacer.inspect.cloudSession", "/api/experimental/pacer/inspect/cloud/sessions/:id", {
     params: CloudParams,

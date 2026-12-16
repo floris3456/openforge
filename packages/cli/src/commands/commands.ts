@@ -970,18 +970,32 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             }),
             Spec.make("start", {
               description:
-                "Start a session on --account with this prompt, on this folder's GitHub repository and branch unless --repo and --branch say otherwise (push first: it clones from GitHub)",
+                "Start a session on --account (or one CLIProxyPacer chooses: --account auto) with this prompt, on this folder's GitHub repository and branch unless --repo and --branch say otherwise (push first: it clones from GitHub), or on this folder's own commits with --bundle",
               globalFlags: ServerFlags,
               params: {
                 prompt: Argument.String("prompt").pipe(Argument.withDescription("What it is asked first")),
-                ...CloudOn,
+                account: Flag.String("account").pipe(
+                  Flag.withDescription(
+                    "The Claude account: its id, credential ID or name as `cpp cloud accounts` shows it, or auto for CLIProxyPacer to choose one by the owner's rules",
+                  ),
+                  Flag.optional,
+                ),
+                json: CppJson,
                 repo: Flag.String("repo").pipe(
                   Flag.withDescription("A GitHub repository, owner/name or its URL"),
                   Flag.optional,
                 ),
+                bundle: Flag.Boolean("bundle").pipe(
+                  Flag.withDescription(
+                    "Send this folder's repository as a git bundle instead (its branch, and uncommitted changes to tracked files): for one with no GitHub remote",
+                  ),
+                  Flag.withDefault(false),
+                ),
                 branch: Flag.String("branch").pipe(Flag.withDescription("The branch it starts from"), Flag.optional),
                 env: Flag.String("env").pipe(
-                  Flag.withDescription("The environment's id (cpp cloud envs); the account's default when omitted"),
+                  Flag.withDescription(
+                    "The environment's id or name (cpp cloud envs); with --account auto only an account that has it is chosen; the account's default when omitted",
+                  ),
                   Flag.optional,
                 ),
                 model: Flag.String("model").pipe(Flag.withDescription("The model it runs on"), Flag.optional),

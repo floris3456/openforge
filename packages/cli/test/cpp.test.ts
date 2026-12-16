@@ -133,7 +133,16 @@ function cloud(route: string, at: URL, method: string) {
       ],
     })
   if (route === "cloud/sessions" && method === "POST")
-    return Response.json({ id: "cse_1", account: "a1", url: SESSION.url, status: "starting" }, { status: 201 })
+    return Response.json(
+      {
+        id: "cse_1",
+        account: "a1",
+        url: SESSION.url,
+        status: "starting",
+        chosen: { by: "CLIProxyPacer", why: "in use already; 1 of 10 sessions open" },
+      },
+      { status: 201 },
+    )
   if (route === "cloud/sessions") return Response.json({ sessions: [SESSION], next: null })
   if (route === "cloud/sessions/cse_1") return Response.json(SESSION)
   if (route === "cloud/sessions/cse_old/messages") return refuse(409, "archived", NOT_ACTIVE)
@@ -165,9 +174,12 @@ function cloud(route: string, at: URL, method: string) {
 const events = [1, 2, 3].map((id) => `${JSON.stringify({ id, task: "t1", answer: "pass" })}\n`)
 
 /** Runs `openforge cpp <args>` in a chat of the stand-in service (its address and token), or with `env` instead. */
-async function cpp(args: string[], env: Record<string, string | undefined> = chat()) {
-  const child = Bun.spawn([process.execPath, "run", path.join(import.meta.dir, "../src/index.ts"), "cpp", ...args], {
-    cwd: HERE,
+async function cpp(args: string[], env: Record<string, string | undefined> = chat(), cwd = HERE) {
+  // Elsewhere than the package, Bun is given the package's own settings, which it reads from the folder it runs in.
+  const config = cwd === HERE ? [] : [`--config=${path.join(HERE, "bunfig.toml")}`]
+  const index = path.join(import.meta.dir, "../src/index.ts")
+  const child = Bun.spawn([process.execPath, ...config, "run", index, "cpp", ...args], {
+    cwd,
     env: isolatedEnv(root, {
       OPENCODE_SESSION_ID: undefined,
       OPENFORGE_CPP_URL: undefined,
@@ -725,7 +737,9 @@ describe("openforge cpp", () => {
         exitCode: 0,
       })
       expect(unnamed.exitCode).toBe(1)
-      expect(unnamed.stderr).toBe("Name the account: --account (openforge cpp cloud accounts lists them).\n")
+      expect(unnamed.stderr).toBe(
+        "Name the account: --account, or --account auto for CLIProxyPacer to choose (openforge cpp cloud accounts lists them).\n",
+      )
       expect(shown.stdout.split("\n")).toContain("Model:       claude-haiku-5-5")
       expect(shown.stdout.split("\n")).toContain(
         "Spend:       2 in, 30 out, 900 cache read, 300 cache write, $0.01 at API prices",
@@ -761,6 +775,41 @@ describe("openforge cpp", () => {
         },
         { method: "POST", path: `${PREFIX}cloud/sessions/cse_old/messages`, body: { text: "more", session } },
       ])
+    },
+    { timeout: 60_000 },
+  )
+  test(
+    "starts from this folder as a git bundle on an account CLIProxyPacer chooses, as Claude Code bundles one",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "openforge-cloud-bundle-"))
+      const run = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" })
+      run("init", "-q", "-b", "main")
+      await fs.writeFile(path.join(dir, "runner.sh"), "echo one\n")
+      run("add", "-A")
+      run("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "one")
+      await fs.writeFile(path.join(dir, "runner.sh"), "echo two\n")
+      const before = writes.length
+      const started = await cpp(["cloud", "start", "Run it", "--account", "auto", "--bundle", "--env", "builds"], chat(), dir)
+      expect(started).toEqual({
+        stdout: "Started cse_1 on a1 (in use already; 1 of 10 sessions open).\nhttps://claude.ai/code/cse_1\n",
+        stderr: "",
+        exitCode: 0,
+      })
+      const sent = writes.slice(before).find((one) => one.path === `${PREFIX}cloud/sessions`)
+      const body = (sent?.body ?? {}) as Record<string, unknown>
+      expect(Object.keys(body).toSorted()).toEqual(["account", "bundle", "environment", "prompt", "session"])
+      expect([body.account, body.environment, body.prompt]).toEqual(["auto", "builds", "Run it"])
+      const bytes = Buffer.from(String(body.bundle), "base64")
+      const head = bytes.subarray(0, bytes.indexOf("PACK")).toString()
+      expect(head.split("\n")[0]).toBe("# v2 git bundle")
+      expect(head).toContain(" refs/heads/main\n")
+      expect(head).toContain(" HEAD\n")
+      expect(head).toContain(" refs/seed/stash\n")
+      expect(run("show-ref", "refs/seed/stash").exitCode).not.toBe(0)
+      expect(run("status", "--porcelain").stdout.toString()).toBe(" M runner.sh\n")
+      const both = await cpp(["cloud", "start", "x", "--account", "auto", "--bundle", "--repo", "o/r"], chat(), dir)
+      expect(both).toEqual({ stdout: "", stderr: "Either --repo or --bundle, not both.\n", exitCode: 1 })
+      await fs.rm(dir, { recursive: true, force: true })
     },
     { timeout: 60_000 },
   )

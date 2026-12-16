@@ -18703,7 +18703,7 @@
             }
           }
         },
-        "description": "Starts it on the account named and sends its prompt. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "Starts it on the account named or chosen, from a GitHub repository or a git bundle, with its prompt. Relayed to CLIProxyPacer's `/pacer/v1/cloud/` with the install's client key and the project and chat the call comes from, which CLIProxyPacer records with it. Only for a key whose owner turned on Claude cloud sessions on CLIProxyPacer's Chats page, on the Claude accounts it may use for them, with CLIProxyPacer's own login of each. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "Start a cloud session",
         "requestBody": {
           "content": {
@@ -18713,17 +18713,35 @@
                 "properties": {
                   "account": {
                     "type": "string",
-                    "description": "The account it runs on, as `account` names one."
+                    "description": "The account it runs on, as `account` names one, or `auto` for CLIProxyPacer to choose one by the owner's rules (the answer's `chosen` says which and why)."
                   },
                   "repo": {
-                    "type": "string",
-                    "description": "A GitHub repository, `owner/name` or its URL."
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "A GitHub repository, `owner/name` or its URL; or `bundle`."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "bundle": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "A git bundle of a repository with no GitHub remote, base64 (at most 32 MB); CLIProxyPacer uploads it as Claude Code does."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "branch": {
                     "anyOf": [
                       {
                         "type": "string",
-                        "description": "The branch it starts from; the repository's default when omitted."
+                        "description": "The branch it starts from, with `repo`; the repository's default when omitted."
                       },
                       {
                         "type": "null"
@@ -18734,7 +18752,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "description": "The environment's id; the account's default when omitted."
+                        "description": "The environment's id or name; with `auto`, only an account that has it is chosen. The account's default when omitted."
                       },
                       {
                         "type": "null"
@@ -18789,7 +18807,7 @@
                     ]
                   }
                 },
-                "required": ["account", "repo", "prompt"],
+                "required": ["account", "prompt"],
                 "additionalProperties": false
               }
             }

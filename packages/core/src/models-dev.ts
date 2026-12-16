@@ -1,4 +1,5 @@
 import { Cause, Context, Duration, Effect, Layer, Option, Result, Schedule, Schema, Semaphore } from "effect"
+import { freeze } from "immer"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { ConfigProvider } from "@opencode/schema/config/provider"
 import { MaxTokensField, MediaInput } from "@opencode/schema/model-compatibility"
@@ -336,7 +337,12 @@ const normalize = Effect.fnUntraced(function* (
                 }),
               ),
           ]
-        }).pipe(Effect.tap(() => turn)),
+          // Frozen here, between turns: the provider index deep-freezes every model it is given, which took 25-34 ms
+          // at once for the whole catalog, the first time a Location read its providers.
+        }).pipe(
+          Effect.map((models) => models.map((model) => freeze(model, true))),
+          Effect.tap(() => turn),
+        ),
       )).flat()
       return [
         {

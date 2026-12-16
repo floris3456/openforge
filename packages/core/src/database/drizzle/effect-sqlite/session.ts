@@ -118,13 +118,13 @@ export class EffectSQLiteSession<TRelations extends AnyRelations> extends SQLite
 
   private execute(query: Query, params: unknown[], method: SQLiteExecuteMethod | "values") {
     const statement = this.client.unsafe(query.sql, params)
-    if (method === "values") return statement.values.pipe(Effect.withTracerEnabled(false))
+    if (method === "values") return afterSlow(statement.values).pipe(Effect.withTracerEnabled(false))
     if (method === "get")
-      return statement.withoutTransform.pipe(
+      return afterSlow(statement.withoutTransform).pipe(
         Effect.map((rows) => rows[0]),
         Effect.withTracerEnabled(false),
       )
-    return statement.withoutTransform.pipe(Effect.withTracerEnabled(false))
+    return afterSlow(statement.withoutTransform).pipe(Effect.withTracerEnabled(false))
   }
 
   private isInTransaction() {
@@ -158,3 +158,27 @@ export class EffectSQLiteTransaction<TRelations extends AnyRelations> extends SQ
 > {
   static override readonly [entityKind]: string = "EffectSQLiteTransaction"
 }
+
+/**
+ * openforge (task b0vtwejpw7w2): a statement runs synchronously on the main thread, and one that took a slice or more
+ * then lets the event loop have its turn. On a busy disk every read waits for it: on a Mac whose disk another process
+ * kept busy, a start's statements took 2-4 s each, 96 % of that waiting, and the service answered nothing for 48-63 s.
+ * A fast statement, as nearly all are, gives way nowhere (see `EventLoop.giveWay`).
+ */
+function afterSlow<A, E, R>(statement: Effect.Effect<A, E, R>) {
+  return Effect.suspend(() => {
+    const began = performance.now()
+    return statement.pipe(
+      Effect.tap(() => {
+        const took = performance.now() - began
+        // Inside a transaction too: a turn there only queues the database's other users behind it, which costs little
+        // next to a disk this slow. The same start then answered within 3.7-9.1 s.
+        if (took >= DISK_WAIT_MS) return Effect.yieldNow.pipe(Effect.andThen(Effect.yieldNow))
+        return took >= EventLoop.SLICE_MS ? EventLoop.giveWay : Effect.void
+      }),
+    )
+  })
+}
+
+/** A statement this slow waited on the disk: computing, SQLite's longest here took 10-40 ms. */
+const DISK_WAIT_MS = 50

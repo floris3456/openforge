@@ -65,10 +65,7 @@ export const ModelsDevPlugin = define({
     })
     yield* ctx.provider.transform((providers) => {
       for (const provider of loaded.data) {
-        providers.add({
-          info: { ...provider.info, integrationID: Integration.ID.make(provider.info.id) },
-          models: provider.models,
-        })
+        providers.add({ info: provider.info, models: provider.models })
       }
     })
     const apply = (data: readonly ModelsDev.Snapshot[]) => {
@@ -105,6 +102,8 @@ function snapshots(data: readonly ModelsDev.Snapshot[]) {
     )
     .map((provider) => ({
       ...provider,
+      // Made once per catalog, so every rebuild of the providers shares it.
+      info: { ...provider.info, integrationID: Integration.ID.make(provider.info.id) },
       models: provider.models.filter(
         (model) =>
           model.status !== "deprecated" &&

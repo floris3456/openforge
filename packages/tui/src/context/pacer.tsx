@@ -30,6 +30,7 @@ import {
 import { createStore, reconcile, unwrap } from "solid-js/store"
 import { useConfig } from "../config"
 import { PacerSwitches } from "../pacer/switches"
+import { ReviewProvider } from "../review/store"
 import { useClient } from "./client"
 import { useData } from "./data"
 import { useEvent } from "./event"
@@ -702,6 +703,11 @@ function createPacer(input: { clock: Clock }) {
      */
     identities: () => state() !== "unset" && store.features?.identities === true,
     /**
+     * CPP serves the person's review to clients (the workspace's spec `docs/specs/review-in-openforge.md`, section 4): the
+     * review screen, task links and the sidebar's Review section show only then.
+     */
+    review: () => state() !== "unset" && store.features?.review === true,
+    /**
      * The chat's agent's badge (the workspace's spec `docs/specs/agent-badges.md`, section 3, item 3): undefined for a
      * chat without an identity, while it isn't known yet (it is asked for), and while CPP doesn't say `memory.badges`.
      */
@@ -790,11 +796,14 @@ export class WallClock extends SystemClock {
 }
 
 export function PacerProvider(props: ParentProps<{ clock?: Clock }>) {
-  const pacer = createPacer({ clock: props.clock ?? new WallClock() })
+  const clock = props.clock ?? new WallClock()
+  const pacer = createPacer({ clock })
   return (
     <PacerContext.Provider value={pacer}>
       <PacerSwitches pacer={pacer} />
-      {props.children}
+      <ReviewProvider pacer={pacer} clock={clock}>
+        {props.children}
+      </ReviewProvider>
     </PacerContext.Provider>
   )
 }

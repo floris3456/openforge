@@ -7,6 +7,7 @@ import { useData } from "../context/data"
 import { useRoute } from "../context/route"
 import { useDialog } from "./dialog"
 import { plainClick } from "./link"
+import { useTaskLinks } from "../review/links"
 
 /**
  * Returns a `<markdown>` ref that shows session IDs as links titled after their sessions and
@@ -18,6 +19,7 @@ export function useSessionLinks() {
   const route = useRoute()
   const dialog = useDialog()
   const renderer = useRenderer()
+  const tasks = useTaskLinks()
   const labelOf = (sessionID: string) => {
     if (route.data.type === "session" && route.data.sessionID === sessionID) return
     const session = data.session.get(sessionID)
@@ -88,5 +90,6 @@ export function useSessionLinks() {
       if (dialog.stack.length > 0) dialog.clear()
       route.navigate({ type: "session", sessionID })
     }
+    tasks(renderable)
   }
 }

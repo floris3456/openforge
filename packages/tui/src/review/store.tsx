@@ -1,0 +1,194 @@
+import type { PacerReview, PacerReviewKnown, PacerReviewWaiting, PacerReviewWritten } from "@opencode/client"
+import type { Clock, TimerHandle } from "@opentui/core"
+import { createContext, createSignal, onCleanup, useContext, type ParentProps } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
+import { useClient } from "../context/client"
+import { useData } from "../context/data"
+import { useEvent } from "../context/event"
+import type { Pacer } from "../context/pacer"
+
+// openforge (the workspace's spec `docs/specs/review-in-openforge.md`): the TUI's one store of the person's review on
+// CLIProxyPacer. Which words of the chats are tasks, asked in batches of up to 200 words and kept (a task for the run,
+// a word that is none a minute); what waits for the person by chat, read when a chat shows, when asked again, and every
+// 30 s while shown; a task's review, read ahead for the sidebar's lines so it opens at once; and the person's writes,
+// sent one at a time in the order made. Nothing is read without `review` in CPP's features.
+
+export type KnownTask = PacerReviewKnown["items"][number]
+
+/** How long a word CPP said is no task stays so. */
+export const UNKNOWN_MS = 60_000
+/** How often what waits for the person is read again while a chat shows it. */
+export const WAITING_MS = 30_000
+/** Words asked at once: CPP's limit. */
+export const BATCH = 200
+/** Reviews read ahead per chat. */
+export const AHEAD = 5
+/** After a step of a chat's tree ends, what waits is read again this much later, once for steps close together. */
+export const AFTER_STEP_MS = 2_000
+
+export function createReview(input: { readonly pacer: Pacer; readonly clock: Clock }) {
+  const client = useClient()
+  const data = useData()
+  const event = useEvent()
+  const on = () => input.pacer.review()
+  /** By word: the task, or `null` for a word that is none, with when it was learnt. */
+  const [known, setKnown] = createStore<Record<string, { task: KnownTask | null; at: number }>>({})
+  const [waiting, setWaiting] = createStore<
+    Record<string, { list: PacerReviewWaiting; asOf: number; failed: boolean }>
+  >({})
+  const reads = new Map<string, Promise<PacerReview>>()
+  const asked = new Map<string, Set<string>>()
+  let flushing = false
+  const watched = new Map<string, number>()
+  const timers = new Map<string, TimerHandle>()
+  let writes: Promise<unknown> = Promise.resolve()
+  const [version, setVersion] = createSignal(0)
+
+  const flush = () => {
+    flushing = false
+    const batches = [...asked]
+    asked.clear()
+    batches.forEach(([sessionID, words]) => {
+      const list = [...words]
+      for (let at = 0; at < list.length; at += BATCH) {
+        const ids = list.slice(at, at + BATCH)
+        void client.api.experimental.pacer.review.known({ sessionID, ids }).then(
+          (answer) => {
+            const now = input.clock.now()
+            const found = new Map(answer.items.map((task) => [task.id, task]))
+            ids.forEach((id) => setKnown(id, { task: found.get(id) ?? null, at: now }))
+            setVersion((value) => value + 1)
+          },
+          () => undefined,
+        )
+      }
+    })
+  }
+
+  const readWaiting = (sessionID: string) => {
+    if (!on()) return
+    void client.api.experimental.pacer.review.waiting({ sessionID }).then(
+      (list) => {
+        setWaiting(sessionID, reconcile({ list, asOf: input.clock.now(), failed: false }))
+        list.items.slice(0, AHEAD).forEach((item) => void read(sessionID, item.task.id).catch(() => undefined))
+      },
+      () => {
+        if (waiting[sessionID]) setWaiting(sessionID, "failed", true)
+      },
+    )
+  }
+
+  const read = (sessionID: string, task: string, fresh = false) => {
+    const key = `${sessionID}\n${task}`
+    const held = reads.get(key)
+    if (held && !fresh) return held
+    const reading = client.api.experimental.pacer.review.get({ sessionID, task })
+    reads.set(key, reading)
+    reading.catch(() => {
+      if (reads.get(key) === reading) reads.delete(key)
+    })
+    return reading
+  }
+
+  // A step that ended in a watched chat's tree may have handed work in, or had it answered: read again soon.
+  const after = new Map<string, TimerHandle>()
+  onCleanup(
+    event.on("session.step.ended", (ended) => {
+      if (!on() || watched.size === 0) return
+      const root = data.session.root(ended.data.sessionID)
+      watched.forEach((_, sessionID) => {
+        if (data.session.root(sessionID) !== root || after.has(sessionID)) return
+        after.set(
+          sessionID,
+          input.clock.setTimeout(() => {
+            after.delete(sessionID)
+            if (watched.has(sessionID)) readWaiting(sessionID)
+          }, AFTER_STEP_MS),
+        )
+      })
+    }),
+  )
+
+  return {
+    on,
+    /** The time on the TUI's clock. */
+    now: () => input.clock.now(),
+    /** Changes each time words become known: links drawn from {@link task} draw again. */
+    version,
+    /**
+     * The task a word is, `null` when it is none, undefined while not known: then it is asked of CPP with the chat's
+     * other new words, in one read.
+     */
+    task(sessionID: string, word: string): KnownTask | null | undefined {
+      if (!on()) return null
+      const held = known[word]
+      if (held && (held.task !== null || input.clock.now() - held.at < UNKNOWN_MS)) return held.task
+      const words = asked.get(sessionID) ?? new Set<string>()
+      words.add(word)
+      asked.set(sessionID, words)
+      if (!flushing) {
+        flushing = true
+        queueMicrotask(flush)
+      }
+      return undefined
+    },
+    /** What waits for the person by the chat's tree; read while some screen watches it ({@link watch}). */
+    waiting: (sessionID: string) => (on() ? waiting[sessionID] : undefined),
+    /** Reads what waits for the chat now and every 30 s until the returned function stops it. */
+    watch(sessionID: string) {
+      watched.set(sessionID, (watched.get(sessionID) ?? 0) + 1)
+      if (!timers.has(sessionID)) {
+        const tick = () => {
+          readWaiting(sessionID)
+          timers.set(sessionID, input.clock.setTimeout(tick, WAITING_MS))
+        }
+        tick()
+      }
+      return () => {
+        const count = (watched.get(sessionID) ?? 1) - 1
+        if (count > 0) return void watched.set(sessionID, count)
+        watched.delete(sessionID)
+        const timer = timers.get(sessionID)
+        if (timer !== undefined) input.clock.clearTimeout(timer)
+        timers.delete(sessionID)
+      }
+    },
+    /** Reads what waits for the chat again now, as after a task call. */
+    refresh: (sessionID: string) => readWaiting(sessionID),
+    /** A task's review: the one read ahead when there is one, unless `fresh`. */
+    read,
+    /** A file's bytes: a picture's copy at most 2560 px long, or a text whole. */
+    file: (sha256: string, copy?: "2560") => client.api.experimental.pacer.review.file({ sha256, copy }),
+    /**
+     * Sends one of the person's writes once every write before it has its answer, so CPP takes them in the order made
+     * (the workspace's spec `docs/specs/task-review.md`, "The server keeps what was given, in the order given").
+     */
+    write<T extends PacerReviewWritten>(send: () => Promise<T>): Promise<T> {
+      const next = writes.then(send, send)
+      writes = next.catch(() => undefined)
+      return next
+    },
+    api: () => client.api.experimental.pacer.review,
+    dispose() {
+      timers.forEach((timer) => input.clock.clearTimeout(timer))
+      timers.clear()
+      after.forEach((timer) => input.clock.clearTimeout(timer))
+      after.clear()
+    },
+  }
+}
+
+export type Review = ReturnType<typeof createReview>
+
+const ReviewContext = createContext<Review>()
+
+export function ReviewProvider(props: ParentProps<{ pacer: Pacer; clock: Clock }>) {
+  const review = createReview({ pacer: props.pacer, clock: props.clock })
+  onCleanup(() => review.dispose())
+  return <ReviewContext.Provider value={review}>{props.children}</ReviewContext.Provider>
+}
+
+/** The store, or undefined where none is mounted. */
+export function useReview(): Review | undefined {
+  return useContext(ReviewContext)
+}

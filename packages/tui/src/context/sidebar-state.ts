@@ -19,6 +19,8 @@ type Chat = {
   todo?: boolean
   /** Whether the MCP section is unfolded. */
   mcp?: boolean
+  /** Whether the Review section is unfolded (workspace spec review-in-openforge, section 3). */
+  review?: boolean
 }
 
 type State = {
@@ -41,7 +43,7 @@ export function useSidebarState() {
     sidebar: (sessionID: string) => own(sessionID, "sidebar"),
     /** The chat's own width, else its root chat's, else the width last set on this client, else the default. */
     width: (sessionID: string) => own(sessionID, "width") ?? store.width ?? SESSION_SIDEBAR_WIDTH,
-    open: (sessionID: string, section: "todo" | "mcp") => own(sessionID, section) ?? true,
+    open: (sessionID: string, section: "todo" | "mcp" | "review") => own(sessionID, section) ?? true,
     set: (sessionID: string, change: Chat) =>
       update((draft) => {
         draft.sessions[sessionID] = { ...draft.sessions[sessionID], ...change }

@@ -126,6 +126,7 @@ import { ClientMcp } from "./context/client-mcp"
 import { PanelProvider, usePanel } from "./context/panel"
 import { PacerProvider } from "./context/pacer"
 import { PacerNotices } from "./pacer/notices"
+import { ReviewKeys } from "./review/sidebar"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard, type OwnedClipboardService } from "./clipboard"
 
@@ -1645,6 +1646,7 @@ function App(props: { onPointerMove?: () => void }) {
             </box>
             <Slot path="app" />
             <PacerNotices />
+            <ReviewKeys />
           </Show>
         </box>
         <Show when={verticalTabsVisible()}>

@@ -12,6 +12,9 @@ import type {
   PacerPromptChange,
   PacerRequest,
   PacerSettings,
+  PacerReview,
+  PacerReviewKnown,
+  PacerReviewWaiting,
   PacerStatus,
   SessionMessageInfo,
 } from "@opencode/client"
@@ -259,7 +262,7 @@ export function pacerFake(input: { delay?: number } = {}) {
     /** The cache notices the service holds, newest first; a dismissal drops one. */
     notices: [] as PacerNotice[],
     /** What CPP offers the TUI's commands: without identities, no `/identity`; without badges, no coloured titles. */
-    features: { identities: false, badges: false } as PacerFeatures,
+    features: { identities: false, badges: false, review: false } as PacerFeatures,
     /**
      * Each chat's badge as the service knows it (workspace spec agent-badges, 3.3): `null` for a chat without an
      * identity; a chat not named here the service doesn't know yet, and leaves out of its answer.
@@ -269,6 +272,17 @@ export function pacerFake(input: { delay?: number } = {}) {
     identities: { items: [] } as PacerIdentities | { refused: string },
     /** What a link answers, from its body (`/identity`); a string is the service's refusal in words. */
     link: (_body: unknown): PacerIdentityLinked | string => "no link answer set",
+    /**
+     * The person's review (workspace spec review-in-openforge): the tasks words name, what waits by chat, each task's
+     * review, the files by hash, and `refuse` a write's refusal in words (none: every write is taken).
+     */
+    review: {
+      known: {} as Record<string, PacerReviewKnown["items"][number]>,
+      waiting: {} as Record<string, PacerReviewWaiting["items"]>,
+      reviews: {} as Record<string, PacerReview>,
+      files: {} as Record<string, Uint8Array<ArrayBuffer>>,
+      refuse: undefined as string | undefined,
+    },
     /** Requests, prompts, settings and updates answer 503, as when the pacer is not on. */
     unavailable: false,
     /** Whether a list read takes `after` (task 2gxea2qs4gy6); an older service answers the first page. */
@@ -282,7 +296,7 @@ export function pacerFake(input: { delay?: number } = {}) {
         method: request.method,
         path: url.pathname.slice("/api/experimental/pacer/".length),
         query: Object.fromEntries(url.searchParams),
-        body: request.method === "PATCH" || request.method === "POST" ? await bodyOf(request) : undefined,
+        body: ["PATCH", "POST", "PUT"].includes(request.method) ? await bodyOf(request) : undefined,
         at: performance.now(),
       }
       fake.calls.push(call)
@@ -320,6 +334,34 @@ export function pacerFake(input: { delay?: number } = {}) {
     if (parts[0] === "chat" && parts[2] === "identity" && call.method === "POST") {
       const linked = fake.link(call.body)
       return typeof linked === "string" ? refused(linked) : json({ data: linked })
+    }
+    if (parts[0] === "chat" && parts[2] === "review") {
+      if (parts[3] === "known" && call.method === "POST") {
+        const ids = (call.body as { ids: string[] }).ids
+        return json({ data: { items: ids.flatMap((id) => (fake.review.known[id] ? [fake.review.known[id]] : [])) } })
+      }
+      if (parts[3] === "waiting") return json({ data: { items: fake.review.waiting[parts[1]!] ?? [] } })
+      if (parts[3] === "task") {
+        const task = decodeURIComponent(parts[4]!)
+        if (call.method === "GET" && parts.length === 5) {
+          const read = fake.review.reviews[task]
+          return read
+            ? json({ data: read })
+            : json(
+                { _tag: "InvalidRequestError", message: "CLIProxyPacer knows no such task.", kind: "review" },
+                { status: 400 },
+              )
+        }
+        if (fake.review.refuse)
+          return json({ _tag: "InvalidRequestError", message: fake.review.refuse, kind: "review" }, { status: 400 })
+        return json({ data: parts[5] === "verdict" ? { state: "done", moved: true } : {} })
+      }
+    }
+    if (parts[0] === "review" && parts[1] === "file") {
+      const bytes = fake.review.files[parts[2]!]
+      return bytes
+        ? new Response(bytes, { headers: { "content-type": "image/png" } })
+        : new Response(null, { status: 400 })
     }
     if (call.path === "accounts") return json({ data: fake.accounts })
     if (call.path === "models") return json({ data: fake.models })

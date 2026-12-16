@@ -1,7 +1,6 @@
 import { expect } from "bun:test"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerModels } from "@opencode/core/pacer/models"
-import { PacerProject } from "@opencode/core/pacer/project"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Effect, Layer, Stream } from "effect"

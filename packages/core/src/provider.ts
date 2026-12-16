@@ -400,13 +400,16 @@ const layer = Layer.effect(
           get: (id) => records.get(id),
           add: (definition) => {
             records.set(definition.info.id, {
-              provider: structuredClone(definition.info) as MutableInfo,
+              // openforge (task b0vtwejpw7w2): shared, frozen, and copied by the first update. A start rebuilds every
+              // provider about 50 times; copying each of the catalog's 329 every time took about half of a rebuild.
+              provider: freeze(definition.info, true) as MutableInfo,
               models: index(definition.info.id, definition.models),
               sourceConnection: definition.sourceConnection,
             })
           },
           update: (id, update) => {
             const record = entry(id)
+            if (Object.isFrozen(record.provider)) record.provider = structuredClone(record.provider) as MutableInfo
             update(record.provider)
             record.provider.id = id
             AISDKNative.rewrite(record.provider, {

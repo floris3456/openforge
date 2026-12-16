@@ -31,6 +31,17 @@ describe("task mentions", () => {
     expect(taskMentions("round 0 of m08pfywx4es4")).toEqual([])
   })
 
+  test("a chat of 1,000 messages is searched within the spec's 20 ms", () => {
+    const message =
+      "Handed in [m08pfywx4es4] round 2 of ekc3k89yxff9; the build passed on strengthened checks. ".repeat(8)
+    const texts = Array.from({ length: 1_000 }, () => message)
+    taskWords(texts)
+    const start = performance.now()
+    texts.forEach((text) => taskMentions(text))
+    taskWords(texts)
+    expect(performance.now() - start).toBeLessThan(20)
+  })
+
   test("the words of many texts, each once", () => {
     expect(taskWords(["m08pfywx4es4 strengthened", "m08pfywx4es4"])).toEqual(["m08pfywx4es4", "strengthened"])
   })

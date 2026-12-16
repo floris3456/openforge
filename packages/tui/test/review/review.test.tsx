@@ -147,6 +147,33 @@ describe("the review screen", () => {
     ])
   })
 
+  test("C opens the item's comment: what is typed there answers nothing, and Esc keeps it without closing", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    await setup.frame((frame) => frame.includes("0 answered"))
+    setup.app.mockInput.pressKey("c")
+    await until(() => setup.app.renderer.currentFocusedEditor !== null, 5_000)
+    await setup.app.mockInput.typeText("pass deny dismiss")
+    setup.app.mockInput.pressEscape()
+    await until(() => writes(fake).length === 1, 5_000)
+    const [method, path, body] = writes(fake)[0]!
+    expect(method).toBe("PUT")
+    expect(path).toMatch(new RegExp(`^${TASK}/notes/[0-9a-z]{12}$`))
+    expect(body).toEqual({ item: 1, pane: "item", text: "pass deny dismiss" })
+    const frame = await setup.frame((frame) => frame.includes("pass deny dismiss") && frame.includes("0 answered"))
+    expect(frame).toContain("Draw the counter on the badge card")
+  })
+
+  test("Ctrl+X Shift+R opens the review waiting longest for the chat", async () => {
+    const { setup } = await screen()
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Review 2 waiting"))
+    setup.dispatch("pacer.review.open")
+    const frame = await setup.frame((frame) => frame.includes("Review 1 of 2"))
+    expect(frame).toContain("Draw the counter on the badge card")
+  })
+
   test("an answer CLIProxyPacer refuses is put back, and says why", async () => {
     const { setup, fake, toast } = await screen()
     await using _ = setup

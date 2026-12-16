@@ -175,7 +175,11 @@ export function DialogReview(props: {
   const items = () => round()?.items ?? []
   const item = (): PacerReviewItem | undefined => items()[index()]
   const answered = () => items().filter((one) => marks[one.n]?.verdict).length
-  const notesOf = (n: number) => round()?.notes.filter((note) => note.item === n && note.by !== undefined) ?? []
+  // The notes on the item but its comment (the box's own): the agents' with their name, the person's marks too.
+  const notesOf = (n: number) =>
+    round()?.notes.filter(
+      (note) => note.item === n && (note.by !== undefined || (note.pane !== "item" && note.pane !== "decision")),
+    ) ?? []
 
   // Pictures and texts are read once shown: the item on show and the next.
   createEffect(() => {
@@ -708,7 +712,7 @@ function ReviewBody(props: {
         <text fg={theme.text.base} attributes={TextAttributes.BOLD} wrapMode="none" flexGrow={1}>
           {cut(props.header.title, titleWidth())}
         </text>
-        <For each={props.buttons}>
+        <For each={props.round ? props.buttons : []}>
           {(button) => (
             <text
               wrapMode="none"

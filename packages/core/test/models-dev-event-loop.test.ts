@@ -17,3 +17,13 @@ it.live("normalizing the catalog gives the event loop turns", () =>
     expect(turns.count).toBeGreaterThan(2)
   }),
 )
+
+// The provider index deep-freezes the models it is given; prepared frozen, between the turns above, that costs nothing
+// later, where it took 25-34 ms at once the first time a Location read its providers.
+it.live("prepares the catalog's models frozen", () =>
+  Effect.gen(function* () {
+    const models = (yield* ModelsDev.decodeSnapshot(snapshotText)).flatMap((provider) => provider.models)
+    expect(models.length).toBeGreaterThan(1000)
+    expect(models.filter((model) => !Object.isFrozen(model) || !Object.isFrozen(model.cost))).toEqual([])
+  }),
+)

@@ -337,7 +337,8 @@ export const layer = Layer.effect(
     const scope = yield* Scope.Scope
     // The chats' .env values, handed to the instance each stream opens on (workspace spec env-redaction, section 3).
     const env = yield* Effect.serviceOption(PacerEnv.Service)
-    // The chats with rule news, which their next step takes in: the step can't depend on this service.
+    // The chats with rule news, and the chats at work with news, which their next step takes in: the step can't depend
+    // on this service.
     const news = yield* PacerNews.Service
     // A subagent's wake by news waits while its parent's caps are full (workspace spec nested-agents, section 2).
     const caps = yield* Effect.serviceOption(SubagentCaps.Service)
@@ -1134,12 +1135,19 @@ export const layer = Layer.effect(
     /**
      * The chat's news, when this install holds it: claimed, admitted as one message, then acked. A subagent whose
      * parent's caps are full gets only the news no agent caused, such as the person's verdict, which a CPP with
-     * `news_held` answers alone; the rest stays with CPP until a place frees (`SubagentCaps.wake`).
+     * `news_held` answers alone; the rest stays with CPP until a place frees (`SubagentCaps.wake`). A chat at work,
+     * from a CPP with `news_steps`, is marked instead: its next step takes its news in (workspace spec
+     * news-busy-chats).
      */
     const wakeNews = Effect.fnUntraced(function* (named: PacerNews.Named) {
       const uuid = named.session.toLowerCase()
       const sessionID = yield* PacerNews.holder(sessions, named, byUuid.get(uuid))
       if (!sessionID) return
+      yield* deliverNews(uuid, sessionID)
+    })
+    const deliverNews = Effect.fnUntraced(function* (uuid: string, sessionID: SessionID) {
+      if ((yield* models.get())?.pacer?.memory?.newsSteps === true && (yield* sessions.active).has(sessionID))
+        return yield* news.defer(sessionID)
       const admit = (room: boolean) =>
         claimNews(uuid, sessionID, room).pipe(
           Effect.catchCause((cause) => Effect.logWarning("CLIProxyPacer: waking a chat with its news failed", cause)),
@@ -1151,7 +1159,14 @@ export const layer = Layer.effect(
       if (!room && (yield* models.get())?.pacer?.memory?.newsHeld !== true) return
       const path = `/pacer/v1/sessions/${encodeURIComponent(uuid)}/news`
       const claimed = yield* send("post", path, room ? {} : { agents: false }, PacerNews.Claimed)
-      yield* PacerNews.admit(sessions, sessionID, claimed.items)
+      // A claim answers again what another took and hasn't acked (a step's, or one whose ack was lost): each item goes
+      // in once, and all are acked.
+      const known = claimed.items.length === 0 ? new Set<string>() : yield* news.known(sessionID)
+      yield* PacerNews.admit(
+        sessions,
+        sessionID,
+        claimed.items.filter((item) => !known.has(item.id)),
+      )
       for (let at = 0; at < claimed.items.length; at += PacerNews.ACKED)
         yield* send(
           "post",
@@ -1160,6 +1175,29 @@ export const layer = Layer.effect(
           PacerNews.Told,
         )
     })
+    // A run that ended before another step took the news it was marked with: woken with them as an idle chat, once
+    // its run is over (its terminal event comes first).
+    yield* bus
+      .subscribe([SessionEvent.Execution.Succeeded, SessionEvent.Execution.Failed, SessionEvent.Execution.Interrupted])
+      .pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return
+            if (!(yield* news.take(event.data.sessionID))) return
+            yield* Effect.forkIn(
+              sessions.wait(event.data.sessionID).pipe(
+                Effect.ignore,
+                Effect.andThen(deliverNews(PacerSessionID.make(event.data.sessionID), event.data.sessionID)),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("CLIProxyPacer: waking a chat with its news failed", cause),
+                ),
+              ),
+              scope,
+            )
+          }),
+        ),
+        Effect.forkScoped({ startImmediately: true }),
+      )
     yield* models.changes().pipe(
       Stream.map((catalog) => catalog?.pacer?.memory?.news === true),
       Stream.changes,

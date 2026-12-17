@@ -90,7 +90,7 @@ it.live(
         const client = yield* createProbe
         yield* client`INSERT INTO probe (value) VALUES ('one')`
         // Right after a statement's rows came, bun:test's `rejects` runs the event loop until the next statement fails.
-        yield* Effect.promise(() =>
+        yield* Effect.sync(() =>
           expect(Effect.runPromise(client`SELECT * FROM missing`)).rejects.toThrow("Failed to execute statement"),
         )
       }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)

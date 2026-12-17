@@ -141,27 +141,29 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
         read = slot.reply ? undefined : receiveMessageOnPort(answers)
       }
     }
-    const rowsOf = (slot: Slot, operation: string) =>
-      Effect.callback<Array<any>, SqlError>((resume) => {
-        const settle = (reply: Answer) => {
-          if (reply[0] !== null) return resume(Effect.succeed(reply[0] as Array<any>))
-          if (state.stopped) return resume(Effect.fail(state.stopped))
-          const cause = new SqliteFailure(reply[2])
-          resume(
-            Effect.fail(
-              new SqlError({
-                reason: classifySqliteError(cause, { message: "Failed to execute statement", operation }),
-              }),
-            ),
-          )
-        }
-        if (!slot.reply && !state.stopped) awaitBriefly(slot)
-        if (slot.reply) return settle(slot.reply)
-        slot.resume = settle
-        if (watching.on) return
-        watching.on = true
-        setTimeout(watch, 1, 2).unref()
-      })
+    const outcome = (reply: Answer, operation: string): Effect.Effect<Array<any>, SqlError> => {
+      if (reply[0] !== null) return Effect.succeed(reply[0] as Array<any>)
+      if (state.stopped) return Effect.fail(state.stopped)
+      const cause = new SqliteFailure(reply[2])
+      return Effect.fail(
+        new SqlError({ reason: classifySqliteError(cause, { message: "Failed to execute statement", operation }) }),
+      )
+    }
+    // The statement's rows: at once when its answer came within SYNC_WAIT_MS, as nearly always; else once it comes,
+    // waited for whatever interrupts the fiber, as a synchronous statement was.
+    const rowsOf = (slot: Slot, operation: string) => {
+      if (!slot.reply && !state.stopped) awaitBriefly(slot)
+      if (slot.reply) return outcome(slot.reply, operation)
+      return Effect.uninterruptible(
+        Effect.callback<Array<any>, SqlError>((resume) => {
+          if (slot.reply) return resume(outcome(slot.reply, operation))
+          slot.resume = (reply) => resume(outcome(reply, operation))
+          if (watching.on) return
+          watching.on = true
+          setTimeout(watch, 1, 2).unref()
+        }),
+      )
+    }
     const request = (
       fiber: Fiber.Fiber<unknown, unknown>,
       sql: string,
@@ -177,9 +179,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     // interrupts the fiber, as a synchronous statement was.
     const held = (sql: string, params: ReadonlyArray<unknown>, values: boolean, operation: string) =>
       Effect.withFiber<Array<any>, SqlError>((fiber) =>
-        state.stopped
-          ? Effect.fail(state.stopped)
-          : Effect.uninterruptible(Effect.suspend(() => rowsOf(send(request(fiber, sql, params, values)), operation))),
+        state.stopped ? Effect.fail(state.stopped) : rowsOf(send(request(fiber, sql, params, values)), operation),
       )
     // A statement of its own: sent once no transaction or reservation holds the connection, which is then free again
     // at once. The thread runs statements in the order sent, so the next one can go while this one runs.
@@ -195,9 +195,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
           )
           .pipe(
             Effect.andThen(
-              Effect.suspend(() =>
-                slot.sent ? Effect.uninterruptible(rowsOf(slot.sent, operation)) : Effect.fail(state.stopped!),
-              ),
+              Effect.suspend(() => (slot.sent ? rowsOf(slot.sent, operation) : Effect.fail(state.stopped!))),
             ),
           )
       })

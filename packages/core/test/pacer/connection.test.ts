@@ -1027,9 +1027,16 @@ describe("PacerConnection states", () => {
         h.cpp.end()
         yield* settle
         const failing = seen(h, "/pacer/v1/state").length
-        for (let tick = 0; tick < 1_000 && seen(h, "/pacer/v1/state").length < failing + 7; tick++) {
-          yield* TestClock.adjust("100 millis")
-          yield* TestClock.withLive(Effect.sleep("1 millis"))
+        // Each wait is stepped to its last millisecond, then past it, and the try awaited on the real clock: the
+        // clock never runs ahead of a try a busy machine is slow to send (0.0.137's gate: 300 ms late twice).
+        const waits = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]
+        for (const [index, wait] of waits.entries()) {
+          yield* TestClock.adjust(`${wait - 1} millis`)
+          yield* settle
+          expect(seen(h, "/pacer/v1/state")).toHaveLength(failing + index)
+          yield* TestClock.adjust("1 millis")
+          yield* until(`try ${index + 1}`, () => seen(h, "/pacer/v1/state").length === failing + index + 1)
+          yield* settle
         }
         yield* until("unreachable", () => status(h).state === "unreachable")
         expect(status(h)).toMatchObject({ state: "unreachable", refused: false })
@@ -1040,12 +1047,7 @@ describe("PacerConnection states", () => {
             .slice(failing)
             .map((item) => item.at),
         ]
-        const gaps = times.slice(1).map((at, index) => at - times[index])
-        expect(gaps).toHaveLength(7)
-        ;[1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000].forEach((least, index) => {
-          expect(gaps[index]).toBeGreaterThanOrEqual(least)
-          expect(gaps[index]).toBeLessThan(least + 300)
-        })
+        expect(times.slice(1).map((at, index) => at - times[index])).toEqual(waits)
 
         // A Retry-After longer than the wait is honoured.
         h.cpp.failure = { status: 503, retryAfter: 45 }

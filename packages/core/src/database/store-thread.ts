@@ -2,12 +2,20 @@ export * as StoreThread from "./store-thread.js"
 
 import type { Worker } from "node:worker_threads"
 import type { SqliteClient } from "@effect/sql-sqlite-bun"
-import { Context, Duration, Effect, Layer, Semaphore, Stream } from "effect"
+import { Context, Duration, Effect, type Fiber, Layer, Semaphore, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient, Statement } from "effect/sql"
 import type { SqlConnection } from "effect/sql"
 import { classifySqliteError, ConnectionError, SqlError } from "effect/sql/SqlError"
-import type { Failure, Reply, Request, Start } from "./store-worker.js"
+import {
+  type Answer,
+  type Failure,
+  type Reply,
+  type Request,
+  SAFE_INTEGERS,
+  type Start,
+  VALUES,
+} from "./store-worker.js"
 
 // openforge (spec database-off-main-thread): the service's client of a store file whose statements all run on the
 // store thread (store-worker.ts). The client is @effect/sql-sqlite-bun's, but each statement is a round trip: it is
@@ -62,8 +70,8 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     const thread = yield* Effect.acquireRelease(spawn(start, options.url), close)
     const onStop = options.onStop ?? stopService(yield* Effect.context<never>())
 
-    // Replies come in the order of the requests, so each answers the oldest one waiting.
-    const waiting: Array<(reply: Reply) => void> = []
+    // Replies come in the order of the requests, so each answers the oldest one sent.
+    const sent: Array<Slot> = []
     const state = { inTransaction: false, stopped: undefined as SqlError | undefined }
     const stop = (cause: unknown) => {
       if (state.stopped || closing.has(thread)) return
@@ -72,68 +80,120 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       })
       state.stopped = error
       thread.unref()
-      for (const resume of waiting.splice(0)) resume({ _tag: "Failed", failure: stoppedFailure, inTransaction: false })
+      for (const slot of sent.splice(0)) answer(slot, [null, false, stoppedFailure])
       onStop(error)
     }
-    // A reply resumes its statement's fiber after the message event, never inside it: Bun dispatches no other message
+    // Replies resume their statements' fibers after the message event, never inside it: Bun dispatches no other message
     // while a handler runs, so code that ran from there and then waited inside a nested run of the event loop (bun:test's
-    // `expect(…).rejects` does) would never see its next statement's reply.
-    thread.on("message", (reply: Reply) => {
-      const resume = waiting.shift()
-      if (waiting.length === 0) thread.unref()
-      setImmediate(() => resume?.(reply))
+    // `expect(…).rejects` does) would never see its next statement's reply. The replies that came meanwhile go together.
+    const arrived: Array<[Slot, Answer]> = []
+    const deliver = () => {
+      for (const [slot, reply] of arrived.splice(0)) answer(slot, reply)
+    }
+    thread.on("message", (reply: Answer) => {
+      const slot = sent.shift()
+      if (!slot) return
+      state.inTransaction = reply[1]
+      if (sent.length === 0) thread.unref()
+      if (arrived.push([slot, reply]) === 1) setImmediate(deliver)
     })
     thread.on("error", (error) => stop(error))
     thread.on("messageerror", (error) => stop(error))
     thread.on("exit", (code) => stop(new Error(`the store thread exited with code ${code}`)))
 
-    const run = (sql: string, params: ReadonlyArray<unknown>, values: boolean, operation: string) =>
+    const answer = (slot: Slot, reply: Answer) => {
+      slot.reply = reply
+      slot.resume?.(reply)
+    }
+    // Sends a statement; its slot gets the reply.
+    const send = (request: NonNullable<Request>): Slot => {
+      const slot: Slot = {}
+      if (sent.push(slot) === 1) thread.ref()
+      thread.postMessage(request)
+      return slot
+    }
+    const rowsOf = (slot: Slot, operation: string) =>
+      Effect.callback<Array<any>, SqlError>((resume) => {
+        const settle = (reply: Answer) => {
+          if (reply[0] !== null) return resume(Effect.succeed(reply[0] as Array<any>))
+          if (state.stopped) return resume(Effect.fail(state.stopped))
+          const cause = new SqliteFailure(reply[2])
+          resume(
+            Effect.fail(
+              new SqlError({
+                reason: classifySqliteError(cause, { message: "Failed to execute statement", operation }),
+              }),
+            ),
+          )
+        }
+        if (slot.reply) return settle(slot.reply)
+        slot.resume = settle
+      })
+    const request = (
+      fiber: Fiber.Fiber<unknown, unknown>,
+      sql: string,
+      params: ReadonlyArray<unknown>,
+      values: boolean,
+    ): NonNullable<Request> => [
+      sql,
+      params,
+      (values ? VALUES : 0) | (Context.get(fiber.context, SqlClient.SafeIntegers) ? SAFE_INTEGERS : 0),
+    ]
+
+    // On the connection a transaction or a reservation holds: sent at once, and its rows waited for whatever
+    // interrupts the fiber, as a synchronous statement was.
+    const held = (sql: string, params: ReadonlyArray<unknown>, values: boolean, operation: string) =>
+      Effect.withFiber<Array<any>, SqlError>((fiber) =>
+        state.stopped
+          ? Effect.fail(state.stopped)
+          : Effect.uninterruptible(Effect.suspend(() => rowsOf(send(request(fiber, sql, params, values)), operation))),
+      )
+    // A statement of its own: sent once no transaction or reservation holds the connection, which is then free again
+    // at once. The thread runs statements in the order sent, so the next one can go while this one runs.
+    const permit = yield* Semaphore.make(1)
+    const borrowed = (sql: string, params: ReadonlyArray<unknown>, values: boolean, operation: string) =>
       Effect.withFiber<Array<any>, SqlError>((fiber) => {
-        if (state.stopped) return Effect.fail(state.stopped)
-        const safeIntegers = Context.get(fiber.context, SqlClient.SafeIntegers)
-        return Effect.uninterruptible(
-          Effect.callback<Array<any>, SqlError>((resume) => {
-            waiting.push((reply) => {
-              if (reply._tag === "Rows") {
-                state.inTransaction = reply.inTransaction
-                return resume(Effect.succeed(reply.rows as Array<any>))
-              }
-              if (reply._tag !== "Failed") return resume(Effect.die(new Error(`unexpected ${reply._tag}`)))
-              if (state.stopped) return resume(Effect.fail(state.stopped))
-              state.inTransaction = reply.inTransaction
-              const cause = new SqliteFailure(reply.failure)
-              resume(
-                Effect.fail(
-                  new SqlError({
-                    reason: classifySqliteError(cause, { message: "Failed to execute statement", operation }),
-                  }),
-                ),
-              )
-            })
-            thread.ref()
-            thread.postMessage({ _tag: "Run", sql, params, values, safeIntegers } satisfies Request)
-          }),
-        )
+        const slot: { sent?: Slot } = {}
+        return permit
+          .withPermit(
+            Effect.sync(() => {
+              if (!state.stopped) slot.sent = send(request(fiber, sql, params, values))
+            }),
+          )
+          .pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                slot.sent ? Effect.uninterruptible(rowsOf(slot.sent, operation)) : Effect.fail(state.stopped!),
+              ),
+            ),
+          )
       })
 
-    const connection: SqlConnection.Connection = {
-      execute: (sql, params, transformRows) => {
-        const rows = run(sql, params, false, "execute")
-        return transformRows ? Effect.map(rows, transformRows) : rows
-      },
-      executeRaw: (sql, params) => run(sql, params, false, "execute"),
-      executeValues: (sql, params) => run(sql, params, true, "executeValues"),
-      executeValuesUnprepared: (sql, params) => run(sql, params, true, "executeValues"),
-      executeUnprepared: (sql, params, transformRows) => connection.execute(sql, params, transformRows),
-      executeStream: () => Stream.die("executeStream not implemented"),
+    const connectionOf = (run: typeof held): SqlConnection.Connection => {
+      const connection: SqlConnection.Connection = {
+        execute: (sql, params, transformRows) => {
+          const rows = run(sql, params, false, "execute")
+          return transformRows ? Effect.map(rows, transformRows) : rows
+        },
+        executeRaw: (sql, params) => run(sql, params, false, "execute"),
+        executeValues: (sql, params) => run(sql, params, true, "executeValues"),
+        executeValuesUnprepared: (sql, params) => run(sql, params, true, "executeValues"),
+        executeUnprepared: (sql, params, transformRows) => connection.execute(sql, params, transformRows),
+        executeStream: () => Stream.die("executeStream not implemented"),
+      }
+      return connection
     }
     const acquirers = SqlClient.makeSqliteAcquirers({
-      connection: Effect.succeed(connection),
-      semaphore: yield* Semaphore.make(1),
+      connection: Effect.succeed(connectionOf(held)),
+      semaphore: permit,
       isTransaction: () => state.inTransaction,
     })
+    const pipelined = connectionOf(borrowed)
+    // A connection left in a transaction (a statement BEGIN of its own) keeps its statements one at a time.
+    const borrower: SqlConnection.Borrower = (f) => (state.inTransaction ? acquirers.borrower(f) : f(pipelined))
     const client = yield* SqlClient.make({
       ...acquirers,
+      borrower,
       driver: "sqlite-bun",
       compiler: Statement.makeCompilerSqlite(config.transformQueryNames),
       releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
@@ -158,6 +218,8 @@ export const layer = (
 /** The SQLite result code of a storage error rebuilt from the thread's. */
 export const resultCode = (cause: unknown) => (cause instanceof SqliteFailure ? cause.errno : undefined)
 
+type Slot = { reply?: Answer; resume?: (reply: Answer) => void }
+
 const stoppedFailure: Failure = { name: "Error", message: "The store thread stopped" }
 
 // Resolves once the thread has opened the store; a store it can't open fails as it does on the main thread.
@@ -177,8 +239,7 @@ const spawn = (start: Start, url = new URL("./store-worker.js", import.meta.url)
         return thread
       }
       void thread.terminate()
-      if (ready._tag === "Unopened") throw new Unopened(ready.failure, ready.stage)
-      throw new Error(`unexpected ${ready._tag}`)
+      throw new Unopened(ready.failure, ready.stage)
     },
     catch: (cause) =>
       cause instanceof Unopened
@@ -219,7 +280,7 @@ const close = (thread: Worker) =>
       resume(Effect.void)
     })
     thread.ref()
-    thread.postMessage({ _tag: "Close" } satisfies Request)
+    thread.postMessage(null satisfies Request)
   })
 
 // The service can't go on without its store: it logs why and exits, and starts again as after any crash.

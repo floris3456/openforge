@@ -18,15 +18,14 @@ export type Start = {
   readonly busyTimeout: number
 }
 
-export type Request =
-  | {
-      readonly _tag: "Run"
-      readonly sql: string
-      readonly params: ReadonlyArray<unknown>
-      readonly values: boolean
-      readonly safeIntegers: boolean
-    }
-  | { readonly _tag: "Close" }
+/**
+ * A statement, as an array since Bun copies one between threads faster than an object: its SQL, its parameters, and
+ * VALUES (rows as arrays) and SAFE_INTEGERS or'ed. `null` closes the store.
+ */
+export type Request = readonly [sql: string, params: ReadonlyArray<unknown>, flags: number] | null
+
+export const VALUES = 1
+export const SAFE_INTEGERS = 2
 
 /** What a failure carried, so that the service's side can give the same error as a statement of its own. */
 export type Failure = {
@@ -37,20 +36,23 @@ export type Failure = {
   readonly byteOffset?: number
 }
 
+/** A statement's answer: its rows or its failure, and whether the connection is in a transaction after it. */
+export type Answer =
+  | readonly [rows: ReadonlyArray<unknown>, inTransaction: boolean]
+  | readonly [rows: null, inTransaction: boolean, failure: Failure]
+
 export type Reply =
   | { readonly _tag: "Ready" }
   | { readonly _tag: "Unopened"; readonly failure: Failure; readonly stage: "open" | "configure" }
-  | { readonly _tag: "Rows"; readonly rows: ReadonlyArray<unknown>; readonly inTransaction: boolean }
-  | { readonly _tag: "Failed"; readonly failure: Failure; readonly inTransaction: boolean }
 
 const port = parentPort
 if (port) {
   const start = workerData as Start
-  const post = (reply: Reply) => port.postMessage(reply)
+  const post = (reply: Reply | Answer) => port.postMessage(reply)
   const db = open(start, post)
   if (db) {
     port.on("message", (request: Request) => {
-      if (request._tag === "Close") {
+      if (request === null) {
         db.close()
         port.close()
         return
@@ -62,16 +64,16 @@ if (port) {
   if (!db) port.close()
 }
 
-function run(db: Database, request: Extract<Request, { _tag: "Run" }>): Reply {
+function run(db: Database, request: NonNullable<Request>): Answer {
   try {
-    const statement = db.query(request.sql)
+    const statement = db.query(request[0])
     // @ts-ignore bun-types lacks safeIntegers, as in @effect/sql-sqlite-bun
-    statement.safeIntegers(request.safeIntegers)
-    const params = request.params as never[]
-    const rows = (request.values ? statement.values(...params) : statement.all(...params)) ?? []
-    return { _tag: "Rows", rows, inTransaction: db.inTransaction }
+    statement.safeIntegers((request[2] & SAFE_INTEGERS) !== 0)
+    const params = request[1] as never[]
+    const rows = ((request[2] & VALUES) !== 0 ? statement.values(...params) : statement.all(...params)) ?? []
+    return [rows, db.inTransaction]
   } catch (cause) {
-    return { _tag: "Failed", failure: failure(cause), inTransaction: db.inTransaction }
+    return [null, db.inTransaction, failure(cause)]
   }
 }
 

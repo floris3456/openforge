@@ -1,0 +1,322 @@
+import path from "node:path"
+import { chmod } from "node:fs/promises"
+import { Database } from "bun:sqlite"
+import { expect } from "bun:test"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
+import { SqlClient } from "effect/sql"
+import type { SqlError } from "effect/sql/SqlError"
+import { Reactivity } from "effect/reactivity"
+import { sqliteLayer } from "#sqlite"
+import { sqliteLayer as onThisThread } from "@opencode/core/database/sqlite.bun"
+import { StoreThread } from "@opencode/core/database/store-thread"
+import { StorageFailure } from "@opencode/core/database/storage-failure"
+import { tmpdirScoped } from "./fixture/tmpdir"
+import { it } from "./lib/effect"
+
+// The service's store (spec database-off-main-thread): every statement on a file store runs on a thread of its own,
+// in the order sent, so the main thread answers while a statement waits on the disk or on another process's lock.
+
+const storeFile = Effect.map(tmpdirScoped("store-thread-"), (dir) => path.join(dir.path, "store.db"))
+
+/** How many times a 20 ms timer of the main thread fired while `effect` ran. */
+const ticksDuring = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const ticks = { count: 0 }
+      return { ticks, timer: setInterval(() => ticks.count++, 20) }
+    }),
+    ({ ticks }) => Effect.map(effect, (value) => ({ value, ticks: ticks.count })),
+    ({ timer }) => Effect.sync(() => clearInterval(timer)),
+  )
+
+/** Another connection holds the store's write lock for `millis`, as another process would. */
+const holdWriteLock = (file: string, millis: number) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const other = new Database(file)
+      other.run("BEGIN IMMEDIATE")
+      const timer = setTimeout(() => other.run("COMMIT"), millis)
+      return { other, timer }
+    }),
+    ({ other, timer }) =>
+      Effect.sync(() => {
+        clearTimeout(timer)
+        if (other.inTransaction) other.run("ROLLBACK")
+        other.close()
+      }),
+  )
+
+const withOffSwitch = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const before = process.env.OPENFORGE_STORE_ON_MAIN_THREAD
+      process.env.OPENFORGE_STORE_ON_MAIN_THREAD = "1"
+      return before
+    }),
+    () => effect,
+    (before) =>
+      Effect.sync(() => {
+        if (before === undefined) delete process.env.OPENFORGE_STORE_ON_MAIN_THREAD
+        else process.env.OPENFORGE_STORE_ON_MAIN_THREAD = before
+      }),
+  )
+
+const createProbe = Effect.gen(function* () {
+  const client = yield* SqlClient.SqlClient
+  yield* client`CREATE TABLE IF NOT EXISTS probe (id INTEGER PRIMARY KEY, chat TEXT, seq INTEGER, value TEXT)`
+  return client
+})
+
+it.live("a write that waits for another process's lock leaves the main thread free", () =>
+  Effect.gen(function* () {
+    const file = yield* storeFile
+    yield* Effect.gen(function* () {
+      const client = yield* createProbe
+      yield* holdWriteLock(file, 800)
+      const result = yield* ticksDuring(client`INSERT INTO probe (value) VALUES ('after the lock')`)
+      // The lock went away only because the main thread ran its timer while the write waited.
+      expect(result.ticks).toBeGreaterThanOrEqual(20)
+      expect(yield* client`SELECT value FROM probe`).toEqual([{ value: "after the lock" }])
+    }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)
+  }),
+)
+
+it.live("many chats' writes commit in the order each sent them", () =>
+  Effect.gen(function* () {
+    const file = yield* storeFile
+    yield* Effect.gen(function* () {
+      const client = yield* createProbe
+      const chats = Array.from({ length: 20 }, (_, index) => `chat-${index}`)
+      yield* Effect.forEach(
+        chats,
+        (chat, index) =>
+          Effect.forEach(Array.from({ length: 40 }, (_, seq) => seq), (seq) => {
+            const insert = client`INSERT INTO probe (chat, seq) VALUES (${chat}, ${seq})`
+            // Some chats write in transactions of their own, interleaved with the others' single writes.
+            return index % 3 === 0 && seq % 4 === 0
+              ? client.withTransaction(
+                  insert.pipe(Effect.andThen(client`UPDATE probe SET value = 'tx' WHERE chat = ${chat} AND seq = ${seq}`)),
+                )
+              : insert
+          }),
+        { concurrency: "unbounded", discard: true },
+      )
+      const rows = yield* client<{ chat: string; seq: number }>`SELECT chat, seq FROM probe ORDER BY id`
+      expect(rows).toHaveLength(800)
+      for (const chat of chats) {
+        expect(rows.filter((row) => row.chat === chat).map((row) => row.seq)).toEqual(
+          Array.from({ length: 40 }, (_, seq) => seq),
+        )
+      }
+    }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)
+  }),
+)
+
+it.live("a transaction reads its own writes, a rollback leaves nothing, and an interrupt leaves the store usable", () =>
+  Effect.gen(function* () {
+    const file = yield* storeFile
+    yield* Effect.gen(function* () {
+      const client = yield* createProbe
+      const seen = yield* client.withTransaction(
+        client`INSERT INTO probe (value) VALUES ('mine')`.pipe(Effect.andThen(client`SELECT value FROM probe`)),
+      )
+      expect(seen).toEqual([{ value: "mine" }])
+
+      const failed = yield* client
+        .withTransaction(
+          client`INSERT INTO probe (value) VALUES ('rolled back')`.pipe(Effect.andThen(Effect.fail("stop" as const))),
+        )
+        .pipe(Effect.flip)
+      expect(failed).toBe("stop")
+
+      // Interrupted while its statement waits on the store thread for another connection's lock.
+      const waiting = yield* Deferred.make<void>()
+      yield* holdWriteLock(file, 600)
+      const fiber = yield* client
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* client`SELECT 1`.pipe(Effect.andThen(Deferred.succeed(waiting, undefined)))
+            yield* client`INSERT INTO probe (value) VALUES ('interrupted')`
+            yield* Effect.never
+          }),
+        )
+        .pipe(Effect.forkChild)
+      // The transaction's BEGIN IMMEDIATE waits for the lock, so the fiber is still in its first statement here.
+      yield* Effect.sleep("100 millis")
+      yield* Fiber.interrupt(fiber)
+      expect(yield* Deferred.isDone(waiting)).toBe(false)
+
+      yield* client.withTransaction(client`INSERT INTO probe (value) VALUES ('after')`)
+      expect(yield* client`SELECT value FROM probe ORDER BY id`).toEqual([{ value: "mine" }, { value: "after" }])
+    }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)
+  }),
+)
+
+it.live(
+  "a service killed while it writes keeps every write it acknowledged, and the store passes its integrity check",
+  () =>
+    Effect.gen(function* () {
+      const file = yield* storeFile
+      const acknowledged = yield* Effect.promise(async () => {
+        const child = Bun.spawn({
+          cmd: [process.execPath, path.join(import.meta.dir, "fixture", "store-crash-writer.ts"), file],
+          stdout: "pipe",
+          stderr: "inherit",
+        })
+        const ids: number[] = []
+        const decoder = new TextDecoder()
+        const pending = { text: "" }
+        for await (const chunk of child.stdout) {
+          pending.text += decoder.decode(chunk)
+          const lines = pending.text.split("\n")
+          pending.text = lines.pop() ?? ""
+          ids.push(...lines.map(Number))
+          if (ids.length >= 400) break
+        }
+        child.kill("SIGKILL")
+        await child.exited
+        return ids
+      })
+      const store = new Database(file)
+      const rows = new Set(store.query<{ id: number }, []>("SELECT id FROM acknowledged").all().map((row) => row.id))
+      expect(acknowledged.filter((id) => !rows.has(id))).toEqual([])
+      expect(store.query("PRAGMA integrity_check").all()).toEqual([{ integrity_check: "ok" }])
+      store.close()
+    }),
+  30_000,
+)
+
+type Failure = {
+  readonly tag: string
+  readonly cause: { readonly name: unknown; readonly message: unknown; readonly code: unknown; readonly errno: unknown }
+  readonly storage: string | undefined
+}
+
+const failure = (error: SqlError): Failure => {
+  const cause = error.reason.cause as Record<string, unknown>
+  return {
+    tag: error.reason._tag,
+    cause: { name: cause.name, message: cause.message, code: cause.code, errno: cause.errno },
+    storage: StorageFailure.fromSqlError(error),
+  }
+}
+
+/** The failures of a read-only, a full and a locked store, a constraint and a bad statement, through `layer`. */
+const failures = (file: string, layer: typeof onThisThread) =>
+  Effect.gen(function* () {
+    const found = yield* Effect.gen(function* () {
+      const client = yield* createProbe
+      yield* client`INSERT INTO probe (id, value) VALUES (1, 'one')`
+      const constraint = yield* client`INSERT INTO probe (id, value) VALUES (1, 'again')`.pipe(Effect.flip)
+      const statement = yield* client`SELECT * FROM missing`.pipe(Effect.flip)
+      const values = yield* client`SELECT * FROM missing`.values.pipe(Effect.flip)
+      yield* client`PRAGMA max_page_count = 1`
+      const full = yield* client`INSERT INTO probe (value) VALUES (${"x".repeat(60_000)})`.pipe(Effect.flip)
+      yield* client`PRAGMA max_page_count = 1073741823`
+      yield* client`PRAGMA busy_timeout = 100`
+      yield* holdWriteLock(file, 10_000)
+      const locked = yield* client`INSERT INTO probe (value) VALUES ('locked')`.pipe(Effect.flip)
+      const transaction = yield* client.withTransaction(client`SELECT 1`).pipe(Effect.flip)
+      return { constraint, statement, values, full, locked, transaction }
+    }).pipe(Effect.provide(layer({ filename: file })), Effect.scoped)
+    const readonly = yield* Effect.gen(function* () {
+      const client = yield* SqlClient.SqlClient
+      return yield* client`INSERT INTO probe (value) VALUES ('read-only')`.pipe(Effect.flip)
+    }).pipe(Effect.provide(layer({ filename: file, readonly: true })), Effect.scoped)
+    return Object.fromEntries(Object.entries({ ...found, readonly }).map(([key, error]) => [key, failure(error)]))
+  })
+
+it.live("a read-only, full or locked store, a constraint and a bad statement fail as they do on the main thread", () =>
+  Effect.gen(function* () {
+    const here = yield* failures(yield* storeFile, onThisThread)
+    const there = yield* failures(yield* storeFile, sqliteLayer)
+    expect(there).toEqual(here)
+    expect(here.full?.storage).toBe("Storage is full")
+    expect(here.locked?.storage).toBe("Storage is in use by another process")
+    expect(here.readonly?.storage).toBe("Storage is read-only")
+    expect(here.constraint?.tag).toBe("ConstraintError")
+  }),
+)
+
+it.live("a store that can't be opened fails as it does on the main thread", () =>
+  Effect.gen(function* () {
+    const dir = yield* tmpdirScoped("store-thread-")
+    yield* Effect.promise(() => chmod(dir.path, 0o500))
+    yield* Effect.addFinalizer(() => Effect.promise(() => chmod(dir.path, 0o700)))
+    const open = (layer: typeof onThisThread) =>
+      Effect.gen(function* () {
+        const exit = yield* Layer.build(layer({ filename: path.join(dir.path, "store.db") })).pipe(Effect.scoped, Effect.exit)
+        if (Exit.isSuccess(exit)) return "opened"
+        return String(Cause.squash(exit.cause))
+      })
+    const here = yield* open(onThisThread)
+    expect(here).not.toBe("opened")
+    expect(yield* open(sqliteLayer)).toBe(here)
+  }),
+)
+
+it.live("when the store thread dies, every statement fails within a second and the service is told to stop", () =>
+  Effect.gen(function* () {
+    const file = yield* storeFile
+    const stopped: SqlError[] = []
+    const client = yield* StoreThread.make({ filename: file }, { onStop: (error) => stopped.push(error) })
+    yield* client`CREATE TABLE probe (value TEXT)`
+    // Statements on their way to the thread and waiting behind each other when it dies.
+    const sent = yield* Effect.forEach(
+      Array.from({ length: 200 }, (_, index) => index),
+      (index) => client`INSERT INTO probe VALUES (${index})`.pipe(Effect.exit, Effect.forkChild),
+    )
+    const started = performance.now()
+    yield* Effect.promise(() => client.thread.terminate())
+    const exits = yield* Fiber.joinAll(sent)
+    const after = yield* client`SELECT 1`.pipe(Effect.exit)
+    expect(performance.now() - started).toBeLessThan(1_000)
+    const failed = [...exits, after].filter(Exit.isFailure)
+    expect(failed.length).toBeGreaterThan(0)
+    expect(Exit.isFailure(after)).toBe(true)
+    for (const exit of failed) expect(String(Cause.squash(exit.cause))).toContain("store thread stopped")
+    expect(stopped).toHaveLength(1)
+  }).pipe(Effect.provide(Reactivity.layer)),
+)
+
+it.live("nothing runs while nothing is written", () =>
+  Effect.gen(function* () {
+    const file = yield* storeFile
+    const client = yield* StoreThread.make({ filename: file }, { onStop: () => {} })
+    yield* client`CREATE TABLE probe (value TEXT)`
+    yield* client`INSERT INTO probe VALUES ('one')`
+    const messages = { count: 0 }
+    const post = client.thread.postMessage.bind(client.thread)
+    client.thread.postMessage = (message: unknown) => {
+      messages.count++
+      post(message)
+    }
+    const count = () => messages.count++
+    client.thread.on("message", count)
+    const cpu = process.cpuUsage()
+    yield* Effect.sleep("1 second")
+    const used = process.cpuUsage(cpu)
+    client.thread.off("message", count)
+    expect(messages.count).toBe(0)
+    // The whole test process, both threads: a timer or a poll in either would show here.
+    expect((used.user + used.system) / 1_000).toBeLessThan(100)
+    expect(yield* client`SELECT value FROM probe`).toEqual([{ value: "one" }])
+  }).pipe(Effect.provide(Reactivity.layer)),
+)
+
+it.live("the off-switch keeps the store on the main thread", () =>
+  withOffSwitch(
+    Effect.gen(function* () {
+      const file = yield* storeFile
+      yield* Effect.gen(function* () {
+        const client = yield* createProbe
+        yield* client`PRAGMA busy_timeout = 300`
+        yield* holdWriteLock(file, 10_000)
+        const result = yield* ticksDuring(client`INSERT INTO probe (value) VALUES ('locked')`.pipe(Effect.flip))
+        // Today's behaviour: the wait for the lock holds the main thread, so its timer never ran.
+        expect(result.ticks).toBe(0)
+        expect(StorageFailure.fromSqlError(result.value)).toBe("Storage is in use by another process")
+      }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)
+    }),
+  ),
+)

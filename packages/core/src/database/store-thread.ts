@@ -15,7 +15,7 @@ import {
   SAFE_INTEGERS,
   type Start,
   VALUES,
-} from "./store-worker.js"
+} from "./store-protocol.js"
 
 // openforge (spec database-off-main-thread): the service's client of a store file whose statements all run on the
 // store thread (store-worker.ts). The client is @effect/sql-sqlite-bun's, but each statement is a round trip: it is

@@ -1,51 +1,22 @@
-import { type MessagePort, parentPort, workerData } from "node:worker_threads"
+import { parentPort, workerData } from "node:worker_threads"
 import { constants, Database, SQLiteError } from "bun:sqlite"
 // Sets how many statements the connection keeps prepared, as on the main thread.
 import "./sqlite.bun.js"
+import {
+  type Answer,
+  type Failure,
+  type Reply,
+  type Request,
+  SAFE_INTEGERS,
+  type Start,
+  VALUES,
+} from "./store-protocol.js"
 
 // openforge (spec database-off-main-thread): the store thread. It owns the service's one connection to a store file and
 // runs every statement the service sends, one at a time in the order sent, so that a statement that waits on the disk
 // or on another process's lock waits here and not on the service's thread. It opens the file as @effect/sql-sqlite-bun
 // does; the service's side (store-thread.ts) compiles the statements and shapes the rows. It runs nothing on its own:
 // no timer, no poll, only the statements it is sent.
-
-export type Start = {
-  readonly filename: string
-  readonly readonly: boolean
-  readonly readwrite: boolean
-  readonly create: boolean
-  readonly disableWAL: boolean
-  readonly busyTimeout: number
-  /** Where the answers go: a port of their own, which the service can also read synchronously. */
-  readonly answers: MessagePort
-}
-
-/**
- * A statement, as an array since Bun copies one between threads faster than an object: its SQL, its parameters, and
- * VALUES (rows as arrays) and SAFE_INTEGERS or'ed. `null` closes the store.
- */
-export type Request = readonly [sql: string, params: ReadonlyArray<unknown>, flags: number] | null
-
-export const VALUES = 1
-export const SAFE_INTEGERS = 2
-
-/** What a failure carried, so that the service's side can give the same error as a statement of its own. */
-export type Failure = {
-  readonly name: string
-  readonly message: string
-  readonly code?: string
-  readonly errno?: number
-  readonly byteOffset?: number
-}
-
-/** A statement's answer: its rows or its failure, and whether the connection is in a transaction after it. */
-export type Answer =
-  | readonly [rows: ReadonlyArray<unknown>, inTransaction: boolean]
-  | readonly [rows: null, inTransaction: boolean, failure: Failure]
-
-export type Reply =
-  | { readonly _tag: "Ready" }
-  | { readonly _tag: "Unopened"; readonly failure: Failure; readonly stage: "open" | "configure" }
 
 const port = parentPort
 if (port) {

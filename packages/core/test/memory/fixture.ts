@@ -119,6 +119,7 @@ export const catalogOf = (
                   badges: options.badges ?? false,
                   news: false,
                   newsHeld: false,
+                  newsSteps: false,
                   rules: options.rules ?? false,
                   posts: options.posts ?? false,
                   datasets: options.datasets ?? false,

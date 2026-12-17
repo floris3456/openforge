@@ -1240,10 +1240,13 @@ describe("MemoryPrompt through the runner", () => {
         () => afters(messaged[0]!).length >= 1 && afters(rows[0]!).length === 1,
       )
       yield* eventually("the first row got the person's next message", () => afters(messaged[0]!).length === 2)
-      expect(afters(messaged[0]!).map((call) => call.body)).toEqual([
-        { step: "By train.", acted: [], by: { role: "build", chat: h.sessionID } },
-        { person: "zebra lint", by: { role: "build", chat: h.sessionID } },
-      ])
+      // The two are posted apart, each as it happens, so they may arrive in either order (0.0.137's gate: swapped).
+      expect(afters(messaged[0]!).map((call) => call.body)).toEqual(
+        expect.arrayContaining([
+          { step: "By train.", acted: [], by: { role: "build", chat: h.sessionID } },
+          { person: "zebra lint", by: { role: "build", chat: h.sessionID } },
+        ]),
+      )
       expect(afters(rows[0]!).map((call) => call.body)).toEqual([
         { step: "No idea.", acted: [], by: { role: "build", chat: h.sessionID } },
       ])

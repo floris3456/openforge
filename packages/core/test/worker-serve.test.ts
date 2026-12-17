@@ -424,7 +424,9 @@ describe("worker", () => {
       expect({ round, seen: seen() }).toEqual({ round, seen: true })
     }
     await worker.stop()
-  })
+    // Its own rounds' deadlines bound it: on a Mac, where a change takes about half a second to reach a watch, its 60
+    // rounds take about 30 s alone and longer beside other tests (0.0.137's gate: over the 30 s default every time).
+  }, 240_000)
 
   test("runs the terminal program for the TUI's terminals, carries connections to it and keeps it through a lost link", async () => {
     await using tmp = await tmpdir()

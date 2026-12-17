@@ -1159,7 +1159,14 @@ export const layer = Layer.effect(
       if (!room && (yield* models.get())?.pacer?.memory?.newsHeld !== true) return
       const path = `/pacer/v1/sessions/${encodeURIComponent(uuid)}/news`
       const claimed = yield* send("post", path, room ? {} : { agents: false }, PacerNews.Claimed)
-      yield* PacerNews.admit(sessions, sessionID, claimed.items)
+      // A claim answers again what another took and hasn't acked (a step's, or one whose ack was lost): each item goes
+      // in once, and all are acked.
+      const known = claimed.items.length === 0 ? new Set<string>() : yield* news.known(sessionID)
+      yield* PacerNews.admit(
+        sessions,
+        sessionID,
+        claimed.items.filter((item) => !known.has(item.id)),
+      )
       for (let at = 0; at < claimed.items.length; at += PacerNews.ACKED)
         yield* send(
           "post",

@@ -145,6 +145,11 @@ export interface Interface {
    */
   readonly take: (sessionID: SessionID) => Effect.Effect<boolean>
   /**
+   * The ids of the news items the chat already holds, in its messages or waiting in its inbox: a claim may answer one
+   * again (a step's claim not acked yet, an ack lost), and each goes in once.
+   */
+  readonly known: (sessionID: SessionID) => Effect.Effect<ReadonlySet<string>>
+  /**
    * A step's, before its request is built: the rule news of a chat held, and the news of one marked by
    * {@link Interface.defer}, claimed as a working chat's, go in at the chat's end as one synthetic message, each item
    * once, and are acked. A chat neither held nor marked costs nothing. Never fails, and waits at most {@link TIMEOUT}
@@ -196,6 +201,7 @@ export const layer = Layer.effect(
       hold: (sessionID) => Effect.sync(() => add(held, sessionID)),
       defer: (sessionID) => Effect.sync(() => add(due, sessionID)),
       take: (sessionID) => Effect.sync(() => due.delete(sessionID)),
+      known: (sessionID) => delivered(db, sessionID),
       // A help, never a condition of the step: a failure is logged and the step goes on.
       between: (sessionID) =>
         between(sessionID).pipe(

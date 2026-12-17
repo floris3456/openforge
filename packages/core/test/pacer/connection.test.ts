@@ -4071,6 +4071,45 @@ describe("PacerConnection news", () => {
     }),
   )
 
+  // The gap found building (task jfgmtzk9prrs): a plain claim answers again what a step's claim took and hasn't acked;
+  // each item goes in once, whatever claim answers it.
+  it.effect("admits nothing a step already put in when a later claim answers it again, and acks it", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* withSteps(h)
+      yield* online(h)
+      yield* listed(h)
+      const sessionID = yield* chat(h)
+      const uuid = PacerSessionID.make(sessionID)
+      h.execution.active.add(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+      notice(h, { session: uuid, chat: sessionID })
+      yield* heartbeat(h)
+      yield* settle
+      // The step's ack is lost: CPP still holds news-1 untold.
+      h.cpp.ackFails = true
+      yield* h.news.between(sessionID)
+      h.cpp.ackFails = false
+      expect((yield* between(h, sessionID)).map((told) => told.metadata?.ids)).toEqual([["news-1"]])
+
+      // Idle now, named again with news-1 and a new one: only the new one goes in.
+      h.execution.active.delete(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1"), item("news-2")] })
+      notice(h, { session: uuid, chat: sessionID })
+      yield* until("acked", () => h.cpp.told.has("news-1") && h.cpp.told.has("news-2"))
+      expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_news-2"])
+
+      // Named once more with news-1 alone (an ack lost again): nothing goes in, nothing wakes, and it is acked.
+      const woken = h.execution.woken.length
+      h.cpp.told.delete("news-1")
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+      notice(h, { session: uuid, chat: sessionID })
+      yield* until("acked again", () => h.cpp.told.has("news-1"))
+      expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_news-2"])
+      expect(h.execution.woken).toHaveLength(woken)
+    }),
+  )
+
   it.effect("from a CPP without news_steps, claims a working chat's news at once and steers it in", () =>
     Effect.gen(function* () {
       const h = yield* harness()

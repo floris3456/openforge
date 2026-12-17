@@ -328,6 +328,10 @@ export async function serve(options: Options): Promise<Runner> {
     let drain: ReturnType<typeof setTimeout> | undefined
     void child.exited.then(() => {
       entry.cancelDeadline?.()
+      // A leader killed from outside (`kill <pid>`, the PID the shell tool reports) takes its group with it: the rest
+      // of a pipeline would otherwise run on, orphaned, with nothing left to stop it. A group the runner signalled
+      // itself has had its signal.
+      if (child.signalCode !== null && entry.reason === undefined) spread(entry, child.signalCode)
       // Pipes still held by the group's other processes are closed after a moment, so the command still ends.
       drain = setTimeout(
         () =>
@@ -370,6 +374,11 @@ export async function serve(options: Options): Promise<Runner> {
 
   function signal(entry: Entry, name: string) {
     if (name === "SIGTERM" || name === "SIGKILL") entry.reason ??= "killed"
+    spread(entry, name)
+  }
+
+  // Signals the whole group; a SIGTERM is followed by a SIGKILL for whatever still runs after `killAfter`.
+  function spread(entry: Entry, name: string | number) {
     kill(entry, name)
     if (name !== "SIGTERM" || entry.killTimer) return
     // The group may outlive its leader, so the escalation does not depend on the leader still running.
@@ -378,7 +387,7 @@ export async function serve(options: Options): Promise<Runner> {
   }
 
   // A group that is gone already has nothing left to signal.
-  function kill(entry: Entry, signal: string) {
+  function kill(entry: Entry, signal: string | number) {
     try {
       process.kill(-entry.pid, signal)
     } catch (cause) {

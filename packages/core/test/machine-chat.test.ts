@@ -749,6 +749,42 @@ describe.skipIf(!TestMachine.available)("a background command of a chat on a mac
       ).pipe(Effect.provide(services())),
     180_000,
   )
+
+  // The PID its result reports is the command's on the machine: `kill <PID>` there ends the rest of a pipeline too,
+  // which otherwise runs on orphaned under the machine's init.
+  it.live(
+    "ends a pipeline's other processes when the chat kills the PID its result reports",
+    () =>
+      onBox(
+        Effect.gen(function* () {
+          const started = yield* tool("shell", { command: "sleep 300 | sleep 301", background: true })
+          expect(started).toMatchObject({ status: "completed" })
+          const pid = (started.output as { readonly pid?: number }).pid
+          expect(typeof pid).toBe("number")
+          yield* Effect.addFinalizer(() =>
+            Effect.promise(() => box!.sh(`kill -KILL -${pid} || true`)).pipe(Effect.ignore),
+          )
+          // The group's processes still running; the box's init (`sleep infinity`) reaps none, so ended ones stay
+          // as zombies.
+          const running = Effect.promise(() => box!.sh("ps -A -o pgid=,stat=")).pipe(
+            Effect.map(
+              (list) =>
+                list
+                  .split("\n")
+                  .map((line) => line.trim().split(/\s+/))
+                  .filter(([pgid, stat]) => pgid === String(pid) && !stat?.startsWith("Z")).length,
+            ),
+          )
+          yield* eventually(running.pipe(Effect.map((count) => count === 3)), "pipeline on the machine")
+
+          // As the chat does it, with its own shell on the machine.
+          expect(yield* tool("shell", { command: `kill ${pid}` })).toMatchObject({ status: "completed" })
+          yield* eventually(running.pipe(Effect.map((count) => count === 0)), "end of its group")
+          expect(text(started)).toContain(`kill ${pid}`)
+        }),
+      ).pipe(Effect.provide(services())),
+    180_000,
+  )
 })
 
 describe.skipIf(!TestMachine.available)("an automation of a chat on a machine", () => {

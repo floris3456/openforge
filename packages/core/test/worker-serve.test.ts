@@ -355,6 +355,36 @@ describe("worker", () => {
     })
   })
 
+  test.skipIf(process.platform === "win32")(
+    "passes a signal that killed a command's leader on to the rest of its group",
+    async () => {
+      const worker = WorkerServe.make()
+      const wire = link()
+      const served = worker.connect(wire.end)
+      const run = id()
+      const argv = ["sh", "-c", "sleep 30 | sleep 31"]
+      served.receive({ type: "start", id: run, argv, cwd: os.tmpdir(), env: {}, stdin: false })
+      const started = await wire.until(is("started", (message) => message.id === run))
+      try {
+        const members = () =>
+          Bun.spawnSync(["ps", "-A", "-o", "pgid=,stat="])
+            .stdout.toString()
+            .split("\n")
+            .map((line) => line.trim().split(/\s+/))
+            .filter(([pgid, stat]) => pgid === String(started.pid) && !stat?.startsWith("Z")).length
+        while (members() < 3) await Bun.sleep(10)
+        process.kill(started.pid, "SIGTERM")
+        expect(await wire.until(is("exit", (message) => message.id === run))).toMatchObject({ signal: "SIGTERM" })
+        const deadline = Date.now() + 5_000
+        while (members() > 0 && Date.now() < deadline) await Bun.sleep(20)
+        expect(members()).toBe(0)
+      } finally {
+        // Whatever the test left of the group; none, once it passed.
+        Bun.spawnSync(["kill", "-s", "KILL", "--", `-${started.pid}`], { stderr: "ignore" })
+      }
+    },
+  )
+
   test("runs a terminal", async () => {
     const worker = WorkerServe.make()
     const wire = link()

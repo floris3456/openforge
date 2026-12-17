@@ -123,6 +123,7 @@ function messages(text: string) {
       [
         [/\bsh_[A-Za-z0-9]{6,}\b/g, "<sh>"] as const,
         [/PID: \d+/g, "PID: <pid>"] as const,
+        [/`kill \d+`/g, "`kill <pid>`"] as const,
         [/"pid":\d+/g, '"pid":"<pid>"'] as const,
         [/\/shell\/[0-9a-f]{40}\//g, "/shell/<hash>/"] as const,
       ].reduce(

@@ -27,6 +27,8 @@ export const RETAIN = 8 * 1024 * 1024
 export const IDLE_EXIT = 60_000
 /** How long a process whose leader exited may still hold its pipes before they are closed, as in the tool runner. */
 const DRAIN = 1_000
+/** openforge: how long a group a killed leader left gets between SIGTERM and SIGKILL, as in the tool runner. */
+const KILL_AFTER = 3_000
 /** How long a watch gathers changes before sending them. */
 const WATCH_BATCH = 50
 /** Quiet time after work before the heap is collected and given back, so an idle daemon stays small. */
@@ -61,6 +63,8 @@ interface Process {
   stopped?: number
   /** openforge: the copy of its output on this machine (`x-output`), until it has ended. */
   copy?: RunnerOutput.Writer
+  /** openforge: the daemon has signalled its group, so a leader that dies of it needs no signal passed on. */
+  signalled?: boolean
 }
 
 /** One link's end, as the daemon's socket or a test's pipe gives it. */
@@ -192,6 +196,7 @@ export const make = (
   const signal = (entry: Process, name: string) => {
     if (entry.ended) return
     if (entry.terminal) return entry.terminal.kill(name)
+    entry.signalled = true
     // Its own process group, so a shell's children get the signal too, as in the tool runner.
     try {
       process.kill(-entry.pid, name as NodeJS.Signals)
@@ -328,6 +333,9 @@ export const make = (
       })
     }
     spawned.once("exit", (code, name) => {
+      // openforge: a leader killed from outside (`kill <pid>`, the PID the shell tool reports) takes its group with
+      // it, as in the tool runner: the rest of a pipeline would otherwise run on, orphaned under the machine's init.
+      if (name !== null && !entry.signalled && process.platform !== "win32") spread(entry.pid, name)
       exit =
         entry.stopped !== undefined
           ? { code: entry.stopped }
@@ -820,6 +828,13 @@ const attempt = <A>(run: () => A): A | Error => {
   } catch (error) {
     return error instanceof Error ? error : new Error(String(error))
   }
+}
+
+// openforge: sends `name` on to the group `pgid`, then after a SIGTERM a SIGKILL to whatever still runs `KILL_AFTER`
+// later. A group that is gone has nothing left to signal.
+const spread = (pgid: number, name: NodeJS.Signals) => {
+  attempt(() => process.kill(-pgid, name))
+  if (name === "SIGTERM") setTimeout(() => attempt(() => process.kill(-pgid, "SIGKILL")), KILL_AFTER).unref()
 }
 
 const stringEnv = (env: NodeJS.ProcessEnv) =>

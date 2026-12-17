@@ -218,6 +218,28 @@ const call = (input: typeof ShellTool.Input.Type, id = "call-shell") => ({
 
 const isWindows = process.platform === "win32"
 
+/** Sends `signal` to the process group `pgid`: false once no process is left in it. */
+const signalGroup = (pgid: number, signal: NodeJS.Signals | 0) => {
+  try {
+    process.kill(-pgid, signal)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** How many processes the group `pgid` holds. */
+const groupMembers = (pgid: number) =>
+  Bun.spawnSync(["ps", "-A", "-o", "pgid="])
+    .stdout.toString()
+    .split("\n")
+    .filter((line) => line.trim() === String(pgid)).length
+
+const until = async (check: () => boolean, timeout = 10_000) => {
+  const deadline = Date.now() + timeout
+  while (!check() && Date.now() < deadline) await Bun.sleep(20)
+}
+
 const cwdCommand = isWindows ? "(Get-Location).Path; Start-Sleep -Milliseconds 100" : "pwd"
 const helloCommand = isWindows ? "[Console]::Out.Write('hello'); Start-Sleep -Milliseconds 100" : "printf hello"
 const stderrCommand = isWindows
@@ -1533,7 +1555,7 @@ describe("ShellTool", () => {
           expect(result.metadata).not.toHaveProperty("timeout")
           expect(result.content?.[0]).toEqual({
             type: "text",
-            text: `Command moved to the background (shell ID: ${id}).\nPID: ${info.pid}\nOutput is streaming to: ${info.file}\n\nThe command did not finish within its timeout of 0.01 seconds and was moved to the background. Do not start another copy while it is running.`,
+            text: `Command moved to the background (shell ID: ${id}).\nPID: ${info.pid} (\`kill ${info.pid}\` stops it and every process it started)\nOutput is streaming to: ${info.file}\n\nThe command did not finish within its timeout of 0.01 seconds and was moved to the background. Do not start another copy while it is running.`,
           })
           expect(info.status).toBe("running")
           expect((yield* shell.list()).map((item) => item.id)).toEqual([id])
@@ -1980,7 +2002,7 @@ describe("ShellTool", () => {
           expect(settled.content).toEqual([
             {
               type: "text",
-              text: `Command moved to the background (shell ID: ${shellID}).\nPID: ${info.pid}\nOutput is streaming to: ${info.file}`,
+              text: `Command moved to the background (shell ID: ${shellID}).\nPID: ${info.pid} (\`kill ${info.pid}\` stops it and every process it started)\nOutput is streaming to: ${info.file}`,
             },
             {
               type: "text",
@@ -2219,6 +2241,37 @@ describe("ShellTool", () => {
         )
       }),
     )
+
+    // A model stops a background command with `kill <PID>`, the PID its result reports: the command's other processes,
+    // such as the rest of a pipeline, end with it instead of running on orphaned.
+    it.live(
+      "kill of the reported PID ends a background pipeline's other processes",
+      () =>
+        withTempDir((tmp) => {
+          reset()
+          return withSession(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              const settled = yield* executeTool(
+                registry,
+                call({ command: "sleep 60 | sleep 61", background: true }, "call-kill-pipeline"),
+              )
+              const pid = settled.metadata?.pid
+              expect(typeof pid).toBe("number")
+              if (typeof pid !== "number") return
+              yield* Effect.addFinalizer(() => Effect.sync(() => signalGroup(pid, "SIGKILL")))
+              // Both sides of the pipeline have started.
+              yield* Effect.promise(() => until(() => groupMembers(pid) >= 3))
+
+              process.kill(pid, "SIGTERM")
+              yield* Effect.promise(() => until(() => !signalGroup(pid, 0), 5_000))
+              expect(signalGroup(pid, 0)).toBe(false)
+              // The result says so.
+              expect(settled.content?.[0]).toMatchObject({ text: expect.stringContaining(`kill ${pid}`) })
+            }),
+          )
+        }),
+      { timeout: 15_000 },
+    )
   }
 
   parity.live("backgrounds a foreground command when the session is signaled", () =>
@@ -2254,7 +2307,7 @@ describe("ShellTool", () => {
           const info = yield* shell.get(id)
           expect(settled.content?.[0]).toEqual({
             type: "text",
-            text: `Command moved to the background (shell ID: ${shellID}).\nPID: ${info.pid}\nOutput is streaming to: ${info.file}`,
+            text: `Command moved to the background (shell ID: ${shellID}).\nPID: ${info.pid} (\`kill ${info.pid}\` stops it and every process it started)\nOutput is streaming to: ${info.file}`,
           })
           expect(settled.content?.[1]).toEqual({
             type: "text",

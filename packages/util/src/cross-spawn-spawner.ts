@@ -567,9 +567,12 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
               function* ([proc, closed, exited, stopOutput]) {
                 const done = (yield* Deferred.isDone(closed)) || (yield* Deferred.isDone(stopOutput))
                 if (done) {
-                  const [code] = yield* Deferred.await(exited)
+                  const [code, signal] = yield* Deferred.await(exited)
                   if (process.platform === "win32") return
-                  if (code === 0 || Predicate.isNull(code)) return
+                  if (code === 0) return
+                  // openforge: a leader killed from outside takes its group with it, instead of leaving the rest of a
+                  // pipeline running orphaned.
+                  if (Predicate.isNull(code)) return yield* Effect.ignore(killGroup(command, proc, signal ?? "SIGTERM"))
                   if (command.options.forceKillAfter === undefined) {
                     return yield* Effect.ignore(killGroup(command, proc, command.options.killSignal ?? "SIGTERM"))
                   }

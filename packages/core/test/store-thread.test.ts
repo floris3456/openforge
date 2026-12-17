@@ -81,6 +81,23 @@ it.live("a write that waits for another process's lock leaves the main thread fr
   }),
 )
 
+it.live(
+  "a statement waited for in a nested run of the event loop gets its rows",
+  () =>
+    Effect.gen(function* () {
+      const file = yield* storeFile
+      yield* Effect.gen(function* () {
+        const client = yield* createProbe
+        yield* client`INSERT INTO probe (value) VALUES ('one')`
+        // Right after a statement's rows came, bun:test's `rejects` runs the event loop until the next statement fails.
+        yield* Effect.promise(() =>
+          expect(Effect.runPromise(client`SELECT * FROM missing`)).rejects.toThrow("Failed to execute statement"),
+        )
+      }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)
+    }),
+  10_000,
+)
+
 it.live("many chats' writes commit in the order each sent them", () =>
   Effect.gen(function* () {
     const file = yield* storeFile

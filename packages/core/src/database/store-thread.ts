@@ -75,9 +75,13 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       for (const resume of waiting.splice(0)) resume({ _tag: "Failed", failure: stoppedFailure, inTransaction: false })
       onStop(error)
     }
+    // A reply resumes its statement's fiber after the message event, never inside it: Bun dispatches no other message
+    // while a handler runs, so code that ran from there and then waited inside a nested run of the event loop (bun:test's
+    // `expect(…).rejects` does) would never see its next statement's reply.
     thread.on("message", (reply: Reply) => {
-      waiting.shift()?.(reply)
+      const resume = waiting.shift()
       if (waiting.length === 0) thread.unref()
+      setImmediate(() => resume?.(reply))
     })
     thread.on("error", (error) => stop(error))
     thread.on("messageerror", (error) => stop(error))

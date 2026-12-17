@@ -1,6 +1,6 @@
 export * as StoreThread from "./store-thread.js"
 
-import { type MessagePort, receiveMessageOnPort, type Worker } from "node:worker_threads"
+import { receiveMessageOnPort, type Worker } from "node:worker_threads"
 import type { SqliteClient } from "@effect/sql-sqlite-bun"
 import { Context, Duration, Effect, type Fiber, Layer, Semaphore, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
@@ -51,6 +51,9 @@ export class SqliteFailure extends Error {
 /** How long a closed store gets to finish its statement and close its connection. */
 const CLOSE_MILLIS = 5_000
 
+/** How long the main thread waits for a statement's answer before it waits without holding its event loop. */
+const SYNC_WAIT_MS = 0.25
+
 /** How long the watch of the answers waits at most between two looks. */
 const WATCH_MILLIS = 50
 
@@ -59,7 +62,7 @@ const MAX_BUSY_TIMEOUT = 2_147_483_647
 export const make = (config: SqliteClient.SqliteClientConfig, options: Options = {}) =>
   Effect.gen(function* () {
     const readonly = config.readonly === true
-    const start: Omit<Start, "answers"> = {
+    const start: Omit<Start, "answers" | "answered"> = {
       filename: config.filename,
       readonly,
       readwrite: readonly ? false : (config.readwrite ?? true),
@@ -117,17 +120,26 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       slot.resume?.(reply)
     }
     // Sends a statement; its slot gets the reply.
+    const count = { sent: 0 }
     const send = (request: NonNullable<Request>): Slot => {
-      const slot: Slot = {}
-      if (sent.push(slot) === 1) {
-        answers.ref()
-        if (!watching.on) {
-          watching.on = true
-          setTimeout(watch, 1, 2).unref()
-        }
-      }
+      count.sent = (count.sent + 1) | 0
+      const slot: Slot = { number: count.sent }
+      if (sent.push(slot) === 1) answers.ref()
       thread.postMessage(request)
       return slot
+    }
+    // Most statements are answered within microseconds: the main thread waits that long for the answer, as it waited
+    // for a statement it ran itself, and reads it off the port. One not answered within SYNC_WAIT_MS is waited for
+    // without holding the main thread.
+    const awaitBriefly = (slot: Slot) => {
+      const until = performance.now() + SYNC_WAIT_MS
+      const behind = () => ((slot.number - Atomics.load(opened.answered, 0)) | 0) > 0
+      for (let left = SYNC_WAIT_MS; behind() && left > 0; left = until - performance.now())
+        Atomics.wait(opened.answered, 0, Atomics.load(opened.answered, 0), left)
+      for (let read = slot.reply ? undefined : receiveMessageOnPort(answers); read; ) {
+        receive(read.message as Answer)
+        read = slot.reply ? undefined : receiveMessageOnPort(answers)
+      }
     }
     const rowsOf = (slot: Slot, operation: string) =>
       Effect.callback<Array<any>, SqlError>((resume) => {
@@ -143,8 +155,12 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
             ),
           )
         }
+        if (!slot.reply && !state.stopped) awaitBriefly(slot)
         if (slot.reply) return settle(slot.reply)
         slot.resume = settle
+        if (watching.on) return
+        watching.on = true
+        setTimeout(watch, 1, 2).unref()
       })
     const request = (
       fiber: Fiber.Fiber<unknown, unknown>,
@@ -235,18 +251,19 @@ export const layer = (
 /** The SQLite result code of a storage error rebuilt from the thread's. */
 export const resultCode = (cause: unknown) => (cause instanceof SqliteFailure ? cause.errno : undefined)
 
-type Slot = { reply?: Answer; resume?: (reply: Answer) => void }
+type Slot = { readonly number: number; reply?: Answer; resume?: (reply: Answer) => void }
 
 const stoppedFailure: Failure = { name: "Error", message: "The store thread stopped" }
 
 // Resolves once the thread has opened the store; a store it can't open fails as it does on the main thread.
-const spawn = (start: Omit<Start, "answers">, url = new URL("./store-worker.js", import.meta.url)) =>
+const spawn = (start: Omit<Start, "answers" | "answered">, url = new URL("./store-worker.js", import.meta.url)) =>
   Effect.tryPromise({
     try: async () => {
       const { MessageChannel, Worker } = await import("node:worker_threads")
       const channel = new MessageChannel()
+      const answered = new Int32Array(new SharedArrayBuffer(4))
       const thread = new Worker(url, {
-        workerData: { ...start, answers: channel.port2 } satisfies Start,
+        workerData: { ...start, answers: channel.port2, answered } satisfies Start,
         transferList: [channel.port2],
       })
       const ready = await new Promise<Reply>((resolve, reject) => {
@@ -260,7 +277,7 @@ const spawn = (start: Omit<Start, "answers">, url = new URL("./store-worker.js",
           channel.port1.close()
         })
         thread.unref()
-        return { thread, answers: channel.port1 }
+        return { thread, answers: channel.port1, answered }
       }
       channel.port1.close()
       void thread.terminate()
@@ -292,7 +309,7 @@ const exited = new WeakSet<Worker>()
 // The thread closes the connection after the statements already sent. It is never terminated while it may hold a
 // transaction, since SQLite keeps the locks of a connection that was never closed; one that doesn't end in time is left
 // to end with the process.
-const close = ({ thread }: { readonly thread: Worker; readonly answers: MessagePort }) =>
+const close = ({ thread }: { readonly thread: Worker }) =>
   Effect.callback<void>((resume) => {
     closing.add(thread)
     if (exited.has(thread)) return resume(Effect.void)

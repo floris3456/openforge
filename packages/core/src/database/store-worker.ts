@@ -32,6 +32,8 @@ if (port) {
         return
       }
       start.answers.postMessage(run(db, request))
+      Atomics.add(start.answered, 0, 1)
+      Atomics.notify(start.answered, 0)
     })
     post({ _tag: "Ready" })
   }

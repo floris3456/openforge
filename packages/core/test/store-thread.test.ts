@@ -88,11 +88,20 @@ it.live(
       const file = yield* storeFile
       yield* Effect.gen(function* () {
         const client = yield* createProbe
+        // Both statements wait for another connection's lock, so their answers come by the port's message event. Right
+        // after the first one's, bun:test's `resolves` runs the event loop until the second is answered.
+        yield* holdWriteLock(file, 200)
         yield* client`INSERT INTO probe (value) VALUES ('one')`
-        // Right after a statement's rows came, bun:test's `rejects` runs the event loop until the next statement fails.
-        yield* Effect.sync(() =>
-          expect(Effect.runPromise(client`SELECT * FROM missing`)).rejects.toThrow("Failed to execute statement"),
-        )
+        yield* Effect.sync(() => {
+          const other = new Database(file)
+          other.run("BEGIN IMMEDIATE")
+          setTimeout(() => {
+            other.run("COMMIT")
+            other.close()
+          }, 200)
+          expect(Effect.runPromise(client`INSERT INTO probe (value) VALUES ('two')`)).resolves.toEqual([])
+        })
+        expect(yield* client`SELECT value FROM probe ORDER BY id`).toEqual([{ value: "one" }, { value: "two" }])
       }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)
     }),
   10_000,

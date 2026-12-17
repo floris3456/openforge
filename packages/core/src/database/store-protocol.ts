@@ -12,6 +12,8 @@ export type Start = {
   readonly busyTimeout: number
   /** Where the answers go: a port of their own, which the service can also read synchronously. */
   readonly answers: MessagePort
+  /** How many answers the thread has sent, raised after each: the service can wait on it without its event loop. */
+  readonly answered: Int32Array
 }
 
 /**

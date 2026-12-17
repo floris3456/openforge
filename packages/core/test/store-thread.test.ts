@@ -90,15 +90,20 @@ it.live("many chats' writes commit in the order each sent them", () =>
       yield* Effect.forEach(
         chats,
         (chat, index) =>
-          Effect.forEach(Array.from({ length: 40 }, (_, seq) => seq), (seq) => {
-            const insert = client`INSERT INTO probe (chat, seq) VALUES (${chat}, ${seq})`
-            // Some chats write in transactions of their own, interleaved with the others' single writes.
-            return index % 3 === 0 && seq % 4 === 0
-              ? client.withTransaction(
-                  insert.pipe(Effect.andThen(client`UPDATE probe SET value = 'tx' WHERE chat = ${chat} AND seq = ${seq}`)),
-                )
-              : insert
-          }),
+          Effect.forEach(
+            Array.from({ length: 40 }, (_, seq) => seq),
+            (seq) => {
+              const insert = client`INSERT INTO probe (chat, seq) VALUES (${chat}, ${seq})`
+              // Some chats write in transactions of their own, interleaved with the others' single writes.
+              return index % 3 === 0 && seq % 4 === 0
+                ? client.withTransaction(
+                    insert.pipe(
+                      Effect.andThen(client`UPDATE probe SET value = 'tx' WHERE chat = ${chat} AND seq = ${seq}`),
+                    ),
+                  )
+                : insert
+            },
+          ),
         { concurrency: "unbounded", discard: true },
       )
       const rows = yield* client<{ chat: string; seq: number }>`SELECT chat, seq FROM probe ORDER BY id`
@@ -178,7 +183,12 @@ it.live(
         return ids
       })
       const store = new Database(file)
-      const rows = new Set(store.query<{ id: number }, []>("SELECT id FROM acknowledged").all().map((row) => row.id))
+      const rows = new Set(
+        store
+          .query<{ id: number }, []>("SELECT id FROM acknowledged")
+          .all()
+          .map((row) => row.id),
+      )
       expect(acknowledged.filter((id) => !rows.has(id))).toEqual([])
       expect(store.query("PRAGMA integrity_check").all()).toEqual([{ integrity_check: "ok" }])
       store.close()
@@ -245,7 +255,10 @@ it.live("a store that can't be opened fails as it does on the main thread", () =
     yield* Effect.addFinalizer(() => Effect.promise(() => chmod(dir.path, 0o700)))
     const open = (layer: typeof onThisThread) =>
       Effect.gen(function* () {
-        const exit = yield* Layer.build(layer({ filename: path.join(dir.path, "store.db") })).pipe(Effect.scoped, Effect.exit)
+        const exit = yield* Layer.build(layer({ filename: path.join(dir.path, "store.db") })).pipe(
+          Effect.scoped,
+          Effect.exit,
+        )
         if (Exit.isSuccess(exit)) return "opened"
         return String(Cause.squash(exit.cause))
       })

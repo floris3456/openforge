@@ -1,6 +1,6 @@
 export * as StoreThread from "./store-thread.js"
 
-import type { Worker } from "node:worker_threads"
+import { type MessagePort, receiveMessageOnPort, type Worker } from "node:worker_threads"
 import type { SqliteClient } from "@effect/sql-sqlite-bun"
 import { Context, Duration, Effect, type Fiber, Layer, Semaphore, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
@@ -51,12 +51,15 @@ export class SqliteFailure extends Error {
 /** How long a closed store gets to finish its statement and close its connection. */
 const CLOSE_MILLIS = 5_000
 
+/** How long the watch of the answers waits at most between two looks. */
+const WATCH_MILLIS = 50
+
 const MAX_BUSY_TIMEOUT = 2_147_483_647
 
 export const make = (config: SqliteClient.SqliteClientConfig, options: Options = {}) =>
   Effect.gen(function* () {
     const readonly = config.readonly === true
-    const start: Start = {
+    const start: Omit<Start, "answers"> = {
       filename: config.filename,
       readonly,
       readwrite: readonly ? false : (config.readwrite ?? true),
@@ -67,10 +70,12 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
         Math.max(0, Math.round(Duration.toMillis(config.busyTimeout ?? Duration.seconds(5)))),
       ),
     }
-    const thread = yield* Effect.acquireRelease(spawn(start, options.url), close)
+    const opened = yield* Effect.acquireRelease(spawn(start, options.url), close)
+    const thread = opened.thread
+    const answers = opened.answers
     const onStop = options.onStop ?? stopService(yield* Effect.context<never>())
 
-    // Replies come in the order of the requests, so each answers the oldest one sent.
+    // Answers come in the order of the statements, so each answers the oldest one sent.
     const sent: Array<Slot> = []
     const state = { inTransaction: false, stopped: undefined as SqlError | undefined }
     const stop = (cause: unknown) => {
@@ -79,24 +84,30 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
         reason: new ConnectionError({ message: "The store thread stopped", operation: "execute", cause }),
       })
       state.stopped = error
-      thread.unref()
+      answers.unref()
       for (const slot of sent.splice(0)) answer(slot, [null, false, stoppedFailure])
       onStop(error)
     }
-    // Replies resume their statements' fibers after the message event, never inside it: Bun dispatches no other message
-    // while a handler runs, so code that ran from there and then waited inside a nested run of the event loop (bun:test's
-    // `expect(…).rejects` does) would never see its next statement's reply. The replies that came meanwhile go together.
-    const arrived: Array<[Slot, Answer]> = []
-    const deliver = () => {
-      for (const [slot, reply] of arrived.splice(0)) answer(slot, reply)
-    }
-    thread.on("message", (reply: Answer) => {
+    // An answer resumes its statement's fiber at once, in the message event. Bun dispatches no other message of the
+    // port until that event and the microtasks after it are done, so code resumed there that runs the event loop nested
+    // (bun:test's `expect(…).rejects` does) would never get the answer to its next statement by an event. So while
+    // statements wait, a watch reads the answers off their port itself, after 1 ms and then less and less often.
+    const receive = (reply: Answer) => {
       const slot = sent.shift()
       if (!slot) return
       state.inTransaction = reply[1]
-      if (sent.length === 0) thread.unref()
-      if (arrived.push([slot, reply]) === 1) setImmediate(deliver)
-    })
+      if (sent.length === 0) answers.unref()
+      answer(slot, reply)
+    }
+    const watching = { on: false }
+    const watch = (millis: number): void => {
+      for (let read = receiveMessageOnPort(answers); read && sent.length > 0; read = receiveMessageOnPort(answers))
+        receive(read.message as Answer)
+      watching.on = sent.length > 0
+      if (watching.on) setTimeout(watch, millis, Math.min(millis * 2, WATCH_MILLIS)).unref()
+    }
+    answers.on("message", receive)
+    answers.unref()
     thread.on("error", (error) => stop(error))
     thread.on("messageerror", (error) => stop(error))
     thread.on("exit", (code) => stop(new Error(`the store thread exited with code ${code}`)))
@@ -108,7 +119,13 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     // Sends a statement; its slot gets the reply.
     const send = (request: NonNullable<Request>): Slot => {
       const slot: Slot = {}
-      if (sent.push(slot) === 1) thread.ref()
+      if (sent.push(slot) === 1) {
+        answers.ref()
+        if (!watching.on) {
+          watching.on = true
+          setTimeout(watch, 1, 2).unref()
+        }
+      }
       thread.postMessage(request)
       return slot
     }
@@ -223,21 +240,29 @@ type Slot = { reply?: Answer; resume?: (reply: Answer) => void }
 const stoppedFailure: Failure = { name: "Error", message: "The store thread stopped" }
 
 // Resolves once the thread has opened the store; a store it can't open fails as it does on the main thread.
-const spawn = (start: Start, url = new URL("./store-worker.js", import.meta.url)) =>
+const spawn = (start: Omit<Start, "answers">, url = new URL("./store-worker.js", import.meta.url)) =>
   Effect.tryPromise({
     try: async () => {
-      const { Worker } = await import("node:worker_threads")
-      const thread = new Worker(url, { workerData: start })
+      const { MessageChannel, Worker } = await import("node:worker_threads")
+      const channel = new MessageChannel()
+      const thread = new Worker(url, {
+        workerData: { ...start, answers: channel.port2 } satisfies Start,
+        transferList: [channel.port2],
+      })
       const ready = await new Promise<Reply>((resolve, reject) => {
         thread.once("message", resolve)
         thread.once("error", reject)
         thread.once("exit", (code) => reject(new Error(`the store thread exited with code ${code}`)))
       }).finally(() => thread.removeAllListeners())
       if (ready._tag === "Ready") {
-        thread.once("exit", () => exited.add(thread))
+        thread.once("exit", () => {
+          exited.add(thread)
+          channel.port1.close()
+        })
         thread.unref()
-        return thread
+        return { thread, answers: channel.port1 }
       }
+      channel.port1.close()
       void thread.terminate()
       throw new Unopened(ready.failure, ready.stage)
     },
@@ -267,7 +292,7 @@ const exited = new WeakSet<Worker>()
 // The thread closes the connection after the statements already sent. It is never terminated while it may hold a
 // transaction, since SQLite keeps the locks of a connection that was never closed; one that doesn't end in time is left
 // to end with the process.
-const close = (thread: Worker) =>
+const close = ({ thread }: { readonly thread: Worker; readonly answers: MessagePort }) =>
   Effect.callback<void>((resume) => {
     closing.add(thread)
     if (exited.has(thread)) return resume(Effect.void)

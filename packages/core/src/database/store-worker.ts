@@ -1,4 +1,4 @@
-import { parentPort, workerData } from "node:worker_threads"
+import { type MessagePort, parentPort, workerData } from "node:worker_threads"
 import { constants, Database, SQLiteError } from "bun:sqlite"
 // Sets how many statements the connection keeps prepared, as on the main thread.
 import "./sqlite.bun.js"
@@ -16,6 +16,8 @@ export type Start = {
   readonly create: boolean
   readonly disableWAL: boolean
   readonly busyTimeout: number
+  /** Where the answers go: a port of their own, which the service can also read synchronously. */
+  readonly answers: MessagePort
 }
 
 /**
@@ -48,20 +50,24 @@ export type Reply =
 const port = parentPort
 if (port) {
   const start = workerData as Start
-  const post = (reply: Reply | Answer) => port.postMessage(reply)
+  const post = (reply: Reply) => port.postMessage(reply)
   const db = open(start, post)
   if (db) {
     port.on("message", (request: Request) => {
       if (request === null) {
         db.close()
+        start.answers.close()
         port.close()
         return
       }
-      post(run(db, request))
+      start.answers.postMessage(run(db, request))
     })
     post({ _tag: "Ready" })
   }
-  if (!db) port.close()
+  if (!db) {
+    start.answers.close()
+    port.close()
+  }
 }
 
 function run(db: Database, request: NonNullable<Request>): Answer {

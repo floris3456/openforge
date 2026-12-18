@@ -9,7 +9,7 @@ import { serveRoutes } from "./fixture/routes"
 
 // openforge (task 30sr9bzsn6xm): how many SQLite statements a chat's turn makes. Each one is a round trip to the
 // store, so this fails when a change adds to a turn's statements; lower TURN_STATEMENTS when one takes some away.
-const TURN_STATEMENTS = 115
+const TURN_STATEMENTS = 113
 
 /** A model that streams a few words and stops, as an OpenAI-compatible server does. */
 const fakeModel = Effect.acquireRelease(

@@ -169,7 +169,7 @@ const layer = Layer.effect(
               latest.location.workspaceID === session.location.workspaceID &&
               !(yield* execution.isActive(input.sessionID))
             ) {
-              const cancellations = (yield* SessionInbox.moveIDs(database.db, input.sessionID)).map(
+              const cancellations = (yield* SessionInbox.moves(database.db, input.sessionID)).map(
                 (item) => [SessionEvent.InboxCancelled, { sessionID: input.sessionID, inboxID: item.id }] as const,
               )
               const moved = [SessionEvent.Moved, { sessionID: input.sessionID, ...destination }] as const

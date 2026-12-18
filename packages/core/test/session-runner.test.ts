@@ -2593,6 +2593,46 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests).toHaveLength(0)
   })
 
+  // A chat moved into a folder whose project lacks its role can't run there; a move is its only way out, so a pending
+  // move still applies (workspace task sb070jfz26rp: every drain failed and three moves back stayed in the inbox).
+  scenario("applies the newest pending move when the selected agent is unavailable where the chat is", function* (s) {
+    const runner = yield* SessionRunner.Service
+    yield* s.db
+      .update(SessionTable)
+      .set({ agent: Agent.ID.make("explore") })
+      .where(eq(SessionTable.id, sessionID))
+      .run()
+      .pipe(Effect.orDie)
+    yield* s.session.prompt({ sessionID, text: "Inspect files", resume: false })
+    expect(yield* runner.drain({ sessionID }).pipe(Effect.flip)).toMatchObject({ _tag: "Session.AgentNotFoundError" })
+    const move = (directory: string, delivery: "steer" | "queue") =>
+      s.sessionInbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID,
+        item: {
+          type: "move",
+          payload: {
+            location: Location.Ref.make({ directory: AbsolutePath.make(directory) }),
+            projectID: Project.ID.global,
+          },
+          delivery,
+        },
+      })
+    yield* move("/first", "steer")
+    yield* move("/back", "queue")
+
+    s.requests.length = 0
+    expect(yield* runner.drain({ sessionID })).toEqual(
+      SessionRunner.DrainResult.Moved({ at: { _tag: "Fresh", forced: false } }),
+    )
+
+    expect((yield* s.session.get(sessionID)).location.directory).toBe(AbsolutePath.make("/back"))
+    // The prompt waits for the folder it now runs in; the older move is spent.
+    expect(yield* s.inbox).toMatchObject([{ type: "user" }])
+    expect(s.requests).toHaveLength(0)
+    expect(s.closedTransports).toContain(sessionID)
+  })
+
   scenario("updates selected-agent skill instructions after an agent switch", function* (s) {
     const agents = yield* Agent.Service
     yield* agents.transform((editor) =>

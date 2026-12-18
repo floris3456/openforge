@@ -502,14 +502,30 @@ export const listWithRefs = Effect.fn("SessionInbox.listWithRefs")(function* (
   })
 })
 
-export const moveIDs = Effect.fn("SessionInbox.moveIDs")(function* (db: DatabaseService, sessionID: SessionSchema.ID) {
+/** The pending moves, oldest first, in either delivery mode. */
+export const moves = Effect.fn("SessionInbox.moves")(function* (db: DatabaseService, sessionID: SessionSchema.ID) {
   return yield* db
-    .select({ id: SessionInboxTable.id })
+    .select({
+      id: SessionInboxTable.id,
+      type: SessionInboxTable.type,
+      delivery: SessionInboxTable.delivery,
+      payload: SessionInboxTable.payload,
+    })
     .from(SessionInboxTable)
     .where(and(eq(SessionInboxTable.session_id, sessionID), eq(SessionInboxTable.type, "move")))
     .orderBy(asc(SessionInboxTable.enqueued_seq))
     .all()
-    .pipe(Effect.orDie)
+    .pipe(
+      Effect.orDie,
+      Effect.map(
+        Array.map((row) => ({
+          id: row.id,
+          type: "move" as const,
+          delivery: row.delivery,
+          payload: decodeMove(row.payload),
+        })),
+      ),
+    )
 })
 
 /** A pending prompt, promoted by id. */

@@ -79,8 +79,12 @@ const layer = Layer.effect(
       session: Session.Info,
       input: Parameters<Interface["move"]>[0],
     ) {
+      const requested = input.directory.trim()
+      // openforge: `local:` names a folder on this computer, from a chat on a machine too, where a plain path is the
+      // machine's.
+      const here = /^local:(?=[/~])/.test(requested) ? requested.slice("local:".length) : undefined
       // openforge: a folder on a machine is resolved, checked and given its project there (`MachinePlace`).
-      const placed = yield* places.destination(session.location.directory, input.directory.trim())
+      const placed = here === undefined ? yield* places.destination(session.location.directory, requested) : undefined
       if (placed) {
         if (placed._tag !== "found")
           return yield* placed._tag === "missing"
@@ -107,7 +111,7 @@ const layer = Layer.effect(
       }
       // Resolved like a tool's path: `~`, `~/` and, on Windows, `~\` expand to the home directory.
       const directory = AbsolutePath.make(
-        FileAccess.resolvePath(session.location.directory, input.directory.trim(), global.home),
+        FileAccess.resolvePath(session.location.directory, here ?? requested, global.home),
       )
       const info = yield* fs.stat(directory).pipe(Effect.orElseSucceed(() => undefined))
       if (!info) return yield* new DestinationNotFoundError({ directory })

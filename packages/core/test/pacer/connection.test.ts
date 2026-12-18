@@ -2395,40 +2395,42 @@ describe("PacerConnection chats", () => {
   // The lead, 18 Dec 2026: a worker whose turn ended with a background landing still waiting (126 minutes) was told
   // to its lead as silent "with nothing of its own running": the end of a subagent's run closed its chat on CPP, which
   // ends its activity, though its background job ran on.
-  it.effect("keeps a subagent's chat open and active on CPP while a background job of it runs after its run ended", () =>
-    Effect.gen(function* () {
-      const h = yield* harness()
-      yield* online(h)
-      const parent = yield* chat(h)
-      const child = yield* chat(h, parent)
-      yield* step(h, parent)
-      const assistantMessageID = yield* step(h, child)
-      yield* until("the subagent's parent is known", () => h.lookups.count >= 2)
-      const { call, done } = tools(h, child, assistantMessageID)
-      const events = () =>
-        seen(h, `${viewPath(child)}/events`, "POST").map((item) => (item.body as Json).type as string)
+  it.effect(
+    "keeps a subagent's chat open and active on CPP while a background job of it runs after its run ended",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* online(h)
+        const parent = yield* chat(h)
+        const child = yield* chat(h, parent)
+        yield* step(h, parent)
+        const assistantMessageID = yield* step(h, child)
+        yield* until("the subagent's parent is known", () => h.lookups.count >= 2)
+        const { call, done } = tools(h, child, assistantMessageID)
+        const events = () =>
+          seen(h, `${viewPath(child)}/events`, "POST").map((item) => (item.body as Json).type as string)
 
-      yield* call("land", "shell", { command: "bin/box land-safe.sh", background: true })
-      const stop = yield* background(h, "sh_land", {
-        kind: "shell",
-        sessionID: child,
-        shellID: "sh_land",
-        command: "bin/box land-safe.sh",
-      })
-      yield* done("land")
-      // Its run ends with the landing still waiting: active, and not closed.
-      yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
-      yield* until("active", () => activities(h, child).length === 1)
-      yield* settle
-      expect(events().filter((type) => type !== "label")).toEqual(["active"])
+        yield* call("land", "shell", { command: "bin/box land-safe.sh", background: true })
+        const stop = yield* background(h, "sh_land", {
+          kind: "shell",
+          sessionID: child,
+          shellID: "sh_land",
+          command: "bin/box land-safe.sh",
+        })
+        yield* done("land")
+        // Its run ends with the landing still waiting: active, and not closed.
+        yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
+        yield* until("active", () => activities(h, child).length === 1)
+        yield* settle
+        expect(events().filter((type) => type !== "label")).toEqual(["active"])
 
-      // The landing ends: its notice wakes the subagent, and the end of that run closes its chat.
-      yield* stop
-      yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
-      yield* until("closed", () => events().includes("closed"))
-      yield* settle
-      expect(events().filter((type) => type !== "label")).toEqual(["active", "closed"])
-    }),
+        // The landing ends: its notice wakes the subagent, and the end of that run closes its chat.
+        yield* stop
+        yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
+        yield* until("closed", () => events().includes("closed"))
+        yield* settle
+        expect(events().filter((type) => type !== "label")).toEqual(["active", "closed"])
+      }),
   )
 
   it.effect(

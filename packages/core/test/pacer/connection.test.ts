@@ -3237,6 +3237,46 @@ describe("PacerConnection reads", () => {
     }),
   )
 
+  it.effect("a request first answered after the offset narrowed is never older than one CPP stored before it", () =>
+    Effect.gen(function* () {
+      // Found in two A/A load sets (workspace task rg3sgb954wcx; run/evidence/x7rvt0z4vg9z/ra-5, 50-disk-candidate, and
+      // ra-10, 50-r2-candidate): the service's first page, newest first by CPP's clock, read 10:40:50 10:40:50 10:40:49
+      // 10:40:49 10:40:48 10:40:49. The row at :48 was first answered after the offset to CPP's clock narrowed, the one
+      // below it before, so its held time fell a second behind an older request's.
+      const h = yield* harness()
+      const offset = 120_000
+      // As in the test above: the middle of CPP's offset is offset - 400 at first, offset + 50 once narrowed.
+      yield* TestClock.setTime(1_800_000_000_900)
+      h.cpp.offset = offset
+      yield* online(h)
+      const parent = yield* chat(h)
+      const uuid = PacerSessionID.make(parent)
+      h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { session_id: 7 }))
+      const second = 1_800_000_010_000
+      const cpp = (at: number) => at + offset - 400
+      // Request 1 starts at .900 of a second by the first offset.
+      h.cpp.rows = [row(1, { session_ext: uuid, at: cpp(second + 900) })]
+      const first = yield* h.connection.requests(parent, { filter: "all" })
+      expect(first.items.map((item) => [item.id, item.at])).toEqual([["req-1", second + 900]])
+
+      // The offset narrows; request 2 started 300 ms after request 1 by CPP's clock, which the narrowed offset would put
+      // at .750, a second before request 1's held time.
+      yield* TestClock.adjust("100 millis")
+      yield* h.connection.prompt("req-1")
+      h.cpp.rows = [...h.cpp.rows, row(2, { session_ext: uuid, at: cpp(second + 1_200) })]
+      const again = yield* h.connection.requests(parent, { filter: "all" })
+      expect(again.items.map((item) => item.id)).toEqual(["req-2", "req-1"])
+      const [newer, older] = again.items
+      // Newest at the top, by the times shown too: never older than the request below it, held at its first time.
+      expect(older!.at).toBe(second + 900)
+      expect(newer!.at).toBeGreaterThanOrEqual(older!.at)
+      expect(Math.floor(newer!.at / 1000)).toBeGreaterThanOrEqual(Math.floor(older!.at / 1000))
+      // And held: read again, it stays.
+      const third = yield* h.connection.requests(parent, { filter: "all" })
+      expect(third.items.map((item) => [item.id, item.at])).toEqual(again.items.map((item) => [item.id, item.at]))
+    }),
+  )
+
   it.effect("holds the last ROWS rows read, with their times: one more pushes out the one read longest ago", () =>
     Effect.gen(function* () {
       const h = yield* harness()

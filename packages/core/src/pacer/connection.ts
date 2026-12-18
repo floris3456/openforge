@@ -1672,11 +1672,27 @@ export const layer = Layer.effect(
     /**
      * A held row's time on this clock: the one first answered for it. The offset to CPP's clock moves as its bounds
      * narrow, so the same CPP time can fall in either second on two reads; a time shown must never change.
+     *
+     * A row first answered on a later offset is kept within the held times of the rows around it in CPP's order (its
+     * time, then its id, as CPP lists them newest first): never before one CPP has before it, never after one it has
+     * after, so the list's times stay newest first (workspace task rg3sgb954wcx: a row read after the offset narrowed
+     * fell a second behind the older row below it).
      */
     const rowAt = (row: PacerWire.Row, context: PacerWire.Context) => {
       const held = heldAt.get(row.id)
       if (held !== undefined) return held
-      const at = PacerWire.local(row.at, context.offset) ?? row.at
+      let at = PacerWire.local(row.at, context.offset) ?? row.at
+      let floor = -Infinity
+      let ceiling = Infinity
+      for (const [id, time] of heldAt) {
+        const other = heldRows.get(id)
+        if (!other) continue
+        const before = other.at < row.at || (other.at === row.at && id < row.id)
+        if (before) floor = Math.max(floor, time)
+        else ceiling = Math.min(ceiling, time)
+      }
+      if (at > ceiling) at = ceiling
+      if (at < floor) at = floor
       if (heldRows.has(row.id)) heldAt.set(row.id, at)
       return at
     }

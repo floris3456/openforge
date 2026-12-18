@@ -331,12 +331,28 @@ export function configured(options?: Options) {
                   .transaction(
                     () =>
                       Effect.gen(function* () {
-                        const row = yield* db
-                          .select({ seq: EventSequenceTable.seq, ownerID: EventSequenceTable.owner_id })
-                          .from(EventSequenceTable)
-                          .where(eq(EventSequenceTable.aggregate_id, aggregateID))
-                          .get()
-                          .pipe(Effect.orDie)
+                        // openforge (task 30sr9bzsn6xm): an event of this process takes the next sequence in one
+                        // statement, read and raised together; a replayed one reads it to check it first.
+                        const row = input
+                          ? yield* db
+                              .select({ seq: EventSequenceTable.seq, ownerID: EventSequenceTable.owner_id })
+                              .from(EventSequenceTable)
+                              .where(eq(EventSequenceTable.aggregate_id, aggregateID))
+                              .get()
+                              .pipe(Effect.orDie)
+                          : yield* db
+                              .insert(EventSequenceTable)
+                              .values([{ aggregate_id: aggregateID, seq: 0 }])
+                              .onConflictDoUpdate({
+                                target: EventSequenceTable.aggregate_id,
+                                set: { seq: sql`${EventSequenceTable.seq} + 1` },
+                              })
+                              .returning({
+                                seq: sql<number>`${EventSequenceTable.seq} - 1`,
+                                ownerID: EventSequenceTable.owner_id,
+                              })
+                              .get()
+                              .pipe(Effect.orDie)
                         const latest = row?.seq ?? -1
                         const encode = () =>
                           Schema.encodeUnknownSync(definition.data)(event.data) as Record<string, unknown>
@@ -416,18 +432,19 @@ export function configured(options?: Options) {
                           yield* projector(committed)
                         }
                         if (commit) yield* commit(seq)
-                        yield* db
-                          .insert(EventSequenceTable)
-                          .values([{ aggregate_id: aggregateID, seq, owner_id: input?.ownerID }])
-                          .onConflictDoUpdate({
-                            target: EventSequenceTable.aggregate_id,
-                            set: {
-                              seq: sql`max(${EventSequenceTable.seq}, ${seq})`,
-                              ...(input?.ownerID && row?.ownerID == null ? { owner_id: input.ownerID } : {}),
-                            },
-                          })
-                          .run()
-                          .pipe(Effect.orDie)
+                        if (input)
+                          yield* db
+                            .insert(EventSequenceTable)
+                            .values([{ aggregate_id: aggregateID, seq, owner_id: input?.ownerID }])
+                            .onConflictDoUpdate({
+                              target: EventSequenceTable.aggregate_id,
+                              set: {
+                                seq: sql`max(${EventSequenceTable.seq}, ${seq})`,
+                                ...(input?.ownerID && row?.ownerID == null ? { owner_id: input.ownerID } : {}),
+                              },
+                            })
+                            .run()
+                            .pipe(Effect.orDie)
                         if (persist)
                           yield* db
                             .insert(EventTable)

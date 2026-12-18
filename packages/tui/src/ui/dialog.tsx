@@ -16,7 +16,7 @@ import { Keymap } from "../context/keymap"
 import { ThemeContextProvider, useTheme } from "../context/theme"
 import { InputRenderable, MouseButton, Renderable, RGBA, TextAttributes } from "@opentui/core"
 import { createStore } from "solid-js/store"
-import { useToast } from "./toast"
+import { Toast, useToast } from "./toast"
 import { useClipboard } from "../context/clipboard"
 import { useConfig, useNewDesigns } from "../config"
 import { copy, copyOnSelectRelease } from "../util/selection"
@@ -550,6 +550,9 @@ export function DialogProvider(props: ParentProps) {
           </Dialog>
         </Show>
       </box>
+      {/* The toasts' layer, over the dialogs' (its sibling, drawn after it and higher): what happens while a dialog is
+          open, its own action's failure too, shows over it. */}
+      <Toast />
     </ctx.Provider>
   )
 }

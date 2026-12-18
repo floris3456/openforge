@@ -197,14 +197,12 @@ export function DialogReview(props: {
     })
   })
 
-  // A refused write says so on the screen itself (it covers the window, toasts included) until the next move.
+  // A refused write says so on the screen itself, in the strip's place beside the answers, until the next move: not as
+  // a toast, which would cover the answer buttons in the top right while he answers on (task m5y148tgs6pn).
   const [refusal, setRefusal] = createSignal<string>()
   createEffect(on([index, task], () => setRefusal(undefined), { defer: true }))
-  const fail = (error: unknown) => {
-    const message = `Not saved: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`
-    setRefusal(message)
-    toast.show({ variant: "error", message })
-  }
+  const fail = (error: unknown) =>
+    setRefusal(`Not saved: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`)
 
   function mark(n: number, next: Mark, remember = true) {
     const id = task()

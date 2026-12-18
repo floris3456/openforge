@@ -282,10 +282,8 @@ describe("the review screen", () => {
     openReview(setup.dialog, { sessionID: CHAT, task: TASK })
     await setup.frame((frame) => frame.includes("0 answered"))
     setup.app.mockInput.pressKey("p")
-    await until(() => toast()?.message.startsWith("Not saved") === true, 5_000)
-    expect(toast()?.message).toContain("This key is mapped to no person.")
-    // On the screen itself, in the strip's place (the screen covers the window, a toast's place too), while the
-    // answer is put back; the next move shows the strip again.
+    // On the screen itself, in the strip's place, where the answer was given, while the answer is put back; the next
+    // move shows the strip again. No toast besides: one over the screen would cover its answer buttons.
     await setup.frame(
       (frame) => frame.includes("Not saved: This key is mapped to no person.") && !frame.includes("to go"),
     )
@@ -304,6 +302,7 @@ describe("the review screen", () => {
     await setup.frame((frame) => frame.includes("Not saved: CLIProxyPacer is restarting."))
     setup.app.mockInput.pressArrow("left")
     await setup.frame((frame) => frame.includes("1 answered · 2 to go") && frame.includes("1✓"))
+    expect(toast()?.message ?? "").not.toContain("Not saved")
   })
 
   test("80 × 24 still shows every control, one pane at a time; smaller asks for a larger window", async () => {

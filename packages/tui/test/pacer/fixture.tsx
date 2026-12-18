@@ -298,7 +298,13 @@ export function pacerFake(input: { delay?: number } = {}) {
         method: request.method,
         path: url.pathname.slice("/api/experimental/pacer/".length),
         query: Object.fromEntries(url.searchParams),
-        body: ["PATCH", "POST", "PUT"].includes(request.method) ? await bodyOf(request) : undefined,
+        // A review write's PUT is read too; another route's PUT keeps its body for the route (an upload's bytes).
+        body:
+          request.method === "PATCH" ||
+          request.method === "POST" ||
+          (request.method === "PUT" && url.pathname.includes("/review/"))
+            ? await bodyOf(request)
+            : undefined,
         at: performance.now(),
       }
       fake.calls.push(call)

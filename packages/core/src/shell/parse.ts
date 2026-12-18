@@ -4,6 +4,7 @@ import { Effect, Result, Schema } from "effect"
 import fs from "fs"
 import os from "os"
 import path from "path"
+import { Global } from "@opencode/util/global"
 import { ShellScan } from "./scan.js"
 import { ShellSelect } from "./select.js"
 import { Wildcard } from "../util/wildcard.js"
@@ -174,7 +175,7 @@ export function scan(
   options: { readonly home?: string | null } = {},
 ): Effect.Effect<Result, OpaqueError> {
   // A machine's home is not this server's, so `~` there is left as written for locating to resolve on that machine.
-  const home = options.home === null ? undefined : (options.home ?? os.homedir())
+  const home = options.home === null ? undefined : (options.home ?? Global.Path.home)
   return Effect.suspend(() => {
     const powershell = ShellSelect.ps(shell)
     const shellName = ShellSelect.name(shell)

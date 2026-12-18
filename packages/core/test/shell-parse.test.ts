@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import os from "os"
+import { Global } from "@opencode/util/global"
 import path from "path"
 import { ShellParse } from "@opencode/core/shell/parse"
 
@@ -236,11 +236,11 @@ describe("ShellParse", () => {
 
   test("expands deterministic directory variables", async () => {
     const bash = await Effect.runPromise(ShellParse.scan("cd ~/src", "/bin/bash", "/workspace"))
-    expect(bash.directories).toEqual([path.join(os.homedir(), "src")])
+    expect(bash.directories).toEqual([path.join(Global.Path.home, "src")])
 
     const backslash = await Effect.runPromise(ShellParse.scan("cd '~\\src'", "/bin/bash", "/workspace"))
     expect(backslash.directories).toEqual(
-      process.platform === "win32" ? [path.join(os.homedir(), "src")] : ["~\\src"],
+      process.platform === "win32" ? [path.join(Global.Path.home, "src")] : ["~\\src"],
     )
 
     const powershell = await Effect.runPromise(

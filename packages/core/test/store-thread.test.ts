@@ -183,6 +183,60 @@ it.live("a transaction reads its own writes, a rollback leaves nothing, and an i
   }),
 )
 
+/** How many statements `effect` sent to the store thread. */
+const sentDuring = <A, E, R>(client: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const thread = (client as StoreThread.Client).thread
+      const post = thread.postMessage
+      const sent = { count: 0 }
+      thread.postMessage = (...args: Parameters<typeof post>) => {
+        sent.count++
+        return post.apply(thread, args)
+      }
+      return { thread, post, sent }
+    }),
+    ({ sent }) => Effect.map(effect, (value) => ({ value, sent: sent.count })),
+    ({ thread, post }) => Effect.sync(() => void (thread.postMessage = post)),
+  )
+
+it.live("a transaction's BEGIN goes to the store thread with its first statement", () =>
+  Effect.gen(function* () {
+    const file = yield* storeFile
+    yield* Effect.gen(function* () {
+      const client = yield* createProbe
+      // BEGIN with the INSERT, the SELECT, then COMMIT: three round trips, not four.
+      const two = yield* sentDuring(
+        client,
+        client.withTransaction(
+          client`INSERT INTO probe (value) VALUES ('mine')`.pipe(Effect.andThen(client`SELECT value FROM probe`)),
+        ),
+      )
+      expect(two).toEqual({ value: [{ value: "mine" }], sent: 3 })
+      // A transaction that runs no statement sends nothing.
+      expect((yield* sentDuring(client, client.withTransaction(Effect.void))).sent).toBe(0)
+      // Interrupted before its first statement: nothing began, and the next statements are no transaction's.
+      const started = yield* Deferred.make<void>()
+      const fiber = yield* client
+        .withTransaction(
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.andThen(client`INSERT INTO probe (value) VALUES ('never')`),
+          ),
+        )
+        .pipe(Effect.forkChild)
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(fiber)
+      yield* client`INSERT INTO probe (value) VALUES ('after')`
+      const other = new Database(file)
+      other.run("BEGIN IMMEDIATE")
+      other.run("ROLLBACK")
+      other.close()
+      expect(yield* client`SELECT value FROM probe ORDER BY id`).toEqual([{ value: "mine" }, { value: "after" }])
+    }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)
+  }),
+)
+
 it.live(
   "a service killed while it writes keeps every write it acknowledged, and the store passes its integrity check",
   () =>

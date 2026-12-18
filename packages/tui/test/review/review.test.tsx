@@ -147,6 +147,32 @@ describe("the review screen", () => {
     ])
   })
 
+  test("the last review ended goes back to the chat, where the toast's button takes it back, not Ctrl+Z", async () => {
+    const { setup, fake, toast } = await screen()
+    await using _ = setup
+    fake.review.waiting[CHAT] = fake.review.waiting[CHAT]!.slice(0, 1)
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK, list: [TASK] })
+    await setup.frame((frame) => frame.includes("0 answered"))
+    for (const [key, next] of [
+      ["p", "Which size should the counter be?"],
+      ["2", "The counter is drawn."],
+      ["p", "Comment on the whole review"],
+    ] as const) {
+      setup.app.mockInput.pressKey(key)
+      await setup.frame((frame) => frame.includes(next))
+    }
+    setup.app.mockInput.pressEnter()
+    await until(() => toast()?.message.startsWith("Passed") === true, 5_000)
+    // In the chat Ctrl+Z is the terminal's (it suspends the TUI): the toast names no key, its button takes it back.
+    expect(toast()?.message).not.toContain("Ctrl+Z")
+    expect(toast()?.action?.label).toBe("Take back")
+    await setup.frame((frame) => !frame.includes("answered"))
+    toast()!.action!.run()
+    await until(() => writes(fake).some(([, path]) => path.endsWith("/undo")), 5_000)
+    expect(writes(fake).at(-1)).toEqual(["POST", `${TASK}/undo`, { round: 1 }])
+    await setup.frame((frame) => frame.includes("Draw the counter on the badge card") && frame.includes("to go"))
+  })
+
   test("C opens the item's comment: what is typed there answers nothing, and Esc keeps it without closing", async () => {
     const { setup, fake } = await screen()
     await using _ = setup

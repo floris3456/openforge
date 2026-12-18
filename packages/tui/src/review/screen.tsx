@@ -16,6 +16,7 @@ import { ImageView } from "../image/view"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
 import { besideWidth, reviewLayout, type Layout } from "./layout"
+import { openReview } from "./open"
 import { useReview } from "./store"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, section 1 and "The size it is made for"): the
@@ -322,16 +323,41 @@ export function DialogReview(props: {
         (written) => {
           undo.push({ kind: "verdict", task: id, round: shown.round })
           const title = review()?.task.title ?? id
-          toast.show({
-            variant: verdict === "pass" ? "success" : "info",
-            message: `${verdict === "pass" ? "Passed" : "Denied"}: ${title}${
-              written.moved === false && written.state ? `. Stays ${written.state}.` : "."
-            } Ctrl+Z takes it back.`,
-          })
+          const said = `${verdict === "pass" ? "Passed" : "Denied"}: ${title}${
+            written.moved === false && written.state ? `. Stays ${written.state}.` : "."
+          }`
           store.refresh(props.sessionID)
           const next = list().find((other, at) => at > place() && other !== id) ?? list().find((other) => other !== id)
-          if (next) setTask(next)
-          else dialog.clear()
+          if (next) {
+            setTask(next)
+            toast.show({ variant: verdict === "pass" ? "success" : "info", message: `${said} Ctrl+Z takes it back.` })
+            return
+          }
+          // Back in the chat, where Ctrl+Z is the terminal's own: the toast's button takes it back, and shows it again.
+          dialog.clear()
+          const sessionID = props.sessionID
+          toast.show({
+            variant: verdict === "pass" ? "success" : "info",
+            message: said,
+            duration: 20_000,
+            action: {
+              label: "Take back",
+              run: () =>
+                void store
+                  .write(() => store.api().undo({ sessionID, task: id, round: shown.round }))
+                  .then(
+                    () => {
+                      store.refresh(sessionID)
+                      openReview(dialog, { sessionID, task: id })
+                    },
+                    (error: unknown) =>
+                      toast.show({
+                        variant: "error",
+                        message: `Not taken back: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`,
+                      }),
+                  ),
+            },
+          })
         },
         (error: unknown) => fail(error),
       )

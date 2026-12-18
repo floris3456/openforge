@@ -186,6 +186,50 @@ describe("the review screen", () => {
     await setup.frame((frame) => frame.includes("Comment on the whole review") && frame.includes("Kept words."))
   })
 
+  test("a decision is answered by its options: Send back, Dismiss and Take 1, then the option taken lit", async () => {
+    const { setup } = await screen()
+    await using _ = setup
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    await setup.frame((frame) => frame.includes("0 answered"))
+    const header = (frame: string) => frame.split("\n").find((row) => row.includes("Review 1 of 2"))!
+    expect(header(await setup.frame((frame) => frame.includes("✓ Pass P")))).toContain("✕ Deny D")
+    setup.app.mockInput.pressKey("p")
+    const asked = await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+    expect(header(asked)).toContain("↩ Send back D")
+    expect(header(asked)).toContain("– Dismiss X")
+    expect(header(asked)).toContain("Take 1 P")
+    expect(header(asked)).not.toContain("Pass")
+    expect(header(asked)).not.toContain("Deny")
+    setup.app.mockInput.pressArrow("left")
+    await setup.frame((frame) => frame.includes("1 / 3"))
+    setup.app.mockInput.pressArrow("right")
+    await setup.frame((frame) => frame.includes("2 / 3"))
+    setup.app.mockInput.pressKey("2")
+    await setup.frame((frame) => frame.includes("3 / 3"))
+    setup.app.mockInput.pressArrow("left")
+    const taken = await setup.frame((frame) => frame.includes("2 / 3"))
+    expect(header(taken)).toContain("✓ Option 2 taken")
+    expect(header(taken)).not.toContain("Take 1")
+  })
+
+  test("the end names what Enter sends before it is pressed", async () => {
+    const { setup } = await screen()
+    await using _ = setup
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    await setup.frame((frame) => frame.includes("0 answered"))
+    for (const [key, next] of [
+      ["p", "Which size should the counter be?"],
+      ["2", "The counter is drawn."],
+      ["d", "Enter denies it (1 of 3 denied)"],
+    ] as const) {
+      setup.app.mockInput.pressKey(key)
+      await setup.frame((frame) => frame.includes(next))
+    }
+    setup.app.mockInput.pressEscape()
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Enter passes it"))
+  })
+
   test("C opens the item's comment: what is typed there answers nothing, and Esc keeps it without closing", async () => {
     const { setup, fake } = await screen()
     await using _ = setup

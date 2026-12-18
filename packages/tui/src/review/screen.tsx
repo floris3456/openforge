@@ -34,6 +34,8 @@ function noteID() {
 }
 
 type Mark = { readonly verdict: PacerReviewAnswer | null; readonly choice?: number }
+/** A header button: its words, the answer it gives (a decision's option with it), and whether it is the one given. */
+type Button = { word: string; verdict: PacerReviewAnswer; choice?: number; lit: boolean }
 type Undo =
   | { readonly kind: "mark"; readonly task: string; readonly n: number; readonly previous: Mark }
   | { readonly kind: "verdict"; readonly task: string; readonly round: number }
@@ -526,11 +528,30 @@ export function DialogReview(props: {
     return { counter, title: read.task.title, places, sent }
   }
 
-  const buttons = (short: boolean): { word: string; verdict: PacerReviewAnswer }[] => [
-    { word: short ? "✓ P" : "✓ Pass P", verdict: "pass" },
-    { word: short ? "✕ D" : "✕ Deny D", verdict: "deny" },
-    ...(items().length === 0 ? [] : [{ word: short ? "– X" : "– Dismiss X", verdict: "dismiss" as const }]),
-  ]
+  // A decision is answered by its options, as on the dashboard: Send back (D), Dismiss (X), and Take 1 (P, the
+  // recommendation) until an option is taken, then that option lit; pass and deny mean nothing on it.
+  const buttons = (short: boolean): Button[] => {
+    const shown = item()
+    const mark = shown ? marks[shown.n] : undefined
+    const lit = (verdict: PacerReviewAnswer) => mark?.verdict === verdict
+    if (shown?.kind === "decision") {
+      const chosen = mark?.verdict === "pass" ? (mark.choice ?? 1) : 0
+      return [
+        { word: short ? "↩ D" : "↩ Send back D", verdict: "deny", lit: lit("deny") },
+        { word: short ? "– X" : "– Dismiss X", verdict: "dismiss", lit: lit("dismiss") },
+        chosen
+          ? { word: short ? `✓ ${chosen}` : `✓ Option ${chosen} taken`, verdict: "pass", choice: chosen, lit: true }
+          : { word: short ? "1 P" : "Take 1 P", verdict: "pass", choice: 1, lit: false },
+      ]
+    }
+    return [
+      { word: short ? "✓ P" : "✓ Pass P", verdict: "pass", lit: lit("pass") },
+      { word: short ? "✕ D" : "✕ Deny D", verdict: "deny", lit: lit("deny") },
+      ...(items().length === 0
+        ? []
+        : [{ word: short ? "– X" : "– Dismiss X", verdict: "dismiss" as const, lit: lit("dismiss") }]),
+    ]
+  }
 
   const colourOf = (verdict: PacerReviewAnswer | null | undefined) =>
     verdict === "pass"
@@ -570,6 +591,7 @@ export function DialogReview(props: {
               layout={layout()}
               header={header()!}
               buttons={buttons(layout().shortButtons)}
+              wholeVerdict={wholeVerdict()}
               round={round()}
               item={item()}
               index={index()}
@@ -590,7 +612,7 @@ export function DialogReview(props: {
               sign={sign}
               answered={answered()}
               refusal={refusal()}
-              onAnswer={(verdict) => answer(verdict)}
+              onAnswer={(verdict, choice) => answer(verdict, choice)}
               onItem={(at) => setIndex(at)}
               onField={(which) => focusField(which)}
               textarea={(value) => (textarea = value)}
@@ -606,7 +628,9 @@ function ReviewBody(props: {
   read: PacerReview
   layout: Layout
   header: { counter: string; title: string; places: string[]; sent: string }
-  buttons: { word: string; verdict: PacerReviewAnswer }[]
+  buttons: Button[]
+  /** With no items, the verdict the whole review was given, which its end sends. */
+  wholeVerdict: "pass" | "deny" | undefined
   round: PacerReviewRound | undefined
   item: PacerReviewItem | undefined
   index: number
@@ -628,14 +652,13 @@ function ReviewBody(props: {
   refusal?: string
   sign: (verdict: PacerReviewAnswer | null | undefined) => string
   answered: number
-  onAnswer: (verdict: PacerReviewAnswer) => void
+  onAnswer: (verdict: PacerReviewAnswer, choice?: number) => void
   onItem: (index: number) => void
   onField: (which: "item" | "whole") => void
   textarea: (value: TextareaRenderable) => void
 }) {
   const theme = useTheme().surface("dialog")
   const width = () => props.layout.width
-  const answer = () => (props.item ? props.marks[props.item.n] : undefined)
   const buttonsWidth = () => props.buttons.reduce((sum, button) => sum + button.word.length + 3, 0)
   const counterWidth = () => props.header.counter.length + 2
   const titleWidth = () => Math.max(10, width() - counterWidth() - buttonsWidth() - 1)
@@ -741,12 +764,23 @@ function ReviewBody(props: {
     return { tiles: shown, counter, status, before: start > 0, after: start + shown.length < tiles.length }
   }
 
+  // What Enter sends, named before it is pressed: denied when any item is, decided when every item is a decision and
+  // one was taken, else passed.
+  const endWords = () => {
+    const all = props.items
+    if (all.length === 0) return props.wholeVerdict === "deny" ? "Enter denies it" : "Enter passes it"
+    const of = (verdict: PacerReviewAnswer) => all.filter((one) => props.marks[one.n]?.verdict === verdict).length
+    if (of("deny") > 0) return `Enter denies it (${of("deny")} of ${all.length} denied)`
+    const dismissed = of("dismiss") > 0 ? ` (${of("dismiss")} dismissed)` : ""
+    if (all.every((one) => one.kind === "decision") && of("pass") > 0) return `Enter decides it${dismissed}`
+    return `Enter passes it${dismissed}`
+  }
   const commentLabel = () => {
     if (props.ending || props.field === "whole") {
       const why = props.askedWhy[0]
       if (why)
         return `Why is ${WORD[why.kind]} ${why.n} denied? No note or comment says. Enter again sends it without words.`
-      return "Comment on the whole review: Enter ends it"
+      return `Comment on the whole review: ${endWords()}`
     }
     return props.item ? `Comment on ${WORD[props.item.kind]} ${props.item.n} (C)` : "Comment (C)"
   }
@@ -769,9 +803,9 @@ function ReviewBody(props: {
             <text
               wrapMode="none"
               flexShrink={0}
-              fg={answer()?.verdict === button.verdict ? props.colourOf(button.verdict) : theme.text.base}
-              attributes={answer()?.verdict === button.verdict ? TextAttributes.BOLD : undefined}
-              onMouseUp={() => props.onAnswer(button.verdict)}
+              fg={button.lit ? props.colourOf(button.verdict) : theme.text.base}
+              attributes={button.lit ? TextAttributes.BOLD : undefined}
+              onMouseUp={() => props.onAnswer(button.verdict, button.choice)}
             >
               {"  "}
               {button.word}{" "}

@@ -2433,6 +2433,51 @@ describe("PacerConnection chats", () => {
       }),
   )
 
+  // Seen 18 Dec 2026 (task fxycdep83769): a subagent landing a branch for over an hour was called silent while its
+  // shell ran. Past CPP's 45-minute lease its activity holds only by the renewals told after its run ended.
+  it.effect("renews a subagent's activity past CPP's 45-minute lease while its shell runs after its run ended", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const parent = yield* chat(h)
+      const child = yield* chat(h, parent)
+      yield* step(h, parent)
+      const assistantMessageID = yield* step(h, child)
+      yield* until("the subagent's parent is known", () => h.lookups.count >= 2)
+      const { call, done } = tools(h, child, assistantMessageID)
+      const events = () =>
+        seen(h, `${viewPath(child)}/events`, "POST").map((item) => (item.body as Json).type as string)
+      const pass = Effect.fnUntraced(function* (ms: number) {
+        for (let left = ms; left > 0; left -= 20_000) {
+          yield* TestClock.adjust(Math.min(left, 20_000))
+          yield* heartbeat(h)
+        }
+      })
+
+      yield* call("land", "shell", { command: "bin/box land-safe.sh", background: true })
+      yield* background(h, "sh_land", {
+        kind: "shell",
+        sessionID: child,
+        shellID: "sh_land",
+        command: "bin/box land-safe.sh",
+      })
+      yield* done("land")
+      yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
+      yield* until("active", () => activities(h, child).length === 1)
+      const start = signals(h, child)[0].at
+
+      // An hour and ten minutes on, the shell still running: renewed at 20, 40 and 60 minutes, never closed, so CPP's
+      // lease of 45 minutes after the last never runs out.
+      yield* pass(70 * 60_000)
+      yield* until("renewed three times", () => activities(h, child).length === 4)
+      yield* settle
+      expect(events().filter((type) => type !== "label")).toEqual(["active", "active", "active", "active"])
+      expect(signals(h, child).map((item) => item.at - start)).toEqual(
+        [0, 1, 2, 3].map((n) => n * PacerConnection.RENEW_MS),
+      )
+    }),
+  )
+
   it.effect(
     "tells a chat's activity again every 20 minutes while its work lasts, and inactive at the renewal when its job ended unseen",
     () =>

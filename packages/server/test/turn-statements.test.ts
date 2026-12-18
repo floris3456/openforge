@@ -1,0 +1,136 @@
+import fs from "node:fs/promises"
+import path from "node:path"
+import { Database } from "bun:sqlite"
+import { expect } from "bun:test"
+import { Effect } from "effect"
+import { tmpdir } from "../../core/test/fixture/tmpdir"
+import { it } from "../../core/test/lib/effect"
+import { serveRoutes } from "./fixture/routes"
+
+// openforge (task 30sr9bzsn6xm): how many SQLite statements a chat's turn makes. Each one is a round trip to the
+// store, so this fails when a change adds to a turn's statements; lower TURN_STATEMENTS when one takes some away.
+const TURN_STATEMENTS = 125
+
+/** A model that streams a few words and stops, as an OpenAI-compatible server does. */
+const fakeModel = Effect.acquireRelease(
+  Effect.sync(() =>
+    Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        await request.text()
+        const chunk = (delta: object, finish: string | null = null) =>
+          `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "chat", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
+        const usage = `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "chat", choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 } })}\n\n`
+        const body = [chunk({ role: "assistant", content: "" })]
+        for (let i = 0; i < 5; i++) body.push(chunk({ content: `word${i} ` }))
+        body.push(chunk({}, "stop"), usage, "data: [DONE]\n\n")
+        return new Response(body.join(""), { headers: { "content-type": "text/event-stream" } })
+      },
+    }),
+  ),
+  (server) => Effect.promise(() => server.stop(true)),
+)
+
+/** Counts the statements the store runs: every one is prepared, or found prepared, through `Database#query`. */
+const counting = Effect.acquireRelease(
+  Effect.sync(() => {
+    const original = Database.prototype.query
+    const count = { statements: 0 }
+    Database.prototype.query = function (this: Database, text: string) {
+      count.statements++
+      return original.call(this, text)
+    } as typeof original
+    return { count, original }
+  }),
+  ({ original }) => Effect.sync(() => void (Database.prototype.query = original)),
+)
+
+it.live(
+  "a chat's turn runs no more SQLite statements than it did",
+  () =>
+    Effect.gen(function* () {
+      const model = yield* fakeModel
+      const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("turn-statements-")))
+      yield* Effect.promise(() =>
+        fs.writeFile(
+          path.join(tmp.path, "opencode.json"),
+          JSON.stringify({
+            providers: {
+              fake: {
+                package: "aisdk:@ai-sdk/openai-compatible",
+                settings: { apiKey: "fake", baseURL: `http://127.0.0.1:${model.port}/v1` },
+                models: { chat: {} },
+              },
+            },
+          }),
+        ),
+      )
+      const server = yield* serveRoutes({
+        database: { path: ":memory:" },
+        config: { directory: tmp.path },
+        fs: { filewatcher: false },
+        models: { fetch: false },
+      })
+      yield* server.pluginsLoaded(tmp.path)
+      const post = (route: string, body: unknown) =>
+        Effect.promise(async () => {
+          const response = await server.fetch(`http://opencode.local${route}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          })
+          expect(response.status).toBe(200)
+          return (await response.json()) as { data: { id: string } }
+        })
+      // The turns end on the event feed, as a client sees them end.
+      const ended = new Map<string, () => void>()
+      const feed = yield* Effect.promise(() => server.fetch("http://opencode.local/api/event"))
+      const reader = feed.body!.getReader()
+      const decoder = new TextDecoder()
+      const read = (async () => {
+        let buffer = ""
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) return
+          buffer += decoder.decode(value, { stream: true })
+          for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+            const data = buffer
+              .slice(0, end)
+              .split("\n")
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).trimStart())
+              .join("\n")
+            buffer = buffer.slice(end + 2)
+            if (!data) continue
+            const event = JSON.parse(data) as { type?: string; data?: { sessionID?: string } }
+            if (event.type?.startsWith("session.execution.") && event.type !== "session.execution.started")
+              ended.get(event.data?.sessionID ?? "")?.()
+          }
+        }
+      })()
+      yield* Effect.addFinalizer(() => Effect.promise(() => reader.cancel().then(() => read.catch(() => {}))))
+
+      const session = yield* post("/api/session", {
+        title: "turns",
+        location: { directory: tmp.path },
+        model: { id: "chat", providerID: "fake" },
+      })
+      const turn = (text: string) =>
+        Effect.promise(async () => {
+          const done = new Promise<void>((resolve) => ended.set(session.data.id, resolve))
+          await Effect.runPromise(post(`/api/session/${session.data.id}/prompt`, { text }))
+          await done
+        })
+      // The first turn starts what a chat starts once; the next ones are counted.
+      yield* turn("first")
+      const { count } = yield* counting
+      const turns = 3
+      const before = count.statements
+      for (let n = 0; n < turns; n++) yield* turn(`turn ${n}`)
+      const perTurn = (count.statements - before) / turns
+      console.log(`statements per turn: ${perTurn}`)
+      expect(perTurn).toBeLessThanOrEqual(TURN_STATEMENTS)
+    }).pipe(Effect.scoped),
+  60_000,
+)

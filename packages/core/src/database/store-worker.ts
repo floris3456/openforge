@@ -45,6 +45,7 @@ if (port) {
 
 function run(db: Database, request: NonNullable<Request>): Answer {
   try {
+    if (request[3] !== undefined) db.run(request[3])
     const statement = db.query(request[0])
     // @ts-ignore bun-types lacks safeIntegers, as in @effect/sql-sqlite-bun
     statement.safeIntegers((request[2] & SAFE_INTEGERS) !== 0)

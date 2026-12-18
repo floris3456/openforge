@@ -80,7 +80,13 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
 
     // Answers come in the order of the statements, so each answers the oldest one sent.
     const sent: Array<Slot> = []
-    const state = { inTransaction: false, stopped: undefined as SqlError | undefined }
+    // A transaction's BEGIN waits to go with its first statement, a round trip less: `begin` holds it until then.
+    const beginTransaction = readonly ? "BEGIN" : "BEGIN IMMEDIATE"
+    const state = {
+      inTransaction: false,
+      begin: undefined as string | undefined,
+      stopped: undefined as SqlError | undefined,
+    }
     const stop = (cause: unknown) => {
       if (state.stopped || closing.has(thread)) return
       const error = new SqlError({
@@ -98,7 +104,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     const receive = (reply: Answer) => {
       const slot = sent.shift()
       if (!slot) return
-      state.inTransaction = reply[1]
+      state.inTransaction = reply[1] || state.begin !== undefined
       if (sent.length === 0) answers.unref()
       answer(slot, reply)
     }
@@ -125,7 +131,11 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       count.sent = (count.sent + 1) | 0
       const slot: Slot = { number: count.sent }
       if (sent.push(slot) === 1) answers.ref()
-      thread.postMessage(request)
+      if (state.begin === undefined) thread.postMessage(request)
+      else {
+        thread.postMessage([request[0], request[1], request[2], state.begin] satisfies Request)
+        state.begin = undefined
+      }
       return slot
     }
     // Most statements are answered within microseconds: the main thread waits that long for the answer, as it waited
@@ -177,10 +187,22 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
 
     // On the connection a transaction or a reservation holds: sent at once, and its rows waited for whatever
     // interrupts the fiber, as a synchronous statement was.
+    // A transaction's BEGIN is held back for its first statement; one that ends before any statement sends nothing.
     const held = (sql: string, params: ReadonlyArray<unknown>, values: boolean, operation: string) =>
-      Effect.withFiber<Array<any>, SqlError>((fiber) =>
-        state.stopped ? Effect.fail(state.stopped) : rowsOf(send(request(fiber, sql, params, values)), operation),
-      )
+      Effect.withFiber<Array<any>, SqlError>((fiber) => {
+        if (state.stopped) return Effect.fail(state.stopped)
+        if (sql === beginTransaction && !state.inTransaction) {
+          state.begin = sql
+          state.inTransaction = true
+          return Effect.succeed([])
+        }
+        if (state.begin !== undefined && (sql === "COMMIT" || sql === "ROLLBACK")) {
+          state.begin = undefined
+          state.inTransaction = false
+          return Effect.succeed([])
+        }
+        return rowsOf(send(request(fiber, sql, params, values)), operation)
+      })
     // A statement of its own: sent once no transaction or reservation holds the connection, which is then free again
     // at once. The thread runs statements in the order sent, so the next one can go while this one runs.
     const permit = yield* Semaphore.make(1)
@@ -228,7 +250,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       driver: "sqlite-bun",
       compiler: Statement.makeCompilerSqlite(config.transformQueryNames),
       releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
-      beginTransaction: readonly ? "BEGIN" : "BEGIN IMMEDIATE",
+      beginTransaction,
       spanAttributes: [
         ...(config.spanAttributes ? Object.entries(config.spanAttributes) : []),
         ["db.system.name", "sqlite"],

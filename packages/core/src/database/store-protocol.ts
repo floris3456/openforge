@@ -18,9 +18,12 @@ export type Start = {
 
 /**
  * A statement, as an array since Bun copies one between threads faster than an object: its SQL, its parameters, and
- * VALUES (rows as arrays) and SAFE_INTEGERS or'ed. `null` closes the store.
+ * VALUES (rows as arrays) and SAFE_INTEGERS or'ed; and the BEGIN of a transaction that starts with it, run first. A
+ * BEGIN that fails is the statement's failure, and the statement doesn't run. `null` closes the store.
  */
-export type Request = readonly [sql: string, params: ReadonlyArray<unknown>, flags: number] | null
+export type Request =
+  | readonly [sql: string, params: ReadonlyArray<unknown>, flags: number, begin?: string]
+  | null
 
 export const VALUES = 1
 export const SAFE_INTEGERS = 2

@@ -277,7 +277,10 @@ interface Chat {
   events: ChatEvent[]
   /** The stopping events told since its last step. */
   readonly stopped: Set<Stopping>
-  /** A subagent's run ended before `info` was read. */
+  /**
+   * A subagent's run ended: its chat closes on CPP once `info` is read and no background job of it runs (a close ends
+   * its activity on CPP, which a board watch reads as nothing of its own running).
+   */
   ended: boolean
   /** Deleted: forgotten once its events are told. */
   removed: boolean
@@ -884,9 +887,14 @@ export const layer = Layer.effect(
         yield* requestsUpdated(yield* lineage(chat.sessionID))
         yield* notices.named(chat.uuid, chat.sessionID)
       }
+      if (chat.ended && !chat.info.parentID) chat.ended = false
       if (chat.ended) {
-        chat.ended = false
-        if (chat.info.parentID) close(chat)
+        chat.jobs = (yield* jobs.runningBackground).filter((job) => owner(job) === chat.sessionID).length
+        chat.count = false
+        if (chat.jobs === 0 && chat.waits.size === 0) {
+          chat.ended = false
+          close(chat)
+        }
       }
       while (chat.events.length > 0) {
         const told = chat.events[0]
@@ -1476,6 +1484,8 @@ export const layer = Layer.effect(
           // A view without an account is out of date once a step went out: CPP routes it to one.
           if (chat.view && chat.view.account === undefined) chat.stale = true
           chat.stopped.clear()
+          // Another run: the end of this one decides whether the chat closes.
+          chat.ended = false
           if (chat.info === undefined) mark(chat)
           return
         }
@@ -1536,12 +1546,11 @@ export const layer = Layer.effect(
           chat.waits.clear()
           chat.count = true
           mark(chat)
-          // Only a subagent's run ending closes its chat on CPP.
-          if (chat.info === undefined) {
+          // Only a subagent's run ending closes its chat on CPP, once no background job of it runs (the chat's work).
+          if (chat.info === undefined || chat.info.parentID) {
             chat.ended = true
             return mark(chat)
           }
-          if (chat.info.parentID) close(chat)
           return
         }
         case "session.deleted": {

@@ -345,6 +345,8 @@ export function DialogReview(props: {
               run: () =>
                 void store
                   .write(() => store.api().undo({ sessionID, task: id, round: shown.round }))
+                  // Read again, so the screen shows the round as the take-back left it, the whole comment included.
+                  .then(() => store.read(sessionID, id, true))
                   .then(
                     () => {
                       store.refresh(sessionID)

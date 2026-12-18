@@ -167,10 +167,23 @@ describe("the review screen", () => {
     expect(toast()?.message).not.toContain("Ctrl+Z")
     expect(toast()?.action?.label).toBe("Take back")
     await setup.frame((frame) => !frame.includes("answered"))
+    // The round as CPP keeps it after the take-back: open again, with the whole comment given.
+    fake.review.reviews[TASK] = review({
+      rounds: fake.review.reviews[TASK]!.rounds.map((round) => ({ ...round, comment: "Kept words." })),
+    })
     toast()!.action!.run()
     await until(() => writes(fake).some(([, path]) => path.endsWith("/undo")), 5_000)
     expect(writes(fake).at(-1)).toEqual(["POST", `${TASK}/undo`, { round: 1 }])
     await setup.frame((frame) => frame.includes("Draw the counter on the badge card") && frame.includes("to go"))
+    for (const [key, next] of [
+      ["p", "Which size should the counter be?"],
+      ["2", "The counter is drawn."],
+      ["p", "Comment on the whole review"],
+    ] as const) {
+      setup.app.mockInput.pressKey(key)
+      await setup.frame((frame) => frame.includes(next))
+    }
+    await setup.frame((frame) => frame.includes("Comment on the whole review") && frame.includes("Kept words."))
   })
 
   test("C opens the item's comment: what is typed there answers nothing, and Esc keeps it without closing", async () => {

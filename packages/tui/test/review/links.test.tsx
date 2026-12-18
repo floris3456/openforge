@@ -70,6 +70,26 @@ describe("task links", () => {
     expect(frame).toContain("In done")
   })
 
+  test("a draw while the words' read is under way asks them no second time", async () => {
+    const { setup, fake, linked } = await transcript(true)
+    await using _ = setup
+    let answer!: () => void
+    fake.review.knownAnswered = new Promise<void>((resolve) => (answer = resolve))
+    const reads = () => fake.calls.filter((call) => call.path === `chat/${CHAT}/review/known`)
+    await until(() => reads().length === 1, 5_000)
+    for (let draw = 0; draw < 5; draw++) {
+      setup.app.renderer.requestRender()
+      await Bun.sleep(20)
+    }
+    expect(reads()).toHaveLength(1)
+    answer()
+    await until(() => {
+      setup.app.renderer.requestRender()
+      return linked().length === 2
+    }, 5_000)
+    expect(reads()).toHaveLength(1)
+  })
+
   test("without CLIProxyPacer's review no word is asked about or linked", async () => {
     const { setup, fake, linked } = await transcript(false)
     await using _ = setup

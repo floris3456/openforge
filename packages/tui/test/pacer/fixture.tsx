@@ -278,6 +278,8 @@ export function pacerFake(input: { delay?: number } = {}) {
      */
     review: {
       known: {} as Record<string, PacerReviewKnown["items"][number]>,
+      /** Resolves when the words' read may answer: until then it is under way. */
+      knownAnswered: Promise.resolve() as Promise<unknown>,
       waiting: {} as Record<string, PacerReviewWaiting["items"]>,
       reviews: {} as Record<string, PacerReview>,
       files: {} as Record<string, Uint8Array<ArrayBuffer>>,
@@ -338,7 +340,9 @@ export function pacerFake(input: { delay?: number } = {}) {
     if (parts[0] === "chat" && parts[2] === "review") {
       if (parts[3] === "known" && call.method === "POST") {
         const ids = (call.body as { ids: string[] }).ids
-        return json({ data: { items: ids.flatMap((id) => (fake.review.known[id] ? [fake.review.known[id]] : [])) } })
+        return fake.review.knownAnswered.then(() =>
+          json({ data: { items: ids.flatMap((id) => (fake.review.known[id] ? [fake.review.known[id]] : [])) } }),
+        )
       }
       if (parts[3] === "waiting") return json({ data: { items: fake.review.waiting[parts[1]!] ?? [] } })
       if (parts[3] === "task") {

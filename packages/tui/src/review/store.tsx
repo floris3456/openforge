@@ -38,6 +38,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
   >({})
   const reads = new Map<string, Promise<PacerReview>>()
   const asked = new Map<string, Set<string>>()
+  /** Words asked of CPP whose answer hasn't come: a draw meanwhile asks them again no more. */
+  const inFlight = new Set<string>()
   let flushing = false
   const watched = new Map<string, number>()
   const timers = new Map<string, TimerHandle>()
@@ -52,15 +54,19 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
       const list = [...words]
       for (let at = 0; at < list.length; at += BATCH) {
         const ids = list.slice(at, at + BATCH)
-        void client.api.experimental.pacer.review.known({ sessionID, ids }).then(
-          (answer) => {
-            const now = input.clock.now()
-            const found = new Map(answer.items.map((task) => [task.id, task]))
-            ids.forEach((id) => setKnown(id, { task: found.get(id) ?? null, at: now }))
-            setVersion((value) => value + 1)
-          },
-          () => undefined,
-        )
+        ids.forEach((id) => inFlight.add(id))
+        void client.api.experimental.pacer.review
+          .known({ sessionID, ids })
+          .then(
+            (answer) => {
+              const now = input.clock.now()
+              const found = new Map(answer.items.map((task) => [task.id, task]))
+              ids.forEach((id) => setKnown(id, { task: found.get(id) ?? null, at: now }))
+              setVersion((value) => value + 1)
+            },
+            () => undefined,
+          )
+          .finally(() => ids.forEach((id) => inFlight.delete(id)))
       }
     })
   }
@@ -123,6 +129,7 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
       if (!on()) return null
       const held = known[word]
       if (held && (held.task !== null || input.clock.now() - held.at < UNKNOWN_MS)) return held.task
+      if (inFlight.has(word)) return held?.task
       const words = asked.get(sessionID) ?? new Set<string>()
       words.add(word)
       asked.set(sessionID, words)

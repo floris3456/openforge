@@ -1,5 +1,6 @@
 /* oxlint-disable */
 import { EventLoop } from "@opencode/ai/route"
+import { StatementTime } from "../../statement-time.js"
 import { Effect } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
@@ -118,13 +119,15 @@ export class EffectSQLiteSession<TRelations extends AnyRelations> extends SQLite
 
   private execute(query: Query, params: unknown[], method: SQLiteExecuteMethod | "values") {
     const statement = this.client.unsafe(query.sql, params)
-    if (method === "values") return afterSlow(statement.values).pipe(Effect.withTracerEnabled(false))
+    if (method === "values") return afterSlow(statement.values.pipe(Effect.withTracerEnabled(false)))
     if (method === "get")
-      return afterSlow(statement.withoutTransform).pipe(
-        Effect.map((rows) => rows[0]),
-        Effect.withTracerEnabled(false),
+      return afterSlow(
+        statement.withoutTransform.pipe(
+          Effect.map((rows) => rows[0]),
+          Effect.withTracerEnabled(false),
+        ),
       )
-    return afterSlow(statement.withoutTransform).pipe(Effect.withTracerEnabled(false))
+    return afterSlow(statement.withoutTransform.pipe(Effect.withTracerEnabled(false)))
   }
 
   private isInTransaction() {
@@ -163,22 +166,25 @@ export class EffectSQLiteTransaction<TRelations extends AnyRelations> extends SQ
  * openforge (task b0vtwejpw7w2): a statement runs synchronously on the main thread, and one that took a slice or more
  * then lets the event loop have its turn. On a busy disk every read waits for it: on a Mac whose disk another process
  * kept busy, a start's statements took 2-4 s each, 96 % of that waiting, and the service answered nothing for 48-63 s.
- * A fast statement, as nearly all are, gives way nowhere (see `EventLoop.giveWay`).
+ *
+ * The driver times each statement's own call (`StatementTime`), and the turn comes before the next statement, so a
+ * fast statement, as nearly all are, runs exactly as it did before this: wrapping every statement in a timing effect
+ * cost a busy service 60-230 ms before each step under 20 to 200 chats at once (0.0.137's load check, QuettaForge task
+ * jfgmtzk9prrs), from the extra steps of every statement alone. A driver that times nothing gives way nowhere.
  */
-function afterSlow<A, E, R>(statement: Effect.Effect<A, E, R>) {
-  return Effect.suspend(() => {
-    const began = performance.now()
-    return statement.pipe(
-      Effect.tap(() => {
-        const took = performance.now() - began
-        // Inside a transaction too: a turn there only queues the database's other users behind it, which costs little
-        // next to a disk this slow. The same start then answered within 3.7-9.1 s.
-        if (took >= DISK_WAIT_MS) return Effect.yieldNow.pipe(Effect.andThen(Effect.yieldNow))
-        return took >= EventLoop.SLICE_MS ? EventLoop.giveWay : Effect.void
-      }),
-    )
-  })
+export function afterSlow<A, E, R>(statement: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+  const took = StatementTime.slow
+  if (took < EventLoop.SLICE_MS) return statement
+  StatementTime.slow = -1
+  slowStatements.yields++
+  // Inside a transaction too: a turn there only queues the database's other users behind it, which costs little next
+  // to a disk this slow. The same start then answered within 3.7-9.1 s.
+  const turn = took >= DISK_WAIT_MS ? Effect.yieldNow.pipe(Effect.andThen(Effect.yieldNow)) : EventLoop.giveWay
+  return turn.pipe(Effect.andThen(statement))
 }
+
+/** How many statements gave way after a slow one: for tests. */
+export const slowStatements = { yields: 0 }
 
 /** A statement this slow waited on the disk: computing, SQLite's longest here took 10-40 ms. */
 const DISK_WAIT_MS = 50

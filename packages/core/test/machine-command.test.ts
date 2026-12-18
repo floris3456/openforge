@@ -120,6 +120,25 @@ describe("machine command", () => {
     ])
   })
 
+  // TheorySnap's box, 17 Dec 2026: an `openforge` run there named its folder by its bare path, which the service looked
+  // for on its own disk. The worker knows the machine's name from the service that brought it, and every process it
+  // starts has it, so a CLI there names its folders on this machine.
+  it.live(
+    "every process the worker starts knows the machine's name",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        yield* machine.command.set(machine.id, standIn(machine.root))
+        const environment = yield* machine.command.environment(machine.id)
+        if (!environment) throw new Error("a machine with a command has an environment")
+        const named = yield* environment.spawner.string(
+          ChildProcess.make("sh", ["-c", 'printf %s "$OPENFORGE_MACHINE"'], { cwd: machine.home }),
+        )
+        expect(named).toBe("box")
+      }),
+    60_000,
+  )
+
   it.live(
     "brings its worker over the command, then reads, writes and runs commands there",
     () =>

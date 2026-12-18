@@ -96,8 +96,11 @@ export const make = (
     readonly log?: (line: string) => void
     /** How long an admission service gets to answer (`RunnerAdmission.TIMEOUTS` by default). */
     readonly admission?: Partial<RunnerAdmission.Timeouts>
+    /** openforge: the machine's name in the service, which every process it starts gets in OPENFORGE_MACHINE. */
+    readonly machine?: string
   } = {},
 ): Interface => {
+  const named: Record<string, string> = options.machine ? { OPENFORGE_MACHINE: options.machine } : {}
   const instance = crypto.randomUUID() as Instance
   const processes = new Map<ProcessID, Process>()
   const watches = new Map<string, Promise<(() => Promise<void> | void) | undefined>>()
@@ -272,7 +275,7 @@ export const make = (
     const spawned = attempt(() =>
       spawn(argv[0] ?? "", argv.slice(1), {
         cwd: message.cwd,
-        env: { ...process.env, ...message.env },
+        env: { ...process.env, ...named, ...message.env },
         detached: process.platform !== "win32",
         stdio: [message.stdin ? "pipe" : "ignore", "pipe", "pipe", ...(asked ? ["pipe" as const] : [])],
       }),
@@ -358,7 +361,7 @@ export const make = (
             rows: message.rows,
             cwd: message.cwd,
             // A terminal's TERM is its own, as node-pty's `name` makes it, whatever the daemon started with.
-            env: { ...stringEnv(process.env), TERM: "xterm-256color", ...message.env },
+            env: { ...stringEnv(process.env), ...named, TERM: "xterm-256color", ...message.env },
           }),
         )
         if (proc instanceof Error)
@@ -665,7 +668,11 @@ export const make = (
  * daemon holding it means this one is not needed), listens on its socket, serves one link at a time (its service's)
  * and exits once it has been idle for `IDLE_EXIT`. It has no terminal: SIGHUP is ignored.
  */
-export const main = async (input: { readonly version: string; readonly service: string }) => {
+export const main = async (input: {
+  readonly version: string
+  readonly service: string
+  readonly machine?: string
+}) => {
   const paths = WorkerPaths.files(input.version, input.service)
   fs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: 0o700 })
   fs.chmodSync(path.dirname(paths.socket), 0o700)
@@ -678,6 +685,7 @@ export const main = async (input: { readonly version: string; readonly service: 
   const worker = make({
     version: input.version,
     service: input.service,
+    ...(input.machine ? { machine: input.machine } : {}),
     changed: () => {
       if (timer) clearTimeout(timer)
       timer = undefined

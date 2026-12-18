@@ -403,7 +403,11 @@ const layer = (options: Options) =>
             const rg = facts.rg || (yield* bringRipgrep(argv, facts, posix.join(posix.dirname(worker), "rg")))
 
             const input = yield* Queue.unbounded<Uint8Array, Cause.Done>()
-            yield* Queue.offer(input, new TextEncoder().encode(`exec ${quote(worker)} worker stdio --for ${service}\n`))
+            // openforge: the machine's name, which the worker gives every process it starts (OPENFORGE_MACHINE).
+            yield* Queue.offer(
+              input,
+              new TextEncoder().encode(`exec ${quote(worker)} worker stdio --for ${service} --machine ${quote(id)}\n`),
+            )
             const handle = yield* spawner
               .spawn(
                 ChildProcess.make(argv[0] ?? "", [...argv.slice(1), "sh"], {

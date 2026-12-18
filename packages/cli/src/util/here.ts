@@ -1,6 +1,7 @@
 // openforge: the folder a command runs in, as the service names it. A CLI on one of the service's machines (a computer
-// that reaches the service on another one, as TheorySnap's box reaches its service through a tunnel) says which machine
-// it is on in OPENFORGE_MACHINE, and the folders it names are that machine's (`devbox:/root/x`); named by their bare
+// that reaches the service on another one, as TheorySnap's box reaches its service through a tunnel) has the machine's
+// name in OPENFORGE_MACHINE, which the machine's worker gives every process it starts (`worker serve --machine`), and
+// the folders it names are that machine's (`devbox:/root/x`); named by their bare
 // path, the service looked for them on its own disk (17 Dec 2026: `openforge cpp` in the box answered 500 on
 // `/root/theorysnap`). Without the variable, or for a folder already named on a machine, the folder as it is. Only for
 // what the CLI sends the service; a file the CLI reads itself stays on its own disk.

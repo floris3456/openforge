@@ -28,6 +28,8 @@ export interface Interface {
   readonly get: (key: string) => Effect.Effect<Value | undefined>
   readonly set: (key: string, value: Value) => Effect.Effect<void>
   readonly remove: (key: string) => Effect.Effect<void>
+  /** Removes a key and gives the value it held, in one statement. */
+  readonly take: (key: string) => Effect.Effect<Value | undefined>
   readonly scan: (options: ScanOptions) => Effect.Effect<ScanResult>
 }
 
@@ -56,6 +58,14 @@ const layer = Layer.effect(
       }),
       remove: Effect.fn("KV.remove")(function* (key) {
         yield* db.delete(KVTable).where(eq(KVTable.key, key)).run().pipe(Effect.orDie)
+      }),
+      take: Effect.fn("KV.take")(function* (key) {
+        return (yield* db
+          .delete(KVTable)
+          .where(eq(KVTable.key, key))
+          .returning({ value: KVTable.value })
+          .get()
+          .pipe(Effect.orDie))?.value
       }),
       scan: Effect.fn("KV.scan")(function* (options) {
         const limit = Number.isNaN(options.limit) ? 100 : Math.min(Math.max(Math.floor(options.limit ?? 100), 1), 1000)

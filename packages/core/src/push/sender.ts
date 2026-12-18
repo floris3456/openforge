@@ -276,8 +276,7 @@ const layer = Layer.effect(
     const clear = Effect.fn("PushSender.clear")(function* (ids: ReadonlyArray<string>, time: number) {
       const cleared: (typeof Sent.Type & { id: string })[] = []
       for (const id of ids) {
-        const sent = yield* getSent(id)
-        yield* kv.remove(sentKey(id))
+        const sent = Option.getOrUndefined(decodeSent(yield* kv.take(sentKey(id))))
         if (sent) cleared.push({ id, ...sent })
       }
       if (cleared.length === 0) return

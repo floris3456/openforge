@@ -186,7 +186,7 @@ describe("the review screen", () => {
     await setup.frame((frame) => frame.includes("Comment on the whole review") && frame.includes("Kept words."))
   })
 
-  test("a decision is answered by its options: Send back, Dismiss and Take 1, then the option taken lit", async () => {
+  test("a decision is answered by its options: Send back, Dismiss and Take option 1, then the option taken lit", async () => {
     const { setup } = await screen()
     await using _ = setup
     openReview(setup.dialog, { sessionID: CHAT, task: TASK })
@@ -197,7 +197,9 @@ describe("the review screen", () => {
     const asked = await setup.frame((frame) => frame.includes("Which size should the counter be?"))
     expect(header(asked)).toContain("↩ Send back D")
     expect(header(asked)).toContain("– Dismiss X")
-    expect(header(asked)).toContain("Take 1 P")
+    expect(header(asked)).toContain("Take option 1 P")
+    // At 127 columns the whole header fits: the title is not cut for the longer button.
+    expect(header(asked)).toContain("Draw the counter on the badge card")
     expect(header(asked)).not.toContain("Pass")
     expect(header(asked)).not.toContain("Deny")
     setup.app.mockInput.pressArrow("left")
@@ -209,7 +211,23 @@ describe("the review screen", () => {
     setup.app.mockInput.pressArrow("left")
     const taken = await setup.frame((frame) => frame.includes("2 / 3"))
     expect(header(taken)).toContain("✓ Option 2 taken")
-    expect(header(taken)).not.toContain("Take 1")
+    expect(header(taken)).not.toContain("Take option")
+  })
+
+  test("a decision's buttons show whole at 191 and 80 columns, shortened at 80", async () => {
+    for (const [width, height, words] of [
+      [191, 48, ["↩ Send back D", "– Dismiss X", "Take option 1 P", "Draw the counter on the badge card"]],
+      [80, 24, ["↩ D", "– X", "1 P"]],
+    ] as const) {
+      const { setup } = await screen({ width, height })
+      await using _ = setup
+      openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+      await setup.frame((frame) => frame.includes("0 answered"))
+      setup.app.mockInput.pressKey("p")
+      const frame = await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+      const header = frame.split("\n").find((row) => row.includes("Review 1 of 2"))!
+      for (const word of words) expect(header).toContain(word)
+    }
   })
 
   test("the end names what Enter sends before it is pressed", async () => {

@@ -541,7 +541,7 @@ export function DialogReview(props: {
         { word: short ? "– X" : "– Dismiss X", verdict: "dismiss", lit: lit("dismiss") },
         chosen
           ? { word: short ? `✓ ${chosen}` : `✓ Option ${chosen} taken`, verdict: "pass", choice: chosen, lit: true }
-          : { word: short ? "1 P" : "Take 1 P", verdict: "pass", choice: 1, lit: false },
+          : { word: short ? "1 P" : "Take option 1 P", verdict: "pass", choice: 1, lit: false },
       ]
     }
     return [

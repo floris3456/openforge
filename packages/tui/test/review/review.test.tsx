@@ -183,20 +183,26 @@ describe("the review screen", () => {
     setup.app.mockInput.pressKey("p")
     await until(() => toast()?.message.startsWith("Not saved") === true, 5_000)
     expect(toast()?.message).toContain("This key is mapped to no person.")
+    // On the screen itself, in the strip's place (the screen covers the window, a toast's place too), while the
+    // answer is put back; the next move shows the strip again.
+    await setup.frame(
+      (frame) => frame.includes("Not saved: This key is mapped to no person.") && !frame.includes("to go"),
+    )
+    setup.app.mockInput.pressArrow("left")
     await setup.frame((frame) => frame.includes("0 answered · 3 to go") && frame.includes("1· 2· 3·"))
     // A later refusal puts back what was there before it, an answer taken earlier included.
     fake.review.refuse = undefined
     setup.app.mockInput.pressKey("p")
-    // The refused answer left the screen on item 2: it is the one passed now, and the screen moves on to 3.
     await setup.frame(
-      (frame) => frame.includes("1 answered · 2 to go") && frame.includes("2✓") && frame.includes("3 / 3"),
+      (frame) => frame.includes("1 answered · 2 to go") && frame.includes("1✓") && frame.includes("2 / 3"),
     )
     fake.review.refuse = "CLIProxyPacer is restarting."
     setup.app.mockInput.pressArrow("left")
-    await setup.frame((frame) => frame.includes("2 / 3"))
+    await setup.frame((frame) => frame.includes("1 / 3"))
     setup.app.mockInput.pressKey("d")
-    await until(() => toast()?.message.includes("restarting") === true, 5_000)
-    await setup.frame((frame) => frame.includes("1 answered · 2 to go") && frame.includes("2✓"))
+    await setup.frame((frame) => frame.includes("Not saved: CLIProxyPacer is restarting."))
+    setup.app.mockInput.pressArrow("left")
+    await setup.frame((frame) => frame.includes("1 answered · 2 to go") && frame.includes("1✓"))
   })
 
   test("80 × 24 still shows every control, one pane at a time; smaller asks for a larger window", async () => {

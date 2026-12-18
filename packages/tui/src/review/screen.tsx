@@ -194,11 +194,14 @@ export function DialogReview(props: {
     })
   })
 
-  const fail = (error: unknown) =>
-    toast.show({
-      variant: "error",
-      message: `Not saved: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`,
-    })
+  // A refused write says so on the screen itself (it covers the window, toasts included) until the next move.
+  const [refusal, setRefusal] = createSignal<string>()
+  createEffect(on([index, task], () => setRefusal(undefined), { defer: true }))
+  const fail = (error: unknown) => {
+    const message = `Not saved: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`
+    setRefusal(message)
+    toast.show({ variant: "error", message })
+  }
 
   function mark(n: number, next: Mark, remember = true) {
     const id = task()
@@ -558,6 +561,7 @@ export function DialogReview(props: {
               colourOf={colourOf}
               sign={sign}
               answered={answered()}
+              refusal={refusal()}
               onAnswer={(verdict) => answer(verdict)}
               onItem={(at) => setIndex(at)}
               onField={(which) => focusField(which)}
@@ -592,6 +596,8 @@ function ReviewBody(props: {
   files: Record<string, Uint8Array | "failed">
   syntax: ReturnType<ReturnType<typeof useThemes>["currentSyntax"]>
   colourOf: (verdict: PacerReviewAnswer | null | undefined) => import("@opentui/core").RGBA
+  /** What CLIProxyPacer refused last, in its words: shown in the strip's place until the next move. */
+  refusal?: string
   sign: (verdict: PacerReviewAnswer | null | undefined) => string
   answered: number
   onAnswer: (verdict: PacerReviewAnswer) => void
@@ -866,38 +872,49 @@ function ReviewBody(props: {
       </Show>
 
       {/* The strip: each item's number and answer, the one on show lit, the count, how many answered. */}
-      <box flexDirection="row" height={1} flexShrink={0}>
-        <text wrapMode="none" flexGrow={1}>
-          <Show when={strip().before}>
-            <span style={{ fg: theme.text.muted }}>‹ </span>
-          </Show>
-          <For each={strip().tiles}>
-            {(tile) => (
-              <span
-                style={{
-                  fg:
-                    tile.at === props.index
-                      ? theme.text.base
-                      : props.colourOf(props.marks[props.items[tile.at]!.n]?.verdict),
-                  attributes: tile.at === props.index ? TextAttributes.BOLD | TextAttributes.UNDERLINE : undefined,
-                }}
-              >
-                {tile.text}{" "}
-              </span>
-            )}
-          </For>
-          <Show when={strip().after}>
-            <span style={{ fg: theme.text.muted }}>›</span>
-          </Show>
-        </text>
-        <text fg={theme.text.base} wrapMode="none" flexShrink={0}>
-          {strip().counter}
-          {"    "}
-        </text>
-        <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
-          {strip().status}
-        </text>
-      </box>
+      <Show
+        when={props.refusal}
+        fallback={
+          <box flexDirection="row" height={1} flexShrink={0}>
+            <text wrapMode="none" flexGrow={1}>
+              <Show when={strip().before}>
+                <span style={{ fg: theme.text.muted }}>‹ </span>
+              </Show>
+              <For each={strip().tiles}>
+                {(tile) => (
+                  <span
+                    style={{
+                      fg:
+                        tile.at === props.index
+                          ? theme.text.base
+                          : props.colourOf(props.marks[props.items[tile.at]!.n]?.verdict),
+                      attributes: tile.at === props.index ? TextAttributes.BOLD | TextAttributes.UNDERLINE : undefined,
+                    }}
+                  >
+                    {tile.text}{" "}
+                  </span>
+                )}
+              </For>
+              <Show when={strip().after}>
+                <span style={{ fg: theme.text.muted }}>›</span>
+              </Show>
+            </text>
+            <text fg={theme.text.base} wrapMode="none" flexShrink={0}>
+              {strip().counter}
+              {"    "}
+            </text>
+            <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
+              {strip().status}
+            </text>
+          </box>
+        }
+      >
+        {(refusal) => (
+          <text fg={theme.text.feedback.error.base} wrapMode="none" height={1} flexShrink={0}>
+            {cut(refusal(), width())}
+          </text>
+        )}
+      </Show>
 
       {/* The comment box: the item's, or at the end the whole review's. */}
       <box

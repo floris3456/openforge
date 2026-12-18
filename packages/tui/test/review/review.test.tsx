@@ -183,7 +183,20 @@ describe("the review screen", () => {
     setup.app.mockInput.pressKey("p")
     await until(() => toast()?.message.startsWith("Not saved") === true, 5_000)
     expect(toast()?.message).toContain("This key is mapped to no person.")
-    await setup.frame((frame) => frame.includes("0 answered · 3 to go"))
+    await setup.frame((frame) => frame.includes("0 answered · 3 to go") && frame.includes("1· 2· 3·"))
+    // A later refusal puts back what was there before it, an answer taken earlier included.
+    fake.review.refuse = undefined
+    setup.app.mockInput.pressKey("p")
+    // The refused answer left the screen on item 2: it is the one passed now, and the screen moves on to 3.
+    await setup.frame(
+      (frame) => frame.includes("1 answered · 2 to go") && frame.includes("2✓") && frame.includes("3 / 3"),
+    )
+    fake.review.refuse = "CLIProxyPacer is restarting."
+    setup.app.mockInput.pressArrow("left")
+    await setup.frame((frame) => frame.includes("2 / 3"))
+    setup.app.mockInput.pressKey("d")
+    await until(() => toast()?.message.includes("restarting") === true, 5_000)
+    await setup.frame((frame) => frame.includes("1 answered · 2 to go") && frame.includes("2✓"))
   })
 
   test("80 × 24 still shows every control, one pane at a time; smaller asks for a larger window", async () => {
@@ -197,6 +210,16 @@ describe("the review screen", () => {
       expect(frame).toContain("Result · after.png 2400×1600 (F: comparison)")
       expect(frame).not.toContain("Compared with")
       expect(frame).toContain("1 / 3")
+      // The line of keys whole, its words shortened to fit.
+      expect(frame).toContain("←→ items  F comparison  Enter zoom  C comment  ^Z undo  ↑↓ reviews  Esc back")
+      // F shows the comparison at the first press, and the result again at the next.
+      small.setup.app.mockInput.pressKey("f")
+      const compared = await small.setup.frame((frame) => frame.includes("Compared with"))
+      expect(compared).toContain("Compared with · before.png 2400×1600 (F: result)")
+      expect(compared).not.toContain("Result ·")
+      expect(compared).toContain("F result")
+      small.setup.app.mockInput.pressKey("f")
+      await small.setup.frame((frame) => frame.includes("(F: comparison)") && !frame.includes("Compared with"))
     }
     const tiny = await screen({ width: 79, height: 24 })
     await using _ = tiny.setup

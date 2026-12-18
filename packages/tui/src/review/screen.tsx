@@ -202,8 +202,10 @@ export function DialogReview(props: {
 
   function mark(n: number, next: Mark, remember = true) {
     const id = task()
-    const previous = marks[n] ?? { verdict: null }
-    setMarks(n, next)
+    // Copies, not the store's own objects: a store's setter merges into those, so they would read as the new answer.
+    const was = marks[n]
+    const previous: Mark = was ? { verdict: was.verdict, choice: was.choice } : { verdict: null }
+    setMarks(n, { choice: undefined, ...next })
     if (remember) undo.push({ kind: "mark", task: id, n, previous })
     void store
       .write(() =>
@@ -259,7 +261,8 @@ export function DialogReview(props: {
 
   function saveComment(n: number, text: string, kind: PacerReviewItem["kind"]) {
     const id = task()
-    const held = comments[n]
+    const kept = comments[n]
+    const held = kept ? { id: kept.id, text: kept.text } : undefined
     if ((held?.text ?? "") === text) return
     const note = held?.id ?? noteID()
     setComments(n, { id: text ? note : undefined, text })
@@ -457,6 +460,8 @@ export function DialogReview(props: {
 
   function togglePane() {
     if (!item()?.compare) return
+    // One pane at a time already: F switches between the result and its comparison.
+    if (layout().panes === "one") return setSingle((value) => (value === "compare" ? undefined : "compare"))
     setSingle((value) => (value === undefined ? "result" : value === "result" ? "compare" : undefined))
   }
 
@@ -653,22 +658,35 @@ function ReviewBody(props: {
   const wordsWidth = () => (panes().compare > 0 && !panes().stacked ? panes().result : width())
   const more = (text: string, columns: number) => Math.max(0, rowsOf(text, columns) - props.layout.words)
 
-  const keysLine = () =>
-    cut(
-      [
-        "← → items",
-        props.item?.compare ? "F one pane" : "",
-        props.item?.kind === "picture" ? "Enter actual size" : "",
-        "C comment",
-        props.item?.kind === "decision" ? "1–4 option" : "",
-        "Ctrl+Z undo",
-        "↑ ↓ reviews",
-        "Esc back",
-      ]
-        .filter(Boolean)
-        .join("   "),
-      width(),
+  // The line of keys shows whole: its words grow shorter, then its gaps, before anything would be cut.
+  const keysLine = () => {
+    const one = props.layout.panes === "one"
+    const fWord = one ? (props.single === "compare" ? "F result" : "F comparison") : "F one pane"
+    const long = [
+      "← → items",
+      props.item?.compare ? fWord : "",
+      props.item?.kind === "picture" ? "Enter actual size" : "",
+      "C comment",
+      props.item?.kind === "decision" ? "1–4 option" : "",
+      "Ctrl+Z undo",
+      "↑ ↓ reviews",
+      "Esc back",
+    ].filter(Boolean)
+    const short = [
+      "←→ items",
+      props.item?.compare ? (one ? fWord : "F pane") : "",
+      props.item?.kind === "picture" ? "Enter zoom" : "",
+      "C comment",
+      props.item?.kind === "decision" ? "1–4 option" : "",
+      "^Z undo",
+      "↑↓ reviews",
+      "Esc back",
+    ].filter(Boolean)
+    const fitting = [long.join("   "), long.join("  "), short.join("  "), short.join(" ")].find(
+      (line) => line.length <= width(),
     )
+    return cut(fitting ?? short.join(" "), width())
+  }
 
   const strip = () => {
     const tiles = props.items.map((one, at) => ({ at, text: `${one.n}${props.sign(props.marks[one.n]?.verdict)}` }))
@@ -780,7 +798,7 @@ function ReviewBody(props: {
                 <Show when={panes().compare > 0 && !panes().stacked}>
                   <text fg={theme.text.muted} wrapMode="none" width={panes().compare}>
                     {cut(
-                      `Compared with · ${label(shown().compare, shown().compareName ?? "comparison")}`,
+                      `Compared with · ${label(shown().compare, shown().compareName ?? "comparison")}${props.layout.panes === "one" ? " (F: result)" : ""}`,
                       panes().compare,
                     )}
                   </text>

@@ -172,17 +172,12 @@ it.live("a call from a folder that is no project, or none, carries no project", 
     const stand = yield* cpp
     const svc = yield* service(stand.origin)
     const outside = yield* svc.session(plain)
-    const froms: Record<string, string>[] = [
-      { directory: plain },
-      { directory: `${plain}/gone` },
-      { session: outside },
-      {},
-    ]
+    const froms: Record<string, string>[] = [{ directory: plain }, { session: outside }, {}]
     for (const from of froms) {
       expect(yield* svc.call("GET", read(from))).toEqual({ status: 200, body: "read" })
       expect((yield* svc.call("POST", `${BASE}/projects/theorysnap/tasks`, { ...task, ...from })).status).toBe(200)
     }
-    expect(stand.seen).toHaveLength(8)
+    expect(stand.seen).toHaveLength(6)
     for (const one of stand.seen) {
       expect(named(one)).toEqual({})
       expect(one.path).not.toContain("directory")
@@ -191,34 +186,30 @@ it.live("a call from a folder that is no project, or none, carries no project", 
   }).pipe(Effect.scoped),
 )
 
-// TheorySnap's box, 17 Dec 2026: a terminal on a machine of the service names its folder on that machine
-// (`devbox:/root/theorysnap`, the CLI's OPENFORGE_MACHINE). A machine the service doesn't have names no project, and the
-// call is answered, never a 500.
-it.live("a call from a folder on a machine the service doesn't have carries no project, and is answered", () =>
-  Effect.gen(function* () {
-    const stand = yield* cpp
-    const svc = yield* service(stand.origin)
-    const from = { directory: "devbox:/root/theorysnap/theorysnap" }
-    expect(yield* svc.call("GET", read(from))).toEqual({ status: 200, body: "read" })
-    expect(yield* svc.call("GET", `${BASE}/projects?${new URLSearchParams(from)}`)).toEqual({
-      status: 200,
-      body: "read",
-    })
-    expect(stand.seen).toHaveLength(2)
-    for (const one of stand.seen) expect(named(one)).toEqual({})
-  }).pipe(Effect.scoped),
-)
-
-it.live("a call from a folder the service may not read carries no project, and is answered", () =>
+// TheorySnap's box, 18 Dec 2026: a shell its worker didn't start named its folder by its bare path (`/root/...`), which
+// the service can't open; sent without a project, the call got the client key's rights for work outside any project,
+// wider than its own project's. A folder the service can't open is refused, naming it, and nothing reaches CPP: one
+// missing, one unreadable, one on a machine the service doesn't have or can't reach, one no full path.
+it.live("a call from a folder the service can't open is refused, naming it, and never reaches CPP", () =>
   Effect.gen(function* () {
     const root = (yield* tmpdirScoped("opencode-asking-closed-")).path
     yield* Effect.promise(() => Bun.$`mkdir -p ${root}/closed/theorysnap && chmod 000 ${root}/closed`.quiet())
     yield* Effect.addFinalizer(() => Effect.promise(() => Bun.$`chmod 755 ${root}/closed`.quiet()))
     const stand = yield* cpp
     const svc = yield* service(stand.origin)
-    const from = { directory: `${root}/closed/theorysnap` }
-    expect(yield* svc.call("GET", read(from))).toEqual({ status: 200, body: "read" })
-    expect(stand.seen).toHaveLength(1)
-    expect(named(stand.seen[0])).toEqual({})
+    const folders = [`${root}/gone`, `${root}/closed/theorysnap`, "devbox:/root/theorysnap/theorysnap", "theorysnap"]
+    for (const directory of folders) {
+      for (const answer of [
+        yield* svc.call("GET", read({ directory })),
+        yield* svc.call("GET", `${BASE}/projects?${new URLSearchParams({ directory })}`),
+        yield* svc.call("POST", `${BASE}/projects/theorysnap/tasks`, { ...task, directory }),
+      ]) {
+        expect(answer.status).toBe(403)
+        const said = JSON.parse(answer.body).error
+        expect(said.type).toBe("unknown_folder")
+        expect(said.message).toContain(`can't open ${directory}`)
+      }
+    }
+    expect(stand.seen).toEqual([])
   }).pipe(Effect.scoped),
 )

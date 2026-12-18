@@ -616,6 +616,28 @@ describe("Session.move", () => {
     ),
   )
 
+  it.effect("moves a session on a machine back to a folder on this computer named local:", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const bus = yield* Bus.Service
+          const here = AbsolutePath.make(tmp.path)
+          const created = yield* session.create({ location: Location.Ref.make({ directory: here }) })
+          yield* bus.publish(SessionEvent.Moved, {
+            sessionID: created.id,
+            location: Location.Ref.make({ directory: AbsolutePath.make("box:/work") }),
+            projectID: Project.ID.global,
+          })
+
+          yield* session.move({ sessionID: created.id, directory: AbsolutePath.make(`local:${tmp.path}`) })
+
+          expect((yield* session.get(created.id)).location.directory).toBe(here)
+        }),
+      ),
+    ),
+  )
+
   it.effect("keeps a moved session out of its former directory's new identity", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((tmp) =>

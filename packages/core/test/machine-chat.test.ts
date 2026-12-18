@@ -286,6 +286,13 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
           )
           expect(yield* cd("box:/tmp")).toBe(JSON.stringify({ cwd: "/tmp", environment: "box" }))
           expect(yield* cd("other:/srv")).toBe(JSON.stringify({ cwd: "other:/srv", environment: "other" }))
+
+          // It moves itself back to this computer as the person moves it (workspace task 82y444n9y5p4).
+          const back = yield* codeTool("openforge.session.move", { directory: `local:${scratch!.path}` }, session.id)
+          expect(JSON.parse(back)).toEqual({ sessionID: session.id, directory: scratch!.path })
+          expect(yield* sessions.inbox(session.id)).toMatchObject([
+            { type: "move", payload: { location: { directory: scratch!.path } } },
+          ])
         }),
       ).pipe(Effect.provide(services(true))),
     180_000,
@@ -450,6 +457,11 @@ describe.skipIf(!TestMachine.available)("the computer openforge runs on, for a c
           const sessions = yield* Session.Service
           const session = yield* sessions.create({ location: { directory: BOX }, agent: Agent.ID.make("build") })
           expect(yield* codeTool("cd", { path: `local:${scratch!.path}` }, session.id)).toContain(CLOSED)
+          // Nor does it move itself there: its tools would then act here.
+          expect(
+            yield* codeTool("openforge.session.move", { directory: `local:${scratch!.path}` }, session.id),
+          ).toContain(CLOSED)
+          expect(yield* sessions.inbox(session.id)).toEqual([])
           for (const [name, input] of [
             ["copy", { from: local("local.txt"), to: "box:/tmp/local.txt" }],
             ["copy", { from: "src/a.ts", to: local("a-refused.ts") }],

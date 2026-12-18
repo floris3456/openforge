@@ -939,7 +939,11 @@ const layer = Layer.effectDiscard(
     yield* bus.project(SessionEvent.Moved, (event) =>
       Effect.gen(function* () {
         yield* run(db, event)
+        // openforge: a moved chat works in its new folder: a working directory it changed to before (perhaps on another
+        // computer) doesn't come along.
+        const stored = yield* storedMetadata(db, event.data.sessionID)
         yield* setSession(db, event.data.sessionID, {
+          metadata: SessionCwdStore.writeStored(stored, undefined),
           directory: event.data.location.directory,
           path: event.data.subpath,
           ...(event.data.projectID ? { project_id: event.data.projectID } : {}),

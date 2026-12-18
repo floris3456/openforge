@@ -8,6 +8,7 @@ import { Workspace } from "@opencode/schema/workspace"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
+import { Environment } from "@opencode/core/environment/index"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Instance } from "@opencode/core/instance"
 import { Location } from "@opencode/core/location"
@@ -581,6 +582,35 @@ describe("Session.move", () => {
 
           yield* execution.interrupt(created.id)
           yield* execution.awaitIdle(created.id)
+        }),
+      ),
+    ),
+  )
+
+  it.effect("drops the working directory a session changed to when it moves", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const bus = yield* Bus.Service
+          const destination = AbsolutePath.make(tmp.path)
+          const created = yield* session.create({
+            location: Location.Ref.make({ directory: destination }),
+            metadata: { kept: true },
+          })
+          yield* session.setCwd({
+            sessionID: created.id,
+            cwd: { absolute: AbsolutePath.make("/elsewhere"), environment: { id: Environment.ID.make("box") } },
+          })
+
+          yield* bus.publish(SessionEvent.Moved, {
+            sessionID: created.id,
+            location: Location.Ref.make({ directory: AbsolutePath.make("box:/work") }),
+            projectID: Project.ID.global,
+          })
+
+          expect(yield* session.cwd(created.id)).toBeUndefined()
+          expect((yield* session.get(created.id)).metadata).toEqual({ kept: true })
         }),
       ),
     ),

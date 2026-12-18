@@ -37,7 +37,9 @@ export const start = Effect.fn("SessionShell.start")(function* (input: { session
   }).pipe(instances.provide(input.session), Effect.interruptible)
   const info = yield* context.shell.create({
     command: input.command,
-    cwd: context.cwd?.absolute ?? input.session.location.directory,
+    // Without one changed to, the Location's own folder on its own computer: the chat's directory names its machine
+    // (`box:/work`), which is no path there.
+    cwd: context.cwd?.absolute,
     environment: context.cwd?.environment,
     timeout: 0,
     metadata: { sessionID: input.session.id, background: true },

@@ -517,9 +517,10 @@ describe("Session-owned handles", () => {
         shell: Layer.mock(Shell.Service, {
           create: (input) =>
             Effect.sync(() => {
+              // No working directory changed to: the shell takes the Location's own folder, on its own computer.
               expect(input).toEqual({
                 command: started.command,
-                cwd: source.directory,
+                cwd: undefined,
                 timeout: 0,
                 metadata: { sessionID, background: true },
               })

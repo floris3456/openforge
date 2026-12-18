@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path"
 import { Agent } from "@opencode/core/agent"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { MachinePlacePath } from "@opencode/core/machine/place-path"
 import { PacerBadges } from "@opencode/core/pacer/badges"
 import { PacerConnection } from "@opencode/core/pacer/connection"
 import { PacerHeaders } from "@opencode/core/pacer/headers"
@@ -14,7 +15,7 @@ import { Session } from "@opencode/core/session"
 import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
 import type { RequestsQuery } from "@opencode/protocol/groups/pacer"
 import type { Pacer } from "@opencode/schema/pacer"
-import { Effect, FiberHandle } from "effect"
+import { Cause, Effect, FiberHandle } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { HttpApiSchema } from "effect/http-api"
 import { locationErrors } from "../location"
@@ -64,7 +65,7 @@ export const makePacer = Effect.gen(function* () {
    * Where an `openforge cpp` call comes from, as CPP names it (workspace spec cpp-inspect-cli.md, change of 2026-12-12,
    * "the rights to other projects belong to the project"): its chat's headers, else those of its folder's project (a
    * terminal's call), which CPP judges the call by and names as a write's author's; none for a chat or folder the
-   * service can't name (gone, in no project), and CPP then reads and posts nothing.
+   * service can't name (gone, in no project, unreadable or unreachable), and CPP then reads and posts nothing.
    */
   const asking = (from: From) => {
     if (from.session)
@@ -79,7 +80,9 @@ export const makePacer = Effect.gen(function* () {
         ),
         Effect.orElseSucceed(() => undefined),
       )
-    if (!from.directory || !isAbsolute(from.directory)) return Effect.succeed(undefined)
+    // A folder on one of the service's machines (`devbox:/root/x`, a CLI there names it so) is that machine's.
+    if (!from.directory || !(isAbsolute(from.directory) || MachinePlacePath.isMachinePath(from.directory)))
+      return Effect.succeed(undefined)
     return Effect.gen(function* () {
       const location = yield* Location.Service
       const projects = yield* PacerProject.Service
@@ -87,7 +90,14 @@ export const makePacer = Effect.gen(function* () {
       return chat.project === undefined ? undefined : chat.headers
     }).pipe(
       Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(from.directory) }))),
-      Effect.orElseSucceed(() => undefined),
+      // A folder the service can't open, as a machine it can't reach or one on its own disk it may not read, dies
+      // while the Location is made: it names no project either, and the call is answered.
+      Effect.catchCause((cause) =>
+        Effect.logWarning("an openforge cpp call's folder names no project", {
+          directory: from.directory,
+          cause: Cause.pretty(cause),
+        }).pipe(Effect.as(undefined)),
+      ),
     )
   }
   // The model picker's read of CPP's models outlives its request. While one runs, another call starts none: the read

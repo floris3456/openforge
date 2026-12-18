@@ -10,8 +10,9 @@ import { handlePromptErrors, prompt, requireInteractive } from "../../../ui/prom
 import { answerForm } from "../auth/form"
 import { oauthLogin } from "../auth/login"
 import { loadIntegrations, request } from "../auth/shared"
+import { here } from "../../../util/here"
 
-const location = { directory: process.cwd() }
+const location = { directory: here() }
 
 export default Runtime.handler(
   Commands.commands.mcp.commands.auth,

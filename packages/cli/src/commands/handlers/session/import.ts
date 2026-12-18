@@ -7,6 +7,7 @@ import path from "node:path"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { ServerConnection } from "../../../services/server-connection"
+import { here } from "../../../util/here"
 
 export default Runtime.handler(
   Commands.commands.session.commands.import,
@@ -33,7 +34,7 @@ export default Runtime.handler(
     })
     const location = yield* Effect.promise(() =>
       client.location.get({
-        location: { directory: path.resolve(Option.getOrElse(input.directory, () => process.cwd())) },
+        location: { directory: here(path.resolve(Option.getOrElse(input.directory, () => process.cwd()))) },
       }),
     )
     const response = yield* Effect.promise(() =>

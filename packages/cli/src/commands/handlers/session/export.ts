@@ -7,6 +7,7 @@ import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { ServerConnection } from "../../../services/server-connection"
 import { errorMessage } from "../../../util/error"
+import { here } from "../../../util/here"
 
 export default Runtime.handler(
   Commands.commands.session.commands.export,
@@ -26,7 +27,7 @@ export default Runtime.handler(
         : yield* Effect.gen(function* () {
             intro("Export session", { output: process.stderr })
             const location = yield* Effect.tryPromise({
-              try: () => client.location.get({ location: { directory: process.cwd() } }),
+              try: () => client.location.get({ location: { directory: here() } }),
               catch: (cause) => cause,
             })
             const page = yield* Effect.tryPromise({

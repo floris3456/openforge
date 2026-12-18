@@ -6,8 +6,9 @@ import { Runtime } from "../../../framework/runtime"
 import { Service } from "@opencode/client/effect/service"
 import { ServerConnection } from "../../../services/server-connection"
 import { resolveIntegration } from "./resolve"
+import { here } from "../../../util/here"
 
-const location = { directory: process.cwd() }
+const location = { directory: here() }
 
 export default Runtime.handler(
   Commands.commands.mcp.commands.logout,

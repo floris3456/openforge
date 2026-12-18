@@ -9,6 +9,9 @@ import { serveRoutes } from "./fixture/routes"
 
 // openforge (task 30sr9bzsn6xm): how many SQLite statements a chat's turn makes. Each one is a round trip to the
 // store, so this fails when a change adds to a turn's statements; lower TURN_STATEMENTS when one takes some away.
+// The repeated reads left are needed, not waste: the credential list must show another process's writes at once, the
+// inbox is read at each boundary to catch prompts that came meanwhile, and the chat row changes during a turn. A
+// cache of any of them shows a rolled-back or another process's write late (decided 18 Dec 2026: exact reads only).
 const TURN_STATEMENTS = 113
 
 /** A model that streams a few words and stops, as an OpenAI-compatible server does. */

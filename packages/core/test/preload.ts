@@ -20,10 +20,14 @@ if (!process.env.OPENCODE_TEST_HOME) {
   process.env.XDG_DATA_HOME = path.join(home, ".local", "share")
   process.env.XDG_CACHE_HOME = path.join(home, ".cache")
   process.env.XDG_STATE_HOME = path.join(home, ".local", "state")
-  process.env.OPENCODE_CONFIG_DIR = path.join(home, ".config", "opencode")
+  process.env.OPENCODE_CONFIG_DIR = path.join(home, ".config", "openforge")
   delete process.env.OPENCODE_CONFIG
   delete process.env.OPENCODE_CONFIG_CONTENT
   process.env.TMPDIR = temporary
+  // openforge: Bun's `os.homedir()` reads HOME as the process started (1.3.0 and 1.4.4), not as it is set here, unlike
+  // Node's; only `bun run test` (script/test.ts) starts the runner with it. Code that asks `os.homedir()` gets the
+  // isolated home too; a named import of `homedir` from "os" still reads the one the process started with.
+  os.homedir = () => home
   if (process.platform === "win32") {
     process.env.USERPROFILE = home
     process.env.TMP = temporary

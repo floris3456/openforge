@@ -192,7 +192,20 @@ export const initial = Effect.fn("InstructionState.initial")(function* (
   sessionID: SessionSchema.ID,
   instructions: Instructions.List,
 ) {
-  const state = yield* find(db, sessionID)
+  return yield* initialOf(db, sessionID, yield* find(db, sessionID), instructions)
+})
+
+/** The session's instruction state, for a caller that needs more than one of its parts from one read. */
+export type Row = typeof InstructionStateTable.$inferSelect
+export const row = (db: DatabaseService, sessionID: SessionSchema.ID) => find(db, sessionID)
+
+/** `initial` from a state the caller read in the same transaction. */
+export const initialOf = Effect.fn("InstructionState.initial")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  state: Row | undefined,
+  instructions: Instructions.List,
+) {
   if (!state) return yield* Effect.die(new Error(`Instruction state not found during assembly: ${sessionID}`))
   const blobs = yield* loadBlobs(db, Object.values(state.initial_values))
   return Instructions.renderInitial(instructions, dereference(state.initial_values, blobs))

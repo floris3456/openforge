@@ -22,6 +22,7 @@ import { PacerAttention } from "./attention.js"
 import { PacerBadges } from "./badges.js"
 import { PacerSessionID } from "./session-id.js"
 import { PacerStatus } from "./status.js"
+import { PacerWakes } from "./wakes.js"
 import { PacerWarmth } from "./warmth.js"
 import { PacerWire } from "./wire.js"
 
@@ -343,6 +344,8 @@ export const layer = Layer.effect(
     // The chats with rule news, and the chats at work with news, which their next step takes in: the step can't depend
     // on this service.
     const news = yield* PacerNews.Service
+    // When this install's automations will next wake each chat, which CPP's board watch reads (`wake` events).
+    const wakes = yield* PacerWakes.Service
     // A subagent's wake by news waits while its parent's caps are full (workspace spec nested-agents, section 2).
     const caps = yield* Effect.serviceOption(SubagentCaps.Service)
 
@@ -1140,6 +1143,56 @@ export const layer = Layer.effect(
         )
       }),
     )
+    /** Each chat's next wake as told to this CPP, by its UUID. */
+    const toldWakes = new Map<string, number>()
+    /** This CPP takes the `wake` events: undefined until it answered one on this connection, false once it refused one. */
+    let wakesTaken: boolean | undefined
+    /** Every wake is to be told again: CPP was reached again, and may have restarted (it keeps them in memory). */
+    let wakesAgain = false
+    // Read at each connect and, while connected, every `PacerWakes.POLL_MS`: each chat whose next wake changed is told it, one whose last
+    // went is told none. A CPP before the wake events (2026-12-19) refuses the type: it is asked no more until the next
+    // connect.
+    const readWakes = yield* trigger(
+      "the chats' wakes",
+      Effect.gen(function* () {
+        if (wakesTaken === false) return
+        const next = new Map([...(yield* wakes.pending)].map(([sessionID, at]) => [PacerSessionID.make(sessionID), at]))
+        const again = wakesAgain
+        wakesAgain = false
+        const changed: Array<readonly [string, number | null]> = [
+          ...[...next].filter(([uuid, at]) => again || toldWakes.get(uuid) !== at),
+          ...[...toldWakes.keys()].filter((uuid) => !next.has(uuid)).map((uuid) => [uuid, null] as const),
+        ]
+        for (const [uuid, at] of changed) {
+          const result = yield* send(
+            "post",
+            `/pacer/v1/sessions/${encodeURIComponent(uuid)}/events`,
+            { type: "wake", at },
+            Schema.Unknown,
+          ).pipe(Effect.result)
+          if (Result.isFailure(result)) {
+            if (unknownType(result.failure)) {
+              wakesTaken = false
+              return yield* Effect.logInfo("CLIProxyPacer doesn't know the chats' wake events: none is told it")
+            }
+            // The rest is told at the next read, all of it again where this was a reconnect's.
+            wakesAgain = again
+            return yield* Effect.fail(result.failure)
+          }
+          wakesTaken = true
+          if (at === null) toldWakes.delete(uuid)
+          else toldWakes.set(uuid, at)
+        }
+      }),
+    )
+    /** When the wakes were last read: again once `PacerWakes.POLL_MS` passed, at a word of CPP's stream (its heartbeat). */
+    let wakesReadAt = -Infinity
+    const pollWakes = Effect.map(Clock.currentTimeMillis, (now) => {
+      if (now - wakesReadAt < PacerWakes.POLL_MS) return
+      wakesReadAt = now
+      readWakes()
+    })
+
     /**
      * The chat's news, when this install holds it: claimed, admitted as one message, then acked. A subagent whose
      * parent's caps are full gets only the news no agent caused, such as the person's verdict, which a CPP with
@@ -1311,6 +1364,8 @@ export const layer = Layer.effect(
       link.endpoint = endpoint
       link.events = undefined
       attentionOff = false
+      // Another CPP knows nothing of the wakes told this one.
+      toldWakes.clear()
       newsNamed.clear()
       newsListed = false
       rulesNamed.clear()
@@ -1366,6 +1421,11 @@ export const layer = Layer.effect(
         // The change stream replays nothing: the chats with news are listed at each connect.
         newsListed = true
         readNews()
+        // CPP keeps the wakes in memory only: each is told again, and it is asked again whether it takes them.
+        wakesTaken = undefined
+        wakesAgain = true
+        wakesReadAt = -Infinity
+        yield* pollWakes
         // This CPP is asked again whether it takes the activity events. The chats with work tell it again, and a job
         // that ended meanwhile is counted out; after a restart, the chats CPP lists find their running jobs here.
         link.events = undefined
@@ -1391,6 +1451,7 @@ export const layer = Layer.effect(
           Stream.runForEach((text) =>
             Effect.gen(function* () {
               yield* contact(undefined)
+              yield* pollWakes
               if (parser.feed(text)) return yield* new PacerHttp.Unexpected({ reason: "the change stream is not SSE" })
               for (const item of events.splice(0)) yield* notice(item.event, item.data)
             }),
@@ -1935,6 +1996,7 @@ export const node = makeGlobalNode({
     Bus.node,
     Job.node,
     Session.node,
+    PacerWakes.node,
   ],
 })
 

@@ -173,14 +173,14 @@ export interface Interface {
   /**
    * A GET whose answer goes back as it came, whatever its status, for a caller that passes CPP's own answer on
    * (`PacerInspect`). A redirect is {@link Unexpected}; no answer, or a gateway's 502 or 504, is {@link Unreachable},
-   * so that `failover` moves on. With `write`, that POST or PATCH and its JSON body instead.
+   * so that `failover` moves on. With `write`, that POST, PATCH, PUT or DELETE and its JSON body instead.
    */
   readonly relay: (path: string, options?: Options, write?: Write) => Effect.Effect<Relayed, Error>
 }
 
 /** A write {@link Interface.relay} sends instead of its GET: never with `failover`, as it is not safe to send twice. */
 export interface Write {
-  readonly method: "POST" | "PATCH"
+  readonly method: "POST" | "PATCH" | "PUT" | "DELETE"
   readonly body: unknown
 }
 
@@ -368,9 +368,14 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const request = write
               ? (url: string) =>
-                  (write.method === "POST" ? HttpClientRequest.post(url) : HttpClientRequest.patch(url)).pipe(
-                    HttpClientRequest.bodyJsonUnsafe(write.body),
-                  )
+                  ({
+                    POST: HttpClientRequest.post,
+                    PATCH: HttpClientRequest.patch,
+                    PUT: HttpClientRequest.put,
+                    DELETE: HttpClientRequest.delete,
+                  })
+                    [write.method](url)
+                    .pipe(HttpClientRequest.bodyJsonUnsafe(write.body))
               : HttpClientRequest.get
             const sent = yield* send(request, path, options, { redirect: "manual" })
             const body = yield* sent.response.text.pipe(Effect.mapError(unreachable))

@@ -11,6 +11,7 @@ import { PacerIdentity } from "@opencode/core/pacer/identity"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
+import { PacerReview } from "@opencode/core/pacer/review"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
@@ -31,6 +32,12 @@ const identityError = (error: PacerIdentity.Error) =>
     ? new InvalidRequestError({ message: error.message, kind: "identity" })
     : new ServiceUnavailableError({ message: error.message, service: "cliproxypacer" })
 
+/** The review's refusals in CPP's words for the person, the rest as unavailable. */
+const reviewError = (error: PacerReview.Error) =>
+  error._tag === "PacerReview.Refused"
+    ? new InvalidRequestError({ message: error.message, kind: "review" })
+    : new ServiceUnavailableError({ message: error.message, service: "cliproxypacer" })
+
 /** `pacer.*` in the `server.experimental` group: the service's connection to CLIProxyPacer. */
 export const makePacer = Effect.gen(function* () {
   const pacer = yield* PacerConnection.Service
@@ -38,6 +45,7 @@ export const makePacer = Effect.gen(function* () {
   const inspect = yield* PacerInspect.Service
   const identity = yield* PacerIdentity.Service
   const badges = yield* PacerBadges.Service
+  const reviews = yield* PacerReview.Service
   const sessions = yield* Session.Service
   const locations = yield* LocationServiceMap.Service
 
@@ -111,6 +119,15 @@ export const makePacer = Effect.gen(function* () {
       }),
     )
   }
+  /** A review call with the chat as CPP names it ({@link identityChat}); its errors as the routes give them. */
+  const reviewed = <A>(
+    sessionID: Session.ID,
+    call: (chat: PacerIdentity.Chat) => Effect.Effect<A, PacerReview.Error>,
+  ) =>
+    identityChat(sessionID).pipe(
+      Effect.flatMap((chat) => call(chat).pipe(Effect.mapError(reviewError))),
+      Effect.map((data) => ({ data })),
+    )
   // The model picker's read of CPP's models outlives its request. While one runs, another call starts none: the read
   // under way already brings what a second would.
   const reading = yield* FiberHandle.make<void, never>()
@@ -167,6 +184,39 @@ export const makePacer = Effect.gen(function* () {
         Effect.flatMap((chat) => identity.link(chat, to).pipe(Effect.mapError(identityError))),
         Effect.map((data) => ({ data })),
       ),
+    /**
+     * `pacer.review.*` (workspace spec review-in-openforge.md): the person's review, each read and write with the chat's
+     * project and headers.
+     */
+    review: {
+      known: (sessionID: Session.ID, ids: ReadonlyArray<string>) =>
+        reviewed(sessionID, (chat) => reviews.known(chat, ids)),
+      waiting: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.waiting(chat)),
+      read: (sessionID: Session.ID, task: string) => reviewed(sessionID, (chat) => reviews.read(chat, task)),
+      mark: (sessionID: Session.ID, task: string, n: number, mark: Pacer.ReviewMark) =>
+        reviewed(sessionID, (chat) => reviews.mark(chat, task, n, mark)),
+      note: (sessionID: Session.ID, task: string, note: string, write: Pacer.ReviewNoteWrite) =>
+        reviewed(sessionID, (chat) => reviews.note(chat, task, note, write)),
+      unnote: (sessionID: Session.ID, task: string, note: string) =>
+        reviewed(sessionID, (chat) => reviews.unnote(chat, task, note)),
+      comment: (sessionID: Session.ID, task: string, text: string) =>
+        reviewed(sessionID, (chat) => reviews.comment(chat, task, text)),
+      verdict: (sessionID: Session.ID, task: string, verdict: Pacer.ReviewVerdict) =>
+        reviewed(sessionID, (chat) => reviews.verdict(chat, task, verdict)),
+      undo: (sessionID: Session.ID, task: string, round: number) =>
+        reviewed(sessionID, (chat) => reviews.undo(chat, task, round)),
+      file: (sha256: string, copy: "2560" | "320" | undefined) =>
+        reviews.file(sha256, copy === undefined ? undefined : copy === "2560" ? 2560 : 320).pipe(
+          Effect.map((file) =>
+            HttpServerResponse.uint8Array(file.bytes, {
+              status: 200,
+              contentType: file.mime,
+              headers: { "cache-control": "private, max-age=31536000, immutable" },
+            }),
+          ),
+          Effect.mapError(reviewError),
+        ),
+    },
     /**
      * `pacer.inspect.*`: CPP's `/pacer/v1/inspect/<path>` with the route's own fields and the headers of where the call
      * comes from ({@link asking}), its answer as it came. Only the fields the route declares go on, so the key reaches

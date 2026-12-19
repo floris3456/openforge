@@ -1,0 +1,689 @@
+/** @jsxImportSource @opentui/solid */
+import { describe, expect, test } from "bun:test"
+import type { PacerReview } from "@opencode/client"
+import { useToast, type ToastContext } from "../../src/ui/toast"
+import { openReview } from "../../src/review/open"
+import { ReviewKeys, SidebarReview } from "../../src/review/sidebar"
+import { until } from "../fixture/wait"
+import { CHAT, NOW, pacerFake, renderPacer, status } from "../pacer/fixture"
+import { diffImageFixture } from "../fixture/diff-image"
+import { imageTerminal, transmitted } from "../fixture/image"
+
+// The workspace's spec docs/specs/review-in-openforge.md: the review screen (section 1) at the owner's 127 × 48 and the
+// smallest size, the sidebar's Review section (section 3), and nothing new without the capability (section 4).
+
+const TASK = "m08pfywx4es4"
+const OTHER = "ekc3k89yxff9"
+
+function review(extra: Partial<PacerReview> = {}): PacerReview {
+  return {
+    task: { id: TASK, title: "Draw the counter on the badge card", state: "review" },
+    project: { id: "proj_1", name: "QuettaForge" },
+    goal: { id: "g1", title: "Badges on every card" },
+    rounds: [
+      {
+        round: 1,
+        opened: NOW - 2 * 3_600_000,
+        by: "floris's lead",
+        items: [
+          {
+            n: 1,
+            kind: "picture",
+            name: "after.png",
+            comment: "The counter sits top right, white on the card's blue.",
+            file: { sha256: "a".repeat(64), mime: "image/png", width: 1200, height: 800 },
+            compare: { sha256: "b".repeat(64), mime: "image/png", width: 1200, height: 800 },
+            compareName: "before.png",
+            compareComment: "The counter must read from a metre away.",
+          },
+          {
+            n: 2,
+            kind: "decision",
+            name: "Which size?",
+            question: "Which size should the counter be?",
+            comment: "The large one reads from a metre away.",
+            options: ["Large", "Small"],
+          },
+          { n: 3, kind: "text", name: "summary.md", file: { sha256: "c".repeat(64), mime: "text/markdown", lines: 3 } },
+        ],
+        notes: [
+          {
+            id: "n1",
+            item: 1,
+            pane: "result",
+            text: "make this bold",
+            by: "Main",
+            where: "box at 40,50 size 600×300",
+            x: 40,
+            y: 50,
+            w: 600,
+            h: 300,
+          },
+        ],
+      },
+    ],
+    ...extra,
+  }
+}
+
+const PNG = await new Bun.Image(diffImageFixture).resize(1200, 800, { filter: "nearest" }).png().bytes()
+
+async function screen(
+  input: { width?: number; height?: number; offered?: boolean; tmux?: boolean; images?: boolean } = {},
+) {
+  const images =
+    input.images === false
+      ? undefined
+      : imageTerminal({ placeholders: input.tmux ?? true, cell: { width: 10, height: 21 } })
+  let toast!: ToastContext
+  function Toasts() {
+    toast = useToast()
+    return null
+  }
+  const fake = pacerFake()
+  fake.status = status("on")
+  fake.features = { identities: false, badges: false, review: input.offered ?? true }
+  fake.review.reviews[TASK] = review()
+  fake.review.files["c".repeat(64)] = new TextEncoder().encode(
+    "# Summary\n\nThe counter is drawn.",
+  ) as Uint8Array<ArrayBuffer>
+  fake.review.files["a".repeat(64)] = PNG as Uint8Array<ArrayBuffer>
+  fake.review.files["b".repeat(64)] = PNG as Uint8Array<ArrayBuffer>
+  fake.review.waiting[CHAT] = [
+    {
+      task: { id: TASK, title: "Draw the counter on the badge card" },
+      round: 1,
+      since: NOW - 3_600_000,
+      items: 3,
+      waiting: 3,
+    },
+    { task: { id: OTHER, title: "Spec for approval" }, round: 2, since: NOW - 60_000, items: 1, waiting: 1 },
+  ]
+  const setup = await renderPacer({
+    fake,
+    imageTerminal: images?.terminal,
+    width: input.width ?? 127,
+    height: input.height ?? 48,
+    content: () => (
+      <box flexDirection="row">
+        <Toasts />
+        <ReviewKeys />
+        <box width={42}>
+          <SidebarReview sessionID={CHAT} width={42} />
+        </box>
+      </box>
+    ),
+  })
+  return { setup, fake, images, toast: () => toast.currentToast }
+}
+
+const writes = (fake: ReturnType<typeof pacerFake>) =>
+  fake.calls
+    .filter((call) => call.method !== "GET" && call.path.includes("/review/task/"))
+    .map((call): [string, string, unknown] => [call.method, call.path.split("/review/task/")[1] ?? "", call.body])
+
+// The result pane's first cell on the screen at 127 × 48: the full dialog's column 1 and row 1, the header's row, the
+// panel's frame. At 127 × 48 a picture of 1200 × 800 beside its comparison takes 61 × 36 cells.
+const AT = { x: 2, y: 3 }
+const cell = (column: number, row: number) => [AT.x + column, AT.y + row] as const
+
+/** The cell column of `text` in a frame's row: a placeholder cell is one column of several characters. */
+const columnOf = (row: string, text: string) =>
+  [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(row.slice(0, row.indexOf(text)))].length
+
+/** The person's note writes of the round, without the answers. */
+const noteWrites = (fake: ReturnType<typeof pacerFake>) => writes(fake).filter(([, path]) => path.includes("/notes/"))
+
+async function opened(input: Parameters<typeof screen>[0] = {}) {
+  const made = await screen(input)
+  openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
+  await made.setup.frame((frame) => frame.includes("to go") && frame.includes("1 Main · make this bold"))
+  return made
+}
+
+describe("the review screen", () => {
+  test("at 127 × 48 the dashboard's parts all show: header, panel, count, strip, comment and keys", async () => {
+    const { setup } = await opened()
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("sent by floris's lead"))
+    const rows = frame.split("\n")
+    const header = rows.find((row) => row.includes("Draw the counter"))!
+    for (const word of ["Review 1 of 2", "● QuettaForge", "◌ Badges on every", " Deny D ", " Dismiss X ", " Pass P ", " ✕ "])
+      expect(header).toContain(word)
+    // Deny, Dismiss, Pass, in the dashboard's order.
+    expect(header.indexOf("Deny D")).toBeLessThan(header.indexOf("Dismiss X"))
+    expect(header.indexOf("Dismiss X")).toBeLessThan(header.indexOf("Pass P"))
+    expect(frame).toContain("Result · after.png 1200×800 F")
+    expect(frame).toContain("The counter sits top right, white on the card's blue.")
+    expect(frame).toContain("Compared with · before.png 1200×800 F")
+    expect(frame).toContain("The counter must read from a metre away.")
+    // The agent's mark, its label over it with its name.
+    expect(frame).toContain(" 1 Main · make this bold ")
+    // The large count, three rows tall, and what is left.
+    expect(frame).toContain("▀█    ╱ ▀▀█")
+    expect(frame).toContain("0 answered")
+    expect(frame).toContain("3 to go")
+    expect(frame).toContain("after.png  sent by floris's lead, 2 h ago")
+    expect(frame).toContain("Comment on picture 1  C")
+    expect(frame).toContain("What you think of this picture")
+    const keys = rows.findLast((row) => row.trim().length > 0)!
+    for (const word of ["← →  items", "↑ ↓  reviews", "Drag  box", "Click  outline", "N  note", "+ - 0  zoom", "Esc  back"])
+      expect(keys).toContain(word)
+  })
+
+  test("at 80 × 24 a label that would fall under the words over the picture shows whole, below them", async () => {
+    // The agent's mark starts near the picture's top, where the pane's name and words sit.
+    const { setup } = await opened({ width: 80, height: 24 })
+    await using _ = setup
+    const rows = setup.app.captureCharFrame().split("\n")
+    const label = rows.findIndex((row) => row.includes(" 1 Main · make this bold "))
+    const words = rows.findIndex((row) => row.includes("The counter sits top right"))
+    expect(words).toBeGreaterThan(0)
+    expect(label).toBeGreaterThan(words)
+    // Who sent it, cut with a mark where the comment box begins, never under it.
+    const sent = rows.find((row) => row.includes("after.png  sent by"))!
+    expect(sent).toMatch(/sent by floris.s lead, 2 …\s+Comment on picture 1/)
+  })
+
+  test("at 80 × 24, not zoomed, the picture fits wholly below the agent's words, cut to one line", async () => {
+    const { setup, fake, images } = await screen({ width: 80, height: 24 })
+    await using _ = setup
+    // Words that take three lines at this width.
+    const first = fake.review.reviews[TASK]!.rounds[0]!.items[0]!
+    fake.review.reviews[TASK]!.rounds[0]!.items[0] = {
+      ...first,
+      comment: "The counter sits top right, white on the card's blue, and reads from a metre away; judge its size, its place and its colour against the card it sits on.",
+    }
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    const frame = await setup.frame((frame) => frame.includes("to go") && frame.includes("1 Main · make this bold"))
+    const rows = frame.split("\n")
+    const title = rows.findIndex((row) => row.includes("Result · after.png"))
+    // The words in one line ending in "…", and nothing of them on the next.
+    expect(rows[title + 1]).toMatch(/The counter sits top right.*…/)
+    expect(rows[title + 2]).not.toContain("judge")
+    // The picture sent for the pane: nothing of it in the words' two rows, and it starts right under them.
+    // The pane's picture: the widest sent (the strip's are 80 px wide).
+    await until(() => transmitted(images!.sent).some((one) => Number(one.keys.s) > 80), 5_000)
+    const sent = transmitted(images!.sent)
+      .filter((one) => Number(one.keys.s) > 80)
+      .at(-1)!
+    const width = Number(sent.keys.s)
+    const alpha = (y: number) => Array.from({ length: width }, (_, x) => sent.rgba[(y * width + x) * 4 + 3]!)
+    for (let y = 0; y < 2 * 21; y++) expect(alpha(y).some((one) => one > 0)).toBe(false)
+    expect(alpha(2 * 21).some((one) => one > 0)).toBe(true)
+  })
+
+  test("P, a decision's option and D answer each item in order, then the end asks why and sends the verdict", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+    setup.app.mockInput.pressKey("2")
+    await setup.frame((frame) => frame.includes("The counter is drawn."))
+    setup.app.mockInput.pressKey("d")
+    await setup.frame((frame) => frame.includes("Comment on the whole review"))
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Why is text 3 denied?"))
+    expect(writes(fake).some(([, path]) => path.endsWith("/verdict"))).toBe(false)
+    setup.app.mockInput.pressEnter()
+    await until(() => writes(fake).some(([, path]) => path.endsWith("/verdict")), 5_000)
+    expect(writes(fake)).toEqual([
+      ["PUT", `${TASK}/items/1`, { verdict: "pass" }],
+      ["PUT", `${TASK}/items/2`, { verdict: "pass", choice: 2 }],
+      ["PUT", `${TASK}/items/3`, { verdict: "deny" }],
+      ["POST", `${TASK}/verdict`, { verdict: "deny", comment: "", unexplained: true }],
+    ])
+  })
+
+  test("the last review ended goes back to the chat, where the toast's button takes it back, not Ctrl+Z", async () => {
+    const { setup, fake, toast } = await screen()
+    await using _ = setup
+    fake.review.waiting[CHAT] = fake.review.waiting[CHAT]!.slice(0, 1)
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK, list: [TASK] })
+    await setup.frame((frame) => frame.includes("0 answered"))
+    for (const [key, next] of [
+      ["p", "Which size should the counter be?"],
+      ["2", "The counter is drawn."],
+      ["p", "Comment on the whole review"],
+    ] as const) {
+      setup.app.mockInput.pressKey(key)
+      await setup.frame((frame) => frame.includes(next))
+    }
+    setup.app.mockInput.pressEnter()
+    await until(() => toast()?.message.startsWith("Passed") === true, 5_000)
+    // In the chat Ctrl+Z is the terminal's (it suspends the TUI): the toast names no key, its button takes it back.
+    expect(toast()?.message).not.toContain("Ctrl+Z")
+    expect(toast()?.action?.label).toBe("Take back")
+    await setup.frame((frame) => !frame.includes("answered"))
+    // The round as CPP keeps it after the take-back: open again, with the whole comment given.
+    fake.review.reviews[TASK] = review({
+      rounds: fake.review.reviews[TASK]!.rounds.map((round) => ({ ...round, comment: "Kept words." })),
+    })
+    toast()!.action!.run()
+    await until(() => writes(fake).some(([, path]) => path.endsWith("/undo")), 5_000)
+    expect(writes(fake).at(-1)).toEqual(["POST", `${TASK}/undo`, { round: 1 }])
+    await setup.frame((frame) => frame.includes("Draw the counter on the badge card") && frame.includes("to go"))
+    for (const [key, next] of [
+      ["p", "Which size should the counter be?"],
+      ["2", "The counter is drawn."],
+      ["p", "Comment on the whole review"],
+    ] as const) {
+      setup.app.mockInput.pressKey(key)
+      await setup.frame((frame) => frame.includes(next))
+    }
+    await setup.frame((frame) => frame.includes("Comment on the whole review") && frame.includes("Kept words."))
+  })
+
+  test("a decision is answered by its options: Send back, Dismiss and Take option 1, then the option taken lit", async () => {
+    const { setup } = await opened()
+    await using _ = setup
+    const header = (frame: string) => frame.split("\n").find((row) => row.includes("Review 1 of 2"))!
+    setup.app.mockInput.pressKey("p")
+    const asked = await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+    expect(asked).toContain("The large one reads from a metre away.")
+    expect(header(asked)).toContain("Send back D")
+    expect(header(asked)).toContain("Dismiss X")
+    expect(header(asked)).toContain("Take option 1 P")
+    expect(header(asked)).toContain("Draw the counter on the badge card")
+    expect(header(asked)).not.toContain("Pass P")
+    setup.app.mockInput.pressArrow("left")
+    await setup.frame((frame) => frame.includes("Result · after.png"))
+    setup.app.mockInput.pressArrow("right")
+    await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+    setup.app.mockInput.pressKey("2")
+    await setup.frame((frame) => frame.includes("The counter is drawn."))
+    setup.app.mockInput.pressArrow("left")
+    const taken = await setup.frame((frame) => frame.includes("✓ Option 2 taken"))
+    expect(header(taken)).not.toContain("Take option")
+  })
+
+  test("a decision's buttons show whole at 191 and 80 columns, shortened at 80", async () => {
+    for (const [width, height, words] of [
+      [191, 48, ["Send back D", "Dismiss X", "Take option 1 P", "Draw the counter on the badge card"]],
+      [80, 24, ["↩ D", "– X", "1 P"]],
+    ] as const) {
+      const { setup } = await screen({ width, height })
+      await using _ = setup
+      openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+      await setup.frame((frame) => frame.includes("0 answered"))
+      setup.app.mockInput.pressKey("p")
+      const frame = await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+      const header = frame.split("\n").find((row) => row.includes("Review 1 of 2"))!
+      for (const word of words) expect(header).toContain(word)
+    }
+  })
+
+  test("the end names what Enter sends before it is pressed", async () => {
+    const { setup } = await opened()
+    await using _ = setup
+    for (const [key, next] of [
+      ["p", "Which size should the counter be?"],
+      ["2", "The counter is drawn."],
+      ["d", "Enter  denies it (1 of 3 denied)"],
+    ] as const) {
+      setup.app.mockInput.pressKey(key)
+      await setup.frame((frame) => frame.includes(next))
+    }
+    setup.app.mockInput.pressEscape()
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Enter  passes it"))
+  })
+
+  test("C opens the item's comment: what is typed there answers nothing, and Esc keeps it without closing", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressKey("c")
+    await until(() => setup.app.renderer.currentFocusedEditor !== null, 5_000)
+    await setup.app.mockInput.typeText("pass deny dismiss")
+    setup.app.mockInput.pressEscape()
+    await until(() => writes(fake).length === 1, 5_000)
+    const [method, path, body] = writes(fake)[0]!
+    expect(method).toBe("PUT")
+    expect(path).toMatch(new RegExp(`^${TASK}/notes/[0-9a-z]{12}$`))
+    expect(body).toEqual({ item: 1, pane: "item", text: "pass deny dismiss" })
+    const frame = await setup.frame((frame) => frame.includes("pass deny dismiss") && frame.includes("0 answered"))
+    expect(frame).toContain("Draw the counter on the badge card")
+  })
+
+  test("Ctrl+X Shift+R opens the review waiting longest for the chat", async () => {
+    const { setup } = await screen()
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Review 2 waiting"))
+    setup.dispatch("pacer.review.open")
+    const frame = await setup.frame((frame) => frame.includes("Review 1 of 2"))
+    expect(frame).toContain("Draw the counter on the badge card")
+  })
+
+  test("an answer CLIProxyPacer refuses is put back, and says why", async () => {
+    const { setup, fake, toast } = await opened()
+    await using _ = setup
+    fake.review.refuse = "This key is mapped to no person."
+    setup.app.mockInput.pressKey("p")
+    // On the screen itself, in the strip's place, where the answer was given, while the answer is put back; the next
+    // move shows the strip again. No toast besides: one over the screen would cover its answer buttons.
+    await setup.frame((frame) => frame.includes("Not saved: This key is mapped to no person."))
+    setup.app.mockInput.pressArrow("left")
+    await setup.frame((frame) => frame.includes("0 answered") && frame.includes("after.png  sent by"))
+    fake.review.refuse = undefined
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("1 answered") && frame.includes("─1✓─"))
+    fake.review.refuse = "CLIProxyPacer is restarting."
+    setup.app.mockInput.pressArrow("left")
+    await setup.frame((frame) => frame.includes("Result · after.png"))
+    setup.app.mockInput.pressKey("d")
+    await setup.frame((frame) => frame.includes("Not saved: CLIProxyPacer is restarting."))
+    setup.app.mockInput.pressArrow("left")
+    await setup.frame((frame) => frame.includes("1 answered") && frame.includes("─1✓─"))
+    expect(toast()?.message ?? "").not.toContain("Not saved")
+  })
+
+  test("80 × 24 still shows every control, one pane at a time; smaller asks for a larger window", async () => {
+    const small = await screen({ width: 80, height: 24 })
+    {
+      await using _ = small.setup
+      openReview(small.setup.dialog, { sessionID: CHAT, task: TASK })
+      const frame = await small.setup.frame((frame) => frame.includes("to go"))
+      expect(frame).toContain("✕ D")
+      expect(frame).toContain("✓ P")
+      expect(frame).toContain("Result · after.png 1200×800 F")
+      expect(frame).not.toContain("Compared with")
+      expect(frame).toContain("Esc  back")
+      small.setup.app.mockInput.pressKey("f")
+      const compared = await small.setup.frame((frame) => frame.includes("Compared with"))
+      expect(compared).not.toContain("Result ·")
+      small.setup.app.mockInput.pressKey("f")
+      await small.setup.frame((frame) => frame.includes("Result ·") && !frame.includes("Compared with"))
+    }
+    const tiny = await screen({ width: 79, height: 24 })
+    await using _ = tiny.setup
+    openReview(tiny.setup.dialog, { sessionID: CHAT, task: TASK })
+    await tiny.setup.frame((frame) => frame.includes("Make the window at least 80 × 24 to review"))
+  })
+})
+
+describe("notes on a picture", () => {
+  // Hand-worked: inside tmux a cell is 10 × 21 px, the room 610 × 756 px, the picture shown at 0.5083 from row 174.7 px;
+  // outside it this terminal tells no cell, so 9 × 20 px, the room 549 × 720 px, at 0.4575 from row 177 px.
+  for (const [where, tmux, box] of [
+    ["inside tmux", true, { x: 197, y: 70, w: 196, h: 206 }],
+    ["outside tmux", false, { x: 197, y: 50, w: 196, h: 219 }],
+  ] as const)
+    test(`a drag keeps a box in the picture's pixels at once, without words, ${where}`, async () => {
+      const { setup, fake } = await opened({ tmux })
+      await using _ = setup
+      await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+      await until(() => noteWrites(fake).length === 1, 5_000)
+      const [method, path, body] = noteWrites(fake)[0]!
+      expect(method).toBe("PUT")
+      expect(path).toMatch(new RegExp(`^${TASK}/notes/[0-9a-z]{12}$`))
+      expect(body).toEqual({ item: 1, pane: "result", text: "", ...box })
+      // Its label, numbered after the agent's; nothing opens over the picture.
+      const frame = await setup.frame((frame) => frame.includes(" 2 "))
+      expect(frame).not.toContain("Note 2")
+    })
+
+  test("clicks draw an outline, point by point; a click on its first point closes it", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    for (const [column, row] of [
+      [36, 18],
+      [50, 18],
+      [43, 26],
+    ])
+      await setup.app.mockMouse.click(...cell(column, row))
+    await setup.frame((frame) => frame.includes("Enter  close it") && frame.includes("Backspace  a point back"))
+    // While it is drawn every other note hides.
+    expect(setup.app.captureCharFrame()).not.toContain("make this bold")
+    await setup.app.mockMouse.click(...cell(36, 18))
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    expect(noteWrites(fake)[0]![2]).toEqual({
+      item: 1,
+      pane: "result",
+      text: "",
+      x: 718,
+      y: 421,
+      w: 275,
+      h: 330,
+      points: [
+        [718, 421],
+        [993, 421],
+        [856, 751],
+      ],
+    })
+  })
+
+  test("an outline closes on Enter too; Backspace takes back its last point, Esc drops it", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    for (const [column, row] of [
+      [36, 18],
+      [50, 18],
+      [55, 30],
+      [43, 26],
+    ])
+      await setup.app.mockMouse.click(...cell(column, row))
+    setup.app.mockInput.pressBackspace()
+    await Bun.sleep(20)
+    setup.app.mockInput.pressEnter()
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    expect((noteWrites(fake)[0]![2] as { points: unknown[] }).points).toHaveLength(3)
+    await setup.app.mockMouse.click(...cell(36, 30))
+    await setup.frame((frame) => frame.includes("Esc  drop it"))
+    setup.app.mockInput.pressEscape()
+    await setup.frame((frame) => frame.includes("Drag  box"))
+    expect(noteWrites(fake)).toHaveLength(1)
+  })
+
+  test("a mark is edited in a box under it, removed with Delete, brought back with Ctrl+Z", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    const [, path, made] = noteWrites(fake)[0]!
+    // Selected once made: Enter opens its words.
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Note 2"))
+    await until(() => setup.app.renderer.currentFocusedEditor !== null, 5_000)
+    await setup.app.mockInput.typeText("too pale")
+    setup.app.mockInput.pressEnter()
+    await until(() => noteWrites(fake).length === 2, 5_000)
+    expect(noteWrites(fake)[1]).toEqual(["PUT", path, { ...(made as object), text: "too pale" }])
+    await setup.frame((frame) => frame.includes(" 2 · too pale "))
+    setup.app.mockInput.pressKey("DELETE")
+    await until(() => noteWrites(fake).length === 3, 5_000)
+    expect(noteWrites(fake)[2]).toEqual(["DELETE", path, undefined])
+    await setup.frame((frame) => !frame.includes("too pale"))
+    setup.app.mockInput.pressKey("z", { ctrl: true })
+    await until(() => noteWrites(fake).length === 4, 5_000)
+    expect(noteWrites(fake)[3]).toEqual(["PUT", path, { ...(made as object), text: "too pale" }])
+    // A click on its label opens it again, as on the dashboard.
+    const frame = await setup.frame((frame) => frame.includes(" 2 · too pale "))
+    const row = frame.split("\n").findIndex((line) => line.includes(" 2 · too pale "))
+    const column = columnOf(frame.split("\n")[row]!, " 2 · too pale ")
+    await setup.app.mockMouse.click(column + 2, row)
+    await setup.frame((frame) => frame.includes("Note 2"))
+  })
+
+  test("a right click on a mark opens its menu, whose Delete removes it", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    setup.app.mockInput.pressEscape()
+    await setup.app.mockMouse.click(...cell(14, 12), 2)
+    const frame = await setup.frame((frame) => frame.includes(" Delete  Del "))
+    const row = frame.split("\n").findIndex((line) => line.includes(" Delete  Del "))
+    await setup.app.mockMouse.click(columnOf(frame.split("\n")[row]!, " Delete ") + 2, row)
+    await until(() => noteWrites(fake).length === 2, 5_000)
+    expect(noteWrites(fake)[1]![0]).toBe("DELETE")
+  })
+
+  test("by keys: N's grid narrows by digits, Enter places the box and opens its words", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressKey("n")
+    await setup.frame((frame) => frame.includes("1–9  narrow") && frame.includes(" 5 "))
+    setup.app.mockInput.pressKey("5")
+    await Bun.sleep(20)
+    setup.app.mockInput.pressEnter()
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    expect(noteWrites(fake)[0]![2]).toEqual({ item: 1, pane: "result", text: "", x: 400, y: 267, w: 400, h: 266 })
+    await until(() => setup.app.renderer.currentFocusedEditor !== null, 5_000)
+    await setup.app.mockInput.typeText("centre")
+    setup.app.mockInput.pressEnter()
+    await until(() => noteWrites(fake).length === 2, 5_000)
+    expect((noteWrites(fake)[1]![2] as { text: string }).text).toBe("centre")
+  })
+
+  test("Shift+arrows size a selected mark by one screen pixel, Alt+arrows move it", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    setup.app.mockInput.pressArrow("right", { shift: true })
+    await until(() => noteWrites(fake).length === 2, 5_000)
+    // One screen pixel at 0.5083 is two of the picture's.
+    expect(noteWrites(fake)[1]![2]).toMatchObject({ x: 197, y: 70, w: 198, h: 206 })
+    setup.app.mockInput.pressArrow("down", { meta: true })
+    await until(() => noteWrites(fake).length === 3, 5_000)
+    expect(noteWrites(fake)[2]![2]).toMatchObject({ x: 197, y: 72, w: 198, h: 206 })
+  })
+
+  test("+ zooms both pictures in, so the same drag is finer; 0 fits them again", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressKey("+")
+    await setup.frame((frame) => frame.includes("zoom 1.3×"))
+    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    const zoomedBox = noteWrites(fake)[0]![2] as { w: number }
+    expect(zoomedBox.w).toBeLessThan(196)
+    setup.app.mockInput.pressEscape()
+    setup.app.mockInput.pressKey("0")
+    await setup.frame((frame) => frame.includes(" + - 0  zoom "))
+  })
+
+  test("the wheel zooms where the pointer is; a mark zoomed out of view shows no label", async () => {
+    const { setup } = await opened()
+    await using _ = setup
+    // T hides the words over the pictures, which would cover a label left at the pane's corner.
+    setup.app.mockInput.pressKey("t")
+    await setup.frame((frame) => !frame.includes("Result · after.png"))
+    // The pointer on the picture's bottom right: the agent's mark, top left, leaves the view.
+    for (let turn = 0; turn < 8; turn++) await setup.app.mockMouse.scroll(...cell(58, 26), "up")
+    await setup.frame((frame) => /zoom \d/.test(frame) && !frame.includes("make this bold"))
+    setup.app.mockInput.pressKey("0")
+    await setup.frame((frame) => frame.includes(" 1 Main · make this bold "))
+  })
+
+  test("inside tmux the picture goes again with its marks at most every 80 ms while one is dragged", async () => {
+    const { setup, fake, images } = await opened()
+    await using _ = setup
+    // The picture and its comparison, each 610 × 756 px: only the one whose marks change goes again.
+    const result = () => transmitted(images!.sent).filter((one) => one.keys.s === "610" && one.keys.v === "756")
+    await until(() => result().length >= 2, 5_000)
+    await Bun.sleep(50)
+    const before = result().length
+    // A drag of twelve moves on a clock that stands still: none goes until the clock moves on.
+    await setup.app.mockMouse.pressDown(...cell(10, 10))
+    for (let step = 1; step <= 12; step++)
+      await setup.app.mockMouse.emitMouseEvent("drag", ...cell(10 + step, 10 + Math.floor(step / 3)), 0, { delayMs: 1 })
+    await setup.app.mockMouse.release(...cell(22, 14))
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    await Bun.sleep(50)
+    expect(result().length).toBe(before)
+    setup.clock.advance(80)
+    await until(() => result().length === before + 1, 5_000)
+    await Bun.sleep(50)
+    expect(result().length).toBe(before + 1)
+    // The last one has the new box drawn into its pixels, lit as the selected one, on its left side.
+    const last = result().at(-1)!
+    const body = noteWrites(fake)[0]![2] as { x: number; y: number; h: number }
+    const scale = 610 / 1200
+    const x = Math.round(body.x * scale + 1)
+    const y = Math.round((body.y + body.h / 2) * scale + (756 - 800 * scale) / 2)
+    const at = (y * 610 + x) * 4
+    const lit = setup.theme.surface("dialog").text.base.toInts()
+    expect(Array.from(last.rgba.subarray(at, at + 3))).toEqual(lit.slice(0, 3))
+  })
+})
+
+test("an answer sends no picture again: the strip's small pictures stay as they were", async () => {
+  const { setup, images } = await opened()
+  await using _ = setup
+  const thumbs = () => transmitted(images!.sent).filter((one) => one.keys.s === "80" && one.keys.v === "63")
+  await until(() => thumbs().length >= 1, 5_000)
+  await Bun.sleep(50)
+  const before = thumbs().length
+  setup.app.mockInput.pressKey("p")
+  await setup.frame((frame) => frame.includes("Which size should the counter be?") && frame.includes("─1✓─"))
+  setup.app.mockInput.pressArrow("left")
+  await setup.frame((frame) => frame.includes("Result · after.png"))
+  await Bun.sleep(50)
+  expect(thumbs().length).toBe(before)
+})
+
+describe("notes on a text's lines", () => {
+  test("a drag down the lines keeps a note on them with their words", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressArrow("right")
+    setup.app.mockInput.pressArrow("right")
+    const frame = await setup.frame((frame) => frame.includes("The counter is drawn."))
+    const rows = frame.split("\n")
+    const first = rows.findIndex((row) => row.includes("# Summary"))
+    const column = rows[first]!.indexOf("# Summary")
+    await setup.app.mockMouse.drag(column, first, column + 4, first + 2)
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    expect(noteWrites(fake)[0]![2]).toEqual({
+      item: 3,
+      pane: "text",
+      text: "",
+      line: 1,
+      to: 3,
+      quote: "# Summary\n\nThe counter is drawn.",
+    })
+    // Its label, numbered, at the right of its first line.
+    await setup.frame((frame) => /# Summary.* 1 \s*│/.test(frame.split("\n").find((row) => row.includes("# Summary")) ?? ""))
+  })
+
+  test("N lights the top line, Shift+↓ stretches it, Enter keeps it and opens its words", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressArrow("right")
+    setup.app.mockInput.pressArrow("right")
+    await setup.frame((frame) => frame.includes("The counter is drawn."))
+    setup.app.mockInput.pressKey("n")
+    await setup.frame((frame) => frame.includes("Shift ↓  stretch"))
+    setup.app.mockInput.pressArrow("down", { shift: true })
+    await Bun.sleep(20)
+    setup.app.mockInput.pressEnter()
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    expect(noteWrites(fake)[0]![2]).toMatchObject({ item: 3, pane: "text", line: 1, to: 2 })
+    await until(() => setup.app.renderer.currentFocusedEditor !== null, 5_000)
+  })
+})
+
+describe("the sidebar's Review section", () => {
+  test("lists what waits for this chat's tree, the longest waiting first, each with its count and age", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("Review 2 waiting"))
+    const rows = frame.split("\n")
+    const first = rows.findIndex((row) => row.includes("Draw the counter"))
+    const second = rows.findIndex((row) => row.includes("Spec for approval"))
+    expect(first).toBeGreaterThan(-1)
+    expect(second).toBeGreaterThan(first)
+    expect(rows[first]).toContain("3 · 1h")
+    expect(fake.calls.filter((call) => call.path === `chat/${CHAT}/review/waiting`).length).toBeGreaterThanOrEqual(1)
+  })
+
+  test("without CLIProxyPacer's review nothing is read or shown", async () => {
+    const { setup, fake } = await screen({ offered: false })
+    await using _ = setup
+    await setup.frame(() => true)
+    await Bun.sleep(50)
+    expect(fake.calls.filter((call) => call.path.includes("review"))).toEqual([])
+    expect(await setup.frame(() => true)).not.toContain("Review")
+  })
+})

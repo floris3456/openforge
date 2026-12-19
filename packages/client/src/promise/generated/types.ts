@@ -498,9 +498,55 @@ export type PacerPromptItem = {
 
 export type PacerSummaryWriter = "cliproxypacer" | "openforge"
 
-export type PacerFeatures = { identities: boolean; badges: boolean }
+export type PacerFeatures = { identities: boolean; badges: boolean; review: boolean }
 
 export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; since: number; current: boolean }
+
+export type PacerReviewKnown = {
+  items: Array<{
+    id: string
+    title: string
+    state: string
+    parent?: { id: string; title: string }
+    round?: number
+    waiting: number
+  }>
+}
+
+export type PacerReviewWaiting = {
+  items: Array<{
+    task: { id: string; title: string; parent?: { id: string; title: string } }
+    round: number
+    since: number
+    items: number
+    waiting: number
+  }>
+}
+
+export type PacerReviewTask = { id: string; title: string; state: string; parent?: { id: string; title: string } }
+
+export type PacerReviewAnswer = "pass" | "deny" | "dismiss"
+
+export type PacerReviewFile = { sha256: string; mime: string; width?: number; height?: number; lines?: number }
+
+export type PacerReviewNote = {
+  id: string
+  item: number
+  pane: string
+  text: string
+  by?: string
+  where?: string
+  x?: number
+  y?: number
+  w?: number
+  h?: number
+  points?: Array<[number, number]>
+  line?: number
+  to?: number
+  quote?: string
+}
+
+export type PacerReviewWritten = { withdrawn?: number; state?: string; moved?: boolean }
 
 export type MachineTransport =
   | { type: "websocket" }
@@ -1303,6 +1349,22 @@ export type PacerIdentity = {
   openTasks: Array<{ id: string; title: string; state: string }>
   lastActive?: number
   madeAt: number
+}
+
+export type PacerReviewItem = {
+  n: number
+  kind: "picture" | "text" | "decision"
+  name: string
+  comment?: string
+  verdict?: PacerReviewAnswer
+  choice?: number
+  judged?: { answer: PacerReviewAnswer; choice?: number; by: string }
+  file?: PacerReviewFile
+  compare?: PacerReviewFile
+  compareName?: string
+  compareComment?: string
+  question?: string
+  options?: Array<string>
 }
 
 export type MachineStatus =
@@ -2893,6 +2955,17 @@ export type PacerIdentities = { items: Array<PacerIdentity>; current?: string }
 
 export type PacerIdentityLinked = { identity: PacerIdentity; changed: boolean }
 
+export type PacerReviewRound = {
+  round: number
+  opened: number
+  by?: string
+  comment?: string
+  verdict?: "pass" | "deny"
+  decided?: number
+  items: Array<PacerReviewItem>
+  notes: Array<PacerReviewNote>
+}
+
 export type MachineInfo = { id: string; status: MachineStatus; command?: string }
 
 export type PushDevice = {
@@ -3380,6 +3453,14 @@ export type SpacePage = SpaceSnapshot | SpaceDelta
 export type AttentionFollowEvent =
   | { type: "following"; version: string }
   | { type: "occurrence"; occurrence: AttentionOccurrence; test?: true }
+
+export type PacerReview = {
+  task: PacerReviewTask
+  project: { id: string; name: string }
+  goal?: { id: string; title: string }
+  rounds: Array<PacerReviewRound>
+  summary?: string
+}
 
 export type PushInfo = { settings: PushSettings; devices: Array<PushDevice>; sessions: { [x: string]: PushBell } }
 
@@ -5707,6 +5788,85 @@ export type ExperimentalPacerChatIdentityInput = {
 }
 
 export type ExperimentalPacerChatIdentityOutput = { data: PacerIdentityLinked }["data"]
+
+export type ExperimentalPacerReviewKnownInput = { readonly sessionID: string; readonly ids: ReadonlyArray<string> }
+
+export type ExperimentalPacerReviewKnownOutput = { data: PacerReviewKnown }["data"]
+
+export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string }
+
+export type ExperimentalPacerReviewWaitingOutput = { data: PacerReviewWaiting }["data"]
+
+export type ExperimentalPacerReviewGetInput = { readonly sessionID: string; readonly task: string }
+
+export type ExperimentalPacerReviewGetOutput = { data: PacerReview }["data"]
+
+export type ExperimentalPacerReviewMarkInput = {
+  readonly sessionID: string
+  readonly task: string
+  readonly n: string
+  readonly verdict: ("pass" | "deny" | "dismiss") | null
+  readonly choice?: number | undefined
+}
+
+export type ExperimentalPacerReviewMarkOutput = { data: PacerReviewWritten }["data"]
+
+export type ExperimentalPacerReviewNoteInput = {
+  readonly sessionID: string
+  readonly task: string
+  readonly note: string
+  readonly item: number
+  readonly pane: "item" | "decision" | "result" | "compare" | "text"
+  readonly text: string
+  readonly x?: number | undefined
+  readonly y?: number | undefined
+  readonly w?: number | undefined
+  readonly h?: number | undefined
+  readonly points?: ReadonlyArray<readonly [number, number]> | undefined
+  readonly line?: number | undefined
+  readonly to?: number | undefined
+  readonly quote?: string | undefined
+}
+
+export type ExperimentalPacerReviewNoteOutput = { data: PacerReviewWritten }["data"]
+
+export type ExperimentalPacerReviewUnnoteInput = {
+  readonly sessionID: string
+  readonly task: string
+  readonly note: string
+}
+
+export type ExperimentalPacerReviewUnnoteOutput = { data: PacerReviewWritten }["data"]
+
+export type ExperimentalPacerReviewCommentInput = {
+  readonly sessionID: string
+  readonly task: string
+  readonly text: string
+}
+
+export type ExperimentalPacerReviewCommentOutput = { data: PacerReviewWritten }["data"]
+
+export type ExperimentalPacerReviewVerdictInput = {
+  readonly sessionID: string
+  readonly task: string
+  readonly verdict: "pass" | "deny"
+  readonly comment?: string | undefined
+  readonly unexplained?: boolean | undefined
+}
+
+export type ExperimentalPacerReviewVerdictOutput = { data: PacerReviewWritten }["data"]
+
+export type ExperimentalPacerReviewUndoInput = {
+  readonly sessionID: string
+  readonly task: string
+  readonly round: number
+}
+
+export type ExperimentalPacerReviewUndoOutput = { data: PacerReviewWritten }["data"]
+
+export type ExperimentalPacerReviewFileInput = { readonly sha256: string; readonly copy?: "2560" | "320" | undefined }
+
+export type ExperimentalPacerReviewFileOutput = globalThis.Uint8Array
 
 export type ExperimentalPacerNoticesListOutput = { data: Array<PacerNotice> }["data"]
 

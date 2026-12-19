@@ -276,6 +276,7 @@ export const Definitions = {
   "pacer.compact_before_cold.toggle": keybind("<leader>j", "Switch compact before cold for this chat"),
   "pacer.compact_cold_first.toggle": keybind("<leader>f", "Switch compact cold chats first for this chat"),
   "pacer.notice.open": keybind("<leader>o", "Open the newest cache notice"),
+  "pacer.review.open": keybind("<leader>shift+r", "Open the review waiting longest for this chat"),
   "pacer.notices.dismiss": keybind("none", "Dismiss cache notices"),
 
   "dialog.select.prev": keybind("up,ctrl+p", "Move to previous dialog item"),

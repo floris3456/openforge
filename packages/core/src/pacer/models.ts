@@ -159,6 +159,11 @@ export interface Memory {
    */
   readonly badges: boolean
   /**
+   * Whether the server serves the person's review to clients (workspace spec `docs/specs/review-in-openforge.md`,
+   * section 4): the TUI's review screen, task links and the sidebar's Review section show only then (`PacerReview`).
+   */
+  readonly personReview: boolean
+  /**
    * Whether the server keeps blocker news for the chats to tell (workspace spec `docs/specs/blocker-tasks.md`): the
    * connection then claims the news of the chats this install holds and wakes them with it (`PacerNews`).
    */
@@ -375,6 +380,7 @@ const MemoryBlock = Schema.Struct({
   inspect: Schema.optional(Schema.Unknown),
   identities: Schema.optional(Schema.Unknown),
   badges: Schema.optional(Schema.Unknown),
+  person_review: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
   news_held: Schema.optional(Schema.Unknown),
   news_steps: Schema.optional(Schema.Unknown),
@@ -582,6 +588,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           inspect: memory.inspect === true,
           identities: memory.identities === true,
           badges: memory.badges === true,
+          personReview: memory.person_review === true,
           news: memory.news === true,
           newsHeld: memory.news === true && memory.news_held === true,
           newsSteps: memory.news === true && memory.news_steps === true,

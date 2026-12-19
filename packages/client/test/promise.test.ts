@@ -99,7 +99,20 @@ test("exposes every standard HTTP API group", () => {
     "settings",
     "features",
     "badges",
+    "review",
     "notices",
+  ])
+  expect(Object.keys(client.experimental.pacer.review)).toEqual([
+    "known",
+    "waiting",
+    "get",
+    "mark",
+    "note",
+    "unnote",
+    "comment",
+    "verdict",
+    "undo",
+    "file",
   ])
   expect(Object.keys(client.experimental.pacer.chat)).toEqual(["get", "update", "requests", "identities", "identity"])
   expect(Object.keys(client.experimental.pacer.settings)).toEqual(["get", "update"])

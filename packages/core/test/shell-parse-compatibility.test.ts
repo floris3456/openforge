@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import os from "os"
 import path from "path"
 import { ShellParse } from "../src/shell/parse.js"
+import { Global } from "@opencode/util/global"
 
 describe("portable shell parser compatibility", () => {
 const compatibilityCases: Array<[string, string, Record<string, string>, ShellParse.Result]> = [
@@ -19,7 +20,7 @@ const compatibilityCases: Array<[string, string, Record<string, string>, ShellPa
         directories: [],
       },
     ],
-    ["bash", "cd ~/project", {}, { commands: [], directories: [path.join(os.homedir(), "project")] }],
+    ["bash", "cd ~/project", {}, { commands: [], directories: [path.join(Global.Path.home, "project")] }],
     ["bash", "cd src&&cd..", {}, { commands: [{ resource: "cd..", save: "cd.. *" }], directories: ["src"] }],
     [
       "bash",
@@ -88,7 +89,7 @@ const compatibilityCases: Array<[string, string, Record<string, string>, ShellPa
       "bash",
       "cd '$HOME'; cd '~/outside'",
       {},
-      { commands: [], directories: ["$HOME", path.join(os.homedir(), "outside")] },
+      { commands: [], directories: ["$HOME", path.join(Global.Path.home, "outside")] },
     ],
     ["bash", 'g""it status', {}, { commands: [{ resource: 'g""it status', save: 'g""it *' }], directories: [] }],
     [

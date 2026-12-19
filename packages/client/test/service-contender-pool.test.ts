@@ -32,6 +32,16 @@ test("remembers the first startup failure and reports it once no attempt is left
   expect(pool.reap()?.message).toContain("first failure")
 })
 
+// Seen in 0.0.141's full suites (19 Dec 2026): the test above timed out when its survivor was killed before the
+// launcher had told its PID; the kill was dropped, and the survivor ran on.
+test("a service killed before its PID is known is signalled once it is", async () => {
+  const service = running()
+  expect(service.child.pid).toBeUndefined()
+  expect(service.child.kill("SIGKILL")).toBe(true)
+  await finished(service)
+  expect(service.child.signalCode).toBe("SIGKILL")
+})
+
 test("evicting a replaced owner forgets its failure and restarts the spawn clock", async () => {
   const pool = contenderPool({ ...defaultEnsureTiming, spawnDelay: 60_000 })
   const owner = running()

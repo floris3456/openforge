@@ -40,6 +40,12 @@ const kvStoreLayer = (store: Map<string, KV.Value>) =>
           get: (key) => Effect.sync(() => store.get(key)),
           set: (key, value) => Effect.sync(() => void store.set(key, value)),
           remove: (key) => Effect.sync(() => void store.delete(key)),
+          take: (key) =>
+            Effect.sync(() => {
+              const value = store.get(key)
+              store.delete(key)
+              return value
+            }),
           scan: () => Effect.succeed({ entries: [] }),
         }),
       ),

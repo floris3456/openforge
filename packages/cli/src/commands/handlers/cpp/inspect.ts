@@ -4,6 +4,7 @@ import { Service } from "@opencode/client/effect/service"
 import { Product } from "@opencode/schema/product"
 import { ServerConnection } from "../../../services/server-connection"
 import { errorMessage } from "../../../util/error"
+import { here } from "../../../util/here"
 
 // `openforge cpp` (workspace spec docs/specs/cpp-inspect-cli.md): one read of another project on CLIProxyPacer, through
 // the service, which adds the install's client key; `openforge cpp rule`'s posts (workspace spec standing-rules.md,
@@ -69,7 +70,7 @@ export const write = Effect.fn("cli.cpp.write")(function* (
 /** Where a command comes from: the chat it runs in (`OPENCODE_SESSION_ID`), else the folder it runs in. */
 export function from() {
   const session = process.env.OPENCODE_SESSION_ID
-  return session ? { session } : { directory: process.cwd() }
+  return session ? { session } : { directory: here() }
 }
 
 const ask = Effect.fnUntraced(function* (

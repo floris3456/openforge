@@ -1,34 +1,42 @@
 import fs from "fs"
 import os from "os"
 import path from "path"
+import { TestIsolation } from "./isolation"
 
 process.env.OPENCODE_DB = ":memory:"
 process.env.NPM_CONFIG_AUDIT = "false"
 // Git Bash exports SHELL=/usr/bin/bash. Windows tests expect the platform default shell, PowerShell.
 if (process.platform === "win32") delete process.env.SHELL
 
-// Direct `bun test` invocations bypass `packages/core/script/test.ts`.
-// Isolate home and XDG roots before any module reads them.
-if (!process.env.OPENCODE_TEST_HOME) {
+// openforge: a test process starts with its test home as HOME, as `script/test.ts` starts `bun test`: Bun reads HOME for
+// `os.homedir()` only as a process starts, so a home set here would not reach code importing `homedir` by name, which
+// would then read and write the real home (workspace issue my7bhzrshbqz). A `bun test` begun with another HOME runs
+// again as a child with the test home, its arguments and output passed through (on Linux, which keeps a process's
+// arguments in /proc; elsewhere it refuses), and exits with the child's code before any test runs here.
+if (!process.env.OPENCODE_TEST_HOME || process.env.HOME !== process.env.OPENCODE_TEST_HOME) {
+  if (process.env.NODE_ENV === "test") {
+    const command = process.platform === "linux" ? fs.readFileSync("/proc/self/cmdline", "utf8").split("\0") : []
+    if (command.length < 2) {
+      console.error("This test run's HOME isn't a test home: run `bun run test` in packages/core instead.")
+      process.exit(1)
+    }
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "oc-"))
+    fs.mkdirSync(path.join(home, "tmp"))
+    const child = Bun.spawnSync({
+      cmd: [process.execPath, ...command.slice(1, -1)],
+      env: TestIsolation.environment(home),
+      stdio: ["inherit", "inherit", "inherit"],
+    })
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 })
+    process.exit(child.exitCode ?? 1)
+  }
+  // Not a test run but a process a test starts with a home of its own, such as `bun --preload ./test/preload.ts -e`:
+  // its folders follow that home.
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "oc-"))
-  const temporary = path.join(home, "tmp")
-  fs.mkdirSync(temporary)
-
-  process.env.HOME = home
-  process.env.OPENCODE_TEST_HOME = home
-  process.env.XDG_CONFIG_HOME = path.join(home, ".config")
-  process.env.XDG_DATA_HOME = path.join(home, ".local", "share")
-  process.env.XDG_CACHE_HOME = path.join(home, ".cache")
-  process.env.XDG_STATE_HOME = path.join(home, ".local", "state")
-  process.env.OPENCODE_CONFIG_DIR = path.join(home, ".config", "opencode")
+  Object.assign(process.env, TestIsolation.environment(home, {}))
   delete process.env.OPENCODE_CONFIG
   delete process.env.OPENCODE_CONFIG_CONTENT
-  process.env.TMPDIR = temporary
-  if (process.platform === "win32") {
-    process.env.USERPROFILE = home
-    process.env.TMP = temporary
-    process.env.TEMP = temporary
-  }
+  fs.mkdirSync(path.join(home, "tmp"))
 
   process.once("exit", () => {
     try {

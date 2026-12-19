@@ -13,6 +13,7 @@ import { runNonInteractivePrompt } from "./noninteractive"
 import { UI } from "./ui"
 import { Env } from "../env"
 import { errorMessage } from "../util/error"
+import { here } from "../util/here"
 
 export type RunCommandInput = {
   server: ServerConnection.Resolved
@@ -83,7 +84,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
     fetch: noTimeoutFetch,
   })
   const explicit = parseRunModel(input.model)
-  const location = { directory: prepared.directory }
+  const location = { directory: here(prepared.directory) }
   const worktree =
     input.worktree === undefined
       ? undefined

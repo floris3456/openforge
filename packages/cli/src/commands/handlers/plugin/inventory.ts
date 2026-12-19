@@ -5,6 +5,7 @@ import { Service } from "@opencode/client/effect/service"
 import { Npm } from "@opencode/util/npm"
 import { Config } from "../../../config"
 import { ServerConnection } from "../../../services/server-connection"
+import { here } from "../../../util/here"
 
 export interface Item {
   readonly runtime: "Server" | "TUI"
@@ -18,7 +19,7 @@ export interface Item {
 export const inspect = Effect.fn("cli.plugin.inspect")(function* (selected?: string) {
   const { endpoint } = yield* ServerConnection.resolve()
   const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-  const location = { directory: process.cwd() }
+  const location = { directory: here() }
   const listed = yield* Effect.promise(() => client.plugin.list({ location }))
   const serverTargets = new Set(
     listed.data.flatMap((plugin) => (plugin.source.type === "package" ? [plugin.source.target] : [])),
@@ -48,7 +49,8 @@ export const inspect = Effect.fn("cli.plugin.inspect")(function* (selected?: str
     ...new Set(
       (info.plugins ?? []).flatMap((entry) => {
         const target = typeof entry === "string" ? entry : entry.package
-        if (target.startsWith("-") || target === "*" || target.endsWith(".*") || target.startsWith("opencode.")) return []
+        if (target.startsWith("-") || target === "*" || target.endsWith(".*") || target.startsWith("opencode."))
+          return []
         return [target]
       }),
     ),
@@ -76,7 +78,8 @@ export const inspect = Effect.fn("cli.plugin.inspect")(function* (selected?: str
     { concurrency: "unbounded" },
   )
   const items = [...serverItems, ...tuiItems]
-  if (selected !== undefined && !items.length) return yield* Effect.fail(new Error(`Plugin is not configured: ${selected}`))
+  if (selected !== undefined && !items.length)
+    return yield* Effect.fail(new Error(`Plugin is not configured: ${selected}`))
   return { client, location, items }
 })
 

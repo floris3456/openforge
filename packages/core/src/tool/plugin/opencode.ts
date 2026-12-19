@@ -152,8 +152,12 @@ export const Plugin = {
             Effect.gen(function* () {
               const sessionID = input.sessionID ?? context.sessionID
               const session = yield* ctx.session.get({ sessionID })
+              const requested = input.directory.trim()
+              // openforge: `local:` names a folder on this computer, from a chat on a machine too, as the move reads it;
+              // this computer's access rules for a chat on a machine (`FileAccess`) decide whether it may go there.
+              const here = /^local:(?=[/~])/.test(requested)
               const directory = AbsolutePath.make(
-                FileAccess.resolvePath(session.location.directory, input.directory.trim()),
+                here ? requested : FileAccess.resolvePath(session.location.directory, requested),
               )
               // The destination becomes the session's internal directory, so leaving the project
               // needs the same approval as reaching outside it. The project's own worktrees don't.
@@ -161,16 +165,19 @@ export const Plugin = {
               const worktrees = target.externalDirectory
                 ? yield* ctx.worktree.list({ projectID: ctx.location.project.id })
                 : []
-              if (!worktrees.some((worktree) => FSUtil.contains(worktree.directory, directory)))
+              if (
+                !worktrees.some((worktree) => FSUtil.contains(worktree.directory, here ? target.absolute : directory))
+              )
                 yield* access.authorizeExternal([target], context)
               yield* ctx.session.move({
                 sessionID,
                 directory,
                 delivery: "steer",
               })
+              const moved = here ? target.absolute : directory
               return {
-                output: { sessionID, directory },
-                content: `Moved session ${sessionID} to ${directory}.`,
+                output: { sessionID, directory: moved },
+                content: `Moved session ${sessionID} to ${moved}.`,
               }
             }).pipe(
               Effect.mapError(

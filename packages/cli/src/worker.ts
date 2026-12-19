@@ -14,14 +14,17 @@ const version =
  */
 export async function run(args: ReadonlyArray<string>) {
   const service = args[1] === "--for" ? args[2] : undefined
+  // openforge: `--machine <name>`, the machine's name in that service, which every process the daemon starts gets in
+  // OPENFORGE_MACHINE (a CLI run there names its folders on this machine).
+  const machine = args[3] === "--machine" ? args[4] : undefined
   if (service && args[0] === "stdio") {
     const { WorkerStdio } = await import("@opencode/server/worker-stdio")
-    return WorkerStdio.main({ version, service, self: selfCommand() })
+    return WorkerStdio.main({ version, service, machine, self: selfCommand() })
   }
   if (service && args[0] === "serve") {
     const { WorkerServe } = await import("@opencode/server/worker-serve")
-    return WorkerServe.main({ version, service })
+    return WorkerServe.main({ version, service, machine })
   }
-  process.stderr.write("usage: openforge worker stdio|serve --for <service>\n")
+  process.stderr.write("usage: openforge worker stdio|serve --for <service> [--machine <name>]\n")
   return 2
 }

@@ -18,6 +18,8 @@ const RETRY = 20
 export const main = async (input: {
   readonly version: string
   readonly service: string
+  /** openforge: the machine's name in that service, handed to the daemon it starts. */
+  readonly machine?: string
   readonly self: ReadonlyArray<string>
 }) => {
   const paths = WorkerPaths.files(input.version, input.service)
@@ -51,10 +53,14 @@ const launch = async (input: Parameters<typeof main>[0], paths: ReturnType<typeo
   if ((fs.statSync(paths.log, { throwIfNoEntry: false })?.size ?? 0) > 1024 * 1024) fs.rmSync(paths.log)
   const log = fs.openSync(paths.log, "a", 0o600)
   const [command, ...args] = input.self
-  spawn(command, [...args, "worker", "serve", "--for", input.service], {
-    detached: true,
-    stdio: ["ignore", log, log],
-  }).unref()
+  spawn(
+    command,
+    [...args, "worker", "serve", "--for", input.service, ...(input.machine ? ["--machine", input.machine] : [])],
+    {
+      detached: true,
+      stdio: ["ignore", log, log],
+    },
+  ).unref()
   fs.closeSync(log)
   const deadline = Date.now() + START_DEADLINE
   while (Date.now() < deadline) {

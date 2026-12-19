@@ -226,6 +226,11 @@ for (const orientation of ["horizontal", "vertical"] as const) {
       await app.mockMouse.click(column + 1, row + 3)
       expect(copied).toEqual(["first"])
       await app.waitForFrame((frame) => !frame.includes("Rename"))
+      // The copy's toast shows, over whatever is open; a click on it puts it away before the next menu opens under it.
+      const toasted = await app.waitForFrame((frame) => frame.includes("Session ID copied to clipboard"))
+      const toastRow = toasted.split("\n").findIndex((line) => line.includes("Session ID copied"))
+      await app.mockMouse.click(toasted.split("\n")[toastRow]!.indexOf("Session ID copied"), toastRow)
+      await app.waitForFrame((frame) => !frame.includes("Session ID copied"))
 
       setNewTab(true)
       await app.waitForFrame((frame) => frame.includes("+ New session"))

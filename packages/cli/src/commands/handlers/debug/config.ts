@@ -6,13 +6,14 @@ import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { ServerConnection } from "../../../services/server-connection"
 import { redactConfig } from "./redact"
+import { here } from "../../../util/here"
 
 export default Runtime.handler(
   Commands.commands.debug.commands.config,
   Effect.fn("cli.debug.config")(function* () {
     const { endpoint } = yield* ServerConnection.resolve()
     const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-    const entries = yield* Effect.promise(() => client.config.get({ location: { directory: process.cwd() } }))
+    const entries = yield* Effect.promise(() => client.config.get({ location: { directory: here() } }))
     process.stdout.write(JSON.stringify(redactConfig(entries), null, 2) + EOL)
   }),
 )

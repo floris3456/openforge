@@ -403,7 +403,11 @@ const layer = (options: Options) =>
             const rg = facts.rg || (yield* bringRipgrep(argv, facts, posix.join(posix.dirname(worker), "rg")))
 
             const input = yield* Queue.unbounded<Uint8Array, Cause.Done>()
-            yield* Queue.offer(input, new TextEncoder().encode(`exec ${quote(worker)} worker stdio --for ${service}\n`))
+            // openforge: the machine's name, which the worker gives every process it starts (OPENFORGE_MACHINE).
+            yield* Queue.offer(
+              input,
+              new TextEncoder().encode(`exec ${quote(worker)} worker stdio --for ${service} --machine ${quote(id)}\n`),
+            )
             const handle = yield* spawner
               .spawn(
                 ChildProcess.make(argv[0] ?? "", [...argv.slice(1), "sh"], {
@@ -568,13 +572,18 @@ const layer = (options: Options) =>
               Effect.forkScoped,
             )
             for (const watch of current.watches.values()) send(watch.message)
-            Deferred.doneUnsafe(current.next, Exit.succeed(up))
+            // Replaced before it is settled: a waiter it wakes at once and that waits again (this link went meanwhile)
+            // waits for the next link, not for this one again.
+            const waited = current.next
             current.next = Deferred.makeUnsafe()
+            Deferred.doneUnsafe(waited, Exit.succeed(up))
             const ended = yield* Effect.raceAll([
               reader,
               pinger,
               Deferred.await(up.lost).pipe(Effect.as("the link was dropped")),
             ])
+            // Lost before the driver hears of it, so no call is handed this link once the driver no longer has it.
+            Deferred.doneUnsafe(up.lost, Exit.void)
             yield* Queue.end(core)
             yield* Fiber.join(served)
             return ended
@@ -660,7 +669,8 @@ const layer = (options: Options) =>
           if (!current)
             return Effect.fail(new Unreachable({ machine: id, since: Date.now(), reason: "no command reaches it" }))
           ensure(id, current)
-          if (current.up) return Effect.succeed(current.up)
+          // A link that is going is never handed out: what it would carry is waited for on the next one.
+          if (current.up && !Deferred.isDoneUnsafe(current.up.lost)) return Effect.succeed(current.up)
           return Deferred.await(current.next).pipe(
             Effect.timeoutOrElse({
               duration: wait,

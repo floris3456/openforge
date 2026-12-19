@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test"
-import os from "os"
+import fs from "fs/promises"
+import os, { homedir } from "os"
 import path from "path"
 import { Global } from "@opencode/util/global"
+import { tmpdir } from "./fixture/tmpdir"
 
 describe("Core test environment", () => {
   test("disables public npm security audits", () => {
@@ -28,6 +30,45 @@ describe("Core test environment", () => {
     expect(process.env.NPM_CONFIG_REGISTRY).toBeUndefined()
     expect(process.env.UIDOTSH_AUTHORIZATION).toBeUndefined()
     if (process.env.RECORD !== "true") expect(process.env.OPENAI_API_KEY).toBeUndefined()
+  })
+
+  // openforge: Bun reads HOME for `os.homedir()` only as the process starts, so the test home must be HOME from the start
+  // (workspace issue my7bhzrshbqz): code importing `homedir` by name reaches no other home.
+  test("starts every test process with the test home as its HOME", () => {
+    expect(homedir()).toBe(process.env.OPENCODE_TEST_HOME!)
+    expect(process.env.HOME).toBe(process.env.OPENCODE_TEST_HOME!)
+  })
+
+  test("a bun test started with another HOME runs again with the test home, or refuses", async () => {
+    await using real = await tmpdir()
+    const child = Bun.spawn({
+      cmd: [process.execPath, "test", "test/preload.test.ts", "-t", "starts every test process"],
+      cwd: path.resolve(import.meta.dir, ".."),
+      env: {
+        PATH: process.env.PATH,
+        HOME: real.path,
+        ...(process.platform === "win32"
+          ? { USERPROFILE: real.path, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP }
+          : {}),
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    const output = stdout + stderr
+    if (process.platform === "linux") {
+      expect(output).toContain("1 pass")
+      expect(output).toContain(" 0 fail")
+      expect(exitCode).toBe(0)
+    } else {
+      expect(output.trim()).toBe("This test run's HOME isn't a test home: run `bun run test` in packages/core instead.")
+      expect(exitCode).not.toBe(0)
+    }
+    expect(await fs.readdir(real.path)).toEqual([])
   })
 
   test("preload isolates Global.Path when bun test runs without script/test.ts", async () => {

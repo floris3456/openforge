@@ -1,6 +1,5 @@
 import fs from "fs/promises"
 import { realpathSync, watch } from "node:fs"
-import os from "os"
 import path from "path"
 import { describe, expect } from "bun:test"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream, Tracer } from "effect"
@@ -1304,7 +1303,7 @@ describe("ShellTool", () => {
         Effect.andThen(
           Effect.sync(() => {
             expect(assertions.map((item) => item.action)).toEqual(["external_directory", "shell"])
-            expect(assertions[0]?.resources[0]).toStartWith(os.homedir().replaceAll("\\", "/"))
+            expect(assertions[0]?.resources[0]).toStartWith(Global.Path.home.replaceAll("\\", "/"))
           }),
         ),
       )
@@ -1412,7 +1411,7 @@ describe("ShellTool", () => {
                 yield* selection.transform((editor) => editor.configure(shell))
                 for (const [command, output] of [
                   ["echo $((1 + 1))", "2\n"],
-                  ["cd ~ && pwd", `${realpathSync(os.homedir())}\n`],
+                  ["cd ~ && pwd", `${realpathSync(Global.Path.home)}\n`],
                   ["cd one&&cd two&&pwd", `${path.join(tmp.path, "one", "two")}\n`],
                 ]) {
                   const settled = yield* executeTool(registry, call({ command }, `call-parity-${command}`))
@@ -1423,7 +1422,7 @@ describe("ShellTool", () => {
               }),
             )
             expect(assertions.map((item) => item.action)).toEqual(["shell", "external_directory", "shell", "shell"])
-            expect(assertions[1]?.resources).toEqual([path.join(realpathSync(os.homedir()), "*")])
+            expect(assertions[1]?.resources).toEqual([path.join(realpathSync(Global.Path.home), "*")])
             expect(assertions[0]).toMatchObject({ resources: ["echo $((1 + 1))"], save: ["echo *"] })
             expect(assertions[2]).toMatchObject({ resources: ["pwd"], save: ["pwd *"] })
             expect(assertions[3]).toMatchObject({ resources: ["pwd"], save: ["pwd *"] })

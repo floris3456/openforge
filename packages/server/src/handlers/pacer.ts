@@ -1,7 +1,9 @@
 import { isAbsolute } from "node:path"
 import { Agent } from "@opencode/core/agent"
+import { FileSystem } from "@opencode/core/filesystem"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { MachinePlacePath } from "@opencode/core/machine/place-path"
 import { PacerBadges } from "@opencode/core/pacer/badges"
 import { PacerConnection } from "@opencode/core/pacer/connection"
 import { PacerHeaders } from "@opencode/core/pacer/headers"
@@ -14,7 +16,7 @@ import { Session } from "@opencode/core/session"
 import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
 import type { RequestsQuery } from "@opencode/protocol/groups/pacer"
 import type { Pacer } from "@opencode/schema/pacer"
-import { Effect, FiberHandle } from "effect"
+import { Cause, Effect, FiberHandle } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { HttpApiSchema } from "effect/http-api"
 import { locationErrors } from "../location"
@@ -63,31 +65,50 @@ export const makePacer = Effect.gen(function* () {
   /**
    * Where an `openforge cpp` call comes from, as CPP names it (workspace spec cpp-inspect-cli.md, change of 2026-12-12,
    * "the rights to other projects belong to the project"): its chat's headers, else those of its folder's project (a
-   * terminal's call), which CPP judges the call by and names as a write's author's; none for a chat or folder the
-   * service can't name (gone, in no project), and CPP then reads and posts nothing.
+   * terminal's call), which CPP judges the call by and names as a write's author's; none for a chat the service can't
+   * name (gone) or a folder in no project, and CPP then reads and posts by the key's rights for work outside any project.
+   * A folder the service can't open (missing, unreadable, on a machine it can't reach, or no full path) is refused,
+   * naming it: sent without a project, it would get the key's rights, which can be wider than its project's (TheorySnap's
+   * box, 18 Dec 2026: a shell its worker didn't start named `/root/...`, the service's own disk, and read every project).
    */
-  const asking = (from: From) => {
+  const asking = (from: From): Effect.Effect<Place> => {
     if (from.session)
       return identityChat(from.session).pipe(
-        Effect.map((found) =>
-          PacerHeaders.chat({
-            sessionID: found.sessionID,
-            parentID: found.parentID,
-            project: found.headers,
-            agent: found.agent,
+        Effect.map(
+          (found): Place => ({
+            headers: PacerHeaders.chat({
+              sessionID: found.sessionID,
+              parentID: found.parentID,
+              project: found.headers,
+              agent: found.agent,
+            }),
           }),
         ),
-        Effect.orElseSucceed(() => undefined),
+        Effect.orElseSucceed((): Place => ({})),
       )
-    if (!from.directory || !isAbsolute(from.directory)) return Effect.succeed(undefined)
+    if (!from.directory) return Effect.succeed({})
+    const directory = from.directory
+    // A folder on one of the service's machines (`devbox:/root/x`, a CLI there names it so) is that machine's.
+    if (!(isAbsolute(directory) || MachinePlacePath.isMachinePath(directory)))
+      return Effect.succeed({ refused: unopened(directory, "it is no full path") })
     return Effect.gen(function* () {
       const location = yield* Location.Service
       const projects = yield* PacerProject.Service
       const chat = yield* projects.chat(location.project.id)
-      return chat.project === undefined ? undefined : chat.headers
+      return chat.project === undefined ? {} : { headers: chat.headers }
     }).pipe(
-      Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(from.directory) }))),
-      Effect.orElseSucceed(() => undefined),
+      Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),
+      Effect.catchCause((cause) => {
+        const missing = Cause.hasFails(cause) && Cause.squash(cause) instanceof FileSystem.DirectoryNotFoundError
+        return Effect.logWarning("an openforge cpp call's folder can't be opened", {
+          directory,
+          cause: Cause.pretty(cause),
+        }).pipe(
+          Effect.as<Place>({
+            refused: unopened(directory, missing ? "it doesn't exist" : "it can't be read or reached from here"),
+          }),
+        )
+      }),
     )
   }
   // The model picker's read of CPP's models outlives its request. While one runs, another call starts none: the read
@@ -154,7 +175,8 @@ export const makePacer = Effect.gen(function* () {
     inspect: (path: string, query: Query) =>
       Effect.gen(function* () {
         const from = yield* asking(query)
-        return relayed(yield* inspect.relay(withFields(path, query), from))
+        if (from.refused) return relayed(from.refused)
+        return relayed(yield* inspect.relay(withFields(path, query), from.headers))
       }),
     /**
      * `pacer.inspect.rule*` (workspace spec standing-rules.md, section 6): CPP's standing rules' routes, their list or
@@ -164,8 +186,11 @@ export const makePacer = Effect.gen(function* () {
     rules: (path: string, query: Query, write?: Write) =>
       Effect.gen(function* () {
         const from = yield* asking(write?.payload ?? query)
-        if (!write) return relayed(yield* inspect.rules(withFields(path, query), undefined, from))
-        return relayed(yield* inspect.rules(withFields(path, query), { method: write.method, body: sent(write) }, from))
+        if (from.refused) return relayed(from.refused)
+        if (!write) return relayed(yield* inspect.rules(withFields(path, query), undefined, from.headers))
+        return relayed(
+          yield* inspect.rules(withFields(path, query), { method: write.method, body: sent(write) }, from.headers),
+        )
       }),
     /**
      * `pacer.inspect.task*` and `goal*` (workspace spec cpp-inspect-cli.md, change of 2026-12-12): CPP's routes that
@@ -175,7 +200,10 @@ export const makePacer = Effect.gen(function* () {
     posts: (path: string, query: Query, write: Write) =>
       Effect.gen(function* () {
         const from = yield* asking(write.payload)
-        return relayed(yield* inspect.posts(withFields(path, query), { method: write.method, body: sent(write) }, from))
+        if (from.refused) return relayed(from.refused)
+        return relayed(
+          yield* inspect.posts(withFields(path, query), { method: write.method, body: sent(write) }, from.headers),
+        )
       }),
     /**
      * `pacer.inspect.dataset*` (workspace spec cpp-cli.md, the Jobs family): CPP's `/pacer/v1/datasets…`, a read or a
@@ -185,8 +213,9 @@ export const makePacer = Effect.gen(function* () {
     datasets: (path: string, query: Query, write?: Write, body?: unknown) =>
       Effect.gen(function* () {
         const from = yield* asking(write?.payload ?? query)
+        if (from.refused) return relayed(from.refused)
         const send = write ? { method: write.method, body: body ?? sent(write) } : undefined
-        return relayed(yield* inspect.datasets(withFields(path, query), send, from))
+        return relayed(yield* inspect.datasets(withFields(path, query), send, from.headers))
       }),
     /**
      * `pacer.inspect.cloud*` (workspace spec claude-cloud-sessions.md): CPP's `/pacer/v1/cloud/…`, a read or a write
@@ -195,8 +224,9 @@ export const makePacer = Effect.gen(function* () {
     cloud: (path: string, query: Query, write?: Write) =>
       Effect.gen(function* () {
         const from = yield* asking(write?.payload ?? query)
+        if (from.refused) return relayed(from.refused)
         const send = write ? { method: write.method, body: sent(write) } : undefined
-        return relayed(yield* inspect.cloud(withFields(path, query), send, from))
+        return relayed(yield* inspect.cloud(withFields(path, query), send, from.headers))
       }),
   }
 })
@@ -205,6 +235,26 @@ export const makePacer = Effect.gen(function* () {
 interface From {
   readonly session?: Session.ID
   readonly directory?: string
+}
+
+/** Where a call comes from as CPP is told it: a project's or chat's headers, none, or the service's own refusal. */
+interface Place {
+  readonly headers?: Readonly<Record<string, string>>
+  readonly refused?: PacerInspect.Answer
+}
+
+/** The refusal of a call from a folder the service can't open. */
+function unopened(directory: string, why: string): PacerInspect.Answer {
+  return {
+    status: 403,
+    contentType: "application/json",
+    body: JSON.stringify({
+      error: {
+        type: "unknown_folder",
+        message: `openforge's service can't open ${directory} (${why}), so it can't tell which project this call comes from. Run it in a project's folder the service can open, or on a machine in a shell its worker started.`,
+      },
+    }),
+  }
 }
 
 /** A route's query fields, with where the call comes from. */

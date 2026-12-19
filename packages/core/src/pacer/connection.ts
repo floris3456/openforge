@@ -22,6 +22,7 @@ import { PacerAttention } from "./attention.js"
 import { PacerBadges } from "./badges.js"
 import { PacerSessionID } from "./session-id.js"
 import { PacerStatus } from "./status.js"
+import { PacerWakes } from "./wakes.js"
 import { PacerWarmth } from "./warmth.js"
 import { PacerWire } from "./wire.js"
 
@@ -65,6 +66,13 @@ export interface RequestsInput {
 export interface Interface {
   /** The connection now. Never waits on CPP. */
   readonly status: () => Effect.Effect<Pacer.Status>
+  /** What CPP was told of the chats' wakes on this connection (`PacerWakes`), as now. Never waits on CPP. */
+  readonly wakes: () => Effect.Effect<Wakes>
+  /**
+   * Whether the connection has work asked for or under way: a chat's work, a read, a call to CPP not answered yet. Its
+   * timers (a renewal, a retry, the next read of the meters) don't count.
+   */
+  readonly busy: () => Effect.Effect<boolean>
   /**
    * Every account the key sees, as last held. Never waits on CPP: the meters come with the state read at each connect,
    * before the pacer is on, and are read again after CPP's `reading` notices. Undefined before the first read since
@@ -128,6 +136,13 @@ export const METERS_MS = 10_000
  * so a service that died keeps no chat warm.
  */
 export const RENEW_MS = 20 * 60_000
+
+/**
+ * A chat's work that stopped on a call CPP didn't answer in time, while its stream stayed up, runs again this much
+ * later: what it had to tell (its activity, an event, its duration) is told then, not only at the next reconnect or
+ * the chat's next change (0.0.141's suites: an `active` answered too late left a working chat with nothing on CPP).
+ */
+export const RETRY_MS = 30_000
 /**
  * What a wait held its chat's `pings.duration_minutes` at until CPP took the chat's activity (2026-11-21), or the chat's
  * normal duration (what CPP gives it without its own) when that is longer. Still held for a CPP that refuses the activity
@@ -215,6 +230,13 @@ interface Info {
   readonly title?: string
 }
 
+/** The chats' wakes as told to CPP: each chat's next wake by its UUID, and whether CPP takes them (undefined until it
+ *  answered one on this connection). */
+export interface Wakes {
+  readonly told: ReadonlyMap<string, number>
+  readonly taken: boolean | undefined
+}
+
 /** One chat this service holds something for. */
 interface Chat {
   readonly sessionID: SessionID
@@ -277,7 +299,10 @@ interface Chat {
   events: ChatEvent[]
   /** The stopping events told since its last step. */
   readonly stopped: Set<Stopping>
-  /** A subagent's run ended before `info` was read. */
+  /**
+   * A subagent's run ended: its chat closes on CPP once `info` is read and no background job of it runs (a close ends
+   * its activity on CPP, which a board watch reads as nothing of its own running).
+   */
   ended: boolean
   /** Deleted: forgotten once its events are told. */
   removed: boolean
@@ -337,8 +362,11 @@ export const layer = Layer.effect(
     const scope = yield* Scope.Scope
     // The chats' .env values, handed to the instance each stream opens on (workspace spec env-redaction, section 3).
     const env = yield* Effect.serviceOption(PacerEnv.Service)
-    // The chats with rule news, which their next step takes in: the step can't depend on this service.
+    // The chats with rule news, and the chats at work with news, which their next step takes in: the step can't depend
+    // on this service.
     const news = yield* PacerNews.Service
+    // When this install's automations will next wake each chat, which CPP's board watch reads (`wake` events).
+    const wakes = yield* PacerWakes.Service
     // A subagent's wake by news waits while its parent's caps are full (workspace spec nested-agents, section 2).
     const caps = yield* Effect.serviceOption(SubagentCaps.Service)
 
@@ -416,17 +444,24 @@ export const layer = Layer.effect(
       })
     const requireOn = Effect.suspend(() => (on() ? Effect.void : Effect.fail(unavailable())))
 
+    /** The calls to CPP not answered yet, the stream aside (`busy`). */
+    let calls = 0
+    const counted = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+      Effect.suspend(() => {
+        calls++
+        return call.pipe(Effect.ensuring(Effect.sync(() => void calls--)))
+      })
     const get = <A, I>(path: string, schema: Schema.Codec<A, I>) =>
       Effect.gen(function* () {
         if (!link.endpoint) return yield* new PacerHttp.NotSetUp()
-        const answer = yield* http.get(path, schema, { endpoint: link.endpoint })
+        const answer = yield* counted(http.get(path, schema, { endpoint: link.endpoint }))
         yield* contact(answer.offset)
         return answer.body
       })
     const send = <A, I>(method: "patch" | "post", path: string, body: unknown, schema: Schema.Codec<A, I>) =>
       Effect.gen(function* () {
         if (!link.endpoint) return yield* new PacerHttp.NotSetUp()
-        const answer = yield* http[method](path, body, schema, { endpoint: link.endpoint })
+        const answer = yield* counted(http[method](path, body, schema, { endpoint: link.endpoint }))
         yield* contact(answer.offset)
         return answer.body
       })
@@ -866,7 +901,8 @@ export const layer = Layer.effect(
 
     /**
      * One chat's work, in order: its events, its activity (its background jobs counted when due), its waits' duration on
-     * a CPP without the activity events, a read of its view, a compaction.
+     * a CPP without the activity events, a read of its view, a compaction. True when it stopped on a call CPP didn't
+     * answer.
      */
     const work = Effect.fnUntraced(function* (chat: Chat) {
       if (!on()) return
@@ -883,13 +919,18 @@ export const layer = Layer.effect(
         yield* requestsUpdated(yield* lineage(chat.sessionID))
         yield* notices.named(chat.uuid, chat.sessionID)
       }
+      if (chat.ended && !chat.info.parentID) chat.ended = false
       if (chat.ended) {
-        chat.ended = false
-        if (chat.info.parentID) close(chat)
+        chat.jobs = (yield* jobs.runningBackground).filter((job) => owner(job) === chat.sessionID).length
+        chat.count = false
+        if (chat.jobs === 0 && chat.waits.size === 0) {
+          chat.ended = false
+          close(chat)
+        }
       }
       while (chat.events.length > 0) {
         const told = chat.events[0]
-        if (!(yield* post(chat, told))) return
+        if (!(yield* post(chat, told))) return true
         // One told again while this one went out took its place, and goes next.
         chat.events = chat.events.filter((item) => item !== told)
       }
@@ -900,18 +941,33 @@ export const layer = Layer.effect(
       }
       // Before the duration: whether CPP takes the activity decides whether a wait sets one.
       const due = activity(chat)
-      if (due && !(yield* signal(chat, due))) return
+      if (due && !(yield* signal(chat, due))) return true
       if (misheld(chat)) {
-        if (!(yield* patch(chat, { "pings.duration_minutes": wanted(chat) }))) return
+        if (!(yield* patch(chat, { "pings.duration_minutes": wanted(chat) }))) return true
         // The answer is the view.
         chat.read = false
       }
       if (chat.read) {
         chat.read = false
-        if (!(yield* readView(chat))) return void (chat.read = true)
+        if (!(yield* readView(chat))) {
+          chat.read = true
+          return true
+        }
       }
       if (chat.compact) yield* compact(chat)
     })
+
+    /** The chat's work again `RETRY_MS` on, when it still has some and CPP is reached; a reconnect marks it anyway. */
+    const retry = (chat: Chat) =>
+      Effect.sleep(RETRY_MS).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (on() && chats.get(chat.sessionID) === chat && pending(chat)) mark(chat)
+          }),
+        ),
+        Effect.forkIn(scope),
+        Effect.asVoid,
+      )
 
     yield* Effect.forEach(
       Array.from({ length: READERS }, () => undefined),
@@ -923,6 +979,7 @@ export const layer = Layer.effect(
             if (!chat) return Effect.void
             running.add(sessionID)
             return work(chat).pipe(
+              Effect.flatMap((stopped) => (stopped === true ? retry(chat) : Effect.void)),
               Effect.catchCause((cause) => Effect.logWarning("CLIProxyPacer: a chat's work failed", cause)),
               Effect.ensuring(
                 Effect.sync(() => {
@@ -941,19 +998,38 @@ export const layer = Layer.effect(
     // ------------------------------------------------------------------ the reads after notices
 
     /** A read run by one fiber, one pending at a time however often it is asked for; `gap` rests between two. */
+    /** Each read's state (`busy`): asked for and not taken yet, running, or resting through its gap. */
+    const reads: Array<{ readonly asked: boolean; readonly running: boolean; readonly resting: boolean }> = []
     const trigger = Effect.fnUntraced(function* (name: string, run: Effect.Effect<void, PacerHttp.Error>, gap = 0) {
       const asked = yield* Queue.dropping<void>(1)
+      const read = { asked: false, running: false, resting: false }
+      reads.push(read)
       yield* Queue.take(asked).pipe(
         Effect.andThen(
-          Effect.suspend(() => (on() ? run : Effect.void)).pipe(
+          Effect.suspend(() => {
+            read.asked = false
+            read.running = true
+            return on() ? run : Effect.void
+          }).pipe(
             Effect.catchCause((cause) => Effect.logWarning(`CLIProxyPacer: reading ${name} failed`, cause)),
+            Effect.ensuring(Effect.sync(() => void (read.running = false))),
           ),
         ),
-        Effect.andThen(gap > 0 ? Effect.sleep(gap) : Effect.void),
+        Effect.andThen(
+          gap > 0
+            ? Effect.suspend(() => {
+                read.resting = true
+                return Effect.sleep(gap)
+              }).pipe(Effect.ensuring(Effect.sync(() => void (read.resting = false))))
+            : Effect.void,
+        ),
         Effect.forever,
         Effect.forkScoped,
       )
-      return () => void Queue.offerUnsafe(asked, undefined)
+      return () => {
+        read.asked = true
+        Queue.offerUnsafe(asked, undefined)
+      }
     })
 
     const setAccounts = Effect.fnUntraced(function* (meters: ReadonlyArray<PacerWire.Meter>) {
@@ -1131,15 +1207,72 @@ export const layer = Layer.effect(
         )
       }),
     )
+    /** Each chat's next wake as told to this CPP, by its UUID. */
+    const toldWakes = new Map<string, number>()
+    /** This CPP takes the `wake` events: undefined until it answered one on this connection, false once it refused one. */
+    let wakesTaken: boolean | undefined
+    /** Every wake is to be told again: CPP was reached again, and may have restarted (it keeps them in memory). */
+    let wakesAgain = false
+    // Read at each connect and, while connected, every `PacerWakes.POLL_MS`: each chat whose next wake changed is told it, one whose last
+    // went is told none. A CPP before the wake events (2026-12-19) refuses the type: it is asked no more until the next
+    // connect.
+    const readWakes = yield* trigger(
+      "the chats' wakes",
+      Effect.gen(function* () {
+        if (wakesTaken === false) return
+        const next = new Map([...(yield* wakes.pending)].map(([sessionID, at]) => [PacerSessionID.make(sessionID), at]))
+        const again = wakesAgain
+        wakesAgain = false
+        const changed: Array<readonly [string, number | null]> = [
+          ...[...next].filter(([uuid, at]) => again || toldWakes.get(uuid) !== at),
+          ...[...toldWakes.keys()].filter((uuid) => !next.has(uuid)).map((uuid) => [uuid, null] as const),
+        ]
+        for (const [uuid, at] of changed) {
+          const result = yield* send(
+            "post",
+            `/pacer/v1/sessions/${encodeURIComponent(uuid)}/events`,
+            { type: "wake", at },
+            Schema.Unknown,
+          ).pipe(Effect.result)
+          if (Result.isFailure(result)) {
+            if (unknownType(result.failure)) {
+              wakesTaken = false
+              return yield* Effect.logInfo("CLIProxyPacer doesn't know the chats' wake events: none is told it")
+            }
+            // The rest is told at the next read, all of it again where this was a reconnect's.
+            wakesAgain = again
+            return yield* Effect.fail(result.failure)
+          }
+          wakesTaken = true
+          if (at === null) toldWakes.delete(uuid)
+          else toldWakes.set(uuid, at)
+        }
+      }),
+    )
+    /** When the wakes were last read: again once `PacerWakes.POLL_MS` passed, at a word of CPP's stream (its heartbeat). */
+    let wakesReadAt = -Infinity
+    const pollWakes = Effect.map(Clock.currentTimeMillis, (now) => {
+      if (now - wakesReadAt < PacerWakes.POLL_MS) return
+      wakesReadAt = now
+      readWakes()
+    })
+
     /**
      * The chat's news, when this install holds it: claimed, admitted as one message, then acked. A subagent whose
      * parent's caps are full gets only the news no agent caused, such as the person's verdict, which a CPP with
-     * `news_held` answers alone; the rest stays with CPP until a place frees (`SubagentCaps.wake`).
+     * `news_held` answers alone; the rest stays with CPP until a place frees (`SubagentCaps.wake`). A chat at work,
+     * from a CPP with `news_steps`, is marked instead: its next step takes its news in (workspace spec
+     * news-busy-chats).
      */
     const wakeNews = Effect.fnUntraced(function* (named: PacerNews.Named) {
       const uuid = named.session.toLowerCase()
       const sessionID = yield* PacerNews.holder(sessions, named, byUuid.get(uuid))
       if (!sessionID) return
+      yield* deliverNews(uuid, sessionID)
+    })
+    const deliverNews = Effect.fnUntraced(function* (uuid: string, sessionID: SessionID) {
+      if ((yield* models.get())?.pacer?.memory?.newsSteps === true && (yield* sessions.active).has(sessionID))
+        return yield* news.defer(sessionID)
       const admit = (room: boolean) =>
         claimNews(uuid, sessionID, room).pipe(
           Effect.catchCause((cause) => Effect.logWarning("CLIProxyPacer: waking a chat with its news failed", cause)),
@@ -1151,7 +1284,14 @@ export const layer = Layer.effect(
       if (!room && (yield* models.get())?.pacer?.memory?.newsHeld !== true) return
       const path = `/pacer/v1/sessions/${encodeURIComponent(uuid)}/news`
       const claimed = yield* send("post", path, room ? {} : { agents: false }, PacerNews.Claimed)
-      yield* PacerNews.admit(sessions, sessionID, claimed.items)
+      // A claim answers again what another took and hasn't acked (a step's, or one whose ack was lost): each item goes
+      // in once, and all are acked.
+      const known = claimed.items.length === 0 ? new Set<string>() : yield* news.known(sessionID)
+      yield* PacerNews.admit(
+        sessions,
+        sessionID,
+        claimed.items.filter((item) => !known.has(item.id)),
+      )
       for (let at = 0; at < claimed.items.length; at += PacerNews.ACKED)
         yield* send(
           "post",
@@ -1160,6 +1300,29 @@ export const layer = Layer.effect(
           PacerNews.Told,
         )
     })
+    // A run that ended before another step took the news it was marked with: woken with them as an idle chat, once
+    // its run is over (its terminal event comes first).
+    yield* bus
+      .subscribe([SessionEvent.Execution.Succeeded, SessionEvent.Execution.Failed, SessionEvent.Execution.Interrupted])
+      .pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return
+            if (!(yield* news.take(event.data.sessionID))) return
+            yield* Effect.forkIn(
+              sessions.wait(event.data.sessionID).pipe(
+                Effect.ignore,
+                Effect.andThen(deliverNews(PacerSessionID.make(event.data.sessionID), event.data.sessionID)),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("CLIProxyPacer: waking a chat with its news failed", cause),
+                ),
+              ),
+              scope,
+            )
+          }),
+        ),
+        Effect.forkScoped({ startImmediately: true }),
+      )
     yield* models.changes().pipe(
       Stream.map((catalog) => catalog?.pacer?.memory?.news === true),
       Stream.changes,
@@ -1265,6 +1428,8 @@ export const layer = Layer.effect(
       link.endpoint = endpoint
       link.events = undefined
       attentionOff = false
+      // Another CPP knows nothing of the wakes told this one.
+      toldWakes.clear()
       newsNamed.clear()
       newsListed = false
       rulesNamed.clear()
@@ -1320,6 +1485,11 @@ export const layer = Layer.effect(
         // The change stream replays nothing: the chats with news are listed at each connect.
         newsListed = true
         readNews()
+        // CPP keeps the wakes in memory only: each is told again, and it is asked again whether it takes them.
+        wakesTaken = undefined
+        wakesAgain = true
+        wakesReadAt = -Infinity
+        yield* pollWakes
         // This CPP is asked again whether it takes the activity events. The chats with work tell it again, and a job
         // that ended meanwhile is counted out; after a restart, the chats CPP lists find their running jobs here.
         link.events = undefined
@@ -1344,6 +1514,8 @@ export const layer = Layer.effect(
           Stream.decodeText(),
           Stream.runForEach((text) =>
             Effect.gen(function* () {
+              // Before the contact is noted: a heartbeat heard has asked for its read of the wakes.
+              yield* pollWakes
               yield* contact(undefined)
               if (parser.feed(text)) return yield* new PacerHttp.Unexpected({ reason: "the change stream is not SSE" })
               for (const item of events.splice(0)) yield* notice(item.event, item.data)
@@ -1438,6 +1610,8 @@ export const layer = Layer.effect(
           // A view without an account is out of date once a step went out: CPP routes it to one.
           if (chat.view && chat.view.account === undefined) chat.stale = true
           chat.stopped.clear()
+          // Another run: the end of this one decides whether the chat closes.
+          chat.ended = false
           if (chat.info === undefined) mark(chat)
           return
         }
@@ -1498,12 +1672,11 @@ export const layer = Layer.effect(
           chat.waits.clear()
           chat.count = true
           mark(chat)
-          // Only a subagent's run ending closes its chat on CPP.
-          if (chat.info === undefined) {
+          // Only a subagent's run ending closes its chat on CPP, once no background job of it runs (the chat's work).
+          if (chat.info === undefined || chat.info.parentID) {
             chat.ended = true
             return mark(chat)
           }
-          if (chat.info.parentID) close(chat)
           return
         }
         case "session.deleted": {
@@ -1634,11 +1807,27 @@ export const layer = Layer.effect(
     /**
      * A held row's time on this clock: the one first answered for it. The offset to CPP's clock moves as its bounds
      * narrow, so the same CPP time can fall in either second on two reads; a time shown must never change.
+     *
+     * A row first answered on a later offset is kept within the held times of the rows around it in CPP's order (its
+     * time, then its id, as CPP lists them newest first): never before one CPP has before it, never after one it has
+     * after, so the list's times stay newest first (workspace task rg3sgb954wcx: a row read after the offset narrowed
+     * fell a second behind the older row below it).
      */
     const rowAt = (row: PacerWire.Row, context: PacerWire.Context) => {
       const held = heldAt.get(row.id)
       if (held !== undefined) return held
-      const at = PacerWire.local(row.at, context.offset) ?? row.at
+      let at = PacerWire.local(row.at, context.offset) ?? row.at
+      let floor = -Infinity
+      let ceiling = Infinity
+      for (const [id, time] of heldAt) {
+        const other = heldRows.get(id)
+        if (!other) continue
+        const before = other.at < row.at || (other.at === row.at && id < row.id)
+        if (before) floor = Math.max(floor, time)
+        else ceiling = Math.min(ceiling, time)
+      }
+      if (at > ceiling) at = ceiling
+      if (at < floor) at = floor
       if (heldRows.has(row.id)) heldAt.set(row.id, at)
       return at
     }
@@ -1699,6 +1888,15 @@ export const layer = Layer.effect(
     )
 
     return Service.of({
+      busy: () =>
+        Effect.sync(
+          () =>
+            queued.size > 0 ||
+            running.size > 0 ||
+            calls > 0 ||
+            reads.some((read) => (read.asked && !read.resting) || read.running),
+        ),
+      wakes: () => Effect.sync(() => ({ told: new Map(toldWakes), taken: wakesTaken })),
       status: () =>
         Effect.sync(() => (on() && link.contact !== undefined ? { ...link.status, asOf: link.contact } : link.status)),
       accounts: () => Effect.sync(() => link.accounts),
@@ -1872,6 +2070,7 @@ export const node = makeGlobalNode({
     Bus.node,
     Job.node,
     Session.node,
+    PacerWakes.node,
   ],
 })
 

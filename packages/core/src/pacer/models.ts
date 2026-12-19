@@ -170,6 +170,12 @@ export interface Memory {
    */
   readonly newsHeld: boolean
   /**
+   * Whether a working chat's claim before its next step (`{"working": true, "news": true}`) answers its news as well
+   * as its rule news, counting no wake (workspace spec `docs/specs/news-busy-chats.md`): the connection then claims
+   * nothing for a chat at work when CPP names it, and its next step takes the news in (`PacerNews`).
+   */
+  readonly newsSteps: boolean
+  /**
    * Whether the server keeps a project's standing rules and takes them posted from another project the owner lets post
    * into it (workspace spec `docs/specs/standing-rules.md`, section 6): `PacerInspect` relays `openforge cpp rule`'s
    * writes only then.
@@ -371,6 +377,7 @@ const MemoryBlock = Schema.Struct({
   badges: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
   news_held: Schema.optional(Schema.Unknown),
+  news_steps: Schema.optional(Schema.Unknown),
   rules: Schema.optional(Schema.Unknown),
   posts: Schema.optional(Schema.Unknown),
   datasets: Schema.optional(Schema.Unknown),
@@ -577,6 +584,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           badges: memory.badges === true,
           news: memory.news === true,
           newsHeld: memory.news === true && memory.news_held === true,
+          newsSteps: memory.news === true && memory.news_steps === true,
           rules: memory.rules === true,
           posts: memory.posts === true,
           datasets: memory.datasets === true,

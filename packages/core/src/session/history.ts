@@ -210,6 +210,7 @@ interface StoredWindow {
   /** What the summary compaction it starts from kept, when it rebuilds its recent text from them. */
   readonly recent: StoredRecent | undefined
   readonly epoch: number | undefined
+  readonly instruction: InstructionState.Row | undefined
 }
 
 /** The rows a summary compaction kept, as {@link withRecentText} reads them. */
@@ -255,7 +256,9 @@ const readWindow = Effect.fnUntraced(function* (
     skipped: [],
     rows: hydrated,
     recent: start && first ? yield* readRecent(db, sessionID, start, first.seq) : undefined,
-    epoch: yield* InstructionState.epochStart(db, sessionID),
+    ...(yield* InstructionState.row(db, sessionID).pipe(
+      Effect.map((instruction) => ({ epoch: instruction?.epoch_start, instruction })),
+    )),
   }
 })
 
@@ -391,9 +394,11 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
   const stored = yield* db
     .transaction(() =>
       Effect.gen(function* () {
+        // openforge (task 30sr9bzsn6xm): the window read the instruction state in this transaction already.
+        const window = yield* readWindow(db, sessionID, boundary)
         return {
-          window: yield* readWindow(db, sessionID, boundary),
-          initial: yield* InstructionState.initial(db, sessionID, instructions),
+          window,
+          initial: yield* InstructionState.initialOf(db, sessionID, window.instruction, instructions),
         }
       }),
     )

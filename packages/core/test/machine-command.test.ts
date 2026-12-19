@@ -120,6 +120,25 @@ describe("machine command", () => {
     ])
   })
 
+  // TheorySnap's box, 17 Dec 2026: an `openforge` run there named its folder by its bare path, which the service looked
+  // for on its own disk. The worker knows the machine's name from the service that brought it, and every process it
+  // starts has it, so a CLI there names its folders on this machine.
+  it.live(
+    "every process the worker starts knows the machine's name",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        yield* machine.command.set(machine.id, standIn(machine.root))
+        const environment = yield* machine.command.environment(machine.id)
+        if (!environment) throw new Error("a machine with a command has an environment")
+        const named = yield* environment.spawner.string(
+          ChildProcess.make("sh", ["-c", 'printf %s "$OPENFORGE_MACHINE"'], { cwd: machine.home }),
+        )
+        expect(named).toBe("box")
+      }),
+    60_000,
+  )
+
   it.live(
     "brings its worker over the command, then reads, writes and runs commands there",
     () =>
@@ -201,6 +220,28 @@ describe("machine command", () => {
         yield* Effect.promise(() => fs.writeFile(go, ""))
         expect(yield* Fiber.join(output)).toBe("beforeafter")
         expect(machine.command.state(machine.id)).toMatchObject({ _tag: "Connected" })
+      }),
+    60_000,
+  )
+
+  // Seen in 0.0.141's full suites (19 Dec 2026): a command started as its link dropped failed "box is offline, command
+  // not sent", handed the link being dropped instead of waiting for the next as any call does.
+  it.live(
+    "runs a command started just as its link drops, once the link is back",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        yield* machine.command.set(machine.id, standIn(machine.root))
+        const environment = (yield* machine.command.environment(machine.id))!
+        yield* machine.command.ready(machine.id)
+        const link = yield* connectedAfter(machine.command, machine.id, 0)
+        yield* machine.command.drop(machine.id)
+        const output = yield* environment.spawner.string(
+          ChildProcess.make("sh", ["-c", "printf ran"], { cwd: machine.home }),
+        )
+        expect(output).toBe("ran")
+        expect(machine.command.state(machine.id)).toMatchObject({ _tag: "Connected" })
+        expect(machine.command.state(machine.id)!.since).toBeGreaterThan(link.since)
       }),
     60_000,
   )

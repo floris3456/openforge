@@ -1240,10 +1240,13 @@ describe("MemoryPrompt through the runner", () => {
         () => afters(messaged[0]!).length >= 1 && afters(rows[0]!).length === 1,
       )
       yield* eventually("the first row got the person's next message", () => afters(messaged[0]!).length === 2)
-      expect(afters(messaged[0]!).map((call) => call.body)).toEqual([
-        { step: "By train.", acted: [], by: { role: "build", chat: h.sessionID } },
-        { person: "zebra lint", by: { role: "build", chat: h.sessionID } },
-      ])
+      // The two are posted apart, each as it happens, so they may arrive in either order (0.0.137's gate: swapped).
+      expect(afters(messaged[0]!).map((call) => call.body)).toEqual(
+        expect.arrayContaining([
+          { step: "By train.", acted: [], by: { role: "build", chat: h.sessionID } },
+          { person: "zebra lint", by: { role: "build", chat: h.sessionID } },
+        ]),
+      )
       expect(afters(rows[0]!).map((call) => call.body)).toEqual([
         { step: "No idea.", acted: [], by: { role: "build", chat: h.sessionID } },
       ])
@@ -1480,24 +1483,23 @@ describe("Board news between steps through the runner", () => {
     }),
   )
 
-  it.live("news that wakes, admitted during a long tool call, waits for the turn's end: never in the next request", () =>
+  // News reaches busy chats (the workspace's spec docs/specs/news-busy-chats.md): what wakes reaches a chat at work at
+  // its next step, never only at its turn's end.
+  const denied = [
+    "The board's news for this chat (CLIProxyPacer, not the person):",
+    "- Task t1 'Build it' was denied in review by the person: redo the roof.",
+  ].join("\n")
+
+  it.live("news that wakes, admitted during a long tool call, goes in at the next step, once", () =>
     Effect.gen(function* () {
       const h = yield* setup()
       const open = Promise.withResolvers<void>()
       gate.open = open.promise
       const running = gate.running
-      yield* h.llm.push(
-        TestLLM.toolCall("call-1", "echo", { text: "wait" }),
-        TestLLM.text("done", "text-done"),
-        TestLLM.text("Heard.", "text-heard"),
-      )
+      yield* h.llm.push(TestLLM.toolCall("call-1", "echo", { text: "wait" }), TestLLM.text("Heard.", "text-heard"))
       const run = yield* h.prompt("go").pipe(Effect.forkChild({ startImmediately: true }))
       yield* eventually("the long call runs", () => gate.running > running)
-      // As the connection admits a claim of what wakes (PacerNews.admit): queued, the chat woken.
-      const denied = [
-        "The board's news for this chat (CLIProxyPacer, not the person):",
-        "- Task t1 'Build it' was denied in review by the person: redo the roof.",
-      ].join("\n")
+      // As the connection admits a claim of what wakes (PacerNews.admit): steered, the chat woken.
       yield* PacerNews.admit(h.session, h.sessionID, [
         { id: "news-9", kind: "verdict", task: "t1", summary: "Task t1 was denied in review", text: denied },
       ])
@@ -1505,10 +1507,60 @@ describe("Board news between steps through the runner", () => {
       yield* Fiber.join(run)
 
       const requests = h.requests()
+      // The request after the call's result ends with the news; no step after the turn's answer repeats it.
+      expect(requests).toHaveLength(2)
+      expect(userTexts(requests[1]).at(-1)).toBe(sent(denied))
+      expect(JSON.stringify(requests[1]?.messages.slice(0, requests[0]?.messages.length))).toBe(
+        JSON.stringify(requests[0]?.messages),
+      )
+    }),
+  )
+
+  it.live("a chat at work marked with news claims it at its next step, after the call's result, once", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      const path = `/pacer/v1/sessions/${PacerSessionID.make(h.sessionID)}/news`
+      const told = new Set<string>()
+      // CPP with `memory.news_steps`: a step's claim with `news` answers the deny with the rule.
+      server.control.answer = (request) => {
+        if (request.path === `${path}/told`) {
+          for (const id of (request.body as { ids: string[] }).ids) told.add(id)
+          return Response.json({ told: 1 })
+        }
+        if (request.path !== path) return server.pass(request)
+        const body = request.body as { working?: boolean; news?: boolean } | undefined
+        const items = [
+          { id: "news-9", kind: "item", task: "t1", blocked: null, summary: "An item of t1 denied", text: denied },
+        ]
+        return Response.json({
+          items: body?.working === true && body.news === true ? items.filter((item) => !told.has(item.id)) : [],
+        })
+      }
+      const claims = () => server.received.filter((item) => item.path === path).map((item) => item.body)
+      const news = yield* PacerNews.Service
+      const open = Promise.withResolvers<void>()
+      gate.open = open.promise
+      const running = gate.running
+      yield* h.llm.push(
+        TestLLM.toolCall("call-1", "echo", { text: "wait" }),
+        TestLLM.toolCall("call-2", "echo", { text: "two" }),
+        TestLLM.text("done", "text-done"),
+      )
+      const run = yield* h.prompt("go").pipe(Effect.forkChild({ startImmediately: true }))
+      yield* eventually("the long call runs", () => gate.running > running)
+      // CPP named the chat while the call runs (the connection's `defer`): nothing is claimed till it ends.
+      yield* news.defer(h.sessionID)
+      yield* Effect.sleep("30 millis")
+      expect(claims()).toEqual([])
+      open.resolve()
+      yield* Fiber.join(run)
+
+      const requests = h.requests()
       expect(requests).toHaveLength(3)
-      // Not in the request after the call: the turn ends with its answer, and only then the news starts the next step.
-      expect(userTexts(requests[1]).some((text) => text.includes("was denied in review"))).toBe(false)
-      expect(userTexts(requests[2]).at(-1)).toBe(sent(denied))
+      expect(claims()).toEqual([{ working: true, news: true }])
+      expect(userTexts(requests[0])).not.toContain(sent(denied))
+      expect(userTexts(requests[1]).at(-1)).toBe(sent(denied))
+      expect(userTexts(requests[2]).filter((text) => text === sent(denied))).toHaveLength(1)
       expect(JSON.stringify(requests[2]?.messages.slice(0, requests[1]?.messages.length))).toBe(
         JSON.stringify(requests[1]?.messages),
       )

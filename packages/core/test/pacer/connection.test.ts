@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { eq } from "drizzle-orm"
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Schema, Stream, SubscriptionRef } from "effect"
 import { FetchHttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -27,6 +28,8 @@ import { KV } from "@opencode/core/kv"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { PacerStatus } from "@opencode/core/pacer/status"
 import { PacerWarmth } from "@opencode/core/pacer/warmth"
+import { PacerWakes } from "@opencode/core/pacer/wakes"
+import { AutomationTable } from "@opencode/core/automation/sql"
 import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
@@ -103,6 +106,8 @@ interface Cpp {
   readonly release: () => void
   /** View reads in flight now, and at most. */
   readonly inflight: { now: number; most: number }
+  /** How long each `wake` event waits for its answer, in real ms (a CPP slow to answer). */
+  wakeDelay: number
   /**
    * The digests of the .env value sets this instance holds (workspace spec env-redaction, section 3), each `PUT`
    * to `/pacer/v1/redaction/env`; in memory only, so a fresh instance holds none.
@@ -148,6 +153,7 @@ const fakeCpp = (now: () => number) =>
           if ([...cpp.holds].some((prefix) => path.startsWith(prefix)))
             await new Promise<void>((resolve) => waiting.push(resolve))
           if (counted) cpp.inflight.now--
+          if (cpp.wakeDelay > 0 && text.includes('"type":"wake"')) await Bun.sleep(cpp.wakeDelay)
           if (failure === "plain") return new Response("404 page not found", { status: 404 })
           if (failure)
             return answer(
@@ -206,13 +212,15 @@ const fakeCpp = (now: () => number) =>
         if (news && method === "POST") {
           const items = cpp.news.get(news[1])?.items ?? []
           const working = (body as Json | undefined)?.working === true
+          // `news: true` with `working` (`memory.news_steps`): a working chat's news, its rules' and the rest.
+          const all = working && (body as Json | undefined)?.news === true
           // `agents: false` (`memory.news_held`): only the news no agent caused, which a test's item marks with
           // `agent: true`; CPP keeps that flag on its row and doesn't send it.
           const agents = (body as Json | undefined)?.agents !== false
           if (!news[2])
             return answer({
               items: untold(items).filter(
-                (item) => (item.kind === "rule") === working && (agents || item.agent !== true),
+                (item) => (all || (item.kind === "rule") === working) && (agents || item.agent !== true),
               ),
             })
           if (cpp.ackFails) return answer({ error: { type: "internal", message: "synthetic 500" } }, 500)
@@ -237,7 +245,7 @@ const fakeCpp = (now: () => number) =>
           return answer({
             id: events,
             type,
-            pings_stopped: type !== "label" && type !== "active" && type !== "inactive",
+            pings_stopped: !["label", "active", "inactive", "wake"].includes(type),
           })
         }
         const session = path.match(/^\/pacer\/v1\/sessions\/([^/]+)$/)?.[1]
@@ -347,6 +355,7 @@ const fakeCpp = (now: () => number) =>
           for (const resolve of waiting.splice(0)) resolve()
         },
         inflight: { now: 0, most: 0 },
+        wakeDelay: 0,
         sets: new Set(),
         streams: () => controllers.size,
         notice: (event, data) => {
@@ -471,9 +480,15 @@ const catalog = (at: number, pacer = true): PacerModels.Catalog => ({
 /**
  * A catalog of a CPP with memory, whose memory block says it has blocker news (`memory.news`) when `news` is set,
  * gives each chat's agent's badge (`memory.badges`) when `badges` is, and answers a claim of the news no agent caused
- * (`memory.news_held`) when `held` is.
+ * (`memory.news_held`) when `held` is, and a working chat's claim with its news (`memory.news_steps`) when `steps` is.
  */
-const memoryCatalog = (at: number, news: boolean, badges = false, held = false): PacerModels.Catalog => ({
+const memoryCatalog = (
+  at: number,
+  news: boolean,
+  badges = false,
+  held = false,
+  steps = false,
+): PacerModels.Catalog => ({
   at,
   pacer: {
     compactTokens: ["auto", "before-cold"],
@@ -502,6 +517,7 @@ const memoryCatalog = (at: number, news: boolean, badges = false, held = false):
       badges,
       news,
       newsHeld: news && held,
+      newsSteps: news && steps,
       rules: false,
       posts: false,
       datasets: false,
@@ -543,6 +559,8 @@ interface Harness {
   readonly env: PacerEnv.Interface
   /** The chats held with rule news, which their next step takes (`PacerNews`). */
   readonly news: PacerNews.Interface
+  /** The store the automations are in (`PacerWakes` reads them). */
+  readonly database: Database.Interface
 }
 
 /**
@@ -671,6 +689,11 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     ),
     PacerNews.Service,
   )
+  const database = Context.get(context, Database.Service)
+  const wakes = Context.get(
+    yield* Layer.build(PacerWakes.layer.pipe(Layer.provide(Layer.succeed(Database.Service, database)))),
+    PacerWakes.Service,
+  )
   const pacer = yield* Layer.build(
     PacerConnection.layer.pipe(
       Layer.provide(
@@ -688,6 +711,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
           Layer.succeed(PacerNotices.Service, notices),
           Layer.succeed(PacerAttention.Service, attention),
           Layer.succeed(PacerNews.Service, news),
+          Layer.succeed(PacerWakes.Service, wakes),
           caps ? Layer.succeed(SubagentCaps.Service, caps) : Layer.empty,
         ),
       ),
@@ -702,6 +726,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     bus,
     sessions,
     jobs: Context.get(context, Job.Service),
+    database,
     enqueue: (sessionID: SessionID) =>
       Context.get(context, SessionInbox.Service)
         .admit({
@@ -740,6 +765,27 @@ const ahead = Effect.fnUntraced(function* (what: string, ok: () => boolean) {
     yield* TestClock.withLive(Effect.sleep("1 millis"))
   }
   if (!ok()) return yield* Effect.die(new Error(`never happened: ${what}`))
+})
+/**
+ * Until the connection has no chat's work and no read of the wakes queued or under way (`busy`): its calls to CPP are
+ * answered and taken in, so moving the test clock on runs no call's timeout out, however slowly CPP answers.
+ */
+const idle = (h: Harness) => until("the connection idle", () => !Effect.runSync(h.connection.busy()))
+/**
+ * Moves the test clock on by `ms` as the program lives it, CPP's heartbeat at every `beat` and at the end keeping the
+ * stream open: in steps shorter than a call's timeout, each once the connection is idle. A call its timers start within
+ * a step is answered before the next, so no jump runs a call's timeout out, however slowly CPP answers.
+ */
+const elapse = Effect.fnUntraced(function* (h: Harness, ms: number, beat = 20_000) {
+  const step = PacerHttp.TIMEOUT_MS / 2
+  for (let gone = 0; gone < ms; ) {
+    yield* idle(h)
+    const next = Math.min(ms, gone + step, (Math.floor(gone / beat) + 1) * beat)
+    yield* TestClock.adjust(next - gone)
+    gone = next
+    if (gone % beat === 0 || gone === ms) yield* heartbeat(h)
+  }
+  yield* idle(h)
 })
 /** Lets real work already under way finish. */
 const settle = TestClock.withLive(Effect.sleep("30 millis"))
@@ -1018,9 +1064,16 @@ describe("PacerConnection states", () => {
         h.cpp.end()
         yield* settle
         const failing = seen(h, "/pacer/v1/state").length
-        for (let tick = 0; tick < 1_000 && seen(h, "/pacer/v1/state").length < failing + 7; tick++) {
-          yield* TestClock.adjust("100 millis")
-          yield* TestClock.withLive(Effect.sleep("1 millis"))
+        // Each wait is stepped to its last millisecond, then past it, and the try awaited on the real clock: the
+        // clock never runs ahead of a try a busy machine is slow to send (0.0.137's gate: 300 ms late twice).
+        const waits = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]
+        for (const [index, wait] of waits.entries()) {
+          yield* TestClock.adjust(`${wait - 1} millis`)
+          yield* settle
+          expect(seen(h, "/pacer/v1/state")).toHaveLength(failing + index)
+          yield* TestClock.adjust("1 millis")
+          yield* until(`try ${index + 1}`, () => seen(h, "/pacer/v1/state").length === failing + index + 1)
+          yield* settle
         }
         yield* until("unreachable", () => status(h).state === "unreachable")
         expect(status(h)).toMatchObject({ state: "unreachable", refused: false })
@@ -1031,12 +1084,7 @@ describe("PacerConnection states", () => {
             .slice(failing)
             .map((item) => item.at),
         ]
-        const gaps = times.slice(1).map((at, index) => at - times[index])
-        expect(gaps).toHaveLength(7)
-        ;[1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000].forEach((least, index) => {
-          expect(gaps[index]).toBeGreaterThanOrEqual(least)
-          expect(gaps[index]).toBeLessThan(least + 300)
-        })
+        expect(times.slice(1).map((at, index) => at - times[index])).toEqual(waits)
 
         // A Retry-After longer than the wait is honoured.
         h.cpp.failure = { status: 503, retryAfter: 45 }
@@ -2381,6 +2429,261 @@ describe("PacerConnection chats", () => {
       }),
   )
 
+  // The lead, 18 Dec 2026: a worker whose turn ended with a background landing still waiting (126 minutes) was told
+  // to its lead as silent "with nothing of its own running": the end of a subagent's run closed its chat on CPP, which
+  // ends its activity, though its background job ran on.
+  it.effect(
+    "keeps a subagent's chat open and active on CPP while a background job of it runs after its run ended",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* online(h)
+        const parent = yield* chat(h)
+        const child = yield* chat(h, parent)
+        yield* step(h, parent)
+        const assistantMessageID = yield* step(h, child)
+        yield* until("the subagent's parent is known", () => h.lookups.count >= 2)
+        const { call, done } = tools(h, child, assistantMessageID)
+        const events = () =>
+          seen(h, `${viewPath(child)}/events`, "POST").map((item) => (item.body as Json).type as string)
+
+        yield* call("land", "shell", { command: "bin/box land-safe.sh", background: true })
+        const stop = yield* background(h, "sh_land", {
+          kind: "shell",
+          sessionID: child,
+          shellID: "sh_land",
+          command: "bin/box land-safe.sh",
+        })
+        yield* done("land")
+        // Its run ends with the landing still waiting: active, and not closed.
+        yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
+        yield* until("active", () => activities(h, child).length === 1)
+        yield* settle
+        expect(events().filter((type) => type !== "label")).toEqual(["active"])
+
+        // The landing ends: its notice wakes the subagent, and the end of that run closes its chat.
+        yield* stop
+        yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
+        yield* until("closed", () => events().includes("closed"))
+        yield* settle
+        expect(events().filter((type) => type !== "label")).toEqual(["active", "closed"])
+      }),
+  )
+
+  // Seen 18 Dec 2026 (task fxycdep83769): a subagent landing a branch for over an hour was called silent while its
+  // shell ran. Past CPP's 45-minute lease its activity holds only by the renewals told after its run ended.
+  /** An automation of the store that prompts `to` at `due` (`PacerWakes` reads them), or another of its kind. */
+  const automation = (
+    h: Harness,
+    id: string,
+    to: SessionID | { readonly subagent: string },
+    due: number | null,
+    status: "active" | "paused" | "done" = "active",
+  ) =>
+    h.database.db
+      .insert(AutomationTable)
+      .values({
+        id: id as never,
+        project_id: "global" as never,
+        session_id: typeof to === "string" ? to : null,
+        directory: "/",
+        name: id,
+        trigger: { type: "at", at: due ?? 0 } as never,
+        tz: "UTC",
+        action: { type: "prompt", prompt: "Look again.", to: typeof to === "string" ? { session: to } : to } as never,
+        status,
+        next_due_at: due,
+        time_created: 1,
+        time_updated: 1,
+      })
+      .run()
+      .pipe(Effect.orDie)
+  const wakesTold = (h: Harness, sessionID: SessionID) =>
+    seen(h, `${viewPath(sessionID)}/events`, "POST").flatMap((item) => {
+      const body = item.body as Json
+      return body.type === "wake" ? [body.at] : []
+    })
+  /** The wake CPP was told for the chat, as the connection holds it. */
+  const toldNow = (h: Harness, sessionID: SessionID) =>
+    Effect.runSync(h.connection.wakes()).told.get(PacerSessionID.make(sessionID)) ?? null
+  /** The wakes told, a wake told again at once (its answer timed out on the test clock) once. */
+  const changes = (told: unknown[]) => told.filter((at, index) => index === 0 || at !== told[index - 1])
+
+  // Seen 19 Dec 2026 (task fxycdep83769): a worker that blocked its step until a time and scheduled itself a wake for
+  // it was called silent by the board watch. CPP counts a blocked step's worker with a wake ahead as watched.
+  /** The fake CPP's answer to each `wake` event takes this long (real ms); 0 in the suite. */
+  const WAKE_DELAY = 0
+
+  it.effect(
+    "tells CPP when its automations will next wake each chat, again when that changes, none once none is left, and all again after a reconnect",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        h.cpp.wakeDelay = WAKE_DELAY
+        yield* online(h)
+        yield* idle(h)
+        const [worker, other] = yield* Effect.forEach([0, 1], () => chat(h))
+        const now = yield* Clock.currentTimeMillis
+        const due = now + 6 * 3_600_000
+        // The earliest of the chat's wakes; a paused one, one that ran its last, a subagent's and a watch's none.
+        yield* automation(h, "aut_first", worker, due)
+        yield* automation(h, "aut_later", worker, due + 3_600_000)
+        yield* automation(h, "aut_paused", worker, due - 60_000, "paused")
+        yield* automation(h, "aut_ended", worker, null, "done")
+        yield* automation(h, "aut_child", { subagent: "general" }, due - 60_000)
+        yield* automation(h, "aut_watch", other, null)
+        // Learnt: told once, and held as told.
+        yield* elapse(h, PacerWakes.POLL_MS)
+        expect(wakesTold(h, worker)).toEqual([due])
+        expect(toldNow(h, worker)).toBe(due)
+        expect(wakesTold(h, other)).toEqual([])
+        // Unchanged: not told again, however many reads.
+        yield* elapse(h, 3 * PacerWakes.POLL_MS)
+        expect(wakesTold(h, worker)).toEqual([due])
+
+        // The first ran its last: the next is told; then none is left, and CPP is told so.
+        yield* h.database.db
+          .update(AutomationTable)
+          .set({ status: "done", next_due_at: null })
+          .where(eq(AutomationTable.id, "aut_first" as never))
+          .run()
+          .pipe(Effect.orDie)
+        yield* elapse(h, PacerWakes.POLL_MS)
+        expect(toldNow(h, worker)).toBe(due + 3_600_000)
+        yield* h.database.db
+          .delete(AutomationTable)
+          .where(eq(AutomationTable.id, "aut_later" as never))
+          .run()
+          .pipe(Effect.orDie)
+        yield* elapse(h, PacerWakes.POLL_MS)
+        expect(toldNow(h, worker)).toBeNull()
+        expect(changes(wakesTold(h, worker))).toEqual([due, due + 3_600_000, null])
+
+        // A CPP connected again may have restarted, its memory gone: each wake is told again at once.
+        yield* automation(h, "aut_again", other, due)
+        yield* elapse(h, PacerWakes.POLL_MS)
+        expect(wakesTold(h, other)).toEqual([due])
+        const states = seen(h, "/pacer/v1/state").length
+        h.cpp.end()
+        yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
+        yield* idle(h)
+        expect(wakesTold(h, other)).toEqual([due, due])
+        expect(toldNow(h, other)).toBe(due)
+        expect(changes(wakesTold(h, worker))).toEqual([due, due + 3_600_000, null])
+      }),
+  )
+
+  it.effect("asks a CPP that refuses the wake events once per connection", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      h.cpp.wakeDelay = WAKE_DELAY
+      // CPP before the wake events (2026-12-19).
+      h.cpp.events = [
+        "closed",
+        "compacted",
+        "model_changed",
+        "reverted",
+        "agent_switched",
+        "label",
+        "active",
+        "inactive",
+        "tool_calls",
+      ]
+      yield* online(h)
+      yield* idle(h)
+      const [first, second] = yield* Effect.forEach([0, 1], () => chat(h))
+      const due = (yield* Clock.currentTimeMillis) + 3_600_000
+      yield* automation(h, "aut_first", first, due)
+      yield* automation(h, "aut_second", second, due)
+      const asked = () => wakesTold(h, first).length + wakesTold(h, second).length
+      yield* elapse(h, PacerWakes.POLL_MS)
+      expect(asked()).toBe(1)
+      expect(Effect.runSync(h.connection.wakes()).taken).toBe(false)
+      yield* elapse(h, 3 * PacerWakes.POLL_MS)
+      expect(asked()).toBe(1)
+      const states = seen(h, "/pacer/v1/state").length
+      h.cpp.end()
+      yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
+      yield* idle(h)
+      expect(asked()).toBe(2)
+      yield* elapse(h, 2 * PacerWakes.POLL_MS)
+      expect(asked()).toBe(2)
+    }),
+  )
+
+  it.effect("renews a subagent's activity past CPP's 45-minute lease while its shell runs after its run ended", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const parent = yield* chat(h)
+      const child = yield* chat(h, parent)
+      yield* step(h, parent)
+      const assistantMessageID = yield* step(h, child)
+      yield* until("the subagent's parent is known", () => h.lookups.count >= 2)
+      const { call, done } = tools(h, child, assistantMessageID)
+      const events = () =>
+        seen(h, `${viewPath(child)}/events`, "POST").map((item) => (item.body as Json).type as string)
+
+      yield* call("land", "shell", { command: "bin/box land-safe.sh", background: true })
+      yield* background(h, "sh_land", {
+        kind: "shell",
+        sessionID: child,
+        shellID: "sh_land",
+        command: "bin/box land-safe.sh",
+      })
+      yield* done("land")
+      yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
+      yield* until("active", () => activities(h, child).length === 1)
+      const start = signals(h, child)[0].at
+
+      // An hour and ten minutes on, the shell still running: renewed at 20, 40 and 60 minutes, never closed, so CPP's
+      // lease of 45 minutes after the last never runs out.
+      yield* elapse(h, 70 * 60_000)
+      yield* until("renewed three times", () => activities(h, child).length === 4)
+      yield* settle
+      expect(events().filter((type) => type !== "label")).toEqual(["active", "active", "active", "active"])
+      expect(signals(h, child).map((item) => item.at - start)).toEqual(
+        [0, 1, 2, 3].map((n) => n * PacerConnection.RENEW_MS),
+      )
+    }),
+  )
+
+  // Seen in 0.0.141's full suites (19 Dec 2026): an `active` whose answer came after its call's timeout was never told
+  // again while the stream stayed up, so the chat's work ran on with nothing of it on CPP (task fxycdep83769).
+  it.effect("tells a chat's activity again soon when CPP's answer to it came too late", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const id = yield* chat(h)
+      const assistantMessageID = yield* step(h, id)
+      const { call, done } = tools(h, id, assistantMessageID)
+      h.cpp.holds.add(`${viewPath(id)}/events`)
+      yield* call("server", "shell", { command: "bun run dev", background: true })
+      const stop = yield* background(h, "sh_dev", {
+        kind: "shell",
+        sessionID: id,
+        shellID: "sh_dev",
+        command: "bun run dev",
+      })
+      yield* done("server")
+      yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: id })
+      yield* until("asked", () => signals(h, id).length === 1)
+      // Its answer is held past the call's timeout, the stream kept open.
+      for (let second = 0; second < 15; second++) {
+        yield* TestClock.adjust("1 second")
+        yield* TestClock.withLive(Effect.sleep("2 millis"))
+      }
+      yield* heartbeat(h)
+      h.cpp.release()
+      yield* settle
+      expect(signals(h, id)).toHaveLength(1)
+      // Told again within half a minute of its timeout, not at a renewal 20 minutes on.
+      yield* elapse(h, PacerConnection.RETRY_MS)
+      expect(activities(h, id)).toEqual(["active", "active"])
+      yield* stop
+    }),
+  )
+
   it.effect(
     "tells a chat's activity again every 20 minutes while its work lasts, and inactive at the renewal when its job ended unseen",
     () =>
@@ -2401,30 +2704,23 @@ describe("PacerConnection chats", () => {
         yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: id })
         yield* until("active", () => signals(h, id).length === 1)
         const start = signals(h, id)[0].at
-        /** Moves the clock on by `ms`, 20 s at a time, CPP's heartbeat keeping the stream open. */
-        const pass = Effect.fnUntraced(function* (ms: number) {
-          for (let left = ms; left > 0; left -= 20_000) {
-            yield* TestClock.adjust(Math.min(left, 20_000))
-            yield* heartbeat(h)
-          }
-        })
 
         // Not before 20 minutes, then at 20 and 40.
-        yield* pass(PacerConnection.RENEW_MS - 20_000)
+        yield* elapse(h, PacerConnection.RENEW_MS - 20_000)
         yield* settle
         expect(signals(h, id)).toHaveLength(1)
-        yield* pass(20_000)
+        yield* elapse(h, 20_000)
         yield* until("renewed", () => signals(h, id).length === 2)
-        yield* pass(PacerConnection.RENEW_MS)
+        yield* elapse(h, PacerConnection.RENEW_MS)
         yield* until("renewed again", () => signals(h, id).length === 3)
         // The job ends without waking the chat: the next renewal counts it out.
         yield* stop
         yield* settle
         expect(signals(h, id)).toHaveLength(3)
-        yield* pass(PacerConnection.RENEW_MS)
+        yield* elapse(h, PacerConnection.RENEW_MS)
         yield* until("inactive", () => signals(h, id).length === 4)
         // Nothing more once the work ended.
-        yield* pass(PacerConnection.RENEW_MS)
+        yield* elapse(h, PacerConnection.RENEW_MS)
         yield* settle
         expect(seen(h, "/pacer/v1/stream")).toHaveLength(1)
         expect(signals(h, id)).toEqual(
@@ -2507,11 +2803,7 @@ describe("PacerConnection chats", () => {
         h.cpp.end()
         yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
         yield* until("asked again", () => asked().length === 2)
-        for (let second = 1; second <= 60; second++) {
-          yield* TestClock.adjust("1 second")
-          if (second % 25 === 0) yield* heartbeat(h)
-        }
-        yield* settle
+        yield* elapse(h, 60_000, 25_000)
         expect(asked()).toHaveLength(2)
         expect(durations(h, worker)).toEqual([240, null, 240])
         yield* stop
@@ -2628,6 +2920,8 @@ describe("PacerConnection chats", () => {
       // The subagent's run ends: its chat is closed, which ends its activity on CPP.
       yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
       yield* until("closed", () => events().length === 2)
+      // Its close answered and taken in first: one unanswered when the clock jumps is told again.
+      yield* idle(h)
       for (let minute = 0; minute < 3; minute++) yield* TestClock.adjust(PacerConnection.RENEW_MS)
       yield* settle
       expect(events()).toEqual(["active", "closed"])
@@ -3226,6 +3520,46 @@ describe("PacerConnection reads", () => {
     }),
   )
 
+  it.effect("a request first answered after the offset narrowed is never older than one CPP stored before it", () =>
+    Effect.gen(function* () {
+      // Found in two A/A load sets (workspace task rg3sgb954wcx; run/evidence/x7rvt0z4vg9z/ra-5, 50-disk-candidate, and
+      // ra-10, 50-r2-candidate): the service's first page, newest first by CPP's clock, read 10:40:50 10:40:50 10:40:49
+      // 10:40:49 10:40:48 10:40:49. The row at :48 was first answered after the offset to CPP's clock narrowed, the one
+      // below it before, so its held time fell a second behind an older request's.
+      const h = yield* harness()
+      const offset = 120_000
+      // As in the test above: the middle of CPP's offset is offset - 400 at first, offset + 50 once narrowed.
+      yield* TestClock.setTime(1_800_000_000_900)
+      h.cpp.offset = offset
+      yield* online(h)
+      const parent = yield* chat(h)
+      const uuid = PacerSessionID.make(parent)
+      h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { session_id: 7 }))
+      const second = 1_800_000_010_000
+      const cpp = (at: number) => at + offset - 400
+      // Request 1 starts at .900 of a second by the first offset.
+      h.cpp.rows = [row(1, { session_ext: uuid, at: cpp(second + 900) })]
+      const first = yield* h.connection.requests(parent, { filter: "all" })
+      expect(first.items.map((item) => [item.id, item.at])).toEqual([["req-1", second + 900]])
+
+      // The offset narrows; request 2 started 300 ms after request 1 by CPP's clock, which the narrowed offset would put
+      // at .750, a second before request 1's held time.
+      yield* TestClock.adjust("100 millis")
+      yield* h.connection.prompt("req-1")
+      h.cpp.rows = [...h.cpp.rows, row(2, { session_ext: uuid, at: cpp(second + 1_200) })]
+      const again = yield* h.connection.requests(parent, { filter: "all" })
+      expect(again.items.map((item) => item.id)).toEqual(["req-2", "req-1"])
+      const [newer, older] = again.items
+      // Newest at the top, by the times shown too: never older than the request below it, held at its first time.
+      expect(older!.at).toBe(second + 900)
+      expect(newer!.at).toBeGreaterThanOrEqual(older!.at)
+      expect(Math.floor(newer!.at / 1000)).toBeGreaterThanOrEqual(Math.floor(older!.at / 1000))
+      // And held: read again, it stays.
+      const third = yield* h.connection.requests(parent, { filter: "all" })
+      expect(third.items.map((item) => [item.id, item.at])).toEqual(again.items.map((item) => [item.id, item.at]))
+    }),
+  )
+
   it.effect("holds the last ROWS rows read, with their times: one more pushes out the one read longest ago", () =>
     Effect.gen(function* () {
       const h = yield* harness()
@@ -3678,7 +4012,7 @@ describe("PacerConnection news", () => {
     until("the news listed", () => seen(h, "/pacer/v1/news").length === installs)
 
   it.effect(
-    "wakes an idle chat CPP names: claims its news, admits them as one queued synthetic message, then acks",
+    "wakes an idle chat CPP names: claims its news, admits them as one steered synthetic message, then acks",
     () =>
       Effect.gen(function* () {
         const h = yield* harness()
@@ -3700,7 +4034,8 @@ describe("PacerConnection news", () => {
           {
             id: expect.stringMatching(/^msg_pacer_news_[0-9a-f]{24}$/),
             type: "synthetic",
-            delivery: "queue",
+            // Steered: a chat that starts work before the message goes in has it at its next step.
+            delivery: "steer",
             payload: {
               // The heading both texts share is said once.
               text: `${(item("news-1") as { text: string }).text}\n${second}`,
@@ -3956,7 +4291,151 @@ describe("PacerConnection news", () => {
     }),
   )
 
-  it.effect("queues a working chat's waking news for its turn's end; its next step puts nothing in", () =>
+  // News reaches busy chats (the workspace's spec docs/specs/news-busy-chats.md, task jfgmtzk9prrs): a CPP with
+  // `memory.news_steps` names a chat at work; nothing is claimed then, and its next step takes its news in with its
+  // rules, at the chat's end, never queued for its turn's end.
+  const withSteps = (h: Harness) => SubscriptionRef.set(h.catalog, memoryCatalog(0, true, false, false, true))
+
+  it.effect("puts a working chat's news in at its next step, claiming nothing when CPP names it", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* withSteps(h)
+      yield* online(h)
+      yield* listed(h)
+      const sessionID = yield* chat(h)
+      const uuid = PacerSessionID.make(sessionID)
+      h.execution.active.add(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1", { kind: "item" }), rule("news-2")] })
+      notice(h, { session: uuid, chat: sessionID })
+      yield* heartbeat(h)
+      yield* settle
+      expect(claims(h, uuid)).toEqual([])
+      expect(yield* h.sessions.inbox(sessionID)).toEqual([])
+      expect(h.execution.woken).toEqual([])
+
+      // The tool under way answered: the next step claims the news with the rules, and puts them in before its request.
+      yield* h.news.between(sessionID)
+      expect(bodies(h, uuid)).toEqual([{ working: true, news: true }])
+      expect(acks(h, uuid)).toEqual([["news-1", "news-2"]])
+      expect((yield* between(h, sessionID)).map((told) => told.metadata)).toEqual([
+        {
+          source: "pacer.news",
+          ids: ["news-1", "news-2"],
+          kinds: ["item", "rule"],
+          tasks: ["task-f", "rule-news-2"],
+          between: true,
+        },
+      ])
+      // Nothing waits for the turn's end, and nothing wakes the chat.
+      expect(yield* h.sessions.inbox(sessionID)).toEqual([])
+      expect(h.execution.woken).toEqual([])
+      // Taken: the step after it claims nothing, and the run's end wakes nothing.
+      yield* h.news.between(sessionID)
+      expect(claims(h, uuid)).toHaveLength(1)
+      h.execution.active.delete(sessionID)
+      yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+      yield* heartbeat(h)
+      yield* settle
+      expect(claims(h, uuid)).toHaveLength(1)
+      expect(h.execution.woken).toEqual([])
+    }),
+  )
+
+  it.effect("wakes a working chat with its news once, when its run ends before another step", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* withSteps(h)
+      yield* online(h)
+      yield* listed(h)
+      const sessionID = yield* chat(h)
+      const uuid = PacerSessionID.make(sessionID)
+      h.execution.active.add(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+      notice(h, { session: uuid, chat: sessionID })
+      yield* heartbeat(h)
+      yield* settle
+      expect(claims(h, uuid)).toEqual([])
+
+      // Its last step was under way: the run ends, and the chat is woken as an idle one.
+      h.execution.active.delete(sessionID)
+      yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+      yield* until("acked", () => acks(h, uuid).length === 1)
+      expect(bodies(h, uuid)).toEqual([{}])
+      expect((yield* h.sessions.inbox(sessionID)).map((queued) => `${queued.id} ${queued.delivery}`)).toEqual([
+        "msg_pacer_news_news-1 steer",
+      ])
+      expect(h.execution.woken).toEqual([sessionID])
+      // Its next step finds nothing marked.
+      yield* h.news.between(sessionID)
+      expect(claims(h, uuid)).toHaveLength(1)
+      expect(yield* between(h, sessionID)).toEqual([])
+    }),
+  )
+
+  it.effect("keeps a working chat marked when its step's claim fails, for the next step", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* withSteps(h)
+      yield* online(h)
+      yield* listed(h)
+      const sessionID = yield* chat(h)
+      const uuid = PacerSessionID.make(sessionID)
+      h.execution.active.add(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+      notice(h, { session: uuid, chat: sessionID })
+      yield* heartbeat(h)
+      yield* settle
+      h.cpp.failure = { status: 500 }
+      yield* h.news.between(sessionID)
+      h.cpp.failure = undefined
+      expect(claims(h, uuid)).toHaveLength(1)
+      expect(yield* between(h, sessionID)).toEqual([])
+      yield* h.news.between(sessionID)
+      expect(acks(h, uuid)).toEqual([["news-1"]])
+      expect((yield* between(h, sessionID)).map((told) => told.metadata?.ids)).toEqual([["news-1"]])
+    }),
+  )
+
+  // The gap found building (task jfgmtzk9prrs): a plain claim answers again what a step's claim took and hasn't acked;
+  // each item goes in once, whatever claim answers it.
+  it.effect("admits nothing a step already put in when a later claim answers it again, and acks it", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* withSteps(h)
+      yield* online(h)
+      yield* listed(h)
+      const sessionID = yield* chat(h)
+      const uuid = PacerSessionID.make(sessionID)
+      h.execution.active.add(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+      notice(h, { session: uuid, chat: sessionID })
+      yield* heartbeat(h)
+      yield* settle
+      // The step's ack is lost: CPP still holds news-1 untold.
+      h.cpp.ackFails = true
+      yield* h.news.between(sessionID)
+      h.cpp.ackFails = false
+      expect((yield* between(h, sessionID)).map((told) => told.metadata?.ids)).toEqual([["news-1"]])
+
+      // Idle now, named again with news-1 and a new one: only the new one goes in.
+      h.execution.active.delete(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1"), item("news-2")] })
+      notice(h, { session: uuid, chat: sessionID })
+      yield* until("acked", () => h.cpp.told.has("news-1") && h.cpp.told.has("news-2"))
+      expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_news-2"])
+
+      // Named once more with news-1 alone (an ack lost again): nothing goes in, nothing wakes, and it is acked.
+      const woken = h.execution.woken.length
+      h.cpp.told.delete("news-1")
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+      notice(h, { session: uuid, chat: sessionID })
+      yield* until("acked again", () => h.cpp.told.has("news-1"))
+      expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_news-2"])
+      expect(h.execution.woken).toHaveLength(woken)
+    }),
+  )
+
+  it.effect("from a CPP without news_steps, claims a working chat's news at once and steers it in", () =>
     Effect.gen(function* () {
       const h = yield* harness()
       yield* withNews(h)
@@ -3968,14 +4447,13 @@ describe("PacerConnection news", () => {
       h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1"), rule("news-2")] })
       notice(h, { session: uuid, chat: sessionID })
       yield* until("acked", () => acks(h, uuid).length === 1)
-      // Claimed as before: what wakes, admitted queued, which the inbox delivers when the turn would end.
       expect(bodies(h, uuid)).toEqual([{}])
       expect(acks(h, uuid)).toEqual([["news-1"]])
       expect((yield* h.sessions.inbox(sessionID)).map((queued) => `${queued.id} ${queued.delivery}`)).toEqual([
-        "msg_pacer_news_news-1 queue",
+        "msg_pacer_news_news-1 steer",
       ])
       expect(h.execution.woken).toEqual([sessionID])
-      // A `news` notice holds nothing: the chat's next step claims nothing and puts nothing in mid-turn.
+      // A `news` notice marks nothing: the chat's next step claims nothing.
       yield* h.news.between(sessionID)
       expect(claims(h, uuid)).toHaveLength(1)
       expect(yield* between(h, sessionID)).toEqual([])

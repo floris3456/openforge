@@ -686,6 +686,30 @@ describe("openforge cpp", () => {
     },
     { timeout: 60_000 },
   )
+  // TheorySnap's box, 17 Dec 2026: its CLI reaches the service on another computer, and named its folder by its bare
+  // path, which the service looked for on its own disk and answered 500. A CLI on a machine says which in
+  // OPENFORGE_MACHINE and names its folder on that machine.
+  test(
+    "outside a chat on one of the service's machines, it names its folder on that machine",
+    async () => {
+      const terminal = { OPENCODE_PASSWORD: PASSWORD, OPENFORGE_CPP_TOKEN: undefined }
+      const [onMachine, named, unnamed] = await Promise.all([
+        cpp(["review", "t-machine", "--server", url()], { ...terminal, OPENFORGE_MACHINE: "devbox" }),
+        cpp(["review", "t-machine-local", "--server", url()], { ...terminal, OPENFORGE_MACHINE: "local" }),
+        cpp(["review", "t-no-machine", "--server", url()], { ...terminal, OPENFORGE_MACHINE: "" }),
+      ])
+      expect([onMachine.exitCode, named.exitCode, unnamed.exitCode]).toEqual([0, 0, 0])
+      expect(reached("tasks/t-machine/review").map((one) => one.path)).toEqual([
+        `${PREFIX}tasks/t-machine/review?format=text&directory=${encodeURIComponent(`devbox:${HERE}`)}`,
+      ])
+      // `local` is the service's own computer, never a machine's name, and an empty name is none.
+      const bare = [...reached("tasks/t-machine-local/review"), ...reached("tasks/t-no-machine/review")]
+      expect(bare).toHaveLength(2)
+      for (const one of bare) expect(one.path).toEndWith(`directory=${encodeURIComponent(HERE)}`)
+    },
+    { timeout: 60_000 },
+  )
+
   test(
     "drives cloud sessions: names the account, prints its own lines or the answer as it came, and says a refusal",
     async () => {
@@ -789,7 +813,11 @@ describe("openforge cpp", () => {
       run("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "one")
       await fs.writeFile(path.join(dir, "runner.sh"), "echo two\n")
       const before = writes.length
-      const started = await cpp(["cloud", "start", "Run it", "--account", "auto", "--bundle", "--env", "builds"], chat(), dir)
+      const started = await cpp(
+        ["cloud", "start", "Run it", "--account", "auto", "--bundle", "--env", "builds"],
+        chat(),
+        dir,
+      )
       expect(started).toEqual({
         stdout: "Started cse_1 on a1 (in use already; 1 of 10 sessions open).\nhttps://claude.ai/code/cse_1\n",
         stderr: "",

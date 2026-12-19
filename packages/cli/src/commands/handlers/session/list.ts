@@ -6,6 +6,7 @@ import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { ServerConnection } from "../../../services/server-connection"
 import { errorMessage } from "../../../util/error"
+import { here } from "../../../util/here"
 
 const handler = Effect.fn("cli.session.list")(function* (
   input: Runtime.Input<typeof Commands.commands.session.commands.list>,
@@ -13,7 +14,7 @@ const handler = Effect.fn("cli.session.list")(function* (
   const server = yield* ServerConnection.resolve()
   const client = OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) })
   const location = yield* Effect.tryPromise({
-    try: (signal) => client.location.get({ location: { directory: process.cwd() } }, { signal }),
+    try: (signal) => client.location.get({ location: { directory: here() } }, { signal }),
     catch: (cause) => cause,
   })
   const page = yield* Effect.tryPromise({

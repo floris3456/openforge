@@ -33,7 +33,7 @@ import { DrainResult, reach, Service, type Interface, type Position } from "./in
 import { Snapshot } from "../../snapshot.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { llmClient } from "../../effect/app-node-platform.js"
-import { StepFailedError } from "../error.js"
+import { AgentNotFoundError, StepFailedError } from "../error.js"
 import { SessionRunnerRetry } from "./retry.js"
 import { SessionStep } from "./step.js"
 import { ToolOutput } from "../../tool-output.js"
@@ -629,8 +629,43 @@ const layer = Layer.effect(
       }
     })
 
+    /**
+     * openforge: a chat whose agent this folder has no role for can't run here, and a move is its way out: the newest
+     * pending move applies, whatever was queued before it, and the older ones are spent. Without one it fails as before.
+     */
+    const escape = (error: AgentNotFoundError) =>
+      inbox
+        .serialized(
+          error.sessionID,
+          Effect.gen(function* () {
+            const moves = yield* SessionInbox.moves(db, error.sessionID)
+            const move = moves.at(-1)
+            if (!move) return false
+            yield* modelTransport.close(error.sessionID)
+            yield* bus.publishAll([
+              [SessionEvent.InboxDelivered, { sessionID: error.sessionID, inboxID: move.id }],
+              ...moves
+                .slice(0, -1)
+                .map(
+                  (item) => [SessionEvent.InboxCancelled, { sessionID: error.sessionID, inboxID: item.id }] as const,
+                ),
+              [SessionEvent.Moved, { sessionID: error.sessionID, ...move.payload }],
+            ])
+            return true
+          }),
+        )
+        .pipe(
+          Effect.flatMap((moved) =>
+            moved ? Effect.succeed(DrainResult.Moved({ at: { _tag: "Fresh", forced: false } })) : Effect.fail(error),
+          ),
+        )
+
     return Service.of({
-      drain: (input) => drain(input).pipe(Effect.annotateSpans("session.id", input.sessionID)),
+      drain: (input) =>
+        drain(input).pipe(
+          Effect.catchTag("Session.AgentNotFoundError", escape),
+          Effect.annotateSpans("session.id", input.sessionID),
+        ),
     })
   }),
 )

@@ -9,6 +9,7 @@ import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { ServerConnection } from "../../services/server-connection"
 import { errorMessage } from "../../util/error"
+import { here } from "../../util/here"
 
 const handler = Effect.fn("cli.stats")(function* (input: Runtime.Input<typeof Commands.commands.stats>) {
   const days = Option.getOrUndefined(input.days)
@@ -23,9 +24,7 @@ const handler = Effect.fn("cli.stats")(function* (input: Runtime.Input<typeof Co
   const projectID =
     project === "."
       ? yield* request(server.endpoint.url, (signal) =>
-          client.location
-            .get({ location: { directory: process.cwd() } }, { signal })
-            .then((location) => location.project.id),
+          client.location.get({ location: { directory: here() } }, { signal }).then((location) => location.project.id),
         )
       : project
   const details = input.models || input.tools || input.cost || input.full

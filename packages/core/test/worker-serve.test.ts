@@ -240,6 +240,9 @@ describe("worker", () => {
       /^\[waiting for admission: a slot is busy; 1 ahead\]\n\[admitted after [\d.]+ s\]\ndone$/,
     )
     expect(parked).toEqual([true])
+    // The worker tells the service the command's end as it exits, and closes its connection after: what the service
+    // heard is read once that close came (on a loaded host the process's exit reaches the wire first).
+    await fake.heardOf("closed")
     expect(fake.heard.slice(0, 3)).toEqual([
       {
         op: "ask",
@@ -424,7 +427,9 @@ describe("worker", () => {
       expect({ round, seen: seen() }).toEqual({ round, seen: true })
     }
     await worker.stop()
-  })
+    // Its own rounds' deadlines bound it: on a Mac, where a change takes about half a second to reach a watch, its 60
+    // rounds take about 30 s alone and longer beside other tests (0.0.137's gate: over the 30 s default every time).
+  }, 240_000)
 
   test("runs the terminal program for the TUI's terminals, carries connections to it and keeps it through a lost link", async () => {
     await using tmp = await tmpdir()
@@ -453,8 +458,7 @@ describe("worker", () => {
           sid,
           data: ptyFrame({ token: registration.token, request: { op: "ping" } }),
         })
-        const answer = await wire.until(is("x-socket-data", (message) => message.sid === sid))
-        return JSON.parse(Buffer.from(answer.data).subarray(4).toString("utf8"))
+        return await frameOn(wire, sid)
       }
 
       const first = link()
@@ -499,6 +503,26 @@ describe("worker", () => {
     }
   }, 30_000)
 })
+
+/**
+ * The first whole frame of the terminal program's protocol a link carried on `sid`, however its bytes came split: the
+ * program writes a frame's length and its payload apart, so under load the length can come alone (0.0.135's and
+ * 0.0.141's suites).
+ */
+const frameOn = async (wire: ReturnType<typeof link>, sid: string) => {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const bytes = Buffer.concat(
+      wire.messages.flatMap((message) =>
+        message.type === "x-socket-data" && message.sid === sid ? [Buffer.from(message.data)] : [],
+      ),
+    )
+    if (bytes.length >= 4 && bytes.length >= bytes.readUInt32BE(0) + 4)
+      return JSON.parse(bytes.subarray(4, bytes.readUInt32BE(0) + 4).toString("utf8"))
+    await Bun.sleep(5)
+  }
+  throw new Error(`no whole frame on ${sid}`)
+}
 
 /** A request frame of the terminal program's protocol. */
 const ptyFrame = (value: unknown) => {

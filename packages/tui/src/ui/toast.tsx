@@ -46,6 +46,8 @@ function ToastSurface(props: {
   return (
     <box
       position="absolute"
+      // Over the dialogs' layer (3000), its sibling in the dialog provider.
+      zIndex={3100}
       top={1}
       right={2}
       maxWidth={Math.min(60, dimensions().width - 6)}

@@ -8,6 +8,7 @@ import { Machines } from "@opencode/core/machine/machines"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import fs from "node:fs/promises"
+import { existsSync } from "node:fs"
 import path from "node:path"
 import { Context, Effect, Exit, Fiber, Layer } from "effect"
 import { ChildProcess } from "effect/process"
@@ -90,6 +91,16 @@ const connectedAfter = (command: MachineCommand.Interface, id: Environment.ID, s
       if (state?._tag === "Connected" && state.since > since) return state
       if (Date.now() > deadline)
         return yield* Effect.die(new Error(`${id} not connected after ${since}: ${JSON.stringify(state)}`))
+      yield* Effect.sleep("20 millis")
+    }
+  })
+
+/** Waits until `ready` holds, at most 30 s. */
+const until = (ready: () => boolean) =>
+  Effect.gen(function* () {
+    const deadline = Date.now() + 30_000
+    while (!ready()) {
+      if (Date.now() > deadline) return yield* Effect.die(new Error("not ready in 30 s"))
       yield* Effect.sleep("20 millis")
     }
   })
@@ -198,31 +209,41 @@ describe("machine command", () => {
     60_000,
   )
 
-  it.live(
-    "keeps a command running through a dropped link and gets its output after the reconnect",
-    () =>
-      Effect.gen(function* () {
-        const machine = yield* setup()
-        yield* machine.command.set(machine.id, standIn(machine.root))
-        const environment = (yield* machine.command.environment(machine.id))!
-        const go = path.join(machine.home, "go")
-        const output = yield* environment.spawner
-          .string(
-            ChildProcess.make("sh", ["-c", `printf before; while [ ! -e ${go} ]; do sleep 0.02; done; printf after`], {
-              cwd: machine.home,
-            }),
+  // Seen in 0.0.144's full suites on the loaded 5090 (19 Dec 2026): the link wasn't up yet 300 ms after the command
+  // started. The command is dropped once it runs there and its link is up, however long that takes; a host slow to
+  // connect is one case.
+  for (const slow of [false, true])
+    it.live(
+      `keeps a command running through a dropped link and gets its output after the reconnect${slow ? ", on a host slow to connect" : ""}`,
+      () =>
+        Effect.gen(function* () {
+          const machine = yield* setup()
+          const command = standIn(machine.root)
+          yield* machine.command.set(
+            machine.id,
+            slow ? ["sh", "-c", 'sleep 0.6; exec "$@"', "sh", ...command] : command,
           )
-          .pipe(Effect.forkChild({ startImmediately: true }))
-        yield* Effect.sleep("300 millis")
-        const before = machine.command.state(machine.id)
-        expect(before).toMatchObject({ _tag: "Connected" })
-        yield* machine.command.drop(machine.id)
-        yield* Effect.promise(() => fs.writeFile(go, ""))
-        expect(yield* Fiber.join(output)).toBe("beforeafter")
-        expect(machine.command.state(machine.id)).toMatchObject({ _tag: "Connected" })
-      }),
-    60_000,
-  )
+          const environment = (yield* machine.command.environment(machine.id))!
+          const go = path.join(machine.home, "go")
+          const running = path.join(machine.home, "running")
+          const output = yield* environment.spawner
+            .string(
+              ChildProcess.make(
+                "sh",
+                ["-c", `printf before; : > ${running}; while [ ! -e ${go} ]; do sleep 0.02; done; printf after`],
+                { cwd: machine.home },
+              ),
+            )
+            .pipe(Effect.forkChild({ startImmediately: true }))
+          yield* until(() => existsSync(running))
+          yield* connectedAfter(machine.command, machine.id, 0)
+          yield* machine.command.drop(machine.id)
+          yield* Effect.promise(() => fs.writeFile(go, ""))
+          expect(yield* Fiber.join(output)).toBe("beforeafter")
+          expect(machine.command.state(machine.id)).toMatchObject({ _tag: "Connected" })
+        }),
+      60_000,
+    )
 
   // Seen in 0.0.141's full suites (19 Dec 2026): a command started as its link dropped failed "box is offline, command
   // not sent", handed the link being dropped instead of waiting for the next as any call does.

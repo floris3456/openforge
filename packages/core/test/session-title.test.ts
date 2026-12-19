@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import { beforeEach, expect } from "bun:test"
 import {
   AIError,
@@ -13,6 +16,7 @@ import {
 import { OpenAIChat, OpenAIResponses } from "@opencode/ai/protocols"
 import { Agent } from "@opencode/core/agent"
 import { Database } from "@opencode/core/database/database"
+import type { StoreThread } from "@opencode/core/database/store-thread"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { llmClient } from "@opencode/core/effect/app-node-platform"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -112,7 +116,7 @@ const smallModels = Layer.mock(Model.Service, {
   get: (_providerID, modelID) =>
     Effect.succeed([selectedPrimary, configuredTitle].find((info) => info?.id === modelID)),
 })
-const it = testEffect(
+const titleLayer = (database: Database.Options) =>
   AppNodeBuilder.build(
     LayerNode.group([
       Database.node,
@@ -129,8 +133,13 @@ const it = testEffect(
       SessionRunnerModel.node.replace(models),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
       PluginSupervisor.node.replace(Layer.empty),
+      Database.node.replace(Database.configured(database)),
     ],
-  ),
+  )
+const it = testEffect(titleLayer({ path: ":memory:" }))
+// A database file: every statement goes to the store thread, and an event with its projectors goes there whole.
+const onStoreFile = testEffect(
+  titleLayer({ path: path.join(mkdtempSync(path.join(tmpdir(), "session-title-")), "opencode.db") }),
 )
 
 const insertSession = (id: Session.ID, title?: string, created?: number, model?: Model.Ref) =>
@@ -241,6 +250,63 @@ it.effect("generates a title from the sole user message and renames the session"
     expect(renamed?.cost).toBeCloseTo(0.0000233)
   }),
 )
+
+onStoreFile.effect("renames a new session when its database runs on the store thread", () =>
+  Effect.gen(function* () {
+    yield* enableTitleAgent
+    const sessionID = Session.ID.make("ses_title_store_thread")
+    yield* insertSession(sessionID)
+    yield* prompt(sessionID, "Help me debug the failing build")
+
+    const store = yield* SessionStore.Service
+    yield* (yield* SessionTitle.Service).generate(sessionID)
+
+    expect(requests).toHaveLength(1)
+    expect((yield* store.get(sessionID))?.title).toBe("Generated Title")
+  }),
+)
+
+// The session's next event lands just after the title reads the session's latest event: a turn's event must not cost
+// the title, and a rename must still win over it.
+for (const meanwhile of ["a turn's event", "a rename"] as const)
+  onStoreFile.effect(`applies a generated title after ${meanwhile} published while it is applied`, () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      const sessionID = Session.ID.make(`ses_title_meanwhile_${meanwhile === "a rename" ? "rename" : "turn"}`)
+      yield* insertSession(sessionID)
+      yield* prompt(sessionID, "Help me debug the failing build")
+      const { db } = yield* Database.Service
+      const bus = yield* Bus.Service
+      const event: Effect.Effect<unknown> =
+        meanwhile === "a rename"
+          ? bus.publish(SessionEvent.Renamed, { sessionID, title: "Manual title" })
+          : bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })
+      const thread = (db.$client as StoreThread.Client).thread
+      const post = thread.postMessage
+      const published: Array<Fiber.Fiber<unknown>> = []
+      thread.postMessage = (...args: Parameters<typeof post>) => {
+        const sent = post.apply(thread, args)
+        const message = args[0] as unknown
+        if (
+          published.length === 0 &&
+          Array.isArray(message) &&
+          /^select "seq" from "event_sequence"/.test(String(message[0]))
+        )
+          published.push(Effect.runFork(event))
+        return sent
+      }
+      yield* (yield* SessionTitle.Service)
+        .generate(sessionID)
+        .pipe(Effect.ensuring(Effect.sync(() => (thread.postMessage = post))))
+      expect(published).toHaveLength(1)
+      yield* Fiber.join(published[0]!)
+
+      expect(requests).toHaveLength(1)
+      expect((yield* (yield* SessionStore.Service).get(sessionID))?.title).toBe(
+        meanwhile === "a rename" ? "Manual title" : "Generated Title",
+      )
+    }),
+  )
 
 for (const timing of ["start", "end"] as const)
   it.effect(`excludes commentary from titles when the response phase arrives at ${timing}`, () =>

@@ -28,18 +28,22 @@ export const zoomed = (z: number) => Math.min(ZOOM_MAX, Math.max(1, z))
 /**
  * How a picture of `picture` pixels shows in a room of `room` pixels: `scale` screen pixels per picture pixel, and
  * where its corner is in the room (`left`, `top`, negative when zoomed past the room). Fitted at zoom 1, never larger
- * than its pixels; each axis' `place` a share from its start (0) to its end (1), centred where it fits.
+ * than its pixels; each axis' `place` a share from its start (0) to its end (1), centred where it fits. Not zoomed,
+ * it fits below the room's top `clear` pixels.
  */
-export function viewOf(picture: Size, room: Size, zoom: number, place: { x: number; y: number }) {
-  const fit = Math.min(1, room.width / picture.width, room.height / picture.height)
+export function viewOf(picture: Size, room: Size, zoom: number, place: { x: number; y: number }, clear = 0) {
+  // At rest the picture keeps clear of the room's top `clear` pixels (the words over it), as the dashboard's does.
+  const rest = zoomed(zoom) === 1
+  const fit = Math.min(1, room.width / picture.width, (room.height - (rest ? clear : 0)) / picture.height)
   const scale = fit * zoomed(zoom)
   const width = picture.width * scale
   const height = picture.height * scale
   const offset = (t: number, length: number, space: number) => (length > space ? t : 0.5) * (space - length)
+  const top = offset(place.y, height, room.height)
   return {
     scale,
     left: offset(place.x, width, room.width),
-    top: offset(place.y, height, room.height),
+    top: rest ? Math.max(clear, top) : top,
     width,
     height,
   }

@@ -185,6 +185,34 @@ describe("the review screen", () => {
     expect(sent).toMatch(/sent by floris.s lead, 2 …\s+Comment on picture 1/)
   })
 
+  test("at 80 × 24, not zoomed, the picture fits wholly below the agent's words, cut to one line", async () => {
+    const { setup, fake, images } = await screen({ width: 80, height: 24 })
+    await using _ = setup
+    // Words that take three lines at this width.
+    const first = fake.review.reviews[TASK]!.rounds[0]!.items[0]!
+    fake.review.reviews[TASK]!.rounds[0]!.items[0] = {
+      ...first,
+      comment: "The counter sits top right, white on the card's blue, and reads from a metre away; judge its size, its place and its colour against the card it sits on.",
+    }
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    const frame = await setup.frame((frame) => frame.includes("to go") && frame.includes("1 Main · make this bold"))
+    const rows = frame.split("\n")
+    const title = rows.findIndex((row) => row.includes("Result · after.png"))
+    // The words in one line ending in "…", and nothing of them on the next.
+    expect(rows[title + 1]).toMatch(/The counter sits top right.*…/)
+    expect(rows[title + 2]).not.toContain("judge")
+    // The picture sent for the pane: nothing of it in the words' two rows, and it starts right under them.
+    // The pane's picture: the widest sent (the strip's are 80 px wide).
+    await until(() => transmitted(images!.sent).some((one) => Number(one.keys.s) > 80), 5_000)
+    const sent = transmitted(images!.sent)
+      .filter((one) => Number(one.keys.s) > 80)
+      .at(-1)!
+    const width = Number(sent.keys.s)
+    const alpha = (y: number) => Array.from({ length: width }, (_, x) => sent.rgba[(y * width + x) * 4 + 3]!)
+    for (let y = 0; y < 2 * 21; y++) expect(alpha(y).some((one) => one > 0)).toBe(false)
+    expect(alpha(2 * 21).some((one) => one > 0)).toBe(true)
+  })
+
   test("P, a decision's option and D answer each item in order, then the end asks why and sends the verdict", async () => {
     const { setup, fake } = await opened()
     await using _ = setup

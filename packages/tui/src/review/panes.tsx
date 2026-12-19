@@ -83,13 +83,16 @@ export function PicturePane(props: {
   const terminal = useImageTerminal()
   let root: BoxRenderable | undefined
   const picture = () => ({ width: props.file.width ?? 1, height: props.file.height ?? 1 })
+  const covered = () => props.words && wordsSize(props.words, props.columns, props.rows)
   const view = createMemo(() => {
     const cell = terminal.cell()
+    const words = covered()
     return viewOf(
       picture(),
       { width: props.columns * cell.width, height: props.rows * cell.height },
       props.zoom,
       props.place,
+      words ? words.height * cell.height : 0,
     )
   })
   createEffect(() => props.onView(view()))
@@ -132,8 +135,6 @@ export function PicturePane(props: {
 
   const local = (event: MouseEvent): Point => [event.x - (root?.screenX ?? 0), event.y - (root?.screenY ?? 0)]
   const mouse = (kind: MouseKind) => (event: MouseEvent) => props.onMouse(kind, local(event), view())
-
-  const covered = () => props.words && wordsSize(props.words, props.columns)
 
   // Each label just above its mark's top left (an outline's top point), inside the pane.
   const labels = createMemo(() => {
@@ -259,7 +260,9 @@ export function PicturePane(props: {
           </box>
         )}
       </For>
-      <Show when={props.words}>{(words) => <WordsOver words={words()} width={props.columns} />}</Show>
+      <Show when={props.words}>
+        {(words) => <WordsOver words={words()} width={props.columns} rows={props.rows} />}
+      </Show>
       <Show when={box()}>
         {(open) => (
           <box
@@ -312,10 +315,10 @@ export function PicturePane(props: {
 }
 
 /** A pane's name and the agent's words on it, over its top left on the panel's own background. */
-export function WordsOver(props: { readonly words: Words; readonly width: number }) {
+export function WordsOver(props: { readonly words: Words; readonly width: number; readonly rows: number }) {
   const theme = useTheme().surface("dialog")
   const room = () => wordsRoom(props.width)
-  const lines = () => wordsLines(props.words, props.width)
+  const lines = () => wordsLines(props.words, props.width, props.rows)
   return (
     <box position="absolute" left={0} top={0} zIndex={3} backgroundColor={theme.background.base} paddingRight={1}>
       <text fg={theme.text.base} attributes={TextAttributes.BOLD} wrapMode="none" selectable={false}>
@@ -337,13 +340,23 @@ export function WordsOver(props: { readonly words: Words; readonly width: number
 
 const wordsRoom = (width: number) => Math.max(4, Math.min(width - 2, 80))
 
-const wordsLines = (words: Words, width: number) =>
-  words.lines.flatMap((line) => wrap(line, wordsRoom(width))).slice(0, 4)
+/** Below this many rows a pane's words keep one line, so a picture keeps its room. */
+const WORDS_FULL_ROWS = 20
 
-/** The cells the words over a pane `width` columns wide cover from its top left, their padding included. */
-function wordsSize(words: Words, width: number) {
+/** The words wrapped to the pane, at most 4 lines (1 in a low pane), the last ending in "…" when more were cut. */
+function wordsLines(words: Words, width: number, rows: number) {
+  const room = wordsRoom(width)
+  const all = words.lines.flatMap((line) => wrap(line, room))
+  const most = rows < WORDS_FULL_ROWS ? 1 : 4
+  if (all.length <= most) return all
+  const last = all[most - 1]!
+  return [...all.slice(0, most - 1), last.length < room ? `${last}…` : `${last.slice(0, room - 1)}…`]
+}
+
+/** The cells the words over a pane `width` × `rows` cover from its top left, their padding included. */
+function wordsSize(words: Words, width: number, rows: number) {
   const title = firstWords(words.title, wordsRoom(width) - (words.key ? 4 : 0)).length + (words.key ? words.key.length + 2 : 0)
-  const lines = wordsLines(words, width)
+  const lines = wordsLines(words, width, rows)
   return { width: Math.max(title, ...lines.map((line) => line.length)) + 1, height: 1 + lines.length }
 }
 
@@ -416,8 +429,8 @@ export function TextPane(props: {
         <Show when={props.words}>
           {(words) => (
             <box flexShrink={0} paddingBottom={1}>
-              <WordsOver words={words()} width={props.columns} />
-              <box height={1 + Math.min(4, words().lines.length)} />
+              <WordsOver words={words()} width={props.columns} rows={props.rows} />
+              <box height={wordsSize(words(), props.columns, props.rows).height} />
             </box>
           )}
         </Show>

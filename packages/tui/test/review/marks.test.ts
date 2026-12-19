@@ -42,6 +42,18 @@ describe("a picture's view", () => {
     expect(viewOf(PICTURE, ROOM, 99, { x: 0, y: 0 }).scale).toBe(0.5 * ZOOM_MAX)
     expect(viewOf(PICTURE, ROOM, 0.1, { x: 0, y: 0 }).scale).toBe(0.5)
   })
+
+  test("not zoomed, it fits below the words over the room's top; centred where it already clears them", () => {
+    // 600 × 400 centred in 714 px starts at 157: words of 100 px leave it where it is.
+    expect(viewOf(PICTURE, ROOM, 1, { x: 0.5, y: 0.5 }, 100).top).toBe((714 - 400) / 2)
+    // Words of 400 px leave 314: the picture shrinks to fit there, right under them.
+    const low = viewOf(PICTURE, ROOM, 1, { x: 0.5, y: 0.5 }, 400)
+    expect(low.scale).toBe(314 / 800)
+    expect(low.top).toBe(400)
+    expect(low.top + low.height).toBeLessThanOrEqual(714)
+    // Zoomed, the words don't count.
+    expect(Math.abs(viewOf(PICTURE, ROOM, 2, { x: 0.5, y: 0 }, 400).top)).toBe(0)
+  })
 })
 
 describe("marks from cells", () => {

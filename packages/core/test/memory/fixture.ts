@@ -44,7 +44,7 @@ export const catalogOf = (
   /**
    * `prompt`: whether the server answers prompts; `summary`: whether its start takes a summary; `plans`: whether its
    * tasks are plans; `tools`: whether it serves the memory tools and memory's texts; as the small server says when
-   * left out; `goals`: whether it has goals; `later`: whether it has the task system's later items; `reviewItems`:
+   * left out; `goals`: whether it has goals; `callTimes`: whether it keeps tool calls' times; `later`: whether it has the task system's later items; `reviewItems`:
    * whether it has agents' notes on review items (`image.show({ task, item })`); `itemRead`: whether its task tool reads
    * one item itself (`task({ id, item })`, and image.show drops its review fields); `stepItems`: whether a step takes items
    * and holds rounds of its own; `reviewOwed`: whether it says what a lead owes its helper's rounds (`GET …/owed`);
@@ -63,6 +63,7 @@ export const catalogOf = (
     readonly plans?: boolean
     readonly tools?: boolean
     readonly goals?: boolean
+    readonly callTimes?: boolean
     readonly later?: boolean
     readonly reviewItems?: boolean
     readonly itemRead?: boolean
@@ -111,6 +112,7 @@ export const catalogOf = (
                   summary: options.summary ?? capabilities.summary,
                   tools: options.tools ?? capabilities.tools,
                   goals: options.goals ?? false,
+                  callTimes: options.callTimes ?? false,
                   later: options.later ?? false,
                   reviewItems: options.reviewItems ?? false,
                   itemRead: options.itemRead ?? false,

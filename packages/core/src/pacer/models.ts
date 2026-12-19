@@ -119,6 +119,11 @@ export interface Memory {
    */
   readonly goals: boolean
   /**
+   * Whether the server keeps each tool call's own start and end (workspace spec `docs/specs/measured-time-limits.md`,
+   * section 1): openforge then sends them as its calls end (`PacerCalls`).
+   */
+  readonly callTimes: boolean
+  /**
    * Whether the server has the task system's later items (workspace reference
    * `docs/reference/task-system-later-api.md`): openforge then reports a chat's edited files (`TaskFilesPlugin`).
    */
@@ -372,6 +377,7 @@ const MemoryBlock = Schema.Struct({
   summary: Schema.optional(Schema.Unknown),
   tools: Schema.optional(Schema.Unknown),
   goals: Schema.optional(Schema.Unknown),
+  call_times: Schema.optional(Schema.Unknown),
   later: Schema.optional(Schema.Unknown),
   review_items: Schema.optional(Schema.Unknown),
   item_read: Schema.optional(Schema.Unknown),
@@ -580,6 +586,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           summary: memory.summary === true,
           tools: memory.tools === true,
           goals: memory.goals === true,
+          callTimes: memory.call_times === true,
           later: memory.later === true,
           reviewItems: memory.review_items === true,
           itemRead: memory.item_read === true,

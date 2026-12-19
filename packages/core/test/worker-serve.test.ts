@@ -458,8 +458,7 @@ describe("worker", () => {
           sid,
           data: ptyFrame({ token: registration.token, request: { op: "ping" } }),
         })
-        const answer = await wire.until(is("x-socket-data", (message) => message.sid === sid))
-        return JSON.parse(Buffer.from(answer.data).subarray(4).toString("utf8"))
+        return await frameOn(wire, sid)
       }
 
       const first = link()
@@ -504,6 +503,26 @@ describe("worker", () => {
     }
   }, 30_000)
 })
+
+/**
+ * The first whole frame of the terminal program's protocol a link carried on `sid`, however its bytes came split: the
+ * program writes a frame's length and its payload apart, so under load the length can come alone (0.0.135's and
+ * 0.0.141's suites).
+ */
+const frameOn = async (wire: ReturnType<typeof link>, sid: string) => {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const bytes = Buffer.concat(
+      wire.messages.flatMap((message) =>
+        message.type === "x-socket-data" && message.sid === sid ? [Buffer.from(message.data)] : [],
+      ),
+    )
+    if (bytes.length >= 4 && bytes.length >= bytes.readUInt32BE(0) + 4)
+      return JSON.parse(bytes.subarray(4, bytes.readUInt32BE(0) + 4).toString("utf8"))
+    await Bun.sleep(5)
+  }
+  throw new Error(`no whole frame on ${sid}`)
+}
 
 /** A request frame of the terminal program's protocol. */
 const ptyFrame = (value: unknown) => {

@@ -372,29 +372,42 @@ it.live("when the store thread dies, every statement fails within a second and t
   }).pipe(Effect.provide(Reactivity.layer)),
 )
 
+/** The idle store thread's measure, taken in a process of its own (fixture/store-idle.ts). */
+const idleMeasure = (file: string) =>
+  Effect.promise(async () => {
+    const child = Bun.spawn({
+      cmd: [process.execPath, path.join(import.meta.dir, "fixture", "store-idle.ts"), file],
+      stdout: "pipe",
+      stderr: "inherit",
+    })
+    const text = await new Response(child.stdout).text()
+    expect(await child.exited).toBe(0)
+    return JSON.parse(text) as { messages: number; cpuMillis: number; rows: unknown }
+  })
+
+// The CPU is the whole process's, both threads': a timer or a poll in either would show. It is taken in a process of
+// its own, since a test process that ran other tests before keeps their leftover work going (a full core run failed
+// this check that way, with 217 ms in the second).
 it.live("nothing runs while nothing is written", () =>
   Effect.gen(function* () {
+    const idle = yield* idleMeasure(yield* storeFile)
+    expect(idle.messages).toBe(0)
+    expect(idle.cpuMillis).toBeLessThan(100)
+    expect(idle.rows).toEqual([{ value: "one" }])
+  }),
+)
+
+it.live("the idle measure counts nothing of the test process's own work", () =>
+  Effect.gen(function* () {
     const file = yield* storeFile
-    const client = yield* StoreThread.make({ filename: file }, { onStop: () => {} })
-    yield* client`CREATE TABLE probe (value TEXT)`
-    yield* client`INSERT INTO probe VALUES ('one')`
-    const messages = { count: 0 }
-    const post = client.thread.postMessage.bind(client.thread)
-    client.thread.postMessage = (message: unknown) => {
-      messages.count++
-      post(message)
-    }
-    const count = () => messages.count++
-    client.thread.on("message", count)
-    const cpu = process.cpuUsage()
-    yield* Effect.sleep("1 second")
-    const used = process.cpuUsage(cpu)
-    client.thread.off("message", count)
-    expect(messages.count).toBe(0)
-    // The whole test process, both threads: a timer or a poll in either would show here.
-    expect((used.user + used.system) / 1_000).toBeLessThan(100)
-    expect(yield* client`SELECT value FROM probe`).toEqual([{ value: "one" }])
-  }).pipe(Effect.provide(Reactivity.layer)),
+    // Busy work in the test process, as an earlier test's leftover would be: about 60 % of a core.
+    const busy = setInterval(() => {
+      const until = performance.now() + 6
+      while (performance.now() < until);
+    }, 10)
+    const idle = yield* idleMeasure(file).pipe(Effect.ensuring(Effect.sync(() => clearInterval(busy))))
+    expect(idle.cpuMillis).toBeLessThan(100)
+  }),
 )
 
 it.live("the off-switch keeps the store on the main thread", () =>

@@ -224,6 +224,28 @@ describe("machine command", () => {
     60_000,
   )
 
+  // Seen in 0.0.141's full suites (19 Dec 2026): a command started as its link dropped failed "box is offline, command
+  // not sent", handed the link being dropped instead of waiting for the next as any call does.
+  it.live(
+    "runs a command started just as its link drops, once the link is back",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        yield* machine.command.set(machine.id, standIn(machine.root))
+        const environment = (yield* machine.command.environment(machine.id))!
+        yield* machine.command.ready(machine.id)
+        const link = yield* connectedAfter(machine.command, machine.id, 0)
+        yield* machine.command.drop(machine.id)
+        const output = yield* environment.spawner.string(
+          ChildProcess.make("sh", ["-c", "printf ran"], { cwd: machine.home }),
+        )
+        expect(output).toBe("ran")
+        expect(machine.command.state(machine.id)).toMatchObject({ _tag: "Connected" })
+        expect(machine.command.state(machine.id)!.since).toBeGreaterThan(link.since)
+      }),
+    60_000,
+  )
+
   it.live(
     "lets two services reach it as the same user, each keeping its link and its command through the other's reconnects",
     () =>

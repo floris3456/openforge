@@ -240,6 +240,9 @@ describe("worker", () => {
       /^\[waiting for admission: a slot is busy; 1 ahead\]\n\[admitted after [\d.]+ s\]\ndone$/,
     )
     expect(parked).toEqual([true])
+    // The worker tells the service the command's end as it exits, and closes its connection after: what the service
+    // heard is read once that close came (on a loaded host the process's exit reaches the wire first).
+    await fake.heardOf("closed")
     expect(fake.heard.slice(0, 3)).toEqual([
       {
         op: "ask",

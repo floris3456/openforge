@@ -106,6 +106,8 @@ interface Cpp {
   readonly release: () => void
   /** View reads in flight now, and at most. */
   readonly inflight: { now: number; most: number }
+  /** How long each `wake` event waits for its answer, in real ms (a CPP slow to answer). */
+  wakeDelay: number
   /**
    * The digests of the .env value sets this instance holds (workspace spec env-redaction, section 3), each `PUT`
    * to `/pacer/v1/redaction/env`; in memory only, so a fresh instance holds none.
@@ -151,6 +153,7 @@ const fakeCpp = (now: () => number) =>
           if ([...cpp.holds].some((prefix) => path.startsWith(prefix)))
             await new Promise<void>((resolve) => waiting.push(resolve))
           if (counted) cpp.inflight.now--
+          if (cpp.wakeDelay > 0 && text.includes('"type":"wake"')) await Bun.sleep(cpp.wakeDelay)
           if (failure === "plain") return new Response("404 page not found", { status: 404 })
           if (failure)
             return answer(
@@ -352,6 +355,7 @@ const fakeCpp = (now: () => number) =>
           for (const resolve of waiting.splice(0)) resolve()
         },
         inflight: { now: 0, most: 0 },
+        wakeDelay: 0,
         sets: new Set(),
         streams: () => controllers.size,
         notice: (event, data) => {
@@ -2479,31 +2483,38 @@ describe("PacerConnection chats", () => {
       return body.type === "wake" ? [body.at] : []
     })
   /**
-   * Moves the clock on by `ms`, a second at a time with real time between, CPP's heartbeat every 20 s keeping the stream
-   * open: a call under way is answered before its 10 s timeout passes on the test clock (on a loaded machine a jump of
-   * 20 s timed out a wake told, which was then told again).
+   * Moves the clock on by `ms`, 20 s at a time, CPP's heartbeat keeping the stream open; after each heartbeat, until
+   * the read of the wakes it asked for has taken in CPP's answers (the connection's own state, `wakes().reading`), so the
+   * clock never runs a call's timeout out while CPP answers, however slowly.
    */
   const passing = Effect.fnUntraced(function* (h: Harness, ms: number) {
-    for (let second = 1; second <= ms / 1_000; second++) {
-      yield* TestClock.adjust("1 second")
-      yield* TestClock.withLive(Effect.sleep("1 millis"))
-      if (second % 20 !== 0) continue
+    for (let left = ms; left > 0; left -= 20_000) {
+      yield* TestClock.adjust(Math.min(left, 20_000))
       yield* heartbeat(h)
-      // A read of the wakes the heartbeat started has its answers taken in before the clock goes on.
-      yield* settle
+      yield* readWakes(h)
     }
   })
+  /** Until no read of the wakes is due or under way. */
+  const readWakes = (h: Harness) => until("the wakes read", () => !Effect.runSync(h.connection.wakes()).reading)
+  /** The wake CPP was told for the chat, as the connection holds it. */
+  const toldNow = (h: Harness, sessionID: SessionID) =>
+    Effect.runSync(h.connection.wakes()).told.get(PacerSessionID.make(sessionID)) ?? null
   /** The wakes told, a wake told again at once (its answer timed out on the test clock) once. */
   const changes = (told: unknown[]) => told.filter((at, index) => index === 0 || at !== told[index - 1])
 
   // Seen 19 Dec 2026 (task fxycdep83769): a worker that blocked its step until a time and scheduled itself a wake for
   // it was called silent by the board watch. CPP counts a blocked step's worker with a wake ahead as watched.
+  /** The fake CPP's answer to each `wake` event takes this long (real ms); 0 in the suite. */
+  const WAKE_DELAY = 0
+
   it.effect(
     "tells CPP when its automations will next wake each chat, again when that changes, none once none is left, and all again after a reconnect",
     () =>
       Effect.gen(function* () {
         const h = yield* harness()
+        h.cpp.wakeDelay = WAKE_DELAY
         yield* online(h)
+        yield* readWakes(h)
         const [worker, other] = yield* Effect.forEach([0, 1], () => chat(h))
         const now = yield* Clock.currentTimeMillis
         const due = now + 6 * 3_600_000
@@ -2514,17 +2525,16 @@ describe("PacerConnection chats", () => {
         yield* automation(h, "aut_ended", worker, null, "done")
         yield* automation(h, "aut_child", { subagent: "general" }, due - 60_000)
         yield* automation(h, "aut_watch", other, null)
+        // Learnt: told once, and held as told.
         yield* passing(h, PacerWakes.POLL_MS)
-        yield* until("told", () => wakesTold(h, worker).length >= 1)
-        yield* passing(h, PacerWakes.POLL_MS)
-        expect(changes(wakesTold(h, worker))).toEqual([due])
+        expect(wakesTold(h, worker)).toEqual([due])
+        expect(toldNow(h, worker)).toBe(due)
         expect(wakesTold(h, other)).toEqual([])
-
         // Unchanged: not told again, however many reads.
-        const told = wakesTold(h, worker).length
         yield* passing(h, 3 * PacerWakes.POLL_MS)
-        expect(wakesTold(h, worker)).toHaveLength(told)
-        // The first ran its last: the next is told; then none is left.
+        expect(wakesTold(h, worker)).toEqual([due])
+
+        // The first ran its last: the next is told; then none is left, and CPP is told so.
         yield* h.database.db
           .update(AutomationTable)
           .set({ status: "done", next_due_at: null })
@@ -2532,27 +2542,26 @@ describe("PacerConnection chats", () => {
           .run()
           .pipe(Effect.orDie)
         yield* passing(h, PacerWakes.POLL_MS)
-        yield* until("the next", () => changes(wakesTold(h, worker)).length === 2)
+        expect(toldNow(h, worker)).toBe(due + 3_600_000)
         yield* h.database.db
           .delete(AutomationTable)
           .where(eq(AutomationTable.id, "aut_later" as never))
           .run()
           .pipe(Effect.orDie)
         yield* passing(h, PacerWakes.POLL_MS)
-        yield* until("none", () => changes(wakesTold(h, worker)).length === 3)
+        expect(toldNow(h, worker)).toBeNull()
         expect(changes(wakesTold(h, worker))).toEqual([due, due + 3_600_000, null])
 
         // A CPP connected again may have restarted, its memory gone: each wake is told again at once.
         yield* automation(h, "aut_again", other, due)
         yield* passing(h, PacerWakes.POLL_MS)
-        yield* until("the other's", () => wakesTold(h, other).length >= 1)
-        yield* settle
-        const before = wakesTold(h, other).length
+        expect(wakesTold(h, other)).toEqual([due])
         const states = seen(h, "/pacer/v1/state").length
         h.cpp.end()
         yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
-        yield* until("told again", () => wakesTold(h, other).length > before)
-        expect(wakesTold(h, other).at(-1)).toBe(due)
+        yield* readWakes(h)
+        expect(wakesTold(h, other)).toEqual([due, due])
+        expect(toldNow(h, other)).toBe(due)
         expect(changes(wakesTold(h, worker))).toEqual([due, due + 3_600_000, null])
       }),
   )
@@ -2560,6 +2569,7 @@ describe("PacerConnection chats", () => {
   it.effect("asks a CPP that refuses the wake events once per connection", () =>
     Effect.gen(function* () {
       const h = yield* harness()
+      h.cpp.wakeDelay = WAKE_DELAY
       // CPP before the wake events (2026-12-19).
       h.cpp.events = [
         "closed",
@@ -2573,27 +2583,24 @@ describe("PacerConnection chats", () => {
         "tool_calls",
       ]
       yield* online(h)
+      yield* readWakes(h)
       const [first, second] = yield* Effect.forEach([0, 1], () => chat(h))
       const due = (yield* Clock.currentTimeMillis) + 3_600_000
       yield* automation(h, "aut_first", first, due)
       yield* automation(h, "aut_second", second, due)
-      yield* passing(h, PacerWakes.POLL_MS)
       const asked = () => wakesTold(h, first).length + wakesTold(h, second).length
-      yield* until("asked", () => asked() >= 1)
       yield* passing(h, PacerWakes.POLL_MS)
-      // Refused: asked no more on this connection, however many reads (once more only if an answer timed out).
-      const once = asked()
-      expect(once).toBeLessThanOrEqual(2)
+      expect(asked()).toBe(1)
+      expect(Effect.runSync(h.connection.wakes()).taken).toBe(false)
       yield* passing(h, 3 * PacerWakes.POLL_MS)
-      expect(asked()).toBe(once)
+      expect(asked()).toBe(1)
       const states = seen(h, "/pacer/v1/state").length
       h.cpp.end()
       yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
-      yield* until("asked again", () => asked() > once)
-      yield* passing(h, PacerWakes.POLL_MS)
-      const again = asked()
-      yield* passing(h, 3 * PacerWakes.POLL_MS)
-      expect(asked()).toBe(again)
+      yield* readWakes(h)
+      expect(asked()).toBe(2)
+      yield* passing(h, 2 * PacerWakes.POLL_MS)
+      expect(asked()).toBe(2)
     }),
   )
 

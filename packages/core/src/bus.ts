@@ -113,6 +113,11 @@ export interface PublishOptions<E = never> {
    * A failure rolls back the transaction, publishes nothing and surfaces from `publish`.
    */
   readonly commit?: (seq: number) => Effect.Effect<void, E>
+  /**
+   * openforge: a condition the new durable event is published on, checked in its transaction before its projectors run:
+   * a failure rolls back the transaction, publishes nothing and surfaces from `publish`. `publish` only.
+   */
+  readonly check?: (seq: number) => Effect.Effect<void, E>
 }
 
 export type PublishInput<D extends Event.DurableDefinition = Event.DurableDefinition, E = never> = readonly [
@@ -314,6 +319,7 @@ export function configured(options?: Options) {
             readonly strictOwner?: boolean
           },
           commit?: (seq: number) => Effect.Effect<void, E>,
+          check?: (seq: number) => Effect.Effect<void, E>,
         ) {
           return Effect.gen(function* () {
             const durable = definition.durable
@@ -330,8 +336,9 @@ export function configured(options?: Options) {
             const list = projectors.get(versionedType(definition.type, durable.version)) ?? []
             // openforge (task evak8bv5tsq2): a new event whose commit hook, if any, only writes the store goes to a
             // store thread whole; one it declines (its projectors aren't all there) or fails runs here, as before.
-            const steps = commit ? StoredCommit.stepsOf(commit as StoredCommit.Hook) : undefined
-            const remote = input || (commit && !steps) ? undefined : EventCall.of(db.$client)
+            const steps = commit ? StoredCommit.stepsOf(commit) : undefined
+            const checks = check ? StoredCommit.stepsOf(check) : undefined
+            const remote = input || (commit && !steps) || (check && !checks) ? undefined : EventCall.of(db.$client)
             return yield* Effect.uninterruptible(
               Effect.gen(function* () {
                 const sent =
@@ -349,6 +356,7 @@ export function configured(options?: Options) {
                           persist,
                           projectors: list.length,
                           ...(steps ? { commit: steps } : {}),
+                          ...(checks ? { check: checks } : {}),
                         })
                         if (seq === undefined) return undefined
                         const durableEvent = { ...event, durable: envelope(aggregateID, seq, durable.version) }
@@ -369,6 +377,7 @@ export function configured(options?: Options) {
                           projectors: list,
                           prepareRoutes,
                           ...(commit ? { commit } : {}),
+                          ...(check ? { check } : {}),
                         }),
                       { behavior: "immediate" },
                     )
@@ -391,9 +400,10 @@ export function configured(options?: Options) {
           definition: D,
           event: Event.Payload<D>,
           commit?: PublishOptions<E>["commit"],
+          check?: PublishOptions<E>["check"],
         ) {
           return Effect.gen(function* () {
-            if (!definition.durable && commit)
+            if (!definition.durable && (commit || check))
               return yield* Effect.die(
                 new InvalidDurableEventError({
                   type: event.type,
@@ -403,12 +413,18 @@ export function configured(options?: Options) {
             if (definition.durable) {
               const aggregateID = (event.data as Record<string, unknown>)[definition.durable.aggregate]
               if (typeof aggregateID !== "string")
-                return yield* commitDurableEvent(definition, event as Event.Payload, undefined, commit).pipe(
+                return yield* commitDurableEvent(definition, event as Event.Payload, undefined, commit, check).pipe(
                   Effect.as(event),
                 )
               return yield* durableLocks.withLock(aggregateID)(
                 Effect.gen(function* () {
-                  const committed = yield* commitDurableEvent(definition, event as Event.Payload, undefined, commit)
+                  const committed = yield* commitDurableEvent(
+                    definition,
+                    event as Event.Payload,
+                    undefined,
+                    commit,
+                    check,
+                  )
                   if (!committed) return event
                   event = committed.event as Event.Payload<D>
                   yield* notify(event as Event.Payload, true)
@@ -474,7 +490,7 @@ export function configured(options?: Options) {
         ) {
           return Effect.gen(function* () {
             const event = (yield* makePayload(definition, data, options)) as Event.Payload<D>
-            return yield* publishEvent(definition, event, options?.commit)
+            return yield* publishEvent(definition, event, options?.commit, options?.check)
           })
         }
 
@@ -482,6 +498,10 @@ export function configured(options?: Options) {
           return Effect.gen(function* () {
             const payloads = yield* Effect.forEach(events, ([definition, data, options]) =>
               Effect.gen(function* () {
+                if (options?.check)
+                  return yield* Effect.die(
+                    new InvalidDurableEventError({ type: definition.type, message: "A check is for publish only" }),
+                  )
                 const aggregateID = yield* requireAggregateID(definition.type, definition.durable.aggregate, data)
                 return {
                   definition,

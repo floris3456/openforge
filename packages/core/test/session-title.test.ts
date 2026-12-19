@@ -17,6 +17,7 @@ import { OpenAIChat, OpenAIResponses } from "@opencode/ai/protocols"
 import { Agent } from "@opencode/core/agent"
 import { Database } from "@opencode/core/database/database"
 import type { StoreThread } from "@opencode/core/database/store-thread"
+import type { EventCall } from "@opencode/core/event/store-call"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { llmClient } from "@opencode/core/effect/app-node-platform"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -266,10 +267,10 @@ onStoreFile.effect("renames a new session when its database runs on the store th
   }),
 )
 
-// The session's next event lands just after the title reads the session's latest event: a turn's event must not cost
-// the title, and a rename must still win over it.
-for (const meanwhile of ["a turn's event", "a rename"] as const)
-  onStoreFile.effect(`applies a generated title after ${meanwhile} published while it is applied`, () =>
+// Once the title is named, other events of the session arrive while it is applied: a turn's events, one with each
+// message the store's thread gets, must not cost the title, and a rename must still win over it.
+for (const meanwhile of ["a turn's events", "a rename"] as const)
+  onStoreFile.effect(`applies a generated title while ${meanwhile} arrive`, () =>
     Effect.gen(function* () {
       yield* enableTitleAgent
       const sessionID = Session.ID.make(`ses_title_meanwhile_${meanwhile === "a rename" ? "rename" : "turn"}`)
@@ -277,34 +278,41 @@ for (const meanwhile of ["a turn's event", "a rename"] as const)
       yield* prompt(sessionID, "Help me debug the failing build")
       const { db } = yield* Database.Service
       const bus = yield* Bus.Service
-      const event: Effect.Effect<unknown> =
-        meanwhile === "a rename"
-          ? bus.publish(SessionEvent.Renamed, { sessionID, title: "Manual title" })
-          : bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })
+      const named = { done: false }
+      titleStream = () => successfulTitle().pipe(Stream.ensuring(Effect.sync(() => (named.done = true))))
       const thread = (db.$client as StoreThread.Client).thread
       const post = thread.postMessage
       const published: Array<Fiber.Fiber<unknown>> = []
+      const sent: Array<string> = []
       thread.postMessage = (...args: Parameters<typeof post>) => {
-        const sent = post.apply(thread, args)
+        const result = post.apply(thread, args)
         const message = args[0] as unknown
-        if (
-          published.length === 0 &&
-          Array.isArray(message) &&
-          /^select "seq" from "event_sequence"/.test(String(message[0]))
+        sent.push(
+          Array.isArray(message) ? String(message[0]) : `event ${(message as { event?: EventCall.Call })?.event?.type}`,
         )
-          published.push(Effect.runFork(event))
-        return sent
+        if (named.done && meanwhile === "a turn's events" && published.length < 20)
+          published.push(
+            Effect.runFork(bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })),
+          )
+        if (named.done && meanwhile === "a rename" && published.length === 0)
+          published.push(Effect.runFork(bus.publish(SessionEvent.Renamed, { sessionID, title: "Manual title" })))
+        return result
       }
       yield* (yield* SessionTitle.Service)
         .generate(sessionID)
         .pipe(Effect.ensuring(Effect.sync(() => (thread.postMessage = post))))
-      expect(published).toHaveLength(1)
-      yield* Fiber.join(published[0]!)
+      yield* Effect.forEach(published, Fiber.join, { discard: true })
 
       expect(requests).toHaveLength(1)
+      expect(published.length).toBeGreaterThan(0)
       expect((yield* (yield* SessionStore.Service).get(sessionID))?.title).toBe(
         meanwhile === "a rename" ? "Manual title" : "Generated Title",
       )
+      // The rename and its check went to the store's thread whole.
+      if (meanwhile === "a turn's events") {
+        expect(sent).toContain("event session.renamed.1")
+        expect(sent.filter((sql) => sql.startsWith('update "session_v2" set "title"'))).toEqual([])
+      }
     }),
   )
 

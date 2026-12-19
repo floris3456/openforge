@@ -89,6 +89,7 @@ export const load = async (
                 projectors: list!,
                 prepareRoutes: () => Effect.void,
                 ...(call.commit ? { commit: () => StoredCommit.run(db, call.commit!) } : {}),
+                ...(call.check ? { check: () => StoredCommit.run(db, call.check!) } : {}),
               }),
             { behavior: "immediate" },
           )

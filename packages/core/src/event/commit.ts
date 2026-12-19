@@ -39,6 +39,8 @@ export const run = <E, R>(
     readonly projectors: ReadonlyArray<Subscriber>
     readonly prepareRoutes: (events: readonly Event.Payload[]) => Effect.Effect<R>
     readonly commit?: (seq: number) => Effect.Effect<void, E>
+    /** The condition the event is published on: checked before its projectors run. */
+    readonly check?: (seq: number) => Effect.Effect<void, E>
   },
 ) =>
   Effect.gen(function* () {
@@ -139,6 +141,7 @@ export const run = <E, R>(
       ...event,
       durable: { aggregateID, seq, version: durable.version },
     } as Event.Payload
+    if (args.check) yield* args.check(seq)
     const route = yield* args.prepareRoutes([committed])
     for (const projector of args.projectors) {
       yield* projector(committed)

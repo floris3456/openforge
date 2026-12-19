@@ -10,7 +10,7 @@ import { SessionTable } from "./sql.js"
 
 // openforge (task evak8bv5tsq2): the commit hooks of a turn's own events that only write the store, as named steps:
 // the execution claim, its release and the records a restart would have continued from. SessionStore and
-// SessionContinuity run the same bodies.
+// SessionContinuity run the same bodies. Also the check a generated title is published on: the title it replaces.
 
 type Db = Database.Interface["db"]
 
@@ -46,6 +46,27 @@ export const clearBody = (db: Db, sessionID: SessionSchema.ID) =>
     { discard: true },
   ).pipe(Effect.orDie)
 
+/** The session's title as the transaction sees it; null when the session is gone. */
+export const titleOf = (db: Db, sessionID: SessionSchema.ID) =>
+  db
+    .select({ title: SessionTable.title })
+    .from(SessionTable)
+    .where(eq(SessionTable.id, sessionID))
+    .get()
+    .pipe(
+      Effect.orDie,
+      Effect.map((row) => (row ? (row.title ?? undefined) : null)),
+    )
+
+/** Fails when the session's title is no longer `title` (undefined: none yet). */
+export const titleIsBody = (db: Db, sessionID: SessionSchema.ID, title: string | undefined) =>
+  titleOf(db, sessionID).pipe(
+    Effect.flatMap((current) =>
+      current === title ? Effect.void : Effect.die(new Error(`the title of ${sessionID} changed`)),
+    ),
+  )
+
 export const claim = StoredCommit.define("session.claim", claimBody)
 export const release = StoredCommit.define("session.release", releaseBody)
 export const clear = StoredCommit.define("session.continuity.clear", clearBody)
+export const titleIs = StoredCommit.define("session.title.is", titleIsBody)

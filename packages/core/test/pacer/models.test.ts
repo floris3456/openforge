@@ -540,6 +540,7 @@ describe("PacerModels", () => {
             summary: false,
             tools: false,
             goals: false,
+            callTimes: false,
             later: false,
             reviewItems: false,
             itemRead: false,
@@ -590,6 +591,10 @@ describe("PacerModels", () => {
         expect((yield* told({ ...block, embedding: null, tools: true }))?.pacer?.memory).toMatchObject({ tools: true })
         // A server with goals and active time says so.
         expect((yield* told({ ...block, embedding: null, goals: true }))?.pacer?.memory).toMatchObject({ goals: true })
+        // A server that keeps tool calls' own times says so.
+        expect((yield* told({ ...block, embedding: null, call_times: true }))?.pacer?.memory).toMatchObject({
+          callTimes: true,
+        })
         // A server with the task system's later items says so.
         expect((yield* told({ ...block, embedding: null, later: true }))?.pacer?.memory).toMatchObject({
           goals: false,

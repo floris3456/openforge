@@ -25,6 +25,7 @@ import { Bus } from "./bus.js"
 import { PendingRequestTable, SessionRestTable } from "./continuity/sql.js"
 import { Database } from "./database/database.js"
 import { KV } from "./kv.js"
+import { SessionStoreCommits } from "./session/store-commits.js"
 import { SessionMessage } from "./session/message.js"
 import { SessionSchema } from "./session/schema.js"
 
@@ -611,18 +612,7 @@ export const layer = (options: Options = {}) =>
           { discard: true },
         ).pipe(Effect.orDie)
 
-      const clear: Interface["clear"] = (sessionID) =>
-        Effect.all(
-          [
-            db.delete(SessionRestTable).where(eq(SessionRestTable.session_id, sessionID)).run(),
-            // An open question outlives the turn that asked it.
-            db
-              .delete(PendingRequestTable)
-              .where(and(eq(PendingRequestTable.session_id, sessionID), ne(PendingRequestTable.kind, "question")))
-              .run(),
-          ],
-          { discard: true },
-        ).pipe(Effect.orDie)
+      const clear: Interface["clear"] = (sessionID) => SessionStoreCommits.clearBody(db, sessionID)
 
       const requests: Interface["requests"] = {
         add: (request) =>

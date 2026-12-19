@@ -2,11 +2,12 @@ export * as StoreThread from "./store-thread.js"
 
 import { receiveMessageOnPort, type Worker } from "node:worker_threads"
 import type { SqliteClient } from "@effect/sql-sqlite-bun"
-import { Context, Duration, Effect, type Fiber, Layer, Semaphore, Stream } from "effect"
+import { Context, Duration, Effect, type Fiber, Layer, Option, Semaphore, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient, Statement } from "effect/sql"
 import type { SqlConnection } from "effect/sql"
 import { classifySqliteError, ConnectionError, SqlError } from "effect/sql/SqlError"
+import { EventCall } from "../event/store-call.js"
 import {
   type Answer,
   type Failure,
@@ -131,7 +132,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       count.sent = (count.sent + 1) | 0
       const slot: Slot = { number: count.sent }
       if (sent.push(slot) === 1) answers.ref()
-      if (state.begin === undefined) thread.postMessage(request)
+      if (state.begin === undefined || "event" in request) thread.postMessage(request)
       else {
         thread.postMessage([request[0], request[1], request[2], state.begin] satisfies Request)
         state.begin = undefined
@@ -161,13 +162,14 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     }
     // The statement's rows: at once when its answer came within SYNC_WAIT_MS, as nearly always; else once it comes,
     // waited for whatever interrupts the fiber, as a synchronous statement was.
-    const rowsOf = (slot: Slot, operation: string) => {
+    const rowsOf = (slot: Slot, operation: string) => replyOf(slot, (reply) => outcome(reply, operation))
+    const replyOf = <A, E>(slot: Slot, decide: (reply: Answer) => Effect.Effect<A, E>) => {
       if (!slot.reply && !state.stopped) awaitBriefly(slot)
-      if (slot.reply) return outcome(slot.reply, operation)
+      if (slot.reply) return decide(slot.reply)
       return Effect.uninterruptible(
-        Effect.callback<Array<any>, SqlError>((resume) => {
-          if (slot.reply) return resume(outcome(slot.reply, operation))
-          slot.resume = (reply) => resume(outcome(reply, operation))
+        Effect.callback<A, E>((resume) => {
+          if (slot.reply) return resume(decide(slot.reply))
+          slot.resume = (reply) => resume(decide(reply))
           if (watching.on) return
           watching.on = true
           setTimeout(watch, 1, 2).unref()
@@ -222,6 +224,32 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
           )
       })
 
+    // openforge (task evak8bv5tsq2): an event sent whole goes as a statement of its own does, once no transaction holds
+    // the connection; a fiber in a transaction of its own keeps its events in that transaction, statement by statement.
+    // An event the thread declined, or didn't commit, gives no sequence: the main thread then runs it statement by
+    // statement, and it fails as it always did.
+    const eventOutcome = (reply: Answer) => Effect.succeed(reply[0]?.[0] as number | undefined)
+    const events = (client: SqlClient.SqlClient): EventCall.Runner => ({
+      available: Effect.withFiber((fiber) =>
+        Effect.succeed(!state.stopped && Option.isNone(Context.getOption(fiber.context, client.transactionService))),
+      ),
+      run: (call) =>
+        Effect.suspend(() => {
+          const slot: { sent?: Slot } = {}
+          return permit
+            .withPermit(
+              Effect.sync(() => {
+                if (!state.stopped) slot.sent = send({ event: call })
+              }),
+            )
+            .pipe(
+              Effect.andThen(
+                Effect.suspend(() => (slot.sent ? replyOf(slot.sent, eventOutcome) : Effect.succeed(undefined))),
+              ),
+            )
+        }),
+    })
+
     const connectionOf = (run: typeof held): SqlConnection.Connection => {
       const connection: SqlConnection.Connection = {
         execute: (sql, params, transformRows) => {
@@ -259,7 +287,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
         ? Statement.defaultTransforms(config.transformResultNames).array
         : undefined,
     })
-    return Object.assign(client, { thread }) satisfies Client
+    return EventCall.offer(Object.assign(client, { thread }), events(client)) satisfies Client
   })
 
 export const layer = (

@@ -10,6 +10,8 @@ import type { SessionSchema } from "../schema.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 import { SubagentNote } from "./subagent-note.js"
+import { StoredCommit } from "../../event/stored-commit.js"
+import { SessionStoreCommits } from "../store-commits.js"
 
 export type Outcome =
   | { readonly type: "succeeded" }
@@ -164,12 +166,12 @@ export const make = (deps: Deps) => {
     periods.delete(sessionID)
     const jobState = yield* deps.jobs.prepareSubagentReport(sessionID, period?.boundGeneration)
     // openforge: a foreground subagent call takes the answer itself.
-    if (jobState.mode === "foreground") return { commit: () => deps.store.release(sessionID), deliver: Effect.void }
+    if (jobState.mode === "foreground") return { commit: released(deps, sessionID), deliver: Effect.void }
     const initial = yield* deps.store.get(sessionID)
     // An automation run's child finishes quietly; only a follow-up the parent sent through a Job reports back.
     if ((!initial?.parentID || Automation.isRunSession(sessionID)) && jobState.mode === "none") {
       return {
-        commit: () => deps.store.release(sessionID),
+        commit: released(deps, sessionID),
         deliver: Effect.void,
       }
     }
@@ -250,3 +252,7 @@ export const make = (deps: Deps) => {
 
   return { started, clear, prepare }
 }
+
+// openforge (task evak8bv5tsq2): a settlement that only releases the claim is a store-only step an event's thread runs.
+const released = (deps: Deps, sessionID: SessionSchema.ID) =>
+  StoredCommit.make([SessionStoreCommits.release(sessionID)], () => deps.store.release(sessionID))

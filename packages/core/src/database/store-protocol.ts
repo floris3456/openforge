@@ -1,4 +1,5 @@
 import type { MessagePort } from "node:worker_threads"
+import type { EventCall } from "../event/store-call.js"
 
 // openforge (spec database-off-main-thread): what the service and its store thread (store-worker.ts) send each other.
 // A module of its own, since importing the thread's module runs it.
@@ -19,9 +20,11 @@ export type Start = {
 /**
  * A statement, as an array since Bun copies one between threads faster than an object: its SQL, its parameters, and
  * VALUES (rows as arrays) and SAFE_INTEGERS or'ed; and the BEGIN of a transaction that starts with it, run first. A
- * BEGIN that fails is the statement's failure, and the statement doesn't run. `null` closes the store.
+ * BEGIN that fails is the statement's failure, and the statement doesn't run. `null` closes the store. An event sent
+ * whole (EventCall) runs its own transaction; its answer's rows are its sequence, or none when nothing was committed.
  */
 export type Request =
+  | { readonly event: EventCall.Call }
   | readonly [sql: string, params: ReadonlyArray<unknown>, flags: number, begin?: string]
   | null
 

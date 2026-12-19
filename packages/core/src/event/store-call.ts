@@ -1,0 +1,41 @@
+export * as EventCall from "./store-call.js"
+
+import type { Effect } from "effect"
+import type { StoredCommit } from "./stored-commit.js"
+
+// openforge (task evak8bv5tsq2): a durable event sent whole to a store that runs its statements on a thread of its own
+// (store-thread.ts): the thread runs the event's transaction (EventCommit.run) with its projectors, in one round trip
+// instead of one for each statement. Bus.publish sends an event this way when its store offers it.
+
+/** A new event of this process, as the store's thread gets it: its versioned type, its data encoded by its schema. */
+export interface Call {
+  readonly type: string
+  readonly id: string
+  readonly created: number
+  readonly location?: unknown
+  readonly metadata?: Record<string, unknown>
+  readonly data: unknown
+  readonly aggregateID: string
+  readonly persist: boolean
+  /** How many projectors it has here: the thread declines it when it has another number. */
+  readonly projectors: number
+  /** Its commit hook's store-only steps (StoredCommit). */
+  readonly commit?: ReadonlyArray<StoredCommit.Step>
+}
+
+export interface Runner {
+  /** Whether the calling fiber may send an event: not while it holds a transaction of its own. */
+  readonly available: Effect.Effect<boolean>
+  /**
+   * The event's sequence, once its transaction committed; undefined when the thread declined it or its transaction
+   * failed and was rolled back: nothing of it was written, and the caller runs it itself, as before.
+   */
+  readonly run: (call: Call) => Effect.Effect<number | undefined>
+}
+
+const key = Symbol.for("@openforge/EventCall")
+
+/** The runner of a store's SQL client, when the store offers one. */
+export const of = (client: object): Runner | undefined => (client as { [key]?: Runner })[key]
+
+export const offer = <C extends object>(client: C, runner: Runner): C => Object.assign(client, { [key]: runner })

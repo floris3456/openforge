@@ -2,6 +2,7 @@ import { parentPort, workerData } from "node:worker_threads"
 import { constants, Database, SQLiteError } from "bun:sqlite"
 // Sets how many statements the connection keeps prepared, as on the main thread.
 import "./sqlite.bun.js"
+import type { Events } from "./store-events.js"
 import {
   type Answer,
   type Failure,
@@ -24,16 +25,35 @@ if (port) {
   const post = (reply: Reply) => port.postMessage(reply)
   const db = open(start, post)
   if (db) {
-    port.on("message", (request: Request) => {
+    // openforge (task evak8bv5tsq2): the first event sent whole loads what runs it (store-events.ts); the messages
+    // that come meanwhile wait behind it, in order.
+    const events: { loaded?: Events; loading?: Array<Request> } = {}
+    const handle = (request: Request) => {
       if (request === null) {
         db.close()
         start.answers.close()
         port.close()
         return
       }
-      start.answers.postMessage(run(db, request))
+      const answer = "event" in request ? events.loaded!.run(request.event) : run(db, request)
+      start.answers.postMessage(answer)
       Atomics.add(start.answered, 0, 1)
       Atomics.notify(start.answered, 0)
+    }
+    port.on("message", (request: Request) => {
+      if (events.loading) return void events.loading.push(request)
+      if (request === null || !("event" in request) || events.loaded) return handle(request)
+      events.loading = [request]
+      void import("./store-events.js")
+        .then((module) => module.load(db, start.filename, (sql, params, flags) => execute(db, sql, params, flags)))
+        // Without what runs them, every event is declined: the main thread runs each itself.
+        .catch((): Events => ({ run: () => [[], false] }))
+        .then((loaded) => {
+          events.loaded = loaded
+          const waiting = events.loading!
+          events.loading = undefined
+          for (const next of waiting) handle(next)
+        })
     })
     post({ _tag: "Ready" })
   }
@@ -43,15 +63,19 @@ if (port) {
   }
 }
 
-function run(db: Database, request: NonNullable<Request>): Answer {
+function execute(db: Database, sql: string, params: ReadonlyArray<unknown>, flags: number): Array<unknown> {
+  const statement = db.query(sql)
+  // @ts-ignore bun-types lacks safeIntegers, as in @effect/sql-sqlite-bun
+  statement.safeIntegers((flags & SAFE_INTEGERS) !== 0)
+  return (
+    ((flags & VALUES) !== 0 ? statement.values(...(params as never[])) : statement.all(...(params as never[]))) ?? []
+  )
+}
+
+function run(db: Database, request: readonly [string, ReadonlyArray<unknown>, number, string?]): Answer {
   try {
     if (request[3] !== undefined) db.run(request[3])
-    const statement = db.query(request[0])
-    // @ts-ignore bun-types lacks safeIntegers, as in @effect/sql-sqlite-bun
-    statement.safeIntegers((request[2] & SAFE_INTEGERS) !== 0)
-    const params = request[1] as never[]
-    const rows = ((request[2] & VALUES) !== 0 ? statement.values(...params) : statement.all(...params)) ?? []
-    return [rows, db.inTransaction]
+    return [execute(db, request[0], request[1], request[2]), db.inTransaction]
   } catch (cause) {
     return [null, db.inTransaction, failure(cause)]
   }

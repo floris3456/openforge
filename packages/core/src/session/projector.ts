@@ -903,7 +903,8 @@ function projectIdle(
   })
 }
 
-const layer = Layer.effectDiscard(
+// openforge (task evak8bv5tsq2): exported for the store thread, which runs the projectors of an event sent to it whole.
+export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const db = (yield* Database.Service).db

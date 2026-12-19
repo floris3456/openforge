@@ -2,6 +2,8 @@ export * as SessionExecution from "./execution.js"
 
 import { Cause, Context, Effect, Exit, Layer, Option } from "effect"
 import { Bus } from "../bus.js"
+import { StoredCommit } from "../event/stored-commit.js"
+import { SessionStoreCommits } from "./store-commits.js"
 import { SessionContinuity } from "../continuity.js"
 import { SubagentEnded } from "./subagent-ended.js"
 import { CodeModeJob } from "../codemode/job.js"
@@ -69,7 +71,10 @@ export function terminal(exit: Exit.Exit<void, SessionRunner.RunError>, reason?:
 /** A terminal's commit: it releases the claim and drops the records a restart would have continued from. */
 export const release =
   (store: SessionStore.Interface, continuity: SessionContinuity.Interface) => (sessionID: SessionSchema.ID) => ({
-    commit: () => store.release(sessionID).pipe(Effect.andThen(continuity.clear(sessionID))),
+    // openforge (task evak8bv5tsq2): store-only steps, which an event's thread runs too.
+    commit: StoredCommit.make([SessionStoreCommits.release(sessionID), SessionStoreCommits.clear(sessionID)], () =>
+      store.release(sessionID).pipe(Effect.andThen(continuity.clear(sessionID))),
+    ),
   })
 
 /** Process-local execution: drains run in this process using the selected instance. */
@@ -105,7 +110,7 @@ export const layer = Layer.effect(
     // terminal is the signature of a process that died without teardown (crash, SIGKILL, eviction);
     // recovery is a property of the database, never of a shutdown hook that may not run.
     const claimOnCommit = (sessionID: SessionSchema.ID) => ({
-      commit: () => store.claim(sessionID),
+      commit: StoredCommit.make([SessionStoreCommits.claim(sessionID)], () => store.claim(sessionID)),
     })
     // The report coordinator is built first so the run coordinator's hooks can use it, while its
     // wake and draining dependencies bind late to the coordinator the hooks belong to.
@@ -212,9 +217,15 @@ export const layer = Layer.effect(
               outcome.type === "interrupted" && stopped ? { ...outcome, parent: true } : outcome,
             )
             if (outcome.type === "interrupted") yield* jobs.cancel(sessionID)
-            yield* publishTerminal(bus, sessionID, outcome, () =>
+            yield* publishTerminal(
+              bus,
+              sessionID,
+              outcome,
               // openforge: a terminal also drops the records a restart would have continued from.
-              settlement.commit().pipe(Effect.andThen(continuity.clear(sessionID))),
+              StoredCommit.then(
+                settlement.commit,
+                StoredCommit.make([SessionStoreCommits.clear(sessionID)], () => continuity.clear(sessionID)),
+              ),
             )
             // Post-commit delivery is best effort: a retained outbox marker is recovered on the
             // next restart, and a delivery defect must not fail the settled hook.

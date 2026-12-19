@@ -766,6 +766,27 @@ const ahead = Effect.fnUntraced(function* (what: string, ok: () => boolean) {
   }
   if (!ok()) return yield* Effect.die(new Error(`never happened: ${what}`))
 })
+/**
+ * Until the connection has no chat's work and no read of the wakes queued or under way (`busy`): its calls to CPP are
+ * answered and taken in, so moving the test clock on runs no call's timeout out, however slowly CPP answers.
+ */
+const idle = (h: Harness) => until("the connection idle", () => !Effect.runSync(h.connection.busy()))
+/**
+ * Moves the test clock on by `ms` as the program lives it, CPP's heartbeat at every `beat` and at the end keeping the
+ * stream open: in steps shorter than a call's timeout, each once the connection is idle. A call its timers start within
+ * a step is answered before the next, so no jump runs a call's timeout out, however slowly CPP answers.
+ */
+const elapse = Effect.fnUntraced(function* (h: Harness, ms: number, beat = 20_000) {
+  const step = PacerHttp.TIMEOUT_MS / 2
+  for (let gone = 0; gone < ms; ) {
+    yield* idle(h)
+    const next = Math.min(ms, gone + step, (Math.floor(gone / beat) + 1) * beat)
+    yield* TestClock.adjust(next - gone)
+    gone = next
+    if (gone % beat === 0 || gone === ms) yield* heartbeat(h)
+  }
+  yield* idle(h)
+})
 /** Lets real work already under way finish. */
 const settle = TestClock.withLive(Effect.sleep("30 millis"))
 
@@ -2482,20 +2503,6 @@ describe("PacerConnection chats", () => {
       const body = item.body as Json
       return body.type === "wake" ? [body.at] : []
     })
-  /**
-   * Moves the clock on by `ms`, 20 s at a time, CPP's heartbeat keeping the stream open; after each heartbeat, until
-   * the read of the wakes it asked for has taken in CPP's answers (the connection's own state, `wakes().reading`), so the
-   * clock never runs a call's timeout out while CPP answers, however slowly.
-   */
-  const passing = Effect.fnUntraced(function* (h: Harness, ms: number) {
-    for (let left = ms; left > 0; left -= 20_000) {
-      yield* TestClock.adjust(Math.min(left, 20_000))
-      yield* heartbeat(h)
-      yield* readWakes(h)
-    }
-  })
-  /** Until no read of the wakes is due or under way. */
-  const readWakes = (h: Harness) => until("the wakes read", () => !Effect.runSync(h.connection.wakes()).reading)
   /** The wake CPP was told for the chat, as the connection holds it. */
   const toldNow = (h: Harness, sessionID: SessionID) =>
     Effect.runSync(h.connection.wakes()).told.get(PacerSessionID.make(sessionID)) ?? null
@@ -2514,7 +2521,7 @@ describe("PacerConnection chats", () => {
         const h = yield* harness()
         h.cpp.wakeDelay = WAKE_DELAY
         yield* online(h)
-        yield* readWakes(h)
+        yield* idle(h)
         const [worker, other] = yield* Effect.forEach([0, 1], () => chat(h))
         const now = yield* Clock.currentTimeMillis
         const due = now + 6 * 3_600_000
@@ -2526,12 +2533,12 @@ describe("PacerConnection chats", () => {
         yield* automation(h, "aut_child", { subagent: "general" }, due - 60_000)
         yield* automation(h, "aut_watch", other, null)
         // Learnt: told once, and held as told.
-        yield* passing(h, PacerWakes.POLL_MS)
+        yield* elapse(h, PacerWakes.POLL_MS)
         expect(wakesTold(h, worker)).toEqual([due])
         expect(toldNow(h, worker)).toBe(due)
         expect(wakesTold(h, other)).toEqual([])
         // Unchanged: not told again, however many reads.
-        yield* passing(h, 3 * PacerWakes.POLL_MS)
+        yield* elapse(h, 3 * PacerWakes.POLL_MS)
         expect(wakesTold(h, worker)).toEqual([due])
 
         // The first ran its last: the next is told; then none is left, and CPP is told so.
@@ -2541,25 +2548,25 @@ describe("PacerConnection chats", () => {
           .where(eq(AutomationTable.id, "aut_first" as never))
           .run()
           .pipe(Effect.orDie)
-        yield* passing(h, PacerWakes.POLL_MS)
+        yield* elapse(h, PacerWakes.POLL_MS)
         expect(toldNow(h, worker)).toBe(due + 3_600_000)
         yield* h.database.db
           .delete(AutomationTable)
           .where(eq(AutomationTable.id, "aut_later" as never))
           .run()
           .pipe(Effect.orDie)
-        yield* passing(h, PacerWakes.POLL_MS)
+        yield* elapse(h, PacerWakes.POLL_MS)
         expect(toldNow(h, worker)).toBeNull()
         expect(changes(wakesTold(h, worker))).toEqual([due, due + 3_600_000, null])
 
         // A CPP connected again may have restarted, its memory gone: each wake is told again at once.
         yield* automation(h, "aut_again", other, due)
-        yield* passing(h, PacerWakes.POLL_MS)
+        yield* elapse(h, PacerWakes.POLL_MS)
         expect(wakesTold(h, other)).toEqual([due])
         const states = seen(h, "/pacer/v1/state").length
         h.cpp.end()
         yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
-        yield* readWakes(h)
+        yield* idle(h)
         expect(wakesTold(h, other)).toEqual([due, due])
         expect(toldNow(h, other)).toBe(due)
         expect(changes(wakesTold(h, worker))).toEqual([due, due + 3_600_000, null])
@@ -2583,23 +2590,23 @@ describe("PacerConnection chats", () => {
         "tool_calls",
       ]
       yield* online(h)
-      yield* readWakes(h)
+      yield* idle(h)
       const [first, second] = yield* Effect.forEach([0, 1], () => chat(h))
       const due = (yield* Clock.currentTimeMillis) + 3_600_000
       yield* automation(h, "aut_first", first, due)
       yield* automation(h, "aut_second", second, due)
       const asked = () => wakesTold(h, first).length + wakesTold(h, second).length
-      yield* passing(h, PacerWakes.POLL_MS)
+      yield* elapse(h, PacerWakes.POLL_MS)
       expect(asked()).toBe(1)
       expect(Effect.runSync(h.connection.wakes()).taken).toBe(false)
-      yield* passing(h, 3 * PacerWakes.POLL_MS)
+      yield* elapse(h, 3 * PacerWakes.POLL_MS)
       expect(asked()).toBe(1)
       const states = seen(h, "/pacer/v1/state").length
       h.cpp.end()
       yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
-      yield* readWakes(h)
+      yield* idle(h)
       expect(asked()).toBe(2)
-      yield* passing(h, 2 * PacerWakes.POLL_MS)
+      yield* elapse(h, 2 * PacerWakes.POLL_MS)
       expect(asked()).toBe(2)
     }),
   )
@@ -2616,12 +2623,6 @@ describe("PacerConnection chats", () => {
       const { call, done } = tools(h, child, assistantMessageID)
       const events = () =>
         seen(h, `${viewPath(child)}/events`, "POST").map((item) => (item.body as Json).type as string)
-      const pass = Effect.fnUntraced(function* (ms: number) {
-        for (let left = ms; left > 0; left -= 20_000) {
-          yield* TestClock.adjust(Math.min(left, 20_000))
-          yield* heartbeat(h)
-        }
-      })
 
       yield* call("land", "shell", { command: "bin/box land-safe.sh", background: true })
       yield* background(h, "sh_land", {
@@ -2637,13 +2638,49 @@ describe("PacerConnection chats", () => {
 
       // An hour and ten minutes on, the shell still running: renewed at 20, 40 and 60 minutes, never closed, so CPP's
       // lease of 45 minutes after the last never runs out.
-      yield* pass(70 * 60_000)
+      yield* elapse(h, 70 * 60_000)
       yield* until("renewed three times", () => activities(h, child).length === 4)
       yield* settle
       expect(events().filter((type) => type !== "label")).toEqual(["active", "active", "active", "active"])
       expect(signals(h, child).map((item) => item.at - start)).toEqual(
         [0, 1, 2, 3].map((n) => n * PacerConnection.RENEW_MS),
       )
+    }),
+  )
+
+  // Seen in 0.0.141's full suites (19 Dec 2026): an `active` whose answer came after its call's timeout was never told
+  // again while the stream stayed up, so the chat's work ran on with nothing of it on CPP (task fxycdep83769).
+  it.effect("tells a chat's activity again soon when CPP's answer to it came too late", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const id = yield* chat(h)
+      const assistantMessageID = yield* step(h, id)
+      const { call, done } = tools(h, id, assistantMessageID)
+      h.cpp.holds.add(`${viewPath(id)}/events`)
+      yield* call("server", "shell", { command: "bun run dev", background: true })
+      const stop = yield* background(h, "sh_dev", {
+        kind: "shell",
+        sessionID: id,
+        shellID: "sh_dev",
+        command: "bun run dev",
+      })
+      yield* done("server")
+      yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: id })
+      yield* until("asked", () => signals(h, id).length === 1)
+      // Its answer is held past the call's timeout, the stream kept open.
+      for (let second = 0; second < 15; second++) {
+        yield* TestClock.adjust("1 second")
+        yield* TestClock.withLive(Effect.sleep("2 millis"))
+      }
+      yield* heartbeat(h)
+      h.cpp.release()
+      yield* settle
+      expect(signals(h, id)).toHaveLength(1)
+      // Told again within half a minute of its timeout, not at a renewal 20 minutes on.
+      yield* elapse(h, PacerConnection.RETRY_MS)
+      expect(activities(h, id)).toEqual(["active", "active"])
+      yield* stop
     }),
   )
 
@@ -2667,30 +2704,23 @@ describe("PacerConnection chats", () => {
         yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: id })
         yield* until("active", () => signals(h, id).length === 1)
         const start = signals(h, id)[0].at
-        /** Moves the clock on by `ms`, 20 s at a time, CPP's heartbeat keeping the stream open. */
-        const pass = Effect.fnUntraced(function* (ms: number) {
-          for (let left = ms; left > 0; left -= 20_000) {
-            yield* TestClock.adjust(Math.min(left, 20_000))
-            yield* heartbeat(h)
-          }
-        })
 
         // Not before 20 minutes, then at 20 and 40.
-        yield* pass(PacerConnection.RENEW_MS - 20_000)
+        yield* elapse(h, PacerConnection.RENEW_MS - 20_000)
         yield* settle
         expect(signals(h, id)).toHaveLength(1)
-        yield* pass(20_000)
+        yield* elapse(h, 20_000)
         yield* until("renewed", () => signals(h, id).length === 2)
-        yield* pass(PacerConnection.RENEW_MS)
+        yield* elapse(h, PacerConnection.RENEW_MS)
         yield* until("renewed again", () => signals(h, id).length === 3)
         // The job ends without waking the chat: the next renewal counts it out.
         yield* stop
         yield* settle
         expect(signals(h, id)).toHaveLength(3)
-        yield* pass(PacerConnection.RENEW_MS)
+        yield* elapse(h, PacerConnection.RENEW_MS)
         yield* until("inactive", () => signals(h, id).length === 4)
         // Nothing more once the work ended.
-        yield* pass(PacerConnection.RENEW_MS)
+        yield* elapse(h, PacerConnection.RENEW_MS)
         yield* settle
         expect(seen(h, "/pacer/v1/stream")).toHaveLength(1)
         expect(signals(h, id)).toEqual(
@@ -2773,11 +2803,7 @@ describe("PacerConnection chats", () => {
         h.cpp.end()
         yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
         yield* until("asked again", () => asked().length === 2)
-        for (let second = 1; second <= 60; second++) {
-          yield* TestClock.adjust("1 second")
-          if (second % 25 === 0) yield* heartbeat(h)
-        }
-        yield* settle
+        yield* elapse(h, 60_000, 25_000)
         expect(asked()).toHaveLength(2)
         expect(durations(h, worker)).toEqual([240, null, 240])
         yield* stop
@@ -2894,6 +2920,8 @@ describe("PacerConnection chats", () => {
       // The subagent's run ends: its chat is closed, which ends its activity on CPP.
       yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
       yield* until("closed", () => events().length === 2)
+      // Its close answered and taken in first: one unanswered when the clock jumps is told again.
+      yield* idle(h)
       for (let minute = 0; minute < 3; minute++) yield* TestClock.adjust(PacerConnection.RENEW_MS)
       yield* settle
       expect(events()).toEqual(["active", "closed"])

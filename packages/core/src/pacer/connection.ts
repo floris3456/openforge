@@ -69,6 +69,11 @@ export interface Interface {
   /** What CPP was told of the chats' wakes on this connection (`PacerWakes`), as now. Never waits on CPP. */
   readonly wakes: () => Effect.Effect<Wakes>
   /**
+   * Whether the connection has work asked for or under way: a chat's work, a read, a call to CPP not answered yet. Its
+   * timers (a renewal, a retry, the next read of the meters) don't count.
+   */
+  readonly busy: () => Effect.Effect<boolean>
+  /**
    * Every account the key sees, as last held. Never waits on CPP: the meters come with the state read at each connect,
    * before the pacer is on, and are read again after CPP's `reading` notices. Undefined before the first read since
    * CPP was set up.
@@ -131,6 +136,13 @@ export const METERS_MS = 10_000
  * so a service that died keeps no chat warm.
  */
 export const RENEW_MS = 20 * 60_000
+
+/**
+ * A chat's work that stopped on a call CPP didn't answer in time, while its stream stayed up, runs again this much
+ * later: what it had to tell (its activity, an event, its duration) is told then, not only at the next reconnect or
+ * the chat's next change (0.0.141's suites: an `active` answered too late left a working chat with nothing on CPP).
+ */
+export const RETRY_MS = 30_000
 /**
  * What a wait held its chat's `pings.duration_minutes` at until CPP took the chat's activity (2026-11-21), or the chat's
  * normal duration (what CPP gives it without its own) when that is longer. Still held for a CPP that refuses the activity
@@ -218,12 +230,11 @@ interface Info {
   readonly title?: string
 }
 
-/** The chats' wakes as told to CPP: each chat's next wake by its UUID, whether CPP takes them (undefined until it
- *  answered one on this connection), and whether a read of them is due or under way. */
+/** The chats' wakes as told to CPP: each chat's next wake by its UUID, and whether CPP takes them (undefined until it
+ *  answered one on this connection). */
 export interface Wakes {
   readonly told: ReadonlyMap<string, number>
   readonly taken: boolean | undefined
-  readonly reading: boolean
 }
 
 /** One chat this service holds something for. */
@@ -433,17 +444,24 @@ export const layer = Layer.effect(
       })
     const requireOn = Effect.suspend(() => (on() ? Effect.void : Effect.fail(unavailable())))
 
+    /** The calls to CPP not answered yet, the stream aside (`busy`). */
+    let calls = 0
+    const counted = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+      Effect.suspend(() => {
+        calls++
+        return call.pipe(Effect.ensuring(Effect.sync(() => void calls--)))
+      })
     const get = <A, I>(path: string, schema: Schema.Codec<A, I>) =>
       Effect.gen(function* () {
         if (!link.endpoint) return yield* new PacerHttp.NotSetUp()
-        const answer = yield* http.get(path, schema, { endpoint: link.endpoint })
+        const answer = yield* counted(http.get(path, schema, { endpoint: link.endpoint }))
         yield* contact(answer.offset)
         return answer.body
       })
     const send = <A, I>(method: "patch" | "post", path: string, body: unknown, schema: Schema.Codec<A, I>) =>
       Effect.gen(function* () {
         if (!link.endpoint) return yield* new PacerHttp.NotSetUp()
-        const answer = yield* http[method](path, body, schema, { endpoint: link.endpoint })
+        const answer = yield* counted(http[method](path, body, schema, { endpoint: link.endpoint }))
         yield* contact(answer.offset)
         return answer.body
       })
@@ -883,7 +901,8 @@ export const layer = Layer.effect(
 
     /**
      * One chat's work, in order: its events, its activity (its background jobs counted when due), its waits' duration on
-     * a CPP without the activity events, a read of its view, a compaction.
+     * a CPP without the activity events, a read of its view, a compaction. True when it stopped on a call CPP didn't
+     * answer.
      */
     const work = Effect.fnUntraced(function* (chat: Chat) {
       if (!on()) return
@@ -911,7 +930,7 @@ export const layer = Layer.effect(
       }
       while (chat.events.length > 0) {
         const told = chat.events[0]
-        if (!(yield* post(chat, told))) return
+        if (!(yield* post(chat, told))) return true
         // One told again while this one went out took its place, and goes next.
         chat.events = chat.events.filter((item) => item !== told)
       }
@@ -922,18 +941,33 @@ export const layer = Layer.effect(
       }
       // Before the duration: whether CPP takes the activity decides whether a wait sets one.
       const due = activity(chat)
-      if (due && !(yield* signal(chat, due))) return
+      if (due && !(yield* signal(chat, due))) return true
       if (misheld(chat)) {
-        if (!(yield* patch(chat, { "pings.duration_minutes": wanted(chat) }))) return
+        if (!(yield* patch(chat, { "pings.duration_minutes": wanted(chat) }))) return true
         // The answer is the view.
         chat.read = false
       }
       if (chat.read) {
         chat.read = false
-        if (!(yield* readView(chat))) return void (chat.read = true)
+        if (!(yield* readView(chat))) {
+          chat.read = true
+          return true
+        }
       }
       if (chat.compact) yield* compact(chat)
     })
+
+    /** The chat's work again `RETRY_MS` on, when it still has some and CPP is reached; a reconnect marks it anyway. */
+    const retry = (chat: Chat) =>
+      Effect.sleep(RETRY_MS).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (on() && chats.get(chat.sessionID) === chat && pending(chat)) mark(chat)
+          }),
+        ),
+        Effect.forkIn(scope),
+        Effect.asVoid,
+      )
 
     yield* Effect.forEach(
       Array.from({ length: READERS }, () => undefined),
@@ -945,6 +979,7 @@ export const layer = Layer.effect(
             if (!chat) return Effect.void
             running.add(sessionID)
             return work(chat).pipe(
+              Effect.flatMap((stopped) => (stopped === true ? retry(chat) : Effect.void)),
               Effect.catchCause((cause) => Effect.logWarning("CLIProxyPacer: a chat's work failed", cause)),
               Effect.ensuring(
                 Effect.sync(() => {
@@ -963,19 +998,38 @@ export const layer = Layer.effect(
     // ------------------------------------------------------------------ the reads after notices
 
     /** A read run by one fiber, one pending at a time however often it is asked for; `gap` rests between two. */
+    /** Each read's state (`busy`): asked for and not taken yet, running, or resting through its gap. */
+    const reads: Array<{ readonly asked: boolean; readonly running: boolean; readonly resting: boolean }> = []
     const trigger = Effect.fnUntraced(function* (name: string, run: Effect.Effect<void, PacerHttp.Error>, gap = 0) {
       const asked = yield* Queue.dropping<void>(1)
+      const read = { asked: false, running: false, resting: false }
+      reads.push(read)
       yield* Queue.take(asked).pipe(
         Effect.andThen(
-          Effect.suspend(() => (on() ? run : Effect.void)).pipe(
+          Effect.suspend(() => {
+            read.asked = false
+            read.running = true
+            return on() ? run : Effect.void
+          }).pipe(
             Effect.catchCause((cause) => Effect.logWarning(`CLIProxyPacer: reading ${name} failed`, cause)),
+            Effect.ensuring(Effect.sync(() => void (read.running = false))),
           ),
         ),
-        Effect.andThen(gap > 0 ? Effect.sleep(gap) : Effect.void),
+        Effect.andThen(
+          gap > 0
+            ? Effect.suspend(() => {
+                read.resting = true
+                return Effect.sleep(gap)
+              }).pipe(Effect.ensuring(Effect.sync(() => void (read.resting = false))))
+            : Effect.void,
+        ),
         Effect.forever,
         Effect.forkScoped,
       )
-      return () => void Queue.offerUnsafe(asked, undefined)
+      return () => {
+        read.asked = true
+        Queue.offerUnsafe(asked, undefined)
+      }
     })
 
     const setAccounts = Effect.fnUntraced(function* (meters: ReadonlyArray<PacerWire.Meter>) {
@@ -1159,17 +1213,12 @@ export const layer = Layer.effect(
     let wakesTaken: boolean | undefined
     /** Every wake is to be told again: CPP was reached again, and may have restarted (it keeps them in memory). */
     let wakesAgain = false
-    /** A read of the wakes is due (asked for, not started yet), or under way. */
-    let wakesDue = false
-    let wakesRunning = false
     // Read at each connect and, while connected, every `PacerWakes.POLL_MS`: each chat whose next wake changed is told it, one whose last
     // went is told none. A CPP before the wake events (2026-12-19) refuses the type: it is asked no more until the next
     // connect.
     const readWakes = yield* trigger(
       "the chats' wakes",
       Effect.gen(function* () {
-        wakesDue = false
-        wakesRunning = true
         if (wakesTaken === false) return
         const next = new Map([...(yield* wakes.pending)].map(([sessionID, at]) => [PacerSessionID.make(sessionID), at]))
         const again = wakesAgain
@@ -1198,14 +1247,13 @@ export const layer = Layer.effect(
           if (at === null) toldWakes.delete(uuid)
           else toldWakes.set(uuid, at)
         }
-      }).pipe(Effect.ensuring(Effect.sync(() => void (wakesRunning = false)))),
+      }),
     )
     /** When the wakes were last read: again once `PacerWakes.POLL_MS` passed, at a word of CPP's stream (its heartbeat). */
     let wakesReadAt = -Infinity
     const pollWakes = Effect.map(Clock.currentTimeMillis, (now) => {
       if (now - wakesReadAt < PacerWakes.POLL_MS) return
       wakesReadAt = now
-      wakesDue = true
       readWakes()
     })
 
@@ -1840,8 +1888,15 @@ export const layer = Layer.effect(
     )
 
     return Service.of({
-      wakes: () =>
-        Effect.sync(() => ({ told: new Map(toldWakes), taken: wakesTaken, reading: wakesDue || wakesRunning })),
+      busy: () =>
+        Effect.sync(
+          () =>
+            queued.size > 0 ||
+            running.size > 0 ||
+            calls > 0 ||
+            reads.some((read) => (read.asked && !read.resting) || read.running),
+        ),
+      wakes: () => Effect.sync(() => ({ told: new Map(toldWakes), taken: wakesTaken })),
       status: () =>
         Effect.sync(() => (on() && link.contact !== undefined ? { ...link.status, asOf: link.contact } : link.status)),
       accounts: () => Effect.sync(() => link.accounts),

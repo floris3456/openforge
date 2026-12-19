@@ -186,7 +186,9 @@ export interface Write {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerHttp") {}
 
-const defaultTimeout = "10 seconds"
+/** A call's timeout unless it says its own: no answer by then is `Unreachable`. */
+export const TIMEOUT_MS = 10_000
+const defaultTimeout = TIMEOUT_MS
 
 const ApiError = Schema.fromJsonString(
   Schema.Struct({

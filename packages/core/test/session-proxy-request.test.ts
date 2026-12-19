@@ -72,6 +72,16 @@ describe("SessionProxyRequest.capture", () => {
     expect(proxy.current()).toBeUndefined()
   })
 
+  test("keeps when the latest answer began, where a step's thinking can start", async () => {
+    const proxy = SessionProxyRequest.capture(undefined)
+    const request = HttpClientRequest.post("https://proxy.test/v1/responses")
+    expect(proxy.responded()).toBeUndefined()
+    const before = Date.now()
+    await Effect.runPromise(proxy.http(request, (input) => Effect.succeed(answer(input))))
+    expect(proxy.responded()).toBeGreaterThanOrEqual(before)
+    expect(proxy.responded()).toBeLessThanOrEqual(Date.now())
+  })
+
   test("reads the provider's own answer, inside the hooks", async () => {
     const proxy = SessionProxyRequest.capture((request, handler) =>
       handler(request).pipe(Effect.map((response) => answer(response.request, { "x-cpa-trace-id": "rewritten" }))),

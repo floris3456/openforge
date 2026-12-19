@@ -1965,7 +1965,13 @@ export type SessionReasoningStarted = {
   type: "session.reasoning.started"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
-  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; ordinal: number; native?: SessionMessageNative1 }
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    native?: SessionMessageNative1
+    since?: number
+  }
 }
 
 export type SessionReasoningEnded = {
@@ -1981,6 +1987,7 @@ export type SessionReasoningEnded = {
     ordinal: number
     text: string
     native?: SessionMessageNative1
+    completed?: number
   }
 }
 

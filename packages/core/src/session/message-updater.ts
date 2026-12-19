@@ -404,7 +404,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
             type: "reasoning",
             text: "",
             native: event.data.native,
-            time: { created },
+            time: { created: event.data.since === undefined ? created : DateTime.makeUnsafe(event.data.since) },
           }),
         )
       },
@@ -414,7 +414,10 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
           { type: "reasoning", incompleteReasoning: true },
           (match) => {
             match.text = event.data.text
-            match.time = { created: match.time?.created ?? created, completed: created }
+            match.time = {
+              created: match.time?.created ?? created,
+              completed: event.data.completed === undefined ? created : DateTime.makeUnsafe(event.data.completed),
+            }
             if (event.data.native !== undefined) match.native = event.data.native
           },
         )

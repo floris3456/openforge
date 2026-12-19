@@ -227,6 +227,61 @@ test("keeps a live step's proxy request ID, as the stored message has it", async
   }
 })
 
+test("a live reasoning part's time is its thinking, as the stored message has it", async () => {
+  const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+  const api = OpenCode.make({
+    baseUrl: "http://opencode.local",
+    fetch: async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      if (new URL(request.url).pathname === "/api/session/ses_think/message")
+        return Response.json({ data: [], cursor: {} })
+      throw new Error(`Unexpected request: ${request.url}`)
+    },
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: "/project",
+      event: {
+        on: () => () => {},
+        listen(handler) {
+          listeners.add(handler)
+          return () => listeners.delete(handler)
+        },
+      },
+    }),
+    dispose,
+  }))
+  const event = (seq: number, created: number, type: string, data: Record<string, unknown>) =>
+    ({
+      id: `evt_think_${seq}`,
+      created,
+      type,
+      durable: { aggregateID: "ses_think", seq, version: 1 },
+      data: { sessionID: "ses_think", assistantMessageID: "msg_think", ...data },
+    }) as OpenCodeEvent
+  const emit = (event: OpenCodeEvent) => listeners.forEach((listener) => listener({ name: event.type, details: event }))
+
+  try {
+    await setup.data.session.message.sync("ses_think")
+    emit(
+      event(1, 1_000, "session.step.started", {
+        agent: "build",
+        model: { providerID: "cliproxypacer", id: "gemini" },
+        started: 1_000,
+      }),
+    )
+    // A summary that came whole at 30,304 ms after thinking that began when the answer did, at 3,804 ms.
+    emit(event(2, 30_304, "session.reasoning.started", { ordinal: 0, since: 3_804 }))
+    emit(event(3, 30_400, "session.reasoning.ended", { ordinal: 0, text: "Checked.", completed: 30_304 }))
+    expect(setup.data.session.message.get("ses_think", "msg_think")).toMatchObject({
+      content: [{ type: "reasoning", time: { created: 3_804, completed: 30_304 } }],
+    })
+  } finally {
+    setup.dispose()
+  }
+})
+
 test("reconciles a stale running tool when execution settles", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   let completed = false

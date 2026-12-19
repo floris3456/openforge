@@ -5,7 +5,7 @@ import type { Model } from "@opencode/schema/model"
 import type { RelativePath } from "@opencode/schema/schema"
 import type { Snapshot } from "@opencode/schema/snapshot"
 import type { TokenUsage } from "@opencode/schema/token-usage"
-import { Effect, Fiber, Iterable } from "effect"
+import { Clock, Effect, Fiber, Iterable } from "effect"
 import { isReadonlyArrayNonEmpty } from "effect/Array"
 import { Bus } from "../../bus.js"
 import { SessionEvent } from "../event.js"
@@ -29,6 +29,8 @@ type Input = {
   readonly assistantMessageID: SessionMessage.ID
   /** The proxy's ID of the request, once its answer's headers arrived (`SessionModelRequest`'s `proxyRequestID`). */
   readonly proxyRequestID?: () => string | undefined
+  /** When the step's answer began (its headers, Unix ms), where the route tells (`SessionModelRequest`'s `responded`). */
+  readonly responded?: () => number | undefined
   /** Continues a step whose reply streamed in an earlier process: its unsettled tool calls and the provider's finish. */
   readonly resume?: {
     readonly tools: ReadonlyArray<{
@@ -143,6 +145,21 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
   let outputStarted = input.resume !== undefined
   let stepFailure: SessionError.Error | undefined
   let stepSettlement: StepRecord["finish"] = input.resume?.finish
+  // openforge: a reasoning part's time is the model's thinking, the same for every provider, whether its reasoning
+  // streams as it thinks or comes whole once the thinking is done (a summary): it starts where the model could begin
+  // thinking, at the end of the part before it, else when the step's answer began, else when its request went; it ends
+  // at the reasoning's end or at the first other output, whichever comes first.
+  let partEnded: number | undefined
+  const thinking = new Map<string, { otherOutput?: number }>()
+  const now = Clock.currentTimeMillis
+  const partEnd = Effect.fnUntraced(function* () {
+    partEnded = yield* now
+  })
+  const otherOutput = Effect.fnUntraced(function* () {
+    if (thinking.size === 0) return
+    const at = yield* now
+    for (const open of thinking.values()) open.otherOutput ??= at
+  })
 
   const startAssistant = Effect.fnUntraced(function* () {
     if (stepStarted) return assistantMessageID
@@ -271,14 +288,17 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
   const contentFragments = (name: string, events: typeof SessionEvent.Text | typeof SessionEvent.Reasoning) =>
     fragments(
       name,
-      (_id, value, ordinal, native) =>
+      (id, value, ordinal, native) =>
         Effect.gen(function* () {
+          const open = events === SessionEvent.Reasoning ? thinking.get(id) : undefined
+          thinking.delete(id)
           yield* bus.publish(events.Ended, {
             sessionID: input.sessionID,
             assistantMessageID: yield* currentAssistantMessageID(),
             ordinal,
             text: value,
             native,
+            ...(open?.otherOutput === undefined ? {} : { completed: open.otherOutput }),
           })
         }),
       (_id, value, ordinal) =>
@@ -477,6 +497,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         yield* startAssistant()
         return
       case "text-start":
+        yield* otherOutput()
         outputStarted = true
         const startedTextOrdinal = yield* text.start(event.id, native(event.providerMetadata))
         yield* publishPendingDeltas()
@@ -491,16 +512,20 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         return
       case "text-end":
         yield* text.end(event.id, native(event.providerMetadata), event.text)
+        yield* partEnd()
         return
       case "reasoning-start":
         outputStarted = true
         const startedReasoningOrdinal = yield* reasoning.start(event.id, native(event.providerMetadata))
         yield* publishPendingDeltas()
+        const since = Math.min(yield* now, partEnded ?? input.responded?.() ?? input.started)
+        thinking.set(event.id, {})
         yield* bus.publish(SessionEvent.Reasoning.Started, {
           sessionID: input.sessionID,
           assistantMessageID: yield* startAssistant(),
           ordinal: startedReasoningOrdinal,
           native: native(event.providerMetadata),
+          since,
         })
         return
       case "reasoning-delta":
@@ -508,8 +533,10 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         return
       case "reasoning-end":
         yield* reasoning.end(event.id, native(event.providerMetadata), event.text)
+        yield* partEnd()
         return
       case "tool-input-start":
+        yield* otherOutput()
         outputStarted = true
         yield* startToolInput(event)
         return
@@ -524,12 +551,15 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       }
       case "tool-input-end":
         yield* endToolInput(event)
+        yield* partEnd()
         return
       case "tool-input-error":
+        yield* otherOutput()
         outputStarted = true
         yield* failMalformedToolInput(event)
         return
       case "tool-call": {
+        yield* otherOutput()
         outputStarted = true
         const tool = tools.get(event.id) ?? (yield* startToolInput(event))
         if (toolInput.has(event.id)) yield* endToolInput(event)
@@ -546,6 +576,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
           executed: tool.providerExecuted,
           native: native(event.providerMetadata),
         })
+        yield* partEnd()
         return
       }
       case "tool-result": {

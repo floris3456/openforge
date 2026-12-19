@@ -138,6 +138,7 @@ export const make = Effect.gen(function* () {
       pendingSnapshot: Fiber.join(pendingStartSnapshot),
       started,
       proxyRequestID: input.prepared.proxyRequestID,
+      ...(input.prepared.responded ? { responded: input.prepared.responded } : {}),
       ...(resume
         ? {
             resume: {

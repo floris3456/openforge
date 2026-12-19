@@ -474,6 +474,11 @@ export namespace Reasoning {
       assistantMessageID: SessionMessage.ID,
       ordinal: NonNegativeInt,
       native: SessionMessage.Native.pipe(optional),
+      /**
+       * openforge: when the model could begin this thinking (Unix ms): the step's answer began, or the part before it
+       * ended. Its text may come later, or whole once the thinking is done. Absent: when the event was recorded.
+       */
+      since: NonNegativeInt.pipe(optional),
     },
   })
   export type Started = typeof Started.Type
@@ -499,6 +504,8 @@ export namespace Reasoning {
       ordinal: NonNegativeInt,
       text: Schema.String,
       native: SessionMessage.Native.pipe(optional),
+      /** openforge: when the thinking ended (Unix ms), when other output began before the reasoning was closed. */
+      completed: NonNegativeInt.pipe(optional),
     },
   })
   export type Ended = typeof Ended.Type

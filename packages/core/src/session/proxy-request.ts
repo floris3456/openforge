@@ -1,7 +1,7 @@
 export * as SessionProxyRequest from "./proxy-request.js"
 
 import type { HttpMiddleware } from "@opencode/ai/route"
-import { Effect } from "effect"
+import { Clock, Effect } from "effect"
 
 // CLIProxyPacer names the request behind each model answer in `X-CPA-Trace-Id`, as
 // `<yyyymmddhhmmss>-<account>-<request ID>` (its `dispatch::Trace::selected`). The request ID, a UUID, is what its
@@ -18,21 +18,24 @@ export function requestID(trace: string | undefined) {
  * HTTP middleware that keeps the request ID of the latest answer, around `inner` when there is one, so the answer
  * seen is the provider's own and not one a hook rewrote. It reads two headers and leaves the request and its body as
  * they are: the request ID, and the chat's tool list version (`X-Pacer-Tools`, undefined when absent), which goes to
- * `tools`.
+ * `tools`. It also keeps when that answer began (`responded`), where a step's thinking can start.
  */
 export function capture(inner: HttpMiddleware | undefined, tools?: (version: string | undefined) => void) {
-  const seen: { id?: string } = {}
+  const seen: { id?: string; at?: number } = {}
   const http: HttpMiddleware = (request, handler) => {
     const read: typeof handler = (sent) =>
       handler(sent).pipe(
         Effect.tap((response) =>
-          Effect.sync(() => {
-            seen.id = requestID(response.headers["x-cpa-trace-id"])
-            tools?.(response.headers["x-pacer-tools"])
-          }),
+          Clock.currentTimeMillis.pipe(
+            Effect.map((at) => {
+              seen.id = requestID(response.headers["x-cpa-trace-id"])
+              seen.at = at
+              tools?.(response.headers["x-pacer-tools"])
+            }),
+          ),
         ),
       )
     return inner ? inner(request, read) : read(request)
   }
-  return { http, current: () => seen.id }
+  return { http, current: () => seen.id, responded: () => seen.at }
 }

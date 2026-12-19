@@ -1145,6 +1145,7 @@ export type ExperimentalSessionLogOutput =
             readonly assistantMessageID: SessionMessage.ID
             readonly ordinal: number
             readonly native?: SessionMessage.Native | undefined
+            readonly since?: number | undefined
           }
         }
       | {
@@ -1162,6 +1163,7 @@ export type ExperimentalSessionLogOutput =
             readonly ordinal: number
             readonly text: string
             readonly native?: SessionMessage.Native | undefined
+            readonly completed?: number | undefined
           }
         }
       | {

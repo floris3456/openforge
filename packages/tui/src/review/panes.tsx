@@ -133,6 +133,8 @@ export function PicturePane(props: {
   const local = (event: MouseEvent): Point => [event.x - (root?.screenX ?? 0), event.y - (root?.screenY ?? 0)]
   const mouse = (kind: MouseKind) => (event: MouseEvent) => props.onMouse(kind, local(event), view())
 
+  const covered = () => props.words && wordsSize(props.words, props.columns)
+
   // Each label just above its mark's top left (an outline's top point), inside the pane.
   const labels = createMemo(() => {
     if (!props.labels) return []
@@ -147,14 +149,12 @@ export function PicturePane(props: {
       const words = `${mark.number}${mark.by ? ` ${mark.by}` : ""}${mark.text.trim() ? ` · ${mark.text}` : ""}`
       const width = Math.min(32, Math.max(3, props.columns - 1))
       const text = ` ${firstWords(words, width - 2)} `
-      return [
-        {
-          mark,
-          text,
-          left: Math.max(0, Math.min(props.columns - text.length, column)),
-          top: Math.max(0, Math.min(props.rows - 1, row - 1)),
-        },
-      ]
+      const left = Math.max(0, Math.min(props.columns - text.length, column))
+      const above = Math.max(0, Math.min(props.rows - 1, row - 1))
+      // One that would fall under the words over the pane goes just below them.
+      const under = covered()
+      const hidden = under && above < under.height && left < under.width
+      return [{ mark, text, left, top: hidden ? Math.min(props.rows - 1, under.height) : above }]
     })
   })
 
@@ -314,8 +314,8 @@ export function PicturePane(props: {
 /** A pane's name and the agent's words on it, over its top left on the panel's own background. */
 export function WordsOver(props: { readonly words: Words; readonly width: number }) {
   const theme = useTheme().surface("dialog")
-  const room = () => Math.max(4, Math.min(props.width - 2, 80))
-  const lines = () => props.words.lines.flatMap((line) => wrap(line, room())).slice(0, 4)
+  const room = () => wordsRoom(props.width)
+  const lines = () => wordsLines(props.words, props.width)
   return (
     <box position="absolute" left={0} top={0} zIndex={3} backgroundColor={theme.background.base} paddingRight={1}>
       <text fg={theme.text.base} attributes={TextAttributes.BOLD} wrapMode="none" selectable={false}>
@@ -333,6 +333,18 @@ export function WordsOver(props: { readonly words: Words; readonly width: number
       </Index>
     </box>
   )
+}
+
+const wordsRoom = (width: number) => Math.max(4, Math.min(width - 2, 80))
+
+const wordsLines = (words: Words, width: number) =>
+  words.lines.flatMap((line) => wrap(line, wordsRoom(width))).slice(0, 4)
+
+/** The cells the words over a pane `width` columns wide cover from its top left, their padding included. */
+function wordsSize(words: Words, width: number) {
+  const title = firstWords(words.title, wordsRoom(width) - (words.key ? 4 : 0)).length + (words.key ? words.key.length + 2 : 0)
+  const lines = wordsLines(words, width)
+  return { width: Math.max(title, ...lines.map((line) => line.length)) + 1, height: 1 + lines.length }
 }
 
 /** A line of words wrapped at spaces to `width` columns. */

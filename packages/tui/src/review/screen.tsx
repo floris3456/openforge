@@ -37,7 +37,7 @@ import {
 import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
 import { openReview } from "./open"
 import { DecisionPane, PicturePane, TextPane, type MouseKind, type Words } from "./panes"
-import { ago, Comment, Count, cut, Header, KeysLine, Strip, type Button, type Key } from "./parts"
+import { ago, Comment, Count, countWidth, cut, Header, KeysLine, Strip, type Button, type Key } from "./parts"
 import { useReview } from "./store"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed
@@ -1325,7 +1325,7 @@ export function DialogReview(props: {
               <box flexDirection="row" height={BAR} flexShrink={0}>
                 <Count at={Math.min(index() + 1, items().length)} of={items().length} answered={answered()} />
                 <Strip
-                  width={layout().width - layout().comment - 12}
+                  width={layout().width - layout().comment - countWidth(Math.min(index() + 1, items().length), items().length)}
                   index={index()}
                   tiles={tiles()}
                   name={item()?.name ?? ""}

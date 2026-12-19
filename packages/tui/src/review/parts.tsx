@@ -123,12 +123,14 @@ export function figures(text: string) {
   )
 }
 
+/** The columns the large count of `at` of `of` takes, its words and its gap to the strip included. */
+export const countWidth = (at: number, of: number) => Math.max(figures(`${at}/${of}`)[0]!.length, 10) + 2
+
 export function Count(props: { readonly at: number; readonly of: number; readonly answered: number }) {
   const theme = useTheme().surface("dialog")
   const rows = () => figures(`${props.at}/${props.of}`)
-  const width = () => Math.max(rows()[0]!.length, 10) + 2
   return (
-    <box width={width()} flexShrink={0} paddingTop={1}>
+    <box width={countWidth(props.at, props.of)} flexShrink={0} paddingTop={1}>
       <Index each={rows()}>
         {(row) => (
           <text fg={theme.text.base} wrapMode="none" selectable={false}>

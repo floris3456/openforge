@@ -171,6 +171,20 @@ describe("the review screen", () => {
       expect(keys).toContain(word)
   })
 
+  test("at 80 × 24 a label that would fall under the words over the picture shows whole, below them", async () => {
+    // The agent's mark starts near the picture's top, where the pane's name and words sit.
+    const { setup } = await opened({ width: 80, height: 24 })
+    await using _ = setup
+    const rows = setup.app.captureCharFrame().split("\n")
+    const label = rows.findIndex((row) => row.includes(" 1 Main · make this bold "))
+    const words = rows.findIndex((row) => row.includes("The counter sits top right"))
+    expect(words).toBeGreaterThan(0)
+    expect(label).toBeGreaterThan(words)
+    // Who sent it, cut with a mark where the comment box begins, never under it.
+    const sent = rows.find((row) => row.includes("after.png  sent by"))!
+    expect(sent).toMatch(/sent by floris.s lead, 2 …\s+Comment on picture 1/)
+  })
+
   test("P, a decision's option and D answer each item in order, then the end asks why and sends the verdict", async () => {
     const { setup, fake } = await opened()
     await using _ = setup

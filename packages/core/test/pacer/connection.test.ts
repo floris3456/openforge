@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { eq } from "drizzle-orm"
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Schema, Stream, SubscriptionRef } from "effect"
 import { FetchHttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -27,6 +28,8 @@ import { KV } from "@opencode/core/kv"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { PacerStatus } from "@opencode/core/pacer/status"
 import { PacerWarmth } from "@opencode/core/pacer/warmth"
+import { PacerWakes } from "@opencode/core/pacer/wakes"
+import { AutomationTable } from "@opencode/core/automation/sql"
 import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
@@ -239,7 +242,7 @@ const fakeCpp = (now: () => number) =>
           return answer({
             id: events,
             type,
-            pings_stopped: type !== "label" && type !== "active" && type !== "inactive",
+            pings_stopped: !["label", "active", "inactive", "wake"].includes(type),
           })
         }
         const session = path.match(/^\/pacer\/v1\/sessions\/([^/]+)$/)?.[1]
@@ -552,6 +555,8 @@ interface Harness {
   readonly env: PacerEnv.Interface
   /** The chats held with rule news, which their next step takes (`PacerNews`). */
   readonly news: PacerNews.Interface
+  /** The store the automations are in (`PacerWakes` reads them). */
+  readonly database: Database.Interface
 }
 
 /**
@@ -680,6 +685,11 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     ),
     PacerNews.Service,
   )
+  const database = Context.get(context, Database.Service)
+  const wakes = Context.get(
+    yield* Layer.build(PacerWakes.layer.pipe(Layer.provide(Layer.succeed(Database.Service, database)))),
+    PacerWakes.Service,
+  )
   const pacer = yield* Layer.build(
     PacerConnection.layer.pipe(
       Layer.provide(
@@ -697,6 +707,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
           Layer.succeed(PacerNotices.Service, notices),
           Layer.succeed(PacerAttention.Service, attention),
           Layer.succeed(PacerNews.Service, news),
+          Layer.succeed(PacerWakes.Service, wakes),
           caps ? Layer.succeed(SubagentCaps.Service, caps) : Layer.empty,
         ),
       ),
@@ -711,6 +722,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     bus,
     sessions,
     jobs: Context.get(context, Job.Service),
+    database,
     enqueue: (sessionID: SessionID) =>
       Context.get(context, SessionInbox.Service)
         .admit({
@@ -2435,6 +2447,139 @@ describe("PacerConnection chats", () => {
 
   // Seen 18 Dec 2026 (task fxycdep83769): a subagent landing a branch for over an hour was called silent while its
   // shell ran. Past CPP's 45-minute lease its activity holds only by the renewals told after its run ended.
+  /** An automation of the store that prompts `to` at `due` (`PacerWakes` reads them), or another of its kind. */
+  const automation = (
+    h: Harness,
+    id: string,
+    to: SessionID | { readonly subagent: string },
+    due: number | null,
+    status: "active" | "paused" | "done" = "active",
+  ) =>
+    h.database.db
+      .insert(AutomationTable)
+      .values({
+        id: id as never,
+        project_id: "global" as never,
+        session_id: typeof to === "string" ? to : null,
+        directory: "/",
+        name: id,
+        trigger: { type: "at", at: due ?? 0 } as never,
+        tz: "UTC",
+        action: { type: "prompt", prompt: "Look again.", to: typeof to === "string" ? { session: to } : to } as never,
+        status,
+        next_due_at: due,
+        time_created: 1,
+        time_updated: 1,
+      })
+      .run()
+      .pipe(Effect.orDie)
+  const wakesTold = (h: Harness, sessionID: SessionID) =>
+    seen(h, `${viewPath(sessionID)}/events`, "POST").flatMap((item) => {
+      const body = item.body as Json
+      return body.type === "wake" ? [body.at] : []
+    })
+  /** Moves the clock on by `ms`, 20 s at a time, CPP's heartbeat keeping the stream open. */
+  const passing = Effect.fnUntraced(function* (h: Harness, ms: number) {
+    for (let left = ms; left > 0; left -= 20_000) {
+      yield* TestClock.adjust(Math.min(left, 20_000))
+      yield* heartbeat(h)
+    }
+  })
+
+  // Seen 19 Dec 2026 (task fxycdep83769): a worker that blocked its step until a time and scheduled itself a wake for
+  // it was called silent by the board watch. CPP counts a blocked step's worker with a wake ahead as watched.
+  it.effect(
+    "tells CPP when its automations will next wake each chat, again when that changes, none once none is left, and all again after a reconnect",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* online(h)
+        const [worker, other] = yield* Effect.forEach([0, 1], () => chat(h))
+        const now = yield* Clock.currentTimeMillis
+        const due = now + 6 * 3_600_000
+        // The earliest of the chat's wakes; a paused one, one that ran its last, a subagent's and a watch's none.
+        yield* automation(h, "aut_first", worker, due)
+        yield* automation(h, "aut_later", worker, due + 3_600_000)
+        yield* automation(h, "aut_paused", worker, due - 60_000, "paused")
+        yield* automation(h, "aut_ended", worker, null, "done")
+        yield* automation(h, "aut_child", { subagent: "general" }, due - 60_000)
+        yield* automation(h, "aut_watch", other, null)
+        yield* passing(h, PacerWakes.POLL_MS)
+        yield* until("told", () => wakesTold(h, worker).length === 1)
+        expect(wakesTold(h, worker)).toEqual([due])
+        expect(wakesTold(h, other)).toEqual([])
+
+        // Unchanged: not told again.
+        yield* passing(h, PacerWakes.POLL_MS)
+        yield* settle
+        expect(wakesTold(h, worker)).toEqual([due])
+        // The first ran its last: the next is told; then none is left.
+        yield* h.database.db
+          .update(AutomationTable)
+          .set({ status: "done", next_due_at: null })
+          .where(eq(AutomationTable.id, "aut_first" as never))
+          .run()
+          .pipe(Effect.orDie)
+        yield* passing(h, PacerWakes.POLL_MS)
+        yield* until("the next", () => wakesTold(h, worker).length === 2)
+        yield* h.database.db
+          .delete(AutomationTable)
+          .where(eq(AutomationTable.id, "aut_later" as never))
+          .run()
+          .pipe(Effect.orDie)
+        yield* passing(h, PacerWakes.POLL_MS)
+        yield* until("none", () => wakesTold(h, worker).length === 3)
+        expect(wakesTold(h, worker)).toEqual([due, due + 3_600_000, null])
+
+        // A CPP connected again may have restarted, its memory gone: each wake is told again at once.
+        yield* automation(h, "aut_again", other, due)
+        yield* passing(h, PacerWakes.POLL_MS)
+        yield* until("the other's", () => wakesTold(h, other).length === 1)
+        const states = seen(h, "/pacer/v1/state").length
+        h.cpp.end()
+        yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
+        yield* until("told again", () => wakesTold(h, other).length === 2)
+        expect(wakesTold(h, other)).toEqual([due, due])
+        expect(wakesTold(h, worker)).toEqual([due, due + 3_600_000, null])
+      }),
+  )
+
+  it.effect("asks a CPP that refuses the wake events once per connection", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      // CPP before the wake events (2026-12-19).
+      h.cpp.events = [
+        "closed",
+        "compacted",
+        "model_changed",
+        "reverted",
+        "agent_switched",
+        "label",
+        "active",
+        "inactive",
+        "tool_calls",
+      ]
+      yield* online(h)
+      const [first, second] = yield* Effect.forEach([0, 1], () => chat(h))
+      const due = (yield* Clock.currentTimeMillis) + 3_600_000
+      yield* automation(h, "aut_first", first, due)
+      yield* automation(h, "aut_second", second, due)
+      yield* passing(h, PacerWakes.POLL_MS)
+      const asked = () => wakesTold(h, first).length + wakesTold(h, second).length
+      yield* until("asked", () => asked() === 1)
+      yield* passing(h, 3 * PacerWakes.POLL_MS)
+      yield* settle
+      expect(asked()).toBe(1)
+      const states = seen(h, "/pacer/v1/state").length
+      h.cpp.end()
+      yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
+      yield* until("asked again", () => asked() === 2)
+      yield* passing(h, 2 * PacerWakes.POLL_MS)
+      yield* settle
+      expect(asked()).toBe(2)
+    }),
+  )
+
   it.effect("renews a subagent's activity past CPP's 45-minute lease while its shell runs after its run ended", () =>
     Effect.gen(function* () {
       const h = yield* harness()

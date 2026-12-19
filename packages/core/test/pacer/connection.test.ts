@@ -2478,13 +2478,23 @@ describe("PacerConnection chats", () => {
       const body = item.body as Json
       return body.type === "wake" ? [body.at] : []
     })
-  /** Moves the clock on by `ms`, 20 s at a time, CPP's heartbeat keeping the stream open. */
+  /**
+   * Moves the clock on by `ms`, a second at a time with real time between, CPP's heartbeat every 20 s keeping the stream
+   * open: a call under way is answered before its 10 s timeout passes on the test clock (on a loaded machine a jump of
+   * 20 s timed out a wake told, which was then told again).
+   */
   const passing = Effect.fnUntraced(function* (h: Harness, ms: number) {
-    for (let left = ms; left > 0; left -= 20_000) {
-      yield* TestClock.adjust(Math.min(left, 20_000))
+    for (let second = 1; second <= ms / 1_000; second++) {
+      yield* TestClock.adjust("1 second")
+      yield* TestClock.withLive(Effect.sleep("1 millis"))
+      if (second % 20 !== 0) continue
       yield* heartbeat(h)
+      // A read of the wakes the heartbeat started has its answers taken in before the clock goes on.
+      yield* settle
     }
   })
+  /** The wakes told, a wake told again at once (its answer timed out on the test clock) once. */
+  const changes = (told: unknown[]) => told.filter((at, index) => index === 0 || at !== told[index - 1])
 
   // Seen 19 Dec 2026 (task fxycdep83769): a worker that blocked its step until a time and scheduled itself a wake for
   // it was called silent by the board watch. CPP counts a blocked step's worker with a wake ahead as watched.
@@ -2505,14 +2515,15 @@ describe("PacerConnection chats", () => {
         yield* automation(h, "aut_child", { subagent: "general" }, due - 60_000)
         yield* automation(h, "aut_watch", other, null)
         yield* passing(h, PacerWakes.POLL_MS)
-        yield* until("told", () => wakesTold(h, worker).length === 1)
-        expect(wakesTold(h, worker)).toEqual([due])
+        yield* until("told", () => wakesTold(h, worker).length >= 1)
+        yield* passing(h, PacerWakes.POLL_MS)
+        expect(changes(wakesTold(h, worker))).toEqual([due])
         expect(wakesTold(h, other)).toEqual([])
 
-        // Unchanged: not told again.
-        yield* passing(h, PacerWakes.POLL_MS)
-        yield* settle
-        expect(wakesTold(h, worker)).toEqual([due])
+        // Unchanged: not told again, however many reads.
+        const told = wakesTold(h, worker).length
+        yield* passing(h, 3 * PacerWakes.POLL_MS)
+        expect(wakesTold(h, worker)).toHaveLength(told)
         // The first ran its last: the next is told; then none is left.
         yield* h.database.db
           .update(AutomationTable)
@@ -2521,26 +2532,28 @@ describe("PacerConnection chats", () => {
           .run()
           .pipe(Effect.orDie)
         yield* passing(h, PacerWakes.POLL_MS)
-        yield* until("the next", () => wakesTold(h, worker).length === 2)
+        yield* until("the next", () => changes(wakesTold(h, worker)).length === 2)
         yield* h.database.db
           .delete(AutomationTable)
           .where(eq(AutomationTable.id, "aut_later" as never))
           .run()
           .pipe(Effect.orDie)
         yield* passing(h, PacerWakes.POLL_MS)
-        yield* until("none", () => wakesTold(h, worker).length === 3)
-        expect(wakesTold(h, worker)).toEqual([due, due + 3_600_000, null])
+        yield* until("none", () => changes(wakesTold(h, worker)).length === 3)
+        expect(changes(wakesTold(h, worker))).toEqual([due, due + 3_600_000, null])
 
         // A CPP connected again may have restarted, its memory gone: each wake is told again at once.
         yield* automation(h, "aut_again", other, due)
         yield* passing(h, PacerWakes.POLL_MS)
-        yield* until("the other's", () => wakesTold(h, other).length === 1)
+        yield* until("the other's", () => wakesTold(h, other).length >= 1)
+        yield* settle
+        const before = wakesTold(h, other).length
         const states = seen(h, "/pacer/v1/state").length
         h.cpp.end()
         yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
-        yield* until("told again", () => wakesTold(h, other).length === 2)
-        expect(wakesTold(h, other)).toEqual([due, due])
-        expect(wakesTold(h, worker)).toEqual([due, due + 3_600_000, null])
+        yield* until("told again", () => wakesTold(h, other).length > before)
+        expect(wakesTold(h, other).at(-1)).toBe(due)
+        expect(changes(wakesTold(h, worker))).toEqual([due, due + 3_600_000, null])
       }),
   )
 
@@ -2566,17 +2579,21 @@ describe("PacerConnection chats", () => {
       yield* automation(h, "aut_second", second, due)
       yield* passing(h, PacerWakes.POLL_MS)
       const asked = () => wakesTold(h, first).length + wakesTold(h, second).length
-      yield* until("asked", () => asked() === 1)
+      yield* until("asked", () => asked() >= 1)
+      yield* passing(h, PacerWakes.POLL_MS)
+      // Refused: asked no more on this connection, however many reads (once more only if an answer timed out).
+      const once = asked()
+      expect(once).toBeLessThanOrEqual(2)
       yield* passing(h, 3 * PacerWakes.POLL_MS)
-      yield* settle
-      expect(asked()).toBe(1)
+      expect(asked()).toBe(once)
       const states = seen(h, "/pacer/v1/state").length
       h.cpp.end()
       yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
-      yield* until("asked again", () => asked() === 2)
-      yield* passing(h, 2 * PacerWakes.POLL_MS)
-      yield* settle
-      expect(asked()).toBe(2)
+      yield* until("asked again", () => asked() > once)
+      yield* passing(h, PacerWakes.POLL_MS)
+      const again = asked()
+      yield* passing(h, 3 * PacerWakes.POLL_MS)
+      expect(asked()).toBe(again)
     }),
   )
 

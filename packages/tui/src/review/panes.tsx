@@ -526,6 +526,13 @@ export function DecisionPane(props: {
       <text fg={theme.text.base} attributes={TextAttributes.BOLD} wrapMode="word">
         {props.item.question ?? props.item.name}
       </text>
+      <Show when={props.item.comment}>
+        {(comment) => (
+          <text fg={theme.text.muted} wrapMode="word">
+            {comment()}
+          </text>
+        )}
+      </Show>
       <For each={props.item.options ?? []}>
         {(option, at) => (
           <text fg={props.chosen === at() + 1 ? theme.text.feedback.success.base : theme.text.base} wrapMode="word">

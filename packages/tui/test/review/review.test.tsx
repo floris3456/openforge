@@ -41,6 +41,7 @@ function review(extra: Partial<PacerReview> = {}): PacerReview {
             kind: "decision",
             name: "Which size?",
             question: "Which size should the counter be?",
+            comment: "The large one reads from a metre away.",
             options: ["Large", "Small"],
           },
           { n: 3, kind: "text", name: "summary.md", file: { sha256: "c".repeat(64), mime: "text/markdown", lines: 3 } },
@@ -237,6 +238,7 @@ describe("the review screen", () => {
     const header = (frame: string) => frame.split("\n").find((row) => row.includes("Review 1 of 2"))!
     setup.app.mockInput.pressKey("p")
     const asked = await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+    expect(asked).toContain("The large one reads from a metre away.")
     expect(header(asked)).toContain("Send back D")
     expect(header(asked)).toContain("Dismiss X")
     expect(header(asked)).toContain("Take option 1 P")

@@ -507,6 +507,7 @@ const memoryCatalog = (
       summary: true,
       tools: true,
       goals: true,
+      callTimes: false,
       later: true,
       reviewItems: true,
       itemRead: false,

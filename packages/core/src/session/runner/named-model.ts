@@ -13,7 +13,8 @@ import { PacerModels } from "../../pacer/models.js"
 // openforge: a session without a model of its own runs on the one its agent or the default names. When the catalog
 // lacks that model, the run takes another one (`SessionRunnerModel`); this says so, once per session and named model,
 // as a log line and a toast in the TUIs of the location. A CLIProxyPacer model is often not listed yet when a run
-// starts, as CPP's catalog is read after the service starts, so for one the run first waits for that catalog.
+// starts, as CPP's catalog is read after the service starts, so for one the run first waits for that catalog; so does a
+// run on a chat's own model, as a restart's resumed chats do.
 
 /** The longest a run waits for CLIProxyPacer's catalog to list the model it names. */
 export const WAIT_MS = 60_000
@@ -59,8 +60,21 @@ const layer = Layer.effect(
           const found = yield* find()
           if (found) return found
           const catalog = yield* catalogs.get()
-          if (catalog && !catalog.models.some((model) => model.id === asked.id)) return undefined
-          if ((yield* Clock.currentTimeMillis) >= deadline) return undefined
+          if (catalog && !catalog.models.some((model) => model.id === asked.id)) {
+            yield* Effect.logWarning("CLIProxyPacer's catalog doesn't list the model a run names", {
+              sessionID,
+              asked: name(asked),
+            })
+            return undefined
+          }
+          if ((yield* Clock.currentTimeMillis) >= deadline) {
+            yield* Effect.logWarning("CLIProxyPacer's catalog wasn't read in time for the model a run names", {
+              sessionID,
+              asked: name(asked),
+              waitedMs: WAIT_MS,
+            })
+            return undefined
+          }
           yield* Effect.sleep(POLL)
         }
       }),

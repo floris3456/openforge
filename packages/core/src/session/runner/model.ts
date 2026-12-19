@@ -97,9 +97,12 @@ const layer = Layer.effect(
           Effect.map((models) => models.find((model) => model.providerID === ref.providerID && model.id === ref.id)),
         )
       if (session.model) {
-        const info = yield* find(session.model)
-        if (info) return { info, variant: session.model.variant }
-        return yield* new ModelUnavailableError({ providerID: session.model.providerID, modelID: session.model.id })
+        const own = session.model
+        // openforge: a chat's own model waits as a named one does for a catalog read after the service starts, as at
+        // a restart's resume; only one still missing then fails.
+        const info = (yield* find(own)) ?? (yield* named.wait(session.id, own, () => find(own)))
+        if (info) return { info, variant: own.variant }
+        return yield* new ModelUnavailableError({ providerID: own.providerID, modelID: own.id })
       }
       const agent = (yield* agents.select(session.agent)).info?.model
       const preferred = agent && (yield* find(agent))

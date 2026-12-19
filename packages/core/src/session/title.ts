@@ -17,6 +17,8 @@ import type { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionUsage } from "./usage.js"
 import { SessionStore } from "./store.js"
+import { SessionStoreCommits } from "./store-commits.js"
+import { StoredCommit } from "../event/stored-commit.js"
 
 const MAX_LENGTH = 100
 const MAX_CONTEXT_LENGTH = 8_000
@@ -155,9 +157,9 @@ export const layer = Layer.effect(
           ? yield* attempt({ session, agent: selection.agent, text, model: selection.primary })
           : undefined)
       if (!title) return
-      const expectedSequence = (yield* Bus.latestSequence(db, sessionID)) + 1
-      const current = yield* store.get(sessionID)
-      if (!current || current.title !== session.title || current.title === truncate(title)) return
+      if (session.title === truncate(title)) return
+      // openforge: the rename is published only if the title is still the one it replaces, checked in its transaction
+      // (on the store's thread with the event, as one call), whatever other events the session gets meanwhile.
       yield* bus
         .publish(
           SessionEvent.Renamed,
@@ -165,9 +167,21 @@ export const layer = Layer.effect(
             sessionID: session.id,
             title: truncate(title),
           },
-          { commit: (sequence) => (sequence === expectedSequence ? Effect.void : Effect.fail(new TitleChanged())) },
+          {
+            check: StoredCommit.make([SessionStoreCommits.titleIs(session.id, session.title)], () =>
+              SessionStoreCommits.titleOf(db, session.id).pipe(
+                Effect.flatMap((current) =>
+                  current === session.title ? Effect.void : Effect.fail(new TitleChanged()),
+                ),
+              ),
+            ),
+          },
         )
-        .pipe(Effect.catchTag("SessionTitle.TitleChanged", () => Effect.void))
+        .pipe(
+          Effect.catchTag("SessionTitle.TitleChanged", () =>
+            Effect.logInfo("generated title not applied: the session was renamed meanwhile", { sessionID }),
+          ),
+        )
     })
     return Service.of({ generate })
   }),

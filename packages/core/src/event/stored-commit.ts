@@ -13,7 +13,7 @@ export interface Step {
   readonly args: ReadonlyArray<unknown>
 }
 
-export type Hook = (seq?: number) => Effect.Effect<void>
+export type Hook<E = never> = (seq?: number) => Effect.Effect<void, E>
 
 type Body = (db: Database.Interface["db"], ...args: ReadonlyArray<never>) => Effect.Effect<void>
 
@@ -29,11 +29,16 @@ export const define = <A extends ReadonlyArray<unknown>>(
   return (...args: A): Step => ({ name, args })
 }
 
-/** A hook that runs `local` here, and `steps` on the store's thread. */
-export const make = (steps: ReadonlyArray<Step>, local: Hook): Hook => Object.assign(local, { [key]: steps })
+/**
+ * A hook that runs `local` here, and `steps` on the store's thread. A step that fails there rolls the event back, and
+ * the event runs here, so `local` gives the caller its error.
+ */
+export const make = <E = never>(steps: ReadonlyArray<Step>, local: Hook<E>): Hook<E> =>
+  Object.assign(local, { [key]: steps })
 
 /** The steps of a hook made by `make`; undefined for any other hook. */
-export const stepsOf = (hook: Hook): ReadonlyArray<Step> | undefined => (hook as { [key]?: ReadonlyArray<Step> })[key]
+export const stepsOf = (hook: (seq: number) => Effect.Effect<void, unknown>): ReadonlyArray<Step> | undefined =>
+  (hook as { [key]?: ReadonlyArray<Step> })[key]
 
 /** Two hooks one after the other: with steps when both have them. */
 export const then = (first: Hook, second: Hook): Hook => {

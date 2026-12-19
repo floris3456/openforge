@@ -189,3 +189,51 @@ it.live("an event the thread has no projectors for runs here with its own", () =
     }),
   ),
 )
+
+it.live("an event whose check fails there runs here, and its check's failure publishes nothing", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })
+      const passed = yield* sentDuring(
+        db,
+        bus.publish(
+          SessionEvent.Renamed,
+          { sessionID, title: "renamed" },
+          {
+            check: StoredCommit.make([SessionStoreCommits.titleIs(sessionID, "test")], () =>
+              Effect.die(new Error("the main thread ran the check")),
+            ),
+          },
+        ),
+      )
+      expect({ events: passed.events, statements: passed.statements }).toEqual({ events: 1, statements: 0 })
+      const failed = yield* sentDuring(
+        db,
+        bus
+          .publish(
+            SessionEvent.Renamed,
+            { sessionID, title: "again" },
+            {
+              check: StoredCommit.make([SessionStoreCommits.titleIs(sessionID, "test")], () =>
+                Effect.die(new HookFailed("here")),
+              ),
+            },
+          )
+          .pipe(Effect.exit),
+      )
+      expect(failed.events).toBe(1)
+      const defect = Exit.isFailure(failed.value) ? Cause.squash(failed.value.cause) : undefined
+      expect(defect).toBeInstanceOf(HookFailed)
+      const title = yield* db
+        .select({ title: SessionTable.title })
+        .from(SessionTable)
+        .where(eq(SessionTable.id, sessionID))
+        .get()
+        .pipe(Effect.orDie)
+      expect(title?.title).toBe("renamed")
+      expect(yield* sequence(db)).toBe(1)
+    }),
+  ),
+)

@@ -21,6 +21,8 @@ export interface Call {
   readonly projectors: number
   /** Its commit hook's store-only steps (StoredCommit). */
   readonly commit?: ReadonlyArray<StoredCommit.Step>
+  /** Its check's store-only steps (StoredCommit): one that fails rolls the event back, and the caller runs it. */
+  readonly check?: ReadonlyArray<StoredCommit.Step>
 }
 
 export interface Runner {

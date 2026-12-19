@@ -1,0 +1,191 @@
+import path from "node:path"
+import { expect } from "bun:test"
+import { eq } from "drizzle-orm"
+import { Cause, Effect, Exit, Schema } from "effect"
+import { Bus } from "@opencode/core/bus"
+import { Database } from "@opencode/core/database/database"
+import type { StoreThread } from "@opencode/core/database/store-thread"
+import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { EventSequenceTable } from "@opencode/core/event/sql"
+import { StoredCommit } from "@opencode/core/event/stored-commit"
+import { Project } from "@opencode/core/project"
+import { ProjectTable } from "@opencode/core/project/sql"
+import { AbsolutePath } from "@opencode/core/schema"
+import { Session } from "@opencode/core/session"
+import { SessionEvent } from "@opencode/core/session/event"
+import { SessionProjector } from "@opencode/core/session/projector"
+import { SessionTable } from "@opencode/core/session/sql"
+import { SessionStoreCommits } from "@opencode/core/session/store-commits"
+import { Global } from "@opencode/util/global"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { tmpdirScoped } from "./fixture/tmpdir"
+import { it } from "./lib/effect"
+
+// An event of this process sent whole to the store thread (EventCall): its transaction, its session projectors and its
+// store-only commit steps in one round trip; an event the thread declines or fails runs on the main thread, as before.
+
+const sessionID = Session.ID.make("ses_store_events")
+
+/** The service's bus, its session projectors and its store, on a store file of its own. */
+const onStoreFile = <A, E>(effect: Effect.Effect<A, E, Bus.Service | Database.Service>) =>
+  Effect.gen(function* () {
+    const directory = (yield* tmpdirScoped("store-events-")).path
+    const layer = AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SessionProjector.node]), [
+      Global.node.replace(
+        Global.layerWith({
+          data: directory,
+          cache: directory,
+          config: directory,
+          state: directory,
+          tmp: directory,
+          bin: directory,
+          log: directory,
+          repos: directory,
+        }),
+      ),
+      Bus.node.replace(Bus.configured({ persist: true })),
+      Database.node.replace(Database.configured({ path: path.join(directory, "opencode.db") })),
+    ])
+    return yield* effect.pipe(Effect.provide(layer))
+  }).pipe(Effect.scoped)
+
+const seedSession = Effect.gen(function* () {
+  const db = (yield* Database.Service).db
+  yield* db
+    .insert(ProjectTable)
+    .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+    .run()
+    .pipe(Effect.orDie)
+  yield* db
+    .insert(SessionTable)
+    .values({
+      id: sessionID,
+      project_id: Project.ID.global,
+      slug: "test",
+      directory: "/project",
+      title: "test",
+      version: "test",
+    })
+    .run()
+    .pipe(Effect.orDie)
+  return db
+})
+
+/** What `effect` sent to the store thread: statements, and events sent whole. */
+const sentDuring = <A, E, R>(db: Database.Interface["db"], effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const thread = (db.$client as StoreThread.Client).thread
+      const post = thread.postMessage
+      const sent = { statements: 0, events: 0 }
+      thread.postMessage = (...args: Parameters<typeof post>) => {
+        const message = args[0] as unknown
+        if (message && typeof message === "object" && "event" in message) sent.events++
+        else sent.statements++
+        return post.apply(thread, args)
+      }
+      return { thread, post, sent }
+    }),
+    ({ sent }) => Effect.map(effect, (value) => ({ value, ...sent })),
+    ({ thread, post }) => Effect.sync(() => void (thread.postMessage = post)),
+  )
+
+const row = (db: Database.Interface["db"]) =>
+  db
+    .select({ busy: SessionTable.time_busy, suspended: SessionTable.time_suspended })
+    .from(SessionTable)
+    .where(eq(SessionTable.id, sessionID))
+    .get()
+    .pipe(Effect.orDie)
+
+const sequence = (db: Database.Interface["db"]) =>
+  db
+    .select({ seq: EventSequenceTable.seq })
+    .from(EventSequenceTable)
+    .where(eq(EventSequenceTable.aggregate_id, sessionID))
+    .get()
+    .pipe(
+      Effect.orDie,
+      Effect.map((found) => found?.seq),
+    )
+
+it.live("a session's event and its store-only commit step go to the store thread in one round trip", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      const bus = yield* Bus.Service
+      // The bus reads where a session lives once, for its first event's routes: here, before the one counted.
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })
+      const started = yield* sentDuring(
+        db,
+        bus.publish(
+          SessionEvent.Execution.Started,
+          { sessionID },
+          {
+            commit: StoredCommit.make([SessionStoreCommits.claim(sessionID)], () =>
+              Effect.die(new Error("the main thread ran the hook")),
+            ),
+          },
+        ),
+      )
+      expect({ events: started.events, statements: started.statements }).toEqual({ events: 1, statements: 0 })
+      expect(started.value.durable).toMatchObject({ aggregateID: sessionID, seq: 1 })
+      const after = yield* row(db)
+      expect(after?.busy).toBe(started.value.created)
+      expect(after?.suspended).toBeNumber()
+      expect(yield* sequence(db)).toBe(1)
+    }),
+  ),
+)
+
+class HookFailed extends Error {}
+const failing = StoredCommit.define("test.store-events.failing", () => Effect.die(new HookFailed("on the thread")))
+
+it.live("an event whose commit step fails there runs here and fails as before, leaving nothing of it", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      const bus = yield* Bus.Service
+      // The thread doesn't know this test's step: it fails there, is rolled back, and runs here.
+      const exit = yield* sentDuring(
+        db,
+        bus
+          .publish(
+            SessionEvent.Execution.Started,
+            { sessionID },
+            { commit: StoredCommit.make([failing()], () => Effect.die(new HookFailed("here"))) },
+          )
+          .pipe(Effect.exit),
+      )
+      expect(exit.events).toBe(1)
+      expect(exit.statements).toBeGreaterThan(0)
+      expect(Exit.isFailure(exit.value)).toBe(true)
+      const defect = Exit.isFailure(exit.value) ? Cause.squash(exit.value.cause) : undefined
+      expect(defect).toBeInstanceOf(HookFailed)
+      expect((defect as Error).message).toBe("here")
+      expect(yield* row(db)).toEqual({ busy: null, suspended: null })
+      expect(yield* sequence(db)).toBeUndefined()
+    }),
+  ),
+)
+
+const Noted = Bus.durable({
+  type: "test.store-events.noted",
+  durable: { version: 1, aggregate: "id" },
+  schema: { id: Schema.String },
+})
+
+it.live("an event the thread has no projectors for runs here with its own", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      const bus = yield* Bus.Service
+      const seen: Array<string> = []
+      yield* bus.project(Noted, (event) => Effect.sync(() => void seen.push(event.data.id)))
+      const noted = yield* sentDuring(db, bus.publish(Noted, { id: "agg_noted" }))
+      expect(seen).toEqual(["agg_noted"])
+      expect(Number(noted.value.durable?.seq)).toBe(0)
+      expect(noted.statements).toBeGreaterThan(0)
+    }),
+  ),
+)

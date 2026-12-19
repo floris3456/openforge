@@ -3,7 +3,7 @@ import path from "node:path"
 import { Worker } from "node:worker_threads"
 import { Database } from "bun:sqlite"
 import { expect } from "bun:test"
-import { Effect } from "effect"
+import { Effect, type Scope } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { serveRoutes } from "./fixture/routes"
@@ -16,7 +16,7 @@ import { serveRoutes } from "./fixture/routes"
 const TURN_STATEMENTS = 113
 // On the store thread (a store file), the statements sent to it, each one hop and back: a transaction's BEGIN goes with
 // its first statement, so it takes fewer than TURN_STATEMENTS.
-const TURN_ROUND_TRIPS = 52
+const TURN_ROUND_TRIPS = 62
 
 /** A model that streams a few words and stops, as an OpenAI-compatible server does. */
 const fakeModel = Effect.acquireRelease(
@@ -53,13 +53,14 @@ const counting = Effect.acquireRelease(
   ({ original }) => Effect.sync(() => void (Database.prototype.query = original)),
 )
 
-/** Counts the statements sent to a store thread: each is an array that starts with its SQL. */
+/** Counts what is sent to a store thread: a statement, an array that starts with its SQL, or an event sent whole. */
 const roundTrips = Effect.acquireRelease(
   Effect.sync(() => {
     const original = Worker.prototype.postMessage
     const count = { statements: 0 }
     Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: never[]) {
-      if (Array.isArray(message) && typeof message[0] === "string") count.statements++
+      if (Array.isArray(message) ? typeof message[0] === "string" : typeof message === "object" && message !== null)
+        count.statements++
       return original.call(this, message, ...rest)
     } as typeof original
     return { count, original }
@@ -68,7 +69,10 @@ const roundTrips = Effect.acquireRelease(
 )
 
 /** The statements a turn makes, after the first, counted as `counter` counts them, with the store at `store`. */
-const perTurn = (store: (tmp: string) => string, counter: typeof counting) =>
+const perTurn = (
+  store: (tmp: string) => string,
+  counter: Effect.Effect<{ readonly count: { readonly statements: number } }, never, Scope.Scope>,
+) =>
   Effect.gen(function* () {
     const model = yield* fakeModel
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("turn-statements-")))

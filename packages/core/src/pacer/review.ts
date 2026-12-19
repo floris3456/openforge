@@ -9,7 +9,7 @@ import type { PacerIdentity } from "./identity.js"
 import { PacerModels } from "./models.js"
 
 // The person's review in the TUI (the workspace's spec `docs/specs/review-in-openforge.md`, sections 1 to 5): a task's
-// review as the dashboard shows it, which words of a chat are tasks, what waits for the person by chat tree, and his
+// review as the dashboard shows it, which of a chat's words are tasks, what waits for the person by chat tree, and his
 // answers, read from and written to CLIProxyPacer's client routes with the chat's headers. CPP takes a write sent with
 // the key as the answer of the person the key is mapped to (decision `5yvft9zwcypr`). Offered only while CPP's
 // capabilities say `memory.person_review`; no agent tool reaches any of it.

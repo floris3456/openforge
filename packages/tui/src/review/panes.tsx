@@ -137,20 +137,24 @@ export function PicturePane(props: {
   const labels = createMemo(() => {
     if (!props.labels) return []
     const cell = terminal.cell()
-    return props.marks.map((mark) => {
+    return props.marks.flatMap((mark) => {
       const top = mark.shape.points
         ? mark.shape.points.reduce((best, point) => (point[1] < best[1] ? point : best))
         : ([mark.shape.x, mark.shape.y] as const)
       const [column, row] = cellOf(view(), cell, top)
+      // A mark zoomed out of the pane's view shows no label.
+      if (column < 0 || column >= props.columns || row < 0 || row > props.rows) return []
       const words = `${mark.number}${mark.by ? ` ${mark.by}` : ""}${mark.text.trim() ? ` · ${mark.text}` : ""}`
       const width = Math.min(32, Math.max(3, props.columns - 1))
       const text = ` ${firstWords(words, width - 2)} `
-      return {
-        mark,
-        text,
-        left: Math.max(0, Math.min(props.columns - text.length, column)),
-        top: Math.max(0, Math.min(props.rows - 1, row - 1)),
-      }
+      return [
+        {
+          mark,
+          text,
+          left: Math.max(0, Math.min(props.columns - text.length, column)),
+          top: Math.max(0, Math.min(props.rows - 1, row - 1)),
+        },
+      ]
     })
   })
 
@@ -421,7 +425,7 @@ export function TextPane(props: {
                   <box
                     ref={(row: BoxRenderable) => (rows[line()] = row)}
                     flexDirection="row"
-                    backgroundColor={inDraft(line()) || mark() ? theme.background.raised.base : undefined}
+                    backgroundColor={inDraft(line()) || mark() ? theme.background.raised.high : undefined}
                     onMouseDown={(event: MouseEvent) => {
                       moved = false
                       props.onLine(event.button === 2 ? "right" : "down", line(), false)
@@ -438,13 +442,16 @@ export function TextPane(props: {
                       {String(line()).padStart(gutter() - 1)}
                     </text>
                     <text
-                      width={2}
+                      width={1}
                       flexShrink={0}
                       wrapMode="none"
                       selectable={false}
-                      fg={inDraft(line()) ? theme.text.base : mark() ? colours.mark(mark()!) : theme.text.muted}
+                      bg={inDraft(line()) ? theme.text.base : mark() ? colours.mark(mark()!) : undefined}
                     >
-                      {inDraft(line()) || mark() ? "▌ " : "  "}
+                      {" "}
+                    </text>
+                    <text width={1} flexShrink={0} wrapMode="none" selectable={false}>
+                      {" "}
                     </text>
                     <text
                       flexGrow={1}

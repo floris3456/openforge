@@ -519,6 +519,19 @@ describe("notes on a picture", () => {
     await setup.frame((frame) => frame.includes(" + - 0  zoom "))
   })
 
+  test("the wheel zooms where the pointer is; a mark zoomed out of view shows no label", async () => {
+    const { setup } = await opened()
+    await using _ = setup
+    // T hides the words over the pictures, which would cover a label left at the pane's corner.
+    setup.app.mockInput.pressKey("t")
+    await setup.frame((frame) => !frame.includes("Result · after.png"))
+    // The pointer on the picture's bottom right: the agent's mark, top left, leaves the view.
+    for (let turn = 0; turn < 8; turn++) await setup.app.mockMouse.scroll(...cell(58, 26), "up")
+    await setup.frame((frame) => /zoom \d/.test(frame) && !frame.includes("make this bold"))
+    setup.app.mockInput.pressKey("0")
+    await setup.frame((frame) => frame.includes(" 1 Main · make this bold "))
+  })
+
   test("inside tmux the picture goes again with its marks at most every 80 ms while one is dragged", async () => {
     const { setup, fake, images } = await opened()
     await using _ = setup
@@ -586,7 +599,8 @@ describe("notes on a text's lines", () => {
       to: 3,
       quote: "# Summary\n\nThe counter is drawn.",
     })
-    await setup.frame((frame) => frame.includes("▌ # Summary"))
+    // Its label, numbered, at the right of its first line.
+    await setup.frame((frame) => /# Summary.* 1 \s*│/.test(frame.split("\n").find((row) => row.includes("# Summary")) ?? ""))
   })
 
   test("N lights the top line, Shift+↓ stretches it, Enter keeps it and opens its words", async () => {

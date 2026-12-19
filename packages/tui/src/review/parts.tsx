@@ -71,7 +71,7 @@ export function Header(props: {
         </Show>
         <Show when={left().goal}>
           {"  "}
-          <span style={{ fg: theme.text.base, bg: theme.background.raised.base }}>{` ◌ ${left().goal} `}</span>
+          <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}>{` ◌ ${left().goal} `}</span>
         </Show>
         <Show when={left().judged}>
           <span style={{ fg: theme.text.muted }}>{`  ${left().judged}`}</span>
@@ -85,7 +85,7 @@ export function Header(props: {
             marginLeft={1}
             selectable={false}
             fg={button.lit ? theme.background.base : props.colourOf(button.verdict)}
-            bg={button.lit ? props.colourOf(button.verdict) : theme.background.raised.base}
+            bg={button.lit ? props.colourOf(button.verdict) : theme.background.raised.high}
             attributes={button.lit ? TextAttributes.BOLD : undefined}
             onMouseUp={() => props.onAnswer(button.verdict, button.choice)}
           >
@@ -99,7 +99,7 @@ export function Header(props: {
         marginLeft={1}
         selectable={false}
         fg={theme.text.muted}
-        bg={theme.background.raised.base}
+        bg={theme.background.raised.high}
         onMouseUp={() => props.onClose()}
       >
         {" ✕ "}

@@ -16,7 +16,7 @@ import { serveRoutes } from "./fixture/routes"
 const TURN_STATEMENTS = 113
 // On the store thread (a store file), the statements sent to it, each one hop and back: a transaction's BEGIN goes with
 // its first statement, so it takes fewer than TURN_STATEMENTS.
-const TURN_ROUND_TRIPS = 102
+const TURN_ROUND_TRIPS = 52
 
 /** A model that streams a few words and stops, as an OpenAI-compatible server does. */
 const fakeModel = Effect.acquireRelease(

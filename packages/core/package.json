@@ -34,7 +34,7 @@
   "imports": {
     "#sqlite": {
       "workerd": "./src/database/sqlite.workerd.ts",
-      "bun": "./src/database/sqlite.bun.ts",
+      "bun": "./src/database/store.bun.ts",
       "node": "./src/database/sqlite.node.ts",
       "default": "./src/database/sqlite.node.ts"
     },

@@ -193,6 +193,7 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
       "./src/photon-worker.ts",
       "./src/database-worker.ts",
       "./src/media-worker.ts",
+      "./src/store-worker.ts",
       "./src/claude-folder-worker.ts",
     ],
     tsconfig: "./tsconfig.json",

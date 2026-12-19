@@ -728,12 +728,23 @@ const interruptAfter = <A, E>(effect: Effect.Effect<A, E>, steps: number) =>
     const fiber = yield* Effect.forkChild(effect.pipe(Effect.provideService(Scheduler.Scheduler, scheduler)), {
       startImmediately: true,
     })
-    // Every operation these tests interrupt is synchronous (bun:sqlite included), so the fiber is always either done
-    // or parked in `tasks`.
-    for (let taken = 0; taken < steps && tasks.length > 0; taken++) tasks.shift()?.()
+    // The fiber is done, parked in `tasks`, or (openforge: a statement on the store thread) waiting for its rows, which
+    // come on the event loop.
+    const next = Effect.gen(function* () {
+      while (tasks.length === 0 && !fiber.pollUnsafe())
+        yield* Effect.promise(() => new Promise((ok) => setImmediate(ok)))
+    })
+    for (let taken = 0; taken < steps; taken++) {
+      yield* next
+      if (tasks.length === 0) break
+      tasks.shift()?.()
+    }
     if (fiber.pollUnsafe()) return false
     fiber.interruptUnsafe()
-    while (tasks.length > 0) tasks.shift()?.()
+    while (!fiber.pollUnsafe()) {
+      yield* next
+      tasks.shift()?.()
+    }
     yield* Fiber.await(fiber)
     return true
   })

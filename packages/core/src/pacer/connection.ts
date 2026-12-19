@@ -66,6 +66,8 @@ export interface RequestsInput {
 export interface Interface {
   /** The connection now. Never waits on CPP. */
   readonly status: () => Effect.Effect<Pacer.Status>
+  /** What CPP was told of the chats' wakes on this connection (`PacerWakes`), as now. Never waits on CPP. */
+  readonly wakes: () => Effect.Effect<Wakes>
   /**
    * Every account the key sees, as last held. Never waits on CPP: the meters come with the state read at each connect,
    * before the pacer is on, and are read again after CPP's `reading` notices. Undefined before the first read since
@@ -214,6 +216,14 @@ interface Info {
   readonly parentID?: SessionID
   readonly agent?: string
   readonly title?: string
+}
+
+/** The chats' wakes as told to CPP: each chat's next wake by its UUID, whether CPP takes them (undefined until it
+ *  answered one on this connection), and whether a read of them is due or under way. */
+export interface Wakes {
+  readonly told: ReadonlyMap<string, number>
+  readonly taken: boolean | undefined
+  readonly reading: boolean
 }
 
 /** One chat this service holds something for. */
@@ -1149,12 +1159,17 @@ export const layer = Layer.effect(
     let wakesTaken: boolean | undefined
     /** Every wake is to be told again: CPP was reached again, and may have restarted (it keeps them in memory). */
     let wakesAgain = false
+    /** A read of the wakes is due (asked for, not started yet), or under way. */
+    let wakesDue = false
+    let wakesRunning = false
     // Read at each connect and, while connected, every `PacerWakes.POLL_MS`: each chat whose next wake changed is told it, one whose last
     // went is told none. A CPP before the wake events (2026-12-19) refuses the type: it is asked no more until the next
     // connect.
     const readWakes = yield* trigger(
       "the chats' wakes",
       Effect.gen(function* () {
+        wakesDue = false
+        wakesRunning = true
         if (wakesTaken === false) return
         const next = new Map([...(yield* wakes.pending)].map(([sessionID, at]) => [PacerSessionID.make(sessionID), at]))
         const again = wakesAgain
@@ -1183,13 +1198,14 @@ export const layer = Layer.effect(
           if (at === null) toldWakes.delete(uuid)
           else toldWakes.set(uuid, at)
         }
-      }),
+      }).pipe(Effect.ensuring(Effect.sync(() => void (wakesRunning = false)))),
     )
     /** When the wakes were last read: again once `PacerWakes.POLL_MS` passed, at a word of CPP's stream (its heartbeat). */
     let wakesReadAt = -Infinity
     const pollWakes = Effect.map(Clock.currentTimeMillis, (now) => {
       if (now - wakesReadAt < PacerWakes.POLL_MS) return
       wakesReadAt = now
+      wakesDue = true
       readWakes()
     })
 
@@ -1450,8 +1466,9 @@ export const layer = Layer.effect(
           Stream.decodeText(),
           Stream.runForEach((text) =>
             Effect.gen(function* () {
-              yield* contact(undefined)
+              // Before the contact is noted: a heartbeat heard has asked for its read of the wakes.
               yield* pollWakes
+              yield* contact(undefined)
               if (parser.feed(text)) return yield* new PacerHttp.Unexpected({ reason: "the change stream is not SSE" })
               for (const item of events.splice(0)) yield* notice(item.event, item.data)
             }),
@@ -1823,6 +1840,8 @@ export const layer = Layer.effect(
     )
 
     return Service.of({
+      wakes: () =>
+        Effect.sync(() => ({ told: new Map(toldWakes), taken: wakesTaken, reading: wakesDue || wakesRunning })),
       status: () =>
         Effect.sync(() => (on() && link.contact !== undefined ? { ...link.status, asOf: link.contact } : link.status)),
       accounts: () => Effect.sync(() => link.accounts),

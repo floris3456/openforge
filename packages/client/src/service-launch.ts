@@ -3,8 +3,9 @@ import { constants } from "node:os"
 
 /**
  * A background service started by a client. `pid`, `exitCode` and `signalCode` describe the service itself, `kill`
- * signals it and `exited` settles once it has ended. `launcher` carries the service's stderr, reports a failed start
- * with `error`, and emits `close` once the service and everything sharing its stderr have ended.
+ * signals it (as soon as its PID is known, when asked before) and `exited` settles once it has ended. `launcher`
+ * carries the service's stderr, reports a failed start with `error`, and emits `close` once the service and everything
+ * sharing its stderr have ended.
  */
 export type ServiceProcess = {
   readonly launcher: ChildProcess
@@ -65,8 +66,25 @@ export function launchService(
     },
   })
   let output = ""
+  // A signal asked for before the PID came, sent as it comes; none comes once stdout closed or the start failed.
+  let asked: NodeJS.Signals | undefined
+  let silent = false
+  launcher.once("error", () => void (silent = true))
+  launcher.stdout?.once("close", () => void (silent = true))
+  const send = (pid: number, name: NodeJS.Signals) => {
+    try {
+      return process.kill(pid, name)
+    } catch {
+      return false
+    }
+  }
   launcher.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
     output += chunk
+    const pid = line(0)
+    if (asked === undefined || pid === undefined) return
+    const name = asked
+    asked = undefined
+    if (line(1) === undefined) send(pid, name)
   })
   if (launcher.stdout !== null && "unref" in launcher.stdout && typeof launcher.stdout.unref === "function")
     launcher.stdout.unref()
@@ -101,12 +119,11 @@ export function launchService(
     kill: (name = "SIGTERM") => {
       const pid = line(0)
       // Once its status is in, the PID may belong to another process.
-      if (pid === undefined || line(1) !== undefined) return false
-      try {
-        return process.kill(pid, name)
-      } catch {
-        return false
-      }
+      if (line(1) !== undefined) return false
+      if (pid !== undefined) return send(pid, name)
+      if (silent) return false
+      asked = name
+      return true
     },
   }
 }

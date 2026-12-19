@@ -119,6 +119,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     on,
     /** The time on the TUI's clock. */
     now: () => input.clock.now(),
+    /** The TUI's clock, for what waits on time. */
+    clock: input.clock,
     /** Changes each time words become known: links drawn from {@link task} draw again. */
     version,
     /**
@@ -164,8 +166,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     refresh: (sessionID: string) => readWaiting(sessionID),
     /** A task's review: the one read ahead when there is one, unless `fresh`. */
     read,
-    /** A file's bytes: a picture's copy at most 2560 px long, or a text whole. */
-    file: (sha256: string, copy?: "2560") => client.api.experimental.pacer.review.file({ sha256, copy }),
+    /** A file's bytes: a picture's copy at most 2560 or 320 px long, or a text whole. */
+    file: (sha256: string, copy?: "2560" | "320") => client.api.experimental.pacer.review.file({ sha256, copy }),
     /**
      * Sends one of the person's writes once every write before it has its answer, so CPP takes them in the order made
      * (the workspace's spec `docs/specs/task-review.md`, "The server keeps what was given, in the order given").

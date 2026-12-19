@@ -48,38 +48,33 @@ describe("task mentions", () => {
 })
 
 describe("the review screen's room", () => {
-  test("the owner's 127 × 48: two panes of 62 columns by 30 rows, 6 rows of words, a comment box of 4", () => {
+  test("the owner's 127 × 48: a panel of 36 rows, two panes of 61 columns, the bar, a comment box of 40", () => {
     const layout = reviewLayout(127, 48)
     expect(layout).toEqual({
       small: false,
       width: 125,
-      panes: "beside",
+      beside: true,
       shortButtons: false,
-      words: 6,
-      comment: 4,
-      pane: 30,
+      panel: 38,
+      inner: { width: 123, height: 36 },
+      gap: 1,
+      comment: 40,
     })
-    expect(besideWidth(layout)).toBe(62)
+    expect(besideWidth(layout)).toBe(61)
   })
 
-  test("a maximised 1920 × 1080 window, 191 × 48: two panes of 94 columns", () => {
-    expect(besideWidth(reviewLayout(191, 48))).toBe(94)
+  test("a maximised 1920 × 1080 window, 191 × 48: two panes of 93 columns, a wider comment box", () => {
+    expect(besideWidth(reviewLayout(191, 48))).toBe(93)
+    expect(reviewLayout(191, 48).comment).toBe(52)
   })
 
-  test("narrower than 100: stacked when tall enough, else one pane at a time, the buttons short", () => {
-    expect(reviewLayout(99, 60)).toMatchObject({ panes: "stacked", shortButtons: true, words: 8 })
-    expect(reviewLayout(99, 55)).toMatchObject({ panes: "one", shortButtons: true })
+  test("narrower than 100: one pane at a time, the buttons short", () => {
+    expect(reviewLayout(99, 60)).toMatchObject({ beside: false, shortButtons: true })
   })
 
-  test("80 × 24 is the smallest that works: one pane of at least 10 rows; below it, too small", () => {
-    expect(reviewLayout(80, 24)).toMatchObject({ small: false, panes: "one", words: 3, comment: 2 })
-    expect(reviewLayout(80, 24).pane).toBeGreaterThanOrEqual(10)
+  test("80 × 24 is the smallest that works: a panel of 13 rows inside; below it, too small", () => {
+    expect(reviewLayout(80, 24)).toMatchObject({ small: false, beside: false, gap: 0, inner: { width: 76, height: 13 } })
     expect(reviewLayout(79, 24).small).toBe(true)
     expect(reviewLayout(80, 23).small).toBe(true)
-  })
-
-  test("the words and the comment box shrink with the height", () => {
-    expect(reviewLayout(127, 35)).toMatchObject({ words: 4, comment: 3 })
-    expect(reviewLayout(127, 28)).toMatchObject({ words: 3, comment: 2 })
   })
 })

@@ -1,0 +1,369 @@
+import type { PacerReviewAnswer, PacerReviewItem } from "@opencode/client"
+import { TextAttributes, type Clock, type RGBA, type TextareaRenderable } from "@opentui/core"
+import { createMemo, For, Index, Show } from "solid-js"
+import { useTheme } from "../context/theme"
+import { useImageTerminal } from "../image/terminal"
+import { TILE } from "./layout"
+import { viewOf } from "./marks"
+import { MarkedPicture } from "./picture"
+
+// openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version, "Same layout as the dashboard"):
+// the review screen's header, the bar under the panel (the large count, the strip of items, the comment box) and the
+// line of keys, each part as the dashboard's.
+
+/** A header button: its words, the answer it gives (a decision's option with it), and whether it is the one given. */
+export type Button = { word: string; verdict: PacerReviewAnswer; choice?: number; lit: boolean }
+
+/** Text cut to `width` columns with "…". */
+export function cut(text: string, width: number) {
+  if (width <= 0) return ""
+  return text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`
+}
+
+export function Header(props: {
+  readonly width: number
+  readonly counter: string
+  readonly title: string
+  readonly project: string
+  readonly goal?: string
+  /** Who passed or denied the item before the person, in words. */
+  readonly judged?: string
+  readonly buttons: readonly Button[]
+  readonly colourOf: (verdict: PacerReviewAnswer) => RGBA
+  readonly onAnswer: (verdict: PacerReviewAnswer, choice?: number) => void
+  readonly onClose: () => void
+}) {
+  const theme = useTheme().surface("dialog")
+  const buttonsWidth = () => props.buttons.reduce((sum, button) => sum + button.word.length + 3, 0) + 3
+  // What fits left of the buttons, dropped in order: who answered before, the project, then the goal and title cut.
+  const left = createMemo(() => {
+    const room = props.width - buttonsWidth() - 1
+    const parts = {
+      counter: props.counter,
+      title: props.title,
+      project: props.project as string | undefined,
+      goal: props.goal,
+      judged: props.judged,
+    }
+    const width = () =>
+      parts.counter.length +
+      2 +
+      parts.title.length +
+      2 +
+      (parts.project ? parts.project.length + 4 : 0) +
+      (parts.goal ? parts.goal.length + 6 : 0) +
+      (parts.judged ? parts.judged.length + 2 : 0)
+    if (width() > room) parts.judged = undefined
+    if (width() > room && parts.goal) parts.goal = cut(parts.goal, Math.max(8, parts.goal.length - (width() - room)))
+    if (width() > room) parts.project = undefined
+    if (width() > room && parts.goal) parts.goal = undefined
+    if (width() > room) parts.title = cut(parts.title, Math.max(8, parts.title.length - (width() - room)))
+    return parts
+  })
+  return (
+    <box flexDirection="row" height={1} flexShrink={0}>
+      <text wrapMode="none" flexGrow={1} selectable={false}>
+        <span style={{ fg: theme.text.muted }}>{left().counter}</span>
+        {"  "}
+        <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{left().title}</span>
+        <Show when={left().project}>
+          <span style={{ fg: theme.text.muted }}>{`  ● ${left().project}`}</span>
+        </Show>
+        <Show when={left().goal}>
+          {"  "}
+          <span style={{ fg: theme.text.base, bg: theme.background.raised.base }}>{` ◌ ${left().goal} `}</span>
+        </Show>
+        <Show when={left().judged}>
+          <span style={{ fg: theme.text.muted }}>{`  ${left().judged}`}</span>
+        </Show>
+      </text>
+      <For each={props.buttons}>
+        {(button) => (
+          <text
+            wrapMode="none"
+            flexShrink={0}
+            marginLeft={1}
+            selectable={false}
+            fg={button.lit ? theme.background.base : props.colourOf(button.verdict)}
+            bg={button.lit ? props.colourOf(button.verdict) : theme.background.raised.base}
+            attributes={button.lit ? TextAttributes.BOLD : undefined}
+            onMouseUp={() => props.onAnswer(button.verdict, button.choice)}
+          >
+            {` ${button.word} `}
+          </text>
+        )}
+      </For>
+      <text
+        wrapMode="none"
+        flexShrink={0}
+        marginLeft={1}
+        selectable={false}
+        fg={theme.text.muted}
+        bg={theme.background.raised.base}
+        onMouseUp={() => props.onClose()}
+      >
+        {" ✕ "}
+      </text>
+    </box>
+  )
+}
+
+// Figures three rows tall, as the dashboard's large count.
+// prettier-ignore
+const FIGURES: Record<string, readonly [string, string, string]> = {
+  "0": ["█▀█", "█ █", "▀▀▀"], "1": ["▀█ ", " █ ", "▀▀▀"], "2": ["▀▀█", "█▀▀", "▀▀▀"], "3": ["▀▀█", " ▀█", "▀▀▀"],
+  "4": ["█ █", "▀▀█", "  ▀"], "5": ["█▀▀", "▀▀█", "▀▀▀"], "6": ["█▀▀", "█▀█", "▀▀▀"], "7": ["▀▀█", "  █", "  ▀"],
+  "8": ["█▀█", "█▀█", "▀▀▀"], "9": ["█▀█", "▀▀█", "▀▀▀"], "/": ["  ╱", " ╱ ", "╱  "],
+}
+
+/** `text` (digits and "/") in figures three rows tall, a column between them. */
+export function figures(text: string) {
+  return [0, 1, 2].map((row) =>
+    [...text].map((char) => FIGURES[char]?.[row] ?? "   ").join(" "),
+  )
+}
+
+export function Count(props: { readonly at: number; readonly of: number; readonly answered: number }) {
+  const theme = useTheme().surface("dialog")
+  const rows = () => figures(`${props.at}/${props.of}`)
+  const width = () => Math.max(rows()[0]!.length, 10) + 2
+  return (
+    <box width={width()} flexShrink={0} paddingTop={1}>
+      <Index each={rows()}>
+        {(row) => (
+          <text fg={theme.text.base} wrapMode="none" selectable={false}>
+            {row()}
+          </text>
+        )}
+      </Index>
+      <text fg={theme.text.muted} wrapMode="none">
+        {`${props.answered} answered`}
+      </text>
+      <text fg={theme.text.muted} wrapMode="none">
+        {`${props.of - props.answered} to go`}
+      </text>
+    </box>
+  )
+}
+
+/** An item as the strip shows it: its number, its answer, its notes, and a picture's small copy. */
+export type Tile = {
+  readonly at: number
+  readonly item: PacerReviewItem
+  readonly verdict: PacerReviewAnswer | null | undefined
+  readonly notes: number
+  readonly thumb: Uint8Array | "failed" | undefined
+}
+
+const NONE: readonly never[] = []
+
+export function Strip(props: {
+  readonly width: number
+  readonly index: number
+  readonly tiles: readonly Tile[]
+  /** The line over the tiles: the item's name and who sent it; a refusal in its place. */
+  readonly name: string
+  readonly about: string
+  readonly refusal?: string
+  readonly clock: Clock
+  readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
+  readonly sign: (verdict: PacerReviewAnswer | null | undefined) => string
+  readonly onItem: (at: number) => void
+}) {
+  const theme = useTheme().surface("dialog")
+  const terminal = useImageTerminal()
+  // The tiles around the one on show, as many as fit, with a mark at each end that has more.
+  const shown = createMemo(() => {
+    const fit = Math.max(1, Math.floor((props.width - 2) / (TILE.width + 1)))
+    const start = Math.max(0, Math.min(props.tiles.length - fit, props.index - Math.floor(fit / 2)))
+    return {
+      tiles: props.tiles.slice(start, start + fit),
+      before: start > 0,
+      after: start + fit < props.tiles.length,
+    }
+  })
+  return (
+    <box flexGrow={1} minWidth={0}>
+      <Show
+        when={props.refusal}
+        fallback={
+          <text wrapMode="none" height={1}>
+            <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{cut(props.name, props.width)}</span>
+            <span style={{ fg: theme.text.muted }}>{`  ${cut(props.about, props.width - props.name.length - 2)}`}</span>
+          </text>
+        }
+      >
+        {(refusal) => (
+          <text fg={theme.text.feedback.error.base} wrapMode="none" height={1}>
+            {cut(refusal(), props.width)}
+          </text>
+        )}
+      </Show>
+      <box flexDirection="row" height={TILE.height} gap={1}>
+        <text fg={theme.text.muted} width={1} wrapMode="none">
+          {shown().before ? "‹" : " "}
+        </text>
+        <Index each={shown().tiles}>
+          {(each) => {
+            const tile = () => each()
+            return (
+            <box
+              width={TILE.width}
+              height={TILE.height}
+              flexShrink={0}
+              border
+              borderColor={tile().at === props.index ? theme.text.base : theme.border.base}
+              title={`${tile().item.n}${props.sign(tile().verdict)}${tile().notes ? ` ✎${tile().notes}` : ""}`}
+              titleAlignment="left"
+              onMouseUp={() => props.onItem(tile().at)}
+            >
+              <Show
+                when={tile().item.kind === "picture" && tile().thumb instanceof Uint8Array && tile().item.file?.width}
+                fallback={
+                  <text fg={theme.text.muted} wrapMode="none" selectable={false}>
+                    {tile().item.kind === "decision" ? "?" : tile().item.kind === "text" ? "¶" : "…"}
+                    {"\n"}
+                    {cut(tile().item.name, TILE.width - 2)}
+                  </text>
+                }
+              >
+                <MarkedPicture
+                  bytes={tile().thumb as Uint8Array}
+                  picture={{ width: tile().item.file!.width!, height: tile().item.file!.height! }}
+                  columns={TILE.width - 2}
+                  rows={TILE.height - 2}
+                  view={viewOf(
+                    { width: tile().item.file!.width!, height: tile().item.file!.height! },
+                    {
+                      width: (TILE.width - 2) * terminal.cell().width,
+                      height: (TILE.height - 2) * terminal.cell().height,
+                    },
+                    1,
+                    { x: 0.5, y: 0.5 },
+                  )}
+                  strokes={NONE}
+                  clock={props.clock}
+                />
+              </Show>
+            </box>
+            )
+          }}
+        </Index>
+        <text fg={theme.text.muted} width={1} wrapMode="none">
+          {shown().after ? "›" : " "}
+        </text>
+      </box>
+    </box>
+  )
+}
+
+export function Comment(props: {
+  readonly width: number
+  readonly title: string
+  readonly warn: boolean
+  readonly text: string
+  readonly placeholder: string
+  readonly open: boolean
+  readonly onOpen: () => void
+  readonly onTextarea: (textarea: TextareaRenderable) => void
+}) {
+  const theme = useTheme().surface("dialog")
+  return (
+    <box width={props.width} flexShrink={0} paddingLeft={1}>
+      <text wrapMode="none" height={1}>
+        <span style={{ fg: props.warn ? theme.text.feedback.warning.base : theme.text.base, attributes: TextAttributes.BOLD }}>
+          {cut(props.title, props.width - 5)}
+        </span>
+        <Show when={!props.open}>
+          {" "}
+          <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}> C </span>
+        </Show>
+      </text>
+      <box
+        height={5}
+        border
+        borderColor={props.open ? theme.text.formfield.focused : theme.border.base}
+        onMouseUp={() => props.onOpen()}
+      >
+        <Show
+          when={props.open}
+          fallback={
+            <text fg={props.text ? theme.text.base : theme.text.muted} wrapMode="word">
+              {props.text || props.placeholder}
+            </text>
+          }
+        >
+          <textarea
+            ref={props.onTextarea}
+            height={3}
+            wrapMode="word"
+            textColor={theme.text.formfield.base}
+            focusedTextColor={theme.text.formfield.base}
+            cursorColor={theme.text.base}
+          />
+        </Show>
+      </box>
+    </box>
+  )
+}
+
+/** A key on the line of keys: its caps, what it does now, and what a click on it does. */
+export type Key = { readonly keys: readonly string[]; readonly words: string; readonly run?: () => void }
+
+/** The keys that fit `width` columns in their order, those that don't left out, the last (leaving) always kept. */
+export function fitKeys(keys: readonly Key[], width: number) {
+  const size = (key: Key) => key.keys.reduce((sum, cap) => sum + cap.length + 3, 0) + key.words.length + 2
+  const last = keys.at(-1)
+  const kept: Key[] = []
+  let used = last ? size(last) : 0
+  for (const key of keys.slice(0, -1)) {
+    if (used + size(key) > width) continue
+    kept.push(key)
+    used += size(key)
+  }
+  return last ? [...kept, last] : kept
+}
+
+export function KeysLine(props: { readonly width: number; readonly keys: readonly Key[]; readonly said?: string }) {
+  const theme = useTheme().surface("dialog")
+  return (
+    <box flexDirection="row" height={1} flexShrink={0}>
+      <Show
+        when={props.said}
+        fallback={
+          <For each={fitKeys(props.keys, props.width)}>
+            {(key) => (
+              <text wrapMode="none" flexShrink={0} selectable={false} onMouseUp={() => key.run?.()}>
+                <For each={key.keys}>
+                  {(cap) => (
+                    <>
+                      <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}>{` ${cap} `}</span>{" "}
+                    </>
+                  )}
+                </For>
+                <span style={{ fg: theme.text.muted }}>{key.words}</span>
+                {"  "}
+              </text>
+            )}
+          </For>
+        }
+      >
+        {(said) => (
+          <text fg={theme.text.base} wrapMode="none">
+            {cut(said(), props.width)}
+          </text>
+        )}
+      </Show>
+    </box>
+  )
+}
+
+export function ago(at: number, now: number) {
+  const minutes = Math.max(0, Math.round((now - at) / 60_000))
+  if (minutes < 1) return "just now"
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 48) return `${hours} h ago`
+  return `${Math.round(hours / 24)} days ago`
+}
+

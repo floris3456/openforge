@@ -24,7 +24,7 @@ import { SessionID } from "@opencode/schema/session-id"
 import { TextAttributes } from "@opentui/core"
 import { ManualClock } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
-import { onMount, type JSX } from "solid-js"
+import { onMount, type JSX, type ParentProps } from "solid-js"
 import { ConfigProvider, useConfig, type Config } from "../../src/config"
 import type { TuiKeybind } from "../../src/config/keybind"
 import { ClientProvider } from "../../src/context/client"
@@ -37,6 +37,7 @@ import { TuiAppProvider } from "../../src/context/runtime"
 import { StorageProvider } from "../../src/context/storage"
 import { ThemeProvider, useTheme } from "../../src/context/theme"
 import { PromptFooter } from "../../src/feature-plugins/prompt/footer"
+import { ImageTerminalProvider, type ImageTerminal } from "../../src/image/terminal"
 import { DialogProvider, useDialog } from "../../src/ui/dialog"
 import { ToastProvider } from "../../src/ui/toast"
 import { tmpdir } from "../fixture/fixture"
@@ -497,6 +498,8 @@ export async function renderPacer(input: {
   clock?: ManualClock | "default"
   /** The TUI's config, which Settings change in memory, as a config file would be. */
   config?: Omit<Config.Info, "keybinds">
+  /** Where images go: inside tmux through placeholders, or OpenTUI's own (none given). */
+  imageTerminal?: ImageTerminal
 }) {
   const state = await tmpdir()
   // One config for the first render and for what Settings write, so a write keeps the "new-designs" experiment.
@@ -579,14 +582,16 @@ export async function renderPacer(input: {
                         <LocationProvider>
                           <ThemeProvider mode="dark" source={{ discover: async () => ({}) }}>
                             <PacerProvider clock={clock}>
-                              <DialogProvider>
-                                <Probe />
-                                {input.content({
-                                  get pacer() {
-                                    return pacer
-                                  },
-                                })}
-                              </DialogProvider>
+                              <Images terminal={input.imageTerminal}>
+                                <DialogProvider>
+                                  <Probe />
+                                  {input.content({
+                                    get pacer() {
+                                      return pacer
+                                    },
+                                  })}
+                                </DialogProvider>
+                              </Images>
                             </PacerProvider>
                           </ThemeProvider>
                         </LocationProvider>
@@ -639,7 +644,10 @@ export async function renderPacer(input: {
       const deadline = Date.now() + timeout
       while (!match(app.captureCharFrame())) {
         if (Date.now() > deadline)
-          throw new Error(`no frame matched within ${timeout} ms; the last:\n${app.captureCharFrame()}`)
+          throw new Error(
+            // Kitty placeholder cells, a character and its marks, shown as one block so the frame stays readable.
+            `no frame matched within ${timeout} ms; the last:\n${app.captureCharFrame().replace(/\u{10EEEE}\p{M}*/gu, "▒")}`,
+          )
         await Bun.sleep(2)
       }
       return app.captureCharFrame()
@@ -655,6 +663,12 @@ export async function renderPacer(input: {
       await state[Symbol.asyncDispose]()
     },
   }
+}
+
+/** The image terminal given, or OpenTUI's own images without one. */
+function Images(props: ParentProps<{ terminal?: ImageTerminal }>) {
+  if (!props.terminal) return props.children
+  return <ImageTerminalProvider value={props.terminal}>{props.children}</ImageTerminalProvider>
 }
 
 /** The colour of the first span whose text contains `text`. */

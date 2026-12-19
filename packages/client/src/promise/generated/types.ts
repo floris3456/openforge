@@ -529,7 +529,22 @@ export type PacerReviewAnswer = "pass" | "deny" | "dismiss"
 
 export type PacerReviewFile = { sha256: string; mime: string; width?: number; height?: number; lines?: number }
 
-export type PacerReviewNote = { id: string; item: number; pane: string; text: string; by?: string; where?: string }
+export type PacerReviewNote = {
+  id: string
+  item: number
+  pane: string
+  text: string
+  by?: string
+  where?: string
+  x?: number
+  y?: number
+  w?: number
+  h?: number
+  points?: Array<[number, number]>
+  line?: number
+  to?: number
+  quote?: string
+}
 
 export type PacerReviewWritten = { withdrawn?: number; state?: string; moved?: boolean }
 
@@ -5801,8 +5816,16 @@ export type ExperimentalPacerReviewNoteInput = {
   readonly task: string
   readonly note: string
   readonly item: number
-  readonly pane: "item" | "decision"
+  readonly pane: "item" | "decision" | "result" | "compare" | "text"
   readonly text: string
+  readonly x?: number | undefined
+  readonly y?: number | undefined
+  readonly w?: number | undefined
+  readonly h?: number | undefined
+  readonly points?: ReadonlyArray<readonly [number, number]> | undefined
+  readonly line?: number | undefined
+  readonly to?: number | undefined
+  readonly quote?: string | undefined
 }
 
 export type ExperimentalPacerReviewNoteOutput = { data: PacerReviewWritten }["data"]

@@ -32175,6 +32175,43 @@
           },
           "where": {
             "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "w": {
+            "type": "number"
+          },
+          "h": {
+            "type": "number"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2
+            }
+          },
+          "line": {
+            "type": "number"
+          },
+          "to": {
+            "type": "number"
+          },
+          "quote": {
+            "type": "string"
           }
         },
         "required": ["id", "item", "pane", "text"],
@@ -32188,9 +32225,46 @@
           },
           "pane": {
             "type": "string",
-            "enum": ["item", "decision"]
+            "enum": ["item", "decision", "result", "compare", "text"]
           },
           "text": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "w": {
+            "type": "number"
+          },
+          "h": {
+            "type": "number"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2
+            }
+          },
+          "line": {
+            "type": "number"
+          },
+          "to": {
+            "type": "number"
+          },
+          "quote": {
             "type": "string"
           }
         },

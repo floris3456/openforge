@@ -2130,7 +2130,19 @@ const EndpointExperimentalPacerReviewNote =
     preserveEffect<ExperimentalPacerReviewNoteOutput>()(
       raw["pacer.review.note"]({
         params: { sessionID: input["sessionID"], task: input["task"], note: input["note"] },
-        payload: { item: input["item"], pane: input["pane"], text: input["text"] },
+        payload: {
+          item: input["item"],
+          pane: input["pane"],
+          text: input["text"],
+          x: input["x"],
+          y: input["y"],
+          w: input["w"],
+          h: input["h"],
+          points: input["points"],
+          line: input["line"],
+          to: input["to"],
+          quote: input["quote"],
+        },
       }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),

@@ -230,8 +230,28 @@ describe("PacerReview", () => {
       })
       expect(round.notes).toEqual([
         { id: "n1", item: 1, pane: "item", text: "fine" },
-        { id: "n2", item: 1, pane: "result", text: "bold", by: "Main", where: "box at 4,5 size 6×7" },
-        { id: "n3", item: 1, pane: "compare", text: "here", where: "on the comparison, lines 2–3" },
+        {
+          id: "n2",
+          item: 1,
+          pane: "result",
+          text: "bold",
+          by: "Main",
+          where: "box at 4,5 size 6×7",
+          x: 4,
+          y: 5,
+          w: 6,
+          h: 7,
+        },
+        {
+          id: "n3",
+          item: 1,
+          pane: "compare",
+          text: "here",
+          where: "on the comparison, lines 2–3",
+          line: 2,
+          to: 3,
+          quote: "x",
+        },
         // The person's own, given in openforge: his, as any of his.
         {
           id: "n4",
@@ -239,6 +259,10 @@ describe("PacerReview", () => {
           pane: "compare",
           text: "given in openforge",
           where: "on the comparison, box at 1,1 size 2×2",
+          x: 1,
+          y: 1,
+          w: 2,
+          h: 2,
         },
       ])
     }),
@@ -255,6 +279,9 @@ describe("PacerReview", () => {
       expect(yield* review.mark(chat, TASK, 1, { verdict: "deny" })).toEqual({})
       expect(yield* review.mark(chat, TASK, 2, { verdict: "pass", choice: 2 })).toEqual({})
       expect(yield* review.note(chat, TASK, "abcdefghjkmn", { item: 1, pane: "item", text: "too small" })).toEqual({})
+      const outline = { x: 10, y: 20, w: 30, h: 40, points: [[10, 20], [40, 20], [25, 60]] as const }
+      expect(yield* review.note(chat, TASK, "outline00001", { item: 1, pane: "result", text: "", ...outline })).toEqual({})
+      expect(yield* review.note(chat, TASK, "lines0000001", { item: 3, pane: "text", text: "", line: 2, to: 4, quote: "a" })).toEqual({})
       expect(yield* review.unnote(chat, TASK, "abcdefghjkmn")).toEqual({})
       expect(yield* review.comment(chat, TASK, "ok")).toEqual({ withdrawn: 2 })
       const refused = yield* review.verdict(chat, TASK, { verdict: "pass", comment: "" }).pipe(Effect.flip)
@@ -264,6 +291,8 @@ describe("PacerReview", () => {
         ["PUT", `${base}/items/1`, { verdict: "deny" }, CHAT_ID],
         ["PUT", `${base}/items/2`, { verdict: "pass", choice: 2 }, CHAT_ID],
         ["PUT", `${base}/notes/abcdefghjkmn`, { item: 1, pane: "item", text: "too small" }, CHAT_ID],
+        ["PUT", `${base}/notes/outline00001`, { item: 1, pane: "result", text: "", ...outline }, CHAT_ID],
+        ["PUT", `${base}/notes/lines0000001`, { item: 3, pane: "text", text: "", line: 2, to: 4, quote: "a" }, CHAT_ID],
         ["DELETE", `${base}/notes/abcdefghjkmn`, {}, CHAT_ID],
         ["PUT", `${base}/comment`, { text: "ok" }, CHAT_ID],
         ["POST", `${base}/verdict`, { verdict: "pass", comment: "" }, CHAT_ID],

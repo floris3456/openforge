@@ -2961,8 +2961,16 @@ export type ExperimentalPacerReviewNoteInput = {
   readonly task: string
   readonly note: string
   readonly item: number
-  readonly pane: "item" | "decision"
+  readonly pane: "item" | "decision" | "result" | "compare" | "text"
   readonly text: string
+  readonly x?: number | undefined
+  readonly y?: number | undefined
+  readonly w?: number | undefined
+  readonly h?: number | undefined
+  readonly points?: ReadonlyArray<readonly [number, number]> | undefined
+  readonly line?: number | undefined
+  readonly to?: number | undefined
+  readonly quote?: string | undefined
 }
 export type ExperimentalPacerReviewNoteOutput = Pacer.ReviewWritten
 export type ExperimentalPacerReviewNoteOperation<E = never> = (

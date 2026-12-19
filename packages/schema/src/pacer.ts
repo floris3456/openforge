@@ -360,6 +360,22 @@ export const ReviewItem = Schema.Struct({
   options: Schema.Array(Schema.String).pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewItem" })
 
+/**
+ * Where a note is on its item: on a picture (`result`, `compare`) a box in the picture's pixels, an outline its
+ * `points` within it; on a text (`text`, a comparison that is a text) its lines from `line` to `to`, `quote` their words.
+ */
+const NotePlace = {
+  x: Schema.Finite.pipe(optional),
+  y: Schema.Finite.pipe(optional),
+  w: Schema.Finite.pipe(optional),
+  h: Schema.Finite.pipe(optional),
+  /** An outline's points, 3 to 64; its box their bounds. */
+  points: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite])).pipe(optional),
+  line: Schema.Finite.pipe(optional),
+  to: Schema.Finite.pipe(optional),
+  quote: Schema.String.pipe(optional),
+}
+
 /** A note on an item: the item's comment (`item`, a decision's `decision`), or a mark on a part of it. */
 export interface ReviewNote extends Schema.Schema.Type<typeof ReviewNote> {}
 export const ReviewNote = Schema.Struct({
@@ -371,6 +387,7 @@ export const ReviewNote = Schema.Struct({
   by: Schema.String.pipe(optional),
   /** Where on the item, in words ("box at 412,230 size 200×80", "lines 3–5"); absent for a comment. */
   where: Schema.String.pipe(optional),
+  ...NotePlace,
 }).annotate({ identifier: "Pacer.ReviewNote" })
 
 export interface ReviewRound extends Schema.Schema.Type<typeof ReviewRound> {}
@@ -444,12 +461,17 @@ export const ReviewMark = Schema.Struct({
   choice: Schema.Finite.pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewMark" })
 
-/** An item's comment: a picture's or text's `item` note, a decision's `decision` note. */
+/**
+ * A note of the person's: an item's comment (a picture's or text's `item` note, a decision's `decision` note), or a mark
+ * on a picture (`result`, `compare`: a box, or an outline with its box) or on a text's lines (`text`, or `compare` on a
+ * comparison that is a text).
+ */
 export interface ReviewNoteWrite extends Schema.Schema.Type<typeof ReviewNoteWrite> {}
 export const ReviewNoteWrite = Schema.Struct({
   item: Schema.Finite,
-  pane: Schema.Literals(["item", "decision"]),
+  pane: Schema.Literals(["item", "decision", "result", "compare", "text"]),
   text: Schema.String,
+  ...NotePlace,
 }).annotate({ identifier: "Pacer.ReviewNoteWrite" })
 
 /** The person's end of review. */

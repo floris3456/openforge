@@ -133,6 +133,7 @@ const WireNote = Schema.Struct({
   points: Schema.optional(Schema.NullOr(Schema.Array(Schema.Array(Schema.Finite)))),
   line: Schema.optional(Schema.NullOr(Schema.Finite)),
   to: Schema.optional(Schema.NullOr(Schema.Finite)),
+  quote: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 const WireReview = Schema.Struct({
@@ -415,6 +416,17 @@ function whereOf(note: typeof WireNote.Type) {
   return undefined
 }
 
+/** Where a note is, as numbers: a box (with an outline's points) or lines; nothing for a comment. */
+function placeOf(note: typeof WireNote.Type) {
+  if (note.line != null)
+    return { line: note.line, to: note.to ?? note.line, ...(note.quote ? { quote: note.quote } : {}) }
+  if (note.x == null || note.y == null || note.w == null || note.h == null) return {}
+  const points = note.points?.flatMap((point) =>
+    point.length >= 2 ? [[point[0]!, point[1]!] as const] : [],
+  )
+  return { x: note.x, y: note.y, w: note.w, h: note.h, ...(points && points.length >= 3 ? { points } : {}) }
+}
+
 export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
   return {
     task: {
@@ -472,6 +484,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
             text: note.text,
             ...(author === undefined ? {} : { by: author }),
             ...(where === undefined ? {} : { where }),
+            ...placeOf(note),
           } satisfies Pacer.ReviewNote
         }),
       }

@@ -277,6 +277,15 @@ test("a live reasoning part's time is its thinking, as the stored message has it
     expect(setup.data.session.message.get("ses_think", "msg_think")).toMatchObject({
       content: [{ type: "reasoning", time: { created: 3_804, completed: 30_304 } }],
     })
+    // A step's first reasoning that came whole: its end says it began when the request reached the model.
+    emit(event(4, 31_000, "session.reasoning.started", { ordinal: 1, since: 30_500 }))
+    emit(event(5, 31_001, "session.reasoning.ended", { ordinal: 1, text: "Whole.", since: 1_600 }))
+    expect(setup.data.session.message.get("ses_think", "msg_think")).toMatchObject({
+      content: [
+        { type: "reasoning", time: { created: 3_804, completed: 30_304 } },
+        { type: "reasoning", time: { created: 1_600, completed: 31_001 } },
+      ],
+    })
   } finally {
     setup.dispose()
   }

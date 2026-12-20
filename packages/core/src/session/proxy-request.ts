@@ -18,18 +18,23 @@ export function requestID(trace: string | undefined) {
  * HTTP middleware that keeps the request ID of the latest answer, around `inner` when there is one, so the answer
  * seen is the provider's own and not one a hook rewrote. It reads two headers and leaves the request and its body as
  * they are: the request ID, and the chat's tool list version (`X-Pacer-Tools`, undefined when absent), which goes to
- * `tools`. It also keeps when that answer began (`responded`), where a step's thinking can start.
+ * `tools`. It also keeps when that answer began (`responded`), where a step's thinking can start, and when its request
+ * reached the model (`reached`): when it was sent, plus the wait CLIProxyPacer reports for itself in
+ * `X-CPA-Dispatched-Ms` (its pacing, the account's selection, a retry), which is no thinking.
  */
 export function capture(inner: HttpMiddleware | undefined, tools?: (version: string | undefined) => void) {
-  const seen: { id?: string; at?: number } = {}
+  const seen: { id?: string; at?: number; sent?: number; dispatched?: number } = {}
   const http: HttpMiddleware = (request, handler) => {
     const read: typeof handler = (sent) =>
-      handler(sent).pipe(
+      Clock.currentTimeMillis.pipe(
+        Effect.tap((at) => Effect.sync(() => (seen.sent = at))),
+        Effect.andThen(handler(sent)),
         Effect.tap((response) =>
           Clock.currentTimeMillis.pipe(
             Effect.map((at) => {
               seen.id = requestID(response.headers["x-cpa-trace-id"])
               seen.at = at
+              seen.dispatched = dispatched(response.headers["x-cpa-dispatched-ms"])
               tools?.(response.headers["x-pacer-tools"])
             }),
           ),
@@ -37,5 +42,16 @@ export function capture(inner: HttpMiddleware | undefined, tools?: (version: str
       )
     return inner ? inner(request, read) : read(request)
   }
-  return { http, current: () => seen.id, responded: () => seen.at }
+  return {
+    http,
+    current: () => seen.id,
+    responded: () => seen.at,
+    reached: () => (seen.sent === undefined ? undefined : seen.sent + (seen.dispatched ?? 0)),
+  }
+}
+
+/** CLIProxyPacer's own wait before its upstream attempt began (`X-CPA-Dispatched-Ms`, whole ms); undefined without it. */
+function dispatched(header: string | undefined) {
+  const ms = Number(header)
+  return header !== undefined && Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined
 }

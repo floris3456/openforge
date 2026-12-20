@@ -1164,6 +1164,7 @@ export type ExperimentalSessionLogOutput =
             readonly text: string
             readonly native?: SessionMessage.Native | undefined
             readonly completed?: number | undefined
+            readonly since?: number | undefined
           }
         }
       | {

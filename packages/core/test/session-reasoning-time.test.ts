@@ -21,9 +21,11 @@ import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { testEffect } from "./lib/effect"
 
-// A reasoning part's time is the model's thinking: from when it could begin thinking (the step's answer began, or the
-// part before it ended) to its reasoning's end or its first other output. The same for every provider, whether its
-// reasoning streams as it thinks (Claude) or comes as one summary once the thinking is done (Gemini 4 Neon).
+// A reasoning part's time is the model's thinking: from when it could begin thinking to its reasoning's end or its first
+// other output, for every provider. Reasoning that streams as the model thinks (Claude) begins when the step's answer
+// began, or where the part before it ended. A step's first reasoning that comes whole once the thinking is done (Gemini
+// 4 Neon's summary) began when the request reached the model: when it was sent, plus the wait the proxy reports for
+// itself (its pacing, the account's selection), which is no thinking.
 
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SessionProjector.node]), [
@@ -34,9 +36,9 @@ const it = testEffect(
 /** A recorded stream: each event at its milliseconds since the request went. */
 type Recorded = ReadonlyArray<readonly [number, LLMEvent]>
 
-/** Plays `stream` through a step's publisher into the store; the step's answer began at `responded`. The reasoning
- *  parts' times, relative to the request's start. */
-const play = (sessionID: Session.ID, stream: Recorded, responded?: number) =>
+/** Plays `stream` through a step's publisher into the store; the step's answer began at `responded`, and its request
+ *  reached the model at `reached`. The reasoning parts' times, relative to the request's start. */
+const play = (sessionID: Session.ID, stream: Recorded, responded?: number, reached?: number) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     const bus = yield* Bus.Service
@@ -60,6 +62,7 @@ const play = (sessionID: Session.ID, stream: Recorded, responded?: number) =>
       providerMetadataKey: "openai",
       started,
       ...(responded === undefined ? {} : { responded: () => started + responded }),
+      ...(reached === undefined ? {} : { reached: () => started + reached }),
     })
     for (const [at, event] of stream) {
       yield* TestClock.setTime(started + at)
@@ -86,7 +89,69 @@ const finish = LLMEvent.stepFinish({
   usage: { inputTokens: 10, outputTokens: 5121 },
 })
 
-it.effect("a summary that comes in one burst once the thinking is done is timed from the answer's start", () =>
+it.effect("a summary that comes in one burst is timed from when the request reached the model", () =>
+  Effect.gen(function* () {
+    // Gemini 4 Neon through CLIProxyPacer, 20 Dec 2026 (run/evidence/swp7343d6pq5/live): the request went at 0, CPP
+    // says its own wait ended at 600 ms, its answer's headers came at 4,696 ms, and the summary of 278 thinking tokens,
+    // with the reply right after, at 5,041 ms.
+    const times = yield* play(
+      Session.ID.make("ses_reasoning_neon_reached"),
+      [
+        [5_041, LLMEvent.reasoningStart({ id: "rs_0" })],
+        [5_041, LLMEvent.reasoningDelta({ id: "rs_0", text: "**Counting the sheep**\n\nNine remain..." })],
+        [5_042, LLMEvent.reasoningEnd({ id: "rs_0" })],
+        [5_042, LLMEvent.textStart({ id: "msg_1" })],
+        [5_042, LLMEvent.textDelta({ id: "msg_1", text: "The farmer has 18 sheep." })],
+        [5_063, LLMEvent.textEnd({ id: "msg_1" })],
+        [5_064, finish],
+      ],
+      4_696,
+      600,
+    )
+    expect(times).toEqual([{ created: 600, completed: 5_042 }])
+  }),
+)
+
+it.effect("streamed reasoning keeps the answer's start, whatever the proxy's wait", () =>
+  Effect.gen(function* () {
+    const times = yield* play(
+      Session.ID.make("ses_reasoning_claude_reached"),
+      [
+        [1_200, LLMEvent.reasoningStart({ id: "thinking" })],
+        [1_200, LLMEvent.reasoningDelta({ id: "thinking", text: "Let me count" })],
+        [3_500, LLMEvent.reasoningDelta({ id: "thinking", text: " the sheep." })],
+        [6_000, LLMEvent.reasoningEnd({ id: "thinking" })],
+        [6_100, LLMEvent.textStart({ id: "text" })],
+        [6_200, LLMEvent.textEnd({ id: "text" })],
+        [6_200, finish],
+      ],
+      900,
+      300,
+    )
+    expect(times).toEqual([{ created: 900, completed: 6_000 }])
+  }),
+)
+
+it.effect("a burst after another part starts where that part ended, not when the request reached the model", () =>
+  Effect.gen(function* () {
+    const times = yield* play(
+      Session.ID.make("ses_reasoning_burst_after"),
+      [
+        [1_000, LLMEvent.textStart({ id: "t1" })],
+        [1_500, LLMEvent.textEnd({ id: "t1" })],
+        [7_000, LLMEvent.reasoningStart({ id: "r" })],
+        [7_000, LLMEvent.reasoningDelta({ id: "r", text: "Whole." })],
+        [7_001, LLMEvent.reasoningEnd({ id: "r" })],
+        [7_002, finish],
+      ],
+      900,
+      300,
+    )
+    expect(times).toEqual([{ created: 1_500, completed: 7_001 }])
+  }),
+)
+
+it.effect("a summary that comes in one burst, without the request's arrival, is timed from the answer's start", () =>
   Effect.gen(function* () {
     // Gemini 4 Neon through CLIProxyPacer, 19 Dec 2026 (run/evidence/swp7343d6pq5/record/neon-2.jsonl): the answer's
     // headers at 3,804 ms, 5,108 reasoning tokens, then the thought summary and the reply together at 30,304 ms.

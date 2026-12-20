@@ -82,6 +82,23 @@ describe("SessionProxyRequest.capture", () => {
     expect(proxy.responded()).toBeLessThanOrEqual(Date.now())
   })
 
+  test("keeps when the request reached the model: sent, plus the wait CLIProxyPacer reports for itself", async () => {
+    const proxy = SessionProxyRequest.capture(undefined)
+    const request = HttpClientRequest.post("https://proxy.test/v1/responses")
+    expect(proxy.reached()).toBeUndefined()
+    const before = Date.now()
+    await Effect.runPromise(
+      proxy.http(request, (input) => Effect.succeed(answer(input, { "X-CPA-Dispatched-Ms": "600" }))),
+    )
+    expect(proxy.reached()).toBeGreaterThanOrEqual(before + 600)
+    expect(proxy.reached()).toBeLessThanOrEqual(Date.now() + 600)
+    // Without the header, as from a CLIProxyPacer before it: when the request was sent.
+    await Effect.runPromise(
+      proxy.http(request, (input) => Effect.succeed(answer(input, { "X-CPA-Dispatched-Ms": "x" }))),
+    )
+    expect(proxy.reached()).toBeLessThanOrEqual(Date.now())
+  })
+
   test("reads the provider's own answer, inside the hooks", async () => {
     const proxy = SessionProxyRequest.capture((request, handler) =>
       handler(request).pipe(Effect.map((response) => answer(response.request, { "x-cpa-trace-id": "rewritten" }))),

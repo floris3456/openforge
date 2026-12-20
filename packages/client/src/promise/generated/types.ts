@@ -1988,6 +1988,7 @@ export type SessionReasoningEnded = {
     text: string
     native?: SessionMessageNative1
     completed?: number
+    since?: number
   }
 }
 

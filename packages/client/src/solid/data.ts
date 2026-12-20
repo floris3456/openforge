@@ -1482,7 +1482,7 @@ export function createData(config: CreateDataInput) {
         message.editReasoning(event.data.sessionID, event.data.assistantMessageID, (reasoning) => {
           reasoning.text = event.data.text
           reasoning.time = {
-            created: reasoning.time?.created ?? event.created,
+            created: event.data.since ?? reasoning.time?.created ?? event.created,
             completed: event.data.completed ?? event.created,
           }
           if (event.data.native !== undefined) reasoning.native = event.data.native

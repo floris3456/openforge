@@ -506,6 +506,11 @@ export namespace Reasoning {
       native: SessionMessage.Native.pipe(optional),
       /** openforge: when the thinking ended (Unix ms), when other output began before the reasoning was closed. */
       completed: NonNegativeInt.pipe(optional),
+      /**
+       * openforge: when the thinking began (Unix ms), where only its end showed it: a step's first reasoning that came
+       * whole began when the request reached the model. Absent: the start's `since` stands.
+       */
+      since: NonNegativeInt.pipe(optional),
     },
   })
   export type Ended = typeof Ended.Type

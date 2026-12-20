@@ -415,7 +415,10 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
           (match) => {
             match.text = event.data.text
             match.time = {
-              created: match.time?.created ?? created,
+              created:
+                event.data.since === undefined
+                  ? (match.time?.created ?? created)
+                  : DateTime.makeUnsafe(event.data.since),
               completed: event.data.completed === undefined ? created : DateTime.makeUnsafe(event.data.completed),
             }
             if (event.data.native !== undefined) match.native = event.data.native

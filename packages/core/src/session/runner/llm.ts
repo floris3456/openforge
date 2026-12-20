@@ -424,6 +424,7 @@ const layer = Layer.effect(
               retry: prepared.retry,
               proxyRequestID: prepared.proxyRequestID,
               responded: prepared.responded,
+              reached: prepared.reached,
               refused: prepared.refused,
               executeTool: prepared.executeTool,
             })),

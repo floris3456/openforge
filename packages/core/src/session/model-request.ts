@@ -92,6 +92,8 @@ export interface Prepared<Event = SessionRequest> {
   readonly proxyRequestID?: () => string | undefined
   /** When this request's answer began (Unix ms), on routes that tell; undefined before it or on others. */
   readonly responded?: () => number | undefined
+  /** When this request reached the model (Unix ms): sent, plus the proxy's own wait it reports; on routes that tell. */
+  readonly reached?: () => number | undefined
   /**
    * The provider refused this prompt itself (`PacerAnswers.refused`): the chat's recorded start goes, so that its next
    * step records the start as it is then (`SessionPromptStart`).
@@ -685,7 +687,7 @@ export const layer = Layer.effect(
         event: shaped,
         request,
         options: { ...(http ? { http } : {}), ...(webSocket ? { webSocket } : {}) },
-        ...(proxy ? { proxyRequestID: proxy.current, responded: proxy.responded } : {}),
+        ...(proxy ? { proxyRequestID: proxy.current, responded: proxy.responded, reached: proxy.reached } : {}),
         ...(kind === "primary" && Option.isSome(starts) ? { refused: starts.value.refused(session.id) } : {}),
         retry: (event: Parameters<Prepared["retry"]>[0]) =>
           hooks.trigger("session", "retry", event).pipe(Effect.asVoid),

@@ -44,6 +44,7 @@ import { ImageBudget } from "../../image/budget.js"
 import { MemoryStart } from "../../memory/start.js"
 import { PacerEndpoint } from "../../pacer/endpoint.js"
 import { PacerNews } from "../../pacer/news.js"
+import { StepReads } from "../../database/step-reads.js"
 
 const CONTINUE_AFTER_OUTPUT_LIMIT =
   "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces."
@@ -280,9 +281,16 @@ const layer = Layer.effect(
 
       while (true) {
         yield* continuity.boundary(boundary())
-        const next = yield* advanceToStep()
-        if (next._tag !== "Ready") return next
-        const continuing = yield* runStep(sessionID, next.context, step, input.interruption)
+        // openforge (task hwhy5dzpn3xr): a step's repeated reads are answered once (StepReads).
+        const ran = yield* StepReads.step(
+          Effect.gen(function* () {
+            const next = yield* advanceToStep()
+            if (next._tag !== "Ready") return { next }
+            return { next, continuing: yield* runStep(sessionID, next.context, step, input.interruption) }
+          }),
+        )
+        if (ran.next._tag !== "Ready") return ran.next
+        const continuing = ran.continuing!
         step++
         at = continuing ? { _tag: "Continue", step } : { _tag: "BetweenTurns" }
         entering = false

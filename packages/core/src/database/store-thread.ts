@@ -8,6 +8,7 @@ import { SqlClient, Statement } from "effect/sql"
 import type { SqlConnection } from "effect/sql"
 import { classifySqliteError, ConnectionError, SqlError } from "effect/sql/SqlError"
 import { EventCall } from "../event/store-call.js"
+import { StepReads } from "./step-reads.js"
 import {
   type Answer,
   type Failure,
@@ -126,9 +127,26 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       slot.reply = reply
       slot.resume?.(reply)
     }
+    // What was written, and when, in writes sent: a step's reads are reused only while nothing they read from was
+    // written since (`StepReads`).
+    const written = { count: 0, all: 0, events: 0, tables: new Map<string, number>() }
+    const write = (request: NonNullable<Request>) => {
+      if ("event" in request) return void (written.events = ++written.count)
+      const table = StepReads.writtenTable(request[0])
+      if (table === undefined) return
+      written.count++
+      if (table === "*") written.all = written.count
+      else written.tables.set(table, written.count)
+    }
+    const fresh = (entry: StepReads.Entry) =>
+      performance.now() - entry.at <= StepReads.MAX_AGE_MS &&
+      written.all <= entry.sent &&
+      (written.events <= entry.sent || entry.tables.every((table) => StepReads.NOT_BY_EVENTS.has(table))) &&
+      entry.tables.every((table) => (written.tables.get(table) ?? 0) <= entry.sent)
     // Sends a statement; its slot gets the reply.
     const count = { sent: 0 }
     const send = (request: NonNullable<Request>): Slot => {
+      write(request)
       count.sent = (count.sent + 1) | 0
       const slot: Slot = { number: count.sent }
       if (sent.push(slot) === 1) answers.ref()
@@ -210,6 +228,12 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     const permit = yield* Semaphore.make(1)
     const borrowed = (sql: string, params: ReadonlyArray<unknown>, values: boolean, operation: string) =>
       Effect.withFiber<Array<any>, SqlError>((fiber) => {
+        const memo = Option.getOrUndefined(Context.getOption(fiber.context, StepReads.Service))
+        const tables = memo && StepReads.readTables(sql)
+        const key = tables && keyOf(sql, params, values, Context.get(fiber.context, SqlClient.SafeIntegers) === true)
+        const reused = key === undefined ? undefined : memo!.entries.get(key)
+        if (reused && fresh(reused)) return Effect.succeed(structuredClone(reused.rows) as Array<any>)
+        const read = key === undefined ? undefined : { at: performance.now(), sent: written.count }
         const slot: { sent?: Slot } = {}
         return permit
           .withPermit(
@@ -220,6 +244,11 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
           .pipe(
             Effect.andThen(
               Effect.suspend(() => (slot.sent ? rowsOf(slot.sent, operation) : Effect.fail(state.stopped!))),
+            ),
+            Effect.tap((rows) =>
+              Effect.sync(() => {
+                if (read && key) memo!.entries.set(key, { ...read, tables: tables!, rows: structuredClone(rows) })
+              }),
             ),
           )
       })
@@ -298,6 +327,13 @@ export const layer = (
 
 /** The SQLite result code of a storage error rebuilt from the thread's. */
 export const resultCode = (cause: unknown) => (cause instanceof SqliteFailure ? cause.errno : undefined)
+
+/** A read's key: its statement, how its rows come, and its arguments; undefined when an argument isn't plain. */
+const keyOf = (sql: string, params: ReadonlyArray<unknown>, values: boolean, safe: boolean) => {
+  if (!params.every((param) => param === null || ["string", "number", "boolean", "bigint"].includes(typeof param)))
+    return undefined
+  return `${values ? 1 : 0}${safe ? 1 : 0}\u0000${sql}\u0000${params.map((param) => `${typeof param}:${String(param)}`).join("\u0000")}`
+}
 
 type Slot = { readonly number: number; reply?: Answer; resume?: (reply: Answer) => void }
 

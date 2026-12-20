@@ -18,13 +18,15 @@ afterAll(() => {
 
 // openforge (task 30sr9bzsn6xm): how many SQLite statements a chat's turn makes. Each one is a round trip to the
 // store, so this fails when a change adds to a turn's statements; lower TURN_STATEMENTS when one takes some away.
-// The repeated reads left are needed, not waste: the credential list must show another process's writes at once, the
-// inbox is read at each boundary to catch prompts that came meanwhile, and the chat row changes during a turn. A
-// cache of any of them shows a rolled-back or another process's write late (decided 18 Dec 2026: exact reads only).
+// On the store thread a step answers its repeated reads once, while nothing they read from was written since
+// (`StepReads`, the lead's ruling of 20 Dec 2026 that replaced the "exact reads only" of 18 Dec): a write clears it at
+// once, and nothing carries from one step to the next.
 const TURN_STATEMENTS = 113
 // On the store thread (a store file), the statements sent to it, each one hop and back: a transaction's BEGIN goes with
-// its first statement, so it takes fewer than TURN_STATEMENTS.
-const TURN_ROUND_TRIPS = 62
+// its first statement, and a step's repeated reads go once, so it takes fewer than TURN_STATEMENTS.
+const TURN_ROUND_TRIPS = 56
+// A turn that calls a tool and then answers: two steps.
+const TOOL_TURN_ROUND_TRIPS = 91
 
 /** A model that streams a few words and stops, as an OpenAI-compatible server does. */
 const fakeModel = Effect.acquireRelease(
@@ -33,10 +35,31 @@ const fakeModel = Effect.acquireRelease(
       port: 0,
       hostname: "127.0.0.1",
       async fetch(request) {
-        await request.text()
+        const sent = (await request.json()) as { messages: Array<{ role: string; content?: unknown }> }
+        const last = sent.messages.at(-1)
         const chunk = (delta: object, finish: string | null = null) =>
           `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "chat", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
         const usage = `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "chat", choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 } })}\n\n`
+        if (last?.role === "user" && JSON.stringify(last.content).includes("use the tool"))
+          return new Response(
+            [
+              chunk({
+                role: "assistant",
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call_1",
+                    type: "function",
+                    function: { name: "read", arguments: JSON.stringify({ filePath: "notes.txt" }) },
+                  },
+                ],
+              }),
+              chunk({}, "tool_calls"),
+              usage,
+              "data: [DONE]\n\n",
+            ].join(""),
+            { headers: { "content-type": "text/event-stream" } },
+          )
         const body = [chunk({ role: "assistant", content: "" })]
         for (let i = 0; i < 5; i++) body.push(chunk({ content: `word${i} ` }))
         body.push(chunk({}, "stop"), usage, "data: [DONE]\n\n")
@@ -80,6 +103,7 @@ const roundTrips = Effect.acquireRelease(
 const perTurn = (
   store: (tmp: string) => string,
   counter: Effect.Effect<{ readonly count: { readonly statements: number } }, never, Scope.Scope>,
+  prompt = (n: number) => `turn ${n}`,
 ) =>
   Effect.gen(function* () {
     const model = yield* fakeModel
@@ -105,6 +129,7 @@ const perTurn = (
       models: { fetch: false },
     })
     yield* server.pluginsLoaded(tmp.path)
+    yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "notes.txt"), "a note\n".repeat(500)))
     const post = (route: string, body: unknown) =>
       Effect.promise(async () => {
         const response = await server.fetch(`http://opencode.local${route}`, {
@@ -159,7 +184,7 @@ const perTurn = (
     const { count } = yield* counter
     const turns = 3
     const before = count.statements
-    for (let n = 0; n < turns; n++) yield* turn(`turn ${n}`)
+    for (let n = 0; n < turns; n++) yield* turn(prompt(n))
     return (count.statements - before) / turns
   }).pipe(Effect.scoped)
 
@@ -182,6 +207,22 @@ it.live(
       console.log(`round trips per turn: ${sent}`)
       expect(sent).toBeGreaterThan(0)
       expect(sent).toBeLessThanOrEqual(TURN_ROUND_TRIPS)
+    }),
+  60_000,
+)
+
+it.live(
+  "a chat's tool turn sends no more statements to the store thread than it did",
+  () =>
+    Effect.gen(function* () {
+      const sent = yield* perTurn(
+        (tmp) => path.join(tmp, "store.db"),
+        roundTrips,
+        (n) => `use the tool, ${n}`,
+      )
+      console.log(`round trips per tool turn: ${sent}`)
+      expect(sent).toBeGreaterThan(0)
+      expect(sent).toBeLessThanOrEqual(TOOL_TURN_ROUND_TRIPS)
     }),
   60_000,
 )

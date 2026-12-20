@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, writeFileSync } from "node:fs"
 import { appendFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
@@ -140,7 +140,9 @@ await rename(registration + ".tmp", registration)
 // so it accepts no connection, for `delay` ms.
 if (mode === "stalled") {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(delay))
-  await writeFile(registration + ".resumed", "")
+  // Written before the event loop runs again: written asynchronously, a check could be answered first, and on a busy
+  // machine the client went on before the file was there.
+  writeFileSync(registration + ".resumed", "")
 }
 // A running service that answers until a test writes `.freeze`, then stalls for `delay` ms.
 if (mode === "freezes") {

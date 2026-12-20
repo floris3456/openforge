@@ -81,6 +81,12 @@ export const Admission = Schema.Struct({
   chat: Schema.optional(Schema.String),
   /** The project's name, for the same. */
   project: Schema.optional(Schema.String),
+  /** The track the command belongs to, which the service's rules read (its group, its caps). Added within version 1. */
+  track: Schema.optional(Schema.String),
+  /** The task the chat works in, as its task board names it. Added within version 1. */
+  task: Schema.optional(Schema.String),
+  /** The agent that runs it. Added within version 1. */
+  agent: Schema.optional(Schema.String),
 })
 export type Admission = typeof Admission.Type
 

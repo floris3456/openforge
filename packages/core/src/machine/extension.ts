@@ -112,6 +112,9 @@ export const ToWorkerExtension = Schema.Union([
     session: Schema.optional(Schema.String),
     chat: Schema.optional(Schema.String),
     project: Schema.optional(Schema.String),
+    track: Schema.optional(Schema.String),
+    task: Schema.optional(Schema.String),
+    agent: Schema.optional(Schema.String),
   }),
   /**
    * Takes up `ids` from the daemons an earlier release's worker left on this machine for the same service, or one of a

@@ -24,6 +24,12 @@ export type Ask = {
   readonly chat?: string
   /** The project's name. */
   readonly project?: string
+  /** The track the command belongs to. */
+  readonly track?: string
+  /** The chat's task, as its task board names it. */
+  readonly task?: string
+  /** The agent that runs it. */
+  readonly agent?: string
 }
 
 export type Timeouts = {
@@ -126,6 +132,9 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
           ...(ask.session ? { session: ask.session } : {}),
           ...(ask.chat ? { chat: ask.chat } : {}),
           ...(ask.project ? { project: ask.project } : {}),
+          ...(ask.track ? { track: ask.track } : {}),
+          ...(ask.task ? { task: ask.task } : {}),
+          ...(ask.agent ? { agent: ask.agent } : {}),
           lock: "auto",
           place: "later",
         },

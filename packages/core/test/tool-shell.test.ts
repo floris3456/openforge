@@ -1792,6 +1792,37 @@ describe("ShellTool", () => {
         }).pipe(Effect.scoped)
       }),
   )
+  ;(isWindows ? it.live.skip : it.live)(
+    "names each command's track as the config's template makes it, and its agent",
+    () =>
+      withTempDir((tmp) => {
+        reset()
+        return Effect.gen(function* () {
+          const socket = path.join(tmp.path, "admission.sock")
+          const fake = yield* Effect.acquireRelease(
+            Effect.promise(() =>
+              service(socket, {
+                onAsk: (asked) => asked.reply({ op: "refused", job: 1, code: 75, why: "not now" }),
+              }),
+            ),
+            (fake) => Effect.promise(() => fake[Symbol.asyncDispose]()),
+          )
+          yield* Effect.promise(() =>
+            Bun.write(
+              path.join(tmp.path, "opencode.json"),
+              JSON.stringify({ admission: { socket, track: "qf: {chat}" } }),
+            ),
+          )
+          yield* withSession(tmp.path, (registry) =>
+            executeTool(registry, call({ command: "printf ran" }, "call-admission-track")),
+          )
+          const asked = fake.heard[0] as { ask: Record<string, unknown> }
+          expect(asked.ask).toMatchObject({ chat: "shell test", track: "qf: shell test", agent: toolIdentity.agent })
+          // The chat is inside no task: the ask names none.
+          expect(asked.ask.task).toBeUndefined()
+        }).pipe(Effect.scoped)
+      }),
+  )
 
   const truncatedText = (tmp: string, contents: string | Uint8Array, callID: string) =>
     Effect.gen(function* () {

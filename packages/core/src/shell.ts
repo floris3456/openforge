@@ -25,6 +25,7 @@ import { ShellInProcess } from "./shell/in-process.js"
 import { ShellResult } from "./shell/result.js"
 import { ShellRunner } from "./shell/runner.js"
 import { MachineShell } from "./machine/shell.js"
+import { ShellAdmission } from "./shell/admission.js"
 import { ShellWrap } from "./shell/wrap.js"
 
 export { NotFoundError, RunnerStoppedError } from "./shell/runner.js"
@@ -238,15 +239,22 @@ const layer = () =>
       })
 
       // Who runs the command, as the admission service's board shows people: the chat and its title, the project's
-      // name as the TUI gives it.
-      const admissionNames = Effect.fnUntraced(function* (sessionID: unknown) {
+      // name as the TUI gives it; and what its rules read (`ShellAdmission`).
+      const admissionNames = Effect.fnUntraced(function* (
+        sessionID: unknown,
+        agent: string | undefined,
+        track?: string,
+      ) {
         const chat = Schema.is(SessionSchema.ID)(sessionID) ? yield* sessions.get(sessionID) : undefined
         const project = (yield* projects.list()).find((item) => item.id === location.project.id)
-        return {
+        return ShellAdmission.names({
           ...(typeof sessionID === "string" ? { session: sessionID } : {}),
           ...(chat?.title ? { chat: chat.title } : {}),
           project: project?.name || path.basename(location.project.canonical),
-        }
+          ...(agent ? { agent } : {}),
+          ...(chat?.metadata ? { metadata: chat.metadata } : {}),
+          ...(track !== undefined ? { track } : {}),
+        })
       })
 
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(
@@ -307,7 +315,7 @@ const layer = () =>
         const admission = admitting && {
           socket: admitting.socket,
           command: unwrapped.argv,
-          ...(yield* admissionNames(sessionID)),
+          ...(yield* admissionNames(sessionID, input.agent, admitting.track)),
         }
         yield* annotate(info)
         // openforge: a command on a machine reached by a command outlives the link and this service (`MachineShell`).

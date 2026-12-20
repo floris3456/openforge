@@ -35,16 +35,17 @@ function target(value: unknown) {
   return "?"
 }
 
-/** One change as a line: when, what changed where, before → after, who and why, and whether undone. */
+/** One change as a line: when, what changed where, before → after, who and why, and whether undone; who and where by
+ * the names CPP gives, else by their ids. */
 export function changeLine(value: unknown) {
   const c = record(value)
   const by = record(c.by)
-  const who = [text(by.role), text(by.chat)].filter(Boolean).join(" ")
+  const who = text(c.by_name) || [text(by.role), text(by.chat)].filter(Boolean).join(" ")
   const undone = record(c.undone)
   return [
     `#${text(c.id)}`,
     typeof c.at === "number" ? when(c.at) : "",
-    `${text(c.name)} of ${target(c.target)}: ${shown(c.before)} → ${shown(c.after)}`,
+    `${text(c.name)} of ${text(c.target_name) || target(c.target)}: ${shown(c.before)} → ${shown(c.after)}`,
     who ? `by ${who}` : "",
     `“${text(c.why)}”`,
     typeof undone.at === "number" ? `undone ${when(undone.at)}` : "",

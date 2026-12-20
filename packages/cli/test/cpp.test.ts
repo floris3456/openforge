@@ -125,8 +125,10 @@ const CHANGE = {
   id: 4,
   at: Date.UTC(2026, 11, 20, 15, 12),
   by: { key: 1, project: "p1", role: "build", chat: "ses_lead" },
+  by_name: "Lead · Admin switch",
   kind: "setting",
   target: { key: 5 },
+  target_name: "key trainwatch",
   name: "access.add_to_jobs",
   before: null,
   after: true,
@@ -877,7 +879,7 @@ describe("openforge cpp", () => {
   )
 
   // `openforge cpp admin` (workspace spec docs/specs/admin-switch.md): whether the chat holds admin, and a change with
-  // its reason, the value read as JSON, each change one line in this machine's time zone.
+  // its reason, the value read as JSON, each change one line in this machine's time zone, who and where by name.
   test(
     "shows the admin switch and sets a setting as admin with its reason",
     async () => {
@@ -890,7 +892,7 @@ describe("openforge cpp", () => {
         cpp(["admin", "set", "access.daily_limit_usd", "5", "--key", "6", "--why", "more"], zone),
       ])
       const line =
-        "#4  Sun 20 Dec 16:12 CET  access.add_to_jobs of key 5: unset → true  by build ses_lead  “testing trainwatch”"
+        "#4  Sun 20 Dec 16:12 CET  access.add_to_jobs of key trainwatch: unset → true  by Lead · Admin switch  “testing trainwatch”"
       expect(shown).toEqual({
         stdout: [
           "Admin is on for this chat until Sun 27 Dec 16:20 CET.",

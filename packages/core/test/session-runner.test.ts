@@ -83,6 +83,7 @@ import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { ReferenceInstructions } from "@opencode/core/reference/instructions"
 import { McpInstructions } from "@opencode/core/mcp/instructions"
 import { SessionSystemPrompt } from "@opencode/core/session/system-prompt"
+import { SessionPlaceInstructions } from "@opencode/core/session/place-instructions"
 import { ID, Model } from "@opencode/core/model"
 import { Location } from "@opencode/core/location"
 import { Provider } from "@opencode/core/provider"
@@ -470,6 +471,24 @@ const layer = Layer.unwrap(
         )
       },
     })
+    // The folder a chat entered: its instructions by where it is (workspace spec `docs/specs/enter-remote-folder.md`).
+    const placeInstructions = Layer.mock(SessionPlaceInstructions.Service, {
+      load: (inside) =>
+        Effect.succeed(
+          Instructions.make({
+            key: Instructions.Key.make("core/place-instructions"),
+            codec: Schema.toCodecJson(Schema.String),
+            read: Effect.succeed(
+              inside ? `Inside ${inside.machine}:${inside.folder}: its rules.` : Instructions.removed,
+            ),
+            render: {
+              initial: String,
+              changed: (_previous, current) => current,
+              removed: () => "Home again: the folder's rules no longer apply.",
+            },
+          }),
+        ),
+    })
     const referenceInstructions = Layer.mock(ReferenceInstructions.Service, {
       load: () => Effect.succeed(Instructions.empty),
     })
@@ -501,6 +520,7 @@ const layer = Layer.unwrap(
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
       SkillInstructions.node.replace(skillInstructions),
       ReferenceInstructions.node.replace(referenceInstructions),
+      SessionPlaceInstructions.node.replace(placeInstructions),
       Permission.node.replace(permission),
       Config.node.replace(config),
       PluginSupervisor.node.replace(Layer.empty),
@@ -1716,6 +1736,26 @@ describe("SessionRunnerLLM", () => {
     ])
     expect(yield* s.messages).toHaveLength(2)
   })
+
+  scenario(
+    "keeps the system prompt's bytes through an enter and a leave; the folder's instructions come and go as updates",
+    function* (s) {
+      yield* s.runPrompt("At home")
+      yield* s.session.setPlace({ sessionID, inside: { machine: "devbox", folder: AbsolutePath.make("/root/app") } })
+      yield* s.runPrompt("Inside")
+      yield* s.session.setPlace({ sessionID, inside: undefined })
+      yield* s.runPrompt("Home again")
+
+      expect(s.requests).toHaveLength(3)
+      const system = s.requests.map((request) => JSON.stringify(request.system))
+      expect(system[0]).not.toContain("its rules")
+      expect(system[1]).toBe(system[0]!)
+      expect(system[2]).toBe(system[0]!)
+      const told = (request: LLMRequest) => [...userTexts(request), ...systemTexts(request)].join("\n")
+      expect(told(s.requests[1]!)).toContain("Inside devbox:/root/app: its rules.")
+      expect(told(s.requests[2]!)).toContain("Home again: the folder's rules no longer apply.")
+    },
+  )
 
   scenario("marks the initial instruction sync as baseline metadata", function* (s) {
     const instructionEvents: Event.Payload[] = []

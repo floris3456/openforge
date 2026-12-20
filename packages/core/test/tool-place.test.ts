@@ -14,6 +14,8 @@ import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { Machines } from "@opencode/core/machine/machines"
+import { MachinePlace } from "@opencode/core/machine/place"
+import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
@@ -261,6 +263,62 @@ describe("enter and leave", () => {
         expect(again).toMatch(/ Its home's own files couldn't be fetched again \(.+\); they stay as they were\.$/)
         expect(yield* Effect.promise(() => Bun.file(`${home}/AGENTS.md`).text())).toBe("# second\n")
       }).pipe(Effect.provide(layer(home, { entries })))
+    }),
+  )
+
+  it.live("enter names the folder's CLIProxyPacer project, or says that it keeps the home's", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const home = AbsolutePath.make(tmp.path)
+      const sessionID = SessionSchema.ID.make("ses_place_project")
+      const projects: Record<string, MachinePlace.Resolved> = {
+        "/root/app": {
+          directory: AbsolutePath.make("/root/app"),
+          machine: Environment.ID.make("devbox"),
+          project: {
+            id: Project.ID.make("1f0c9d2e3b4a5f60718293a4b5c6d7e8f9012345"),
+            directory: AbsolutePath.make("/root/app"),
+            canonical: AbsolutePath.make("devbox:/root/app"),
+          },
+          vcs: { type: "git", store: AbsolutePath.make("/root/app/.git") },
+          remote: "github.com/acme/app",
+        },
+      }
+      const places = Layer.mock(MachinePlace.Service, {
+        resolve: (_machine, directory) => Effect.succeed(projects[directory]),
+      })
+      const endpoint = Layer.mock(PacerEndpoint.Service, {
+        get: () =>
+          Effect.succeed({
+            origin: "http://pacer.test",
+            root: "http://pacer.test",
+            baseURL: "http://pacer.test/v1",
+            key: "test",
+            keyFrom: "config" as const,
+          }),
+      })
+      yield* Effect.gen(function* () {
+        yield* seed(home, sessionID)
+        const { enter } = yield* tools
+        const sessions = yield* Session.Service
+        const box = yield* connected("devbox")
+        yield* box.files.mkdir("/root/app")
+        yield* box.files.mkdir("/root/plain")
+
+        expect(text(yield* execute(enter!, { folder: "devbox:/root/app" }, context(sessionID)))).toContain(
+          "Its instructions, skills and agents follow. This folder is CLIProxyPacer project app: memory, tasks and reviews go there until you leave. Each result inside starts with [devbox].",
+        )
+        expect(yield* sessions.place(sessionID)).toEqual({
+          machine: "devbox",
+          folder: AbsolutePath.make("/root/app"),
+          project: { id: "1f0c9d2e3b4a5f60718293a4b5c6d7e8f9012345", name: "app", remote: "github.com/acme/app" },
+        })
+
+        expect(text(yield* execute(enter!, { folder: "devbox:/root/plain" }, context(sessionID)))).toContain(
+          "Its instructions, skills and agents follow. This folder isn't a CLIProxyPacer project, so memory, tasks and reviews stay with your home's project. Each result inside starts with [devbox].",
+        )
+        expect(yield* sessions.place(sessionID)).toEqual({ machine: "devbox", folder: AbsolutePath.make("/root/plain") })
+      }).pipe(Effect.provide(Layer.mergeAll(places, endpoint)), Effect.provide(layer(home)))
     }),
   )
 })

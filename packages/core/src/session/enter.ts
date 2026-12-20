@@ -1,20 +1,22 @@
 export * as SessionEnter from "./enter.js"
 
 import { Global } from "@opencode/util/global"
-import { Effect } from "effect"
 import { Config } from "../config.js"
 import { Git } from "../git.js"
 import { MachineServerAccess } from "../machine/server-access.js"
+import { Effect, Option } from "effect"
 import { Environments } from "../environment/environments.js"
 import { Environment } from "../environment/index.js"
 import { EnvironmentPath } from "../environment/path.js"
 import { FileAccess } from "../file-access.js"
 import { MachineCommand } from "../machine/command.js"
 import { Machines } from "../machine/machines.js"
+import { PacerEndpoint } from "../pacer/endpoint.js"
 import type { Permission } from "../permission.js"
 import type { AbsolutePath } from "../schema.js"
 import { EnterRefusedError, type NotFoundError } from "./error.js"
 import type { SessionPlace } from "./place.js"
+import { SessionPlaceProject } from "./place-project.js"
 
 // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 2): what `enter` and `leave` check and say,
 // for the agent's tools and the person's /enter and /leave alike. Nothing changes before the machine and the folder
@@ -70,6 +72,10 @@ export const check = Effect.fn("SessionEnter.check")(function* (input: {
 
   const place = EnvironmentPath.format(machine, target.absolute)
   const refreshed = yield* refresh(input.home, place)
+  // Section 5: the folder's CLIProxyPacer project, said in the result only where the service talks to CLIProxyPacer.
+  const project = yield* SessionPlaceProject.resolve(machine, target.absolute)
+  const endpoint = Option.getOrUndefined(yield* Effect.serviceOption(PacerEndpoint.Service))
+  const pacer = endpoint !== undefined && (yield* endpoint.get()) !== undefined
   const about = [
     [systemName(system.os), system.arch && archName(system.arch)].filter(Boolean).join(" "),
     system.shell ?? target.environment.shell,
@@ -77,12 +83,13 @@ export const check = Effect.fn("SessionEnter.check")(function* (input: {
     .filter(Boolean)
     .join(", ")
   return {
-    inside: { machine, folder: target.absolute },
+    inside: { machine, folder: target.absolute, ...(project ? { project } : {}) },
     place,
     content: [
       `Entered ${place}${about ? ` (${about})` : ""}.`,
       "From your next step every tool works there: files, search, shell, background commands, terminals and Code Mode's files.",
       "Its instructions, skills and agents follow.",
+      ...(pacer ? [SessionPlaceProject.said(project)] : []),
       `Each result inside starts with [${machine}].`,
       `Use leave to return home to ${input.home}.`,
       ...(refreshed ? [refreshed] : []),

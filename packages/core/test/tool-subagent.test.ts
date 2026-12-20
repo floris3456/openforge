@@ -32,6 +32,7 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionInbox } from "@opencode/core/session/inbox"
+import { SessionPlaceInstructions } from "@opencode/core/session/place-instructions"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStore } from "@opencode/core/session/store"
@@ -153,6 +154,7 @@ const subagentPluginSupervisor = makeLocationNode({
     Model.node,
     Permission.node,
     Session.node,
+    SessionPlaceInstructions.node,
     Job.node,
     SubagentJob.node,
     MemoryTask.node,
@@ -184,6 +186,25 @@ const replacements = [
 const productionIt = testEffect(AppNodeBuilder.build(nodes, replacements))
 const it = testEffect(
   AppNodeBuilder.build(nodes, [...replacements, PluginSupervisor.node.replace(subagentPluginSupervisor)]),
+)
+/** A folder on a machine whose `.opencode` has a subagent the home hasn't (workspace spec enter-remote-folder, 4). */
+const folder = { machine: "devbox", folder: AbsolutePath.make("/root/app") }
+const deployer = {
+  ...Agent.Info.default(Agent.ID.make("deployer")),
+  mode: "subagent" as const,
+  description: "Deploys the app.",
+}
+const insideIt = testEffect(
+  AppNodeBuilder.build(nodes, [
+    ...replacements,
+    PluginSupervisor.node.replace(subagentPluginSupervisor),
+    SessionPlaceInstructions.node.replace(
+      Layer.mock(SessionPlaceInstructions.Service, {
+        agent: (inside, id) =>
+          Effect.succeed(inside?.folder === folder.folder && id === deployer.id ? deployer : undefined),
+      }),
+    ),
+  ]),
 )
 const childRunnerModel = SessionRunnerModel.resolved(
   LanguageModel.make({ id: "child", provider: "test", route: OpenAIChat.route }),
@@ -780,6 +801,43 @@ describe("SubagentTool", () => {
           })
           const fallbackChild = yield* sessions.get(outputSessionID(fallback.metadata))
           expect(fallbackChild).toMatchObject({ parentID: parent.id, model: parentModel })
+        }),
+      ),
+    ),
+  )
+
+  insideIt.live("inside a folder, starts the folder's subagent by its name, inside the same folder", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const parent = yield* sessions.create({ location, model: parentModel, inside: folder })
+          const home = yield* sessions.create({ location, model: parentModel })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const start = (sessionID: Session.ID) =>
+            executeTool(registry, {
+              sessionID,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: `call-deployer-${sessionID}`,
+                name: SubagentTool.name,
+                input: { background: true, agent: "deployer", description: "deploy", prompt: "deploy it" },
+              },
+            })
+
+          const started = yield* start(parent.id)
+          expect(started).toMatchObject({ status: "completed", output: { status: "running" } })
+          const child = yield* sessions.get(outputSessionID(started.metadata))
+          expect(child).toMatchObject({ parentID: parent.id, agent: "deployer", inside: folder })
+
+          // At home the folder's agent is none of the chat's.
+          const refused = yield* start(home.id)
+          expect(refused).toMatchObject({ status: "error" })
+          expect(JSON.stringify(refused)).toContain("Unknown agent: deployer")
         }),
       ),
     ),

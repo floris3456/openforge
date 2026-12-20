@@ -7,10 +7,11 @@ import { AbsolutePath, optional } from "./schema.js"
 // agent enters a folder on a machine, and every tool works there until it leaves. Only `session.place.updated`
 // changes where a chat is.
 
-/** The project a place's folder is, as openforge names it to CLIProxyPacer: its identity and its name. */
+/** The project a place's folder is, as openforge names it to CLIProxyPacer: its identity, its name and its remote. */
 export const Project = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
+  remote: Schema.String.pipe(optional),
 }).annotate({ identifier: "Session.Place.Project" })
 export type Project = typeof Project.Type
 

@@ -416,7 +416,7 @@ export const layer = Layer.effect(
           : undefined
       // openforge: the .env values CPP hides as exact ones are its project's repository's, else its own folder's.
       const envPlace =
-        projected.project !== undefined
+        projected.project !== undefined && projected.repository !== undefined
           ? { root: projected.repository, deep: true }
           : { root: session.location.directory, deep: false }
       const envHttp =

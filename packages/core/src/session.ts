@@ -584,6 +584,7 @@ const layer = Layer.effect(
           Effect.provideService(MachineCommand.Service, commands),
           Effect.provideService(Global.Service, global),
           Effect.provideService(Git.Service, git),
+          Effect.provideService(MachinePlace.Service, places),
           instances.provide(session),
           Effect.catch((error) => (error instanceof EnterRefusedError ? Effect.fail(error) : Effect.die(error))),
         )

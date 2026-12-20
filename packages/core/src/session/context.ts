@@ -46,6 +46,7 @@ import { modelTools } from "../tool/model-policy.js"
 import { WebSearch } from "../websearch.js"
 import { SessionPlace } from "./place.js"
 import { SessionPlaceInstructions } from "./place-instructions.js"
+
 import { AgentNotFoundError } from "./error.js"
 import { SessionHistory } from "./history.js"
 import { InstructionEntry } from "./instruction-entry.js"
@@ -173,14 +174,16 @@ const layer = Layer.effect(
       cold: boolean,
       pins: PacerPins.Pins,
     ) {
-      // A switch of agent, a cold point, reads the new agent's list, so its instructions are that list's.
-      if (!cold && pacerTools.held(session.id, agent.id) !== undefined) return
+      // A switch of agent, a cold point, reads the new agent's list, so its instructions are that list's; so does an
+      // enter or a leave that changes the chat's project (workspace spec `docs/specs/enter-remote-folder.md`, section 5).
+      const project = (yield* pacerProject.session(session)).headers
+      if (!cold && pacerTools.held(session.id, agent.id, project) !== undefined) return
       const ref = session.model ?? agent.model ?? (yield* model.default())
       if (ref === undefined || ref.providerID !== PACER) return
       yield* pacerTools.list(
         PacerTools.listInput({
           session,
-          project: (yield* pacerProject.session(session)).headers,
+          project,
           model: String(ref.id),
           agent: agent.id,
           pins,
@@ -284,7 +287,14 @@ const layer = Layer.effect(
         return yield* Effect.interrupt
 
       yield* mcpTools.flush
-      const agent = yield* agents.select(session.agent)
+      const own = yield* agents.select(session.agent)
+      // openforge: a subagent inside a folder runs as the folder's agent of its name, as it was started (spec
+      // `docs/specs/enter-remote-folder.md`, section 4); a primary agent stays the home's.
+      const folderAgent =
+        session.inside && (own.info === undefined || own.info.mode === "subagent")
+          ? yield* cwdInstructions.agent(session.inside, own.id)
+          : undefined
+      const agent = folderAgent ? { id: own.id, info: folderAgent } : own
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
       const permissions = Permission.merge(agent.info.permissions, session.permissions ?? [])
@@ -339,7 +349,7 @@ const layer = Layer.effect(
       const loaded = yield* Effect.all(
         {
           builtins: builtins.load({ cwd: cwd && SessionPlace.describe(cwd, environment.id) }),
-          cwd: cwdInstructions.load(cwd, session.id),
+          cwd: cwdInstructions.load(session.inside, session.id),
           discovery: discovery.load(),
           skills: skillInstructions.load(policy),
           references: referenceInstructions.load(),

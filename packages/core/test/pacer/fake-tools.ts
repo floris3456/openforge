@@ -6,6 +6,8 @@ import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { KV } from "@opencode/core/kv"
+import type { SessionID } from "@opencode/schema/session-id"
+import { PacerBadges } from "@opencode/core/pacer/badges"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
@@ -200,6 +202,8 @@ export const startTools = Effect.fnUntraced(function* (
       changes: () => SubscriptionRef.changes(endpoints),
     }),
   )
+  /** The chats whose badge the tools had read again. */
+  const forgotten: SessionID[] = []
   const base = yield* Layer.build(AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, KV.node])))
   const bus = Context.get(base, Bus.Service)
   const kv = kept ?? Context.get(base, KV.Service)
@@ -221,11 +225,14 @@ export const startTools = Effect.fnUntraced(function* (
           ),
           Layer.succeed(Bus.Service, bus),
           Layer.succeed(KV.Service, kv),
+          Layer.mock(PacerBadges.Service, {
+            forget: (sessionID) => Effect.sync(() => void forgotten.push(sessionID)),
+          }),
         ),
       ),
     ),
   )
-  return { tools: Context.get(context, PacerTools.Service), bus, kv, endpoints, catalogs }
+  return { tools: Context.get(context, PacerTools.Service), bus, kv, endpoints, catalogs, forgotten }
 })
 
 /** Waits, in real time and at most 5 s, until `check` holds: for what the server sees, which no event announces. */

@@ -20,6 +20,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
 import { KV } from "../kv.js"
 import { SessionEvent } from "../session/event.js"
+import { PacerBadges } from "./badges.js"
 import { PacerEndpoint } from "./endpoint.js"
 import { PacerHeaders } from "./headers.js"
 import { PacerHttp } from "./http.js"
@@ -252,10 +253,14 @@ export interface Interface {
   /** Whether the list the chat holds names the tool; undefined while it holds none, as before its first read. */
   readonly holds: (sessionID: SessionID, name: string) => boolean | undefined
   /**
-   * What the chat holds, its instructions among it; undefined while it holds none, or, with `agent`, none read for
-   * that agent. Never reads from CPP.
+   * What the chat holds, its instructions among it; undefined while it holds none, or, with `agent` or `project`, none
+   * read for that agent or that project's headers. Never reads from CPP.
    */
-  readonly held: (sessionID: SessionID, agent?: string) => List | undefined
+  readonly held: (
+    sessionID: SessionID,
+    agent?: string,
+    project?: Readonly<Record<string, string>>,
+  ) => List | undefined
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerTools") {}
@@ -297,6 +302,8 @@ interface Chat {
   model?: string
   /** The agent the held list was read for. */
   agent?: string
+  /** The project the held list was read for: its `X-Pacer-Project`, empty for none. */
+  project?: string
   stale: boolean
   /** Counts the events that make the list stale, so one during a read leaves it stale. */
   generation: number
@@ -310,6 +317,8 @@ interface Read {
   readonly list: List | undefined
   readonly answered: boolean
   readonly reason?: string
+  /** The read was for another project than the list it replaced. */
+  readonly moved?: boolean
 }
 const none: Read = { list: undefined, answered: true }
 
@@ -319,6 +328,7 @@ export const layer = Layer.effect(
     const http = yield* PacerHttp.Service
     const endpoints = yield* PacerEndpoint.Service
     const catalogs = yield* PacerModels.Service
+    const badges = Option.getOrUndefined(yield* Effect.serviceOption(PacerBadges.Service))
     const bus = yield* Bus.Service
     const kv = yield* KV.Service
     const scope = yield* Scope.Scope
@@ -471,11 +481,15 @@ export const layer = Layer.effect(
                   return { list: versions.get(keyOf(list))?.list ?? list, answered: true }
                 }
                 const list = hold(chat, answer.body)
+                const moved = chat.project !== undefined && chat.project !== projectOf(input.project)
                 chat.model = input.model
                 chat.agent = input.agent
+                chat.project = projectOf(input.project)
                 if (chat.generation === generation) chat.stale = false
-                return { list, answered: true }
+                return { list, answered: true, moved }
               }).pipe(
+                // A chat that entered or left a folder of another project takes the colour it has there.
+                Effect.tap((read) => (read.moved && badges ? badges.forget(input.sessionID) : Effect.void)),
                 Effect.tap((read) =>
                   read.list && epoch === state.epoch ? learn(state.endpoint, read.list.meta, "list") : Effect.void,
                 ),
@@ -507,6 +521,7 @@ export const layer = Layer.effect(
                     chat.list = undefined
                     chat.model = undefined
                     chat.agent = undefined
+                    chat.project = undefined
                   }
                   return none
                 }
@@ -536,7 +551,13 @@ export const layer = Layer.effect(
     const list = Effect.fn("PacerTools.list")(function* (input: ListInput) {
       if (!(yield* offered)) return undefined
       const chat = touch(input)
-      const due = !chat.list || (input.step && (chat.stale || chat.model !== input.model || chat.agent !== input.agent))
+      const due =
+        !chat.list ||
+        (input.step &&
+          (chat.stale ||
+            chat.model !== input.model ||
+            chat.agent !== input.agent ||
+            chat.project !== projectOf(input.project)))
       // A chat that holds no list, as every chat right after a restart, reads through the pause: going without its
       // tools would cost it its prompt cache because another chat's read failed first.
       const now = yield* Clock.currentTimeMillis
@@ -691,9 +712,11 @@ export const layer = Layer.effect(
       known: () => SubscriptionRef.get(known),
       knownChanges: () => SubscriptionRef.changes(known),
       holds: (sessionID, name) => chats.get(sessionID)?.list?.byName.has(name),
-      held: (sessionID, agent) => {
+      held: (sessionID, agent, project) => {
         const chat = chats.get(sessionID)
-        return agent === undefined || chat?.agent === agent ? chat?.list : undefined
+        if (agent !== undefined && chat?.agent !== agent) return undefined
+        if (project !== undefined && chat?.project !== projectOf(project)) return undefined
+        return chat?.list
       },
     })
   }),
@@ -703,8 +726,11 @@ export const node = makeGlobalNode({
   service: Service,
   layer,
   // Not Session: it imports, through the session context, the model request that uses this.
-  deps: [PacerEndpoint.node, PacerHttp.node, PacerModels.node, Bus.node, KV.node],
+  deps: [PacerEndpoint.node, PacerHttp.node, PacerModels.node, PacerBadges.node, Bus.node, KV.node],
 })
+
+/** The project a list is read for, as its headers name it; empty for a chat in none. */
+const projectOf = (headers: Readonly<Record<string, string>> | undefined) => headers?.["X-Pacer-Project"] ?? ""
 
 /** Which list an answer or a held list is: its version and its instructions' version. */
 function keyOf(list: List) {

@@ -36110,6 +36110,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "remote": {
+            "type": "string"
           }
         },
         "required": ["id", "name"],

@@ -1,67 +1,102 @@
 export * as SessionPlaceInstructions from "./place-instructions.js"
 
-import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { FSUtil } from "@opencode/util/fs-util"
+import { Node } from "@opencode/util/effect/app-node"
+import type { LayerNode } from "@opencode/util/effect/layer-node"
 import { eq } from "drizzle-orm"
 import { Context, Effect, Layer, Option, Result, Schema } from "effect"
+import { Agent } from "../agent.js"
+import { Command } from "../command.js"
 import { Database } from "../database/database.js"
 import { Environments } from "../environment/environments.js"
 import { Environment } from "../environment/index.js"
+import { EnvironmentPath } from "../environment/path.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Instructions } from "../instructions/index.js"
 import { Location } from "../location.js"
-import { SessionPlace } from "./place.js"
+import { LocationServiceMap } from "../location-service-map.js"
+import { AbsolutePath } from "../schema.js"
+import { Skill } from "../skill.js"
+import type { SessionPlace } from "./place.js"
 import type { SessionSchema } from "./schema.js"
 import { InstructionStateTable } from "./sql.js"
 
-// Guidance belongs in context; a file this large is not guidance, so it is skipped instead of crowding out history.
-const MAX_BYTES = 512 * 1024
+// openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 4): what a chat inside a folder on a machine
+// reads there, as a chat started there would: the folder's `AGENTS.md` chain, and the skills, agents and commands its
+// own and its machine user's `.opencode` add to the home's. They come as one instructions update after the enter, and
+// one that withdraws them after the leave, so the system prompt stays the home's and its prompt cache holds. They are
+// read from the folder's own Location, which works them out on the machine.
 
 const key = Instructions.Key.make("core/place-instructions")
 
-type Outcome =
-  | { readonly _tag: "Found"; readonly file: InstructionDiscovery.File }
-  /** No such file, or not a file this reads. */
-  | { readonly _tag: "Absent" }
-  /** A read that failed for now, such as a machine that is offline. */
-  | { readonly _tag: "Unavailable" }
+/** How long the folder's Location may take to answer before the step goes on without it, as a call inside does. */
+const READ = "10 seconds"
+
+const Named = Schema.Struct({ name: Schema.String, description: Schema.optional(Schema.String) })
+type Named = typeof Named.Type
+
+/** What the folder adds to the home's. */
+const Folder = Schema.Struct({
+  /** The folder as the agent writes it: `devbox:/root/app`. */
+  place: Schema.String,
+  files: Schema.Array(Schema.Struct({ path: Schema.String, content: Schema.String })),
+  skills: Schema.Array(Named),
+  agents: Schema.Array(Named),
+  commands: Schema.Array(Named),
+})
+type Folder = typeof Folder.Type
 
 export interface Interface {
-  /**
-   * Loads the working directory's own instruction file: AGENTS.md, or the CLAUDE.md that stands in
-   * for it. Skips when project discovery is off or when InstructionDiscovery already covers the directory.
-   */
+  /** The instructions of the folder the chat is inside; they withdraw themselves once it is home. */
   readonly load: (
-    cwd: SessionPlace.Resolved | undefined,
+    inside: SessionPlace.Inside | undefined,
     sessionID?: SessionSchema.ID,
   ) => Effect.Effect<Instructions.List>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionPlaceInstructions") {}
 
-const source = (read: Effect.Effect<InstructionDiscovery.File | Instructions.Unavailable | Instructions.Removed>) =>
-  Instructions.make<InstructionDiscovery.File>({
-    key,
-    codec: Schema.toCodecJson(InstructionDiscovery.File),
-    read,
-    render: {
-      initial: (file) => `Instructions from: ${file.path}\n${file.content}`,
-      changed: (_previous, file) => `Instructions from: ${file.path}\n${file.content}`,
-      removed: () => "The previous working directory instructions no longer apply.",
-    },
+/** The Location of the folder a chat is inside, on its machine. */
+export const locationOf = (inside: SessionPlace.Inside) =>
+  Location.Ref.make({
+    directory: AbsolutePath.make(EnvironmentPath.format(Environment.ID.make(inside.machine), inside.folder)),
   })
 
-const absent: Outcome = { _tag: "Absent" }
-const unavailable: Outcome = { _tag: "Unavailable" }
+const list = (items: ReadonlyArray<Named>, intro: string, prefix = "") =>
+  items.length === 0
+    ? []
+    : [intro, ...items.map((item) => `- ${prefix}${item.name}${item.description ? `: ${item.description}` : ""}`)]
+
+export const render = (folder: Folder) =>
+  [
+    `You are inside ${folder.place}. What follows applies there until you leave, as it would to a chat started there; where it differs from your home's, it wins.`,
+    ...folder.files.map((file) => `\nInstructions from: ${file.path}\n${file.content}`),
+    ...(folder.skills.length + folder.agents.length + folder.commands.length > 0 ? [""] : []),
+    ...list(folder.skills, "The folder's skills, loaded by name with the skill tool:"),
+    ...list(folder.agents, "The folder's agents, started by name as subagents:"),
+    ...list(folder.commands, "The folder's commands:", "/"),
+  ].join("\n")
+
+const removed = () =>
+  "You are home again: the instructions, skills, agents and commands of the folder you left no longer apply; your home's do."
+
+const source = (read: Effect.Effect<Folder | Instructions.Unavailable | Instructions.Removed>) =>
+  Instructions.make<Folder>({
+    key,
+    codec: Schema.toCodecJson(Folder),
+    read,
+    render: { initial: render, changed: (_previous, folder) => render(folder), removed },
+  })
 
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
-    const discovery = yield* InstructionDiscovery.Service
-    const environment = yield* Environment.Service
     const environments = yield* Environments.Service
-    const location = yield* Location.Service
+    const locations = yield* LocationServiceMap.Service
+    const discovery = yield* InstructionDiscovery.Service
+    const skills = yield* Skill.Service
+    const agents = yield* Agent.Service
+    const commands = yield* Command.Service
 
     const hasStoredInstructions = (sessionID: SessionSchema.ID | undefined) => {
       if (!database || !sessionID) return Effect.succeed(false)
@@ -76,71 +111,89 @@ const layer = Layer.effect(
         )
     }
 
-    const coveredByDiscovery = (cwd: SessionPlace.Resolved) => {
-      if (cwd.environment.id !== environment.id) return false
-      if (cwd.absolute === location.directory) return true
-      // InstructionDiscovery walks up from location.directory to location.project.directory,
-      // so any local ancestor along that chain is already loaded.
-      return (
-        FSUtil.contains(location.project.directory, cwd.absolute) && FSUtil.contains(cwd.absolute, location.directory)
+    // A read that failed for now, such as a machine that dropped, keeps what the chat was told; before anything was,
+    // it tells nothing, so a machine that is down never holds up a step.
+    const unavailable = (sessionID: SessionSchema.ID | undefined) =>
+      hasStoredInstructions(sessionID).pipe(
+        Effect.map((stored) => (stored ? Instructions.unavailable : Instructions.removed)),
       )
-    }
 
-    const candidate = (cwd: SessionPlace.Resolved, name: string): Effect.Effect<Outcome> =>
+    const read = (inside: SessionPlace.Inside, sessionID: SessionSchema.ID | undefined) =>
       Effect.gen(function* () {
-        const target = cwd.environment.path.join(cwd.absolute, name)
-        // One bounded read follows symlinks and rejects oversized targets before decoding.
-        const file = yield* Effect.result(cwd.environment.files.read(target, { offset: 0, length: MAX_BYTES + 1 }))
-        if (Result.isFailure(file)) return file.failure._tag === "Environment.Failed" ? unavailable : absent
-        if (file.success.info.size > MAX_BYTES || file.success.bytes.byteLength > MAX_BYTES) return absent
-        return {
-          _tag: "Found",
-          file: new InstructionDiscovery.File({
-            path: SessionPlace.format(cwd, target, environment.id),
-            content: new TextDecoder().decode(file.success.bytes),
-          }),
-        }
-      })
-
-    const read = (cwd: SessionPlace.Resolved, sessionID: SessionSchema.ID | undefined) =>
-      Effect.gen(function* () {
-        const candidates = yield* Effect.forEach(
-          InstructionDiscovery.filenames(discovery),
-          (name) => candidate(cwd, name),
-          { concurrency: "unbounded" },
+        const there = yield* Effect.result(
+          Effect.scoped(locations.contextEffect(locationOf(inside))).pipe(Effect.timeout(READ)),
         )
-        // Candidates stay in priority order (AGENTS.md before CLAUDE.md). On a transient error,
-        // preserve previously loaded instructions via `unavailable`, but return `removed` when
-        // nothing was loaded yet so an offline or removed machine never blocks the first step.
-        for (const outcome of candidates) {
-          if (outcome._tag === "Found") return outcome.file
-          if (outcome._tag === "Unavailable")
-            return (yield* hasStoredInstructions(sessionID)) ? Instructions.unavailable : Instructions.removed
-        }
-        return Instructions.removed
+        if (Result.isFailure(there)) return yield* unavailable(sessionID)
+        const services = there.success
+        const [files, ownFiles, folderSkills, ownSkills, folderAgents, ownAgents, folderCommands, ownCommands] =
+          yield* Effect.all(
+            [
+              Context.get(services, InstructionDiscovery.Service).list(),
+              discovery.list(),
+              Context.get(services, Skill.Service).list(),
+              skills.list(),
+              Context.get(services, Agent.Service).list(),
+              agents.list(),
+              Context.get(services, Command.Service).list(),
+              commands.list(),
+            ],
+            { concurrency: "unbounded" },
+          )
+        if (!Array.isArray(files)) return yield* unavailable(sessionID)
+        const homeFiles = new Set(
+          Array.isArray(ownFiles) ? ownFiles.map((file) => `${file.path}\0${file.content}`) : [],
+        )
+        const homeSkills = new Set(ownSkills.map((skill) => `${skill.id}\0${skill.path}`))
+        const agentKey = (agent: Agent.Info) =>
+          JSON.stringify([agent.id, agent.system, agent.instructions, agent.description, agent.mode])
+        const homeAgents = new Set(ownAgents.map(agentKey))
+        const homeCommands = new Set(ownCommands.map((command) => `${command.name}\0${command.description ?? ""}`))
+        return {
+          place: EnvironmentPath.format(Environment.ID.make(inside.machine), inside.folder),
+          files: files
+            .filter((file) => !homeFiles.has(`${file.path}\0${file.content}`))
+            .map((file) => ({ path: file.path, content: file.content })),
+          skills: folderSkills
+            .filter((skill) => !homeSkills.has(`${skill.id}\0${skill.path}`))
+            .map((skill) => named(skill.name, skill.description)),
+          agents: folderAgents
+            .filter((agent) => !agent.hidden && !homeAgents.has(agentKey(agent)))
+            .map((agent) => named(agent.id, agent.description)),
+          commands: folderCommands
+            .filter((command) => !homeCommands.has(`${command.name}\0${command.description ?? ""}`))
+            .map((command) => named(command.name, command.description)),
+        } satisfies Folder
       })
 
     return Service.of({
       load: Effect.fn("SessionPlaceInstructions.load")(function* (
-        cwd: SessionPlace.Resolved | undefined,
+        inside: SessionPlace.Inside | undefined,
         sessionID?: SessionSchema.ID,
       ) {
-        if (!cwd || !discovery.project || coveredByDiscovery(cwd)) return source(Effect.succeed(Instructions.removed))
-        // Do not wake a cold or lazy sandbox just to probe for AGENTS.md before the model calls a tool.
-        if ((yield* environments.availability(cwd.environment.id))._tag !== "Ready")
-          return source(
-            hasStoredInstructions(sessionID).pipe(
-              Effect.map((stored) => (stored ? Instructions.unavailable : Instructions.removed)),
-            ),
-          )
-        return source(read(cwd, sessionID))
+        if (!inside) return source(Effect.succeed(Instructions.removed))
+        // Do not wake a cold or lazy machine just to read its instructions before the model calls a tool.
+        if ((yield* environments.availability(Environment.ID.make(inside.machine)))._tag !== "Ready")
+          return source(unavailable(sessionID))
+        return source(read(inside, sessionID))
       }),
     })
   }),
 )
 
-export const node = makeLocationNode({
+const named = (name: string, description: string | undefined): Named =>
+  description === undefined ? { name } : { name, description }
+
+// Typed, as Session.node is, to break a type cycle: the folder's Location's services hold this one.
+export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.location> = Node.makeLocationNode({
   service: Service,
   layer,
-  deps: [Database.node, Environment.node, Environments.node, InstructionDiscovery.node, Location.node],
+  deps: [
+    Agent.node,
+    Command.node,
+    Database.node,
+    Environments.node,
+    InstructionDiscovery.node,
+    LocationServiceMap.node,
+    Skill.node,
+  ],
 })

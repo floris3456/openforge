@@ -281,6 +281,8 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
         }),
       ]
     case "synthetic": {
+      // A line an earlier release stored only to open a run of its subagents' reports is no message of its own.
+      if (message.metadata?.source === "digest") return []
       const text = message.reminder ? systemReminder(message.text) : message.text
       return [
         Message.make({

@@ -25,7 +25,6 @@ const OPENINGS = [
   "The working directory has been changed to ",
   "The following shell command was executed by the user:",
   "<conversation-checkpoint>",
-  "Quiet updates from your subagents, oldest first",
   "<subagents> lists this session's",
   "<background-work> lists this session's",
   "The skills you used before this checkpoint, as loading them again gives them:",
@@ -118,29 +117,20 @@ const history: SessionMessage.Info[] = [
     reminder: true,
     time: { created },
   }),
-  ...["running", "completed"].map((state) =>
-    SessionMessage.Synthetic.make({
-      id: id(`quiet-${state}`),
-      type: "synthetic",
-      text: report(state),
-      reminder: true,
-      metadata: { source: "subagent", quiet: "running", quietLine: true },
-      time: { created },
-    }),
-  ),
   SessionMessage.Synthetic.make({
-    id: id("digest"),
+    id: id("report"),
     type: "synthetic",
-    text: "they waited 15 minutes; none asks for you",
-    metadata: { source: "digest", quiet: "digest", quietLine: true, minutes: 15 },
+    text: report("completed"),
+    reminder: true,
+    metadata: { source: "subagent", reply: "done" },
     time: { created },
   }),
+  // A line an earlier release stored to open a run of reports, which reaches the model as nothing.
   SessionMessage.Synthetic.make({
-    id: id("quiet-after-digest"),
+    id: id("earlier-opening"),
     type: "synthetic",
-    text: report("running"),
-    reminder: true,
-    metadata: { source: "subagent", quiet: "running", quietLine: true },
+    text: "they waited 15 minutes",
+    metadata: { source: "digest" },
     time: { created },
   }),
   SessionMessage.Shell.make({
@@ -221,7 +211,7 @@ describe("openforge's injected texts are what CLIProxyPacer leaves out of the pe
   test("every user text to-llm-message.ts renders itself is a reminder or starts with a dropped opening", () => {
     const texts = userTexts(toLLMMessages(history, model))
     // Every kind above renders: a new one in this list makes this test fail until its text is checked.
-    expect(texts.length).toBe(14)
+    expect(texts.length).toBe(12)
     expect(texts.filter((text) => !dropped(text))).toEqual([])
   })
 
@@ -243,8 +233,8 @@ describe("openforge's injected texts are what CLIProxyPacer leaves out of the pe
   test("every synthetic message admitted to an inbox is marked as a reminder", () => {
     const unmarked = files(source).flatMap((file) =>
       calls(readFileSync(file, "utf8"), "SyntheticPayload.make(")
-        // The quiet digest renders nothing of its own (`toLLMMessage`); a copy of a stored item keeps its mark.
-        .filter((call) => !/reminder: (true|message\.reminder)/.test(call) && !call.includes('quiet: "digest"'))
+        // A copy of a stored item keeps its mark.
+        .filter((call) => !/reminder: (true|message\.reminder)/.test(call))
         .map((call) => `${path.relative(source, file)}: ${call.slice(0, 120)}`),
     )
     expect(unmarked).toEqual([])

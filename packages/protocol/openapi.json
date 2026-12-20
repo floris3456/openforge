@@ -26416,6 +26416,9 @@
               "sqlite_fts": {
                 "type": "boolean"
               },
+              "session_move": {
+                "type": "boolean"
+              },
               "browser_stream_tunnel": {
                 "type": "boolean"
               },

@@ -27,6 +27,7 @@ import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { asc, eq } from "drizzle-orm"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
+import { TestClock } from "effect/testing"
 import { tempLocationLayer } from "./fixture/location"
 import { testEffect } from "./lib/effect"
 
@@ -438,6 +439,86 @@ it.live("leaves an interrupted step as a crash would while the server hands its 
         { type: "tool", id: "call-cooperative", state: { status: "running" } },
         { type: "tool", id: "call-stuck", state: { status: "running" } },
       ],
+    })
+  }),
+)
+
+it.effect("times a reasoning that came whole from when the step's request reached the model, as the route tells", () =>
+  Effect.gen(function* () {
+    const db = (yield* Database.Service).db
+    const llm = yield* TestLLM.Test
+    const sessionID = Session.ID.create()
+    const assistantMessageID = SessionMessage.ID.create()
+    const steps = yield* SessionStep.make.pipe(
+      Effect.provide(
+        Layer.mock(Snapshot.Service)({
+          capture: () => Effect.succeed(Snapshot.ID.make("same")),
+          files: () => Effect.succeed([]),
+        }),
+      ),
+    )
+    yield* db
+      .insert(ProjectTable)
+      .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+      .onConflictDoNothing()
+      .run()
+    yield* db
+      .insert(SessionTable)
+      .values({ id: sessionID, project_id: Project.ID.global, slug: "whole", directory: "/project", version: "test" })
+      .run()
+    const model = SessionRunnerModel.resolved(
+      LanguageModel.make({ id: "test-model", provider: "test", route: OpenAIChat.route }),
+      {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        limit: { context: 100_000, output: 1_000 },
+        cost: [
+          {
+            input: Money.USDPerMillionTokens.make(1),
+            output: Money.USDPerMillionTokens.make(2),
+            cache: { read: Money.USDPerMillionTokens.make(0.1), write: Money.USDPerMillionTokens.make(0.5) },
+          },
+        ],
+      },
+    )
+    yield* llm.push(
+      TestLLM.complete(
+        { reason: { normalized: "stop" }, usage: { inputTokens: 5, outputTokens: 5 } },
+        LLMEvent.reasoningStart({ id: "r" }),
+        LLMEvent.reasoningDelta({ id: "r", text: "Thought it all through." }),
+        LLMEvent.reasoningEnd({ id: "r" }),
+        LLMEvent.textStart({ id: "t" }),
+        LLMEvent.textDelta({ id: "t", text: "Done." }),
+        LLMEvent.textEnd({ id: "t" }),
+      ),
+    )
+    // The step runs at 5,000 (Unix ms); the route says its answer began at 4,000 and its request reached the model at
+    // 1,000.
+    yield* TestClock.setTime(5_000)
+    yield* steps.attempt({
+      isLocationClosed: () => false,
+      sessionID,
+      assistantMessageID,
+      step: 1,
+      agent: Agent.defaultID,
+      model,
+      prepared: {
+        retry: () => Effect.void,
+        request: ai.request({ model: model.model, prompt: "Think" }),
+        options: {},
+        executeTool: () => Effect.succeed({ content: [] }),
+        responded: () => 4_000,
+        reached: () => 1_000,
+      },
+      retry: () => Effect.succeed({ retry: false }),
+      recoverContinuation: true,
+      recoverOverflow: Effect.succeed(false),
+    })
+    const [message] = yield* SessionHistory.withParts(
+      db,
+      yield* db.select().from(SessionMessageTable).where(eq(SessionMessageTable.id, assistantMessageID)).all(),
+    )
+    expect(message?.data).toMatchObject({
+      content: [{ type: "reasoning", time: { created: 1_000 } }, { type: "text" }],
     })
   }),
 )

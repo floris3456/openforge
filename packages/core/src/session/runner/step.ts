@@ -139,6 +139,7 @@ export const make = Effect.gen(function* () {
       started,
       proxyRequestID: input.prepared.proxyRequestID,
       ...(input.prepared.responded ? { responded: input.prepared.responded } : {}),
+      ...(input.prepared.reached ? { reached: input.prepared.reached } : {}),
       ...(resume
         ? {
             resume: {

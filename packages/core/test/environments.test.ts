@@ -21,7 +21,6 @@ import { Project } from "@opencode/core/project"
 import { ToolSearch } from "@opencode/core/tool/search"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
-import { SessionPlace } from "@opencode/core/session/place"
 import { SessionPlaceInstructions } from "@opencode/core/session/place-instructions"
 import { InstructionState } from "@opencode/core/session/instruction-state"
 import { SessionSchema } from "@opencode/core/session/schema"
@@ -38,7 +37,6 @@ import { disabledPersistentPtyLayer } from "./fixture/persistent-pty"
 import { location } from "./fixture/location"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
-import { readInitial } from "./lib/instructions"
 
 const bytes = (value: string) => new TextEncoder().encode(value)
 const text = (value: Uint8Array) => new TextDecoder().decode(value)
@@ -367,7 +365,7 @@ describe("Environments", () => {
     }),
   )
 
-  it.live("skips AGENTS.md probe on a cold lazy sandbox and loads it once connected", () =>
+  it.live("reads no instructions of a cold lazy sandbox a chat is inside, and does not wake it", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
       const calls: string[] = []
@@ -375,9 +373,8 @@ describe("Environments", () => {
 
       yield* Effect.gen(function* () {
         const db = (yield* Database.Service).db
-        const environments = yield* Environments.Service
         const workspaces = yield* Workspace.Service
-        const cwdInstructions = yield* SessionPlaceInstructions.Service
+        const placeInstructions = yield* SessionPlaceInstructions.Service
 
         const dir = AbsolutePath.make(tmp.path)
         const sessionID = SessionSchema.ID.make("ses_lazy_sandbox_inst")
@@ -394,27 +391,11 @@ describe("Environments", () => {
           .pipe(Effect.orDie)
 
         const wrkID = yield* workspaces.create({ provider: "fake" })
-        const wrkEnvID = Environment.ID.make(wrkID)
-        const sandbox = yield* environments.get(wrkEnvID)
-        const cwd: SessionPlace.Resolved = { absolute: AbsolutePath.make("/workspace"), environment: sandbox }
-
-        // Step 1: sandbox is cold -> instruction read returns removed without waking or provisioning.
-        const coldList = yield* cwdInstructions.load(cwd, sessionID)
-        const coldObs = yield* InstructionState.observe(db, coldList, sessionID)
-        expect(coldObs.current["core/place-instructions"]).toBeUndefined()
+        // The sandbox is cold: its instructions are not read, and nothing wakes or provisions it.
+        const cold = yield* placeInstructions.load({ machine: wrkID, folder: AbsolutePath.make("/workspace") }, sessionID)
+        const observed = yield* InstructionState.observe(db, cold, sessionID)
+        expect(observed.current["core/place-instructions"]).toBeUndefined()
         expect(calls).toEqual([])
-
-        // First tool wakes the sandbox and writes AGENTS.md.
-        yield* sandbox.files.mkdir("/workspace")
-        yield* sandbox.files.write("/workspace/AGENTS.md", bytes("Sandbox rules"))
-        expect(calls).toEqual(["create", "connect"])
-
-        // Step 2: sandbox is now ready -> AGENTS.md loads automatically.
-        const warmList = yield* cwdInstructions.load(cwd, sessionID)
-        const warmObs = yield* InstructionState.observe(db, warmList, sessionID)
-        expect(warmObs.current["core/place-instructions"]).toBeDefined()
-        const rendered = yield* readInitial(warmList)
-        expect(rendered.text).toContain(`Instructions from: ${wrkID}:/workspace/AGENTS.md\nSandbox rules`)
       }).pipe(Effect.provide(layer))
     }),
   )

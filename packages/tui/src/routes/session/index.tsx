@@ -51,6 +51,8 @@ import {
   primitiveInputSummary,
   toolDisplayContent,
   toolDisplayMetadata,
+  toolPlace,
+  withoutPlaceMark,
   type ExecuteCall,
 } from "../../util/tool-display"
 import { DialogExecute } from "./dialog-execute"
@@ -137,7 +139,7 @@ import { isRecord } from "../../util/record"
 import { parseTodos } from "../../util/todo"
 import { createHistoryPrepend } from "./history"
 import { context, use, type PendingAction } from "./render-context"
-import { INLINE_TOOL_ICON_WIDTH, InlineToolRow, ReasoningPart, TextPart, toolDisplay } from "./message-parts"
+import { INLINE_TOOL_ICON_WIDTH, InlineToolRow, ReasoningPart, TextPart, ToolTag, toolDisplay } from "./message-parts"
 import { NoticeLine } from "./notice-view"
 import { defaultVerbosity, type GroupKind, type SessionEntry } from "./grouping/session"
 import { SessionGroupView } from "./group-view"
@@ -2950,9 +2952,12 @@ function ToolPart(props: { part: SessionMessageAssistantTool; images?: boolean }
     },
     get output() {
       if (props.part.state.status === "streaming") return undefined
-      return toolDisplayContent(props.part.state)
-        .flatMap((content) => (content.type === "text" ? [content.text] : [content.name ?? content.uri]))
-        .join("\n")
+      return withoutPlaceMark(
+        toolDisplayContent(props.part.state)
+          .flatMap((content) => (content.type === "text" ? [content.text] : [content.name ?? content.uri]))
+          .join("\n"),
+        toolPlace(props.part.state),
+      )
     },
     get tool() {
       return props.part.name
@@ -3006,6 +3011,9 @@ function ToolPart(props: { part: SessionMessageAssistantTool; images?: boolean }
       </Match>
       <Match when={display() === "skill"}>
         <Skill {...toolprops} />
+      </Match>
+      <Match when={display() === "enter" || display() === "leave"}>
+        <PlaceTool {...toolprops} />
       </Match>
       <Match when={true}>
         <GenericTool {...toolprops} />
@@ -3140,8 +3148,11 @@ function InlineTool(props: {
   const [errorExpanded, setErrorExpanded] = createSignal(false)
   const permission = useToolPermission(() => props.part)
 
+  const place = createMemo(() => toolPlace(props.part.state))
   const error = createMemo(() =>
-    !props.running && props.part.state.status === "error" ? stripAnsi(props.part.state.error.message) : undefined,
+    !props.running && props.part.state.status === "error"
+      ? stripAnsi(withoutPlaceMark(props.part.state.error.message, place()))
+      : undefined,
   )
 
   const denied = createMemo(
@@ -3175,6 +3186,7 @@ function InlineTool(props: {
       pending={props.pending}
       spinner={props.spinner}
       status={props.status}
+      tag={place()}
       onMouseOver={() => clickable() && setHover(true)}
       onMouseOut={() => setHover(false)}
       onMouseUp={() => {
@@ -3221,10 +3233,62 @@ function BlockTool(props: BlockToolProps) {
   const ctx = use()
   const renderer = useRenderer()
   const [hover, setHover] = createSignal(false)
+  const place = createMemo(() => (props.part ? toolPlace(props.part.state) : undefined))
   const error = createMemo(() =>
-    stripAnsi(props.error ?? (props.part?.state.status === "error" ? props.part.state.error.message : "")),
+    stripAnsi(
+      props.error ??
+        (props.part?.state.status === "error" ? withoutPlaceMark(props.part.state.error.message, place()) : ""),
+    ),
   )
   const permission = useToolPermission(() => props.part)
+  const header = () => (
+    <Show
+      when={props.path}
+      fallback={
+        <Show when={props.title}>
+          {(title) => (
+            <Show
+              when={props.spinner}
+              fallback={
+                <text fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}>
+                  {title()}
+                </text>
+              }
+            >
+              <Spinner color={permission() ? theme.text.feedback.warning.base : theme.text.muted}>
+                {title().replace(/^# /, "")}
+              </Spinner>
+            </Show>
+          )}
+        </Show>
+      }
+    >
+      {(path) => (
+        <box flexDirection="row" gap={1} minWidth={0}>
+          <Show
+            when={props.spinner}
+            fallback={
+              <text
+                flexShrink={0}
+                fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
+              >
+                {path().label}
+              </text>
+            }
+          >
+            <Spinner color={permission() ? theme.text.feedback.warning.base : theme.text.muted}>
+              {path().label.replace(/^# /, "")}
+            </Spinner>
+          </Show>
+          <FilePath
+            value={path().value}
+            maxWidth={Math.max(2, ctx.width - 6 - stringWidth(path().label) - (props.spinner ? 2 : 0))}
+            fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
+          />
+        </box>
+      )}
+    </Show>
+  )
   return (
     <box
       border={["left"]}
@@ -3244,49 +3308,13 @@ function BlockTool(props: BlockToolProps) {
         props.onClick?.()
       }}
     >
-      <Show
-        when={props.path}
-        fallback={
-          <Show when={props.title}>
-            {(title) => (
-              <Show
-                when={props.spinner}
-                fallback={
-                  <text fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}>
-                    {title()}
-                  </text>
-                }
-              >
-                <Spinner color={permission() ? theme.text.feedback.warning.base : theme.text.muted}>
-                  {title().replace(/^# /, "")}
-                </Spinner>
-              </Show>
-            )}
-          </Show>
-        }
-      >
-        {(path) => (
-          <box flexDirection="row" gap={1} minWidth={0}>
-            <Show
-              when={props.spinner}
-              fallback={
-                <text
-                  flexShrink={0}
-                  fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
-                >
-                  {path().label}
-                </text>
-              }
-            >
-              <Spinner color={permission() ? theme.text.feedback.warning.base : theme.text.muted}>
-                {path().label.replace(/^# /, "")}
-              </Spinner>
-            </Show>
-            <FilePath
-              value={path().value}
-              maxWidth={Math.max(2, ctx.width - 6 - stringWidth(path().label) - (props.spinner ? 2 : 0))}
-              fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
-            />
+      <Show when={place()} fallback={header()}>
+        {(machine) => (
+          <box flexDirection="row" gap={1}>
+            <ToolTag machine={machine()} background={background()} />
+            <box flexGrow={1} minWidth={0}>
+              {header()}
+            </box>
           </box>
         )}
       </Show>
@@ -4106,6 +4134,22 @@ function Skill(props: ToolProps) {
   return (
     <InlineTool icon="→" pending="Loading skill…" complete={name()} part={props.part}>
       Skill "{name()}"{part() ? ` · ${part()}` : ""}
+    </InlineTool>
+  )
+}
+
+/** openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 8): entering or leaving is one line. */
+function PlaceTool(props: ToolProps) {
+  const enter = () => props.tool === "enter"
+  const folder = createMemo(() => stringValue(props.input.folder) ?? "")
+  return (
+    <InlineTool
+      icon={enter() ? "⇥" : "⇤"}
+      pending={enter() ? "Entering…" : "Leaving…"}
+      complete={props.part.state.status === "completed"}
+      part={props.part}
+    >
+      {enter() ? `Enter ${folder()}` : "Leave · home"}
     </InlineTool>
   )
 }

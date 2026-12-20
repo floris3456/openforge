@@ -80,6 +80,8 @@ export function Autocomplete(props: {
   sessionID?: string
   argumentAutocomplete?: (command: KeymapCommand) => "directory" | undefined
   directoryOptions?: (query: string) => AutocompleteOption[]
+  /** Whether a directory argument also lists the folders under what is typed; off, it offers only `directoryOptions`. */
+  listDirectories?: boolean
   setPrompt: (input: (prompt: PromptInfo) => void) => void
   /** Sends the prompt: what Enter does once the popup has closed. */
   submit: () => void
@@ -345,6 +347,8 @@ export function Autocomplete(props: {
         directory: input.location?.directory,
       }
       const width = props.anchor().width - 4
+      if (input.visible === "directory" && props.listDirectories === false)
+        return { options: [], failed: false, mode: input.visible, query: input.query, resolved: true }
       if (input.visible === "directory") {
         const result = await directoryAutocomplete(
           client.api.file,

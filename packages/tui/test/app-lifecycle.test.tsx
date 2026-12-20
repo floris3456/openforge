@@ -1421,6 +1421,10 @@ test("keeps the prompt display stable while a new location catalog loads", async
         if (requestedDirectory === target) await providerCatalog.promise
         return json({ location, data: [{ id: "provider", name: "Provider" }] })
       }
+      // The project the person opens, which moves the new chat's location there.
+      if (url.pathname === "/api/project")
+        return json([{ id: "target", canonical: target, name: "Target", time: { created: 1, updated: 2 }, sandboxes: [] }])
+      if (url.pathname === "/api/session" && !url.searchParams.has("parentID")) return json({ data: [], cursor: {} })
       if (url.pathname === "/api/model") {
         if (requestedDirectory === target) {
           modelRequested.resolve()
@@ -1452,10 +1456,12 @@ test("keeps the prompt display stable while a new location catalog loads", async
         .find((span) => span.text.trim() === "Build")
     const sourceAgentColor = agentSpan()?.fg.toInts()
     expect(sourceAgentColor).toBeDefined()
-    await setup.mockInput.typeText(`/cd ${target}`)
-    await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain(`/cd ${target}`)
-    setup.mockInput.pressEscape()
+    await setup.mockInput.typeText("/open")
+    await setup.waitForFrame((frame) => frame.includes("Open session or project"))
+    setup.mockInput.pressEnter()
+    await setup.waitForFrame((frame) => frame.includes(target))
+    await setup.mockInput.typeText("opencode-target")
+    await setup.waitForVisualIdle({ quietFrames: 2 })
     setup.mockInput.pressEnter()
     await Promise.race([
       locationRequested.promise,

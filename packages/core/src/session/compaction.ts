@@ -25,6 +25,7 @@ import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { llmClient } from "../effect/app-node-platform.js"
 import { ImageBudget } from "../image/budget.js"
+import { ImageCut } from "../image/cut.js"
 import { ImageFit } from "../image/fit.js"
 import { Flag } from "../flag.js"
 import { Job } from "../job.js"
@@ -1606,8 +1607,9 @@ export const recentUserMessages = (
   const users = messages
     .filter((message) => message.type === "user")
     .map((message) => ({ ...message, skills: undefined }))
-  const sendable = SessionModelRequest.boundImages(
+  const sendable = SessionModelRequest.boundStateless(
     SessionModelRequest.unsupportedParts(toLLMMessages(users, model.ref), model.capabilities),
+    ImageCut.limits(model.ref),
   )
   return sendable.slice(oldestToDrop(sendable, estimateMessage, keep))
 }
@@ -1687,7 +1689,7 @@ const sentFor = (context: SessionContext.Loaded, messages: ReadonlyArray<Session
     system: base.system,
     messages: context.images
       ? ImageBudget.bound(supported, ImageFit.requestLimits(context.images))
-      : SessionModelRequest.boundImages(supported),
+      : SessionModelRequest.boundStateless(supported, ImageCut.limits(context.model.ref)),
   }
 }
 

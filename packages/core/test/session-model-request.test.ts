@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { Message, ToolMessage, ToolResultPart, Media, UserMessage } from "@opencode/ai/effect"
-import { boundImages, unsupportedParts } from "@opencode/core/session/model-request"
+import { ImageCut } from "@opencode/core/image/cut"
+import { boundStateless, unsupportedParts } from "@opencode/core/session/model-request"
+
+/** As a request of a model without published limits, and without a kept cut, sends `messages`. */
+const boundImages = (messages: Parameters<typeof boundStateless>[0]) =>
+  boundStateless(messages, ImageCut.limits({ id: "fake-model" }))
 
 const capabilities = (input: string[]) => ({ tools: true, input, output: ["text"] })
 
@@ -173,7 +178,7 @@ describe("SessionModelRequest.unsupportedParts", () => {
   })
 })
 
-describe("SessionModelRequest.boundImages", () => {
+describe("ImageCut, without a kept cut: as upstream replayed the pictures", () => {
   test("preserves images below the trigger", () => {
     const messages = [Message.user({ type: "media", media: Media.base64("aGVsbG8=", "image/png") })]
     expect(boundImages(messages)).toBe(messages)
@@ -239,5 +244,40 @@ describe("SessionModelRequest.boundImages", () => {
         value: [{ type: "text" }, { type: "file", name: "second.png" }],
       },
     })
+  })
+})
+
+// openforge (task 2hgt965q1ket): a cut kept since the chat's cold point holds while it is warm; only a request over its
+// provider's published limits takes more, and the same history always gives the same cut.
+describe("ImageCut.cut", () => {
+  const MiB = 1024 * 1024
+  const openai = ImageCut.limits({ id: "gpt-6.3-astra" })
+  const anthropic = ImageCut.limits({ id: "cliproxypacer/claude-opus-5-5" })
+
+  test("the providers' published limits; a model without them keeps 25 MiB", () => {
+    expect(openai).toEqual({ bytes: 500_000_000, count: 1_500 })
+    expect(anthropic).toEqual({ bytes: 120_000_000, count: 600 })
+    expect(ImageCut.limits({ id: "deepseek/deepseek-v4.1-flash" })).toEqual({
+      bytes: 25 * MiB,
+      count: Number.POSITIVE_INFINITY,
+    })
+  })
+
+  test("a kept cut holds while warm, however much is added within the limits", () => {
+    const pictures = Array.from({ length: 40 }, () => 9 * MiB)
+    expect(ImageCut.cut(pictures, 0, openai)).toBe(0)
+    expect(ImageCut.cut(pictures, 3, openai)).toBe(3)
+    // Without a kept cut, as upstream: past 25 MiB down to 15.
+    expect(ImageCut.cut(pictures.slice(0, 3), undefined, openai)).toBe(2)
+  })
+
+  test("over the provider's limit while warm the oldest go down to 60 % of it, and the cut then holds", () => {
+    const pictures = Array.from({ length: 13 }, () => 10_000_000)
+    // 130 MB is over Anthropic's 120 MB: down to 72 MB, 7 pictures kept.
+    expect(ImageCut.cut(pictures, 0, anthropic)).toBe(6)
+    // Each request replays the same: four more pictures (110 MB from the cut) keep it.
+    expect(ImageCut.cut([...pictures, ...Array.from({ length: 4 }, () => 10_000_000)], 0, anthropic)).toBe(6)
+    // A count limit too: 601 small pictures.
+    expect(ImageCut.cut(Array.from({ length: 601 }, () => 1_000), 0, anthropic)).toBe(241)
   })
 })

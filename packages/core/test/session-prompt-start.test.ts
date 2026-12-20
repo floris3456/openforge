@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { AIError, HttpContext, LanguageModel, type LLMRequest, SystemPart } from "@opencode/ai/effect"
+import { AIError, HttpContext, LanguageModel, type LLMRequest, Media, Message, SystemPart } from "@opencode/ai/effect"
 import { classifyProviderFailure } from "@opencode/ai/route"
 import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
 import { TestLLM } from "@opencode/ai/testing"
@@ -102,7 +102,7 @@ const models = Layer.mock(SessionRunnerModel.Service)({
           route: OpenAIChat.route,
         }),
         {
-          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
           cost: [],
           limit: { context: 200_000, output: 32_000, ...point },
         },
@@ -1265,4 +1265,83 @@ describe("SessionPromptStart: a cold point takes the instructions as they are th
           expect(yield* h.reminders()).toEqual([])
         }).pipe(reset),
     )
+})
+
+// openforge (task 2hgt965q1ket): a warm chat's pictures are never cut, so its cached prefix holds however many it has;
+// they are cut only at its cold points, or while warm only once the request is over its provider's published limits.
+describe("SessionPromptStart: a chat's pictures", () => {
+  const MiB = 1024 * 1024
+  /** Each user prompt `n` carries a picture of 9 MiB, as a hook puts it in the step's messages. */
+  const pictures = (event: { messages: Array<Message> }) => {
+    event.messages.forEach((message, index) => {
+      if (message.role !== "user") return
+      const text = message.content.find((part) => part.type === "text")
+      if (text?.type !== "text" || !/^picture \d+$/.test(text.text)) return
+      const picture = Message.user({
+        type: "media",
+        media: Media.base64("a".repeat(9 * MiB), "image/png"),
+        filename: `${text.text}.png`,
+      })
+      event.messages[index] = Message.make({ ...message, content: [...message.content, ...picture.content] })
+    })
+  }
+  const removed = (request: LLMRequest | undefined) =>
+    JSON.stringify(request?.messages ?? []).split("This image was removed").length - 1
+  const shown = (request: LLMRequest | undefined) =>
+    (request?.messages ?? []).reduce(
+      (count, message) => count + message.content.filter((part) => part.type === "media").length,
+      0,
+    )
+  /** Whether `next` sends `previous`'s messages unchanged before its own: the cached prefix holds. */
+  const extends_ = (previous: LLMRequest | undefined, next: LLMRequest | undefined) =>
+    JSON.stringify(next?.messages.slice(0, previous?.messages.length ?? 0)) === JSON.stringify(previous?.messages)
+  const astra = Model.Ref.make({ providerID: Provider.ID.make("openai"), id: Model.ID.make("gpt-6.3-astra") })
+
+  it.effect("a warm chat over 25 MiB of pictures keeps every picture, and every request extends the one before", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: astra })
+      yield* h.hook(pictures)
+      for (const n of [1, 2, 3, 4, 5]) {
+        yield* TestClock.adjust("1 minute")
+        yield* h.prompt(`picture ${n}`)
+      }
+      const requests = h.requests()
+      // 45 MiB of pictures by the fifth: upstream's cut began at 25 MiB.
+      expect(requests.map(shown)).toEqual([1, 2, 3, 4, 5])
+      expect(requests.map(removed)).toEqual([0, 0, 0, 0, 0])
+      for (const [index, request] of requests.slice(1).entries()) expect(extends_(requests[index], request)).toBe(true)
+    }),
+  )
+
+  it.effect("at a cold point the oldest go down to 15 MiB, and the cut then holds while warm", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: astra })
+      yield* h.hook(pictures)
+      for (const n of [1, 2, 3]) yield* h.prompt(`picture ${n}`)
+      // The provider's cache time passes: a cold point, where a cut costs nothing.
+      yield* TestClock.adjust("6 minutes")
+      yield* h.prompt("picture 4")
+      yield* TestClock.adjust("1 minute")
+      yield* h.prompt("picture 5")
+      yield* TestClock.adjust("1 minute")
+      yield* h.prompt("picture 6")
+      const [, , three, four, five, six] = h.requests()
+      expect(removed(three)).toBe(0)
+      // 36 MiB at the cold point, replayed as they came: past 25 MiB the oldest go down to 15 MiB, so two go.
+      expect([removed(four), shown(four)]).toEqual([2, 2])
+      expect([removed(five), shown(five)]).toEqual([2, 3])
+      expect([removed(six), shown(six)]).toEqual([2, 4])
+      expect(extends_(four, five)).toBe(true)
+      expect(extends_(five, six)).toBe(true)
+    }),
+  )
+
+  it.effect("a model without published limits is cut while warm once its pictures pass 25 MiB, as before", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      yield* h.hook(pictures)
+      for (const n of [1, 2, 3]) yield* h.prompt(`picture ${n}`)
+      expect(h.requests().map(removed)).toEqual([0, 0, 2])
+    }),
+  )
 })

@@ -43,6 +43,11 @@ export interface Start {
   readonly definitions: ReadonlyArray<ToolDefinition>
   /** The reminder stored for this step, which its request carries after the history. */
   readonly reminder?: { readonly id: SessionMessage.ID; readonly text: string }
+  /**
+   * While the record holds: the pictures cut since its cold point (`ImageCut`), none when the record kept no cut.
+   * Absent at a cold point, where the step cuts anew and keeps it (`keepImages`).
+   */
+  readonly images?: { readonly cut?: number }
 }
 
 export interface Input {
@@ -113,6 +118,8 @@ export interface Interface {
    * the start as it is then. A refused prompt is in no cache, so nothing is lost.
    */
   readonly refused: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  /** Keeps the pictures a step at a cold point cut, for the chat's requests until its next cold point. */
+  readonly keepImages: (sessionID: SessionSchema.ID, cut: number) => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionPromptStart") {}
@@ -242,6 +249,7 @@ export const layer = Layer.effect(
         parts: systemHash,
         told_parts: systemHash,
         compaction,
+        images_cut: null,
         time_created: yield* Clock.currentTimeMillis,
       }
       modern.add(input.sessionID)
@@ -278,14 +286,15 @@ export const layer = Layer.effect(
         if (row.tools !== null && input.kind === "primary") yield* forget(db, input.sessionID)
         return now
       }
+      const images = (row: Row) => ({ images: row.imagesCut === null ? {} : { cut: row.imagesCut } })
       if (input.kind !== "primary") {
         const recorded = kept?.agent === input.agent ? yield* recall(db, kept) : undefined
-        return recorded ?? now
+        return recorded && kept ? { ...recorded, ...images(kept) } : now
       }
       const recorded = kept && (yield* warm(input, kept)) ? yield* recall(db, kept) : undefined
       if (kept && recorded) {
         const told = yield* remind(db, input, kept, recorded)
-        return told ? { ...recorded, reminder: told } : recorded
+        return told ? { ...recorded, ...images(kept), reminder: told } : { ...recorded, ...images(kept) }
       }
       yield* record(db, input, row.latest)
       return now
@@ -327,7 +336,17 @@ export const layer = Layer.effect(
     const refused = (sessionID: SessionSchema.ID) =>
       Option.isNone(database) ? Effect.void : forget(database.value.db, sessionID)
 
-    return Service.of({ resolve, recorded, cold, legacy, refused })
+    const keepImages = (sessionID: SessionSchema.ID, cut: number) =>
+      Option.isNone(database)
+        ? Effect.void
+        : database.value.db
+            .update(PromptStartTable)
+            .set({ images_cut: cut })
+            .where(eq(PromptStartTable.session_id, sessionID))
+            .run()
+            .pipe(Effect.orDie, Effect.asVoid)
+
+    return Service.of({ resolve, recorded, cold, legacy, refused, keepImages })
   }),
 )
 
@@ -366,6 +385,7 @@ function statement(db: Db) {
       toldParts: PromptStartTable.told_parts,
       toldTools: PromptStartTable.told_tools,
       compaction: PromptStartTable.compaction,
+      imagesCut: PromptStartTable.images_cut,
       recorded: PromptStartTable.time_created,
       latest: sql<
         number | null

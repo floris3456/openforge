@@ -563,6 +563,8 @@ interface Harness {
   readonly warmth: PacerWarmth.Interface
   /** The chats' .env values, over the same CPP (`PacerEnv`). */
   readonly env: PacerEnv.Interface
+  /** How many times the connection told `env` its change stream opened, once that was taken in. */
+  readonly opens: { count: number }
   /** The chats held with rule news, which their next step takes (`PacerNews`). */
   readonly news: PacerNews.Interface
   /** The store the automations are in (`PacerWakes` reads them). */
@@ -674,6 +676,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     yield* Layer.build(PacerEnv.layer.pipe(Layer.provide(Layer.mergeAll(http, endpoints, catalogs)))),
     PacerEnv.Service,
   )
+  const opens = { count: 0 }
   const badges = Context.get(
     yield* Layer.build(
       PacerBadges.layer.pipe(Layer.provide(Layer.mergeAll(http, catalogs, Layer.succeed(Bus.Service, bus)))),
@@ -710,7 +713,10 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
           http,
           endpoints,
           catalogs,
-          Layer.succeed(PacerEnv.Service, env),
+          Layer.succeed(PacerEnv.Service, {
+            ...env,
+            opened: (endpoint) => env.opened(endpoint).pipe(Effect.ensuring(Effect.sync(() => opens.count++))),
+          }),
           Layer.succeed(Bus.Service, bus),
           Layer.succeed(Job.Service, Context.get(context, Job.Service)),
           Layer.succeed(Session.Service, counted),
@@ -752,6 +758,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     shared,
     warmth,
     env,
+    opens,
     news,
   } satisfies Harness
 })
@@ -821,10 +828,16 @@ const heartbeat = Effect.fnUntraced(function* (h: Harness) {
 const online = Effect.fnUntraced(function* (h: Harness) {
   yield* h.connect()
   // What needs attention is read once at connect, beside the stream, from a fiber of its own: a test counting the
-  // requests CPP saw takes its count only once that read went out too.
+  // requests CPP saw takes its count only once that read went out too. The stream open as CPP sees it is not yet open
+  // as the connection does: the .env sets are handed over once it takes the stream in, and a request before that sees
+  // its set handed over again (20 Dec 2026, the busy 5090: three hand-overs where the test counts two).
   yield* until(
     "the pacer is on",
-    () => status(h).state === "on" && h.cpp.streams() === 1 && seen(h, "/pacer/v1/attention").length === 1,
+    () =>
+      status(h).state === "on" &&
+      h.cpp.streams() === 1 &&
+      h.opens.count === 1 &&
+      seen(h, "/pacer/v1/attention").length === 1,
   )
 })
 

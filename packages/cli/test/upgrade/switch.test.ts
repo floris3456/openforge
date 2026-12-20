@@ -679,10 +679,10 @@ describe("waiting", () => {
     // The switch lock counts as stale once its heartbeat is this old, instead of 60 s, in every process of the test.
     const staleMs = 400
 
-    // `installed`, with a database whose copy takes about a second (`slowToCopy`).
+    // `installed`, with a database whose copy outlasts the stale window twice over (`slowToCopy`).
     const slow = Effect.gen(function* () {
       const test = yield* installed("0.1.0", { version: "0.1.1" })
-      slowToCopy(test.switching.database)
+      slowToCopy(test.switching.database, 2 * staleMs)
       const flock = yield* EffectFlock.Service.pipe(test.provide)
       const others = (mode: Contender["mode"]) =>
         contender({ directory: test.directory, mode, staleMs, from: "0.1.0", to: "0.1.1" })

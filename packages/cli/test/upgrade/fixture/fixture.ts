@@ -6,6 +6,7 @@ import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { Database } from "bun:sqlite"
 import { Duration, Effect, Layer } from "effect"
+import { rmSync } from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -104,14 +105,26 @@ export function staleAfter(flock: EffectFlock.Interface, staleMs: number): Effec
 }
 
 /**
- * Adds empty tables to `file` until its copy with VACUUM INTO takes about a second: SQLite copies the tables one by one,
- * in a time that grows with the square of their number, so a small file makes a long copy.
+ * Adds empty tables to `file` until its copy with VACUUM INTO takes at least `copyMs` on this machine: SQLite copies the
+ * tables one by one, in a time that grows with the square of their number, so a small file makes a long copy. A fixed
+ * 8,000 tables took 1.7 s to make and 1.7 s to copy on a slower machine (20 Dec 2026), and a test using it ran past its
+ * 5 s; the count now comes from one measured copy of 2,000.
  */
-export function slowToCopy(file: string, tables = 8_000) {
+export function slowToCopy(file: string, copyMs: number) {
   using db = new Database(file)
-  db.transaction(() => {
-    for (let index = 0; index < tables; index++) db.run(`CREATE TABLE filler_${index} (id INTEGER PRIMARY KEY)`)
-  })()
+  const add = (from: number, to: number) =>
+    db.transaction(() => {
+      for (let index = from; index < to; index++) db.run(`CREATE TABLE filler_${index} (id INTEGER PRIMARY KEY)`)
+    })()
+  const probe = 2_000
+  add(0, probe)
+  const copy = `${file}.probe`
+  const started = performance.now()
+  db.run("VACUUM INTO ?", [copy])
+  const took = Math.max(1, performance.now() - started)
+  rmSync(copy, { force: true })
+  // The copy's time grows with the square of the tables: a tenth more than the count that should take copyMs.
+  add(probe, Math.max(probe, Math.ceil(probe * Math.sqrt(copyMs / took) * 1.1)))
 }
 
 /** What another process of a test does while the test switches releases (see contender.ts). */

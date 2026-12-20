@@ -3157,7 +3157,7 @@ export type ConfigEntry =
         username?: string
         timezone?: string
         automations?: boolean
-        machines?: { server_access?: boolean }
+        machines?: { server_access?: boolean; homes?: { [x: string]: string } }
         permissions?: PermissionRuleset
         sandbox?: ConfigSandbox
         policies?: Array<{

@@ -37,6 +37,24 @@ export const open = (entries: ReadonlyArray<Entry>, global: { readonly config: s
 }
 
 /**
+ * openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 9): the folder on a machine that `directory`
+ * is the home of, as the install's own config names it (`machines.homes`), whose code the home doesn't hold. A project's
+ * config can't make or unmake a home: the chat at home can write it.
+ */
+export const home = (entries: ReadonlyArray<Entry>, global: { readonly config: string }, directory: string) => {
+  const folders = installed(global)
+  const named = entries
+    .flatMap((entry) =>
+      entry.type === "document" && own(entry, folders)
+        ? Object.entries(entry.info.machines?.homes ?? {}).filter(([folder]) => path.resolve(folder) === directory)
+        : [],
+    )
+    .at(-1)?.[1]
+  const place = named === undefined ? undefined : MachinePlacePath.parse(named)
+  return place && { machine: place.machine, folder: place.path, place: named! }
+}
+
+/**
  * Where openforge hands a chat on a machine files in its own folders, which it may read: `files`, folders whose files
  * it names to the chat one by one (a paired machine's command output), each a file with an unguessable name, so only
  * those named can be read and the folders aren't listed; and `folders`, skills' folders, read whole.
@@ -45,8 +63,9 @@ export const handed = (
   global: { readonly data: string; readonly cache: string; readonly config: string },
   project: string,
 ) => ({
-  // `Shell`'s output folder for the project (`ShellRunner.DIRECTORY`).
-  files: [path.join(global.data, "shell", project)],
+  // `Shell`'s output folder for the project (`ShellRunner.DIRECTORY`), and the whole outputs of tools cut short
+  // (`ToolOutput`), which a chat at a home that stands for a folder on a machine keeps on this computer.
+  files: [path.join(global.data, "shell", project), path.join(global.data, "tool-output")],
   folders: [
     path.join(global.cache, "skills"),
     path.join(global.config, "project", project, "skill"),

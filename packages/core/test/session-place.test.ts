@@ -1,3 +1,4 @@
+import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
 import { eq } from "drizzle-orm"
 import { Effect, Fiber, Layer, Stream } from "effect"
@@ -43,6 +44,7 @@ import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Skill } from "@opencode/core/skill"
 import { Tool } from "@opencode/core/tool"
+import { ToolOutput } from "@opencode/core/tool-output"
 import { ReadTool } from "@opencode/core/tool/plugin/read"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { WriteTool } from "@opencode/core/tool/plugin/write"
@@ -266,6 +268,7 @@ const graph = (fixture: Fixture, realPermissions = false) =>
       Machines.node,
       PluginHooks.node,
       ShellSelect.node,
+      ToolOutput.node,
     ]),
     [
       Location.node.replace(
@@ -426,6 +429,48 @@ on.live("runs a bare command in the entered folder, and an explicit workdir over
       yield* worker.runs[1].print("/work/elsewhere\n")
       yield* worker.runs[1].exit(0)
       expect(yield* Fiber.join(moved)).toMatchObject({ status: "completed", output: { exitCode: 0 } })
+    }).pipe(Effect.provide(graph(tools)))
+  }),
+)
+
+on.live("closes this computer (local:) to a chat inside a folder on a machine", () =>
+  withTempDir((tmp) => {
+    const tools = fixture(tmp.path)
+    return Effect.gen(function* () {
+      yield* Effect.promise(() => fs.writeFile(`${tmp.path}/here.txt`, "here\n"))
+      const session = yield* withSessionRow(tmp.path, gpuInside)
+      const machines = yield* Machines.Service
+      const { id } = yield* connected(machines, "gpu")
+      yield* (yield* machines.get(id)).files.mkdir("/work/app")
+      const registry = yield* Tool.Service
+      const cwd = yield* current(session)
+      const result = yield* executeTool(registry, call("read", { path: `local:${tmp.path}/here.txt` })).pipe(
+        Effect.provideService(Environment.CurrentWorkingDirectory, cwd),
+      )
+      expect(result.status).toBe("error")
+      expect(JSON.stringify(result)).toContain("gpu, so the computer openforge runs on (local:) is closed")
+    }).pipe(Effect.provide(graph(tools)))
+  }),
+)
+
+on.live("keeps a long output of a call inside on the machine, where the chat reads it", () =>
+  withTempDir((tmp) => {
+    const tools = fixture(tmp.path)
+    return Effect.gen(function* () {
+      const session = yield* withSessionRow(tmp.path, gpuInside)
+      const machines = yield* Machines.Service
+      const { id } = yield* connected(machines, "gpu")
+      const machine = yield* machines.get(id)
+      yield* machine.files.mkdir("/work/app")
+      const output = yield* ToolOutput.Service
+      const cwd = yield* current(session)
+      const long = Array.from({ length: 3000 }, (_, i) => `line ${i}`).join("\n")
+      const cut = yield* output
+        .truncate({ content: [{ type: "text", text: long }] })
+        .pipe(Effect.provideService(Environment.CurrentWorkingDirectory, cwd))
+      const saved = cut.metadata?.outputPath as string
+      expect(saved).toStartWith("/home/worker/.local/share/openforge-worker/tool-output/tool_")
+      expect(text((yield* machine.files.read(saved)).bytes)).toBe(long)
     }).pipe(Effect.provide(graph(tools)))
   }),
 )

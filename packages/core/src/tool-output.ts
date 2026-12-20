@@ -9,6 +9,7 @@ import { Global } from "@opencode/util/global"
 import { ImageLine } from "@opencode/util/image-line"
 import { Identifier } from "@opencode/schema/identifier"
 import { FileRetention } from "./file-retention.js"
+import { Environment } from "./environment/index.js"
 import { Location } from "./location.js"
 import { MachinePlacePath } from "./machine/place-path.js"
 import { State } from "./state.js"
@@ -65,6 +66,24 @@ const describe = (error: FSUtil.Error) => {
   return cause instanceof Error ? cause.message.split("\n")[0] : error.message
 }
 
+/** Keeps a whole output in the tool-output folder on a machine; what failed when it couldn't. */
+const onMachine = (environment: Environment.Interface, text: string) =>
+  Effect.gen(function* () {
+    const home = environment.home ? yield* environment.home : undefined
+    if (!home) return yield* Effect.fail(new Error(`${environment.id} names no home folder`))
+    const directory = MachinePlacePath.toolOutput(home)
+    const file = environment.path.join(directory, fileName())
+    yield* environment.files.mkdir(directory)
+    yield* environment.files.write(file, new TextEncoder().encode(text))
+    return { file, failure: undefined }
+  }).pipe(
+    Effect.catch((error: unknown) =>
+      Effect.logWarning("failed to save full tool output on the machine", { machine: environment.id, cause: error }).pipe(
+        Effect.as({ file: "", failure: error instanceof Error ? error.message.split("\n")[0]! : String(error) }),
+      ),
+    ),
+  )
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -109,15 +128,28 @@ const layer = Layer.effect(
       // start. The preview never ends on a line break.
       const end = Math.min(afterLines(text, limits.maxLines), byteBoundary(text, limits.maxBytes))
       const shown = text.slice(0, text.endsWith("\r\n", end) ? end - 2 : text.endsWith("\n", end) ? end - 1 : end)
-      const file = path.join(directory, fileName())
-      const failure = yield* fs.ensureDir(directory).pipe(
-        Effect.andThen(fs.writeFileString(file, text)),
-        Effect.tap(() => Effect.sync(sweeper.wake)),
-        Effect.as(undefined),
-        Effect.catch((error) =>
-          Effect.logWarning("failed to save full tool output", { file, cause: error }).pipe(Effect.as(describe(error))),
-        ),
-      )
+      // openforge: a call inside a folder on a machine keeps its whole output there, where the chat's tools read
+      // (workspace spec `docs/specs/enter-remote-folder.md`), as a chat on a machine does.
+      const inside = yield* Environment.CurrentWorkingDirectory
+      const saved =
+        inside && !inside.environment.local && location.machine === undefined
+          ? yield* onMachine(inside.environment, text)
+          : yield* Effect.gen(function* () {
+              const file = path.join(directory, fileName())
+              const failure = yield* fs.ensureDir(directory).pipe(
+                Effect.andThen(fs.writeFileString(file, text)),
+                Effect.tap(() => Effect.sync(sweeper.wake)),
+                Effect.as(undefined),
+                Effect.catch((error) =>
+                  Effect.logWarning("failed to save full tool output", { file, cause: error }).pipe(
+                    Effect.as(describe(error)),
+                  ),
+                ),
+              )
+              return { file, failure }
+            })
+      const file = saved.file
+      const failure = saved.failure
       // Counted before the final line break is stripped, so a blank last line still counts.
       const shownLines = countLines(text.slice(0, end))
       const lastLineCut =

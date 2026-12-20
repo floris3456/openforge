@@ -25986,6 +25986,12 @@
             "properties": {
               "server_access": {
                 "type": "boolean"
+              },
+              "homes": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
               }
             },
             "additionalProperties": false

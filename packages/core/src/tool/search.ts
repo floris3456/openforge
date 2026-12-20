@@ -3,6 +3,7 @@ export * as ToolSearch from "./search.js"
 import { ToolFailure } from "@opencode/ai/effect"
 import { Effect } from "effect"
 import { Environment } from "../environment/index.js"
+import { EnvironmentPath } from "../environment/path.js"
 import { FileSystem } from "../filesystem.js"
 
 /** Refuses a search where none can run yet: it needs a ripgrep binary the environment's spawner can start. */
@@ -32,3 +33,13 @@ export const bounded = <A, E, R>(limit: number, search: (limit: number) => Effec
     }),
     Effect.map((items) => ({ items: items.slice(0, limit), truncated: items.length > limit })),
   )
+
+/**
+ * openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 9): a search in a home that stands for a folder
+ * on a machine says where the code is: alone when it found nothing, under its results when it found something.
+ */
+export const atHome = (home: string | undefined, found: number, content: string) => {
+  if (home === undefined) return content
+  const elsewhere = new EnvironmentPath.NotHere({ place: home }).message
+  return found === 0 ? elsewhere : `${content}\n\n${elsewhere}`
+}

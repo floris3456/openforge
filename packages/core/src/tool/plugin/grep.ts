@@ -142,6 +142,7 @@ export const Plugin = {
                 ),
                 truncated: result.truncated,
                 maxBytes: Config.latest(yield* config.entries(), "tool_output")?.max_bytes,
+                home: target.home,
               }
             }).pipe(
               Effect.map((result) => {
@@ -155,7 +156,7 @@ export const Plugin = {
                 )
                 return {
                   output: result.matches,
-                  content: rendered.content,
+                  content: ToolSearch.atHome(result.home, result.matches.length, rendered.content),
                   metadata: { matches: result.matches.length, truncated: rendered.truncated },
                 }
               }),

@@ -29,15 +29,30 @@ export class NotAbsolute extends Schema.TaggedError<NotAbsolute>()("Machine.NotA
  */
 export class ServerClosed extends Schema.TaggedError<ServerClosed>()("Machine.ServerClosed", {
   machine: Schema.String,
-  kind: Schema.Literals(["local", "change", "read"]),
+  kind: Schema.Literals(["local", "change", "read", "home"]),
+  /** For `home`: the chat's home folder, and the folder on the machine it stands for. */
+  home: Schema.optionalKey(Schema.String),
+  place: Schema.optionalKey(Schema.String),
 }) {
   override get message() {
     const opens = `The install's config opens it with "machines": { "server_access": true }.`
+    if (this.kind === "home")
+      return `This chat's home ${this.home} stands for ${this.place}: on the computer openforge runs on, its tools reach only that folder, the machines and the files openforge hands it. ${opens}`
     if (this.kind === "change")
       return `This chat works on ${this.machine}: it may read the files openforge hands it in its own folders on the computer openforge runs on, but not change them. ${opens}`
     if (this.kind === "read")
       return `This chat works on ${this.machine}, so openforge's own folders on the computer openforge runs on are closed to it, apart from the files openforge hands it. ${opens}`
     return `This chat works on ${this.machine}, so the computer openforge runs on (local:) is closed to its tools. ${opens}`
+  }
+}
+
+/**
+ * openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 9): a path in a home that stands for a folder on
+ * a machine, which the home doesn't hold: the code is in that folder.
+ */
+export class NotHere extends Schema.TaggedError<NotHere>()("Machine.NotHere", { place: Schema.String }) {
+  override get message() {
+    return `The code isn't here: this is the home of ${this.place}. Enter it to work on the code: enter ${this.place}.`
   }
 }
 

@@ -102,17 +102,22 @@ export const Plugin = {
                   }),
                 ),
                 truncated: result.truncated,
+                home: target.home,
               }
             }).pipe(
               Effect.map((result) => ({
                 output: result.entries,
                 // Relative to the working directory, which every file tool resolves a path from; absolute outside it.
-                content: toModelContent(
-                  result.entries.map((entry) => {
-                    const absolute = path.resolve(location.directory, entry.path)
-                    return { ...entry, path: FSUtil.contains(location.directory, absolute) ? entry.path : absolute }
-                  }),
-                  result.truncated,
+                content: ToolSearch.atHome(
+                  result.home,
+                  result.entries.length,
+                  toModelContent(
+                    result.entries.map((entry) => {
+                      const absolute = path.resolve(location.directory, entry.path)
+                      return { ...entry, path: FSUtil.contains(location.directory, absolute) ? entry.path : absolute }
+                    }),
+                    result.truncated,
+                  ),
                 ),
                 metadata: { count: result.entries.length, truncated: result.truncated },
               })),

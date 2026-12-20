@@ -1,6 +1,6 @@
 // openforge: what a TUI that restarts itself on a new release opens again. The chat it showed; else the folder it
-// showed, unless that is where the process runs, as a folder on a machine (`devbox:/path`) never is. Without the
-// folder, a TUI opened on a machine came back in the local folder it was started from.
+// showed, unless that is where the process runs, or the folder on a machine (`devbox:/path`) its next chat is to enter.
+// Without it, a TUI opened as `openforge devbox:/path` came back with no folder to enter.
 
 /** The arguments of the restarted process, after the binary. */
 export function args(

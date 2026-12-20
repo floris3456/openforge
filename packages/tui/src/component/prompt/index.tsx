@@ -20,7 +20,7 @@ import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
 import { useClient } from "../../context/client"
-import { useCommandLocation, usePlace } from "../place"
+import { parsePlacePath, useCommandLocation, usePlace } from "../place"
 import { useRoute } from "../../context/route"
 import { usePromptRef } from "../../context/prompt"
 import { useSessionTabs } from "../../context/session-tabs"
@@ -281,8 +281,9 @@ export function Prompt(props: PromptProps) {
       return
     }
     const sessionID = props.sessionID
+    // Before the chat starts, the folder is kept: the chat starts at its home and enters it before the first message.
     if (!sessionID) {
-      toast.show({ message: "Start the chat first: a chat enters a folder from its home", variant: "error" })
+      args.setEntering(folder)
       return
     }
     const entered = await client.api.experimental.session.enter({ sessionID, folder }).catch((error) => {
@@ -292,7 +293,13 @@ export function Prompt(props: PromptProps) {
     const projectID = data.session.get(sessionID)?.projectID
     if (entered && projectID) directoryRecents.touch(projectID, entered.place)
   }
-  const place = usePlace(() => props.sessionID)
+  const entered = usePlace(() => props.sessionID)
+  const place = () => {
+    const value = entered()
+    if (value || props.sessionID) return value
+    const pending = args.entering()
+    return pending ? parsePlacePath(pending) : undefined
+  }
   const commandLocation = useCommandLocation(
     () => props.sessionID,
     () => currentLocation.ref,
@@ -1360,6 +1367,7 @@ export function Prompt(props: PromptProps) {
       // immediately — enter feels sent even while the create round-trip is in
       // flight. Sends against the new session gate on the request.
       const newSessionID = args.takeNewSessionID()
+      const entering = args.takeEnter()
       const created = data.session.create({
         id: newSessionID,
         location: directory ? { directory } : location,
@@ -1377,6 +1385,14 @@ export function Prompt(props: PromptProps) {
         gate: created.request.then(async (info) => {
           if (terminalEnvironment.variables !== undefined) {
             await client.api.session.environment({ sessionID: created.id, variables: terminalEnvironment.variables })
+          }
+          // A folder named before the chat started (`openforge devbox:/path`, or /enter at the home view): the chat
+          // enters it ahead of the first message, so that message is read inside.
+          if (entering !== undefined) {
+            await client.api.experimental.session.enter({ sessionID: created.id, folder: entering }).catch((error) => {
+              args.restoreEnter(entering)
+              throw new Error(`Couldn't enter ${entering}: ${errorMessage(error)}`, { cause: error })
+            })
           }
         }),
         recover: (error) => {

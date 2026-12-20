@@ -62,6 +62,12 @@ export function usePlace(sessionID: () => string | undefined) {
 /** A place as the person writes it: `devbox:/root/app`. */
 export const placePath = (place: Pick<Place, "machine" | "folder">) => `${place.machine}:${place.folder}`
 
+/** A place the person wrote, `devbox:/root/app`, as its machine and folder; undefined for a folder on this computer. */
+export const parsePlacePath = (path: string): Pick<Place, "machine" | "folder"> | undefined => {
+  const match = /^((?!local:)[a-z][a-z0-9-]{1,62}):(\/.*)$/.exec(path.trim())
+  return match ? { machine: match[1]!, folder: match[2]! } : undefined
+}
+
 /** A time of day on this computer's clock: `17:40`. */
 export const clock = (at: number) => {
   const time = new Date(at)

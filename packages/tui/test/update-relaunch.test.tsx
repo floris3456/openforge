@@ -44,24 +44,21 @@ test("restarts on the new release at once when nothing is typed", async () => {
   await until(() => setup.renderer.isDestroyed)
 })
 
-// openforge (task 6h5p0kmm5xhz): a screen opened on a folder of a machine came back after an upgrade in the local folder
-// its process was started from.
-test("a screen opened on a folder of a machine restarts in that folder, from its home screen too", async () => {
+// openforge (task 6h5p0kmm5xhz): a screen opened as `openforge devbox:/path` came back after an upgrade with no folder
+// for its next chat to enter (workspace spec `docs/specs/enter-remote-folder.md`, section 10).
+test("a home screen whose next chat is to enter a folder of a machine restarts with that folder", async () => {
   const folder = "devbox:/root/theorysnap"
-  const location = { directory: folder, project: { id: "proj_box", directory: folder, canonical: folder } }
   const fake = source()
   await using setup = await createAppFixture({
     updater: fake.updater,
-    directory: folder,
+    args: { enter: folder },
     fetch: (url) => {
-      if (url.pathname === "/api/fs/list") return json({ location, data: [] })
-      if (url.pathname === "/api/location") return json(location)
       if (url.pathname === "/api/experimental/machine")
         return json({ data: [{ id: "devbox", status: { type: "online", os: "linux", arch: "x64" } }] })
     },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("commands") && frame.includes(folder))
+  await setup.waitForFrame((frame) => frame.includes("commands") && frame.includes(`⇄ ${folder}`))
   fake.switched("0.0.1")
   await until(() => fake.relaunches.length > 0)
   expect(fake.relaunches).toEqual([undefined])

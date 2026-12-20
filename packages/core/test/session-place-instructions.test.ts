@@ -32,7 +32,13 @@ const inside: SessionPlace.Inside = { machine: "devbox", folder: AbsolutePath.ma
 
 const file = (path: string, content: string) => new InstructionDiscovery.File({ path, content })
 const skill = (name: string, path: string, description?: string) =>
-  ({ id: Skill.ID.make(name), name: Skill.Name.make(name), path: AbsolutePath.make(path), content: "", description }) as Skill.Info
+  ({
+    id: Skill.ID.make(name),
+    name: Skill.Name.make(name),
+    path: AbsolutePath.make(path),
+    content: "",
+    description,
+  }) as Skill.Info
 const agent = (id: string, description: string, mode: Agent.Info["mode"] = "subagent", system?: string) =>
   ({ ...Agent.Info.default(Agent.ID.make(id)), description, mode, ...(system ? { system } : {}) }) as Agent.Info
 
@@ -58,7 +64,11 @@ const folder = {
     file("devbox:/root/app/web/AGENTS.md", "The web app's rules."),
   ],
   skills: [...shared.skills, skill("deploy", "/root/app/.opencode/skills/deploy/SKILL.md", "Ship to staging.")],
-  agents: [...shared.agents, agent("reviewer", "Reviews a diff."), agent("explore", "Explores the app.", "subagent", "x")],
+  agents: [
+    ...shared.agents,
+    agent("reviewer", "Reviews a diff."),
+    agent("explore", "Explores the app.", "subagent", "x"),
+  ],
   commands: [...shared.commands, { name: "ship" }],
 }
 
@@ -105,7 +115,9 @@ const it = testEffect(
           }),
       }),
     ),
-    InstructionDiscovery.node.replace(Layer.succeed(InstructionDiscovery.Service, Context.get(homeServices, InstructionDiscovery.Service))),
+    InstructionDiscovery.node.replace(
+      Layer.succeed(InstructionDiscovery.Service, Context.get(homeServices, InstructionDiscovery.Service)),
+    ),
     Skill.node.replace(Layer.succeed(Skill.Service, Context.get(homeServices, Skill.Service))),
     Agent.node.replace(Layer.succeed(Agent.Service, Context.get(homeServices, Agent.Service))),
     Command.node.replace(Layer.succeed(Command.Service, Context.get(homeServices, Command.Service))),
@@ -143,26 +155,28 @@ describe("SessionPlaceInstructions", () => {
     }),
   )
 
-  it.effect("inside, adds the folder's instruction chain, skills, agents and commands the home hasn't, as an update", () =>
-    Effect.gen(function* () {
-      machine.ready = true
-      machine.boots = true
-      machine.asked.length = 0
-      const atHome = yield* readInitial(yield* load(undefined))
-      const entered = yield* readUpdate(yield* load(inside), atHome)
+  it.effect(
+    "inside, adds the folder's instruction chain, skills, agents and commands the home hasn't, as an update",
+    () =>
+      Effect.gen(function* () {
+        machine.ready = true
+        machine.boots = true
+        machine.asked.length = 0
+        const atHome = yield* readInitial(yield* load(undefined))
+        const entered = yield* readUpdate(yield* load(inside), atHome)
 
-      expect(entered.changed).toBe(true)
-      expect(entered.text).toBe(FOLDER)
-      // Read from the folder's own Location, on its machine.
-      expect(machine.asked).toEqual(["devbox:/root/app/web"])
+        expect(entered.changed).toBe(true)
+        expect(entered.text).toBe(FOLDER)
+        // Read from the folder's own Location, on its machine.
+        expect(machine.asked).toEqual(["devbox:/root/app/web"])
 
-      const left = yield* readUpdate(yield* load(undefined), entered)
-      expect(left.changed).toBe(true)
-      expect(left.values["core/place-instructions"]).toBeUndefined()
-      expect(left.text).toBe(
-        "You are home again: the instructions, skills, agents and commands of the folder you left no longer apply; your home's do.",
-      )
-    }),
+        const left = yield* readUpdate(yield* load(undefined), entered)
+        expect(left.changed).toBe(true)
+        expect(left.values["core/place-instructions"]).toBeUndefined()
+        expect(left.text).toBe(
+          "You are home again: the instructions, skills, agents and commands of the folder you left no longer apply; your home's do.",
+        )
+      }),
   )
 
   it.effect("goes on without them while the machine is down, and keeps what the chat was told", () =>

@@ -81,15 +81,11 @@ export const deliver = Effect.fnUntraced(function* <E>(
         : (input.output ?? input.error ?? "Subagent cancelled")
   // Older rows lack the snapshot. Replay their recorded job status and preserve the full report body.
   const state = input.status === "completed" && recovery.outstanding?.length ? "running" : input.status
-  // openforge (workspace spec `docs/specs/replies-to-parent.md`): a headed reply shows its header once, on its line.
-  const formatted = formatBody(
-    recovery.reply ? SubagentReply.parse(body).text : body,
-    recovery.childSessionID,
-    recovery.outstanding,
-  )
+  const formatted = formatBody(body, recovery.childSessionID, recovery.outstanding)
   yield* sessions.synthetic({
     ...(input.notificationID ? { id: input.notificationID } : {}),
     sessionID: recovery.parentSessionID,
+    // openforge (workspace spec `docs/specs/replies-to-parent.md`): a headed reply's line names its header.
     description: SubagentReply.description(recovery.description, recovery.reply),
     text: BackgroundResult.render(
       `kind="subagent" sessionID="${recovery.childSessionID}" state="${state}" description="${recovery.description}"`,

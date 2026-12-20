@@ -501,8 +501,6 @@ describe("LocationServiceMap", () => {
           const builtIn = (name: string) => name !== "execute" && !media.includes(name)
           const blockedTools = blockedState.tools.map((tool) => tool.name)
           expect(blockedTools.filter(builtIn).sort()).toEqual([
-            // openforge: the location registers it; a chat without a parent doesn't see it (`AskParentTool`).
-            "ask_parent",
             "edit",
             "enter",
             "glob",

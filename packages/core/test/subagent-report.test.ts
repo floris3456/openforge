@@ -310,7 +310,7 @@ describe("SubagentReport settlement", () => {
       yield* execution.awaitIdle(child)
       expect(yield* SessionInbox.list(database.db, parent)).toEqual([])
 
-      // A background Job promised a report marker: an empty run must clear it with NO_TEXT.
+      // A background Job promised a report marker: an empty run, which has no reply for the parent, clears it.
       const job = yield* jobs.start({
         id: jobChild,
         type: "subagent",
@@ -325,9 +325,8 @@ describe("SubagentReport settlement", () => {
         run: execution.resume(jobChild).pipe(Effect.as("")),
       })
       yield* jobs.wait({ id: job.id })
-      const reports = yield* SessionInbox.list(database.db, parent)
-      expect(reports).toHaveLength(1)
-      expect(text(reports[0])).toContain("Subagent completed without a text response.")
+      yield* execution.awaitIdle(jobChild)
+      expect(yield* SessionInbox.list(database.db, parent)).toEqual([])
       expect(yield* jobs.pendingBackground).toEqual([])
       expect(yield* jobs.backgroundJobs).toEqual([])
     }),
@@ -678,7 +677,13 @@ describe("SubagentReport outbox", () => {
       })
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-      const context = yield* buildExecution(scope, () => Effect.void)
+      // The child's turn ends with a reply for its parent, whose admission then conflicts.
+      const context = yield* buildExecution(scope, ({ sessionID }) =>
+        Bus.latestSequence(database.db, sessionID).pipe(
+          Effect.tap((seq) => Bus.reserveSequence(database.db, sessionID, seq + 1)),
+          Effect.flatMap((seq) => seedAssistant(database, sessionID, seq + 1, "Conflict audit done.")),
+        ),
+      )
       const execution = Context.get(context, SessionExecution.Service)
       const job = yield* jobs.start({
         id: child,
@@ -769,11 +774,11 @@ describe("SubagentReport headers", () => {
     Effect.gen(function* () {
       const { database, parent, child } = yield* seed("plain")
       yield* seedMessage(database, child, 101, user("msg_plain_person", "Make the door red"))
-      yield* seedAssistant(database, child, 102, "The door is red now.")
+      yield* seedAssistant(database, child, 102, "The door is red now.", "")
       expect(yield* settle(parent, child)).toEqual({ wakes: [], inbox: [] })
 
       const other = yield* seed("plain_job")
-      yield* seedAssistant(other.database, other.child, 101, "Handed in.")
+      yield* seedAssistant(other.database, other.child, 101, "Handed in.", "")
       expect(yield* settle(other.parent, other.child, "background")).toEqual({ wakes: [], inbox: [] })
     }),
   )
@@ -781,7 +786,7 @@ describe("SubagentReport headers", () => {
   it.effect("a headed reply wakes the parent, its line naming the header and its text without it", () =>
     Effect.gen(function* () {
       const { database, parent, child } = yield* seed("headed")
-      yield* seedAssistant(database, child, 101, "[parent: question] Oak or pine for the door?")
+      yield* seedAssistant(database, child, 101, "Oak or pine for the door?", "[parent: question] ")
       const result = yield* settle(parent, child, "background")
       expect(result.wakes).toEqual([parent])
       expect(result.inbox).toMatchObject([
@@ -907,7 +912,14 @@ function seedSessions(
 
 const encodeMessage = Schema.encodeSync(SessionMessage.Info)
 
-function seedAssistant(database: Database.Service["Service"], sessionID: SessionID, seq: number, text: string) {
+/** A reply opening with `header`, by default `[parent: done]` as a report to the parent does; "" for none. */
+function seedAssistant(
+  database: Database.Service["Service"],
+  sessionID: SessionID,
+  seq: number,
+  text: string,
+  header = "[parent: done] ",
+) {
   const id = SessionMessage.ID.make(`msg_seed_${sessionID}_${seq}`)
   const {
     id: _,
@@ -919,7 +931,7 @@ function seedAssistant(database: Database.Service["Service"], sessionID: Session
       type: "assistant",
       agent: Agent.ID.make("build"),
       model: { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") },
-      content: [SessionMessage.AssistantText.make({ type: "text", text })],
+      content: [SessionMessage.AssistantText.make({ type: "text", text: `${header}${text}` })],
       time: { created: DateTime.makeUnsafe(0), completed: DateTime.makeUnsafe(1) },
     }),
   )

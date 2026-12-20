@@ -112,17 +112,30 @@ export function DialogReview(props: {
   const list = () => props.list ?? store.waiting(props.sessionID)?.list.items.map((item) => item.task.id) ?? []
   const place_ = () => list().indexOf(task())
 
-  const load = (id: string, fresh = false) =>
-    store.read(props.sessionID, id, fresh).then(
+  // Each opening reads the review again: the one read ahead shows meanwhile, as it was then, and gives way to what CPP
+  // keeps now (a round handed in since, a note made elsewhere or before the screen last closed).
+  let landed: Promise<PacerReview> | undefined
+  const load = (id: string, fresh = false) => show(id, store.read(props.sessionID, id, fresh))
+  const open = (id: string) => {
+    landed = undefined
+    const ahead = store.ahead(props.sessionID, id)
+    if (ahead) void show(id, ahead, true)
+    return show(id, store.read(props.sessionID, id, true))
+  }
+  const show = (id: string, reading: Promise<PacerReview>, early = false) =>
+    reading.then(
       (read) => {
-        if (id !== untrack(task)) return
+        if (id !== untrack(task) || (early && landed)) return
+        if (!early) landed = reading
+        const was = untrack(review)
+        if (was && JSON.stringify(was) === JSON.stringify(read)) return
         batch(() => {
           setReview(read)
           setFailed(undefined)
         })
       },
       (error: unknown) => {
-        if (id === untrack(task)) setFailed(error instanceof Error ? error.message : String(error))
+        if (id === untrack(task) && !early) setFailed(error instanceof Error ? error.message : String(error))
       },
     )
 
@@ -155,7 +168,7 @@ export function DialogReview(props: {
         setSingle(undefined)
         resetView()
       })
-      void load(id)
+      void open(id)
     }),
   )
 
@@ -172,8 +185,10 @@ export function DialogReview(props: {
 
   // What the round says, as the screen starts from: its answers, the person's comments, the notes and the whole comment.
   createEffect(
-    on(round, (shown) => {
+    on(round, (shown, before) => {
       if (!shown) return
+      // The same round read again keeps the item on show; another round starts at its first unanswered item.
+      const kept = before?.round === shown.round ? untrack(item)?.n : undefined
       batch(() => {
         setAnswers(
           reconcile(
@@ -194,8 +209,9 @@ export function DialogReview(props: {
         )
         setNotes(shown.notes.filter((note) => !isComment(note)))
         setWhole(shown.comment ?? "")
-        const first = shown.items.findIndex((item) => !item.verdict)
-        setIndex(first === -1 ? 0 : first)
+        const at = kept === undefined ? -1 : shown.items.findIndex((one) => one.n === kept)
+        const first = shown.items.findIndex((one) => !one.verdict)
+        setIndex(at !== -1 ? at : first === -1 ? 0 : first)
       })
     }),
   )

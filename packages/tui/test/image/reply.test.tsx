@@ -4,7 +4,7 @@ import { diffImageFixture } from "../fixture/diff-image"
 import { imageTerminal, renderWithImages, until } from "../fixture/image"
 import { pictureLocation, pictureParagraph, separatePictures } from "../../src/image/reply"
 import { ReplyMarkdown } from "../../src/image/reply-markdown"
-import { useThemes } from "../../src/context/theme"
+import { useTheme, useThemes } from "../../src/context/theme"
 
 // openforge (task hn2qhg4f38ze): a reply's local picture, `![alt](/path.png)`, shows in the TUI as a chat image's line
 // that opens the viewer on a click; one that can't be read shows a one-line notice with its path, never a bare alt word.
@@ -49,10 +49,18 @@ test("a picture is read in its own folder, on the chat's machine; a relative one
 })
 
 const png = new Uint8Array(diffImageFixture)
-const REPLY = "The panel now:\n\n![idle](/tmp/openforge/panel.png)\n\nAnd the old one:\n\n![add](/tmp/openforge/gone.png)\n\n![old](/tmp/gone-folder/old.png)"
+const REPLY =
+  "The panel now:\n\n![idle](/tmp/openforge/panel.png)\n\nAnd the old one:\n\n![add](/tmp/openforge/gone.png)\n\n![old](/tmp/gone-folder/old.png)"
+
+let colors: { link: string; muted: string } | undefined
 
 function Reply(props: { read: (location: { directory: string; path: string }) => Promise<Uint8Array> }) {
   const { currentSyntax: syntax } = useThemes()
+  const theme = useTheme()
+  colors = {
+    link: theme.text.action.secondary.base.toInts().join(","),
+    muted: theme.text.muted.toInts().join(","),
+  }
   return <ReplyMarkdown content={REPLY} directory="/home/bliss/repo" read={props.read} syntaxStyle={syntax()} />
 }
 
@@ -75,6 +83,15 @@ test("a reply's local picture shows as its line and opens on a click; a missing 
     expect(frame).toContain("Picture not shown: /tmp/gone-folder/old.png (not found)")
     expect(frame).not.toMatch(/^\s*idle\s*$/m)
     expect(frame).not.toMatch(/^\s*add\s*$/m)
+    // A shown picture's line is a link, as a chat image's is; the notice is muted.
+    const spans = app.captureSpans().lines.flatMap((line) => line.spans)
+    const color = (start: string) =>
+      spans
+        .find((span) => span.text.startsWith(start))
+        ?.fg.toInts()
+        .join(",")
+    expect(color("[Image: panel.png")).toBe(colors!.link)
+    expect(color("Picture not shown")).toBe(colors!.muted)
     expect(reads.sort()).toEqual(["/tmp/gone-folder/old.png", "/tmp/openforge/gone.png", "/tmp/openforge/panel.png"])
 
     const row = frame.split("\n").findIndex((line) => line.includes("[Image: panel.png"))
@@ -85,7 +102,6 @@ test("a reply's local picture shows as its line and opens on a click; a missing 
     app.renderer.destroy()
   }
 })
-
 
 test("raw Markdown keeps a picture as written and reads nothing", async () => {
   const reads: string[] = []

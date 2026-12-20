@@ -18,8 +18,8 @@ import type { Tool } from "../../tool.js"
 import { LiveToolMetadata } from "./live-tool-metadata.js"
 import { stringify } from "../../tool/runtime.js"
 
-/** How soon after its start a reasoning that came whole ended: a summary's text comes in one read, streamed thinking
- *  over the model's decode. */
+/** How soon after its first text a reasoning that came whole ended: a summary's text comes in one read, streamed
+ *  thinking over the model's decode. Its part may have opened long before, with the answer. */
 const BURST_MS = 20
 
 type Input = {
@@ -155,10 +155,10 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
   // streams as it thinks or comes whole once the thinking is done (a summary): it starts where the model could begin
   // thinking, at the end of the part before it, else when the step's answer began, else when its request went; it ends
   // at the reasoning's end or at the first other output, whichever comes first. A step's first reasoning that comes
-  // whole (its end within BURST_MS of its start) was thought before any of it came: it began when the request reached
+  // whole (its end within BURST_MS of its first text) was thought before any of it came: it began when the request reached
   // the model, where the route tells.
   let partEnded: number | undefined
-  const thinking = new Map<string, { otherOutput?: number; at: number; since: number; first: boolean }>()
+  const thinking = new Map<string, { otherOutput?: number; text?: number; since: number; first: boolean }>()
   const now = Clock.currentTimeMillis
   const partEnd = Effect.fnUntraced(function* () {
     partEnded = yield* now
@@ -300,7 +300,9 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         Effect.gen(function* () {
           const open = events === SessionEvent.Reasoning ? thinking.get(id) : undefined
           thinking.delete(id)
-          const reached = open?.first && (yield* now) - open.at <= BURST_MS ? input.reached?.() : undefined
+          // A reasoning without streamed text came whole with its end.
+          const end = yield* now
+          const reached = open?.first && end - (open.text ?? end) <= BURST_MS ? input.reached?.() : undefined
           yield* bus.publish(events.Ended, {
             sessionID: input.sessionID,
             assistantMessageID: yield* currentAssistantMessageID(),
@@ -528,9 +530,8 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         outputStarted = true
         const startedReasoningOrdinal = yield* reasoning.start(event.id, native(event.providerMetadata))
         yield* publishPendingDeltas()
-        const at = yield* now
-        const since = Math.min(at, partEnded ?? input.responded?.() ?? input.started)
-        thinking.set(event.id, { at, since, first: partEnded === undefined })
+        const since = Math.min(yield* now, partEnded ?? input.responded?.() ?? input.started)
+        thinking.set(event.id, { since, first: partEnded === undefined })
         yield* bus.publish(SessionEvent.Reasoning.Started, {
           sessionID: input.sessionID,
           assistantMessageID: yield* startAssistant(),
@@ -539,9 +540,12 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
           since,
         })
         return
-      case "reasoning-delta":
+      case "reasoning-delta": {
+        const open = thinking.get(event.id)
+        if (open && open.text === undefined && event.text.length > 0) open.text = yield* now
         yield* reasoning.append(event.id, event.text, native(event.providerMetadata))
         return
+      }
       case "reasoning-end":
         yield* reasoning.end(event.id, native(event.providerMetadata), event.text)
         yield* partEnd()

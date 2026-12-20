@@ -112,6 +112,27 @@ it.effect("a summary that comes in one burst is timed from when the request reac
   }),
 )
 
+it.effect("a part opened when the answer began, whose summary then comes in one burst, is timed from the arrival", () =>
+  Effect.gen(function* () {
+    // Gemini 4 Neon through CLIProxyPacer's Responses route, 20 Dec 2026 (0.0.148 live): the reasoning part opened with
+    // the answer at 3,874 ms, its summary of 308 thinking tokens came whole at 4,408 ms, and the reply right after.
+    const times = yield* play(
+      Session.ID.make("ses_reasoning_neon_opened"),
+      [
+        [3_874, LLMEvent.reasoningStart({ id: "rs_0" })],
+        [4_408, LLMEvent.reasoningDelta({ id: "rs_0", text: "**Counting the sheep**\n\nNine remain..." })],
+        [4_410, LLMEvent.reasoningEnd({ id: "rs_0" })],
+        [4_410, LLMEvent.textStart({ id: "msg_1" })],
+        [4_431, LLMEvent.textEnd({ id: "msg_1" })],
+        [4_433, finish],
+      ],
+      3_874,
+      600,
+    )
+    expect(times).toEqual([{ created: 600, completed: 4_410 }])
+  }),
+)
+
 it.effect("streamed reasoning keeps the answer's start, whatever the proxy's wait", () =>
   Effect.gen(function* () {
     const times = yield* play(

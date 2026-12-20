@@ -785,6 +785,45 @@ describe("SubagentTool", () => {
     ),
   )
 
+  // Workspace spec `docs/specs/enter-remote-folder.md`, section 3: a subagent started inside a folder on a machine starts
+  // in the same folder, with its parent's home as its own; the parent leaving doesn't move it, and it may leave alone.
+  it.live("starts a child inside its parent's folder, at its parent's home, and the parent leaving doesn't move it", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const inside = { machine: "gpu", folder: AbsolutePath.make("/work/app"), project: { id: "p1", name: "App" } }
+          const sessions = yield* Session.Service
+          const parent = yield* sessions.create({ location, model: parentModel, inside })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+
+          const settled = yield* executeTool(registry, {
+            sessionID: parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "call-subagent-inside",
+              name: SubagentTool.name,
+              input: { background: true, agent: "reviewer", description: "review inside", prompt: "review" },
+            },
+          })
+          const child = yield* sessions.get(outputSessionID(settled.metadata))
+          expect(child).toMatchObject({ parentID: parent.id, location: parent.location, inside })
+
+          yield* sessions.setPlace({ sessionID: parent.id, inside: undefined })
+          expect((yield* sessions.get(parent.id)).inside).toBeUndefined()
+          expect((yield* sessions.get(child.id)).inside).toEqual(inside)
+
+          yield* sessions.setPlace({ sessionID: child.id, inside: undefined })
+          expect((yield* sessions.get(child.id)).inside).toBeUndefined()
+          expect((yield* sessions.get(child.id)).location).toEqual(parent.location)
+        }),
+      ),
+    ),
+  )
+
   it.live("runs a foreground child session and returns the final assistant text", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),

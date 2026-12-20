@@ -631,6 +631,12 @@ export function Autocomplete(props: {
 
   function select() {
     const selected = options()[store.selected]
+    // A folder typed in full that nothing offered is the command's argument as it stands: Enter runs it.
+    if (!selected && store.visible === "directory") {
+      hide(true)
+      props.submit()
+      return
+    }
     if (!selected) return
     if (store.visible !== "directory") {
       hide(true)

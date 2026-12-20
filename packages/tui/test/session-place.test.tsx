@@ -163,9 +163,9 @@ describe("the person's /enter and /leave", () => {
     const posted: { path: string; body: string }[] = []
     await using setup = await window({ width: 127, height: 48, inside: INSIDE, posted })
     await shows(setup, (frame) => frame.includes("inside-pattern"))
+    // One Enter runs it, with the folder picker open on a folder it doesn't offer.
     setup.mockInput.typeText("/enter devbox:/root/other")
-    await setup.waitForVisualIdle({ quietFrames: 2 })
-    setup.mockInput.pressEscape()
+    await shows(setup, (frame) => frame.includes("No matching directories"))
     setup.mockInput.pressEnter()
     await within(
       () => posted.length === 1,

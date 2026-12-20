@@ -275,6 +275,23 @@ export function Prompt(props: PromptProps) {
   })
   // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 2): the person takes the chat into a folder
   // on a machine, or home again; the chat reads it as his message at its next step.
+  async function enterFolder(folder: string) {
+    if (!folder) {
+      toast.show({ message: "Name the folder: machine:/path", variant: "error" })
+      return
+    }
+    const sessionID = props.sessionID
+    if (!sessionID) {
+      toast.show({ message: "Start the chat first: a chat enters a folder from its home", variant: "error" })
+      return
+    }
+    const entered = await client.api.experimental.session.enter({ sessionID, folder }).catch((error) => {
+      toast.show({ title: "Couldn't enter", message: errorMessage(error), variant: "error" })
+      return undefined
+    })
+    const projectID = data.session.get(sessionID)?.projectID
+    if (entered && projectID) directoryRecents.touch(projectID, entered.place)
+  }
   const place = usePlace(() => props.sessionID)
   const titleColour = useTitleColour()
   // The folder picker offers the machines this service has, read again when it opens after a while.
@@ -296,24 +313,7 @@ export function Prompt(props: PromptProps) {
         id: "session.enter",
         title: "Enter a folder on a machine",
         slash: { name: "enter", arguments: true },
-        run: async (input) => {
-          const folder = input?.trim()
-          if (!folder) {
-            toast.show({ message: "Name the folder: machine:/path", variant: "error" })
-            return
-          }
-          const sessionID = props.sessionID
-          if (!sessionID) {
-            toast.show({ message: "Start the chat first: a chat enters a folder from its home", variant: "error" })
-            return
-          }
-          const entered = await client.api.experimental.session.enter({ sessionID, folder }).catch((error) => {
-            toast.show({ title: "Couldn't enter", message: errorMessage(error), variant: "error" })
-            return undefined
-          })
-          const projectID = data.session.get(sessionID)?.projectID
-          if (entered && projectID) directoryRecents.touch(projectID, entered.place)
-        },
+        run: (input) => enterFolder(input?.trim() ?? ""),
       },
       {
         id: "session.leave",
@@ -2158,6 +2158,11 @@ export function Prompt(props: PromptProps) {
                 isDirectory: true,
                 path: item.directory,
                 absolute: item.directory,
+                // A folder entered before is entered again at once: picking it is the person's whole command.
+                onSelect: () => {
+                  resetComposer()
+                  void enterFolder(item.directory)
+                },
                 destructive: {
                   id: item.directory,
                   confirm: "Press ctrl+d to confirm",

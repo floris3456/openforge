@@ -96,9 +96,7 @@ export const mark =
       Effect.mapError((error) => {
         if (!(error instanceof ToolSchema.Error)) return error
         const down = unreachable(error)
-        const message = down
-          ? `${down.message} Nothing ran. Leave to keep working at home.`
-          : error.message
+        const message = down ? `${down.message} Nothing ran. Leave to keep working at home.` : error.message
         return new ToolSchema.Error({
           ...error,
           message: `${label}\n${message}`,

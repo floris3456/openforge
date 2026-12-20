@@ -54,6 +54,18 @@ const messages = [
     content: [
       {
         type: "tool",
+        id: "agent_enter",
+        name: "enter",
+        time: { created: 3, completed: 3 },
+        state: {
+          status: "completed",
+          input: { folder: "devbox:/root/projects/app" },
+          metadata: {},
+          content: [{ type: "text", text: "Entered devbox:/root/projects/app (Linux x86_64, bash)." }],
+        },
+      },
+      {
+        type: "tool",
         id: "inside_shell",
         name: "shell",
         time: { created: 3, completed: 4 },
@@ -165,7 +177,10 @@ describe("a chat inside a folder on a machine", () => {
     expect(inside).toMatch(/ devbox .*inside-pattern/)
     expect(home).not.toContain("devbox")
     expect(setup.captureCharFrame()).not.toContain("[devbox]")
-    // A shell block carries it beside its command, a run of reads on its summary.
+    // The agent's enter is one line; a shell block carries the tag beside its command, a run of reads on its summary.
+    expect(lines.find((line) => line.includes("Enter devbox:/root/projects/app"))).toMatch(
+      /^\s*⇥ Enter devbox:\/root\/projects\/app\s{2,}/,
+    )
     expect(lines.find((line) => line.includes("$ echo shell-inside"))).toMatch(/ devbox .*\$ echo shell-inside/)
     expect(lines.find((line) => line.includes("Explored"))).toMatch(/ devbox .*Explored/)
   })

@@ -86,7 +86,11 @@ const state = testEffect(
 
 const local = Location.Ref.make({ directory: AbsolutePath.make("/project") })
 const gpuInside = { machine: "gpu", folder: AbsolutePath.make("/work/app") }
-const otherGpuInside = { machine: "gpu", folder: AbsolutePath.make("/work/other"), project: { id: "p1", name: "Other" } }
+const otherGpuInside = {
+  machine: "gpu",
+  folder: AbsolutePath.make("/work/other"),
+  project: { id: "p1", name: "Other" },
+}
 
 describe("Session place", () => {
   state.effect("creates a session inside a folder and leaves Session.Info metadata clean", () =>
@@ -195,7 +199,10 @@ describe("the mark on results inside", () => {
         reason: "ssh: connection refused",
       })
       const failed = Effect.fail(
-        new ToolSchema.Error({ message: "Unable to read x", error: new Environment.Failed({ path: "x", cause: down }) }),
+        new ToolSchema.Error({
+          message: "Unable to read x",
+          error: new Environment.Failed({ path: "x", cause: down }),
+        }),
       )
       const error = yield* SessionPlace.mark(inside)(failed).pipe(Effect.flip)
       expect(error.message).toBe(

@@ -770,17 +770,19 @@ describe("SubagentReport headers", () => {
       return { database, parent, child }
     })
 
-  it.effect("a reply without a header reaches no one, also when the person started the turn or the parent's job ran it", () =>
-    Effect.gen(function* () {
-      const { database, parent, child } = yield* seed("plain")
-      yield* seedMessage(database, child, 101, user("msg_plain_person", "Make the door red"))
-      yield* seedAssistant(database, child, 102, "The door is red now.", "")
-      expect(yield* settle(parent, child)).toEqual({ wakes: [], inbox: [] })
+  it.effect(
+    "a reply without a header reaches no one, also when the person started the turn or the parent's job ran it",
+    () =>
+      Effect.gen(function* () {
+        const { database, parent, child } = yield* seed("plain")
+        yield* seedMessage(database, child, 101, user("msg_plain_person", "Make the door red"))
+        yield* seedAssistant(database, child, 102, "The door is red now.", "")
+        expect(yield* settle(parent, child)).toEqual({ wakes: [], inbox: [] })
 
-      const other = yield* seed("plain_job")
-      yield* seedAssistant(other.database, other.child, 101, "Handed in.", "")
-      expect(yield* settle(other.parent, other.child, "background")).toEqual({ wakes: [], inbox: [] })
-    }),
+        const other = yield* seed("plain_job")
+        yield* seedAssistant(other.database, other.child, 101, "Handed in.", "")
+        expect(yield* settle(other.parent, other.child, "background")).toEqual({ wakes: [], inbox: [] })
+      }),
   )
 
   it.effect("a headed reply wakes the parent, its line naming the header and its text without it", () =>
@@ -819,7 +821,11 @@ describe("SubagentReport headers", () => {
 
       const stopped = yield* seed("stopped")
       expect(
-        yield* settle(stopped.parent, stopped.child, "background", { type: "interrupted", reason: "user", parent: true }),
+        yield* settle(stopped.parent, stopped.child, "background", {
+          type: "interrupted",
+          reason: "user",
+          parent: true,
+        }),
       ).toEqual({ wakes: [], inbox: [] })
     }),
   )

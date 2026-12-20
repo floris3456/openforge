@@ -293,17 +293,15 @@ const harness = Effect.fnUntraced(function* () {
   const store = yield* SessionStore.Service
   const drains = new Map<SessionID, number>()
   const scripts = new Map<SessionID, Script>()
-  const context = yield* buildExecution(
-    yield* Scope.Scope,
-    ({ sessionID }) =>
-      Effect.gen(function* () {
-        drains.set(sessionID, (drains.get(sessionID) ?? 0) + 1)
-        yield* SessionInbox.promote(database.db, bus, sessionID, "input").pipe(
-          Effect.provideService(SessionInbox.Service, inbox),
-        )
-        const script = scripts.get(sessionID)
-        if (script) yield* script(sessionID)
-      }),
+  const context = yield* buildExecution(yield* Scope.Scope, ({ sessionID }) =>
+    Effect.gen(function* () {
+      drains.set(sessionID, (drains.get(sessionID) ?? 0) + 1)
+      yield* SessionInbox.promote(database.db, bus, sessionID, "input").pipe(
+        Effect.provideService(SessionInbox.Service, inbox),
+      )
+      const script = scripts.get(sessionID)
+      if (script) yield* script(sessionID)
+    }),
   )
   const execution = Context.get(context, SessionExecution.Service)
   const wakes = (sessionID: SessionID) => drains.get(sessionID) ?? 0

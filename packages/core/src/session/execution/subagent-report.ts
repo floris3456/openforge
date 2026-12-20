@@ -234,7 +234,11 @@ export const make = (deps: Deps) => {
     )
 
     // openforge: a subagent idle with nothing running whose reply stayed in its chat (`Session.Info.unsent`).
-    return { commit, deliver, unsent: kept && initial?.parentID !== undefined && running.length === 0 && outcome.type === "succeeded" }
+    return {
+      commit,
+      deliver,
+      unsent: kept && initial?.parentID !== undefined && running.length === 0 && outcome.type === "succeeded",
+    }
   })
 
   return { started, clear, prepare }

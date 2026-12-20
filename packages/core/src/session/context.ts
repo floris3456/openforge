@@ -314,7 +314,9 @@ const layer = Layer.effect(
       // openforge: the tools with the chat's model's own texts (spec image-zoom), from its image entry.
       const chatModel =
         point.resolved ??
-        Option.getOrUndefined(yield* resolveModel(session, { kind: "primary", agent: agent.info.id }).pipe(Effect.option))
+        Option.getOrUndefined(
+          yield* resolveModel(session, { kind: "primary", agent: agent.info.id }).pipe(Effect.option),
+        )
       const variant = chatModel === undefined ? undefined : ImageTool.variant(yield* images(chatModel))
       const [selected, hasWebSearch, fullCodeMode, opencodeApi, codeModeAgents] = yield* Effect.all(
         [

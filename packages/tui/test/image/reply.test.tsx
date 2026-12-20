@@ -49,7 +49,7 @@ test("a picture is read in its own folder, on the chat's machine; a relative one
 })
 
 const png = new Uint8Array(diffImageFixture)
-const REPLY = "The panel now:\n\n![idle](/tmp/openforge/panel.png)\n\nAnd the old one:\n\n![add](/tmp/openforge/gone.png)"
+const REPLY = "The panel now:\n\n![idle](/tmp/openforge/panel.png)\n\nAnd the old one:\n\n![add](/tmp/openforge/gone.png)\n\n![old](/tmp/gone-folder/old.png)"
 
 function Reply(props: { read: (location: { directory: string; path: string }) => Promise<Uint8Array> }) {
   const { currentSyntax: syntax } = useThemes()
@@ -61,6 +61,9 @@ test("a reply's local picture shows as its line and opens on a click; a missing 
   const read = async (location: { directory: string; path: string }) => {
     reads.push(`${location.directory}/${location.path}`)
     if (location.path === "panel.png") return png
+    // The server answers a picture in a folder that is gone as a missing location.
+    if (location.directory === "/tmp/gone-folder")
+      throw Object.assign(new Error("Location not found"), { _tag: "LocationNotFoundError" })
     throw Object.assign(new Error("File not found"), { _tag: "FileNotFoundError" })
   }
   const terminal = imageTerminal({ placeholders: true })
@@ -69,9 +72,10 @@ test("a reply's local picture shows as its line and opens on a click; a missing 
     await until(app, () => app.captureCharFrame().includes("[Image: panel.png, 96×48]"))
     const frame = app.captureCharFrame()
     expect(frame).toContain("Picture not shown: /tmp/openforge/gone.png (not found)")
+    expect(frame).toContain("Picture not shown: /tmp/gone-folder/old.png (not found)")
     expect(frame).not.toMatch(/^\s*idle\s*$/m)
     expect(frame).not.toMatch(/^\s*add\s*$/m)
-    expect(reads.sort()).toEqual(["/tmp/openforge/gone.png", "/tmp/openforge/panel.png"])
+    expect(reads.sort()).toEqual(["/tmp/gone-folder/old.png", "/tmp/openforge/gone.png", "/tmp/openforge/panel.png"])
 
     const row = frame.split("\n").findIndex((line) => line.includes("[Image: panel.png"))
     const column = frame.split("\n")[row]!.indexOf("[Image")

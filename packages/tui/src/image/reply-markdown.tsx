@@ -23,7 +23,8 @@ import { DialogImage } from "./viewer"
 /** Where the server reads a picture. */
 export type PictureLocation = { readonly directory: string; readonly path: string }
 
-/** A picture's bytes as the server reads them; a missing file throws `FileNotFoundError`. */
+/** A picture's bytes as the server reads them; a missing file throws `FileNotFoundError`, a missing folder
+ *  `LocationNotFoundError`. */
 export type ReadPicture = (location: PictureLocation) => Promise<Uint8Array>
 
 type Read =
@@ -43,7 +44,7 @@ function readPicture(read: ReadPicture, location: PictureLocation) {
   const result = (async (): Promise<Read> => {
     const bytes = await read(location).catch((error: unknown) => {
       const tag = (error as { _tag?: string } | undefined)?._tag
-      throw tag === "FileNotFoundError" ? "not found" : "can't be read"
+      throw tag === "FileNotFoundError" || tag === "LocationNotFoundError" ? "not found" : "can't be read"
     })
     const meta = await new Bun.Image(bytes).metadata().catch(() => undefined)
     if (!meta) return { status: "missing", reason: "not a picture" }

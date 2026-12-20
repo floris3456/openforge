@@ -25,7 +25,6 @@ import { SessionModelTransport } from "../model-transport.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
 import { SessionStore } from "../store.js"
-import { SessionPlaceStore } from "../place-store.js"
 import { SessionMessageTable } from "../sql.js"
 import { SessionThinkingBudget } from "../thinking-budget.js"
 import { SessionTitle } from "../title.js"
@@ -259,16 +258,17 @@ const layer = Layer.effect(
                 Effect.gen(function* () {
                   const prepared = yield* prepareContext(sessionID)
                   // Delivery re-plans after preparation; only a fresh turn's entry may take a queued prompt.
-                  const promoted = yield* inbox.promote(
+                  const delivered = yield* inbox.deliver(
                     sessionID,
                     entering && at._tag !== "Continue" ? promotable : "steer",
                   )
                   // A control admitted during context preparation owns this boundary.
-                  if (promoted === undefined) return undefined
+                  if (delivered === undefined) return undefined
+                  const promoted = delivered.promoted
                   // openforge: the person's enter or leave took the chat to its place as his message was delivered;
                   // what that place brings is prepared now, after his message (spec enter-remote-folder, section 4).
                   const before = prepared.session.inside
-                  const now = promoted > 0 ? yield* SessionPlaceStore.read(db, sessionID) : before
+                  const now = delivered.place ? delivered.place.inside : before
                   const selected =
                     now?.machine !== before?.machine || now?.folder !== before?.folder
                       ? yield* prepareContext(sessionID)

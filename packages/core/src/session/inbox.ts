@@ -322,13 +322,20 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
    * Only the "input" scope may fall through to one queued input.
    */
   const promote = Effect.fn("SessionInbox.promote")((sessionID: SessionSchema.ID, scope: Promotable) =>
-    serialized(sessionID, promoteUnlocked(db, bus, sessionID, scope)),
+    serialized(sessionID, deliverUnlocked(db, bus, sessionID, scope)).pipe(
+      Effect.map((delivered) => delivered?.promoted),
+    ),
+  )
+  /** `promote`, also giving the place the person's enter or leave took the chat to, when one was delivered. */
+  const deliver = Effect.fn("SessionInbox.deliver")((sessionID: SessionSchema.ID, scope: Promotable) =>
+    serialized(sessionID, deliverUnlocked(db, bus, sessionID, scope)),
   )
 
   return {
     list: (sessionID: SessionSchema.ID) => list(db, sessionID),
     serialized,
     promote,
+    deliver,
     reconcile,
     admit,
     admitCompaction,
@@ -684,17 +691,39 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
   return items.length
 })
 
-const promoteUnlocked = (db: DatabaseService, bus: Bus.Interface, sessionID: SessionSchema.ID, scope: Promotable) =>
+/**
+ * What a boundary delivered: how many prompts, and the place the last of them that carries one (the person's enter or
+ * leave, `Prompt.place`) took the chat to, so the runner knows the chat moved without reading the session again.
+ */
+export interface Promoted {
+  readonly promoted: number
+  readonly place?: { readonly inside?: SessionPlace.Inside }
+}
+
+const promotedBy = (items: ReadonlyArray<Prompt>, before?: Promoted): Promoted => {
+  const place = items.findLast((item) => item.place !== undefined)?.place ?? before?.place
+  return { promoted: (before?.promoted ?? 0) + items.length, ...(place ? { place } : {}) }
+}
+
+const deliverUnlocked = (
+  db: DatabaseService,
+  bus: Bus.Interface,
+  sessionID: SessionSchema.ID,
+  scope: Promotable,
+): Effect.Effect<Promoted | undefined> =>
   Effect.gen(function* () {
     const next = plan(yield* pending(db, sessionID), scope)
     if (next._tag === "Control") return undefined
-    if (next._tag !== "Promote") return 0
-    const promoted = yield* publish(db, bus, sessionID, next.items)
-    if (next.items[0].delivery === "steer") return promoted
+    if (next._tag !== "Promote") return { promoted: 0 }
+    yield* publish(db, bus, sessionID, next.items)
+    const first = promotedBy(next.items)
+    if (next.items[0].delivery === "steer") return first
     // Admission does not take the inbox lock: steers admitted while the queued prompt was
     // published join it at this boundary.
     const joined = plan(yield* pending(db, sessionID), "steer")
-    return promoted + (joined._tag === "Promote" ? yield* publish(db, bus, sessionID, joined.items) : 0)
+    if (joined._tag !== "Promote") return first
+    yield* publish(db, bus, sessionID, joined.items)
+    return promotedBy(joined.items, first)
   })
 
 /**
@@ -710,7 +739,7 @@ export const promote = Effect.fn("SessionInbox.promote")(function* (
   scope: Promotable,
 ) {
   const inbox = yield* Service
-  return yield* inbox.serialized(sessionID, promoteUnlocked(db, bus, sessionID, scope))
+  return (yield* inbox.serialized(sessionID, deliverUnlocked(db, bus, sessionID, scope)))?.promoted
 })
 
 const pending = (db: DatabaseService, sessionID: SessionSchema.ID) =>

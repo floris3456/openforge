@@ -3,7 +3,7 @@ export * as ImageCut from "./cut.js"
 import type { LLMRequest, Media } from "@opencode/ai/effect"
 import type { Content } from "@opencode/schema/tool"
 
-// openforge (task 2hgt965q1ket): which of a request's pictures go out, replacing upstream's `boundImages`. Upstream
+// openforge (task 2hgt965q1ket): which of a request's pictures go out, replacing upstream's cut. Upstream
 // cut the oldest pictures whenever a chat's passed 25 MiB, also while its prompt cache was warm, so the next request
 // missed the cache from the first cut picture on (a 189k-token miss on 20 Dec 2026). Here a chat's pictures are cut
 // only at its cold points, where its cache is gone anyway (`SessionPromptStart`: its first step, after a compaction,

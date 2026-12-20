@@ -1,5 +1,4 @@
 import type { RGBA } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo } from "solid-js"
 import { useTheme } from "../../context/theme"
 import { truncateFilePath } from "../../ui/file-path"
@@ -10,13 +9,13 @@ import { clock, type Place } from "../place"
 // inside, beside its agent and model, red with the time its machine went while the machine is down. The folder is cut
 // from the left to leave the agent and model room.
 
-export function PromptPlace(props: { place: Place; colour?: RGBA; background: RGBA }) {
+/** `width`: the columns of the row it shares with the agent and model; it takes at most half. */
+export function PromptPlace(props: { place: Place; colour?: RGBA; background: RGBA; width: number }) {
   const theme = useTheme()
-  const dimensions = useTerminalDimensions()
   const label = createMemo(() => {
     const down = props.place.down === undefined ? "" : ` · unreachable since ${clock(props.place.down)}`
     const head = `⇄ ${props.place.machine}:`
-    const room = Math.max(8, Math.floor(dimensions().width * 0.55) - stringWidth(head) - stringWidth(down) - 2)
+    const room = Math.max(8, Math.floor(props.width / 2) - stringWidth(head) - stringWidth(down) - 2)
     return `${head}${truncateFilePath(props.place.folder, room)}${down}`
   })
   return (

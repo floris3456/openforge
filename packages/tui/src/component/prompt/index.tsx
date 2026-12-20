@@ -293,6 +293,7 @@ export function Prompt(props: PromptProps) {
     if (entered && projectID) directoryRecents.touch(projectID, entered.place)
   }
   const place = usePlace(() => props.sessionID)
+  const [metadataWidth, setMetadataWidth] = createSignal(dimensions().width)
   const titleColour = useTitleColour()
   // The folder picker offers the machines this service has, read again when it opens after a while.
   const [machineNames, setMachineNames] = createSignal<string[]>([])
@@ -1998,6 +1999,9 @@ export function Prompt(props: PromptProps) {
               paddingTop={modelHold.model() ? 0 : 1}
               gap={1}
               justifyContent="space-between"
+              onSizeChange={function (this: BoxRenderable) {
+                setMetadataWidth(this.width)
+              }}
             >
               <PromptMetadataRow
                 mode={store.mode}
@@ -2020,6 +2024,7 @@ export function Prompt(props: PromptProps) {
                     place={value()}
                     colour={titleColour(props.sessionID, promptBg())}
                     background={promptBg()}
+                    width={metadataWidth()}
                   />
                 )}
               </Show>

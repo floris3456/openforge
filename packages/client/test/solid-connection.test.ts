@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, jest, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createClientConnection } from "../src/solid"
 import { OpenCode, type OpenCodeEvent } from "../src/promise"
@@ -67,6 +67,16 @@ async function until(check: () => boolean, timeout = 2_000) {
   }
 }
 
+// Lets the client's stream reads, which are promise turns and no timers, catch up while timers are fake.
+async function flushed(check: () => boolean) {
+  for (const _ of Array.from({ length: 50 })) {
+    if (check()) break
+    await Promise.resolve()
+  }
+  for (const _ of Array.from({ length: 50 })) await Promise.resolve()
+  expect(check()).toBe(true)
+}
+
 test("a stream that goes silent past the idle timeout is replaced", async () => {
   const fake = server()
   const ctx = setup(fake, 60)
@@ -91,24 +101,34 @@ test("a stream that goes silent past the idle timeout is replaced", async () => 
   }
 })
 
+// The stall watchdog runs on fake timers that only the test moves, each heartbeat read before time moves on: on real
+// timers a busy machine let 60 ms pass between two 20 ms heartbeats, the stream was replaced, and the next heartbeat
+// wrote into its closed stream, an error that failed the tests after it.
 test("keepalive comments hold a quiet stream open", async () => {
+  jest.useFakeTimers()
   const fake = server()
   const ctx = setup(fake, 60)
   try {
-    await until(() => fake.streams.length === 1)
+    await flushed(() => fake.streams.length === 1)
     fake.streams[0].write(`data: ${JSON.stringify(connected)}\n\n`)
-    await until(() => ctx.connection.status() === "connected")
+    await flushed(() => ctx.connection.status() === "connected")
 
-    const heartbeat = setInterval(() => fake.streams[0].write(": heartbeat\n\n"), 20)
-    await new Promise((resolve) => setTimeout(resolve, 250))
-    clearInterval(heartbeat)
+    for (const _ of Array.from({ length: 5 })) {
+      jest.advanceTimersByTime(40)
+      fake.streams[0].write(": heartbeat\n\n")
+      await flushed(() => true)
+    }
 
     expect(fake.streams).toHaveLength(1)
     expect(fake.streams[0].aborted).toBe(false)
     expect(ctx.connection.status()).toBe("connected")
     expect(ctx.events).toHaveLength(1)
+
+    jest.advanceTimersByTime(60)
+    expect(fake.streams[0].aborted).toBe(true)
   } finally {
     ctx.dispose()
+    jest.useRealTimers()
   }
 })
 

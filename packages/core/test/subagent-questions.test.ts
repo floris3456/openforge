@@ -39,8 +39,9 @@ import { permissionLayer } from "./lib/permission"
 import { registerToolPlugin, toolIdentity } from "./lib/tool"
 
 // Workspace task qty37j716xs8: a subagent (a chat with a parent, whatever agent it runs) is offered no question tool,
-// which would put its question on the person's screen. Its instructions say only that: whom it asks is its role's rule
-// (workspace spec `docs/specs/standing-text.md`). A top-level chat keeps the tool.
+// which would put its question on the person's screen. Its instructions say so; in a project, where a reply's header
+// decides what reaches the agent that started it (workspace spec `docs/specs/replies-to-parent.md`), they name the
+// headers. A top-level chat keeps the tool.
 
 const lead = Session.ID.make("ses_questions_lead")
 const helper = Session.ID.make("ses_questions_helper")
@@ -150,7 +151,7 @@ const it = testEffect(
             download: () => Effect.die(new Error("unused")),
             known: () => Effect.succeed(new Map()),
             knownChanges: () => Stream.empty,
-            holds: () => undefined,
+            holds: (_sessionID, name) => (name === "task" && inProject.value ? true : undefined),
             held: () => undefined,
           }),
         ),
@@ -159,6 +160,9 @@ const it = testEffect(
     ],
   ),
 )
+
+/** Whether the chats' lists hold the board's task tool: they work in a project. */
+const inProject = { value: false }
 
 /** A lead on the build agent and its helper, on the build agent too, which allows questions. */
 const chats = Effect.gen(function* () {
@@ -241,14 +245,26 @@ describe("a subagent's questions", () => {
     }),
   )
 
-  it.effect("a subagent's instructions say only that it has no question tool", () =>
-    Effect.gen(function* () {
-      const context = yield* chats
-      const said = yield* instructions(yield* context.select(helper))
-      expect(said).toContain("You are a subagent, so you have no question tool.")
-      expect(said).not.toContain("ask_parent")
-      expect(yield* instructions(yield* context.select(lead))).not.toContain("subagent")
-    }),
+  it.effect(
+    "a subagent's instructions say it has no question tool, and in a project which headers reach its parent",
+    () =>
+      Effect.gen(function* () {
+        const context = yield* chats
+        inProject.value = false
+        const outside = yield* instructions(yield* context.select(helper))
+        expect(outside).toContain("You are a subagent, so you have no question tool.")
+        expect(outside).not.toContain("[parent:")
+        expect(outside).not.toContain("ask_parent")
+
+        inProject.value = true
+        const inside = yield* instructions(yield* context.select(helper)).pipe(
+          Effect.ensuring(Effect.sync(() => (inProject.value = false))),
+        )
+        expect(inside).toContain("You are a subagent, so you have no question tool.")
+        for (const kind of ["done", "blocked", "decision", "question"])
+          expect(inside).toContain(`\`[parent: ${kind}]\``)
+        expect(yield* instructions(yield* context.select(lead))).not.toContain("subagent")
+      }),
   )
 
   it.effect("a subagent's call of the question tool, as a start recorded earlier still offers it, asks nobody", () =>

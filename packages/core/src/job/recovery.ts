@@ -48,6 +48,8 @@ export const RecoverySchema = Schema.Union([
     outstanding: Schema.optionalKey(Schema.Array(OutstandingItem)),
     /** openforge: the header the reply opened with (`SubagentReply`); the report wakes the parent. */
     reply: Schema.optionalKey(Schema.Literals(SubagentReply.KINDS)),
+    /** openforge: the reply had none and the subagent was idle: its parent gets a silent note, not woken. */
+    silent: Schema.optionalKey(Schema.Literal(true)),
   }),
 ])
 

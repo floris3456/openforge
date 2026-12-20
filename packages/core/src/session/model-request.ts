@@ -47,6 +47,7 @@ import { PacerOffer } from "../pacer/offer.js"
 import type { PacerPins } from "../pacer/pins.js"
 import { PacerProject } from "../pacer/project.js"
 import { PacerTools } from "../pacer/tools.js"
+import { SubagentProject } from "./execution/subagent-project.js"
 import { Instructions } from "../instructions/index.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
@@ -380,6 +381,10 @@ export const layer = Layer.effect(
     const app = yield* App.Service
     const pacerTools = yield* PacerTools.Service
     const pacerProject = yield* PacerProject.Service
+    // openforge: a chat whose list holds the board's task tool works in a project (`SubagentProject`).
+    const subagentProject = yield* Effect.serviceOption(SubagentProject.Service)
+    if (Option.isSome(subagentProject))
+      yield* subagentProject.value.register((sessionID) => pacerTools.holds(sessionID, "task") === true)
     const database = yield* Effect.serviceOption(Database.Service)
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
     const where = yield* Effect.serviceOption(PacerWhere.Service)
@@ -739,6 +744,7 @@ export const node = makeLocationNode({
     App.node,
     PacerTools.node,
     PacerProject.node,
+    SubagentProject.node,
     Database.node,
     SessionPromptStart.node,
     PacerWhere.node,

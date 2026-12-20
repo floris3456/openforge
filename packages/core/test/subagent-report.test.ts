@@ -714,7 +714,8 @@ describe("SubagentReport outbox", () => {
 })
 
 // Workspace spec `docs/specs/replies-to-parent.md`: a turn's reply reaches the parent, and wakes it, only when it opens
-// with a header; any other reply stays in the subagent's chat, its job settled all the same.
+// with a header; any other reply stays in the subagent's chat, its job settled all the same, and leaves the parent a
+// silent note when nothing of the subagent's own runs. Outside a project every finish reaches the parent.
 describe("SubagentReport headers", () => {
   /** Settles `child`'s turn since seq 100, `job` bound when given, and answers what the parent got and whether woken. */
   const settle = (
@@ -722,6 +723,7 @@ describe("SubagentReport headers", () => {
     child: SessionID,
     job?: "background",
     outcome: SubagentReport.Outcome = { type: "succeeded" },
+    project = true,
   ) =>
     Effect.gen(function* () {
       const database = yield* Database.Service
@@ -736,6 +738,7 @@ describe("SubagentReport headers", () => {
         inbox,
         draining: Effect.succeed(new Set()),
         wake: (sessionID) => Effect.sync(() => void wakes.push(sessionID)),
+        inProject: () => project,
       })
       if (job)
         yield* jobs.start({
@@ -771,18 +774,45 @@ describe("SubagentReport headers", () => {
     })
 
   it.effect(
-    "a reply without a header reaches no one, also when the person started the turn or the parent's job ran it",
+    "a reply without a header wakes no one and leaves a silent note, also when the person started the turn or the parent's job ran it",
     () =>
       Effect.gen(function* () {
+        const note = (child: SessionID) => ({
+          type: "synthetic",
+          delivery: "steer",
+          payload: {
+            text: "Scene lead is idle; its last reply is in its log.",
+            description: "Scene lead · idle",
+            metadata: { source: "subagent", childID: child, agent: "lead", silent: true },
+            reminder: true,
+          },
+        })
         const { database, parent, child } = yield* seed("plain")
         yield* seedMessage(database, child, 101, user("msg_plain_person", "Make the door red"))
         yield* seedAssistant(database, child, 102, "The door is red now.", "")
-        expect(yield* settle(parent, child)).toEqual({ wakes: [], inbox: [] })
+        const person = yield* settle(parent, child)
+        expect(person.wakes).toEqual([])
+        expect(person.inbox).toMatchObject([note(child)])
 
         const other = yield* seed("plain_job")
         yield* seedAssistant(other.database, other.child, 101, "Handed in.", "")
-        expect(yield* settle(other.parent, other.child, "background")).toEqual({ wakes: [], inbox: [] })
+        const job = yield* settle(other.parent, other.child, "background")
+        expect(job.wakes).toEqual([])
+        expect(job.inbox).toMatchObject([note(other.child)])
       }),
+  )
+
+  it.effect("outside a project a reply without a header reaches the parent and wakes it, as before", () =>
+    Effect.gen(function* () {
+      const { database, parent, child } = yield* seed("outside")
+      yield* seedAssistant(database, child, 101, "The door is red now.", "")
+      const result = yield* settle(parent, child, "background", { type: "succeeded" }, false)
+      expect(result.wakes).toEqual([parent])
+      expect(result.inbox).toMatchObject([
+        { payload: { description: "Scene lead", metadata: { source: "subagent", state: "completed" } } },
+      ])
+      expect(result.inbox[0]?.type === "synthetic" && result.inbox[0].payload.text).toContain("The door is red now.")
+    }),
   )
 
   it.effect("a headed reply wakes the parent, its line naming the header and its text without it", () =>

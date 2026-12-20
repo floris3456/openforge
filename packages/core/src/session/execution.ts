@@ -14,6 +14,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionEvent } from "./event.js"
 import { SessionInbox } from "./inbox.js"
 import { SubagentReport } from "./execution/subagent-report.js"
+import { SubagentProject } from "./execution/subagent-project.js"
 import { SessionRunCoordinator } from "./run-coordinator.js"
 import { SessionRunner } from "./runner/index.js"
 import { SessionSchema } from "./schema.js"
@@ -82,6 +83,8 @@ export const layer = Layer.effect(
     const continuity = yield* SessionContinuity.Service
     // openforge: optional, so a host without it reports a child's answer as it is.
     const subagentEnded = yield* Effect.serviceOption(SubagentEnded.Service)
+    // openforge: optional, so a host without it takes every chat as in a project (`SubagentReport.Deps.inProject`).
+    const project = yield* Effect.serviceOption(SubagentProject.Service)
     const reportLifecycle = <A>(sessionID: SessionSchema.ID, effect: Effect.Effect<A>) =>
       effect.pipe(
         Effect.tapCause((cause) =>
@@ -121,6 +124,7 @@ export const layer = Layer.effect(
       wake,
       draining,
       ...(Option.isSome(subagentEnded) ? { ended: subagentEnded.value.apply } : {}),
+      ...(Option.isSome(project) ? { inProject: project.value.holds } : {}),
     })
     // Why a Session's execution is being interrupted, read from the coordinator once it exists.
     let interruption: (sessionID: SessionSchema.ID) => InterruptReason | undefined = () => undefined
@@ -268,6 +272,7 @@ export const node = makeGlobalNode({
     SessionInbox.node,
     SessionContinuity.node,
     SubagentEnded.node,
+    SubagentProject.node,
   ],
 })
 

@@ -1568,21 +1568,45 @@ describe("SessionRunnerLLM", () => {
     expect(yield* s.inbox).toEqual([])
   })
 
-  // A subagent's report that arrives during the last step is taken in with one more step.
-  const note = (s: Scenario) =>
+  // A subagent's report that arrives during the last step is taken in with one more step; an idle subagent's silent
+  // note (workspace spec `docs/specs/replies-to-parent.md`) never makes the turn take one: it waits for the next request.
+  const note = (s: Scenario, silent = false) =>
     s.sessionInbox.admit({
       id: SessionMessage.ID.create(),
       sessionID,
       item: {
         type: "synthetic",
-        payload: {
-          text: "<background-result>The lead's report</background-result>",
-          description: "Scene lead · done",
-          metadata: { source: "subagent", reply: "done" },
-        },
+        payload: silent
+          ? {
+              text: "Scene lead is idle; its last reply is in its log.",
+              description: "Scene lead · idle",
+              metadata: { source: "subagent", silent: true },
+              reminder: true,
+            }
+          : {
+              text: "<background-result>The lead's report</background-result>",
+              description: "Scene lead · done",
+              metadata: { source: "subagent", reply: "done" },
+            },
         delivery: "steer",
       },
     })
+
+  scenario("keeps a silent note that arrives during the last step waiting for the next request", function* (s) {
+    yield* s.admit("Plan the scene")
+    yield* s.llm.push(TestLLM.text("Planned", "text-planned"), TestLLM.text("Read the note", "text-note"))
+    const paused = yield* s.resumePaused
+    yield* note(s, true)
+    yield* paused.finish
+
+    expect(s.requests).toHaveLength(1)
+    expect(yield* s.inbox).toMatchObject([{ type: "synthetic", payload: { metadata: { silent: true } } }])
+
+    yield* s.runPrompt("What is new?")
+    expect(s.requests).toHaveLength(2)
+    expect(userTexts(s.requests[1]!).join("\n")).toContain("Scene lead is idle; its last reply is in its log.")
+    expect(yield* s.inbox).toEqual([])
+  })
 
   scenario("takes a subagent's report that arrives during the last step in with one more step", function* (s) {
     yield* s.admit("Plan the scene")

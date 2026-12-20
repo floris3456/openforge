@@ -212,6 +212,8 @@ function finished(item: SessionInbox.Item | SessionInbox.Info) {
   const what = short(description)
   // openforge: a headed report's line ends with its header (`SubagentReply.description`); the subagent is its title.
   const header = ` · ${String(metadata?.reply)}`
+  // openforge: an idle subagent's silent note waits for the chat's next request; it ends no wait.
+  if (metadata?.source === "subagent" && metadata.silent === true) return undefined
   if (metadata?.source === "subagent")
     return `the report of subagent "${short(description.endsWith(header) ? description.slice(0, -header.length) : description)}"`
   // A command the chat backgrounded has a job; a `!` command the person ran has none.

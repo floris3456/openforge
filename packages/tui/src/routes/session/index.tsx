@@ -2419,8 +2419,10 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   const childID = () => (source() === "subagent" ? stringValue(metadata()?.childID) : undefined)
   const state = () => stringValue(metadata()?.state)
   // openforge (workspace spec `docs/specs/replies-to-parent.md`): a subagent's reply marked for its parent reads
-  // "<title> · done" (blocked, decision, question), its description, in that kind's colour.
+  // "<title> · done" (blocked, decision, question), its description, in that kind's colour; an idle subagent's silent
+  // note, which woke nothing, reads "<title> · idle", muted.
   const reply = () => (source() === "subagent" ? stringValue(metadata()?.reply) : undefined)
+  const silent = () => source() === "subagent" && metadata()?.silent === true
   const actor = () => {
     if (source() === "shell") return "Shell"
     if (source() === "codemode") return "Script"
@@ -2436,15 +2438,16 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
     return source() === "shell" ? text().replace(/\s+/g, " ").trim() : text()
   }
   const status = () => {
-    if (reply() !== undefined) return ""
+    if (reply() !== undefined || silent()) return ""
     if (state() === "completed") return "finished"
     if (state() === "error") return "failed"
     return state() ?? "finished"
   }
   const heading = () =>
-    [state() === "completed" ? "↳" : "!", actor(), status()].filter((word) => word.length > 0).join(" ")
+    [state() === "completed" || silent() ? "↳" : "!", actor(), status()].filter((word) => word.length > 0).join(" ")
   const suffix = () => Locale.truncateWidth(` · ${description()}`, Math.max(0, ctx.width - 3 - stringWidth(heading())))
   const color = () => {
+    if (silent()) return hover() && childID() ? theme.text.base : theme.text.muted
     if (reply() === "done") return hover() && childID() ? theme.text.base : theme.text.feedback.success.base
     if (reply() === "blocked") return hover() && childID() ? theme.text.base : theme.text.feedback.error.base
     if (reply() === "decision") return hover() && childID() ? theme.text.base : theme.text.feedback.warning.base

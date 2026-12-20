@@ -14,6 +14,7 @@ import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { SubagentProject } from "@opencode/core/session/execution/subagent-project"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { Job } from "@opencode/core/job"
 import { JobTable } from "@opencode/core/job/sql"
@@ -189,6 +190,8 @@ const boot = (
         PluginSupervisor.node.replace(pluginSupervisor),
         LayerNodePlatform.llmClient.replace(Layer.succeedContext(input.llm)),
         SessionRunnerModel.node.replace(modelLayer),
+        // As in a project, where a reply's header decides what reaches the parent (`SubagentProject`).
+        SubagentProject.node.replace(Layer.succeed(SubagentProject.Service, SubagentProject.fixed(true))),
         ...(input.inbox ? [SessionInbox.node.replace(input.inbox)] : []),
       ]),
       scope,
@@ -515,16 +518,20 @@ describe("subagent idle reports end to end", () => {
 
         yield* h.sessions.prompt({ sessionID: childID, text: "Follow up" })
         yield* h.sessions.wait(childID)
-        expect(yield* h.sessions.inbox(h.parent.id)).toEqual([])
+        // Idle without a header: a silent note waits for the parent's next request.
+        expect(yield* h.sessions.inbox(h.parent.id)).toMatchObject([
+          { payload: { text: "review is idle; its last reply is in its log.", metadata: { silent: true } } },
+        ])
         expect(yield* parentRequests).toBe(asked)
 
         yield* h.sessions.prompt({ sessionID: childID, text: "Follow up again" })
-        yield* waitForReports(h, h.parent.id, 2)
+        yield* waitForReports(h, h.parent.id, 3)
         const reports = yield* deliveredReports(h, h.parent.id)
-        expect(reports).toHaveLength(2)
-        expect(reports[1]).toMatchObject({ description: "review · decision", metadata: { reply: "decision" } })
-        expect(reports[1]!.text).toContain("third answer")
-        expect(reports[1]!.text).not.toContain("second answer")
+        expect(reports).toHaveLength(3)
+        expect(reports[1]).toMatchObject({ description: "review · idle", metadata: { silent: true } })
+        expect(reports[2]).toMatchObject({ description: "review · decision", metadata: { reply: "decision" } })
+        expect(reports[2]!.text).toContain("Suggested, not verified:\n\nthird answer")
+        expect(reports[2]!.text).not.toContain("second answer")
         expect(yield* parentRequests).toBe(asked + 1)
         expect(yield* h.jobs.pendingBackground).toEqual([])
       }),

@@ -32,6 +32,11 @@ export type Deps = {
   readonly draining: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** openforge: what a completed child's answer carries in its report (`SubagentEnded`). */
   readonly ended?: (child: SessionSchema.ID, output: string) => Effect.Effect<string>
+  /**
+   * openforge: whether the chat works in a project (`SubagentProject`), where a reply's header decides what reaches
+   * its parent; outside one every finish does. Without it, every chat is taken as in one.
+   */
+  readonly inProject?: (sessionID: SessionSchema.ID) => boolean
 }
 
 /** Narrow inbox admission so delivery does not depend on the full lifecycle service shape. */
@@ -136,7 +141,8 @@ export const make = (deps: Deps) => {
           ),
       ),
     )
-    if (!delivered) return
+    // A silent note waits for the parent's next request.
+    if (!delivered || report.recovery.silent) return
     const parent = yield* deps.store.get(parentID)
     if (!parent || parent.revert) return
     yield* deps.wake(parentID)
@@ -164,18 +170,24 @@ export const make = (deps: Deps) => {
       : []
     // openforge (workspace spec `docs/specs/replies-to-parent.md`): whether the turn reaches the parent, from its reply's
     // header, read before the commit, whose transaction takes only flat writes and reads of what it settles.
-    const reply =
+    const last =
       outcome.type === "succeeded" && initial?.parentID
-        ? yield* deps.store.lastAssistantAfter({ sessionID, afterSeq: period?.startedSeq }).pipe(
-            Effect.map((message) => SubagentReply.parse(SubagentCompletion.raw(message)).kind),
-            Effect.orElseSucceed(() => undefined),
-          )
+        ? yield* deps.store
+            .lastAssistantAfter({ sessionID, afterSeq: period?.startedSeq })
+            .pipe(Effect.orElseSucceed(() => undefined))
         : undefined
-    const kept = !SubagentReply.delivered({
-      outcome: outcome.type,
-      stopped: outcome.type === "interrupted" && outcome.parent === true,
-      kind: reply,
-    })
+    const reply = last ? SubagentReply.parse(SubagentCompletion.raw(last)).kind : undefined
+    const gated = deps.inProject?.(sessionID) ?? true
+    const withheld =
+      gated &&
+      !SubagentReply.delivered({
+        outcome: outcome.type,
+        stopped: outcome.type === "interrupted" && outcome.parent === true,
+        kind: reply,
+      })
+    // A reply without a header from a subagent with nothing of its own running leaves its parent a silent note.
+    const silent = withheld && last !== undefined && running.length === 0
+    const kept = withheld && !silent
 
     const box: { postCommit: PostCommit } = { postCommit: { type: "none" } }
 
@@ -213,6 +225,7 @@ export const make = (deps: Deps) => {
             ...recovery,
             outstanding: running,
             ...(reply ? { reply } : {}),
+            ...(silent ? { silent: true as const } : {}),
           },
           status: resolved.status,
           ...(resolved.status === "completed" ? { output: resolved.body } : { error: resolved.body }),

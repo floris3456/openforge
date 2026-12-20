@@ -25,6 +25,7 @@ import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { SubagentProject } from "@opencode/core/session/execution/subagent-project"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { asc, eq } from "drizzle-orm"
 import { Context, DateTime, Deferred, Effect, Layer, Schema, Scope } from "effect"
@@ -32,7 +33,9 @@ import { testEffect } from "./lib/effect"
 
 // Workspace spec `docs/specs/replies-to-parent.md`: a subagent's reply reaches its parent, and wakes it, only when its
 // first line opens with a header (`[parent: done]`, `blocked`, `decision`, `question`), even while the subagent's own
-// work runs. A failure and the person's stop reach it whatever the reply says; a reply without a header reaches no one.
+// work runs. A failure and the person's stop reach it whatever the reply says; a reply without a header reaches no one,
+// but a subagent that ends with it and nothing running leaves its parent a silent note for its next request. A decision's
+// recommendation reads as a suggestion. Outside a project, every finish reaches the parent as before.
 // Each test runs a planner → lead → worker tree on the real execution, its runner a script, and counts each chat's
 // drains: its wakes.
 
@@ -64,10 +67,51 @@ describe("replies to the parent: a reply without a header", () => {
       yield* h.idle(t.worker, t.lead, t.planner)
       yield* settle
       expect(h.wakes(t.lead)).toBe(1)
-      expect(yield* SessionInbox.list(h.db, t.lead)).toEqual([])
+      // Idle with nothing running, it leaves its lead a silent note, which wakes nothing.
+      expect((yield* SessionInbox.list(h.db, t.lead)).map(text)).toEqual([IDLE("Door kit")])
       // Its background job is settled all the same: nothing of the worker's is left running or waiting to be delivered.
       expect(yield* h.jobs.pendingBackground).toEqual([])
       expect(yield* h.jobs.runningBackground).toEqual([])
+    }),
+  )
+})
+
+describe("replies to the parent: an idle subagent without a header", () => {
+  it.effect("leaves the planner a silent note, taken in at its next request, without waking it", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const t = yield* tree(h, "idle")
+      yield* h.turn(t.lead, () => h.say(t.lead, answer("All four doors fitted.")))
+      yield* settle
+      expect(h.wakes(t.planner)).toBe(0)
+      const [note] = yield* SessionInbox.list(h.db, t.planner)
+      expect(note).toMatchObject({
+        type: "synthetic",
+        delivery: "steer",
+        payload: {
+          text: IDLE("Scene lead"),
+          description: "Scene lead · idle",
+          reminder: true,
+          metadata: { source: "subagent", childID: t.lead, silent: true },
+        },
+      })
+
+      yield* h.turn(t.planner, () => Effect.void)
+      expect(h.wakes(t.planner)).toBe(1)
+      expect((yield* h.read(t.planner)).map(text)).toEqual([IDLE("Scene lead")])
+      expect(yield* SessionInbox.list(h.db, t.planner)).toEqual([])
+      expect(yield* h.jobs.pendingBackground).toEqual([])
+    }),
+  )
+
+  it.effect("leaves no note while its own work still runs", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const t = yield* tree(h, "idle_running")
+      yield* h.work(t.worker)
+      yield* h.turn(t.lead, () => h.say(t.lead, answer("Waiting on the doors.")))
+      expect(h.wakes(t.planner)).toBe(0)
+      expect(yield* SessionInbox.list(h.db, t.planner)).toEqual([])
     }),
   )
 })
@@ -88,6 +132,8 @@ describe("replies to the parent: a header", () => {
           type: "synthetic",
           text: [
             `<background-result kind="subagent" sessionID="${t.lead}" state="running" description="Scene lead">`,
+            // A decision's recommendation is the child's suggestion, not a fact.
+            ...(kind === "decision" ? ["Suggested, not verified:", ""] : []),
             "The GPU lock is held.",
             "",
             "Details follow.",
@@ -169,6 +215,27 @@ describe("replies to the parent: what reaches it whatever the reply says", () =>
       expect(h.wakes(t.lead)).toBe(1)
       expect(yield* SessionInbox.list(h.db, t.planner)).toEqual([])
       expect(yield* SessionInbox.list(h.db, t.lead)).toEqual([])
+    }),
+  )
+})
+
+describe("replies to the parent: outside a project", () => {
+  it.effect("every finish reaches the parent and wakes it, as before, header or none", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ project: false })
+      const t = yield* tree(h, "outside")
+      yield* h.work(t.worker)
+      yield* h.turn(t.lead, () => h.say(t.lead, answer("Told the worker to use oak.")))
+      yield* h.idle(t.planner)
+      expect(h.wakes(t.planner)).toBe(1)
+      const [report] = yield* h.read(t.planner)
+      expect(report).toMatchObject({ description: "Scene lead", metadata: { source: "subagent", state: "completed" } })
+      expect(text(report)).toContain("Told the worker to use oak.")
+      expect(report?.metadata?.silent).toBeUndefined()
+
+      yield* h.turn(t.lead, () => h.say(t.lead, answer("[parent: done] Oak it is.")))
+      yield* h.idle(t.planner)
+      expect(h.wakes(t.planner)).toBe(2)
     }),
   )
 })
@@ -255,8 +322,6 @@ describe("replies to the parent: replay", () => {
 
 // The harness: the real execution and reports, a scripted runner that reads the chat's inbox and runs its script.
 
-// The harness: the real execution and reports, a scripted runner that reads the chat's inbox and runs its script.
-
 const model = { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }
 
 /** Real macrotasks, so forked fibers and timers TestClock released run between steps. */
@@ -264,14 +329,17 @@ const settle = Effect.gen(function* () {
   for (let round = 0; round < 5; round++) yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))
 })
 
-const harness = Effect.fnUntraced(function* () {
+/** The silent note an idle subagent without a header leaves its parent. */
+const IDLE = (title: string) => `${title} is idle; its last reply is in its log.`
+
+const harness = Effect.fnUntraced(function* (options: { readonly project?: boolean } = {}) {
   const database = yield* Database.Service
   const bus = yield* Bus.Service
   const inbox = yield* SessionInbox.Service
   const jobs = yield* Job.Service
   const drains = new Map<SessionID, number>()
   const scripts = new Map<SessionID, Script>()
-  const context = yield* buildExecution(yield* Scope.Scope, ({ sessionID }) =>
+  const context = yield* buildExecution(yield* Scope.Scope, options.project ?? true, ({ sessionID }) =>
     Effect.gen(function* () {
       drains.set(sessionID, (drains.get(sessionID) ?? 0) + 1)
       yield* SessionInbox.promote(database.db, bus, sessionID, "input").pipe(
@@ -381,6 +449,7 @@ const tree = Effect.fnUntraced(function* (h: Harness, name: string) {
 /** The real execution on the harness services; its runner is `drain`. */
 function buildExecution(
   scope: Scope.Scope,
+  project: boolean,
   drain: (input: Parameters<SessionRunner.Interface["drain"]>[0]) => Effect.Effect<void, SessionRunner.RunError>,
 ) {
   return Effect.gen(function* () {
@@ -412,6 +481,7 @@ function buildExecution(
         Layer.provide(Layer.succeed(SessionInbox.Service, inbox)),
         Layer.provide(Layer.succeed(Job.Service, jobs)),
         Layer.provide(SessionContinuity.noopLayer),
+        Layer.provide(Layer.succeed(SubagentProject.Service, SubagentProject.fixed(project))),
         Layer.provide(
           AppNodeBuilder.build(Instance.node, [LocationServiceMap.node.replace(locations)]).pipe(Layer.fresh),
         ),

@@ -196,7 +196,8 @@ test.each([40, 120])("subagent completion notices navigate to the child session 
   }
 })
 
-// Workspace spec replies-to-parent: a reply marked for the parent reads "<title> · done" (blocked, decision, question).
+// Workspace spec replies-to-parent: a reply marked for the parent reads "<title> · done" (blocked, decision, question),
+// and an idle subagent's silent note "<title> · idle".
 test("a subagent's headed replies read as its title and their header, and a finish as before", async () => {
   await using state = await tmpdir()
   const setup = await createTestRenderer({ width: 120, height: 20, kittyKeyboard: true })
@@ -227,6 +228,8 @@ test("a subagent's headed replies read as its title and their header, and a fini
     report("notice-decision", "Scene lead · decision", { reply: "decision" }, 3),
     report("notice-question", "Scene lead · question", { reply: "question" }, 4),
     report("notice-failed", "Scene lead", { state: "error" }, 5),
+    // An idle subagent's silent note, which woke nothing.
+    report("notice-idle", "Scene lead · idle", { state: undefined, silent: true }, 6),
   ]
   const calls = createFetch((url) => {
     if (url.pathname === "/api/session") return json({ data: [parent, child], cursor: {} })
@@ -262,6 +265,8 @@ test("a subagent's headed replies read as its title and their header, and a fini
       expect(frame).not.toContain(`Lead finished · Scene lead · ${kind}`)
     }
     expect(frame).toContain("! Lead failed · Scene lead")
+    expect(frame).toContain("↳ Lead · Scene lead · idle")
+    expect(frame).not.toContain("Lead finished · Scene lead · idle")
   } finally {
     setup.renderer.destroy()
     await task

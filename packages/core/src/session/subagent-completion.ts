@@ -20,6 +20,8 @@ export interface SyntheticSession<E = never> {
     readonly text: string
     readonly description?: string
     readonly metadata?: SessionSchema.Metadata
+    /** openforge: false for a silent note, which waits for the parent's next request (`SubagentReply.idle`). */
+    readonly resume?: boolean
   }) => Effect.Effect<unknown, E>
 }
 
@@ -79,12 +81,25 @@ export const deliver = Effect.fnUntraced(function* <E>(
 ) {
   if (input.status === "running") return
   const recovery = input.recovery
-  const body =
+  if (recovery.silent) {
+    yield* sessions.synthetic({
+      ...(input.notificationID ? { id: input.notificationID } : {}),
+      sessionID: recovery.parentSessionID,
+      description: SubagentReply.description(recovery.description, "idle"),
+      text: SubagentReply.idle(recovery.description),
+      metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, silent: true },
+      resume: false,
+    })
+    if (input.notificationID) yield* jobs.completeBackground(input.notificationID)
+    return
+  }
+  const reported =
     input.status === "completed"
       ? (input.output ?? NO_TEXT)
       : input.status === "error"
         ? (input.error ?? "Subagent failed")
         : (input.output ?? input.error ?? "Subagent cancelled")
+  const body = recovery.reply === "decision" ? SubagentReply.suggested(reported) : reported
   // Older rows lack the snapshot. Replay their recorded job status and preserve the full report body.
   const state = input.status === "completed" && recovery.outstanding?.length ? "running" : input.status
   const formatted = formatBody(body, recovery.childSessionID, recovery.outstanding)

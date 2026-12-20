@@ -504,8 +504,10 @@ describe("LocationServiceMap", () => {
             // openforge: the location registers it; a chat without a parent doesn't see it (`AskParentTool`).
             "ask_parent",
             "edit",
+            "enter",
             "glob",
             "grep",
+            "leave",
             "patch",
             "question",
             "read",
@@ -526,8 +528,10 @@ describe("LocationServiceMap", () => {
             // openforge: the location registers it; a chat without a parent doesn't see it (`AskParentTool`).
             "ask_parent",
             "edit",
+            "enter",
             "glob",
             "grep",
+            "leave",
             "patch",
             "question",
             "read",

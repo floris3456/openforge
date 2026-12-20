@@ -198,8 +198,6 @@ const codeTool = (call: string, input: unknown, sessionID?: Session.ID) =>
     }),
   )
 
-/** The chat `session` changes its working directory to `to`; cd's answer. */
-const cd = (session: Session.ID, to: string) => codeTool("cd", { path: to }, session)
 
 /** A machine tool's answer, which is `{ from, to }` when it did its work. */
 const machineTool = (name: string, input: { readonly from: string; readonly to: string }) =>
@@ -259,7 +257,7 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
   )
 
   it.live(
-    "as its shell's workdir and its cd: another machine, this computer once the install opens it, and its own machine by name",
+    "as its shell's workdir: another machine, this computer once the install opens it, and its own machine by name",
     () =>
       onBox(
         Effect.gen(function* () {
@@ -280,13 +278,6 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
 
           const sessions = yield* Session.Service
           const session = yield* sessions.create({ location: { directory: BOX }, agent: Agent.ID.make("build") })
-          const cd = (to: string) => codeTool("cd", { path: to }, session.id)
-          expect(yield* cd(`local:${scratch!.path}`)).toBe(
-            JSON.stringify({ cwd: `local:${scratch!.path}`, environment: "local" }),
-          )
-          expect(yield* cd("box:/tmp")).toBe(JSON.stringify({ cwd: "/tmp", environment: "box" }))
-          expect(yield* cd("other:/srv")).toBe(JSON.stringify({ cwd: "other:/srv", environment: "other" }))
-
           // It moves itself back to this computer as the person moves it (workspace task 82y444n9y5p4).
           const back = yield* codeTool("openforge.session.move", { directory: `local:${scratch!.path}` }, session.id)
           expect(JSON.parse(back)).toEqual({ sessionID: session.id, directory: scratch!.path })
@@ -456,7 +447,6 @@ describe.skipIf(!TestMachine.available)("the computer openforge runs on, for a c
 
           const sessions = yield* Session.Service
           const session = yield* sessions.create({ location: { directory: BOX }, agent: Agent.ID.make("build") })
-          expect(yield* codeTool("cd", { path: `local:${scratch!.path}` }, session.id)).toContain(CLOSED)
           // Nor does it move itself there: its tools would then act here.
           expect(
             yield* codeTool("openforge.session.move", { directory: `local:${scratch!.path}` }, session.id),
@@ -474,7 +464,6 @@ describe.skipIf(!TestMachine.available)("the computer openforge runs on, for a c
           // Its own machine and the other one are as open as before.
           expect((yield* tool("read", { path: "other:/srv/other.txt" })).status).toBe("completed")
           expect(text(yield* tool("shell", { command: "hostname", workdir: "other:/srv" }))).toContain(other!.name)
-          expect(yield* cd(session.id, "box:/tmp")).toBe(JSON.stringify({ cwd: "/tmp", environment: "box" }))
         }),
       ).pipe(Effect.provide(services())),
     180_000,

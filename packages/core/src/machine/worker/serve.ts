@@ -125,7 +125,11 @@ export const make = (
   const earlier = WorkerAdopt.make({
     directory: WorkerPaths.directory(),
     ...(options.version && options.service
-      ? { own: WorkerPaths.files(options.version, options.service).socket, service: options.service }
+      ? {
+          own: WorkerPaths.files(options.version, options.service, options.machine).socket,
+          service: options.service,
+          ...(options.machine === undefined ? {} : { machine: options.machine }),
+        }
       : {}),
     emit,
     changed,
@@ -667,8 +671,9 @@ export const make = (
 }
 
 /**
- * `openforge worker serve --for <service>`: the daemon of this user, release and service. Takes their lock (another
- * daemon holding it means this one is not needed), listens on its socket, serves one link at a time (its service's)
+ * `openforge worker serve --for <service> --machine <name>`: the daemon of this user, release, service and machine.
+ * Takes their lock (another daemon holding it means this one is not needed), listens on its socket, serves one link at
+ * a time (that machine's of its service; another name of the service that reaches this user has a daemon of its own)
  * and exits once it has been idle for `IDLE_EXIT`. It has no terminal: SIGHUP is ignored.
  */
 export const main = async (input: {
@@ -676,7 +681,7 @@ export const main = async (input: {
   readonly service: string
   readonly machine?: string
 }) => {
-  const paths = WorkerPaths.files(input.version, input.service)
+  const paths = WorkerPaths.files(input.version, input.service, input.machine)
   fs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: 0o700 })
   fs.chmodSync(path.dirname(paths.socket), 0o700)
   const lock = await RunnerLock.acquire(paths.lock)

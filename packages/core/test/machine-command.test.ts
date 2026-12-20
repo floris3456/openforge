@@ -341,7 +341,7 @@ describe("machine command", () => {
               .string(
                 ChildProcess.make(
                   "sh",
-                  ["-c", `printf "$OPENFORGE_MACHINE"; while [ ! -e ${go} ]; do sleep 0.02; done; printf -after`],
+                  ["-c", `printf "$OPENFORGE_MACHINE"; while [ ! -e ${go} ]; do sleep 0.02; done; printf %s -after`],
                   { cwd: machine.home },
                 ),
               )

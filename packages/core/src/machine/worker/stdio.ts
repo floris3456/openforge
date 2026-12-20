@@ -11,8 +11,8 @@ const START_DEADLINE = 10_000
 const RETRY = 20
 
 /**
- * `openforge worker stdio --for <service>`: one link's process. Connects its stdin and stdout to the daemon of this
- * release and that service, starting it detached when none answers, and ends when either side does: the daemon, and
+ * `openforge worker stdio --for <service> --machine <name>`: one link's process. Connects its stdin and stdout to the
+ * daemon of this release, that service and that machine, starting it detached when none answers, and ends when either side does: the daemon, and
  * what it runs, outlive it. `self` starts this openforge (`[binary]`, or `[bun, entrypoint]` from source).
  */
 export const main = async (input: {
@@ -22,7 +22,7 @@ export const main = async (input: {
   readonly machine?: string
   readonly self: ReadonlyArray<string>
 }) => {
-  const paths = WorkerPaths.files(input.version, input.service)
+  const paths = WorkerPaths.files(input.version, input.service, input.machine)
   const socket = (await connect(paths.socket)) ?? (await launch(input, paths))
   if (!socket) {
     process.stderr.write(`openforge worker: the daemon did not start; see ${paths.log}\n`)

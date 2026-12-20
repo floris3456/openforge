@@ -6,6 +6,7 @@ import path from "node:path"
 import type { FromWorkerAny, ToWorkerAny } from "../extension.js"
 import type { Hello, ProcessID } from "../wire.js"
 import { WorkerFrames } from "./frames.js"
+import { WorkerPaths } from "./paths.js"
 
 // openforge: the commands an earlier release's daemon still runs for this service. Each release brings its own worker,
 // so after an upgrade the service links to a new daemon while the earlier one runs on with its processes. Asked for
@@ -18,7 +19,10 @@ export type Listed = Hello["processes"][number]
 /** How long an earlier daemon has to say hello once connected. */
 const HELLO_WAIT = 3_000
 
-/** A per-service daemon's socket ends in its service's key (`WorkerPaths.files`): 12 hex characters. */
+/**
+ * A per-service daemon's socket ends in 12 hex characters (`WorkerPaths.files`): its service's key, or after it, its
+ * machine's.
+ */
 const PER_SERVICE = /-[0-9a-f]{12}\.sock$/
 
 interface Relay {
@@ -44,6 +48,8 @@ export interface Options {
   readonly own?: string
   /** This daemon's service: the earlier daemons of the same service are the ones looked through. */
   readonly service?: string
+  /** This daemon's machine in that service: another machine's daemons are never looked through. */
+  readonly machine?: string
   /** Sends a message on this daemon's link. */
   readonly emit: (message: FromWorkerAny) => void
   /** Told whenever whether anything is taken up may have changed. */
@@ -52,8 +58,9 @@ export interface Options {
 
 export interface Interface {
   /**
-   * Takes up those of `ids` an earlier daemon runs: first the same service's, then those of releases before workers
-   * were per service (whose daemon every service of this user shared). Answers what it found, as a hello lists it.
+   * Takes up those of `ids` an earlier daemon runs: first the same machine's, then the same service's from releases
+   * with one daemon per service, then those of releases before workers were per service (whose daemon every service of
+   * this user shared). Answers what it found, as a hello lists it.
    */
   readonly adopt: (ids: ReadonlyArray<ProcessID>) => Promise<ReadonlyArray<Listed>>
   /** Passes a message for a process taken up to the daemon that runs it; false when the message is not for one. */
@@ -79,7 +86,14 @@ export const make = (options: Options): Interface => {
       .filter((name) => name.endsWith(".sock"))
       .map((name) => path.join(options.directory, name))
       .filter((file) => file !== options.own)
-    const same = options.service ? sockets.filter((file) => file.endsWith(`-${options.service}.sock`)) : []
+    // The same machine's first, then those of releases with one daemon per service (whose daemon every machine of
+    // that service shared), then those of releases before workers were per service.
+    const service = options.service
+    const same = service
+      ? [...new Set([WorkerPaths.key(service, options.machine), service])].flatMap((key) =>
+          sockets.filter((file) => file.endsWith(`-${key}.sock`)),
+        )
+      : []
     return [...same, ...sockets.filter((file) => !PER_SERVICE.test(path.basename(file)))]
   }
 

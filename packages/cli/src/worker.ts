@@ -8,9 +8,9 @@ const version =
   typeof OPENCODE_VERSION === "string" ? OPENCODE_VERSION : process.env.OPENFORGE_WORKER_VERSION || "local"
 
 /**
- * `openforge worker stdio --for <service>`: one link to the worker daemon of this release and that service on this
- * machine, started over a machine's command (ssh, docker exec) by an openforge service elsewhere, which names itself.
- * `openforge worker serve --for <service>`: the daemon itself.
+ * `openforge worker stdio --for <service> --machine <name>`: one link to the worker daemon of this release, that service
+ * and that machine of it on this machine, started over a machine's command (ssh, docker exec) by an openforge service elsewhere, which names itself.
+ * `openforge worker serve --for <service> --machine <name>`: the daemon itself.
  */
 export async function run(args: ReadonlyArray<string>) {
   const service = args[1] === "--for" ? args[2] : undefined

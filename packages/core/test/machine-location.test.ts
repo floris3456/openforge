@@ -485,10 +485,10 @@ describe.skipIf(!TestMachine.available)("a command on a machine", () => {
         const result = yield* onMachine(finished(info.id)).pipe(Effect.provide(services(global, database, later)))
         expect(result.done).toMatchObject({ status: "exited", exit: 0 })
         expect(result.lines).toEqual([1, 2, 3, 4, 5, 6].map((n) => `step-${n}`))
-        // Both releases' daemons ran for this service.
+        // Both releases' daemons ran for this machine of the service.
         const daemons = yield* Effect.promise(() => machine!.sh("ls /tmp/openforge-worker-0"))
-        expect(daemons).toMatch(/rel-1-[0-9a-f]{12}\.sock/)
-        expect(daemons).toMatch(/rel-2-[0-9a-f]{12}\.sock/)
+        expect(daemons).toMatch(/rel-1-[0-9a-f]{12}-[0-9a-f]{12}\.sock/)
+        expect(daemons).toMatch(/rel-2-[0-9a-f]{12}-[0-9a-f]{12}\.sock/)
       }),
     180_000,
   )

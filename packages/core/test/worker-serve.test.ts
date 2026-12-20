@@ -754,6 +754,33 @@ describe("a worker taking up an earlier release's commands", () => {
     })
   })
 
+  // Each machine of a service has a daemon of its own (task kt9dnz2bzkz5); releases before had one per service, which
+  // every machine of it shared.
+  test("looks through the same machine's daemon and the service's shared one, never another machine's", async () => {
+    await inFolder(async () => {
+      const mine = await earlier(WorkerPaths.files("1.0.0", SERVICE, "box").socket, ["sh", "-c", "printf mine; sleep 30"])
+      const shared = await earlier(WorkerPaths.files("0.9.0", SERVICE).socket, ["sh", "-c", "printf shared; sleep 30"])
+      const alias = await earlier(WorkerPaths.files("1.0.0", SERVICE, "alias").socket, [
+        "sh",
+        "-c",
+        "printf alias; sleep 30",
+      ])
+      const worker = WorkerServe.make({ version: "2.0.0", service: SERVICE, machine: "box" })
+      const wire = link()
+      const served = worker.connect(wire.end)
+      served.receive({ type: "x-adopt", req: 1, ids: [mine.run, shared.run, alias.run] })
+      const adopted = await wire.until(is("x-adopted", (message) => message.req === 1))
+      expect(adopted.processes.map((listed) => listed.id).toSorted()).toEqual([mine.run, shared.run].toSorted())
+      expect(alias.linked()).toBe(0)
+      served.closed()
+      await worker.stop()
+      for (const daemon of [mine, shared, alias]) {
+        await daemon.worker.stop()
+        daemon.close()
+      }
+    })
+  })
+
   test("tells the service when the earlier daemon goes while it still runs the command", async () => {
     await inFolder(async () => {
       const old = await earlier(WorkerPaths.files("1.0.0", SERVICE).socket, ["sh", "-c", "printf up; sleep 30"])

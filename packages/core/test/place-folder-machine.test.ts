@@ -199,7 +199,17 @@ describe.skipIf(!TestMachine.available)("inside a folder on a machine", () => {
           expect(text(skill)).toContain("Run the deploy script.")
           expect((yield* folder.agent(inside, "reviewer"))?.description).toBe("Reviews a diff.")
 
+          // The person's /ship runs the folder's command, as in a chat started there.
+          yield* sessions.command({ sessionID: session.id, command: "ship", text: "" })
+          const shipped = yield* sessions.inbox(session.id)
+          expect(shipped.some((item) => item.type === "user" && item.payload.text.includes("Ship it."))).toBe(true)
+
           expect(yield* tool("leave", {}, session.id)).toMatchObject({ status: "completed" })
+          // At home the folder's command is not the chat's.
+          const failed = yield* sessions
+            .command({ sessionID: session.id, command: "ship", text: "" })
+            .pipe(Effect.flip)
+          expect(failed).toMatchObject({ _tag: "Command.NotFoundError", command: "ship" })
           const left = yield* readUpdate(yield* folder.load(yield* sessions.place(session.id), session.id), there)
           expect(left.values["core/place-instructions"]).toBeUndefined()
           // At home the folder's skill is not the chat's.

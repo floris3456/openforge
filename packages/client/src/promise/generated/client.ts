@@ -557,7 +557,7 @@ export function make(options: ClientOptions) {
             throw new ClientError("Transport", { cause })
           }
           if (!next.done) requestOptions?.onActivity?.()
-          let text = (carriedReturn ? "\r" : "") + decoder.decode(next.value, { stream: !next.done })
+          let text: string = (carriedReturn ? "\r" : "") + decoder.decode(next.value, { stream: !next.done })
           if (pendingLength + text.length > maxSseEventBytes) throw new ClientError("SseEventTooLarge")
           carriedReturn = !next.done && text.endsWith("\r")
           if (carriedReturn) text = text.slice(0, -1)

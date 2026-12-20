@@ -23,7 +23,13 @@ export interface SyntheticSession<E = never> {
   }) => Effect.Effect<unknown, E>
 }
 
+/** The reply a subagent's step gives, without its `[parent: …]` header, which shows only on its parent's line. */
 export function text(message: SessionMessage.Info | undefined) {
+  return SubagentReply.parse(raw(message)).text || NO_TEXT
+}
+
+/** The reply as the subagent wrote it, its header included. */
+export function raw(message: SessionMessage.Info | undefined) {
   if (message?.type !== "assistant") return NO_TEXT
   return (
     message.content

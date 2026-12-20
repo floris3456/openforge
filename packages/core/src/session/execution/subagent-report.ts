@@ -71,8 +71,7 @@ export const make = (deps: Deps) => {
     const assistant = yield* deps.store.lastAssistantAfter({ sessionID, afterSeq: startedSeq }).pipe(Effect.result)
     if (Result.isFailure(assistant)) return { status: "error", body: assistant.failure.message }
     if (assistant.success !== undefined) {
-      // openforge: the header shows once, on the parent's line, so the report's text goes without it.
-      return { status: "completed", body: SubagentReply.parse(SubagentCompletion.text(assistant.success)).text }
+      return { status: "completed", body: SubagentCompletion.text(assistant.success) }
     }
     // An empty wake or control-only period has no result to report unless a Job promised one.
     if (mode === "background") return { status: "completed", body: SubagentCompletion.NO_TEXT }
@@ -170,7 +169,7 @@ export const make = (deps: Deps) => {
     const reply =
       outcome.type === "succeeded" && initial?.parentID
         ? yield* deps.store.lastAssistantAfter({ sessionID, afterSeq: period?.startedSeq }).pipe(
-            Effect.map((message) => SubagentReply.parse(SubagentCompletion.text(message)).kind),
+            Effect.map((message) => SubagentReply.parse(SubagentCompletion.raw(message)).kind),
             Effect.orElseSucceed(() => undefined),
           )
         : undefined

@@ -214,7 +214,7 @@ const childRunnerModel = SessionRunnerModel.resolved(
     limit: { context: 200_000, output: 32_000 },
   },
 )
-const completionLLM = TestLLM.testLayer({ fallback: TestLLM.text(childText, "completion") })
+const completionLLM = TestLLM.testLayer({ fallback: TestLLM.text(`[parent: done] ${childText}`, "completion") })
 const completionIt = testEffect(
   Layer.merge(
     completionLLM,
@@ -388,13 +388,14 @@ describe("SubagentTool", () => {
           expect(messages).toEqual([
             expect.objectContaining({
               id: marker.notificationID,
-              description: "background review",
+              description: "background review · done",
               text: `<background-result kind="subagent" sessionID="${outputSessionID(result.metadata)}" state="completed" description="background review">\n${childText}\n</background-result>`,
               metadata: {
                 source: "subagent",
                 childID: outputSessionID(result.metadata),
                 agent: "reviewer",
                 state: "completed",
+                reply: "done",
               },
             }),
           ])
@@ -1370,7 +1371,7 @@ describe("SubagentTool", () => {
             `<background-result kind="subagent" sessionID="${childID}" state="completed"`,
           )
           expect(admission?.data.item.payload).toMatchObject({
-            description: "background review",
+            description: "background review · done",
             metadata: {
               source: "subagent",
               childID,
@@ -2306,7 +2307,7 @@ describe("SubagentTool reporting", () => {
     Effect.gen(function* () {
       const fixture = yield* reportingFixture()
       const llm = yield* TestLLM.Test
-      yield* llm.push(TestLLM.text("first answer", "first"))
+      yield* llm.push(TestLLM.text("[parent: done] first answer", "first"))
 
       const first = yield* fixture.call("call-first")
       const childID = outputSessionID(first.metadata)

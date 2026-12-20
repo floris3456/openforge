@@ -104,7 +104,8 @@ export const { use: useSessionTerminals, provider: SessionTerminalsProvider } = 
         const terminal = await client.api.experimental.persistentPty.create({
           sessionID,
           args: [],
-          cwd: session?.location.directory,
+          // openforge: inside a folder on a machine, the terminal opens there (`devbox:/root/x`).
+          cwd: session?.inside ? `${session.inside.machine}:${session.inside.folder}` : session?.location.directory,
           title: "Terminal",
           env: {},
         })

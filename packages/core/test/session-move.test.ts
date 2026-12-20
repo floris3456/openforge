@@ -8,7 +8,6 @@ import { Workspace } from "@opencode/schema/workspace"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
-import { Environment } from "@opencode/core/environment/index"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Instance } from "@opencode/core/instance"
 import { Location } from "@opencode/core/location"
@@ -587,7 +586,7 @@ describe("Session.move", () => {
     ),
   )
 
-  it.effect("drops the working directory a session changed to when it moves", () =>
+  it.effect("goes home from a folder it entered when it moves", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((tmp) =>
         Effect.gen(function* () {
@@ -598,9 +597,9 @@ describe("Session.move", () => {
             location: Location.Ref.make({ directory: destination }),
             metadata: { kept: true },
           })
-          yield* session.setCwd({
+          yield* session.setPlace({
             sessionID: created.id,
-            cwd: { absolute: AbsolutePath.make("/elsewhere"), environment: { id: Environment.ID.make("box") } },
+            inside: { machine: "box", folder: AbsolutePath.make("/elsewhere") },
           })
 
           yield* bus.publish(SessionEvent.Moved, {
@@ -609,30 +608,57 @@ describe("Session.move", () => {
             projectID: Project.ID.global,
           })
 
-          expect(yield* session.cwd(created.id)).toBeUndefined()
+          expect(yield* session.place(created.id)).toBeUndefined()
           expect((yield* session.get(created.id)).metadata).toEqual({ kept: true })
         }),
       ),
     ),
   )
 
-  it.effect("moves a session on a machine back to a folder on this computer named local:", () =>
+  // Workspace spec `docs/specs/enter-remote-folder.md`, section 10: a chat's place is a home. One an earlier release
+  // placed on a machine moves to a home by this computer's path and is inside its old folder there, so it goes on where
+  // it was; no chat moves to a folder on a machine, nor starts in one.
+  it.effect("moves a chat an earlier release placed on a machine to a home, inside its old folder", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((tmp) =>
         Effect.gen(function* () {
           const session = yield* Session.Service
           const bus = yield* Bus.Service
-          const here = AbsolutePath.make(tmp.path)
-          const created = yield* session.create({ location: Location.Ref.make({ directory: here }) })
+          const home = AbsolutePath.make(tmp.path)
+          const created = yield* session.create({ location: Location.Ref.make({ directory: home }) })
+          // As an earlier release placed it.
           yield* bus.publish(SessionEvent.Moved, {
             sessionID: created.id,
             location: Location.Ref.make({ directory: AbsolutePath.make("box:/work") }),
             projectID: Project.ID.global,
           })
 
-          yield* session.move({ sessionID: created.id, directory: AbsolutePath.make(`local:${tmp.path}`) })
+          yield* session.move({ sessionID: created.id, directory: home })
 
-          expect((yield* session.get(created.id)).location.directory).toBe(here)
+          expect((yield* session.get(created.id)).location.directory).toBe(home)
+          expect(yield* session.place(created.id)).toEqual({ machine: "box", folder: AbsolutePath.make("/work") })
+        }),
+      ),
+    ),
+  )
+
+  it.effect("moves no chat to a folder on a machine, and starts none there", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const created = yield* session.create({ location: Location.Ref.make({ directory: AbsolutePath.make(tmp.path) }) })
+          const words =
+            "A chat's place is a home on this computer, not box:/work. Start or move it at a home, then enter box:/work from there."
+
+          const moved = yield* Effect.flip(session.move({ sessionID: created.id, directory: AbsolutePath.make("box:/work") }))
+          expect(moved).toMatchObject({ _tag: "Session.HomeRequiredError", message: words })
+          expect((yield* session.get(created.id)).location.directory).toBe(AbsolutePath.make(tmp.path))
+
+          const started = yield* Effect.flip(
+            session.create({ location: Location.Ref.make({ directory: AbsolutePath.make("box:/work") }) }),
+          )
+          expect(started).toMatchObject({ _tag: "Session.HomeRequiredError", message: words })
         }),
       ),
     ),

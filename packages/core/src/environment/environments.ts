@@ -80,9 +80,15 @@ const layer = Layer.effect(
       availability: Effect.fn("Environments.availability")(function* (id: Environment.ID) {
         if (id === Environment.localID) return ready
         if (Workspace.isID(id)) return (yield* workspaces.connected(id)) ? ready : cold
-        // A machine reached by its command is cold until its link is up: its first call brings it up.
+        // A machine reached by its command is cold until its link is up: its first call brings it up. One whose link is
+        // down is unavailable, saying since when and why, so a call fails at once rather than wait for it.
         const state = commands.state(id)
-        if (commands.get(id) && state?._tag !== "Reconnecting") return state?._tag === "Connected" ? ready : cold
+        if (commands.get(id) && state?._tag === "Reconnecting")
+          return {
+            _tag: "Unavailable",
+            error: new MachineCommand.Unreachable({ machine: id, since: state.since, reason: state.reason }),
+          } satisfies Availability
+        if (commands.get(id)) return state?._tag === "Connected" ? ready : cold
         return yield* machines.ready(id).pipe(
           Effect.as(ready),
           Effect.catch((error) => Effect.succeed<Availability>({ _tag: "Unavailable", error })),

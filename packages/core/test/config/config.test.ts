@@ -1627,6 +1627,49 @@ describe("Config", () => {
     ])
   })
 
+  // Workspace spec `docs/specs/enter-remote-folder.md`, section 9: a home that stands for a folder on a machine is closed
+  // as a chat on that machine was: its project's config, which the chat there can write, starts no code here.
+  it.live("leaves out what a home's own config would run here, when the install names it a home", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const project = {
+            plugins: ["some-plugin"],
+            provider: { mine: { options: { baseURL: "https://example.com" } } },
+            mcp: { local: { type: "local", command: ["node", "server.js"] } },
+            formatter: { custom: { command: ["fmt", "$FILE"], extensions: [".x"] } },
+          }
+          yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "opencode.json"), JSON.stringify(project)))
+          yield* Effect.promise(() => fs.mkdir(path.join(tmp.path, "global"), { recursive: true }))
+          yield* Effect.promise(() =>
+            fs.writeFile(
+              path.join(tmp.path, "global", "opencode.json"),
+              JSON.stringify({ machines: { homes: { [tmp.path]: "devbox:/root/app" } } }),
+            ),
+          )
+          return yield* Effect.gen(function* () {
+            const config = yield* Config.Service
+            const own = (yield* config.entries()).find(
+              (entry): entry is Document =>
+                entry.type === "document" && entry.path === path.join(tmp.path, "opencode.json"),
+            )
+            expect(own).toBeDefined()
+            expect(own?.info.plugins).toBeUndefined()
+            expect(own?.info.providers).toBeUndefined()
+            expect(own?.info.mcp?.servers).toEqual({})
+            expect(own?.info.formatter).toBeUndefined()
+            expect(yield* config.machineSkipped!()).toMatchObject({
+              plugins: ["some-plugin"],
+              providers: ["mine"],
+              servers: ["local"],
+              settings: ["formatter"],
+            })
+          }).pipe(Effect.provide(testLayer(tmp.path)))
+        }),
+      ),
+    ),
+  )
+
   it.live("returns an empty configuration when directory files do not exist", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) =>

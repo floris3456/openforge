@@ -15,6 +15,7 @@ import { Permission } from "./permission.js"
 import { TokenUsage } from "./token-usage.js"
 import { Revert } from "./session-revert.js"
 import { SessionFork } from "./session-fork.js"
+import { SessionPlace } from "./session-place.js"
 
 export const ID = SessionID
 export type ID = SessionID
@@ -58,6 +59,8 @@ export const Info = Schema.Struct({
   title: Schema.String.pipe(optional),
   location: Location.Ref,
   subpath: RelativePath.pipe(optional),
+  /** openforge: the folder on a machine the chat has entered; absent while it is home, in its Location. */
+  inside: SessionPlace.Inside.pipe(optional),
   metadata: Metadata.pipe(optional),
   /** Evaluated after the agent's rules; the last matching rule wins. */
   permissions: Permission.Ruleset.pipe(optional),

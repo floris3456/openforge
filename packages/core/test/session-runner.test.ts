@@ -83,6 +83,7 @@ import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { ReferenceInstructions } from "@opencode/core/reference/instructions"
 import { McpInstructions } from "@opencode/core/mcp/instructions"
 import { SessionSystemPrompt } from "@opencode/core/session/system-prompt"
+import { SessionPlaceInstructions } from "@opencode/core/session/place-instructions"
 import { ID, Model } from "@opencode/core/model"
 import { Location } from "@opencode/core/location"
 import { Provider } from "@opencode/core/provider"
@@ -278,6 +279,8 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
     systemUnavailable: false,
     systemLoadHook: Effect.void,
     activationHook: Effect.void,
+    /** What the echo tool does as it runs, such as entering a folder as the enter tool does. */
+    echoHook: Effect.void as Effect.Effect<void>,
     skillBaselines: new Map<Agent.ID, string>(),
     authorizations: new Array<Tool.Context>(),
     executions: new Array<string>(),
@@ -359,6 +362,7 @@ const layer = Layer.unwrap(
                 Effect.gen(function* () {
                   state.authorizations.push(context)
                   state.executions.push(text)
+                  yield* state.echoHook
                   yield* state.awaitToolBarrier
                   return { output: { text }, content: text }
                 }),
@@ -470,6 +474,24 @@ const layer = Layer.unwrap(
         )
       },
     })
+    // The folder a chat entered: its instructions by where it is (workspace spec `docs/specs/enter-remote-folder.md`).
+    const placeInstructions = Layer.mock(SessionPlaceInstructions.Service, {
+      load: (inside) =>
+        Effect.succeed(
+          Instructions.make({
+            key: Instructions.Key.make("core/place-instructions"),
+            codec: Schema.toCodecJson(Schema.String),
+            read: Effect.succeed(
+              inside ? `Inside ${inside.machine}:${inside.folder}: its rules.` : Instructions.removed,
+            ),
+            render: {
+              initial: String,
+              changed: (_previous, current) => current,
+              removed: () => "Home again: the folder's rules no longer apply.",
+            },
+          }),
+        ),
+    })
     const referenceInstructions = Layer.mock(ReferenceInstructions.Service, {
       load: () => Effect.succeed(Instructions.empty),
     })
@@ -501,6 +523,7 @@ const layer = Layer.unwrap(
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
       SkillInstructions.node.replace(skillInstructions),
       ReferenceInstructions.node.replace(referenceInstructions),
+      SessionPlaceInstructions.node.replace(placeInstructions),
       Permission.node.replace(permission),
       Config.node.replace(config),
       PluginSupervisor.node.replace(Layer.empty),
@@ -1715,6 +1738,75 @@ describe("SessionRunnerLLM", () => {
       { role: "user", content: [{ type: "text", text: "Second" }] },
     ])
     expect(yield* s.messages).toHaveLength(2)
+  })
+
+  scenario(
+    "keeps the system prompt's bytes through an enter and a leave; the folder's instructions come and go as updates",
+    function* (s) {
+      yield* s.runPrompt("At home")
+      yield* s.session.setPlace({ sessionID, inside: { machine: "devbox", folder: AbsolutePath.make("/root/app") } })
+      yield* s.runPrompt("Inside")
+      yield* s.session.setPlace({ sessionID, inside: undefined })
+      yield* s.runPrompt("Home again")
+
+      expect(s.requests).toHaveLength(3)
+      const system = s.requests.map((request) => JSON.stringify(request.system))
+      expect(system[0]).not.toContain("its rules")
+      expect(system[1]).toBe(system[0]!)
+      expect(system[2]).toBe(system[0]!)
+      const told = (request: LLMRequest) => [...userTexts(request), ...systemTexts(request)].join("\n")
+      expect(told(s.requests[1]!)).toContain("Inside devbox:/root/app: its rules.")
+      expect(told(s.requests[2]!)).toContain("Home again: the folder's rules no longer apply.")
+    },
+  )
+
+  // Spec section 4: the folder's instructions arrive after the enter result and are withdrawn after the leave result, for
+  // the person's command (his message) and the agent's tool (its result) alike; the stored order is what the model reads.
+  // The session's messages come newest first.
+  const storedOrder = (messages: readonly SessionMessage.Info[]) =>
+    [...messages].reverse().flatMap((message) => {
+      if (message.type === "user") return [`user: ${message.text.split("\n")[0]}`]
+      if (message.type === "system") return [`update: ${message.text.split("\n")[0]}`]
+      if (message.type === "assistant")
+        return message.content.flatMap((part) => (part.type === "tool" ? [`tool: ${part.name}`] : []))
+      return []
+    })
+
+  scenario("the person's enter and leave: his message first, the folder's instructions after it", function* (s) {
+    yield* s.runPrompt("At home")
+    const inside = { machine: "devbox", folder: AbsolutePath.make("/root/app") }
+    // His message carries where it takes the chat, as Session.enter and Session.leave write it.
+    const say = (text: string, place: { inside?: typeof inside }) =>
+      s.session
+        .prompt({ sessionID, text, metadata: { [SessionInbox.PLACE]: place }, resume: false })
+        .pipe(Effect.andThen(s.resume))
+    yield* say("/enter devbox:/root/app\n\nEntered devbox:/root/app.", { inside })
+    expect((yield* s.session.get(sessionID)).inside).toEqual(inside)
+    yield* say("/leave\n\nLeft devbox:/root/app.", {})
+    expect((yield* s.session.get(sessionID)).inside).toBeUndefined()
+
+    expect(storedOrder(yield* s.messages)).toEqual([
+      "user: At home",
+      "user: /enter devbox:/root/app",
+      "update: Inside devbox:/root/app: its rules.",
+      "user: /leave",
+      "update: Home again: the folder's rules no longer apply.",
+    ])
+  })
+
+  scenario("the agent's enter: its result first, the folder's instructions after it", function* (s) {
+    s.echoHook = s.session
+      .setPlace({ sessionID, inside: { machine: "devbox", folder: AbsolutePath.make("/root/app") } })
+      .pipe(Effect.orDie)
+    yield* s.admit("Enter the folder")
+    yield* s.llm.push(TestLLM.toolCall("call-enter", "echo", { text: "entered" }), TestLLM.text("Inside", "text-in"))
+    yield* s.resume
+
+    expect(storedOrder(yield* s.messages)).toEqual([
+      "user: Enter the folder",
+      "tool: echo",
+      "update: Inside devbox:/root/app: its rules.",
+    ])
   })
 
   scenario("marks the initial instruction sync as baseline metadata", function* (s) {

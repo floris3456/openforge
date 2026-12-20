@@ -11,6 +11,10 @@ import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Config } from "../config.js"
 import { Location } from "../location.js"
+import { MachinePlacePath } from "../machine/place-path.js"
+import { MachineServerAccess } from "../machine/server-access.js"
+import fs from "node:fs"
+import path from "node:path"
 
 /** The process a shell command runs as: what the runner executes, unchanged. */
 export type Command = {
@@ -25,7 +29,13 @@ export type Wrapped = Command & {
 }
 
 /** How an agent's commands run here; the shell tool tells the model. A workspace's commands are never confined. */
-export type Confinement = Sandbox.Decision
+export type Confinement = Sandbox.Decision & {
+  /**
+   * openforge: no command leaves it (`sandbox: false`), at a home that stands for a folder on a machine (workspace spec
+   * `docs/specs/enter-remote-folder.md`, section 9).
+   */
+  readonly sealed?: boolean
+}
 
 export interface Interface {
   /** How the commands of `agent` are confined, worked out once per change of the config or the agent. */
@@ -77,23 +87,41 @@ const sandboxed = (options: Options) =>
       const global = yield* Global.Service
       const bus = yield* Bus.Service
       const ref = Location.ref(location)
-      const resolve = (entries: readonly Entry[], agent: Agent.Info | undefined, env?: Command["env"]) =>
-        Sandbox.resolve(
-          Sandbox.merge(
-            ...entries.flatMap((entry) => (entry.type === "document" ? [entry.info.sandbox] : [])),
-            agent?.sandbox,
-          ),
-          {
-            directory: location.directory,
-            worktree: location.project.directory,
-            home: global.home,
-            data: global.data,
-            state: global.state,
-            config: global.config,
-            ...(options.database ? { database: options.database } : {}),
-            ...(env ? { env } : {}),
-          },
+      // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 9): at a home that stands for a folder on
+      // a machine, the install's own sandbox settings alone hold, no command leaves the sandbox, none runs where it
+      // can't be sandboxed, and openforge's own folders and the rest of the user's home folder can't be read.
+      const context = (env?: Command["env"]) => ({
+        directory: location.directory,
+        worktree: location.project.directory,
+        home: global.home,
+        data: global.data,
+        state: global.state,
+        config: global.config,
+        ...(options.database ? { database: options.database } : {}),
+        ...(env ? { env } : {}),
+      })
+      const standsFor = (entries: readonly Entry[]) =>
+        location.machine !== undefined || MachineServerAccess.open(entries, global)
+          ? undefined
+          : MachineServerAccess.home(entries, global, location.directory)
+      const resolve = (entries: readonly Entry[], agent: Agent.Info | undefined, env?: Command["env"]) => {
+        const home = standsFor(entries)
+        const folders = MachineServerAccess.installed(global)
+        const settings = home ? entries.filter((entry) => MachineServerAccess.own(entry, folders)) : entries
+        const merged = Sandbox.merge(
+          ...settings.flatMap((entry) => (entry.type === "document" ? [entry.info.sandbox] : [])),
+          home ? undefined : agent?.sandbox,
         )
+        if (!home) return Sandbox.resolve(merged, context(env))
+        const policy = Sandbox.resolve(
+          { ...merged, mode: merged?.mode === "read" ? "read" : "write", required: true },
+          context(env),
+        )
+        return {
+          ...policy,
+          denyRead: [...new Set([...policy.denyRead, ...closed(global, [location.directory, ...policy.write])])],
+        }
+      }
       // The config's documents and an agent are new objects after a change, so a confinement worked out from the
       // same ones still holds.
       const confined = new Map<
@@ -112,14 +140,17 @@ const sandboxed = (options: Options) =>
           const agent = yield* agents.get(id)
           const known = confined.get(id)
           if (known?.entries === entries && known.agent === agent) return known.confinement
-          const confinement = Sandbox.decide(resolve(entries, agent), options.machine)
+          const decision = Sandbox.decide(resolve(entries, agent), options.machine)
+          const confinement = standsFor(entries) ? { ...decision, sealed: true } : decision
           confined.set(id, { entries, agent, confinement })
           return confinement
         }),
         wrap: Effect.fn("ShellWrap.wrap")(function* (command, context) {
-          if (context.agent === undefined || context.unsandboxed || location.workspaceID !== undefined) return command
+          if (context.agent === undefined || location.workspaceID !== undefined) return command
+          const entries = yield* config.entries()
+          if (context.unsandboxed && !standsFor(entries)) return command
           const agent = yield* agents.get(context.agent)
-          const policy = resolve(yield* config.entries(), agent, command.env)
+          const policy = resolve(entries, agent, command.env)
           const wrapped = Sandbox.wrap(policy, command.argv, options.self, options.machine)
           if (wrapped.type === "refuse")
             return yield* new AppProcess.AppProcessError({
@@ -141,6 +172,28 @@ const sandboxed = (options: Options) =>
       })
     }),
   )
+
+/**
+ * What a command at a home that stands for a folder on a machine may not read: openforge's own folders, and everything
+ * in the user's home folder but the folders on the way to `keep` (the home itself, the temp and cache folders).
+ */
+const closed = (global: Global.Interface, keep: readonly string[]) => {
+  const kept = keep.map((folder) => path.resolve(folder))
+  const leads = (folder: string) => kept.some((item) => item === folder || item.startsWith(folder + path.sep))
+  const visit = (folder: string): string[] =>
+    readdir(folder).flatMap((name) => {
+      const full = path.join(folder, name)
+      if (kept.includes(full)) return []
+      return leads(full) ? visit(full) : [full]
+    })
+  const own = MachinePlacePath.roots(global).filter((root) => !leads(path.resolve(root)))
+  return [...own, ...(leads(path.resolve(global.home)) ? visit(path.resolve(global.home)) : [global.home])]
+}
+
+const readdir = (folder: string) => {
+  const found = fs.statSync(folder, { throwIfNoEntry: false })
+  return found?.isDirectory() ? fs.readdirSync(folder) : []
+}
 
 export const configured = (options: Options) =>
   makeLocationNode({

@@ -133,12 +133,18 @@ const harness = (machine?: Sandbox.Availability) =>
 const withChat = <A, E, R>(
   config: Record<string, unknown>,
   body: (registry: Tool.Interface, chat: string) => Effect.Effect<A, E, R>,
+  install?: (chat: string) => Record<string, unknown>,
 ) =>
   Effect.acquireUseRelease(
     Effect.promise(() => tmpdir()),
     (tmp) =>
       Effect.gen(function* () {
         fs.writeFileSync(path.join(tmp.path, "opencode.json"), JSON.stringify(config))
+        if (install) {
+          const global = yield* Global.Service
+          fs.mkdirSync(global.config, { recursive: true })
+          fs.writeFileSync(path.join(global.config, "opencode.json"), JSON.stringify(install(tmp.path)))
+        }
         const sessions = yield* Session.Service
         const location = Location.Ref.make({ directory: AbsolutePath.make(tmp.path) })
         yield* sessions.create({
@@ -295,6 +301,49 @@ describe("the agent's shell commands in the sandbox", () => {
             false,
           ])
         }),
+      )
+    }),
+  )
+
+  // Workspace spec `docs/specs/enter-remote-folder.md`, section 9: at a home that stands for a folder on a machine, the
+  // service's computer stays closed to the agent's commands as it was to a chat on that machine.
+  sandboxed("at a home that stands for a folder on a machine, nothing reads openforge's folders or leaves the sandbox", () =>
+    Effect.gen(function* () {
+      const global = yield* Global.Service
+      fs.mkdirSync(global.data, { recursive: true })
+      const secret = path.join(global.data, "secret.txt")
+      fs.writeFileSync(secret, "secret\n")
+      const homes = (chat: string) => ({ machines: { homes: { [fs.realpathSync(chat)]: "devbox:/root/app" } } })
+      // The home's own config can't open it.
+      yield* withChat(
+        { sandbox: { mode: "off" } },
+        (registry) =>
+          Effect.gen(function* () {
+            const read = yield* executeTool(registry, call({ command: `cat '${secret}'` }))
+            expect(text(read)).not.toContain("secret\n")
+            expect(read).toMatchObject({ status: "completed", metadata: { exit: 1 } })
+            const target = path.join(outside(), "escaped")
+            const out = yield* executeTool(registry, call({ command: `touch '${target}'`, sandbox: false }))
+            expect(out.status).toBe("error")
+            expect(JSON.stringify(out)).toContain("can't leave the sandbox")
+            const offer = yield* offered(registry)
+            expect(offer.description).toContain("This chat's commands can't leave the sandbox.")
+            expect(offer.input).not.toHaveProperty("properties.sandbox")
+            expect(fs.existsSync(target)).toBe(false)
+            const inside = yield* executeTool(registry, call({ command: "touch inside" }))
+            expect(inside).toMatchObject({ status: "completed", metadata: { exit: 0 } })
+          }),
+        homes,
+      )
+      // Opened by the install, it reads as any chat's commands do.
+      yield* withChat(
+        {},
+        (registry) =>
+          Effect.gen(function* () {
+            const read = yield* executeTool(registry, call({ command: `cat '${secret}'` }))
+            expect(text(read)).toContain("secret")
+          }),
+        (chat) => ({ machines: { ...homes(chat).machines, server_access: true } }),
       )
     }),
   )

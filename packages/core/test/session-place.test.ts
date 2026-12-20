@@ -1,6 +1,7 @@
+import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
 import { eq } from "drizzle-orm"
-import { Effect, Fiber, Layer } from "effect"
+import { Effect, Fiber, Layer, Stream } from "effect"
 import type { ChildProcess } from "effect/process"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Agent } from "@opencode/core/agent"
@@ -20,6 +21,7 @@ import { Job } from "@opencode/core/job"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Machines } from "@opencode/core/machine/machines"
+import { MachineCommand } from "@opencode/core/machine/command"
 import { Permission } from "@opencode/core/permission"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -28,7 +30,9 @@ import { ProjectTable } from "@opencode/core/project/sql"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
-import { SessionCwd } from "@opencode/core/session/cwd"
+import { SessionPlace } from "@opencode/core/session/place"
+import { SessionPlaceStore } from "@opencode/core/session/place-store"
+import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { fromRow } from "@opencode/core/session/info"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
@@ -40,9 +44,11 @@ import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Skill } from "@opencode/core/skill"
 import { Tool } from "@opencode/core/tool"
+import { ToolOutput } from "@opencode/core/tool-output"
 import { ReadTool } from "@opencode/core/tool/plugin/read"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { WriteTool } from "@opencode/core/tool/plugin/write"
+import { Tool as ToolSchema } from "@opencode/schema/tool"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
@@ -81,70 +87,134 @@ const state = testEffect(
 )
 
 const local = Location.Ref.make({ directory: AbsolutePath.make("/project") })
-const gpu = Environment.ID.make("gpu")
-const gpuCwd = { absolute: AbsolutePath.make("/work/app"), environment: { id: gpu } }
-const otherGpuCwd = { absolute: AbsolutePath.make("/work/other"), environment: { id: gpu } }
+const gpuInside = { machine: "gpu", folder: AbsolutePath.make("/work/app") }
+const otherGpuInside = {
+  machine: "gpu",
+  folder: AbsolutePath.make("/work/other"),
+  project: { id: "p1", name: "Other" },
+}
 
-describe("Session cwd", () => {
-  state.effect("creates a session with a cwd and leaves Session.Info metadata clean", () =>
+describe("Session place", () => {
+  state.effect("creates a session inside a folder and leaves Session.Info metadata clean", () =>
     Effect.gen(function* () {
       const sessions = yield* Session.Service
-      const created = yield* sessions.create({ location: local, cwd: gpuCwd })
+      const created = yield* sessions.create({ location: local, inside: gpuInside })
 
-      expect(yield* sessions.cwd(created.id)).toEqual(gpuCwd)
-      expect(created.metadata).toBeUndefined()
+      expect(yield* sessions.place(created.id)).toEqual(gpuInside)
+      expect((yield* sessions.get(created.id)).inside).toEqual(gpuInside)
       expect((yield* sessions.get(created.id)).metadata).toBeUndefined()
     }),
   )
 
-  state.effect("sets and clears a session's cwd", () =>
+  state.effect("enters and leaves through session.place.updated, which the log records", () =>
     Effect.gen(function* () {
       const sessions = yield* Session.Service
       const created = yield* sessions.create({ location: local })
-      expect(yield* sessions.cwd(created.id)).toBeUndefined()
+      expect(yield* sessions.place(created.id)).toBeUndefined()
 
-      yield* sessions.setCwd({ sessionID: created.id, cwd: gpuCwd })
-      expect(yield* sessions.cwd(created.id)).toEqual(gpuCwd)
+      yield* sessions.setPlace({ sessionID: created.id, inside: otherGpuInside })
+      expect(yield* sessions.place(created.id)).toEqual(otherGpuInside)
+      yield* sessions.setPlace({ sessionID: created.id, inside: undefined })
+      expect(yield* sessions.place(created.id)).toBeUndefined()
+      // Leaving while home changes nothing and says nothing.
+      yield* sessions.setPlace({ sessionID: created.id, inside: undefined })
 
-      yield* sessions.setCwd({ sessionID: created.id, cwd: undefined })
-      expect(yield* sessions.cwd(created.id)).toBeUndefined()
+      const log = yield* Stream.runCollect(sessions.log({ sessionID: created.id }))
+      expect(
+        Array.from(log).flatMap((item) => (item.type === SessionEvent.PlaceUpdated.type ? [item.data] : [])),
+      ).toEqual([{ sessionID: created.id, inside: otherGpuInside }, { sessionID: created.id }])
     }),
   )
 
-  state.effect("lets a child inherit its parent's cwd, and overrides it when given one", () =>
+  state.effect("starts a child where its parent is, or where it is told", () =>
     Effect.gen(function* () {
       const sessions = yield* Session.Service
-      const parent = yield* sessions.create({ location: local, cwd: gpuCwd })
+      const parent = yield* sessions.create({ location: local, inside: gpuInside })
       const inheriting = yield* sessions.create({ parentID: parent.id })
-      const overriding = yield* sessions.create({ parentID: parent.id, cwd: otherGpuCwd })
+      const overriding = yield* sessions.create({ parentID: parent.id, inside: otherGpuInside })
 
-      expect(yield* sessions.cwd(inheriting.id)).toEqual(gpuCwd)
-      expect(yield* sessions.cwd(overriding.id)).toEqual(otherGpuCwd)
-      // Inheritance is a fact at creation; the parent does not remain a later source of truth.
-      yield* sessions.setCwd({ sessionID: parent.id, cwd: undefined })
-      expect(yield* sessions.cwd(inheriting.id)).toEqual(gpuCwd)
+      expect(yield* sessions.place(inheriting.id)).toEqual(gpuInside)
+      expect(yield* sessions.place(overriding.id)).toEqual(otherGpuInside)
+      // The child's place is its own from then on: the parent leaving doesn't move it.
+      yield* sessions.setPlace({ sessionID: parent.id, inside: undefined })
+      expect(yield* sessions.place(inheriting.id)).toEqual(gpuInside)
     }),
   )
 
-  state.effect("keeps experimental cwd isolated from caller metadata updates", () =>
+  state.effect("keeps the place out of reach of metadata updates, and drops the retired cd key", () =>
     Effect.gen(function* () {
       const sessions = yield* Session.Service
-      const created = yield* sessions.create({ location: local, cwd: gpuCwd, metadata: { source: "test" } })
-      expect(yield* sessions.cwd(created.id)).toEqual(gpuCwd)
+      const created = yield* sessions.create({ location: local, inside: gpuInside, metadata: { source: "test" } })
       expect(created.metadata).toEqual({ source: "test" })
 
       yield* sessions.setMetadata({
         sessionID: created.id,
-        metadata: { source: "updated", $opencode_experimental_cwd: otherGpuCwd },
+        metadata: { source: "updated", $openforge_inside: otherGpuInside, $opencode_experimental_cwd: {} },
       })
-      const afterMeta = yield* sessions.get(created.id)
-      expect(yield* sessions.cwd(created.id)).toEqual(gpuCwd)
-      expect(afterMeta.metadata).toEqual({ source: "updated" })
+      expect(yield* sessions.place(created.id)).toEqual(gpuInside)
+      expect((yield* sessions.get(created.id)).metadata).toEqual({ source: "updated" })
 
-      yield* sessions.setCwd({ sessionID: created.id, cwd: undefined })
-      const cleared = yield* sessions.get(created.id)
-      expect(yield* sessions.cwd(created.id)).toBeUndefined()
-      expect(cleared.metadata).toEqual({ source: "updated" })
+      yield* sessions.setPlace({ sessionID: created.id, inside: undefined })
+      expect((yield* sessions.get(created.id)).metadata).toEqual({ source: "updated" })
+    }),
+  )
+})
+
+// Spec section 6 and 7: every result inside starts with the machine's name, and a machine that is down says so in the
+// spec's words; nothing marks a result at home.
+describe("the mark on results inside", () => {
+  const inside = {
+    absolute: AbsolutePath.make("/work/app"),
+    environment: Environment.unavailable(Environment.ID.make("devbox"), new Error("unused")),
+    inside: { machine: "devbox", folder: AbsolutePath.make("/work/app") },
+  }
+  const done = Effect.succeed({ content: [{ type: "text" as const, text: "a\nb" }] })
+
+  state.effect("marks the first line inside, and nothing at home", () =>
+    Effect.gen(function* () {
+      expect((yield* SessionPlace.mark(inside)(done)).content).toEqual([{ type: "text", text: "[devbox]\na\nb" }])
+      expect((yield* SessionPlace.mark(undefined)(done)).content).toEqual([{ type: "text", text: "a\nb" }])
+      const picture = Effect.succeed({ content: [{ type: "file" as const, uri: "x", mime: "image/png" }] })
+      expect((yield* SessionPlace.mark(inside)(picture)).content[0]).toEqual({ type: "text", text: "[devbox]" })
+    }),
+  )
+
+  // Spec section 8: the TUI tags a call made inside with its machine, from the result's metadata, not its text.
+  state.effect("names the machine in a result's metadata inside, and nothing at home", () =>
+    Effect.gen(function* () {
+      const kept = Effect.succeed({ content: [{ type: "text" as const, text: "a" }], metadata: { exit: 0 } })
+      expect((yield* SessionPlace.mark(inside)(kept)).metadata).toEqual({ exit: 0, place: "devbox" })
+      expect((yield* SessionPlace.mark(undefined)(kept)).metadata).toEqual({ exit: 0 })
+      const failed = yield* SessionPlace.mark(inside)(
+        Effect.fail(new ToolSchema.Error({ message: "nope", metadata: { exit: 1 } })),
+      ).pipe(Effect.flip)
+      expect(failed.metadata).toEqual({ exit: 1, place: "devbox" })
+    }),
+  )
+
+  state.effect("says a machine that is down can't be reached, nothing ran, and to leave", () =>
+    Effect.gen(function* () {
+      const since = new Date(2026, 11, 20, 17, 40).getTime()
+      const down = new MachineCommand.Unreachable({
+        machine: Environment.ID.make("devbox"),
+        since,
+        reason: "ssh: connection refused",
+      })
+      const failed = Effect.fail(
+        new ToolSchema.Error({
+          message: "Unable to read x",
+          error: new Environment.Failed({ path: "x", cause: down }),
+        }),
+      )
+      const error = yield* SessionPlace.mark(inside)(failed).pipe(Effect.flip)
+      expect(error.message).toBe(
+        `[devbox]\ndevbox can't be reached since ${MachineCommand.zoned(since)} (ssh: connection refused). Nothing ran. Leave to keep working at home.`,
+      )
+      expect(MachineCommand.zoned(since)).toMatch(/^17:40 \S+$/)
+      const other = yield* SessionPlace.mark(inside)(Effect.fail(new ToolSchema.Error({ message: "nope" }))).pipe(
+        Effect.flip,
+      )
+      expect(other.message).toBe("[devbox]\nnope")
     }),
   )
 })
@@ -152,7 +222,7 @@ describe("Session cwd", () => {
 const sessionID = Session.ID.make("ses_session_cwd_test")
 
 const toolPlugins = makeLocationNode({
-  name: "test/session-cwd-tools",
+  name: "test/session-place-tools",
   layer: Layer.effectDiscard(
     Effect.all(
       [registerToolPlugin(ReadTool.Plugin), registerToolPlugin(WriteTool.Plugin), registerToolPlugin(ShellTool.Plugin)],
@@ -218,6 +288,7 @@ const graph = (fixture: Fixture, realPermissions = false) =>
       Machines.node,
       PluginHooks.node,
       ShellSelect.node,
+      ToolOutput.node,
     ]),
     [
       Location.node.replace(
@@ -277,10 +348,7 @@ const text = (value: Uint8Array) => new TextDecoder().decode(value)
 const bytes = (value: string) => new TextEncoder().encode(value)
 const external = (items: Permission.AssertInput[]) => items.filter((item) => item.action === "external_directory")
 
-const withSessionRow = (
-  directory: string,
-  cwd?: { readonly absolute: AbsolutePath; readonly environment: { id: Environment.ID } },
-) =>
+const withSessionRow = (directory: string, inside?: SessionPlace.Inside) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     yield* database.db
@@ -294,7 +362,7 @@ const withSessionRow = (
         id: sessionID,
         project_id: Project.ID.global,
         directory,
-        metadata: SessionCwd.writeStored(undefined, cwd),
+        metadata: SessionPlaceStore.writeStored(undefined, inside),
         slug: "test",
         version: "test",
         agent: toolIdentity.agent,
@@ -303,7 +371,7 @@ const withSessionRow = (
       .pipe(Effect.orDie)
     const agents = yield* Agent.Service
     yield* agents.transform((editor) => editor.update(toolIdentity.agent, () => {}))
-    // The row as the runner loads it, so projection of the cwd column is part of the test.
+    // The row as the runner loads it, so reading the place back from it is part of the test.
     const row = yield* database.db
       .select()
       .from(SessionTable)
@@ -313,24 +381,24 @@ const withSessionRow = (
     return fromRow(row!)
   })
 
-/** What the runner binds to a step: the cwd's place, or nothing when the Session has none or machines are off. */
-const currentCwd = (session: Session.Info) => SessionCwd.current(session.id)
+/** What the runner binds to a step: the entered folder, or nothing while the Session is home or machines are off. */
+const current = (session: Session.Info) => SessionPlace.current(session.id)
 
 const on = testEffect(Layer.succeed(Flag.Overrides, "machines"))
 const off = testEffect(Layer.succeed(Flag.Overrides, "-machines"))
 
-on.live("resolves bare reads and writes inside a paired machine's cwd", () =>
+on.live("resolves bare reads and writes inside an entered folder on a machine", () =>
   withTempDir((tmp) => {
     const tools = fixture(tmp.path)
     return Effect.gen(function* () {
-      const session = yield* withSessionRow(tmp.path, gpuCwd)
+      const session = yield* withSessionRow(tmp.path, gpuInside)
       const machines = yield* Machines.Service
       const { id } = yield* connected(machines, "gpu")
       const machine = yield* machines.get(id)
       yield* machine.files.mkdir("/work/app/src")
       yield* machine.files.write("/work/app/src/a.txt", bytes("before\n"))
       const registry = yield* Tool.Service
-      const cwd = yield* currentCwd(session)
+      const cwd = yield* current(session)
       expect(cwd).toMatchObject({ absolute: "/work/app", environment: { id: "gpu" } })
       const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(Effect.provideService(Environment.CurrentWorkingDirectory, cwd))
@@ -348,18 +416,18 @@ on.live("resolves bare reads and writes inside a paired machine's cwd", () =>
   }),
 )
 
-on.live("runs a bare command on the machine cwd, and an explicit workdir overrides it", () =>
+on.live("runs a bare command in the entered folder, and an explicit workdir overrides it", () =>
   withTempDir((tmp) => {
     const tools = fixture(tmp.path)
     return Effect.gen(function* () {
-      const session = yield* withSessionRow(tmp.path, gpuCwd)
+      const session = yield* withSessionRow(tmp.path, gpuInside)
       const machines = yield* Machines.Service
       const { id, worker } = yield* connected(machines, "gpu")
       const machine = yield* machines.get(id)
       yield* machine.files.mkdir("/work/app")
       yield* machine.files.mkdir("/work/elsewhere")
       const registry = yield* Tool.Service
-      const cwd = yield* currentCwd(session)
+      const cwd = yield* current(session)
       const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(Effect.provideService(Environment.CurrentWorkingDirectory, cwd))
 
@@ -385,11 +453,53 @@ on.live("runs a bare command on the machine cwd, and an explicit workdir overrid
   }),
 )
 
-on.live("asks for external_directory outside the machine cwd, not inside it", () =>
+on.live("closes this computer (local:) to a chat inside a folder on a machine", () =>
   withTempDir((tmp) => {
     const tools = fixture(tmp.path)
     return Effect.gen(function* () {
-      const session = yield* withSessionRow(tmp.path, gpuCwd)
+      yield* Effect.promise(() => fs.writeFile(`${tmp.path}/here.txt`, "here\n"))
+      const session = yield* withSessionRow(tmp.path, gpuInside)
+      const machines = yield* Machines.Service
+      const { id } = yield* connected(machines, "gpu")
+      yield* (yield* machines.get(id)).files.mkdir("/work/app")
+      const registry = yield* Tool.Service
+      const cwd = yield* current(session)
+      const result = yield* executeTool(registry, call("read", { path: `local:${tmp.path}/here.txt` })).pipe(
+        Effect.provideService(Environment.CurrentWorkingDirectory, cwd),
+      )
+      expect(result.status).toBe("error")
+      expect(JSON.stringify(result)).toContain("gpu, so the computer openforge runs on (local:) is closed")
+    }).pipe(Effect.provide(graph(tools)))
+  }),
+)
+
+on.live("keeps a long output of a call inside on the machine, where the chat reads it", () =>
+  withTempDir((tmp) => {
+    const tools = fixture(tmp.path)
+    return Effect.gen(function* () {
+      const session = yield* withSessionRow(tmp.path, gpuInside)
+      const machines = yield* Machines.Service
+      const { id } = yield* connected(machines, "gpu")
+      const machine = yield* machines.get(id)
+      yield* machine.files.mkdir("/work/app")
+      const output = yield* ToolOutput.Service
+      const cwd = yield* current(session)
+      const long = Array.from({ length: 3000 }, (_, i) => `line ${i}`).join("\n")
+      const cut = yield* output
+        .truncate({ content: [{ type: "text", text: long }] })
+        .pipe(Effect.provideService(Environment.CurrentWorkingDirectory, cwd))
+      const saved = cut.metadata?.outputPath as string
+      expect(saved).toStartWith("/home/worker/.local/share/openforge-worker/tool-output/tool_")
+      expect(text((yield* machine.files.read(saved)).bytes)).toBe(long)
+    }).pipe(Effect.provide(graph(tools)))
+  }),
+)
+
+on.live("asks for external_directory outside the entered folder, not inside it", () =>
+  withTempDir((tmp) => {
+    const tools = fixture(tmp.path)
+    return Effect.gen(function* () {
+      const session = yield* withSessionRow(tmp.path, gpuInside)
       const machines = yield* Machines.Service
       const { id } = yield* connected(machines, "gpu")
       const machine = yield* machines.get(id)
@@ -398,7 +508,7 @@ on.live("asks for external_directory outside the machine cwd, not inside it", ()
       yield* machine.files.write("/work/app/inside.txt", bytes("inside\n"))
       yield* machine.files.write("/work/other/outside.txt", bytes("outside\n"))
       const registry = yield* Tool.Service
-      const cwd = yield* currentCwd(session)
+      const cwd = yield* current(session)
       const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(Effect.provideService(Environment.CurrentWorkingDirectory, cwd))
 
@@ -420,37 +530,11 @@ on.live("asks for external_directory outside the machine cwd, not inside it", ()
   }),
 )
 
-on.effect("reads what someone typed as a cwd, refusing a missing directory or an unknown machine", () =>
+off.live("ignores an entered folder with the machines flag off, leaving bare paths local", () =>
   withTempDir((tmp) => {
     const tools = fixture(tmp.path)
     return Effect.gen(function* () {
-      const machines = yield* Machines.Service
-      const { id } = yield* connected(machines, "gpu")
-      yield* (yield* machines.get(id)).files.mkdir("/work/app")
-      const target = yield* SessionCwd.locate(tmp.path)
-      expect(target).toEqual({ absolute: AbsolutePath.make(tmp.path), environment: { id: Environment.localID } })
-      expect(yield* SessionCwd.locate("gpu:/work/app")).toEqual(gpuCwd)
-      expect(
-        yield* SessionCwd.locate(`${tmp.path}/missing`).pipe(
-          Effect.flip,
-          Effect.map((error) => error._tag),
-        ),
-      ).toBe("Session.CwdError")
-      expect(
-        yield* SessionCwd.locate("nowhere:/work").pipe(
-          Effect.flip,
-          Effect.map((error) => error._tag),
-        ),
-      ).toBe("Environment.Failed")
-    }).pipe(Effect.provide(graph(tools)))
-  }),
-)
-
-off.live("ignores a session cwd with the machines flag off, leaving bare paths local", () =>
-  withTempDir((tmp) => {
-    const tools = fixture(tmp.path)
-    return Effect.gen(function* () {
-      const session = yield* withSessionRow(tmp.path, gpuCwd)
+      const session = yield* withSessionRow(tmp.path, gpuInside)
       const machines = yield* Machines.Service
       const { id } = yield* connected(machines, "gpu")
       const machine = yield* machines.get(id)
@@ -458,9 +542,9 @@ off.live("ignores a session cwd with the machines flag off, leaving bare paths l
       yield* machine.files.write("/work/app/local-only.txt", bytes("remote\n"))
       const registry = yield* Tool.Service
 
-      expect(yield* currentCwd(session)).toBeUndefined()
-      // The row still records the cwd; only its use is off.
-      expect(yield* SessionCwd.read((yield* Database.Service).db, session.id)).toEqual(gpuCwd)
+      expect(yield* current(session)).toBeUndefined()
+      // The row still records the folder; only its use is off.
+      expect(yield* SessionPlaceStore.read((yield* Database.Service).db, session.id)).toEqual(gpuInside)
       expect((yield* executeTool(registry, call("read", { path: "local-only.txt" }))).status).toBe("error")
       expect(yield* machine.files.read("/work/app/local-only.txt").pipe(Effect.map((file) => text(file.bytes)))).toBe(
         "remote\n",
@@ -469,14 +553,14 @@ off.live("ignores a session cwd with the machines flag off, leaving bare paths l
   }),
 )
 
-on.live("fails loudly instead of falling back to local when a session's cwd machine was removed", () =>
+on.live("fails loudly instead of falling back to home when the entered folder's machine was removed", () =>
   withTempDir((tmp) => {
     const tools = fixture(tmp.path)
     return Effect.gen(function* () {
-      const session = yield* withSessionRow(tmp.path, gpuCwd)
-      const resolved = yield* currentCwd(session)
+      const session = yield* withSessionRow(tmp.path, gpuInside)
+      const resolved = yield* current(session)
       expect(resolved).toBeDefined()
-      expect(resolved?.environment.id).toBe(gpuCwd.environment.id)
+      expect(resolved?.environment.id).toBe(Environment.ID.make("gpu"))
       const err = yield* resolved!.environment.files.read("/work/app/file.txt").pipe(Effect.flip)
       expect(err).toBeInstanceOf(Environment.Failed)
       if (err instanceof Environment.Failed) expect(err.cause).toBeInstanceOf(Machines.NotFound)

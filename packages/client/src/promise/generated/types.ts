@@ -76,6 +76,8 @@ export type TokenUsageInfo = {
 
 export type RelativePath = string
 
+export type SessionPlaceProject = { id: string; name: string; remote?: string }
+
 export type SessionMetadata = { [x: string]: JsonValue }
 
 export type SnapshotID = string
@@ -710,6 +712,8 @@ export type UsageLimitsBudgetModel = { providerID: ProviderID; modelID: string; 
 export type SessionGenerateResponse = { data: { text: string; tokens: TokenUsageInfo; cost: MoneyUSD } }
 
 export type FileSystemEntry = { path: RelativePath; type: "file" | "directory" }
+
+export type SessionPlaceInside = { machine: string; folder: AbsolutePath; project?: SessionPlaceProject }
 
 export type SessionRevert = {
   messageID: SessionMessageID
@@ -1412,8 +1416,6 @@ export type SessionMessageLocationSwitched = {
   previous?: { location: LocationPublicRef; projectID?: ProjectID; subpath?: RelativePath } | null
 }
 
-export type SessionInboxMovePayload = { projectID: ProjectID; subpath?: RelativePath; location: LocationPublicRef }
-
 export type V2EventRpc = {
   id: EventID
   created: number
@@ -1536,6 +1538,13 @@ export type UsageLimitsBudget = {
   resetsAt: number
 }
 
+export type SessionInboxMovePayload = {
+  projectID: ProjectID
+  subpath?: RelativePath
+  inside?: SessionPlaceInside
+  location: LocationPublicRef
+}
+
 export type GenerateImageResult = {
   images: Array<GenerateImageOutput2>
   cost?: MoneyUSD
@@ -1632,7 +1641,13 @@ export type SessionMoved = {
   type: "session.moved"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
-  data: { sessionID: SessionID; location: LocationRef; projectID: ProjectID; subpath?: RelativePath }
+  data: {
+    sessionID: SessionID
+    location: LocationRef
+    projectID: ProjectID
+    subpath?: RelativePath
+    inside?: SessionPlaceInside
+  }
 }
 
 export type SessionRenamed = {
@@ -1643,6 +1658,16 @@ export type SessionRenamed = {
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: { sessionID: SessionID; title: string }
+}
+
+export type SessionPlaceUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.place.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; inside?: SessionPlaceInside }
 }
 
 export type SessionMetadataUpdated = {
@@ -1731,7 +1756,12 @@ export type SessionInboxDelivered = {
   data: { sessionID: SessionID; inboxID: SessionMessageID }
 }
 
-export type SessionInboxMovePayload1 = { location: LocationRef; projectID: ProjectID; subpath?: RelativePath }
+export type SessionInboxMovePayload1 = {
+  location: LocationRef
+  projectID: ProjectID
+  subpath?: RelativePath
+  inside?: SessionPlaceInside
+}
 
 export type SessionInboxCancelled = {
   id: EventID
@@ -2987,15 +3017,6 @@ export type PushDevice = {
   time: { created: number; updated: number }
 }
 
-export type SessionInboxMove = {
-  id: SessionMessageID
-  sessionID: SessionID
-  time: { created: number }
-  type: "move"
-  delivery: SessionInboxDelivery
-  payload: SessionInboxMovePayload
-}
-
 export type ReferenceInfo = {
   name: string
   path: AbsolutePath
@@ -3088,6 +3109,7 @@ export type SessionInfo = {
   time: { created: number; updated: number; busy?: number; idle?: number; viewed?: number; archived?: number }
   title?: string
   subpath?: RelativePath
+  inside?: SessionPlaceInside
   metadata?: SessionMetadata
   permissions?: PermissionRuleset
   revert?: SessionRevert
@@ -3142,7 +3164,7 @@ export type ConfigEntry =
         username?: string
         timezone?: string
         automations?: boolean
-        machines?: { server_access?: boolean }
+        machines?: { server_access?: boolean; homes?: { [x: string]: string } }
         permissions?: PermissionRuleset
         sandbox?: ConfigSandbox
         policies?: Array<{
@@ -3278,7 +3300,7 @@ export type ConfigEntry =
         plugins?: Array<string | { package: string; options?: { [x: string]: JsonValue } }>
         worktree?: ConfigWorktree
         warming?: boolean | { prompt?: string; interval?: "auto" | (string & {}); duration?: string }
-        admission?: { socket: string }
+        admission?: { socket: string; track?: string | null }
         freeze_prompt?: boolean
         providers?: {
           [x: string]: {
@@ -3377,6 +3399,15 @@ export type UsageLimitsInfo = {
   workspace: { id: string; name?: string; usageURL: string }
   go?: UsageLimitsGo
   budgets: Array<UsageLimitsBudget>
+}
+
+export type SessionInboxMove = {
+  id: SessionMessageID
+  sessionID: SessionID
+  time: { created: number }
+  type: "move"
+  delivery: SessionInboxDelivery
+  payload: SessionInboxMovePayload
 }
 
 export type GenerateImageResponse = { data: GenerateImageResult }
@@ -3643,6 +3674,7 @@ export type SessionEventDurable =
   | SessionModelSelected
   | SessionMoved
   | SessionRenamed
+  | SessionPlaceUpdated
   | SessionMetadataUpdated
   | SessionSnoozed
   | SessionPermissions
@@ -3702,6 +3734,7 @@ export type V2Event =
   | SessionModelSelected
   | SessionMoved
   | SessionRenamed
+  | SessionPlaceUpdated
   | SessionMetadataUpdated
   | SessionSnoozed
   | SessionPermissions
@@ -4735,6 +4768,11 @@ export type ExperimentalSessionImportInput = {
     }
     readonly title?: string
     readonly subpath?: string
+    readonly inside?: {
+      readonly machine: string
+      readonly folder: string
+      readonly project?: { readonly id: string; readonly name: string; readonly remote?: string }
+    }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly permissions?: ReadonlyArray<{
       readonly action: string
@@ -4781,6 +4819,20 @@ export type ExperimentalSessionSnoozeInput = {
 }
 
 export type ExperimentalSessionSnoozeOutput = void
+
+export type ExperimentalSessionEnterInput = {
+  readonly sessionID: string
+  readonly folder: string
+  readonly resume?: boolean | undefined
+}
+
+export type ExperimentalSessionEnterOutput = {
+  data: { inside: SessionPlaceInside; place: string; content: string }
+}["data"]
+
+export type ExperimentalSessionLeaveInput = { readonly sessionID: string }
+
+export type ExperimentalSessionLeaveOutput = void
 
 export type ExperimentalSessionWaitInput = { readonly sessionID: string }
 
@@ -5301,6 +5353,7 @@ export type EventSubscribeInput = {
         | "session.model.selected"
         | "session.moved"
         | "session.renamed"
+        | "session.place.updated"
         | "session.metadata.updated"
         | "session.snoozed"
         | "session.permissions"

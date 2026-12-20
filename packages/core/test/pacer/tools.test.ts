@@ -181,6 +181,42 @@ describe("PacerTools.list", () => {
     }),
   )
 
+  it.effect("reads it again with the new project's headers when the chat enters or leaves a folder of another", () =>
+    Effect.gen(function* () {
+      const cpp = yield* fakeCpp
+      const { tools, forgotten } = yield* startTools(endpointOf(cpp.origin))
+      const home = { "X-Pacer-Project": "home-project", "X-Pacer-Project-Vcs": "git" }
+      const inside = { "X-Pacer-Project": "inside-project", "X-Pacer-Project-Vcs": "git" }
+      const first = yield* tools.list({ ...step(chat), project: home })
+      expect(tools.held(chat, "build", home)).toBe(first!)
+      // What the chat holds was read for its home's project: none for the folder's until its own read.
+      expect(tools.held(chat, "build", inside)).toBeUndefined()
+
+      // A compaction carries the steps' list, whatever project it names.
+      yield* tools.list({ ...compaction(chat), project: inside })
+      expect(cpp.lists()).toHaveLength(1)
+      yield* tools.list({ ...step(chat), project: inside })
+      yield* tools.list({ ...step(chat), project: inside })
+      // CPP names the chat's project by its model requests: the colour is read again once one answered there.
+      expect(forgotten).toEqual([])
+      tools.seen(chat, undefined)
+      yield* settle
+      expect(forgotten).toEqual([chat])
+      tools.seen(chat, undefined)
+      yield* settle
+      expect(forgotten).toEqual([chat])
+      yield* tools.list({ ...step(chat), project: home })
+      tools.seen(chat, undefined)
+      yield* settle
+      expect(cpp.lists().map((read) => read.headers.get("x-pacer-project"))).toEqual([
+        "home-project",
+        "inside-project",
+        "home-project",
+      ])
+      expect(forgotten).toEqual([chat, chat])
+    }),
+  )
+
   it.effect("tells CPP the pins the agent sets itself on the list read, and nothing without them", () =>
     logged((warnings) =>
       Effect.gen(function* () {

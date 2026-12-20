@@ -26,12 +26,14 @@ import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Provider } from "@opencode/core/provider"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath } from "@opencode/core/schema"
+import { Project } from "@opencode/core/project"
 import { Session } from "@opencode/core/session"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import * as TestMachine from "./fixture/test-machine"
 import { tmpdir } from "./fixture/tmpdir"
+import { legacyMachineChat } from "./fixture/legacy-machine-chat"
 import { it } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
 
@@ -83,6 +85,7 @@ const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, databas
         MachineShell.node,
         MachinePlace.node,
         PersistentPty.node,
+        Project.node,
       ]),
       [
         Global.node.replace(global),
@@ -141,8 +144,7 @@ describe.skipIf(!TestMachine.available)("a chat turn in a folder on a machine", 
           TestLLM.toolCall("call-read", "read", { path: "src/greet.py" }),
           TestLLM.text("On the box: done", "done"),
         )
-        const session = yield* sessions.create({
-          location: { directory: AbsolutePath.make("box:/tmp/chat") },
+        const session = yield* legacyMachineChat("box:/tmp/chat", {
           // Titled, so no title request takes one of the model's scripted answers.
           title: "Look around",
           agent: Agent.ID.make("build"),
@@ -220,12 +222,11 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
         const commands = Context.get(before, MachineCommand.Service)
         const id = yield* machines.add("box")
         yield* commands.set(id, machine!.command)
-        const session = yield* Context.get(before, Session.Service).create({
-          location: { directory: AbsolutePath.make("box:/tmp/chat") },
+        const session = yield* legacyMachineChat("box:/tmp/chat", {
           title: "Terminal",
           agent: Agent.ID.make("build"),
           model: Model.Ref.make({ id: Model.ID.make("box"), providerID: Provider.ID.make("test") }),
-        })
+        }).pipe(Effect.provide(before))
 
         // The TUI's request: the chat's folder as it knows it, the default shell.
         const pty = Context.get(before, PersistentPty.Service)
@@ -307,17 +308,6 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
 // `!` command in a folder on a machine, and the first shell call of a chat moved there, failed with posix_spawn
 // '/bin/bash').
 describe.skipIf(!TestMachine.available)("commands of a chat in a folder on a machine", () => {
-  const shellText = (sessionID: Session.ID, callID: string) =>
-    Effect.gen(function* () {
-      const sessions = yield* Session.Service
-      const part = (yield* sessions.context(sessionID))
-        .flatMap((message) => (message.type === "assistant" ? message.content : []))
-        .find((item) => item.type === "tool" && item.id === callID)
-      if (part?.type !== "tool" || part.state.status !== "completed")
-        throw new Error(`${callID} did not complete: ${JSON.stringify(part)}`)
-      return JSON.stringify(part.state.content)
-    })
-
   it.live(
     "a person's command runs in the chat's folder there",
     () =>
@@ -326,8 +316,7 @@ describe.skipIf(!TestMachine.available)("commands of a chat in a folder on a mac
         const commands = yield* MachineCommand.Service
         const sessions = yield* Session.Service
         yield* commands.set(yield* machines.add("box"), machine!.command)
-        const session = yield* sessions.create({
-          location: { directory: AbsolutePath.make("box:/tmp/chat") },
+        const session = yield* legacyMachineChat("box:/tmp/chat", {
           title: "Person's command",
           agent: Agent.ID.make("build"),
           model: Model.Ref.make({ id: Model.ID.make("box"), providerID: Provider.ID.make("test") }),
@@ -337,46 +326,6 @@ describe.skipIf(!TestMachine.available)("commands of a chat in a folder on a mac
         if (shell?.type !== "shell") throw new Error("no shell message")
         expect(shell.output?.output).toContain(`on-${machine!.name} in /tmp/chat`)
         expect(shell.exit).toBe(0)
-      }).pipe(Effect.provide(services())),
-    180_000,
-  )
-
-  it.live(
-    "a chat moved there from a folder on this host, after it changed its working directory here, runs its shell there",
-    () =>
-      Effect.gen(function* () {
-        const machines = yield* Machines.Service
-        const commands = yield* MachineCommand.Service
-        const sessions = yield* Session.Service
-        const test = yield* TestLLM.Test
-        yield* commands.set(yield* machines.add("box"), machine!.command)
-        const here = yield* Effect.acquireRelease(
-          Effect.promise(() => tmpdir()),
-          (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
-        )
-        const session = yield* sessions.create({
-          location: { directory: AbsolutePath.make(here.path) },
-          title: "Moving chat",
-          agent: Agent.ID.make("build"),
-          model: Model.Ref.make({ id: Model.ID.make("box"), providerID: Provider.ID.make("test") }),
-        })
-        // Where its `cd` left it on this host.
-        yield* sessions.setCwd({
-          sessionID: session.id,
-          cwd: { absolute: AbsolutePath.make(here.path), environment: { id: Environment.ID.make("local") } },
-        })
-        yield* sessions.move({ sessionID: session.id, directory: AbsolutePath.make("box:/tmp/chat") })
-        yield* eventually(
-          sessions.get(session.id).pipe(Effect.map((info) => info.location.directory === "box:/tmp/chat")),
-          "the move",
-        )
-        yield* test.push(
-          TestLLM.toolCall("call-moved", "shell", { command: "echo on-$(hostname) in $(pwd)" }),
-          TestLLM.text("On the box: done", "done"),
-        )
-        yield* sessions.prompt({ sessionID: session.id, text: "Where are you?" })
-        yield* sessions.wait(session.id).pipe(Effect.timeout("60 seconds"))
-        expect(yield* shellText(session.id, "call-moved")).toContain(`on-${machine!.name} in /tmp/chat`)
       }).pipe(Effect.provide(services())),
     180_000,
   )

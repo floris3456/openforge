@@ -34,6 +34,8 @@ import {
   ForkEmptyError,
   InboxConflictError,
   InvalidListCursorError,
+  EnterRefusedError,
+  HomeRequiredError,
   MachineFolderUnavailableError,
   MessageDecodeError,
   MessageNotFoundError,
@@ -63,13 +65,19 @@ import { Session } from "./session/session.js"
 import { SessionDiff, TurnRangeError } from "./session/diff.js"
 import { LocationServiceMap } from "./location-service-map.js"
 import { MachinePlace } from "./machine/place.js"
+import { MachineCommand } from "./machine/command.js"
+import { Machines } from "./machine/machines.js"
+import { MachinePlacePath } from "./machine/place-path.js"
+import { Git } from "./git.js"
+import { Global } from "@opencode/util/global"
+import { SessionEnter } from "./session/enter.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { EventLog } from "@opencode/schema/event-log"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { Job } from "./job.js"
 import type { Command } from "./command.js"
-import type { Environment } from "./environment/index.js"
-import { SessionCwd } from "./session/cwd.js"
+import type { SessionPlace } from "./session/place.js"
+import { SessionPlaceStore } from "./session/place-store.js"
 import { SessionEnvironment } from "./session/environment.js"
 import { InstructionEntry } from "./session/instruction-entry.js"
 import { ContinuityCommand } from "./continuity/command.js"
@@ -98,8 +106,8 @@ type CreateBaseInput = {
   model?: Model.Ref
   metadata?: SessionSchema.Metadata
   permissions?: Permission.Ruleset
-  /** Experimental: a working directory for bare paths and commands; a child inherits its parent's when omitted. */
-  cwd?: Environment.Place
+  /** The folder on a machine it starts inside; a child starts where its parent is when omitted. */
+  inside?: SessionPlace.Inside
 }
 type CreateInput = CreateBaseInput &
   ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: never })
@@ -118,6 +126,7 @@ export {
   ForkEmptyError,
   InboxConflictError,
   InvalidListCursorError,
+  HomeRequiredError,
   MachineFolderUnavailableError,
   MessageDecodeError,
   MessageNotFoundError,
@@ -143,7 +152,7 @@ export interface Interface {
   >
   readonly create: (
     input: CreateInput,
-  ) => Effect.Effect<SessionSchema.Info, NotFoundError | MachineFolderUnavailableError>
+  ) => Effect.Effect<SessionSchema.Info, NotFoundError | HomeRequiredError | MachineFolderUnavailableError>
   readonly fork: (
     input: ForkInput,
   ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
@@ -225,12 +234,24 @@ export interface Interface {
     sessionID: SessionSchema.ID
     permissions: Permission.Ruleset
   }) => Effect.Effect<void, NotFoundError>
-  /** Experimental: the Session's working directory, if one was set. */
-  readonly cwd: (sessionID: SessionSchema.ID) => Effect.Effect<Environment.Place | undefined, NotFoundError>
-  /** Experimental: set or clear the Session's working directory; undefined clears it. */
-  readonly setCwd: (input: {
+  /** The folder on a machine the Session has entered; undefined while it is home. */
+  readonly place: (sessionID: SessionSchema.ID) => Effect.Effect<SessionPlace.Inside | undefined, NotFoundError>
+  /**
+   * The person's /enter: checks the folder as the agent's enter tool does, records it, and steers the person's message
+   * into the chat with what changed, so the agent reads it at its next step.
+   */
+  readonly enter: (input: {
     sessionID: SessionSchema.ID
-    cwd: Environment.Place | undefined
+    folder: string
+    /** false: the enter waits for the person's next message, and the chat answers both at once. */
+    resume?: boolean
+  }) => Effect.Effect<SessionEnter.Entered, NotFoundError | EnterRefusedError>
+  /** The person's /leave: goes home, and says so in the chat as the person's message. */
+  readonly leave: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
+  /** Enters a folder on a machine (`inside`) or goes home (undefined), from the Session's next step. */
+  readonly setPlace: (input: {
+    sessionID: SessionSchema.ID
+    inside: SessionPlace.Inside | undefined
   }) => Effect.Effect<void, NotFoundError>
   readonly move: SessionMove.Interface["move"]
   readonly prompt: (
@@ -314,6 +335,10 @@ const layer = Layer.effect(
     const environments = yield* SessionEnvironment.Service
     const locations = yield* LocationServiceMap.Service
     const places = yield* MachinePlace.Service
+    const machines = yield* Machines.Service
+    const commands = yield* MachineCommand.Service
+    const global = yield* Global.Service
+    const git = yield* Git.Service
     const kv = yield* KV.Service
     const sessions = yield* Session.make()
     const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
@@ -329,6 +354,9 @@ const layer = Layer.effect(
         const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
+        // openforge: a chat starts at a home; a subagent of a chat an earlier release placed on a machine starts there.
+        if (!parent && MachinePlacePath.isMachinePath(location.directory))
+          return yield* new HomeRequiredError({ directory: location.directory })
         const placed = yield* SessionPlacement.resolve({ projects, places }, location)
         const projected = yield* bus
           .publish(
@@ -368,10 +396,8 @@ const layer = Layer.effect(
             }),
           )
         if (projected.type === "existing") return projected.session
-        const inherited =
-          input.cwd === undefined && input.parentID ? yield* SessionCwd.read(db, input.parentID) : undefined
-        const cwd = input.cwd ?? inherited
-        if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
+        const inside = input.inside ?? (input.parentID ? yield* SessionPlaceStore.read(db, input.parentID) : undefined)
+        if (inside) yield* bus.publish(SessionEvent.PlaceUpdated, { sessionID, inside })
         // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
         return yield* result.get(sessionID).pipe(Effect.orDie)
       }),
@@ -537,6 +563,7 @@ const layer = Layer.effect(
         const session = yield* result.get(input.sessionID)
         return yield* SessionCommand.execute({ ...input, session }).pipe(
           Effect.provideService(Instance.Service, instances),
+          Effect.provideService(LocationServiceMap.Service, locations),
           ContinuityCommand.once(kv, input.id),
         )
       }),
@@ -551,13 +578,49 @@ const layer = Layer.effect(
       setMetadata: (input) => sessions.forSession(input.sessionID).setMetadata(input),
       snooze: (input) => sessions.forSession(input.sessionID).snooze(input),
       setPermissions: (input) => sessions.forSession(input.sessionID).setPermissions(input),
-      cwd: Effect.fn("Session.cwd")(function* (sessionID) {
-        yield* result.get(sessionID)
-        return yield* SessionCwd.read(db, sessionID)
+      place: Effect.fn("Session.place")(function* (sessionID) {
+        return (yield* result.get(sessionID)).inside
       }),
-      setCwd: Effect.fn("Session.setCwd")(function* (input) {
-        yield* result.get(input.sessionID)
-        yield* SessionCwd.write(db, input.sessionID, input.cwd)
+      enter: Effect.fn("Session.enter")(function* (input) {
+        const session = yield* result.get(input.sessionID)
+        const entered = yield* SessionEnter.check({
+          folder: input.folder,
+          home: session.location.directory,
+          where: session.inside,
+        }).pipe(
+          Effect.provideService(Machines.Service, machines),
+          Effect.provideService(MachineCommand.Service, commands),
+          Effect.provideService(Global.Service, global),
+          Effect.provideService(Git.Service, git),
+          Effect.provideService(MachinePlace.Service, places),
+          instances.provide(session),
+          Effect.catch((error) => (error instanceof EnterRefusedError ? Effect.fail(error) : Effect.die(error))),
+        )
+        // The chat goes there as his message is delivered, so the folder's instructions come after it (spec section 4).
+        yield* result
+          .prompt({
+            sessionID: input.sessionID,
+            text: `/enter ${entered.place}\n\n${entered.content}`,
+            metadata: { [SessionInbox.PLACE]: { inside: entered.inside } },
+            ...(input.resume === false ? { resume: false } : {}),
+          })
+          .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
+        return entered
+      }),
+      leave: Effect.fn("Session.leave")(function* (sessionID) {
+        const session = yield* result.get(sessionID)
+        yield* result
+          .prompt({
+            sessionID,
+            text: `/leave\n\n${SessionEnter.left(session.location.directory, session.inside)}`,
+            ...(session.inside ? { metadata: { [SessionInbox.PLACE]: {} } } : {}),
+          })
+          .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
+      }),
+      setPlace: Effect.fn("Session.setPlace")(function* (input) {
+        const session = yield* result.get(input.sessionID)
+        if (session.inside === undefined && input.inside === undefined) return
+        yield* bus.publish(SessionEvent.PlaceUpdated, { sessionID: input.sessionID, inside: input.inside })
       }),
       move: moves.move,
       compact: (input) => sessions.forSession(input.sessionID).compact(input),
@@ -615,6 +678,10 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     SessionProjector.node,
     LocationServiceMap.node,
     MachinePlace.node,
+    Machines.node,
+    MachineCommand.node,
+    Git.node,
+    Global.node,
     FSUtil.node,
     App.node,
   ],

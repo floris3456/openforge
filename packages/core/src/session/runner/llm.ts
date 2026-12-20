@@ -11,7 +11,7 @@ import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { LocationLifecycle } from "../../location-lifecycle.js"
 import { Environments } from "../../environment/environments.js"
-import { SessionCwd } from "../cwd.js"
+import { SessionPlace } from "../place.js"
 import { InstructionState } from "../instruction-state.js"
 import { SessionCompaction } from "../compaction.js"
 import { SessionContext } from "../context.js"
@@ -79,7 +79,7 @@ const layer = Layer.effect(
     const endpoints = yield* PacerEndpoint.Service
     const news = yield* PacerNews.Service
     const steps = yield* SessionStep.make
-    const cwd = yield* SessionCwd.make
+    const cwd = yield* SessionPlace.make
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
 
@@ -257,14 +257,23 @@ const layer = Layer.effect(
               }
               const ready = yield* restore(
                 Effect.gen(function* () {
-                  const selected = yield* prepareContext(sessionID)
+                  const prepared = yield* prepareContext(sessionID)
                   // Delivery re-plans after preparation; only a fresh turn's entry may take a queued prompt.
-                  const promoted = yield* inbox.promote(
+                  const delivered = yield* inbox.deliver(
                     sessionID,
                     entering && at._tag !== "Continue" ? promotable : "steer",
                   )
                   // A control admitted during context preparation owns this boundary.
-                  if (promoted === undefined) return undefined
+                  if (delivered === undefined) return undefined
+                  const promoted = delivered.promoted
+                  // openforge: the person's enter or leave took the chat to its place as his message was delivered;
+                  // what that place brings is prepared now, after his message (spec enter-remote-folder, section 4).
+                  const before = prepared.session.inside
+                  const now = delivered.place ? delivered.place.inside : before
+                  const selected =
+                    now?.machine !== before?.machine || now?.folder !== before?.folder
+                      ? yield* prepareContext(sessionID)
+                      : prepared
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
                     yield* FiberMap.run(titles, sessionID, title.generate(sessionID), {
                       onlyIfMissing: true,
@@ -454,7 +463,8 @@ const layer = Layer.effect(
             prepared: {
               ...prepared,
               // A tool call can arrive during a reload; its permission check reads the session's agent.
-              executeTool: (call) => plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call))),
+              executeTool: (call) =>
+                plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call)), SessionPlace.mark(activeCwd)),
             },
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
             retryAttempt,

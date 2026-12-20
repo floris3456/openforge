@@ -15,6 +15,8 @@ import { SidebarReview } from "../../review/sidebar"
 import { useTitleColour } from "../../pacer/title-colour"
 import { sidebarModel } from "./sidebar-model"
 import { SnoozeLines } from "./snooze"
+import { clock, usePlace } from "../../component/place"
+import { FilePath } from "../../ui/file-path"
 
 /** `width`: the columns it is shown at (component/sidebar-width.tsx). */
 export function Sidebar(props: { sessionID: string; width: number }) {
@@ -25,6 +27,9 @@ export function Sidebar(props: { sessionID: string; width: number }) {
   const titleColour = useTitleColour()
   const session = createMemo(() => data.session.get(props.sessionID))
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
+  // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 8): two lines while the chat is inside a
+  // folder on a machine, none at home.
+  const place = usePlace(() => props.sessionID)
   const pacerModel = () => {
     const model = sidebarModel({
       session: session(),
@@ -63,6 +68,31 @@ export function Sidebar(props: { sessionID: string; width: number }) {
           >
             {withTimestampedFallback(session())}
           </title_shimmer>
+          <Show when={place()}>
+            {(value) => (
+              <>
+                <text
+                  id="sidebar.place"
+                  wrapMode="none"
+                  truncate
+                  fg={
+                    value().down === undefined
+                      ? (titleColour(props.sessionID, theme.background.raised.base) ?? theme.text.base)
+                      : theme.text.feedback.error.base
+                  }
+                >
+                  {[
+                    `⇄ ${value().machine}`,
+                    value().project?.name,
+                    value().down === undefined ? undefined : `down since ${clock(value().down!)}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </text>
+                <FilePath value={value().folder} maxWidth={Math.max(8, props.width - 6)} fg={theme.text.muted} />
+              </>
+            )}
+          </Show>
         </box>
         <scrollbox
           flexGrow={1}

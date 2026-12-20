@@ -288,6 +288,32 @@ describe("worker", () => {
     ])
   })
 
+  test("an ask names the track, task and agent x-admission gives", async () => {
+    await using tmp = await tmpdir()
+    const socket = path.join(tmp.path, "admission.sock")
+    await using fake = await service(socket, { onAsk: (asked) => asked.reply(start(1)) })
+    const worker = WorkerServe.make({ admission: { answer: 30_000, placed: 30_000 } })
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const run = id()
+    served.receive({
+      type: "x-admission",
+      id: run,
+      socket,
+      command: ["true"],
+      chat: "Fix the parser",
+      track: "qf: Fix the parser",
+      task: "t1",
+      agent: "build",
+    })
+    served.receive({ type: "start", id: run, argv: ["true"], cwd: tmp.path, env: {}, stdin: false })
+    expect(await wire.until(is("exit", (message) => message.id === run))).toMatchObject({ code: 0 })
+    expect(fake.heard[0]).toMatchObject({
+      op: "ask",
+      ask: { chat: "Fix the parser", track: "qf: Fix the parser", task: "t1", agent: "build" },
+    })
+  })
+
   test("writes stdin and closes it", async () => {
     const worker = WorkerServe.make()
     const wire = link()

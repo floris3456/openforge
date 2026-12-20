@@ -6,7 +6,7 @@ import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
 import { Shell } from "../shell.js"
 import { ShellResult } from "../shell/result.js"
-import { SessionCwd } from "./cwd.js"
+import { SessionPlace } from "./place.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 
@@ -31,14 +31,13 @@ export const start = Effect.fn("SessionShell.start")(function* (input: { session
   const context = yield* Effect.gen(function* () {
     yield* Plugin.awaitActivation
     return {
-      cwd: yield* SessionCwd.current(input.session.id),
+      cwd: yield* SessionPlace.of(input.session),
       shell: yield* Shell.Service,
     }
   }).pipe(instances.provide(input.session), Effect.interruptible)
   const info = yield* context.shell.create({
     command: input.command,
-    // Without one changed to, the Location's own folder on its own computer: the chat's directory names its machine
-    // (`box:/work`), which is no path there.
+    // Inside a folder on a machine, there; at home, the Location's own folder on its own computer.
     cwd: context.cwd?.absolute,
     environment: context.cwd?.environment,
     timeout: 0,

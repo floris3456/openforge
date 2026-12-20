@@ -35,8 +35,13 @@ import { Link } from "./link.js"
 import { Machines } from "./machines.js"
 import { createStdioFrameDecoder, encodeStdioFrame } from "./worker-client.js"
 
-/** How long a call waits for a machine's link before it fails. */
+/** How long a call waits for a machine's first link to come up before it fails. */
 const WAIT = Duration.minutes(2)
+/**
+ * How long a call waits for a machine whose link is down: a machine that went away fails a call fast, so the agent can
+ * leave it and work on (workspace spec `docs/specs/enter-remote-folder.md`, section 7).
+ */
+const DOWN_WAIT = Duration.seconds(10)
 const PING = { interval: Duration.seconds(15), timeout: Duration.seconds(45) }
 /** How long the machine has to answer the probe, and the worker to say hello. */
 const PROBE_DEADLINE = Duration.seconds(60)
@@ -52,8 +57,10 @@ const UPLOAD_CHUNK = 256 * 1024
 export interface Options {
   /** The worker this service brings to a machine of its own system: its own binary, and the release it is. */
   readonly worker?: { readonly file: string; readonly version: string }
-  /** How long a call waits for the link; 2 minutes. */
+  /** How long a call waits for the first link; 2 minutes. */
   readonly wait?: Duration.Input
+  /** How long a call waits while the link is down; 10 seconds. */
+  readonly downWait?: Duration.Input
   /** How often the link is pinged, and how long it may go unanswered; 15 and 45 seconds. */
   readonly ping?: { readonly interval: Duration.Input; readonly timeout: Duration.Input }
 }
@@ -71,7 +78,7 @@ export class Unreachable extends Schema.TaggedError<Unreachable>()("Machine.Unre
   reason: Schema.String,
 }) {
   override get message() {
-    return `${this.machine} unreachable since ${clock(this.since)}: ${this.reason}`
+    return `${this.machine} can't be reached since ${zoned(this.since)} (${this.reason}).`
   }
 }
 
@@ -278,6 +285,7 @@ const layer = (options: Options) =>
       const scope = yield* Effect.scope
       const context = yield* Effect.context<never>()
       const wait = Duration.fromInputUnsafe(options.wait ?? WAIT)
+      const downWait = Duration.fromInputUnsafe(options.downWait ?? DOWN_WAIT)
       const ping = {
         interval: Duration.fromInputUnsafe(options.ping?.interval ?? PING.interval),
         timeout: Duration.fromInputUnsafe(options.ping?.timeout ?? PING.timeout),
@@ -671,12 +679,20 @@ const layer = (options: Options) =>
           ensure(id, current)
           // A link that is going is never handed out: what it would carry is waited for on the next one.
           if (current.up && !Deferred.isDoneUnsafe(current.up.lost)) return Effect.succeed(current.up)
-          return Deferred.await(current.next).pipe(
-            Effect.timeoutOrElse({
-              duration: wait,
-              orElse: () => Effect.flatMap(unreachable(id, current), Effect.fail),
-            }),
-          )
+          // A link coming up for the first time is waited for up to `wait`; one that is down, up to `downWait`.
+          const waitFor = (spent: Duration.Duration): Effect.Effect<Up, Unreachable> =>
+            Deferred.await(current.next).pipe(
+              Effect.timeoutOrElse({
+                duration: Duration.min(downWait, Duration.subtract(wait, spent)),
+                orElse: () => {
+                  const next = Duration.sum(spent, downWait)
+                  return current.state?._tag !== "Reconnecting" && Duration.isLessThan(next, wait)
+                    ? waitFor(next)
+                    : Effect.flatMap(unreachable(id, current), Effect.fail)
+                },
+              }),
+            )
+          return waitFor(Duration.zero)
         })
 
       const call: Interface["call"] = (id, request) =>
@@ -712,8 +728,16 @@ const layer = (options: Options) =>
                   (error.cause instanceof Machine.Unknown || error.cause instanceof Machine.NotSent),
               }),
             )
+          // A change the link never sent (its link went as it was handed out) is sent on the next link, which a
+          // machine that is down fails within `downWait`.
           const write = <A, E>(path: string, run: () => Effect.Effect<A, E | Failed>) =>
-            waitFor(path).pipe(Effect.andThen(Effect.suspend(run)))
+            waitFor(path).pipe(
+              Effect.andThen(Effect.suspend(run)),
+              Effect.retry({
+                times: 1,
+                while: (error) => error instanceof Failed && error.cause instanceof Machine.NotSent,
+              }),
+            )
           const overrides: Files = {
             read: (path, range) => read(path, () => raw.files.read(path, range)),
             stat: (path) => read(path, () => raw.files.stat(path)),
@@ -732,6 +756,7 @@ const layer = (options: Options) =>
             move: (from, to) => write(from, () => raw.files.move(from, to)),
             stream: raw.files.stream,
           }
+          // A start the link never sent is sent on the next link, as a change is.
           const spawn = ChildProcessSpawner.make((command) =>
             ready(id).pipe(
               Effect.mapError((cause) =>
@@ -744,6 +769,10 @@ const layer = (options: Options) =>
                 }),
               ),
               Effect.andThen(raw.spawner.spawn(command)),
+              Effect.retry({
+                times: 1,
+                while: (error) => error.reason.cause instanceof Machine.NotSent,
+              }),
             ),
           )
           const made = Environment.make(id, {
@@ -940,7 +969,9 @@ const decodeArgv = (value: unknown) => {
   return decoded._tag === "Some" && decoded.value.argv.length > 0 ? decoded.value.argv : undefined
 }
 
-const clock = (time: number) => {
-  const date = new Date(time)
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
-}
+/** A time as the person reads it, in this computer's zone and naming it: `17:40 CET`. */
+export const zoned = (time: number) =>
+  new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short" }).format(
+    time,
+  )
+

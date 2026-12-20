@@ -53,6 +53,7 @@ import { SkillInstructions } from "./skill/instructions.js"
 import { Snapshot } from "./snapshot.js"
 import { InstructionDiscovery } from "./instruction-discovery.js"
 import { InstructionBuiltIns } from "./instructions/builtins.js"
+import { SessionPlaceInstructions } from "./session/place-instructions.js"
 import { SessionInstructions } from "./session/instructions.js"
 import { McpTool } from "./tool/mcp.js"
 import { Tool } from "./tool.js"
@@ -113,6 +114,8 @@ const nodes = [
   UsageLimits.node,
   McpTool.node,
   SessionInstructions.node,
+  // openforge: what the folder a chat entered on a machine gives it (spec enter-remote-folder, section 4).
+  SessionPlaceInstructions.node,
   SessionRunnerModel.node,
   SessionCompaction.node,
   SessionTitle.node,

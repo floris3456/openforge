@@ -127,6 +127,9 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.HomeRequiredError", (error) =>
+                  Effect.fail(new InvalidRequestError({ message: error.message })),
+                ),
                 Effect.catchTag("Session.MachineFolderUnavailableError", unavailableMachineFolder),
               ),
           }
@@ -143,6 +146,9 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.HomeRequiredError", (error) =>
+                  Effect.fail(new InvalidRequestError({ message: error.message })),
+                ),
                 Effect.catchTag("Session.MachineFolderUnavailableError", unavailableMachineFolder),
                 Effect.catchTag(
                   "SessionTransfer.ImportConflictError",
@@ -288,6 +294,9 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.HomeRequiredError", (error) =>
+                Effect.fail(new InvalidRequestError({ message: error.message })),
+              ),
               Effect.catchTag("Session.DestinationNotFoundError", (error) =>
                 Effect.fail(new InvalidRequestError({ message: `Directory does not exist: ${error.directory}` })),
               ),
@@ -468,6 +477,27 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           yield* session
             .snooze({ sessionID: ctx.params.sessionID, ...ctx.payload })
             .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          return HttpApiSchema.NoContent.make()
+        }),
+      )
+      .handle(
+        "session.enter",
+        Effect.fn(function* (ctx) {
+          const data = yield* session
+            .enter({ sessionID: ctx.params.sessionID, folder: ctx.payload.folder, resume: ctx.payload.resume })
+            .pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.EnterRefusedError", (error) =>
+                Effect.fail(new InvalidRequestError({ message: error.message, field: "folder" })),
+              ),
+            )
+          return { data }
+        }),
+      )
+      .handle(
+        "session.leave",
+        Effect.fn(function* (ctx) {
+          yield* session.leave(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           return HttpApiSchema.NoContent.make()
         }),
       )

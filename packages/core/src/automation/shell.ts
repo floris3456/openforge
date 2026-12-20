@@ -62,7 +62,8 @@ export const authorize = Effect.fnUntraced(function* (
 })
 
 // Approved once at creation (see authorize); runs intentionally don't recheck permissions. Pause or delete to stop future
-// runs. It runs in the automation's Location, in its folder.
+// runs. It runs in the automation's Location, in its folder, as its creator's command let out of the sandbox, which only
+// a home that stands for a folder on a machine keeps it in (`ShellWrap`).
 export const start = Effect.fnUntraced(function* (owner: SessionSchema.Info, action: Automation.ShellAction) {
   yield* Plugin.awaitActivation
   const location = yield* Location.Service
@@ -70,8 +71,16 @@ export const start = Effect.fnUntraced(function* (owner: SessionSchema.Info, act
   const shell = yield* Shell.Service
   const select = yield* ShellSelect.Service
   const program = yield* select.resolve({ priority: "compat" })
+  const agent = yield* (yield* Agent.Service).select(owner.agent)
   const info = yield* shell.create(
-    { command: action.command, cwd: directory, shell: program, metadata: { sessionID: owner.id } },
+    {
+      command: action.command,
+      cwd: directory,
+      shell: program,
+      agent: agent.id,
+      unsandboxed: true,
+      metadata: { sessionID: owner.id },
+    },
     (input) =>
       Effect.sync(() => {
         // Hooks can set the environment, but the stored command and its working directory are fixed.

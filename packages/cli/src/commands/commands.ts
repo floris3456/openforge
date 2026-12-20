@@ -151,7 +151,9 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
     ...ServerParams,
     ...PermissionParams,
     directory: Argument.String("directory").pipe(
-      Argument.withDescription(`Directory to start ${Product.name} in`),
+      Argument.withDescription(
+        `Directory to start ${Product.name} in, or a folder on a machine (machine:/path) the new chat enters from here`,
+      ),
       Argument.optional,
     ),
     continue: Flag.Boolean("continue").pipe(

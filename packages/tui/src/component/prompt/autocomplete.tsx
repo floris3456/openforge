@@ -43,6 +43,7 @@ import { stringWidth } from "../../util/string-width"
 import { parseFileLineRange, stripFileLineRange } from "../../prompt/parse"
 import { moveSelection, reconcileSelectionWindow, revealSelectionOffset } from "../../ui/select-controller"
 import { directoryAutocomplete, slashArgumentAutocomplete } from "../../prompt/directory-completion"
+import { useCommandLocation } from "../place"
 
 export type AutocompleteRef = {
   onInput: (value: string) => void
@@ -80,6 +81,8 @@ export function Autocomplete(props: {
   sessionID?: string
   argumentAutocomplete?: (command: KeymapCommand) => "directory" | undefined
   directoryOptions?: (query: string) => AutocompleteOption[]
+  /** Whether a directory argument also lists the folders under what is typed; off, it offers only `directoryOptions`. */
+  listDirectories?: boolean
   setPrompt: (input: (prompt: PromptInfo) => void) => void
   /** Sends the prompt: what Enter does once the popup has closed. */
   submit: () => void
@@ -106,6 +109,10 @@ export function Autocomplete(props: {
   const newDesigns = useNewDesigns()
   const paths = useTuiPaths()
   const location = useLocation()
+  const commandLocation = useCommandLocation(
+    () => props.sessionID,
+    () => location.current,
+  )
   const [store, setStore] = createStore({
     index: 0,
     selected: 0,
@@ -345,6 +352,8 @@ export function Autocomplete(props: {
         directory: input.location?.directory,
       }
       const width = props.anchor().width - 4
+      if (input.visible === "directory" && props.listDirectories === false)
+        return { options: [], failed: false, mode: input.visible, query: input.query, resolved: true }
       if (input.visible === "directory") {
         const result = await directoryAutocomplete(
           client.api.file,
@@ -496,7 +505,7 @@ export function Autocomplete(props: {
     })
     const commandNames = new Set<string>()
 
-    for (const serverCommand of data.location.command.list(location.current) ?? []) {
+    for (const serverCommand of data.location.command.list(commandLocation()) ?? []) {
       commandNames.add(serverCommand.name)
       results.push({
         display: "/" + serverCommand.name,
@@ -627,6 +636,12 @@ export function Autocomplete(props: {
 
   function select() {
     const selected = options()[store.selected]
+    // A folder typed in full that nothing offered is the command's argument as it stands: Enter runs it.
+    if (!selected && store.visible === "directory") {
+      hide(true)
+      props.submit()
+      return
+    }
     if (!selected) return
     if (store.visible !== "directory") {
       hide(true)

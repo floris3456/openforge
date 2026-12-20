@@ -67,19 +67,6 @@ export interface Interface {
     machine: Environment.ID,
     directory: string,
   ) => Effect.Effect<Resolved | undefined, MachineCommand.Unreachable>
-  /**
-   * Where a chat in `from` moves when asked for `to` (`session move`), when either is on a machine: `to` named on its
-   * machine, or a path on `from`'s machine (`~` its home there). Undefined when both are this computer's.
-   */
-  readonly destination: (
-    from: string,
-    to: string,
-  ) => Effect.Effect<
-    | undefined
-    | { readonly _tag: "missing" | "file" | "unreachable"; readonly directory: AbsolutePath }
-    | { readonly _tag: "found"; readonly directory: AbsolutePath; readonly resolved: Resolved },
-    never
-  >
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/MachinePlace") {}
@@ -209,41 +196,6 @@ const layer = Layer.effect(
       services: (id) => Cache.get(machines, id).pipe(Effect.map((machine) => machine.services)),
       environment,
       resolve,
-      destination: Effect.fn("MachinePlace.destination")(function* (from, to) {
-        const named = parse(to)
-        const source = parse(from)
-        if (!named && !source) return undefined
-        const target = named ?? { machine: source!.machine, path: to }
-        const id = Environment.ID.make(target.machine)
-        const outcome = yield* Effect.gen(function* () {
-          const machine = yield* Cache.get(machines, id)
-          const home = Context.get(machine.services, Global.Service).home
-          const path =
-            target.path === "~"
-              ? home
-              : target.path.startsWith("~/")
-                ? posix.join(home, target.path.slice(2))
-                : posix.resolve(named ? "/" : source!.path, target.path)
-          const directory = AbsolutePath.make(format(target.machine, path))
-          // openforge: a folder there with the path of one of the service's own folders would be read on this computer
-          // (`files`), and its commands run here (`routed`), so no chat is placed in one.
-          if (MachinePlacePath.inside(roots, path)) return { _tag: "unreachable" as const, directory }
-          const info = yield* machine.fs.stat(path).pipe(Effect.option)
-          if (Option.isNone(info)) return { _tag: "missing" as const, directory }
-          if (info.value.type !== "Directory") return { _tag: "file" as const, directory }
-          const resolved = yield* resolve(id, path)
-          if (!resolved) return { _tag: "missing" as const, directory }
-          return { _tag: "found" as const, directory, resolved }
-        }).pipe(
-          Effect.catchTag("Machine.Unreachable", () =>
-            Effect.succeed({
-              _tag: "unreachable" as const,
-              directory: AbsolutePath.make(format(target.machine, named ? target.path : to)),
-            }),
-          ),
-        )
-        return outcome
-      }),
     })
   }),
 )

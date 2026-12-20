@@ -37,6 +37,24 @@ export const open = (entries: ReadonlyArray<Entry>, global: { readonly config: s
 }
 
 /**
+ * openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 9): the folder on a machine that `directory`
+ * is the home of, as the install's own config names it (`machines.homes`), whose code the home doesn't hold. A project's
+ * config can't make or unmake a home: the chat at home can write it.
+ */
+export const home = (entries: ReadonlyArray<Entry>, global: { readonly config: string }, directory: string) => {
+  const folders = installed(global)
+  const named = entries
+    .flatMap((entry) =>
+      entry.type === "document" && own(entry, folders)
+        ? Object.entries(entry.info.machines?.homes ?? {}).filter(([folder]) => path.resolve(folder) === directory)
+        : [],
+    )
+    .at(-1)?.[1]
+  const place = named === undefined ? undefined : MachinePlacePath.parse(named)
+  return place && { machine: place.machine, folder: place.path, place: named! }
+}
+
+/**
  * Where openforge hands a chat on a machine files in its own folders, which it may read: `files`, folders whose files
  * it names to the chat one by one (a paired machine's command output), each a file with an unguessable name, so only
  * those named can be read and the folders aren't listed; and `folders`, skills' folders, read whole.
@@ -45,8 +63,9 @@ export const handed = (
   global: { readonly data: string; readonly cache: string; readonly config: string },
   project: string,
 ) => ({
-  // `Shell`'s output folder for the project (`ShellRunner.DIRECTORY`).
-  files: [path.join(global.data, "shell", project)],
+  // `Shell`'s output folder for the project (`ShellRunner.DIRECTORY`), and the whole outputs of tools cut short
+  // (`ToolOutput`), which a chat at a home that stands for a folder on a machine keeps on this computer.
+  files: [path.join(global.data, "shell", project), path.join(global.data, "tool-output")],
   folders: [
     path.join(global.cache, "skills"),
     path.join(global.config, "project", project, "skill"),
@@ -65,7 +84,8 @@ export const within = (folder: string, file: string) => {
  * on, and was left out for a chat that can't reach that computer: plugins (code this service runs), providers (its
  * keys, sent where the project says), remote MCP servers (its network and stored sign-ins), git references (cloned here
  * with its ssh keys) and a worktree folder (made on this computer's disk). Local MCP servers, formatters and local
- * references stay: they run, or are read, on the machine.
+ * references stay: they run, or are read, on the machine. At a home that stands for a folder on a machine the files are
+ * on this computer, so its local MCP servers go too, and its shell, formatter and language server settings.
  */
 export interface Skipped {
   readonly plugins: string[]
@@ -77,8 +97,11 @@ export interface Skipped {
 
 export const skipped = (): Skipped => ({ plugins: [], providers: [], servers: [], references: [], settings: [] })
 
-/** A machine project's config document without what `Skipped` lists, which it records there. */
-export const confine = (info: Info, into: Skipped): Info => {
+/**
+ * A machine project's config document without what `Skipped` lists, which it records there; `here` when the document
+ * is on this computer, at a home that stands for a folder on a machine.
+ */
+export const confine = (info: Info, into: Skipped, here = false): Info => {
   into.plugins.push(
     ...(info.plugins ?? []).flatMap((plugin) =>
       typeof plugin !== "string" ? [plugin.package] : plugin.startsWith("-") ? [] : [plugin],
@@ -86,23 +109,27 @@ export const confine = (info: Info, into: Skipped): Info => {
   )
   into.providers.push(...Object.keys(info.providers ?? {}))
   const servers = Object.entries(info.mcp?.servers ?? {})
-  into.servers.push(...servers.flatMap(([name, server]) => (server.type === "remote" ? [name] : [])))
+  const kept = (server: (typeof servers)[number][1]) => !here && server.type !== "remote"
+  into.servers.push(...servers.flatMap(([name, server]) => (kept(server) ? [] : [name])))
   const references = Object.entries(info.references ?? {})
   const git = (entry: (typeof references)[number][1]) =>
     typeof entry === "string" ? !/^[./~]/.test(entry) : "repository" in entry
   into.references.push(...references.flatMap(([name, entry]) => (git(entry) ? [name] : [])))
   if (info.worktree) into.settings.push("worktree")
+  const local = here ? (["shell", "formatter", "lsp"] as const).filter((key) => info[key] !== undefined) : []
+  into.settings.push(...local)
   return new Info({
     ...info,
     plugins: undefined,
     providers: undefined,
     worktree: undefined,
+    ...Object.fromEntries(local.map((key) => [key, undefined])),
     references: info.references ? Object.fromEntries(references.filter(([, entry]) => !git(entry))) : undefined,
     mcp: info.mcp
       ? new ConfigMCP.Info({
           ...info.mcp,
           ...(info.mcp.servers
-            ? { servers: Object.fromEntries(servers.filter(([, server]) => server.type !== "remote")) }
+            ? { servers: Object.fromEntries(servers.filter(([, server]) => kept(server))) }
             : {}),
         })
       : undefined,

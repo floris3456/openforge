@@ -3,10 +3,12 @@ export * as SessionCommand from "./command.js"
 import type { PromptInput } from "@opencode/schema/prompt-input"
 import type { Session } from "@opencode/schema/session"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
-import { Effect } from "effect"
+import { Context, Effect } from "effect"
 import { Command } from "../command.js"
 import { Instance } from "../instance/service.js"
+import { LocationServiceMap } from "../location-service-map.js"
 import { Plugin } from "../plugin/service.js"
+import { SessionPlaceFolder } from "./place-folder.js"
 
 export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   session: Session.Info
@@ -18,7 +20,8 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   delivery?: SessionInbox.Delivery
 }) {
   const instances = yield* Instance.Service
-  yield* Effect.gen(function* () {
+  const locations = yield* LocationServiceMap.Service
+  const run = Effect.gen(function* () {
     yield* Plugin.awaitActivation
     const commands = yield* Command.Service
     yield* commands.execute({
@@ -34,5 +37,11 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
         delivery: input.delivery ?? "steer",
       },
     })
-  }).pipe(instances.provide(input.session))
+  })
+  // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 4): inside a folder on a machine, the folder's
+  // command of that name runs, from the folder's own Location, as in a chat started there; one it hasn't is the home's.
+  const there = yield* SessionPlaceFolder.services(locations, input.session.inside)
+  if (there && (yield* Context.get(there, Command.Service).get(input.command)))
+    return yield* run.pipe(Effect.provide(there))
+  yield* run.pipe(instances.provide(input.session))
 })

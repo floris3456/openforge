@@ -338,9 +338,33 @@ describe("machine command", () => {
         const exit = yield* environment.files.read(path.join(machine.home, "x")).pipe(Effect.exit)
         expect(Exit.isFailure(exit)).toBe(true)
         const message = Exit.isFailure(exit) ? JSON.stringify(exit.cause) + String(exit.cause) : ""
-        expect(message).toContain("box unreachable since")
+        expect(message).toMatch(/box can't be reached since \d\d:\d\d \S+ \(/)
         expect(message).toContain("Connection refused")
         expect(machine.command.state(machine.id)).toMatchObject({ _tag: "Reconnecting" })
+      }),
+    30_000,
+  )
+
+  // Workspace spec `docs/specs/enter-remote-folder.md`, section 7: a machine that is down fails a call within 10
+  // seconds, not after the 2 minutes a first link may take.
+  it.live(
+    "a call on a machine whose link is down fails within 10 seconds",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup({})
+        yield* machine.command.set(machine.id, [
+          "sh",
+          "-c",
+          'echo "ssh: connect to host box: Connection refused" >&2; exit 255',
+        ])
+        const environment = (yield* machine.command.environment(machine.id))!
+        const started = Date.now()
+        const exit = yield* environment.files.read(path.join(machine.home, "x")).pipe(Effect.exit)
+        const took = Date.now() - started
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(took).toBeLessThan(10_500)
+        const message = Exit.isFailure(exit) ? JSON.stringify(exit.cause) + String(exit.cause) : ""
+        expect(message).toContain("Connection refused")
       }),
     30_000,
   )

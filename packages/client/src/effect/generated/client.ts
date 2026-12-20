@@ -101,6 +101,10 @@ import type {
   ExperimentalSessionSkillOutput,
   ExperimentalSessionSnoozeInput,
   ExperimentalSessionSnoozeOutput,
+  ExperimentalSessionEnterInput,
+  ExperimentalSessionEnterOutput,
+  ExperimentalSessionLeaveInput,
+  ExperimentalSessionLeaveOutput,
   ExperimentalSessionWaitInput,
   ExperimentalSessionWaitOutput,
   ExperimentalSessionInstructionsEntryListInput,
@@ -956,6 +960,22 @@ const EndpointExperimentalSessionSnooze =
       }).pipe(Effect.mapError(mapClientError)),
     )
 
+const EndpointExperimentalSessionEnter = (raw: RawClient["server.session"]) => (input: ExperimentalSessionEnterInput) =>
+  preserveEffect<ExperimentalSessionEnterOutput>()(
+    raw["session.enter"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { folder: input["folder"], resume: input["resume"] },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalSessionLeave = (raw: RawClient["server.session"]) => (input: ExperimentalSessionLeaveInput) =>
+  preserveEffect<ExperimentalSessionLeaveOutput>()(
+    raw["session.leave"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointExperimentalSessionWait = (raw: RawClient["server.session"]) => (input: ExperimentalSessionWaitInput) =>
   preserveEffect<ExperimentalSessionWaitOutput>()(
     raw["session.wait"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
@@ -1006,6 +1026,8 @@ const adaptGroupExperimentalSession = (raw: RawClient["server.session"]) => ({
   export: EndpointExperimentalSessionExport(raw),
   skill: EndpointExperimentalSessionSkill(raw),
   snooze: EndpointExperimentalSessionSnooze(raw),
+  enter: EndpointExperimentalSessionEnter(raw),
+  leave: EndpointExperimentalSessionLeave(raw),
   wait: EndpointExperimentalSessionWait(raw),
   instructions: {
     entry: {

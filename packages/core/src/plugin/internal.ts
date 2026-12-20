@@ -41,6 +41,7 @@ import { Worktree } from "../worktree.js"
 import { WorktreeStrategies } from "../worktree/strategies.js"
 import { Bus } from "../bus.js"
 import { Environment } from "../environment/index.js"
+import { Environments } from "../environment/environments.js"
 import { FileAccess } from "../file-access.js"
 import { FileMutation } from "../file-mutation.js"
 import { FileWrite } from "../file-write.js"
@@ -60,6 +61,7 @@ import { Job } from "../job.js"
 import { KV } from "../kv.js"
 import { Location } from "../location.js"
 import { MachineCommand } from "../machine/command.js"
+import { MachinePlace } from "../machine/place.js"
 import { Machines } from "../machine/machines.js"
 import { ModelsDev } from "../models-dev.js"
 import { Mcp } from "../mcp/index.js"
@@ -83,6 +85,7 @@ import { Ripgrep } from "../ripgrep.js"
 import { Automation } from "../automation.js"
 import { Session } from "../session.js"
 import { SessionCompaction } from "../session/compaction.js"
+import { SessionPlaceInstructions } from "../session/place-instructions.js"
 import { SessionInstructions } from "../session/instructions.js"
 import { SessionOpenQuestions } from "../session/open-questions.js"
 import { SessionSearch } from "../session/search.js"
@@ -103,8 +106,8 @@ import { GrepTool } from "../tool/plugin/grep.js"
 import { ImageGenerateTool } from "../tool/plugin/image-generate.js"
 import { ImageTool } from "../tool/plugin/image.js"
 import { VideoGenerateTool } from "../tool/plugin/video-generate.js"
-import { CdTool } from "../tool/plugin/cd.js"
 import { MachineTools } from "../tool/plugin/machine.js"
+import { PlaceTools } from "../tool/plugin/place.js"
 import { McpEventTools } from "../tool/plugin/mcp-events.js"
 import { McpResourceTools } from "../tool/plugin/mcp-resource.js"
 import { OpenCodeTools } from "../tool/plugin/opencode.js"
@@ -173,6 +176,7 @@ const nodes = [
   Credential.node,
   Bus.node,
   Environment.node,
+  Environments.node,
   FileAccess.node,
   FileMutation.node,
   FileWrite.node,
@@ -194,6 +198,7 @@ const nodes = [
   llmClient,
   Location.node,
   MachineCommand.node,
+  MachinePlace.node,
   Machines.node,
   ModelsDev.node,
   Mcp.node,
@@ -217,6 +222,7 @@ const nodes = [
   Session.node,
   SessionCompaction.node,
   SessionInstructions.node,
+  SessionPlaceInstructions.node,
   SessionContinuity.node,
   SessionOpenQuestions.node,
   SessionSearch.node,
@@ -281,8 +287,8 @@ const pre = [
   ReadTool.Plugin,
   ArtifactTools.Plugin,
   AutomationTools.Plugin,
-  CdTool.Plugin,
   MachineTools.Plugin,
+  PlaceTools.Plugin,
   SessionInterruptTool.Plugin,
   SessionSearchTools.Plugin,
   ShellTool.Plugin,

@@ -5,7 +5,10 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
 import { Flag } from "@opencode/core/flag"
+import path from "node:path"
 import { Config } from "@opencode/core/config"
+import { Document, type Entry, Info } from "@opencode/schema/config"
+import { Global } from "@opencode/util/global"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Join } from "@opencode/core/machine/join"
 import { MachineCommand } from "@opencode/core/machine/command"
@@ -24,12 +27,20 @@ const machine = (name: string) => Machines.Info.make({ id: Environment.ID.make(n
 const usable = (name: string) => ({ name, availability: "usable" })
 
 /** The flags, and the config they read, which tells what a chat on a machine leaves out (`Config.machineSkipped`). */
-const flag = (overrides: string, skipped?: () => MachineServerAccess.Skipped | undefined) =>
+const flag = (
+  overrides: string,
+  skipped?: () => MachineServerAccess.Skipped | undefined,
+  entries: (config: string) => Entry[] = () => [],
+) =>
   Flag.node.replace(
     skipped
       ? Layer.merge(
           Flag.testLayer([], { overrides }),
-          Layer.mock(Config.Service, { machineSkipped: () => Effect.sync(skipped) }),
+          Layer.mock(Config.Service, {
+            // Global's config folder, as its layer finds it.
+            entries: () => Effect.succeed(entries(process.env.OPENCODE_CONFIG_DIR ?? Global.Path.config)),
+            machineSkipped: () => Effect.sync(skipped),
+          }),
         )
       : Flag.testLayer([], { overrides }),
   )
@@ -52,9 +63,10 @@ const layer = (
   commanded: ReadonlyArray<string> = [],
   machine?: string,
   skipped?: () => MachineServerAccess.Skipped | undefined,
+  entries?: (config: string) => Entry[],
 ) =>
   AppNodeBuilder.build(MachineInstructions.node, [
-    flag(overrides, skipped),
+    flag(overrides, skipped, entries),
     on(machine),
     Machines.node.replace(Layer.mock(Machines.Service, { list: () => Effect.succeed(list()) })),
     MachineCommand.node.replace(
@@ -312,6 +324,33 @@ describe("MachineInstructions", () => {
             ...MachineServerAccess.skipped(),
             plugins: ["some-plugin"],
           }),
+        ),
+      ),
+    ),
+  )
+
+  // Workspace spec `docs/specs/enter-remote-folder.md`, section 9: a home that stands for a folder on a machine is closed
+  // as a chat on that machine was, so it is told the same.
+  it.effect("tells a chat at a home that stands for a folder on a machine what its project's config leaves out", () =>
+    Effect.gen(function* () {
+      const initialized = yield* load.pipe(Effect.flatMap(readInitial))
+      expect(initialized.text).toContain("plugins (some-plugin)")
+      expect(initialized.text).toContain("left out")
+    }).pipe(
+      Effect.provide(
+        layer(
+          "machines",
+          () => [machine("box")],
+          [],
+          undefined,
+          () => ({ ...MachineServerAccess.skipped(), plugins: ["some-plugin"] }),
+          (config) => [
+            new Document({
+              type: "document",
+              path: AbsolutePath.make(path.join(config, "opencode.json")),
+              info: new Info({ machines: { homes: { "/work": "box:/root/app" } } }),
+            }),
+          ],
         ),
       ),
     ),

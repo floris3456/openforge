@@ -14,6 +14,7 @@ import { Location } from "./location.js"
 import { MachinePlacePath } from "./machine/place-path.js"
 import { MachineServerAccess } from "./machine/server-access.js"
 import { Permission } from "./permission.js"
+import { Workspace } from "./workspace.js"
 import { Project } from "./project.js"
 import { AbsolutePath } from "./schema.js"
 import type { SessionErrors } from "./session/error.js"
@@ -53,6 +54,11 @@ export interface Target {
   readonly environment: Environment.Interface
   /** The machine the file is on, when it is not on this server. */
   readonly machine?: Environment.ID
+  /**
+   * openforge: the folder on a machine (`devbox:/root/x`) whose home this file is in, which doesn't hold its code
+   * (`MachineServerAccess.home`): a search there says where the code is.
+   */
+  readonly home?: string
 }
 
 export function externalDirectoryRequest(targets: readonly Target[]) {
@@ -192,10 +198,17 @@ const layer = Layer.effect(
           : undefined
       const from = base ?? workingDirectory
       const id = parsed?.environment ?? from.environment.id
-      if (location.machine !== undefined && id === Environment.localID && !(yield* serverAccess))
+      // openforge: inside a folder on a machine, as on a Location there, the computer openforge runs on is closed to
+      // the chat's tools (workspace spec `docs/specs/enter-remote-folder.md`, section 3).
+      const closedTo =
+        location.machine ??
+        (workingDirectory.environment.id !== environment.id && !Workspace.isID(workingDirectory.environment.id)
+          ? workingDirectory.environment.id
+          : undefined)
+      if (closedTo !== undefined && id === Environment.localID && !(yield* serverAccess))
         return yield* new Environment.Failed({
           path: text,
-          cause: new EnvironmentPath.ServerClosed({ machine: location.machine, kind: "local" }),
+          cause: new EnvironmentPath.ServerClosed({ machine: closedTo, kind: "local" }),
         })
       if (id === environment.id) {
         const written = parsed?.path ?? text
@@ -259,8 +272,19 @@ const layer = Layer.effect(
     // changes nothing, unless the install opens this computer to it: they hold the service's keys and database, and its
     // config and plugins would run here. A skill's folder is read whole; a handed file is read by its name alone.
     // Once it is open, such a target is this computer's own, as for a chat here: its commands, a search's too, run here.
+    // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 9): at a home that stands for a folder on a
+    // machine, this computer is closed but for the home folder and the files openforge hands the chat, unless the
+    // install opens it, and a path the home doesn't hold says where the code is.
+    const standsFor = Effect.map(config.entries(), (entries) =>
+      location.machine !== undefined || environment.id !== Environment.localID || MachineServerAccess.open(entries, global)
+        ? undefined
+        : MachineServerAccess.home(entries, global, location.directory),
+    )
+
     const resolve = Effect.fn("FileAccess.resolve")(function* (input: ResolveInput) {
       const target = yield* resolveTarget(input)
+      const home = target.environment.id === environment.id ? yield* standsFor : undefined
+      if (home) return yield* atHome(input.path, target, home)
       if (
         location.machine === undefined ||
         target.environment.id !== environment.id ||
@@ -281,6 +305,35 @@ const layer = Layer.effect(
           cause: new EnvironmentPath.ServerClosed({ machine: location.machine, kind: "read" }),
         })
       return { ...target, environment: unchangeable(target.environment, location.machine) }
+    })
+
+    const atHome = Effect.fnUntraced(function* (
+      text: string,
+      target: Target,
+      home: NonNullable<ReturnType<typeof MachineServerAccess.home>>,
+    ) {
+      if (MachinePlacePath.inside([location.directory], target.absolute)) {
+        const found = yield* Environment.typeFollowing(target.environment.files, target.absolute).pipe(
+          Effect.catchTag("Environment.NotFound", () => Effect.undefined),
+        )
+        if (found === undefined)
+          return yield* new Environment.Failed({ path: text, cause: new EnvironmentPath.NotHere({ place: home.place }) })
+        return { ...target, home: home.place }
+      }
+      const readable =
+        MachinePlacePath.inside(handed.folders, target.absolute) ||
+        handed.files.some((folder) => MachineServerAccess.within(folder, target.absolute))
+      if (!readable)
+        return yield* new Environment.Failed({
+          path: text,
+          cause: new EnvironmentPath.ServerClosed({
+            machine: home.machine,
+            kind: "home",
+            home: location.directory,
+            place: home.place,
+          }),
+        })
+      return { ...target, environment: unchangeable(target.environment, home.machine) }
     })
 
     const resolveTarget = Effect.fnUntraced(function* (input: ResolveInput) {

@@ -88,10 +88,23 @@ export class CompactionConflictError extends Schema.TaggedError<CompactionConfli
 ) {}
 
 /** Experimental: a requested session cwd that cannot be used, such as a missing directory or an unknown machine. */
-export class CwdError extends Schema.TaggedError<CwdError>()("Session.CwdError", {
-  cwd: Schema.String,
+/** openforge: `enter` refused: the machine or the folder isn't there, or the machine can't be reached. Nothing changed. */
+export class EnterRefusedError extends Schema.TaggedError<EnterRefusedError>()("Session.EnterRefusedError", {
   message: Schema.String,
 }) {}
+
+/**
+ * openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 10): a chat's place is a home on this computer;
+ * it starts and moves only there, and enters a folder on a machine from it.
+ */
+export class HomeRequiredError extends Schema.TaggedError<HomeRequiredError>()("Session.HomeRequiredError", {
+  /** The folder on a machine that was asked for: `devbox:/root/x`. */
+  directory: Schema.String,
+}) {
+  override get message() {
+    return `A chat's place is a home on this computer, not ${this.directory}. Start or move it at a home, then enter ${this.directory} from there.`
+  }
+}
 
 /** openforge: a chat can't be placed in a folder on a machine: the folder isn't there, or the machine can't be reached. */
 export class MachineFolderUnavailableError extends Schema.TaggedError<MachineFolderUnavailableError>()(

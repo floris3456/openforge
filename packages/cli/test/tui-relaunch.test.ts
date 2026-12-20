@@ -11,8 +11,8 @@ describe("what a TUI restarting on a new release opens again", () => {
     ])
   })
 
-  // Task 6h5p0kmm5xhz: without it, `openforge devbox:/root/x` came back in the local folder it was started from.
-  test("on its home screen, a folder on a machine", () => {
+  // Task 6h5p0kmm5xhz: without it, `openforge devbox:/root/x` came back with no folder for its next chat to enter.
+  test("on its home screen, the folder on a machine its next chat is to enter", () => {
     expect(TuiRelaunch.args({ directory: "devbox:/root/x" }, options)).toEqual(["devbox:/root/x"])
   })
 

@@ -14,8 +14,6 @@ export async function createAppFixture(
     state?: string
     config?: Config.Info
     args?: TuiInput["args"]
-    /** The folder the TUI opens, as `openforge devbox:/path` gives it, when not the process's own. */
-    directory?: TuiInput["directory"]
     fetch?: FetchHandler
     updater?: TuiInput["updater"]
     resendLimit?: TuiInput["resendLimit"]
@@ -80,7 +78,6 @@ export async function createAppFixture(
       packages: { prepare: async () => ({ directory: "" }) },
       terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: ready.resolve }),
       args: input.args ?? {},
-      ...(input.directory ? { directory: input.directory } : {}),
       updater: input.updater,
       resendLimit: input.resendLimit,
       clipboard: input.clipboard,

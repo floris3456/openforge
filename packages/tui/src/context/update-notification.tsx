@@ -6,6 +6,7 @@ import { waitingMessage, type TitleOf, type UpgradeOutcome, type UpgradeState } 
 import { useKeyboard } from "@opentui/solid"
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js"
 import { createSimpleContext } from "./helper"
+import { useArgs } from "./args"
 import { useClient } from "./client"
 import { useData } from "./data"
 import { useEvent } from "./event"
@@ -46,6 +47,7 @@ export const { use: useUpdateNotification, provider: UpdateNotificationProvider 
     const toast = useToast()
     const route = useRoute()
     const location = useLocation()
+    const args = useArgs()
     const data = useData()
     const client = useClient()
     const event = useEvent()
@@ -85,9 +87,12 @@ export const { use: useUpdateNotification, provider: UpdateNotificationProvider 
       if (!relaunch) return exit()
       const current = route.data
       epilogue.session()
+      // On the home view, a folder on a machine the next chat is to enter comes back as `openforge devbox:/path` does.
       relaunch(
         current.type === "session" ? current.sessionID : undefined,
-        location.current?.directory ?? data.location.default().directory,
+        (current.type === "session" ? undefined : args.entering()) ??
+          location.current?.directory ??
+          data.location.default().directory,
       )
       exit()
     }

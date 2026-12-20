@@ -4,6 +4,7 @@ import { Config } from "@opencode/core/config"
 import { Location } from "@opencode/core/location"
 import { PacerProject } from "@opencode/core/pacer/project"
 import { Project } from "@opencode/core/project"
+import { SessionID } from "@opencode/schema/session-id"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Document, Info } from "@opencode/schema/config"
 import { ConfigMemory } from "@opencode/schema/config/memory"
@@ -164,6 +165,39 @@ describe("PacerProject", () => {
       expect(yield* projects.chat(id)).toBe(first)
       expect(projects.headers(id)).toBe(first.headers)
       expect(projects.headers("bad project")).toEqual({})
+    }),
+  )
+
+  it.effect("names the project of the folder a chat entered on a machine, and its home's again once it left", () =>
+    Effect.gen(function* () {
+      const projects = yield* projectAt({ directory: "/home/floris/home", remote: "github.com/owner/home" })
+      const inside = "1f0c9d2e3b4a5f60718293a4b5c6d7e8f9012345"
+      const chat = { id: SessionID.make("ses_entered"), projectID: Project.ID.make(id) }
+      const home = yield* projects.chat(id)
+
+      expect(
+        yield* projects.session({
+          ...chat,
+          inside: {
+            machine: "devbox",
+            folder: AbsolutePath.make("/root/app"),
+            project: { id: inside, name: "app", remote: "github.com/acme/app" },
+          },
+        }),
+      ).toEqual({
+        project: inside,
+        headers: {
+          "X-Pacer-Project": inside,
+          "X-Pacer-Project-Name": "app",
+          "X-Pacer-Project-Remote": "github.com%2Facme%2Fapp",
+          "X-Pacer-Project-Vcs": "git",
+        },
+      })
+      // A folder that isn't a project keeps the home's.
+      expect(
+        yield* projects.session({ ...chat, inside: { machine: "devbox", folder: AbsolutePath.make("/root/plain") } }),
+      ).toEqual(home)
+      expect(yield* projects.session(chat)).toEqual(home)
     }),
   )
 })

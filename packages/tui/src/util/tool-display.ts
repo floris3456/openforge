@@ -111,3 +111,20 @@ export function nonEmptyToolContent<T>(content: ReadonlyArray<T> | undefined): [
 }
 import type { SessionMessageAssistantTool } from "@opencode/client/promise"
 import { isRecord } from "./record"
+
+/**
+ * The machine a call ran on, while its chat was inside a folder there: the result's metadata names it, and its text
+ * starts with `[machine]` for the model (workspace spec `docs/specs/enter-remote-folder.md`, section 6).
+ */
+export function toolPlace(state: SessionMessageAssistantTool["state"]) {
+  const place = toolDisplayMetadata(state).place
+  return typeof place === "string" ? place : undefined
+}
+
+/** A result's text without the `[machine]` line the model reads first; the TUI shows the machine as a tag. */
+export function withoutPlaceMark(text: string, place: string | undefined) {
+  if (!place) return text
+  const mark = `[${place}]`
+  if (text === mark) return ""
+  return text.startsWith(`${mark}\n`) ? text.slice(mark.length + 1) : text
+}

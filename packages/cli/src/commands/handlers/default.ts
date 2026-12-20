@@ -27,7 +27,8 @@ export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
     const requestedDirectory = Option.getOrUndefined(input.directory)
     const requestedServer = Option.getOrUndefined(input.server)
-    // openforge: a folder on a machine (`devbox:/path`) opens there, once the service knows that machine.
+    // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 10): a folder on a machine (`devbox:/path`)
+    // is never a chat's place: the chat starts at the home here and enters that folder.
     const onMachine = requestedDirectory !== undefined ? machinePath(requestedDirectory) : undefined
     if (requestedDirectory !== undefined && !onMachine) {
       const isDirectory = yield* FileSystem.FileSystem.pipe(
@@ -174,13 +175,13 @@ export default Runtime.handler(Commands, (input) =>
             }
           : undefined,
       },
-      ...(onMachine ? { directory: requestedDirectory } : {}),
       args: {
         continue: input.continue,
         sessionID: sessionExists ? session : undefined,
         newSessionID: sessionExists ? undefined : session,
         prompt: Option.getOrUndefined(input.prompt),
         auto: input.auto || input.yolo || input.dangerouslySkipPermissions,
+        ...(onMachine ? { enter: requestedDirectory } : {}),
       },
       config: {
         path: config.path,

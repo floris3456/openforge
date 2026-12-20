@@ -51,7 +51,7 @@ const builtIns = tmpdirScoped().pipe(
 
 // The workspace's task apwm0ahjafbz: TheorySnap's agents called the built-in Code Mode tools a few times a week, yet
 // 0.0.119 showed six of their signatures on every request (automation's create, the four of openforge's own its
-// registration pinned, cd), 3,140 of a request's tokens for the whole catalog. They are listed by their namespace's line,
+// registration pinned, and the cd tool enter and leave replaced since), 3,140 of a request's tokens for the whole catalog. They are listed by their namespace's line,
 // their signatures through search.
 describe("openforge's built-in Code Mode catalog", () => {
   it.live("pins none of openforge's own tools", () =>
@@ -69,7 +69,7 @@ describe("openforge's built-in Code Mode catalog", () => {
     Effect.gen(function* () {
       const summary = CodeModeCatalog.summarize(yield* builtIns)
       expect(summary.namespaces.map((namespace) => namespace.name)).toEqual(
-        expect.arrayContaining(["automation", "cd", "machine", "openforge"]),
+        expect.arrayContaining(["automation", "machine", "openforge"]),
       )
       expect(summary.namespaces.every((namespace) => namespace.entries.length === 0)).toBe(true)
       const text = CodeModeInstructions.render(summary)

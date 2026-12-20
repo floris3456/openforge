@@ -8,6 +8,7 @@ import { Attachment, Prompt } from "./prompt.js"
 import { DateTimeUtcFromMillis, optional, RelativePath } from "./schema.js"
 import { SessionID } from "./session-id.js"
 import { SessionMessage } from "./session-message.js"
+import { SessionPlace } from "./session-place.js"
 
 export const Delivery = Schema.Literals(["steer", "queue"]).annotate({
   identifier: "Session.Inbox.Delivery",
@@ -51,6 +52,11 @@ export const MovePayload = Schema.Struct({
   location: Location.Ref,
   projectID: Project.ID,
   subpath: RelativePath.pipe(optional),
+  /**
+   * openforge: the folder on a machine the moved chat is inside at its new home: the one it was placed in, for a chat
+   * an earlier release placed on a machine. A chat moved from a home is home in its new one.
+   */
+  inside: SessionPlace.Inside.pipe(optional),
 }).annotate({ identifier: "Session.Inbox.MovePayload" })
 
 const UserItem = Schema.Struct({ type: Schema.tag("user"), payload: UserPayload, delivery: Delivery })

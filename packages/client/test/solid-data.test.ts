@@ -861,6 +861,55 @@ test("preserves a live session rename across concurrent session and family reads
   }
 })
 
+// openforge (workspace spec `docs/specs/enter-remote-folder.md`): where a chat is shows as soon as it enters or leaves.
+test("a chat's place follows session.place.updated: inside a machine's folder, then home", async () => {
+  const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+  const api = OpenCode.make({
+    baseUrl: "http://opencode.local",
+    fetch: async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      if (request.url.endsWith("/api/session/ses_refresh")) return Response.json({ data: session(0) })
+      return Response.json({ data: [], cursor: {} })
+    },
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: "/project",
+      event: {
+        on: () => () => {},
+        listen(handler) {
+          listeners.add(handler)
+          return () => listeners.delete(handler)
+        },
+      },
+    }),
+    dispose,
+  }))
+  const send = (seq: number, inside?: { machine: string; folder: string; project?: { id: string; name: string } }) => {
+    const event: OpenCodeEvent = {
+      id: `evt_place_${seq}`,
+      created: seq,
+      type: "session.place.updated",
+      durable: { aggregateID: "ses_refresh", seq, version: 1 },
+      data: { sessionID: "ses_refresh", ...(inside ? { inside } : {}) },
+    }
+    listeners.forEach((listener) => listener({ name: event.type, details: event }))
+  }
+  try {
+    await setup.data.session.sync("ses_refresh")
+    expect(setup.data.session.get("ses_refresh")?.inside).toBeUndefined()
+    const inside = { machine: "devbox", folder: "/root/app", project: { id: "prj_app", name: "App" } }
+    send(1, inside)
+    await wait(() => setup.data.session.get("ses_refresh")?.inside !== undefined)
+    expect(setup.data.session.get("ses_refresh")?.inside).toEqual(inside)
+    send(2)
+    await wait(() => setup.data.session.get("ses_refresh")?.inside === undefined)
+  } finally {
+    setup.dispose()
+  }
+})
+
 test("updates authoritative cached project metadata from live events", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const original: Project = {

@@ -32,6 +32,7 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionInbox } from "@opencode/core/session/inbox"
+import { SessionPlaceInstructions } from "@opencode/core/session/place-instructions"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStore } from "@opencode/core/session/store"
@@ -153,6 +154,7 @@ const subagentPluginSupervisor = makeLocationNode({
     Model.node,
     Permission.node,
     Session.node,
+    SessionPlaceInstructions.node,
     Job.node,
     SubagentJob.node,
     MemoryTask.node,
@@ -184,6 +186,25 @@ const replacements = [
 const productionIt = testEffect(AppNodeBuilder.build(nodes, replacements))
 const it = testEffect(
   AppNodeBuilder.build(nodes, [...replacements, PluginSupervisor.node.replace(subagentPluginSupervisor)]),
+)
+/** A folder on a machine whose `.opencode` has a subagent the home hasn't (workspace spec enter-remote-folder, 4). */
+const folder = { machine: "devbox", folder: AbsolutePath.make("/root/app") }
+const deployer = {
+  ...Agent.Info.default(Agent.ID.make("deployer")),
+  mode: "subagent" as const,
+  description: "Deploys the app.",
+}
+const insideIt = testEffect(
+  AppNodeBuilder.build(nodes, [
+    ...replacements,
+    PluginSupervisor.node.replace(subagentPluginSupervisor),
+    SessionPlaceInstructions.node.replace(
+      Layer.mock(SessionPlaceInstructions.Service, {
+        agent: (inside, id) =>
+          Effect.succeed(inside?.folder === folder.folder && id === deployer.id ? deployer : undefined),
+      }),
+    ),
+  ]),
 )
 const childRunnerModel = SessionRunnerModel.resolved(
   LanguageModel.make({ id: "child", provider: "test", route: OpenAIChat.route }),
@@ -783,6 +804,87 @@ describe("SubagentTool", () => {
         }),
       ),
     ),
+  )
+
+  insideIt.live("inside a folder, starts the folder's subagent by its name, inside the same folder", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const parent = yield* sessions.create({ location, model: parentModel, inside: folder })
+          const home = yield* sessions.create({ location, model: parentModel })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const start = (sessionID: Session.ID) =>
+            executeTool(registry, {
+              sessionID,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: `call-deployer-${sessionID}`,
+                name: SubagentTool.name,
+                input: { background: true, agent: "deployer", description: "deploy", prompt: "deploy it" },
+              },
+            })
+
+          const started = yield* start(parent.id)
+          expect(started).toMatchObject({ status: "completed", output: { status: "running" } })
+          const child = yield* sessions.get(outputSessionID(started.metadata))
+          expect(child).toMatchObject({ parentID: parent.id, agent: "deployer", inside: folder })
+
+          // At home the folder's agent is none of the chat's.
+          const refused = yield* start(home.id)
+          expect(refused).toMatchObject({ status: "error" })
+          expect(JSON.stringify(refused)).toContain("Unknown agent: deployer")
+        }),
+      ),
+    ),
+  )
+
+  // Workspace spec `docs/specs/enter-remote-folder.md`, section 3: a subagent started inside a folder on a machine starts
+  // in the same folder, with its parent's home as its own; the parent leaving doesn't move it, and it may leave alone.
+  insideIt.live(
+    "starts a child inside its parent's folder, at its parent's home, and the parent leaving doesn't move it",
+    () =>
+      tmpdirScoped().pipe(
+        Effect.flatMap((dir) =>
+          Effect.gen(function* () {
+            const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+            const inside = {
+              ...folder,
+              project: { id: "p1", name: "App" },
+            }
+            const sessions = yield* Session.Service
+            const parent = yield* sessions.create({ location, model: parentModel, inside })
+            yield* withSubagent(parent.location)
+            const locations = yield* LocationServiceMap.Service
+            const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+
+            const settled = yield* executeTool(registry, {
+              sessionID: parent.id,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: "call-subagent-inside",
+                name: SubagentTool.name,
+                input: { background: true, agent: "deployer", description: "deploy inside", prompt: "review" },
+              },
+            })
+            const child = yield* sessions.get(outputSessionID(settled.metadata))
+            expect(child).toMatchObject({ parentID: parent.id, location: parent.location, inside })
+
+            yield* sessions.setPlace({ sessionID: parent.id, inside: undefined })
+            expect((yield* sessions.get(parent.id)).inside).toBeUndefined()
+            expect((yield* sessions.get(child.id)).inside).toEqual(inside)
+
+            yield* sessions.setPlace({ sessionID: child.id, inside: undefined })
+            expect((yield* sessions.get(child.id)).inside).toBeUndefined()
+            expect((yield* sessions.get(child.id)).location).toEqual(parent.location)
+          }),
+        ),
+      ),
   )
 
   it.live("runs a foreground child session and returns the final assistant text", () =>

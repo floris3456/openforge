@@ -2945,6 +2945,171 @@
         }
       }
     },
+    "/api/experimental/session/{sessionID}/enter": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "experimental.session.enter",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "inside": {
+                          "$ref": "#/components/schemas/Session.Place.Inside"
+                        },
+                        "place": {
+                          "type": "string"
+                        },
+                        "content": {
+                          "type": "string",
+                          "description": "What the chat is told, as the agent's enter tool says it."
+                        }
+                      },
+                      "required": ["inside", "place", "content"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The person's /enter: check the machine and the folder as the agent's enter tool does, then work there from the chat's next step, which reads the person's message saying so. A refusal changes nothing. Experimental: may change without compatibility guarantees.",
+        "summary": "Enter a folder on a machine",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "folder": {
+                    "type": "string",
+                    "description": "The folder: `machine:/path`, `machine:~/path`, or a path relative to the folder the chat is in."
+                  },
+                  "resume": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "false: the chat reads the enter with the person's next message and answers both at once, as a chat started on a folder does. Default true: it answers the enter at its next step."
+                  }
+                },
+                "required": ["folder"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/session/{sessionID}/leave": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "experimental.session.leave",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The person's /leave: the chat works at home again from its next step, which reads the person's message saying so. Experimental: may change without compatibility guarantees.",
+        "summary": "Leave the folder entered"
+      }
+    },
     "/api/experimental/session/{sessionID}/wait": {
       "post": {
         "tags": ["session"],
@@ -10701,6 +10866,7 @@
                     "session.model.selected",
                     "session.moved",
                     "session.renamed",
+                    "session.place.updated",
                     "session.metadata.updated",
                     "session.snoozed",
                     "session.permissions",
@@ -10830,6 +10996,7 @@
                           "session.model.selected",
                           "session.moved",
                           "session.renamed",
+                          "session.place.updated",
                           "session.metadata.updated",
                           "session.snoozed",
                           "session.permissions",
@@ -25830,6 +25997,12 @@
             "properties": {
               "server_access": {
                 "type": "boolean"
+              },
+              "homes": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
               }
             },
             "additionalProperties": false
@@ -26166,6 +26339,17 @@
               "socket": {
                 "type": "string",
                 "description": "Absolute path of the admission service's Unix socket. A command on a machine asks the socket at the same path there."
+              },
+              "track": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The track each command names, which the service's rules read: a template in which {chat} is the chat's title, {task} the task it works in, {agent} its agent and {project} the project's name. Without it a command names no track."
               }
             },
             "required": ["socket"],
@@ -34393,6 +34577,9 @@
             "$ref": "#/components/schemas/session.renamed"
           },
           {
+            "$ref": "#/components/schemas/session.place.updated"
+          },
+          {
             "$ref": "#/components/schemas/session.metadata.updated"
           },
           {
@@ -34747,6 +34934,9 @@
           "subpath": {
             "$ref": "#/components/schemas/RelativePath"
           },
+          "inside": {
+            "$ref": "#/components/schemas/Session.Place.Inside"
+          },
           "location": {
             "$ref": "#/components/schemas/Location.PublicRef"
           }
@@ -34765,6 +34955,9 @@
           },
           "subpath": {
             "$ref": "#/components/schemas/RelativePath"
+          },
+          "inside": {
+            "$ref": "#/components/schemas/Session.Place.Inside"
           }
         },
         "required": ["location", "projectID"],
@@ -34963,6 +35156,9 @@
           },
           "subpath": {
             "$ref": "#/components/schemas/RelativePath"
+          },
+          "inside": {
+            "$ref": "#/components/schemas/Session.Place.Inside"
           },
           "metadata": {
             "$ref": "#/components/schemas/Session.Metadata"
@@ -35923,6 +36119,38 @@
             "pattern": "^ses[\\x21-\\x7e]*$"
           }
         ]
+      },
+      "Session.Place.Inside": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string"
+          },
+          "folder": {
+            "$ref": "#/components/schemas/AbsolutePath"
+          },
+          "project": {
+            "$ref": "#/components/schemas/Session.Place.Project"
+          }
+        },
+        "required": ["machine", "folder"],
+        "additionalProperties": false
+      },
+      "Session.Place.Project": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "remote": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name"],
+        "additionalProperties": false
       },
       "Session.Revert": {
         "type": "object",
@@ -37208,6 +37436,9 @@
           },
           {
             "$ref": "#/components/schemas/session.renamed"
+          },
+          {
+            "$ref": "#/components/schemas/session.place.updated"
           },
           {
             "$ref": "#/components/schemas/session.metadata.updated"
@@ -41207,6 +41438,9 @@
               },
               "subpath": {
                 "$ref": "#/components/schemas/RelativePath"
+              },
+              "inside": {
+                "$ref": "#/components/schemas/Session.Place.Inside"
               }
             },
             "required": ["sessionID", "location", "projectID"],
@@ -41262,6 +41496,58 @@
               }
             },
             "required": ["sessionID", "permissions"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "durable", "data"],
+        "additionalProperties": false
+      },
+      "session.place.updated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["session.place.updated"]
+          },
+          "durable": {
+            "type": "object",
+            "properties": {
+              "aggregateID": {
+                "type": "string"
+              },
+              "seq": {
+                "$ref": "#/components/schemas/Event.Seq"
+              },
+              "version": {
+                "$ref": "#/components/schemas/Event.VersionEncoded_c77c5abcb68d"
+              }
+            },
+            "required": ["aggregateID", "seq", "version"],
+            "additionalProperties": false
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "inside": {
+                "$ref": "#/components/schemas/Session.Place.Inside"
+              }
+            },
+            "required": ["sessionID"],
             "additionalProperties": false
           }
         },

@@ -27,6 +27,7 @@ import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import * as TestMachine from "./fixture/test-machine"
 import { tmpdir } from "./fixture/tmpdir"
+import { legacyMachineChat } from "./fixture/legacy-machine-chat"
 import { it } from "./lib/effect"
 import { eventually } from "./lib/eventually"
 import { permissionLayer } from "./lib/permission"
@@ -129,96 +130,35 @@ const onMachine = <A, E, R>(body: Effect.Effect<A, E, R>, directory: string) =>
 /** A project row made from a machine path joined to a folder of this computer: `/srv/box:/work/repo`. */
 const madeUp = (project: Project.Info) => project.canonical.includes("box:/") && !project.canonical.startsWith("box:/")
 
-describe.skipIf(!TestMachine.available)("the project of a chat in a folder on a machine", () => {
+// Workspace spec `docs/specs/enter-remote-folder.md`, section 10: no chat starts in a folder on a machine any more; the
+// ones an earlier release placed there go on until they move to a home.
+describe.skipIf(!TestMachine.available)("the project of a chat an earlier release placed on a machine", () => {
   it.live(
-    "is its Location's there, for a chat made there, its subagents and one imported there",
+    "is its Location's there, for its subagents too, and no chat is imported there",
     () =>
       Effect.gen(function* () {
         const location = yield* onMachine(Location.Service, "/work/repo/src")
         expect(Location.named(location).project.canonical).toBe(AbsolutePath.make("box:/work/repo"))
         const sessions = yield* Session.Service
-        const chat = yield* sessions.create({ location: ref("/work/repo/src") })
+        const chat = yield* legacyMachineChat("box:/work/repo/src")
         const child = yield* sessions.create({ parentID: chat.id })
-        const root = yield* sessions.create({ location: ref("/work/repo") })
-        expect([chat, child, root].map((session) => [session.projectID, session.subpath])).toEqual([
-          [location.project.id, RelativePath.make("src")],
-          [location.project.id, RelativePath.make("src")],
-          [location.project.id, undefined],
+        expect([chat, child].map((session) => [session.location.directory, session.projectID, session.subpath])).toEqual([
+          [AbsolutePath.make("box:/work/repo/src"), location.project.id, RelativePath.make("src")],
+          [AbsolutePath.make("box:/work/repo/src"), location.project.id, RelativePath.make("src")],
         ])
 
         const transfer = yield* SessionTransfer.Service
-        const exported = yield* transfer.export({ sessionID: chat.id })
-        const imported = yield* transfer.import({
-          data: { ...exported, info: { ...exported.info, id: Session.ID.create() } },
-          location: ref("/work/repo/src"),
-        })
-        expect([imported.projectID, imported.subpath]).toEqual([location.project.id, RelativePath.make("src")])
-
-        // The TUI's list of the folder's chats: its Location's project and subpath, top-level chats only.
-        const listed = yield* sessions.list({
-          project: location.project.id,
-          subpath: RelativePath.make("src"),
-          parentID: null,
-        })
-        expect(listed.data.map((session) => session.id).toSorted()).toEqual([chat.id, imported.id].toSorted())
-        const projects = yield* Project.Service
-        expect((yield* projects.list({ archived: true })).filter(madeUp)).toEqual([])
-      }).pipe(Effect.provide(services())),
-    180_000,
-  )
-
-  it.live(
-    "can't be had in a folder the machine hasn't, or on a machine that can't be reached: an error names both",
-    () =>
-      Effect.gen(function* () {
-        yield* onMachine(Effect.void, "/work/repo")
-        const sessions = yield* Session.Service
-        const failure = (directory: string) =>
-          Effect.flip(sessions.create({ location: Location.Ref.make({ directory: AbsolutePath.make(directory) }) }))
-        // A failure, not a defect: `flip` lets a defect through, which fails the test.
-        const missing = yield* failure("box:/work/nowhere")
-        expect(missing).toMatchObject({
-          _tag: "Session.MachineFolderUnavailableError",
-          directory: "box:/work/nowhere",
-          machine: "box",
-          reason: "missing",
-        })
-        expect(missing.message).toBe("Folder /work/nowhere not found on machine box (box:/work/nowhere)")
-        // A machine no command reaches, as one taken off the list is.
-        const unreachable = yield* failure("nobox:/work")
-        expect(unreachable).toMatchObject({
-          _tag: "Session.MachineFolderUnavailableError",
-          directory: "nobox:/work",
-          machine: "nobox",
-          reason: "unreachable",
-        })
-        expect(unreachable.message).toBe("Machine nobox can't be reached for nobox:/work: no command reaches it")
-        // Imported there, the same.
-        const transfer = yield* SessionTransfer.Service
-        const chat = yield* sessions.create({ location: ref("/work/repo") })
         const exported = yield* transfer.export({ sessionID: chat.id })
         expect(
           yield* Effect.flip(
             transfer.import({
               data: { ...exported, info: { ...exported.info, id: Session.ID.create() } },
-              location: ref("/work/nowhere"),
+              location: ref("/work/repo/src"),
             }),
           ),
-        ).toMatchObject({ _tag: "Session.MachineFolderUnavailableError", reason: "missing" })
-      }).pipe(Effect.provide(services())),
-    180_000,
-  )
-
-  it.live(
-    "can be had on a machine once it is back, after one made while it couldn't be reached failed",
-    () =>
-      Effect.gen(function* () {
-        const sessions = yield* Session.Service
-        const create = sessions.create({ location: ref("/work/repo") })
-        expect(yield* Effect.flip(create)).toMatchObject({ reason: "unreachable" })
-        // The machine is reached now, as one whose link came back is.
-        const location = yield* onMachine(Location.Service, "/work/repo")
-        expect((yield* create).projectID).toBe(location.project.id)
+        ).toMatchObject({ _tag: "Session.HomeRequiredError", directory: "box:/work/repo/src" })
+        const projects = yield* Project.Service
+        expect((yield* projects.list({ archived: true })).filter(madeUp)).toEqual([])
       }).pipe(Effect.provide(services())),
     180_000,
   )
@@ -287,7 +227,7 @@ describe.skipIf(!TestMachine.available)(
             const root = yield* stray("/work/repo", joined, "")
             // Left as they are: a chat of this computer in the checkout's project, and one this release made on the box.
             const local = yield* sessions.create({ location: { directory: AbsolutePath.make(process.cwd()) } })
-            const placed = yield* sessions.create({ location: ref("/work/repo") })
+            const placed = yield* legacyMachineChat("box:/work/repo")
             return { checkout, joined, nested, child, root, local, placed }
           }).pipe(Effect.provide(services(home.global, home.database)))
           expect(before.local.projectID).toBe(before.checkout.id)

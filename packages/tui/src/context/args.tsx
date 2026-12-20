@@ -1,4 +1,4 @@
-import { mergeProps } from "solid-js"
+import { createSignal, mergeProps } from "solid-js"
 import { createSimpleContext } from "./helper"
 
 export interface Args {
@@ -10,6 +10,11 @@ export interface Args {
   newSessionID?: string
   fork?: boolean
   auto?: boolean
+  /**
+   * openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 10): a folder on a machine
+   * (`devbox:/path`) the first new chat enters as it starts, at its home: `openforge devbox:/path`.
+   */
+  enter?: string
 }
 
 export const { use: useArgs, provider: ArgsProvider } = createSimpleContext({
@@ -19,7 +24,19 @@ export const { use: useArgs, provider: ArgsProvider } = createSimpleContext({
     let pending = props.newSessionID
     // The startup prompt fills one composer: the session that --session or --continue opens, or else the first home view.
     let prompt = props.prompt
+    // The folder the next new chat enters: the command line's, or one the person names with /enter before the chat starts.
+    const [entering, setEntering] = createSignal(props.enter)
     return mergeProps(props, {
+      entering,
+      setEntering,
+      takeEnter() {
+        const folder = entering()
+        setEntering(undefined)
+        return folder
+      },
+      restoreEnter(folder: string) {
+        if (entering() === undefined) setEntering(folder)
+      },
       takePrompt() {
         const text = prompt
         prompt = undefined

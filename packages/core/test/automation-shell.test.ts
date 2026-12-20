@@ -14,6 +14,7 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionInboxTable } from "@opencode/core/session/sql"
+import { ShellWrap } from "@opencode/core/shell/wrap"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Tool } from "@opencode/schema/tool"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -26,9 +27,21 @@ import { disabledPersistentPtyLayer } from "./fixture/persistent-pty"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
+// The contexts the shell asked to wrap a command in, in order.
+const wrapped: Array<Parameters<ShellWrap.Interface["wrap"]>[1]> = []
+
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Automation.node, Bus.node, Database.node, Instance.node, Session.node]), [
     offlineModels,
+    ShellWrap.node.replace(
+      Layer.succeed(
+        ShellWrap.Service,
+        ShellWrap.Service.of({
+          confinement: () => Effect.succeed({ type: "none" }),
+          wrap: (command, context) => Effect.sync(() => (wrapped.push(context), command)),
+        }),
+      ),
+    ),
     PersistentPty.node.replace(disabledPersistentPtyLayer),
     SessionExecution.node.replace(
       Layer.mock(SessionExecution.Service, { wake: () => Effect.die("Shell actions must not wake a session") }),
@@ -100,6 +113,9 @@ it.live("approves the fixed command once and records a failed exit without wakin
       lastOutcome: "failed",
       lastOutput: expect.stringMatching(/^Exit code: 7\s+automation-output/),
     })
+    // Its creator's command, let out of the sandbox as an approved one is; the sandbox decides where that holds
+    // (workspace spec `docs/specs/enter-remote-folder.md`, section 9: not at a home that stands for a machine folder).
+    expect(wrapped.at(-1)).toEqual({ agent: Agent.defaultID, unsandboxed: true })
     expect(yield* database.db.select().from(SessionInboxTable).all()).toEqual([])
   }),
 )

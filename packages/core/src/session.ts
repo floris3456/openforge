@@ -578,6 +578,7 @@ const layer = Layer.effect(
         }).pipe(
           Effect.provideService(Machines.Service, machines),
           Effect.provideService(MachineCommand.Service, commands),
+          Effect.provideService(MachinePlace.Service, places),
           instances.provide(session),
           Effect.catch((error) => (error instanceof EnterRefusedError ? Effect.fail(error) : Effect.die(error))),
         )

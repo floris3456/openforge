@@ -2,12 +2,14 @@ export * as PlaceTools from "./place.js"
 
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
-import { Effect, Schema } from "effect"
+import { Context as Services, Effect, Option, Schema } from "effect"
 import { Environments } from "../../environment/environments.js"
 import { FileAccess } from "../../file-access.js"
 import { Flag } from "../../flag.js"
 import { MachineCommand } from "../../machine/command.js"
 import { Machines } from "../../machine/machines.js"
+import { MachinePlace } from "../../machine/place.js"
+import { PacerEndpoint } from "../../pacer/endpoint.js"
 import { Session } from "../../session.js"
 import { SessionEnter } from "../../session/enter.js"
 import { EnterRefusedError } from "../../session/error.js"
@@ -32,7 +34,19 @@ export const Plugin = {
     const machines = yield* Machines.Service
     const commands = yield* MachineCommand.Service
     const sessions = yield* Session.Service
+    const places = yield* Effect.serviceOption(MachinePlace.Service)
+    const endpoint = yield* Effect.serviceOption(PacerEndpoint.Service)
     const home = ctx.location.directory
+    // What the folder's project is worked out with, and whether the service talks to CLIProxyPacer (spec section 5).
+    const optional = Services.empty().pipe(
+      (context) =>
+        Option.match(places, { onNone: () => context, onSome: (value) => Services.add(context, MachinePlace.Service, value) }),
+      (context) =>
+        Option.match(endpoint, {
+          onNone: () => context,
+          onSome: (value) => Services.add(context, PacerEndpoint.Service, value),
+        }),
+    )
 
     yield* ctx.tool
       .transform((editor) => {
@@ -60,6 +74,7 @@ export const Plugin = {
               Effect.provideService(Environments.Service, environments),
               Effect.provideService(Machines.Service, machines),
               Effect.provideService(MachineCommand.Service, commands),
+              Effect.provide(optional),
               Effect.mapError((error) =>
                 error instanceof ToolFailure
                   ? error

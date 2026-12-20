@@ -213,7 +213,7 @@ export const layer = (options?: Options) =>
         return new Document({
           type: "document",
           path: AbsolutePath.make(filepath),
-          info: closed ? MachineServerAccess.confine(info, closed) : info,
+          info: closed ? MachineServerAccess.confine(info, closed, location.machine === undefined) : info,
         })
       })
 

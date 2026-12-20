@@ -1633,7 +1633,12 @@ describe("Config", () => {
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) =>
         Effect.gen(function* () {
-          const project = { plugins: ["some-plugin"], provider: { mine: { options: { baseURL: "https://example.com" } } } }
+          const project = {
+            plugins: ["some-plugin"],
+            provider: { mine: { options: { baseURL: "https://example.com" } } },
+            mcp: { local: { type: "local", command: ["node", "server.js"] } },
+            formatter: { custom: { command: ["fmt", "$FILE"], extensions: [".x"] } },
+          }
           yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "opencode.json"), JSON.stringify(project)))
           yield* Effect.promise(() => fs.mkdir(path.join(tmp.path, "global"), { recursive: true }))
           yield* Effect.promise(() =>
@@ -1651,7 +1656,14 @@ describe("Config", () => {
             expect(own).toBeDefined()
             expect(own?.info.plugins).toBeUndefined()
             expect(own?.info.providers).toBeUndefined()
-            expect(yield* config.machineSkipped!()).toMatchObject({ plugins: ["some-plugin"], providers: ["mine"] })
+            expect(own?.info.mcp?.servers).toEqual({})
+            expect(own?.info.formatter).toBeUndefined()
+            expect(yield* config.machineSkipped!()).toMatchObject({
+              plugins: ["some-plugin"],
+              providers: ["mine"],
+              servers: ["local"],
+              settings: ["formatter"],
+            })
           }).pipe(Effect.provide(testLayer(tmp.path)))
         }),
       ),

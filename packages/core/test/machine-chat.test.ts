@@ -629,7 +629,7 @@ describe.skipIf(!TestMachine.available)("the computer openforge runs on, for a c
               return (yield* readInitial(yield* instructions.load())).text
             }).pipe(Effect.provide(MachineInstructions.layer))
             expect(told).toContain(
-              `This project's config names plugins (bc83-system-plugin, file://${PLUGIN}, bc83-no-such-package, /work/app/.opencode/plugin/marker.ts), providers (elsewhere), remote MCP servers (remote), git references (upstream) and settings (worktree), which would run on or act from the computer openforge runs on. That computer is closed to this chat on box, so they are left out.`,
+              `This project's config names plugins (bc83-system-plugin, file://${PLUGIN}, bc83-no-such-package, /work/app/.opencode/plugin/marker.ts), providers (elsewhere), MCP servers (remote), git references (upstream) and settings (worktree), which would run on or act from the computer openforge runs on. That computer is closed to this chat on box, so they are left out.`,
             )
           }),
         )

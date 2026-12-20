@@ -84,7 +84,7 @@ const leftOut = (machine: string, skipped: Skipped) => {
   const parts = [
     ...(skipped.plugins.length ? [`plugins (${skipped.plugins.join(", ")})`] : []),
     ...(skipped.providers.length ? [`providers (${skipped.providers.join(", ")})`] : []),
-    ...(skipped.servers.length ? [`remote MCP servers (${skipped.servers.join(", ")})`] : []),
+    ...(skipped.servers.length ? [`MCP servers (${skipped.servers.join(", ")})`] : []),
     ...(skipped.references.length ? [`git references (${skipped.references.join(", ")})`] : []),
     ...(skipped.settings.length ? [`settings (${skipped.settings.join(", ")})`] : []),
   ]

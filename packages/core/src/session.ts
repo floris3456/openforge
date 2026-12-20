@@ -34,6 +34,7 @@ import {
   ForkEmptyError,
   InboxConflictError,
   InvalidListCursorError,
+  EnterRefusedError,
   MachineFolderUnavailableError,
   MessageDecodeError,
   MessageNotFoundError,
@@ -63,6 +64,9 @@ import { Session } from "./session/session.js"
 import { SessionDiff, TurnRangeError } from "./session/diff.js"
 import { LocationServiceMap } from "./location-service-map.js"
 import { MachinePlace } from "./machine/place.js"
+import { MachineCommand } from "./machine/command.js"
+import { Machines } from "./machine/machines.js"
+import { SessionEnter } from "./session/enter.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { EventLog } from "@opencode/schema/event-log"
 import type { FileDiff } from "@opencode/schema/file-diff"
@@ -227,6 +231,16 @@ export interface Interface {
   }) => Effect.Effect<void, NotFoundError>
   /** The folder on a machine the Session has entered; undefined while it is home. */
   readonly place: (sessionID: SessionSchema.ID) => Effect.Effect<SessionPlace.Inside | undefined, NotFoundError>
+  /**
+   * The person's /enter: checks the folder as the agent's enter tool does, records it, and steers the person's message
+   * into the chat with what changed, so the agent reads it at its next step.
+   */
+  readonly enter: (input: {
+    sessionID: SessionSchema.ID
+    folder: string
+  }) => Effect.Effect<SessionEnter.Entered, NotFoundError | EnterRefusedError>
+  /** The person's /leave: goes home, and says so in the chat as the person's message. */
+  readonly leave: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   /** Enters a folder on a machine (`inside`) or goes home (undefined), from the Session's next step. */
   readonly setPlace: (input: {
     sessionID: SessionSchema.ID
@@ -314,6 +328,8 @@ const layer = Layer.effect(
     const environments = yield* SessionEnvironment.Service
     const locations = yield* LocationServiceMap.Service
     const places = yield* MachinePlace.Service
+    const machines = yield* Machines.Service
+    const commands = yield* MachineCommand.Service
     const kv = yield* KV.Service
     const sessions = yield* Session.make()
     const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
@@ -553,6 +569,31 @@ const layer = Layer.effect(
       place: Effect.fn("Session.place")(function* (sessionID) {
         return (yield* result.get(sessionID)).inside
       }),
+      enter: Effect.fn("Session.enter")(function* (input) {
+        const session = yield* result.get(input.sessionID)
+        const entered = yield* SessionEnter.check({
+          folder: input.folder,
+          home: session.location.directory,
+          where: session.inside,
+        }).pipe(
+          Effect.provideService(Machines.Service, machines),
+          Effect.provideService(MachineCommand.Service, commands),
+          instances.provide(session),
+          Effect.catch((error) => (error instanceof EnterRefusedError ? Effect.fail(error) : Effect.die(error))),
+        )
+        yield* result.setPlace({ sessionID: input.sessionID, inside: entered.inside })
+        yield* result
+          .prompt({ sessionID: input.sessionID, text: `/enter ${entered.place}\n\n${entered.content}` })
+          .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
+        return entered
+      }),
+      leave: Effect.fn("Session.leave")(function* (sessionID) {
+        const session = yield* result.get(sessionID)
+        yield* result.setPlace({ sessionID, inside: undefined })
+        yield* result
+          .prompt({ sessionID, text: `/leave\n\n${SessionEnter.left(session.location.directory, session.inside)}` })
+          .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
+      }),
       setPlace: Effect.fn("Session.setPlace")(function* (input) {
         const session = yield* result.get(input.sessionID)
         if (session.inside === undefined && input.inside === undefined) return
@@ -614,6 +655,8 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     SessionProjector.node,
     LocationServiceMap.node,
     MachinePlace.node,
+    Machines.node,
+    MachineCommand.node,
     FSUtil.node,
     App.node,
   ],

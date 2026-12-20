@@ -95,6 +95,10 @@ import type {
   ExperimentalSessionSkillOutput,
   ExperimentalSessionSnoozeInput,
   ExperimentalSessionSnoozeOutput,
+  ExperimentalSessionEnterInput,
+  ExperimentalSessionEnterOutput,
+  ExperimentalSessionLeaveInput,
+  ExperimentalSessionLeaveOutput,
   ExperimentalSessionWaitInput,
   ExperimentalSessionWaitOutput,
   ExperimentalSessionInstructionsEntryListInput,
@@ -1229,6 +1233,29 @@ export function make(options: ClientOptions) {
               method: "POST",
               path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/snooze`,
               body: { source: input["source"], until: input["until"] },
+              successStatus: 204,
+              declaredStatuses: [400, 401, 404],
+              empty: true,
+            },
+            requestOptions,
+          ),
+        enter: (input: ExperimentalSessionEnterInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalSessionEnterOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/enter`,
+              body: { folder: input["folder"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        leave: (input: ExperimentalSessionLeaveInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalSessionLeaveOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/leave`,
               successStatus: 204,
               declaredStatuses: [400, 401, 404],
               empty: true,

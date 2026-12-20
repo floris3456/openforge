@@ -36,6 +36,7 @@ import { Model } from "@opencode/schema/model"
 import { Permission } from "@opencode/schema/permission"
 import { Location } from "@opencode/schema/location"
 import { SessionEvent } from "@opencode/schema/session-event"
+import { SessionPlace } from "@opencode/schema/session-place"
 import { EventLog } from "@opencode/schema/event-log"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { Form } from "@opencode/schema/form"
@@ -551,6 +552,45 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           summary: "Snooze a check",
           description:
             "Hold off one end-of-turn check (a synthetic message whose metadata says `snooze: true`) in the session until a time, or end its snooze. It changes only that check's entry under the session metadata's `snoozed` key. Experimental: may change without compatibility guarantees.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.enter", "/api/experimental/session/:sessionID/enter", {
+        params: { sessionID: Session.ID },
+        payload: Schema.Struct({
+          folder: Schema.String.annotate({
+            description: "The folder: `machine:/path`, `machine:~/path`, or a path relative to the folder the chat is in.",
+          }),
+        }),
+        success: Schema.Struct({
+          data: Schema.Struct({
+            inside: SessionPlace.Inside,
+            place: Schema.String,
+            content: Schema.String.annotate({ description: "What the chat is told, as the agent's enter tool says it." }),
+          }),
+        }),
+        error: [InvalidRequestError, SessionNotFoundError],
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.enter",
+          summary: "Enter a folder on a machine",
+          description:
+            "The person's /enter: check the machine and the folder as the agent's enter tool does, then work there from the chat's next step, which reads the person's message saying so. A refusal changes nothing. Experimental: may change without compatibility guarantees.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.leave", "/api/experimental/session/:sessionID/leave", {
+        params: { sessionID: Session.ID },
+        success: HttpApiSchema.NoContent,
+        error: SessionNotFoundError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.leave",
+          summary: "Leave the folder entered",
+          description:
+            "The person's /leave: the chat works at home again from its next step, which reads the person's message saying so. Experimental: may change without compatibility guarantees.",
         }),
       ),
     )

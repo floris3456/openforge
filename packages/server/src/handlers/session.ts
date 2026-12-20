@@ -472,6 +472,27 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
+        "session.enter",
+        Effect.fn(function* (ctx) {
+          const data = yield* session
+            .enter({ sessionID: ctx.params.sessionID, folder: ctx.payload.folder })
+            .pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.EnterRefusedError", (error) =>
+                Effect.fail(new InvalidRequestError({ message: error.message, field: "folder" })),
+              ),
+            )
+          return { data }
+        }),
+      )
+      .handle(
+        "session.leave",
+        Effect.fn(function* (ctx) {
+          yield* session.leave(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          return HttpApiSchema.NoContent.make()
+        }),
+      )
+      .handle(
         "session.wait",
         Effect.fn(function* (ctx) {
           yield* session.wait(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))

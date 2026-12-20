@@ -4804,6 +4804,16 @@ export type ExperimentalSessionSnoozeInput = {
 
 export type ExperimentalSessionSnoozeOutput = void
 
+export type ExperimentalSessionEnterInput = { readonly sessionID: string; readonly folder: string }
+
+export type ExperimentalSessionEnterOutput = {
+  data: { inside: SessionPlaceInside; place: string; content: string }
+}["data"]
+
+export type ExperimentalSessionLeaveInput = { readonly sessionID: string }
+
+export type ExperimentalSessionLeaveOutput = void
+
 export type ExperimentalSessionWaitInput = { readonly sessionID: string }
 
 export type ExperimentalSessionWaitOutput = void

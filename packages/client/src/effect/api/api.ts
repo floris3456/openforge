@@ -596,6 +596,26 @@ export type ExperimentalSessionSnoozeOperation<E = never> = (
   input: ExperimentalSessionSnoozeInput,
 ) => Effect.Effect<ExperimentalSessionSnoozeOutput, E>
 
+export type ExperimentalSessionEnterInput = { readonly sessionID: Session.ID; readonly folder: string }
+export type ExperimentalSessionEnterOutput = {
+  readonly inside: {
+    readonly machine: string
+    readonly folder: AbsolutePath
+    readonly project?: { readonly id: string; readonly name: string } | undefined
+  }
+  readonly place: string
+  readonly content: string
+}
+export type ExperimentalSessionEnterOperation<E = never> = (
+  input: ExperimentalSessionEnterInput,
+) => Effect.Effect<ExperimentalSessionEnterOutput, E>
+
+export type ExperimentalSessionLeaveInput = { readonly sessionID: Session.ID }
+export type ExperimentalSessionLeaveOutput = void
+export type ExperimentalSessionLeaveOperation<E = never> = (
+  input: ExperimentalSessionLeaveInput,
+) => Effect.Effect<ExperimentalSessionLeaveOutput, E>
+
 export type ExperimentalSessionWaitInput = { readonly sessionID: Session.ID }
 export type ExperimentalSessionWaitOutput = void
 export type ExperimentalSessionWaitOperation<E = never> = (
@@ -1499,6 +1519,8 @@ export interface ExperimentalSessionApi<E = never> {
   readonly export: ExperimentalSessionExportOperation<E>
   readonly skill: ExperimentalSessionSkillOperation<E>
   readonly snooze: ExperimentalSessionSnoozeOperation<E>
+  readonly enter: ExperimentalSessionEnterOperation<E>
+  readonly leave: ExperimentalSessionLeaveOperation<E>
   readonly wait: ExperimentalSessionWaitOperation<E>
   readonly instructions: {
     readonly entry: {

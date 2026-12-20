@@ -88,8 +88,8 @@ export class CompactionConflictError extends Schema.TaggedError<CompactionConfli
 ) {}
 
 /** Experimental: a requested session cwd that cannot be used, such as a missing directory or an unknown machine. */
-export class CwdError extends Schema.TaggedError<CwdError>()("Session.CwdError", {
-  cwd: Schema.String,
+/** openforge: `enter` refused: the machine or the folder isn't there, or the machine can't be reached. Nothing changed. */
+export class EnterRefusedError extends Schema.TaggedError<EnterRefusedError>()("Session.EnterRefusedError", {
   message: Schema.String,
 }) {}
 

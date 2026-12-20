@@ -1216,6 +1216,8 @@ describe("SessionRestart background recovery", () => {
                       .map((message) => message.text),
                   })
                   yield* Deferred.await(release)
+                  // Its reply is for its parent (workspace spec `docs/specs/replies-to-parent.md`).
+                  yield* record(database, sessionID, step([said("[parent: done] Inspected.")], { finish: "stop" }))
                 }),
               { maxAttempts: 2 },
               restarted,
@@ -1294,6 +1296,8 @@ describe("SessionRestart background recovery", () => {
             if (sessionID === child) {
               yield* Deferred.succeed(resumed, undefined)
               yield* Deferred.await(release)
+              // Its reply is for its parent (workspace spec `docs/specs/replies-to-parent.md`).
+              yield* record(database, sessionID, step([said("[parent: done] Inspected.")], { finish: "stop" }))
               return
             }
             yield* Deferred.succeed(
@@ -1324,8 +1328,8 @@ describe("SessionRestart background recovery", () => {
       expect(yield* SessionInbox.list(database.db, parent)).toMatchObject([
         {
           payload: {
-            description: "Inspect recovery",
-            metadata: { source: "subagent", childID: child, agent: "explore", state: "completed" },
+            description: "Inspect recovery · done",
+            metadata: { source: "subagent", childID: child, agent: "explore", state: "completed", reply: "done" },
           },
         },
       ])
@@ -1776,6 +1780,7 @@ describe("SessionRestart background recovery", () => {
               trace.push("child")
               yield* Deferred.succeed(childStarted, yield* attempts(database, parent))
               yield* Deferred.succeed(childSawParentContinue, trace.includes(`continue:${parent}`))
+              yield* record(database, sessionID, step([said("[parent: done] Inspected.")], { finish: "stop" }))
               return
             }
             parentDrains += 1

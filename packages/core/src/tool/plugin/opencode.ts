@@ -153,8 +153,8 @@ export const Plugin = {
               const sessionID = input.sessionID ?? context.sessionID
               const session = yield* ctx.session.get({ sessionID })
               const requested = input.directory.trim()
-              // openforge: `local:` names a folder on this computer, from a chat on a machine too, as the move reads it;
-              // this computer's access rules for a chat on a machine (`FileAccess`) decide whether it may go there.
+              // openforge: a chat moves only to a home on this computer. One an earlier release placed on a machine names
+              // it as `local:`, and this computer's access rules for that chat (`FileAccess`) decide whether it may go.
               const here = /^local:(?=[/~])/.test(requested)
               const directory = AbsolutePath.make(
                 here ? requested : FileAccess.resolvePath(session.location.directory, requested),
@@ -169,12 +169,12 @@ export const Plugin = {
                 !worktrees.some((worktree) => FSUtil.contains(worktree.directory, here ? target.absolute : directory))
               )
                 yield* access.authorizeExternal([target], context)
+              const moved = here ? target.absolute : directory
               yield* ctx.session.move({
                 sessionID,
-                directory,
+                directory: moved,
                 delivery: "steer",
               })
-              const moved = here ? target.absolute : directory
               return {
                 output: { sessionID, directory: moved },
                 content: `Moved session ${sessionID} to ${moved}.`,

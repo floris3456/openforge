@@ -26,12 +26,14 @@ import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Provider } from "@opencode/core/provider"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath } from "@opencode/core/schema"
+import { Project } from "@opencode/core/project"
 import { Session } from "@opencode/core/session"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import * as TestMachine from "./fixture/test-machine"
 import { tmpdir } from "./fixture/tmpdir"
+import { legacyMachineChat } from "./fixture/legacy-machine-chat"
 import { it } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
 
@@ -83,6 +85,7 @@ const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, databas
         MachineShell.node,
         MachinePlace.node,
         PersistentPty.node,
+        Project.node,
       ]),
       [
         Global.node.replace(global),
@@ -141,8 +144,7 @@ describe.skipIf(!TestMachine.available)("a chat turn in a folder on a machine", 
           TestLLM.toolCall("call-read", "read", { path: "src/greet.py" }),
           TestLLM.text("On the box: done", "done"),
         )
-        const session = yield* sessions.create({
-          location: { directory: AbsolutePath.make("box:/tmp/chat") },
+        const session = yield* legacyMachineChat("box:/tmp/chat", {
           // Titled, so no title request takes one of the model's scripted answers.
           title: "Look around",
           agent: Agent.ID.make("build"),
@@ -220,12 +222,11 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
         const commands = Context.get(before, MachineCommand.Service)
         const id = yield* machines.add("box")
         yield* commands.set(id, machine!.command)
-        const session = yield* Context.get(before, Session.Service).create({
-          location: { directory: AbsolutePath.make("box:/tmp/chat") },
+        const session = yield* legacyMachineChat("box:/tmp/chat", {
           title: "Terminal",
           agent: Agent.ID.make("build"),
           model: Model.Ref.make({ id: Model.ID.make("box"), providerID: Provider.ID.make("test") }),
-        })
+        }).pipe(Effect.provide(before))
 
         // The TUI's request: the chat's folder as it knows it, the default shell.
         const pty = Context.get(before, PersistentPty.Service)
@@ -315,8 +316,7 @@ describe.skipIf(!TestMachine.available)("commands of a chat in a folder on a mac
         const commands = yield* MachineCommand.Service
         const sessions = yield* Session.Service
         yield* commands.set(yield* machines.add("box"), machine!.command)
-        const session = yield* sessions.create({
-          location: { directory: AbsolutePath.make("box:/tmp/chat") },
+        const session = yield* legacyMachineChat("box:/tmp/chat", {
           title: "Person's command",
           agent: Agent.ID.make("build"),
           model: Model.Ref.make({ id: Model.ID.make("box"), providerID: Provider.ID.make("test") }),

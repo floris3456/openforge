@@ -34912,6 +34912,9 @@
           "subpath": {
             "$ref": "#/components/schemas/RelativePath"
           },
+          "inside": {
+            "$ref": "#/components/schemas/Session.Place.Inside"
+          },
           "location": {
             "$ref": "#/components/schemas/Location.PublicRef"
           }
@@ -34930,6 +34933,9 @@
           },
           "subpath": {
             "$ref": "#/components/schemas/RelativePath"
+          },
+          "inside": {
+            "$ref": "#/components/schemas/Session.Place.Inside"
           }
         },
         "required": ["location", "projectID"],
@@ -41410,6 +41416,9 @@
               },
               "subpath": {
                 "$ref": "#/components/schemas/RelativePath"
+              },
+              "inside": {
+                "$ref": "#/components/schemas/Session.Place.Inside"
               }
             },
             "required": ["sessionID", "location", "projectID"],

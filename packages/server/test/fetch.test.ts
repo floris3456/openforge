@@ -71,11 +71,11 @@ it.live("returns LocationNotFoundError for a missing folder and recovers once it
   }),
 )
 
-it.live("answers a chat in a folder on a machine that can't be reached with the machine and the folder", () =>
+// Workspace spec `docs/specs/enter-remote-folder.md`, section 10: a chat starts at a home, and enters a machine's folder.
+it.live("answers a chat asked to start in a folder on a machine that its place is a home", () =>
   Effect.gen(function* () {
     const config = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-machine-errors-")))
     const handler = yield* ServerFetch.make({ ...options, config: { directory: config.path } })
-    // No command reaches `nobox`: a machine not added, or taken off the list.
     const response = yield* Effect.promise(() =>
       handler(
         new Request("http://opencode.local/api/session", {
@@ -86,11 +86,11 @@ it.live("answers a chat in a folder on a machine that can't be reached with the 
       ),
     )
     expect({ status: response.status, body: yield* Effect.promise(() => response.json()) }).toEqual({
-      status: 503,
+      status: 400,
       body: {
-        _tag: "ServiceUnavailableError",
-        service: "nobox",
-        message: "Machine nobox can't be reached for nobox:/work: no command reaches it",
+        _tag: "InvalidRequestError",
+        message:
+          "A chat's place is a home on this computer, not nobox:/work. Start or move it at a home, then enter nobox:/work from there.",
       },
     })
   }),

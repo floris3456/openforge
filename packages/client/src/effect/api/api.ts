@@ -722,6 +722,15 @@ export type ExperimentalSessionLogOutput =
             readonly location: { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
             readonly projectID: Project.ID
             readonly subpath?: RelativePath | undefined
+            readonly inside?:
+              | {
+                  readonly machine: string
+                  readonly folder: AbsolutePath
+                  readonly project?:
+                    | { readonly id: string; readonly name: string; readonly remote?: string | undefined }
+                    | undefined
+                }
+              | undefined
           }
         }
       | {

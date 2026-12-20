@@ -13,6 +13,7 @@ import { Database } from "../database/database.js"
 import { DatabaseBatch } from "../database/batch.js"
 import { Location } from "../location.js"
 import { MachinePlace } from "../machine/place.js"
+import { MachinePlacePath } from "../machine/place-path.js"
 import { Project } from "../project.js"
 import { AbsolutePath } from "../schema.js"
 import { Session } from "../session.js"
@@ -40,7 +41,10 @@ export interface Interface {
   readonly import: (input: {
     data: Data
     location: Location.Ref
-  }) => Effect.Effect<Session.Info, ImportConflictError | Session.NotFoundError | Session.MachineFolderUnavailableError>
+  }) => Effect.Effect<
+    Session.Info,
+    ImportConflictError | Session.NotFoundError | Session.HomeRequiredError | Session.MachineFolderUnavailableError
+  >
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionTransfer") {}
@@ -74,6 +78,9 @@ const layer = Layer.effect(
           .pipe(Effect.orDie)
         if (recorded) return yield* new ImportConflictError({ sessionID })
         if (input.data.info.parentID) yield* sessions.get(input.data.info.parentID)
+        // openforge: a chat's place is a home (`Session.create`).
+        if (MachinePlacePath.isMachinePath(input.location.directory))
+          return yield* new Session.HomeRequiredError({ directory: input.location.directory })
         const placed = yield* SessionPlacement.resolve({ projects, places }, input.location)
         const importedAt = yield* Clock.currentTimeMillis
         const messages = input.data.messages.filter(isSettled).map((message, index) => {

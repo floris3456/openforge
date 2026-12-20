@@ -11,16 +11,18 @@ import { Database } from "../database/database.js"
 import { FileAccess } from "../file-access.js"
 import { Instance } from "../instance/service.js"
 import { Location } from "../location.js"
+import { Environment } from "../environment/index.js"
 import { MachinePlace } from "../machine/place.js"
 import { MachinePlacePath } from "../machine/place-path.js"
 import { LocationServiceMap } from "../location-service-map.js"
 import { Project } from "../project.js"
 import { AbsolutePath, RelativePath } from "../schema.js"
-import { NotFoundError } from "./error.js"
+import { HomeRequiredError, NotFoundError } from "./error.js"
 import { SessionEvent } from "./event.js"
 import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
+import { SessionPlaceProject } from "./place-project.js"
 import { SessionProjector } from "./projector.js"
 import { SessionRunner } from "./runner/index.js"
 import { SessionStore } from "./store.js"
@@ -48,7 +50,11 @@ export interface Interface {
     delivery?: SessionInbox.Delivery
   }) => Effect.Effect<
     void,
-    NotFoundError | DestinationNotFoundError | DestinationNotDirectoryError | DestinationUnavailableError
+    | NotFoundError
+    | HomeRequiredError
+    | DestinationNotFoundError
+    | DestinationNotDirectoryError
+    | DestinationUnavailableError
   >
 }
 
@@ -80,47 +86,35 @@ const layer = Layer.effect(
       input: Parameters<Interface["move"]>[0],
     ) {
       const requested = input.directory.trim()
-      // openforge: `local:` names a folder on this computer, from a chat on a machine too, where a plain path is the
-      // machine's.
-      const here = /^local:(?=[/~])/.test(requested) ? requested.slice("local:".length) : undefined
-      // openforge: a folder on a machine is resolved, checked and given its project there (`MachinePlace`).
-      const placed = here === undefined ? yield* places.destination(session.location.directory, requested) : undefined
-      if (placed) {
-        if (placed._tag !== "found")
-          return yield* placed._tag === "missing"
-            ? new DestinationNotFoundError({ directory: placed.directory })
-            : placed._tag === "file"
-              ? new DestinationNotDirectoryError({ directory: placed.directory })
-              : new DestinationUnavailableError({ directory: placed.directory })
-        const moved: SessionInbox.MovePayload = {
-          location: Location.Ref.make({ directory: placed.directory, workspaceID: input.workspaceID }),
-          projectID: placed.resolved.project.id,
-          subpath: RelativePath.make(path.posix.relative(placed.resolved.project.directory, placed.resolved.directory)),
-        }
-        yield* locations.contextEffect(moved.location).pipe(
-          Effect.scoped,
-          Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause)
-              ? Effect.failCause(Cause.fromReasons<never>(cause.reasons.filter(Cause.isInterruptReason)))
-              : Effect.logWarning("session move destination unavailable", { directory: placed.directory, cause }).pipe(
-                  Effect.andThen(Effect.fail(new DestinationUnavailableError({ directory: placed.directory }))),
-                ),
-          ),
-        )
-        return moved
-      }
+      // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 10): a chat moves only to a home on this
+      // computer, and enters a folder on a machine from there.
+      if (MachinePlacePath.isMachinePath(requested)) return yield* new HomeRequiredError({ directory: requested })
+      // One an earlier release placed on a machine names its home by this computer's paths, and is inside its old
+      // folder there.
+      const legacy = MachinePlacePath.parse(session.location.directory)
       // Resolved like a tool's path: `~`, `~/` and, on Windows, `~\` expand to the home directory.
       const directory = AbsolutePath.make(
-        FileAccess.resolvePath(session.location.directory, here ?? requested, global.home),
+        FileAccess.resolvePath(legacy ? global.home : session.location.directory, requested, global.home),
       )
       const info = yield* fs.stat(directory).pipe(Effect.orElseSucceed(() => undefined))
       if (!info) return yield* new DestinationNotFoundError({ directory })
       if (info.type !== "Directory") return yield* new DestinationNotDirectoryError({ directory })
       const project = yield* projects.resolve(directory)
+      const inside = legacy
+        ? {
+            machine: legacy.machine,
+            folder: AbsolutePath.make(legacy.path),
+            ...yield* SessionPlaceProject.resolve(Environment.ID.make(legacy.machine), legacy.path).pipe(
+              Effect.provideService(MachinePlace.Service, places),
+              Effect.map((project) => (project ? { project } : {})),
+            ),
+          }
+        : undefined
       const destination: SessionInbox.MovePayload = {
         location: Location.Ref.make({ directory, workspaceID: input.workspaceID }),
         projectID: project.id,
         subpath: RelativePath.make(path.relative(project.directory, directory).replaceAll("\\", "/")),
+        ...(inside ? { inside } : {}),
       }
       yield* locations.contextEffect(destination.location).pipe(
         Effect.scoped,

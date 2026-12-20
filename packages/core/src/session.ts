@@ -35,6 +35,7 @@ import {
   InboxConflictError,
   InvalidListCursorError,
   EnterRefusedError,
+  HomeRequiredError,
   MachineFolderUnavailableError,
   MessageDecodeError,
   MessageNotFoundError,
@@ -66,6 +67,7 @@ import { LocationServiceMap } from "./location-service-map.js"
 import { MachinePlace } from "./machine/place.js"
 import { MachineCommand } from "./machine/command.js"
 import { Machines } from "./machine/machines.js"
+import { MachinePlacePath } from "./machine/place-path.js"
 import { Git } from "./git.js"
 import { Global } from "@opencode/util/global"
 import { SessionEnter } from "./session/enter.js"
@@ -124,6 +126,7 @@ export {
   ForkEmptyError,
   InboxConflictError,
   InvalidListCursorError,
+  HomeRequiredError,
   MachineFolderUnavailableError,
   MessageDecodeError,
   MessageNotFoundError,
@@ -149,7 +152,7 @@ export interface Interface {
   >
   readonly create: (
     input: CreateInput,
-  ) => Effect.Effect<SessionSchema.Info, NotFoundError | MachineFolderUnavailableError>
+  ) => Effect.Effect<SessionSchema.Info, NotFoundError | HomeRequiredError | MachineFolderUnavailableError>
   readonly fork: (
     input: ForkInput,
   ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
@@ -349,6 +352,9 @@ const layer = Layer.effect(
         const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
+        // openforge: a chat starts at a home; a subagent of a chat an earlier release placed on a machine starts there.
+        if (!parent && MachinePlacePath.isMachinePath(location.directory))
+          return yield* new HomeRequiredError({ directory: location.directory })
         const placed = yield* SessionPlacement.resolve({ projects, places }, location)
         const projected = yield* bus
           .publish(

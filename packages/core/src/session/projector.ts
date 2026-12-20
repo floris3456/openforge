@@ -941,9 +941,10 @@ export const layer = Layer.effectDiscard(
       Effect.gen(function* () {
         yield* run(db, event)
         // openforge: a moved chat is home in its new folder: a folder it had entered on a machine doesn't come along.
+        // One an earlier release placed on a machine is inside its old folder (`inside`).
         const stored = yield* storedMetadata(db, event.data.sessionID)
         yield* setSession(db, event.data.sessionID, {
-          metadata: SessionPlaceStore.writeStored(stored, undefined),
+          metadata: SessionPlaceStore.writeStored(stored, event.data.inside),
           directory: event.data.location.directory,
           path: event.data.subpath,
           ...(event.data.projectID ? { project_id: event.data.projectID } : {}),

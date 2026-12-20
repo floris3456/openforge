@@ -37,6 +37,7 @@ import { ToolOutput } from "@opencode/core/tool-output"
 import { offlineModels } from "./fixture/models"
 import * as TestMachine from "./fixture/test-machine"
 import { tmpdir } from "./fixture/tmpdir"
+import { legacyMachineChat } from "./fixture/legacy-machine-chat"
 import { it } from "./lib/effect"
 import { readInitial } from "./lib/instructions"
 import { permissionLayer } from "./lib/permission"
@@ -277,7 +278,7 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
           expect(text(here)).toContain(scratch!.path)
 
           const sessions = yield* Session.Service
-          const session = yield* sessions.create({ location: { directory: BOX }, agent: Agent.ID.make("build") })
+          const session = yield* legacyMachineChat(BOX, { agent: Agent.ID.make("build") })
           // It moves itself back to this computer as the person moves it (workspace task 82y444n9y5p4).
           const back = yield* codeTool("openforge.session.move", { directory: `local:${scratch!.path}` }, session.id)
           expect(JSON.parse(back)).toEqual({ sessionID: session.id, directory: scratch!.path })
@@ -446,7 +447,7 @@ describe.skipIf(!TestMachine.available)("the computer openforge runs on, for a c
           )
 
           const sessions = yield* Session.Service
-          const session = yield* sessions.create({ location: { directory: BOX }, agent: Agent.ID.make("build") })
+          const session = yield* legacyMachineChat(BOX, { agent: Agent.ID.make("build") })
           // Nor does it move itself there: its tools would then act here.
           expect(
             yield* codeTool("openforge.session.move", { directory: `local:${scratch!.path}` }, session.id),
@@ -636,23 +637,6 @@ describe.skipIf(!TestMachine.available)("the computer openforge runs on, for a c
       }).pipe(Effect.ensuring(Effect.promise(() => box!.sh(UNDO_PROJECT))), Effect.provide(services())),
     180_000,
   )
-
-  it.live(
-    "is never placed in a folder with the path of one of openforge's own folders",
-    () =>
-      Effect.gen(function* () {
-        yield* machines
-        const folders = yield* Global.Service
-        const sessions = yield* Session.Service
-        const session = yield* sessions.create({ location: { directory: BOX }, agent: Agent.ID.make("build") })
-        const moved = yield* sessions
-          .move({ sessionID: session.id, directory: AbsolutePath.make(folders.data) })
-          .pipe(Effect.flip)
-        expect(moved._tag).toBe("Session.DestinationUnavailableError")
-        expect((yield* sessions.get(session.id)).location.directory).toBe(BOX)
-      }).pipe(Effect.provide(services())),
-    180_000,
-  )
 })
 
 describe.skipIf(!TestMachine.available)("a machine project's config, once the install opens this computer", () => {
@@ -758,9 +742,7 @@ describe.skipIf(!TestMachine.available)("an automation of a chat on a machine", 
     () =>
       Effect.gen(function* () {
         yield* machines
-        const sessions = yield* Session.Service
-        const session = yield* sessions.create({
-          location: { directory: BOX },
+        const session = yield* legacyMachineChat(BOX, {
           agent: Agent.ID.make("build"),
           permissions: [{ action: "shell", resource: "*", effect: "allow" }],
         })

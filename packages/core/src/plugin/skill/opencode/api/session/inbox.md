@@ -35,8 +35,10 @@ Returns: nothing
 - `Session.Inbox.CompactionPayload`: `{ models?: Model.Ref[] }`
 - `Session.Inbox.Info`: `Session.Inbox.User | Session.Inbox.Synthetic | Session.Inbox.Compaction | Session.Inbox.Move`
 - `Session.Inbox.Move`: `{ id: string; sessionID: string; time: { created }; type: "move"; delivery: "steer" | "queue"; payload: Session.Inbox.MovePayload }`
-- `Session.Inbox.MovePayload`: `{ projectID: string; subpath?: string; location: Location.PublicRef }`
+- `Session.Inbox.MovePayload`: `{ projectID: string; subpath?: string; inside?: Session.Place.Inside; location: Location.PublicRef }`
 - `Session.Inbox.Synthetic`: `{ id: string; sessionID: string; time: { created }; type: "synthetic"; payload: Session.Inbox.SyntheticPayload; delivery: "steer" | "queue" }`
 - `Session.Inbox.SyntheticPayload`: `{ text: string; description?: string; metadata?: Record<string, unknown>; reminder?: boolean }`
 - `Session.Inbox.User`: `{ id: string; sessionID: string; time: { created }; type: "user"; payload: Session.Inbox.UserPayload; delivery: "steer" | "queue" }`
 - `Session.Inbox.UserPayload`: `{ text: string; files?: Prompt.FileAttachment[]; agents?: Prompt.AgentAttachment[]; skills?: Prompt.SkillAttachment[]; pastes?: Prompt.Paste[]; metadata?: Record<string, unknown> }`
+- `Session.Place.Inside`: `{ machine: string; folder: string; project?: Session.Place.Project }`
+- `Session.Place.Project`: `{ id: string; name: string; remote?: string }`

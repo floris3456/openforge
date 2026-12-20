@@ -1416,8 +1416,6 @@ export type SessionMessageLocationSwitched = {
   previous?: { location: LocationPublicRef; projectID?: ProjectID; subpath?: RelativePath } | null
 }
 
-export type SessionInboxMovePayload = { projectID: ProjectID; subpath?: RelativePath; location: LocationPublicRef }
-
 export type V2EventRpc = {
   id: EventID
   created: number
@@ -1540,6 +1538,13 @@ export type UsageLimitsBudget = {
   resetsAt: number
 }
 
+export type SessionInboxMovePayload = {
+  projectID: ProjectID
+  subpath?: RelativePath
+  inside?: SessionPlaceInside
+  location: LocationPublicRef
+}
+
 export type GenerateImageResult = {
   images: Array<GenerateImageOutput2>
   cost?: MoneyUSD
@@ -1636,7 +1641,13 @@ export type SessionMoved = {
   type: "session.moved"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
-  data: { sessionID: SessionID; location: LocationRef; projectID: ProjectID; subpath?: RelativePath }
+  data: {
+    sessionID: SessionID
+    location: LocationRef
+    projectID: ProjectID
+    subpath?: RelativePath
+    inside?: SessionPlaceInside
+  }
 }
 
 export type SessionRenamed = {
@@ -1745,7 +1756,12 @@ export type SessionInboxDelivered = {
   data: { sessionID: SessionID; inboxID: SessionMessageID }
 }
 
-export type SessionInboxMovePayload1 = { location: LocationRef; projectID: ProjectID; subpath?: RelativePath }
+export type SessionInboxMovePayload1 = {
+  location: LocationRef
+  projectID: ProjectID
+  subpath?: RelativePath
+  inside?: SessionPlaceInside
+}
 
 export type SessionInboxCancelled = {
   id: EventID
@@ -3001,15 +3017,6 @@ export type PushDevice = {
   time: { created: number; updated: number }
 }
 
-export type SessionInboxMove = {
-  id: SessionMessageID
-  sessionID: SessionID
-  time: { created: number }
-  type: "move"
-  delivery: SessionInboxDelivery
-  payload: SessionInboxMovePayload
-}
-
 export type ReferenceInfo = {
   name: string
   path: AbsolutePath
@@ -3392,6 +3399,15 @@ export type UsageLimitsInfo = {
   workspace: { id: string; name?: string; usageURL: string }
   go?: UsageLimitsGo
   budgets: Array<UsageLimitsBudget>
+}
+
+export type SessionInboxMove = {
+  id: SessionMessageID
+  sessionID: SessionID
+  time: { created: number }
+  type: "move"
+  delivery: SessionInboxDelivery
+  payload: SessionInboxMovePayload
 }
 
 export type GenerateImageResponse = { data: GenerateImageResult }

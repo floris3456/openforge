@@ -21,8 +21,8 @@ import { Project } from "@opencode/core/project"
 import { ToolSearch } from "@opencode/core/tool/search"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
-import { SessionCwd } from "@opencode/core/session/cwd"
-import { SessionCwdInstructions } from "@opencode/core/session/cwd-instructions"
+import { SessionPlace } from "@opencode/core/session/place"
+import { SessionPlaceInstructions } from "@opencode/core/session/place-instructions"
 import { InstructionState } from "@opencode/core/session/instruction-state"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionTable } from "@opencode/core/session/sql"
@@ -105,7 +105,7 @@ const buildLayer = (options: {
       FileAccess.node,
       Machines.node,
       Permission.node,
-      SessionCwdInstructions.node,
+      SessionPlaceInstructions.node,
       Shell.node,
       Workspace.node,
     ]),
@@ -377,7 +377,7 @@ describe("Environments", () => {
         const db = (yield* Database.Service).db
         const environments = yield* Environments.Service
         const workspaces = yield* Workspace.Service
-        const cwdInstructions = yield* SessionCwdInstructions.Service
+        const cwdInstructions = yield* SessionPlaceInstructions.Service
 
         const dir = AbsolutePath.make(tmp.path)
         const sessionID = SessionSchema.ID.make("ses_lazy_sandbox_inst")
@@ -396,12 +396,12 @@ describe("Environments", () => {
         const wrkID = yield* workspaces.create({ provider: "fake" })
         const wrkEnvID = Environment.ID.make(wrkID)
         const sandbox = yield* environments.get(wrkEnvID)
-        const cwd: SessionCwd.Resolved = { absolute: AbsolutePath.make("/workspace"), environment: sandbox }
+        const cwd: SessionPlace.Resolved = { absolute: AbsolutePath.make("/workspace"), environment: sandbox }
 
         // Step 1: sandbox is cold -> instruction read returns removed without waking or provisioning.
         const coldList = yield* cwdInstructions.load(cwd, sessionID)
         const coldObs = yield* InstructionState.observe(db, coldList, sessionID)
-        expect(coldObs.current["core/cwd-instructions"]).toBeUndefined()
+        expect(coldObs.current["core/place-instructions"]).toBeUndefined()
         expect(calls).toEqual([])
 
         // First tool wakes the sandbox and writes AGENTS.md.
@@ -412,7 +412,7 @@ describe("Environments", () => {
         // Step 2: sandbox is now ready -> AGENTS.md loads automatically.
         const warmList = yield* cwdInstructions.load(cwd, sessionID)
         const warmObs = yield* InstructionState.observe(db, warmList, sessionID)
-        expect(warmObs.current["core/cwd-instructions"]).toBeDefined()
+        expect(warmObs.current["core/place-instructions"]).toBeDefined()
         const rendered = yield* readInitial(warmList)
         expect(rendered.text).toContain(`Instructions from: ${wrkID}:/workspace/AGENTS.md\nSandbox rules`)
       }).pipe(Effect.provide(layer))

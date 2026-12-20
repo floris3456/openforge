@@ -68,8 +68,8 @@ import type { EventLog } from "@opencode/schema/event-log"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { Job } from "./job.js"
 import type { Command } from "./command.js"
-import type { Environment } from "./environment/index.js"
-import { SessionCwd } from "./session/cwd.js"
+import type { SessionPlace } from "./session/place.js"
+import { SessionPlaceStore } from "./session/place-store.js"
 import { SessionEnvironment } from "./session/environment.js"
 import { InstructionEntry } from "./session/instruction-entry.js"
 import { ContinuityCommand } from "./continuity/command.js"
@@ -98,8 +98,8 @@ type CreateBaseInput = {
   model?: Model.Ref
   metadata?: SessionSchema.Metadata
   permissions?: Permission.Ruleset
-  /** Experimental: a working directory for bare paths and commands; a child inherits its parent's when omitted. */
-  cwd?: Environment.Place
+  /** The folder on a machine it starts inside; a child starts where its parent is when omitted. */
+  inside?: SessionPlace.Inside
 }
 type CreateInput = CreateBaseInput &
   ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: never })
@@ -225,12 +225,12 @@ export interface Interface {
     sessionID: SessionSchema.ID
     permissions: Permission.Ruleset
   }) => Effect.Effect<void, NotFoundError>
-  /** Experimental: the Session's working directory, if one was set. */
-  readonly cwd: (sessionID: SessionSchema.ID) => Effect.Effect<Environment.Place | undefined, NotFoundError>
-  /** Experimental: set or clear the Session's working directory; undefined clears it. */
-  readonly setCwd: (input: {
+  /** The folder on a machine the Session has entered; undefined while it is home. */
+  readonly place: (sessionID: SessionSchema.ID) => Effect.Effect<SessionPlace.Inside | undefined, NotFoundError>
+  /** Enters a folder on a machine (`inside`) or goes home (undefined), from the Session's next step. */
+  readonly setPlace: (input: {
     sessionID: SessionSchema.ID
-    cwd: Environment.Place | undefined
+    inside: SessionPlace.Inside | undefined
   }) => Effect.Effect<void, NotFoundError>
   readonly move: SessionMove.Interface["move"]
   readonly prompt: (
@@ -368,10 +368,9 @@ const layer = Layer.effect(
             }),
           )
         if (projected.type === "existing") return projected.session
-        const inherited =
-          input.cwd === undefined && input.parentID ? yield* SessionCwd.read(db, input.parentID) : undefined
-        const cwd = input.cwd ?? inherited
-        if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
+        const inside =
+          input.inside ?? (input.parentID ? yield* SessionPlaceStore.read(db, input.parentID) : undefined)
+        if (inside) yield* bus.publish(SessionEvent.PlaceUpdated, { sessionID, inside })
         // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
         return yield* result.get(sessionID).pipe(Effect.orDie)
       }),
@@ -551,13 +550,13 @@ const layer = Layer.effect(
       setMetadata: (input) => sessions.forSession(input.sessionID).setMetadata(input),
       snooze: (input) => sessions.forSession(input.sessionID).snooze(input),
       setPermissions: (input) => sessions.forSession(input.sessionID).setPermissions(input),
-      cwd: Effect.fn("Session.cwd")(function* (sessionID) {
-        yield* result.get(sessionID)
-        return yield* SessionCwd.read(db, sessionID)
+      place: Effect.fn("Session.place")(function* (sessionID) {
+        return (yield* result.get(sessionID)).inside
       }),
-      setCwd: Effect.fn("Session.setCwd")(function* (input) {
-        yield* result.get(input.sessionID)
-        yield* SessionCwd.write(db, input.sessionID, input.cwd)
+      setPlace: Effect.fn("Session.setPlace")(function* (input) {
+        const session = yield* result.get(input.sessionID)
+        if (session.inside === undefined && input.inside === undefined) return
+        yield* bus.publish(SessionEvent.PlaceUpdated, { sessionID: input.sessionID, inside: input.inside })
       }),
       move: moves.move,
       compact: (input) => sessions.forSession(input.sessionID).compact(input),

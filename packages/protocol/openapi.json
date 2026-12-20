@@ -10701,6 +10701,7 @@
                     "session.model.selected",
                     "session.moved",
                     "session.renamed",
+                    "session.place.updated",
                     "session.metadata.updated",
                     "session.snoozed",
                     "session.permissions",
@@ -10830,6 +10831,7 @@
                           "session.model.selected",
                           "session.moved",
                           "session.renamed",
+                          "session.place.updated",
                           "session.metadata.updated",
                           "session.snoozed",
                           "session.permissions",
@@ -34393,6 +34395,9 @@
             "$ref": "#/components/schemas/session.renamed"
           },
           {
+            "$ref": "#/components/schemas/session.place.updated"
+          },
+          {
             "$ref": "#/components/schemas/session.metadata.updated"
           },
           {
@@ -34963,6 +34968,9 @@
           },
           "subpath": {
             "$ref": "#/components/schemas/RelativePath"
+          },
+          "inside": {
+            "$ref": "#/components/schemas/Session.Place.Inside"
           },
           "metadata": {
             "$ref": "#/components/schemas/Session.Metadata"
@@ -35923,6 +35931,35 @@
             "pattern": "^ses[\\x21-\\x7e]*$"
           }
         ]
+      },
+      "Session.Place.Inside": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string"
+          },
+          "folder": {
+            "$ref": "#/components/schemas/AbsolutePath"
+          },
+          "project": {
+            "$ref": "#/components/schemas/Session.Place.Project"
+          }
+        },
+        "required": ["machine", "folder"],
+        "additionalProperties": false
+      },
+      "Session.Place.Project": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name"],
+        "additionalProperties": false
       },
       "Session.Revert": {
         "type": "object",
@@ -37208,6 +37245,9 @@
           },
           {
             "$ref": "#/components/schemas/session.renamed"
+          },
+          {
+            "$ref": "#/components/schemas/session.place.updated"
           },
           {
             "$ref": "#/components/schemas/session.metadata.updated"
@@ -41262,6 +41302,58 @@
               }
             },
             "required": ["sessionID", "permissions"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "durable", "data"],
+        "additionalProperties": false
+      },
+      "session.place.updated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["session.place.updated"]
+          },
+          "durable": {
+            "type": "object",
+            "properties": {
+              "aggregateID": {
+                "type": "string"
+              },
+              "seq": {
+                "$ref": "#/components/schemas/Event.Seq"
+              },
+              "version": {
+                "$ref": "#/components/schemas/Event.VersionEncoded_c77c5abcb68d"
+              }
+            },
+            "required": ["aggregateID", "seq", "version"],
+            "additionalProperties": false
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "inside": {
+                "$ref": "#/components/schemas/Session.Place.Inside"
+              }
+            },
+            "required": ["sessionID"],
             "additionalProperties": false
           }
         },

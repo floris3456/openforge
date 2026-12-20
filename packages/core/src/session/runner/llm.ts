@@ -11,7 +11,7 @@ import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { LocationLifecycle } from "../../location-lifecycle.js"
 import { Environments } from "../../environment/environments.js"
-import { SessionCwd } from "../cwd.js"
+import { SessionPlace } from "../place.js"
 import { InstructionState } from "../instruction-state.js"
 import { SessionCompaction } from "../compaction.js"
 import { SessionContext } from "../context.js"
@@ -78,7 +78,7 @@ const layer = Layer.effect(
     const endpoints = yield* PacerEndpoint.Service
     const news = yield* PacerNews.Service
     const steps = yield* SessionStep.make
-    const cwd = yield* SessionCwd.make
+    const cwd = yield* SessionPlace.make
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
 

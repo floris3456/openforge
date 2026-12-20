@@ -8,7 +8,6 @@ import { Workspace } from "@opencode/schema/workspace"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
-import { Environment } from "@opencode/core/environment/index"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Instance } from "@opencode/core/instance"
 import { Location } from "@opencode/core/location"
@@ -587,7 +586,7 @@ describe("Session.move", () => {
     ),
   )
 
-  it.effect("drops the working directory a session changed to when it moves", () =>
+  it.effect("goes home from a folder it entered when it moves", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((tmp) =>
         Effect.gen(function* () {
@@ -598,9 +597,9 @@ describe("Session.move", () => {
             location: Location.Ref.make({ directory: destination }),
             metadata: { kept: true },
           })
-          yield* session.setCwd({
+          yield* session.setPlace({
             sessionID: created.id,
-            cwd: { absolute: AbsolutePath.make("/elsewhere"), environment: { id: Environment.ID.make("box") } },
+            inside: { machine: "box", folder: AbsolutePath.make("/elsewhere") },
           })
 
           yield* bus.publish(SessionEvent.Moved, {
@@ -609,7 +608,7 @@ describe("Session.move", () => {
             projectID: Project.ID.global,
           })
 
-          expect(yield* session.cwd(created.id)).toBeUndefined()
+          expect(yield* session.place(created.id)).toBeUndefined()
           expect((yield* session.get(created.id)).metadata).toEqual({ kept: true })
         }),
       ),

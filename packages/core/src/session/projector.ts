@@ -10,7 +10,7 @@ import { DatabaseBatch } from "../database/batch.js"
 import { Bus } from "../bus.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Model } from "@opencode/schema/model"
-import { SessionCwdStore } from "./cwd-store.js"
+import { SessionPlaceStore } from "./place-store.js"
 import { SessionSnooze } from "@opencode/schema/session-snooze"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
@@ -924,7 +924,7 @@ export const layer = Layer.effectDiscard(
             agent: event.data.agent,
             model: event.data.model,
             // A child starts without its parent's snoozes.
-            metadata: SessionCwdStore.writeStored(SessionSnooze.keep(event.data.metadata, undefined), undefined),
+            metadata: SessionPlaceStore.writeStored(SessionSnooze.keep(event.data.metadata, undefined), undefined),
             permission: event.data.permissions,
             version: event.data.version,
             time_created: event.created,
@@ -940,11 +940,10 @@ export const layer = Layer.effectDiscard(
     yield* bus.project(SessionEvent.Moved, (event) =>
       Effect.gen(function* () {
         yield* run(db, event)
-        // openforge: a moved chat works in its new folder: a working directory it changed to before (perhaps on another
-        // computer) doesn't come along.
+        // openforge: a moved chat is home in its new folder: a folder it had entered on a machine doesn't come along.
         const stored = yield* storedMetadata(db, event.data.sessionID)
         yield* setSession(db, event.data.sessionID, {
-          metadata: SessionCwdStore.writeStored(stored, undefined),
+          metadata: SessionPlaceStore.writeStored(stored, undefined),
           directory: event.data.location.directory,
           path: event.data.subpath,
           ...(event.data.projectID ? { project_id: event.data.projectID } : {}),
@@ -1026,6 +1025,15 @@ export const layer = Layer.effectDiscard(
         yield* setSession(db, event.data.sessionID, { model: event.data.model, time_updated: event.created })
       }),
     )
+    yield* bus.project(SessionEvent.PlaceUpdated, (event) =>
+      Effect.gen(function* () {
+        const stored = yield* storedMetadata(db, event.data.sessionID)
+        yield* setSession(db, event.data.sessionID, {
+          metadata: SessionPlaceStore.writeStored(stored, event.data.inside),
+          time_updated: event.created,
+        })
+      }),
+    )
     yield* bus.project(SessionEvent.Renamed, (event) =>
       setSession(db, event.data.sessionID, { title: event.data.title, time_updated: event.created }),
     )
@@ -1033,9 +1041,9 @@ export const layer = Layer.effectDiscard(
       Effect.gen(function* () {
         const stored = yield* storedMetadata(db, event.data.sessionID)
         yield* setSession(db, event.data.sessionID, {
-          metadata: SessionCwdStore.writeStored(
+          metadata: SessionPlaceStore.writeStored(
             SessionSnooze.keep(event.data.metadata, stored),
-            SessionCwdStore.readStored(stored).cwd,
+            SessionPlaceStore.readStored(stored).inside,
           ),
           time_updated: event.created,
         })

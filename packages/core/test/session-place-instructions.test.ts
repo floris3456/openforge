@@ -14,8 +14,8 @@ import { Location } from "@opencode/core/location"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
-import { SessionCwd } from "@opencode/core/session/cwd"
-import { SessionCwdInstructions } from "@opencode/core/session/cwd-instructions"
+import { SessionPlace } from "@opencode/core/session/place"
+import { SessionPlaceInstructions } from "@opencode/core/session/place-instructions"
 import { InstructionState } from "@opencode/core/session/instruction-state"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionTable } from "@opencode/core/session/sql"
@@ -48,7 +48,7 @@ const flaky = (name: string) => {
   return { state, environment }
 }
 
-const at = (environment: Environment.Interface, absolute: string): SessionCwd.Resolved => ({
+const at = (environment: Environment.Interface, absolute: string): SessionPlace.Resolved => ({
   absolute: AbsolutePath.make(absolute),
   environment,
 })
@@ -59,7 +59,7 @@ const layer = (options?: {
   readonly loc?: ReturnType<typeof location>
 }) =>
   AppNodeBuilder.build(
-    LayerNode.group([Database.node, Environment.node, InstructionBuiltIns.node, SessionCwdInstructions.node]),
+    LayerNode.group([Database.node, Environment.node, InstructionBuiltIns.node, SessionPlaceInstructions.node]),
     [
       Location.node.replace(
         Layer.succeed(Location.Service, Location.Service.of(options?.loc ?? location({ directory }))),
@@ -92,16 +92,16 @@ const nestedLocation = testEffect(
 )
 
 /** What a step sees: the built-in environment block plus the working directory's instructions. */
-const load = (cwd: SessionCwd.Resolved | undefined, sessionID?: SessionSchema.ID) =>
+const load = (cwd: SessionPlace.Resolved | undefined, sessionID?: SessionSchema.ID) =>
   Effect.gen(function* () {
     const builtins = yield* InstructionBuiltIns.Service
     const env = yield* Environment.Service
-    const instructions = yield* SessionCwdInstructions.Service
-    const environment = yield* builtins.load({ cwd: cwd && SessionCwd.describe(cwd, env.id) })
+    const instructions = yield* SessionPlaceInstructions.Service
+    const environment = yield* builtins.load({ cwd: cwd && SessionPlace.describe(cwd, env.id) })
     return Instructions.combine([environment, yield* instructions.load(cwd, sessionID)])
   })
 
-describe("SessionCwdInstructions", () => {
+describe("SessionPlaceInstructions", () => {
   it.effect("adds nothing when the session has no cwd", () =>
     Effect.gen(function* () {
       const builtins = yield* InstructionBuiltIns.Service
@@ -109,7 +109,7 @@ describe("SessionCwdInstructions", () => {
       const loaded = yield* readInitial(yield* load(undefined))
 
       expect(loaded).toEqual(baseline)
-      expect(loaded.values["core/cwd-instructions"]).toBeUndefined()
+      expect(loaded.values["core/place-instructions"]).toBeUndefined()
       expect(loaded.text).toContain(`  Working directory: ${directory}`)
       expect(loaded.text).toContain(`  Workspace root folder: ${directory}`)
     }),
@@ -177,7 +177,7 @@ describe("SessionCwdInstructions", () => {
       yield* gpu.files.write("/work/app/CLAUDE.md", bytes("Claude rules"))
 
       const loaded = yield* readInitial(yield* load(at(gpu, "/work/app")))
-      expect(loaded.values["core/cwd-instructions"]).toBeUndefined()
+      expect(loaded.values["core/place-instructions"]).toBeUndefined()
       expect(loaded.text).not.toContain("Claude rules")
     })
   })
@@ -228,7 +228,7 @@ describe("SessionCwdInstructions", () => {
       const initialized = yield* readInitial(yield* load(at(gpu, "/work/app")))
       const updated = yield* readUpdate(yield* load(at(gpu, "/work/other")), initialized)
 
-      expect(updated.values["core/cwd-instructions"]).toBeUndefined()
+      expect(updated.values["core/place-instructions"]).toBeUndefined()
       expect(updated.text).toContain("The previous working directory instructions no longer apply.")
     }),
   )
@@ -238,12 +238,12 @@ describe("SessionCwdInstructions", () => {
       const gpu = machine("gpu")
       yield* gpu.files.mkdir("/work/app")
       const missing = yield* readInitial(yield* load(at(gpu, "/work/app")))
-      expect(missing.values["core/cwd-instructions"]).toBeUndefined()
+      expect(missing.values["core/place-instructions"]).toBeUndefined()
 
       const remote = flaky("far")
       remote.state.offline = true
       const offline = yield* readInitial(yield* load(at(remote.environment, "/work/app")))
-      expect(offline.values["core/cwd-instructions"]).toBeUndefined()
+      expect(offline.values["core/place-instructions"]).toBeUndefined()
       expect(offline.text).toContain("  Working directory: far:/work/app")
     }),
   )
@@ -287,7 +287,7 @@ describe("SessionCwdInstructions", () => {
       yield* gpu.files.write("/work/app/AGENTS.md", bytes("Should stay skipped"))
 
       const loaded = yield* readInitial(yield* load(at(gpu, "/work/app")))
-      expect(loaded.values["core/cwd-instructions"]).toBeUndefined()
+      expect(loaded.values["core/place-instructions"]).toBeUndefined()
       expect(loaded.text).toContain("  Working directory: gpu:/work/app")
     }),
   )
@@ -302,7 +302,7 @@ describe("SessionCwdInstructions", () => {
       yield* local.files.write("/repo/AGENTS.md", bytes("Root rules"))
 
       const loaded = yield* readInitial(yield* load(at(local, "/repo")))
-      expect(loaded.values["core/cwd-instructions"]).toBeUndefined()
+      expect(loaded.values["core/place-instructions"]).toBeUndefined()
       expect(loaded.text).toContain("  Working directory: /repo")
     }),
   )

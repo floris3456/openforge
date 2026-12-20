@@ -44,8 +44,8 @@ import { Tool } from "../tool.js"
 import { ImageTool } from "../tool/plugin/image.js"
 import { modelTools } from "../tool/model-policy.js"
 import { WebSearch } from "../websearch.js"
-import { SessionCwd } from "./cwd.js"
-import { SessionCwdInstructions } from "./cwd-instructions.js"
+import { SessionPlace } from "./place.js"
+import { SessionPlaceInstructions } from "./place-instructions.js"
 import { AgentNotFoundError } from "./error.js"
 import { SessionHistory } from "./history.js"
 import { InstructionEntry } from "./instruction-entry.js"
@@ -129,8 +129,8 @@ const layer = Layer.effect(
     const flags = yield* Flag.Service
     const environment = yield* Environment.Service
     const location = yield* Location.Service
-    const sessionCwd = yield* SessionCwd.make
-    const cwdInstructions = yield* SessionCwdInstructions.Service
+    const sessionCwd = yield* SessionPlace.make
+    const cwdInstructions = yield* SessionPlaceInstructions.Service
     const machineInstructions = yield* MachineInstructions.Service
     const mcpInstructions = yield* McpInstructions.Service
     const mcpTools = yield* McpTool.Service
@@ -338,7 +338,7 @@ const layer = Layer.effect(
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
         {
-          builtins: builtins.load({ cwd: cwd && SessionCwd.describe(cwd, environment.id) }),
+          builtins: builtins.load({ cwd: cwd && SessionPlace.describe(cwd, environment.id) }),
           cwd: cwdInstructions.load(cwd, session.id),
           discovery: discovery.load(),
           skills: skillInstructions.load(policy),
@@ -458,7 +458,7 @@ export const node = makeLocationNode({
     PacerProject.node,
     PacerTools.node,
     ReferenceInstructions.node,
-    SessionCwdInstructions.node,
+    SessionPlaceInstructions.node,
     SessionRunnerModel.node,
     SessionModelRequest.node,
     SessionPromptStart.node,

@@ -76,6 +76,8 @@ export type TokenUsageInfo = {
 
 export type RelativePath = string
 
+export type SessionPlaceProject = { id: string; name: string }
+
 export type SessionMetadata = { [x: string]: JsonValue }
 
 export type SnapshotID = string
@@ -710,6 +712,8 @@ export type UsageLimitsBudgetModel = { providerID: ProviderID; modelID: string; 
 export type SessionGenerateResponse = { data: { text: string; tokens: TokenUsageInfo; cost: MoneyUSD } }
 
 export type FileSystemEntry = { path: RelativePath; type: "file" | "directory" }
+
+export type SessionPlaceInside = { machine: string; folder: AbsolutePath; project?: SessionPlaceProject }
 
 export type SessionRevert = {
   messageID: SessionMessageID
@@ -1643,6 +1647,16 @@ export type SessionRenamed = {
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: { sessionID: SessionID; title: string }
+}
+
+export type SessionPlaceUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.place.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; inside?: SessionPlaceInside }
 }
 
 export type SessionMetadataUpdated = {
@@ -3088,6 +3102,7 @@ export type SessionInfo = {
   time: { created: number; updated: number; busy?: number; idle?: number; viewed?: number; archived?: number }
   title?: string
   subpath?: RelativePath
+  inside?: SessionPlaceInside
   metadata?: SessionMetadata
   permissions?: PermissionRuleset
   revert?: SessionRevert
@@ -3643,6 +3658,7 @@ export type SessionEventDurable =
   | SessionModelSelected
   | SessionMoved
   | SessionRenamed
+  | SessionPlaceUpdated
   | SessionMetadataUpdated
   | SessionSnoozed
   | SessionPermissions
@@ -3702,6 +3718,7 @@ export type V2Event =
   | SessionModelSelected
   | SessionMoved
   | SessionRenamed
+  | SessionPlaceUpdated
   | SessionMetadataUpdated
   | SessionSnoozed
   | SessionPermissions
@@ -4735,6 +4752,11 @@ export type ExperimentalSessionImportInput = {
     }
     readonly title?: string
     readonly subpath?: string
+    readonly inside?: {
+      readonly machine: string
+      readonly folder: string
+      readonly project?: { readonly id: string; readonly name: string }
+    }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly permissions?: ReadonlyArray<{
       readonly action: string
@@ -5301,6 +5323,7 @@ export type EventSubscribeInput = {
         | "session.model.selected"
         | "session.moved"
         | "session.renamed"
+        | "session.place.updated"
         | "session.metadata.updated"
         | "session.snoozed"
         | "session.permissions"

@@ -1,4 +1,4 @@
-export * as SessionCwdInstructions from "./cwd-instructions.js"
+export * as SessionPlaceInstructions from "./place-instructions.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -10,14 +10,14 @@ import { Environment } from "../environment/index.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Instructions } from "../instructions/index.js"
 import { Location } from "../location.js"
-import { SessionCwd } from "./cwd.js"
+import { SessionPlace } from "./place.js"
 import type { SessionSchema } from "./schema.js"
 import { InstructionStateTable } from "./sql.js"
 
 // Guidance belongs in context; a file this large is not guidance, so it is skipped instead of crowding out history.
 const MAX_BYTES = 512 * 1024
 
-const key = Instructions.Key.make("core/cwd-instructions")
+const key = Instructions.Key.make("core/place-instructions")
 
 type Outcome =
   | { readonly _tag: "Found"; readonly file: InstructionDiscovery.File }
@@ -32,12 +32,12 @@ export interface Interface {
    * for it. Skips when project discovery is off or when InstructionDiscovery already covers the directory.
    */
   readonly load: (
-    cwd: SessionCwd.Resolved | undefined,
+    cwd: SessionPlace.Resolved | undefined,
     sessionID?: SessionSchema.ID,
   ) => Effect.Effect<Instructions.List>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@opencode/SessionCwdInstructions") {}
+export class Service extends Context.Service<Service, Interface>()("@opencode/SessionPlaceInstructions") {}
 
 const source = (read: Effect.Effect<InstructionDiscovery.File | Instructions.Unavailable | Instructions.Removed>) =>
   Instructions.make<InstructionDiscovery.File>({
@@ -76,7 +76,7 @@ const layer = Layer.effect(
         )
     }
 
-    const coveredByDiscovery = (cwd: SessionCwd.Resolved) => {
+    const coveredByDiscovery = (cwd: SessionPlace.Resolved) => {
       if (cwd.environment.id !== environment.id) return false
       if (cwd.absolute === location.directory) return true
       // InstructionDiscovery walks up from location.directory to location.project.directory,
@@ -86,7 +86,7 @@ const layer = Layer.effect(
       )
     }
 
-    const candidate = (cwd: SessionCwd.Resolved, name: string): Effect.Effect<Outcome> =>
+    const candidate = (cwd: SessionPlace.Resolved, name: string): Effect.Effect<Outcome> =>
       Effect.gen(function* () {
         const target = cwd.environment.path.join(cwd.absolute, name)
         // One bounded read follows symlinks and rejects oversized targets before decoding.
@@ -96,13 +96,13 @@ const layer = Layer.effect(
         return {
           _tag: "Found",
           file: new InstructionDiscovery.File({
-            path: SessionCwd.format(cwd, target, environment.id),
+            path: SessionPlace.format(cwd, target, environment.id),
             content: new TextDecoder().decode(file.success.bytes),
           }),
         }
       })
 
-    const read = (cwd: SessionCwd.Resolved, sessionID: SessionSchema.ID | undefined) =>
+    const read = (cwd: SessionPlace.Resolved, sessionID: SessionSchema.ID | undefined) =>
       Effect.gen(function* () {
         const candidates = yield* Effect.forEach(
           InstructionDiscovery.filenames(discovery),
@@ -121,8 +121,8 @@ const layer = Layer.effect(
       })
 
     return Service.of({
-      load: Effect.fn("SessionCwdInstructions.load")(function* (
-        cwd: SessionCwd.Resolved | undefined,
+      load: Effect.fn("SessionPlaceInstructions.load")(function* (
+        cwd: SessionPlace.Resolved | undefined,
         sessionID?: SessionSchema.ID,
       ) {
         if (!cwd || !discovery.project || coveredByDiscovery(cwd)) return source(Effect.succeed(Instructions.removed))

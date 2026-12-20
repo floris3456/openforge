@@ -6,7 +6,7 @@ import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
 import { Shell } from "../shell.js"
 import { ShellResult } from "../shell/result.js"
-import { SessionCwd } from "./cwd.js"
+import { SessionPlace } from "./place.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 
@@ -31,7 +31,7 @@ export const start = Effect.fn("SessionShell.start")(function* (input: { session
   const context = yield* Effect.gen(function* () {
     yield* Plugin.awaitActivation
     return {
-      cwd: yield* SessionCwd.current(input.session.id),
+      cwd: yield* SessionPlace.current(input.session.id),
       shell: yield* Shell.Service,
     }
   }).pipe(instances.provide(input.session), Effect.interruptible)

@@ -16,7 +16,7 @@ export function PromptPlace(props: { place: Place; colour?: RGBA; background: RG
   const label = createMemo(() => {
     const down = props.place.down === undefined ? "" : ` · unreachable since ${clock(props.place.down)}`
     const head = `⇄ ${props.place.machine}:`
-    const room = Math.max(8, Math.floor(dimensions().width * 0.45) - stringWidth(head) - stringWidth(down) - 2)
+    const room = Math.max(8, Math.floor(dimensions().width * 0.55) - stringWidth(head) - stringWidth(down) - 2)
     return `${head}${truncateFilePath(props.place.folder, room)}${down}`
   })
   return (

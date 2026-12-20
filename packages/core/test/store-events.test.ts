@@ -17,6 +17,8 @@ import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStoreCommits } from "@opencode/core/session/store-commits"
 import { Global } from "@opencode/util/global"
+import { StepReads } from "@opencode/core/database/step-reads"
+import { KVTable } from "@opencode/core/kv/sql"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
@@ -242,6 +244,37 @@ it.live("an event whose check fails there runs here, and its check's failure pub
         .pipe(Effect.orDie)
       expect(title?.title).toBe("renamed")
       expect(yield* sequence(db)).toBe(1)
+    }),
+  ),
+)
+
+it.live("within a step, an event sent whole clears the reads of the tables it wrote, and only those", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })
+      const seen = yield* sentDuring(
+        db,
+        StepReads.step(
+          Effect.gen(function* () {
+            const before = yield* row(db)
+            yield* sequence(db)
+            // Writes the session's row and its event sequence, on the thread.
+            yield* bus.publish(SessionEvent.Execution.Started, { sessionID })
+            const after = yield* row(db)
+            const kv = db.select().from(KVTable).all().pipe(Effect.orDie)
+            yield* kv
+            yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })
+            yield* kv
+            return { before, after }
+          }),
+        ),
+      )
+      expect(seen.value.before?.busy).toBeNull()
+      expect(seen.value.after?.busy).toBeNumber()
+      // Three reads of rows and the sequence, the kv table read once: no event writes it.
+      expect({ events: seen.events, statements: seen.statements }).toEqual({ events: 2, statements: 4 })
     }),
   ),
 )

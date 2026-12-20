@@ -24,9 +24,9 @@ afterAll(() => {
 const TURN_STATEMENTS = 113
 // On the store thread (a store file), the statements sent to it, each one hop and back: a transaction's BEGIN goes with
 // its first statement, and a step's repeated reads go once, so it takes fewer than TURN_STATEMENTS.
-const TURN_ROUND_TRIPS = 56
+const TURN_ROUND_TRIPS = 53
 // A turn that calls a tool and then answers: two steps.
-const TOOL_TURN_ROUND_TRIPS = 91
+const TOOL_TURN_ROUND_TRIPS = 88
 
 /** A model that streams a few words and stops, as an OpenAI-compatible server does. */
 const fakeModel = Effect.acquireRelease(

@@ -42,7 +42,12 @@ export type Failure = {
 
 /** A statement's answer: its rows or its failure, and whether the connection is in a transaction after it. */
 export type Answer =
-  | readonly [rows: ReadonlyArray<unknown>, inTransaction: boolean]
+  | readonly [
+      rows: ReadonlyArray<unknown>,
+      inTransaction: boolean,
+      failure?: undefined,
+      written?: ReadonlyArray<string>,
+    ]
   | readonly [rows: null, inTransaction: boolean, failure: Failure]
 
 export type Reply =

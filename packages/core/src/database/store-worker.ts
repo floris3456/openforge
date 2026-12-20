@@ -2,6 +2,7 @@ import { parentPort, workerData } from "node:worker_threads"
 import { constants, Database, SQLiteError } from "bun:sqlite"
 // Sets how many statements the connection keeps prepared, as on the main thread.
 import "./sqlite.bun.js"
+import { writtenTable } from "./statement-tables.js"
 import type { Events } from "./store-events.js"
 import {
   type Answer,
@@ -28,6 +29,13 @@ if (port) {
     // openforge (task evak8bv5tsq2): the first event sent whole loads what runs it (store-events.ts); the messages
     // that come meanwhile wait behind it, in order.
     const events: { loaded?: Events; loading?: Array<Request> } = {}
+    // The tables an event sent whole wrote, for the service's reuse of a step's reads (StepReads).
+    const wrote = new Set<string>()
+    const ranWhole = (call: Parameters<Events["run"]>[0]): Answer => {
+      wrote.clear()
+      const answer = events.loaded!.run(call)
+      return answer[0] === null ? answer : [answer[0], answer[1], undefined, [...wrote]]
+    }
     const handle = (request: Request) => {
       if (request === null) {
         db.close()
@@ -35,7 +43,7 @@ if (port) {
         port.close()
         return
       }
-      const answer = "event" in request ? events.loaded!.run(request.event) : run(db, request)
+      const answer = "event" in request ? ranWhole(request.event) : run(db, request)
       start.answers.postMessage(answer)
       Atomics.add(start.answered, 0, 1)
       Atomics.notify(start.answered, 0)
@@ -45,7 +53,13 @@ if (port) {
       if (request === null || !("event" in request) || events.loaded) return handle(request)
       events.loading = [request]
       void import("./store-events.js")
-        .then((module) => module.load(db, start.filename, (sql, params, flags) => execute(db, sql, params, flags)))
+        .then((module) =>
+          module.load(db, start.filename, (sql, params, flags) => {
+            const table = writtenTable(sql)
+            if (table !== undefined) wrote.add(table)
+            return execute(db, sql, params, flags)
+          }),
+        )
         // Without what runs them, every event is declined: the main thread runs each itself.
         .catch((): Events => ({ run: () => [[], false] }))
         .then((loaded) => {

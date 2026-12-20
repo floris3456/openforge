@@ -124,31 +124,43 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     thread.on("exit", (code) => stop(new Error(`the store thread exited with code ${code}`)))
 
     const answer = (slot: Slot, reply: Answer) => {
+      if (slot.event !== undefined) eventAnswered(slot.event, reply)
       slot.reply = reply
       slot.resume?.(reply)
     }
     // What was written, and when, in writes sent: a step's reads are reused only while nothing they read from was
     // written since (`StepReads`).
-    const written = { count: 0, all: 0, events: 0, tables: new Map<string, number>() }
+    // An event sent whole names the tables it wrote in its answer; until then it may have written any.
+    const written = { count: 0, all: 0, events: new Set<number>(), tables: new Map<string, number>() }
+    const wrote = (table: string, at: number) => written.tables.set(table, Math.max(written.tables.get(table) ?? 0, at))
     const write = (request: NonNullable<Request>) => {
-      if ("event" in request) return void (written.events = ++written.count)
+      if ("event" in request) {
+        written.events.add(++written.count)
+        return written.count
+      }
       const table = StepReads.writtenTable(request[0])
       if (table === undefined) return
       written.count++
       if (table === "*") written.all = written.count
-      else written.tables.set(table, written.count)
+      else wrote(table, written.count)
+    }
+    const eventAnswered = (at: number, reply: Answer) => {
+      written.events.delete(at)
+      const tables = reply[0] === null ? undefined : reply[3]
+      if (tables) for (const table of tables) wrote(table, at)
+      else written.all = Math.max(written.all, at)
     }
     const fresh = (entry: StepReads.Entry) =>
       performance.now() - entry.at <= StepReads.MAX_AGE_MS &&
       written.all <= entry.sent &&
-      (written.events <= entry.sent || entry.tables.every((table) => StepReads.NOT_BY_EVENTS.has(table))) &&
+      ![...written.events].some((at) => at > entry.sent) &&
       entry.tables.every((table) => (written.tables.get(table) ?? 0) <= entry.sent)
     // Sends a statement; its slot gets the reply.
     const count = { sent: 0 }
     const send = (request: NonNullable<Request>): Slot => {
-      write(request)
+      const event = write(request)
       count.sent = (count.sent + 1) | 0
-      const slot: Slot = { number: count.sent }
+      const slot: Slot = { number: count.sent, ...(event === undefined ? {} : { event }) }
       if (sent.push(slot) === 1) answers.ref()
       if (state.begin === undefined || "event" in request) thread.postMessage(request)
       else {
@@ -335,7 +347,7 @@ const keyOf = (sql: string, params: ReadonlyArray<unknown>, values: boolean, saf
   return `${values ? 1 : 0}${safe ? 1 : 0}\u0000${sql}\u0000${params.map((param) => `${typeof param}:${String(param)}`).join("\u0000")}`
 }
 
-type Slot = { readonly number: number; reply?: Answer; resume?: (reply: Answer) => void }
+type Slot = { readonly number: number; readonly event?: number; reply?: Answer; resume?: (reply: Answer) => void }
 
 const stoppedFailure: Failure = { name: "Error", message: "The store thread stopped" }
 

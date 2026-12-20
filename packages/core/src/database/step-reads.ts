@@ -11,6 +11,10 @@ import { Context, Effect } from "effect"
 /** The oldest reuse: another process's write, which this process doesn't see, shows within this. */
 export const MAX_AGE_MS = 500
 
+/** MAX_AGE_MS, or OPENFORGE_STEP_READS_MAX_AGE_MS: a count of a turn's round trips sets it high, so that a busy
+ *  machine's slower turn doesn't read again what a quick one reuses. */
+export const maxAgeMs = () => Number(process.env.OPENFORGE_STEP_READS_MAX_AGE_MS) || MAX_AGE_MS
+
 export interface Entry {
   readonly rows: ReadonlyArray<unknown>
   readonly at: number

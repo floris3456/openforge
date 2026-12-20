@@ -151,7 +151,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       else written.all = Math.max(written.all, at)
     }
     const fresh = (entry: StepReads.Entry) =>
-      performance.now() - entry.at <= StepReads.MAX_AGE_MS &&
+      performance.now() - entry.at <= StepReads.maxAgeMs() &&
       written.all <= entry.sent &&
       ![...written.events].some((at) => at > entry.sent) &&
       entry.tables.every((table) => (written.tables.get(table) ?? 0) <= entry.sent)

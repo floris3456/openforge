@@ -8,12 +8,22 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { serveRoutes } from "./fixture/routes"
 
-// The store thread is off by default: this test counts its round trips, so it turns it on.
-const switched = { before: process.env.OPENFORGE_STORE_THREAD }
-beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
+// The store thread is off by default: this test counts its round trips, so it turns it on. A step's reads are reused
+// for half a second (StepReads): on a busy machine a slower turn read again what a quick one reused (88.3 round trips a
+// tool turn against 88, 20 Dec 2026 on the 5090), so the count takes them as reusable for a minute.
+const switched = {
+  before: process.env.OPENFORGE_STORE_THREAD,
+  age: process.env.OPENFORGE_STEP_READS_MAX_AGE_MS,
+}
+beforeAll(() => {
+  process.env.OPENFORGE_STORE_THREAD = "1"
+  process.env.OPENFORGE_STEP_READS_MAX_AGE_MS = "60000"
+})
 afterAll(() => {
   if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
   else process.env.OPENFORGE_STORE_THREAD = switched.before
+  if (switched.age === undefined) delete process.env.OPENFORGE_STEP_READS_MAX_AGE_MS
+  else process.env.OPENFORGE_STEP_READS_MAX_AGE_MS = switched.age
 })
 
 // openforge (task 30sr9bzsn6xm): how many SQLite statements a chat's turn makes. Each one is a round trip to the

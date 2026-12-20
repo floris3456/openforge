@@ -51,6 +51,6 @@ export class Info extends Schema.Class<Info>("Config.Agent")({
   }),
   subagents: Subagents.pipe(optional).annotate({
     description:
-      "The subagents this agent's chat may have: how many levels below it (`depth`), how many working at once, in all (`max`) and per agent (`roles`), whether it judges their review rounds (`judges`), and how long their quiet notes wait unread (`digest`)",
+      "The subagents this agent's chat may have: how many levels below it (`depth`), how many working at once, in all (`max`) and per agent (`roles`), and whether it judges their review rounds (`judges`)",
   }),
 }) {}

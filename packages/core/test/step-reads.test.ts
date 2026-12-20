@@ -1,5 +1,5 @@
 import path from "node:path"
-import { expect } from "bun:test"
+import { afterAll, beforeAll, expect } from "bun:test"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { sqliteLayer } from "#sqlite"
@@ -10,6 +10,13 @@ import { it } from "./lib/effect"
 
 // Within one step a read the store thread answered is answered again without a round trip, while nothing it read from
 // was written since; nothing carries from one step to the next.
+
+const switched = { before: process.env.OPENFORGE_STORE_THREAD }
+beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
+afterAll(() => {
+  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
+  else process.env.OPENFORGE_STORE_THREAD = switched.before
+})
 
 type Store = Effect.Success<typeof open>
 

@@ -2,11 +2,19 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { Worker } from "node:worker_threads"
 import { Database } from "bun:sqlite"
-import { expect } from "bun:test"
+import { afterAll, beforeAll, expect } from "bun:test"
 import { Effect, type Scope } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { serveRoutes } from "./fixture/routes"
+
+// The store thread is off by default: this test counts its round trips, so it turns it on.
+const switched = { before: process.env.OPENFORGE_STORE_THREAD }
+beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
+afterAll(() => {
+  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
+  else process.env.OPENFORGE_STORE_THREAD = switched.before
+})
 
 // openforge (task 30sr9bzsn6xm): how many SQLite statements a chat's turn makes. Each one is a round trip to the
 // store, so this fails when a change adds to a turn's statements; lower TURN_STATEMENTS when one takes some away.

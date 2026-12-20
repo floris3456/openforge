@@ -1125,6 +1125,10 @@ export function createData(config: CreateDataInput) {
         })
         return
       }
+      case "session.place.updated":
+        if (store.session.info[event.data.sessionID])
+          setStore("session", "info", event.data.sessionID, "inside", event.data.inside)
+        return
       case "session.permissions":
         if (store.session.info[event.data.sessionID])
           setStore("session", "info", event.data.sessionID, "permissions", event.data.permissions)

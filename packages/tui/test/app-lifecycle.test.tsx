@@ -816,7 +816,10 @@ test.each(["show", "hide"] as const)(
     })
     await setup.waitForFrame((frame) => frame.includes("Answer text"))
     if (thinking === "hide") {
-      const row = setup.captureCharFrame().split("\n").findIndex((line) => line.includes("+ Thought"))
+      const row = setup
+        .captureCharFrame()
+        .split("\n")
+        .findIndex((line) => line.includes("+ Thought"))
       await setup.mockMouse.click(6, row)
     }
     await setup.waitForFrame((frame) => frame.includes("THOUGHT_START"))
@@ -1421,6 +1424,12 @@ test("keeps the prompt display stable while a new location catalog loads", async
         if (requestedDirectory === target) await providerCatalog.promise
         return json({ location, data: [{ id: "provider", name: "Provider" }] })
       }
+      // The project the person opens, which moves the new chat's location there.
+      if (url.pathname === "/api/project")
+        return json([
+          { id: "target", canonical: target, name: "Target", time: { created: 1, updated: 2 }, sandboxes: [] },
+        ])
+      if (url.pathname === "/api/session" && !url.searchParams.has("parentID")) return json({ data: [], cursor: {} })
       if (url.pathname === "/api/model") {
         if (requestedDirectory === target) {
           modelRequested.resolve()
@@ -1452,10 +1461,12 @@ test("keeps the prompt display stable while a new location catalog loads", async
         .find((span) => span.text.trim() === "Build")
     const sourceAgentColor = agentSpan()?.fg.toInts()
     expect(sourceAgentColor).toBeDefined()
-    await setup.mockInput.typeText(`/cd ${target}`)
-    await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain(`/cd ${target}`)
-    setup.mockInput.pressEscape()
+    await setup.mockInput.typeText("/open")
+    await setup.waitForFrame((frame) => frame.includes("Open session or project"))
+    setup.mockInput.pressEnter()
+    await setup.waitForFrame((frame) => frame.includes(target))
+    await setup.mockInput.typeText("opencode-target")
+    await setup.waitForVisualIdle({ quietFrames: 2 })
     setup.mockInput.pressEnter()
     await Promise.race([
       locationRequested.promise,
@@ -1524,10 +1535,10 @@ test("ctrl+c dismisses autocomplete and shell mode before exiting", async () => 
 
 test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
   "selection copy and pane management respect %s mode in the prompt and terminal pane",
-    async (copy) => {
-      await using state = await tmpdir()
-      const setup = await createTestRenderer({ width: 100, height: 30, kittyKeyboard: true })
-      await setup.renderer.setupTerminal()
+  async (copy) => {
+    await using state = await tmpdir()
+    const setup = await createTestRenderer({ width: 100, height: 30, kittyKeyboard: true })
+    await setup.renderer.setupTerminal()
     setup.renderer.start()
     const ready = Promise.withResolvers<void>()
     const session = {
@@ -2126,9 +2137,7 @@ test("free usage limit offers OpenCode Go once per 24h, transitions Subscribe to
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("GOGO-1234"))
   expect(openSpy).toHaveBeenCalledWith("https://opencode.ai/go")
-  expect(oauthRequests).toEqual([
-    { methodID: "device", answer: { server: "https://opencode.ai/console" } },
-  ])
+  expect(oauthRequests).toEqual([{ methodID: "device", answer: { server: "https://opencode.ai/console" } }])
   const connectFrame = setup.captureCharFrame()
   expect(connectFrame).toContain("OpenCode Console account")
   expect(connectFrame).not.toContain("Enter Go API key")
@@ -2417,7 +2426,13 @@ test("free usage limit Subscribe handles mid-auth/mid-sync Escape, sync failure,
     created: 6,
     type: "session.step.started",
     durable: { aggregateID: session.id, seq: 6, version: 1 },
-    data: { sessionID: session.id, assistantMessageID: "msg_free_assistant_expired", agent: "build", model, started: 6 },
+    data: {
+      sessionID: session.id,
+      assistantMessageID: "msg_free_assistant_expired",
+      agent: "build",
+      model,
+      started: 6,
+    },
   })
   setup.events.emit({
     id: "evt_free_limit_expired_fail",

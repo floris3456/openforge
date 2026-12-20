@@ -394,8 +394,7 @@ const layer = Layer.effect(
             }),
           )
         if (projected.type === "existing") return projected.session
-        const inside =
-          input.inside ?? (input.parentID ? yield* SessionPlaceStore.read(db, input.parentID) : undefined)
+        const inside = input.inside ?? (input.parentID ? yield* SessionPlaceStore.read(db, input.parentID) : undefined)
         if (inside) yield* bus.publish(SessionEvent.PlaceUpdated, { sessionID, inside })
         // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
         return yield* result.get(sessionID).pipe(Effect.orDie)
@@ -562,6 +561,7 @@ const layer = Layer.effect(
         const session = yield* result.get(input.sessionID)
         return yield* SessionCommand.execute({ ...input, session }).pipe(
           Effect.provideService(Instance.Service, instances),
+          Effect.provideService(LocationServiceMap.Service, locations),
           ContinuityCommand.once(kv, input.id),
         )
       }),
@@ -594,17 +594,24 @@ const layer = Layer.effect(
           instances.provide(session),
           Effect.catch((error) => (error instanceof EnterRefusedError ? Effect.fail(error) : Effect.die(error))),
         )
-        yield* result.setPlace({ sessionID: input.sessionID, inside: entered.inside })
+        // The chat goes there as his message is delivered, so the folder's instructions come after it (spec section 4).
         yield* result
-          .prompt({ sessionID: input.sessionID, text: `/enter ${entered.place}\n\n${entered.content}` })
+          .prompt({
+            sessionID: input.sessionID,
+            text: `/enter ${entered.place}\n\n${entered.content}`,
+            metadata: { [SessionInbox.PLACE]: { inside: entered.inside } },
+          })
           .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
         return entered
       }),
       leave: Effect.fn("Session.leave")(function* (sessionID) {
         const session = yield* result.get(sessionID)
-        yield* result.setPlace({ sessionID, inside: undefined })
         yield* result
-          .prompt({ sessionID, text: `/leave\n\n${SessionEnter.left(session.location.directory, session.inside)}` })
+          .prompt({
+            sessionID,
+            text: `/leave\n\n${SessionEnter.left(session.location.directory, session.inside)}`,
+            ...(session.inside ? { metadata: { [SessionInbox.PLACE]: {} } } : {}),
+          })
           .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
       }),
       setPlace: Effect.fn("Session.setPlace")(function* (input) {

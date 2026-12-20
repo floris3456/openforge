@@ -88,7 +88,11 @@ const state = testEffect(
 
 const local = Location.Ref.make({ directory: AbsolutePath.make("/project") })
 const gpuInside = { machine: "gpu", folder: AbsolutePath.make("/work/app") }
-const otherGpuInside = { machine: "gpu", folder: AbsolutePath.make("/work/other"), project: { id: "p1", name: "Other" } }
+const otherGpuInside = {
+  machine: "gpu",
+  folder: AbsolutePath.make("/work/other"),
+  project: { id: "p1", name: "Other" },
+}
 
 describe("Session place", () => {
   state.effect("creates a session inside a folder and leaves Session.Info metadata clean", () =>
@@ -175,6 +179,19 @@ describe("the mark on results inside", () => {
     }),
   )
 
+  // Spec section 8: the TUI tags a call made inside with its machine, from the result's metadata, not its text.
+  state.effect("names the machine in a result's metadata inside, and nothing at home", () =>
+    Effect.gen(function* () {
+      const kept = Effect.succeed({ content: [{ type: "text" as const, text: "a" }], metadata: { exit: 0 } })
+      expect((yield* SessionPlace.mark(inside)(kept)).metadata).toEqual({ exit: 0, place: "devbox" })
+      expect((yield* SessionPlace.mark(undefined)(kept)).metadata).toEqual({ exit: 0 })
+      const failed = yield* SessionPlace.mark(inside)(
+        Effect.fail(new ToolSchema.Error({ message: "nope", metadata: { exit: 1 } })),
+      ).pipe(Effect.flip)
+      expect(failed.metadata).toEqual({ exit: 1, place: "devbox" })
+    }),
+  )
+
   state.effect("says a machine that is down can't be reached, nothing ran, and to leave", () =>
     Effect.gen(function* () {
       const since = new Date(2026, 11, 20, 17, 40).getTime()
@@ -184,7 +201,10 @@ describe("the mark on results inside", () => {
         reason: "ssh: connection refused",
       })
       const failed = Effect.fail(
-        new ToolSchema.Error({ message: "Unable to read x", error: new Environment.Failed({ path: "x", cause: down }) }),
+        new ToolSchema.Error({
+          message: "Unable to read x",
+          error: new Environment.Failed({ path: "x", cause: down }),
+        }),
       )
       const error = yield* SessionPlace.mark(inside)(failed).pipe(Effect.flip)
       expect(error.message).toBe(

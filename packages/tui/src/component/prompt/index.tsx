@@ -20,7 +20,7 @@ import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
 import { useClient } from "../../context/client"
-import { MACHINE_PATH, useMachineNotice } from "../machine-notice"
+import { useCommandLocation, usePlace } from "../place"
 import { useRoute } from "../../context/route"
 import { usePromptRef } from "../../context/prompt"
 import { useSessionTabs } from "../../context/session-tabs"
@@ -71,10 +71,11 @@ import {
 import { DialogImage } from "../../image/viewer"
 import { ImageView } from "../../image/view"
 import { useDirectoryRecents } from "../../prompt/directory-recents"
-import { directoryRecentValue } from "../../prompt/directory-completion"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
+import { PromptPlace } from "./place"
+import { useTitleColour } from "../../pacer/title-colour"
 import { createModelHold } from "./model-hold"
 import { limitLabel, useUsageLimits } from "../usage"
 import { SidebarResizeHint, useSidebarResizing } from "../sidebar-width"
@@ -108,6 +109,8 @@ export type PromptRef = {
 }
 
 const DRAFT_RETENTION_MIN_CHARS = 20
+/** A folder on a machine, as the person writes it: `devbox:/root/app`. */
+const PLACE_PATH = /^(?!local:)[a-z][a-z0-9-]{1,62}:(\/|~)/
 const revealedPromptMetadata = new WeakSet<object>()
 
 function randomIndex(count: number) {
@@ -270,59 +273,64 @@ export function Prompt(props: PromptProps) {
       (props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined) ?? data.location.info()?.project.id,
     sessionID: () => props.sessionID,
   })
-  const [pendingDirectory, setPendingDirectory] = createSignal<string>()
+  // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 2): the person takes the chat into a folder
+  // on a machine, or home again; the chat reads it as his message at its next step.
+  async function enterFolder(folder: string) {
+    if (!folder) {
+      toast.show({ message: "Name the folder: machine:/path", variant: "error" })
+      return
+    }
+    const sessionID = props.sessionID
+    if (!sessionID) {
+      toast.show({ message: "Start the chat first: a chat enters a folder from its home", variant: "error" })
+      return
+    }
+    const entered = await client.api.experimental.session.enter({ sessionID, folder }).catch((error) => {
+      toast.show({ title: "Couldn't enter", message: errorMessage(error), variant: "error" })
+      return undefined
+    })
+    const projectID = data.session.get(sessionID)?.projectID
+    if (entered && projectID) directoryRecents.touch(projectID, entered.place)
+  }
+  const place = usePlace(() => props.sessionID)
+  const commandLocation = useCommandLocation(
+    () => props.sessionID,
+    () => currentLocation.ref,
+  )
+  const [metadataWidth, setMetadataWidth] = createSignal(dimensions().width)
+  const titleColour = useTitleColour()
+  // The folder picker offers the machines this service has, read again when it opens after a while.
+  const [machineNames, setMachineNames] = createSignal<string[]>([])
+  const machinesRead = { at: 0 }
+  const refreshMachines = () => {
+    if (Date.now() - machinesRead.at < 5_000) return
+    machinesRead.at = Date.now()
+    void client.api.experimental.machine.list().then(
+      (machines) => setMachineNames(machines.map((item) => item.id)),
+      () => undefined,
+    )
+  }
   Keymap.createLayer(() => ({
     mode: "global",
     enabled: !disabled(),
     commands: [
       {
-        id: "session.cd",
-        title: "Change working directory",
-        slash: { name: "cd", arguments: true },
-        run: async (input) => {
-          if (!input?.trim()) {
-            toast.show({ message: "Directory is required", variant: "error" })
-            return
-          }
+        id: "session.enter",
+        title: "Enter a folder on a machine",
+        slash: { name: "enter", arguments: true },
+        run: (input) => enterFolder(input?.trim() ?? ""),
+      },
+      {
+        id: "session.leave",
+        title: "Leave the folder and return home",
+        slash: { name: "leave" },
+        enabled: () => place() !== undefined,
+        run: async () => {
           const sessionID = props.sessionID
-          const session = sessionID ? data.session.get(sessionID) : undefined
-          const sourceProjectID = session?.projectID ?? data.location.info()?.project.id
-          const value = input.trim()
-          const expanded =
-            value === "~" ? paths.home : value.startsWith("~/") ? path.join(paths.home, value.slice(2)) : value
-          const base =
-            session?.location.directory ?? currentLocation.current?.directory ?? data.location.default().directory
-          // openforge: a folder on a machine (`devbox:/path`) is named as is; a path from one stays on that machine.
-          const onMachine = MACHINE_PATH.exec(value) ? undefined : MACHINE_PATH.exec(base)
-          const directory = MACHINE_PATH.test(value)
-            ? value
-            : onMachine
-              ? `${onMachine[1]}:${path.posix.resolve(onMachine[2]!, value)}`
-              : path.resolve(base, expanded)
-          if (!sessionID) {
-            setPendingDirectory(directory)
-            const location = await client.api.location.get({ location: { directory } }).catch((error) => {
-              toast.show({ title: "Failed to change directory", message: errorMessage(error), variant: "error" })
-              return undefined
-            })
-            if (!location) {
-              setPendingDirectory(undefined)
-              return
-            }
-            if (sourceProjectID) directoryRecents.touch(sourceProjectID, location.directory)
-            currentLocation.set(location)
-            setPendingDirectory(undefined)
-            return
-          }
-          const error = await client.api.session.move({ sessionID, directory: input }).then(
-            () => undefined,
-            (error) => error,
-          )
-          if (error) {
-            toast.show({ title: "Failed to change directory", message: errorMessage(error), variant: "error" })
-            return
-          }
-          if (sourceProjectID) directoryRecents.touch(sourceProjectID, directory)
+          if (!sessionID) return
+          await client.api.experimental.session.leave({ sessionID }).catch((error) => {
+            toast.show({ title: "Couldn't leave", message: errorMessage(error), variant: "error" })
+          })
         },
       },
     ],
@@ -1260,7 +1268,7 @@ export function Prompt(props: PromptProps) {
     const slashHead = parseSlashHead(inputText, /\s/)
     const isCommand =
       slashHead !== undefined &&
-      (data.location.command.list(currentLocation.ref) ?? []).some((command) => command.name === slashHead.name)
+      (data.location.command.list(commandLocation()) ?? []).some((command) => command.name === slashHead.name)
     const editorSelection = editorContext()
     const pendingEditorSelection = editorSelection && editor.labelState() === "pending" ? editorSelection : undefined
     if (delivery === "queue" && pendingEditorSelection) {
@@ -1344,7 +1352,7 @@ export function Prompt(props: PromptProps) {
       finishMoveProgress = Boolean(move.progress())
       // The location context is where the next session is created: seeded by the home
       // route (launch cwd, inherited session location, or picked project) and updated
-      // by /cd before a session exists.
+      // by the move dialog before a session exists.
       const location = currentLocation.ref ?? data.location.default()
 
       // Optimistic create: the data layer mints the ID client-side and admits
@@ -1759,19 +1767,13 @@ export function Prompt(props: PromptProps) {
     return data.session.get(props.sessionID)?.location
   })
   const locationLabel = createMemo(() => {
-    const pending = pendingDirectory()
-    const location = pending ? { directory: pending } : footerLocation()
+    const location = footerLocation()
     if (!location) return
     const directory = abbreviateHome(location.directory, paths.home)
     const branch = data.location.vcs.info(location)?.branch.current
     return branch ? `${directory}:${branch}` : directory
   })
   const sidebarResizing = useSidebarResizing()
-  const machineNotice = useMachineNotice(
-    () =>
-      (props.sessionID ? data.session.get(props.sessionID)?.location : (currentLocation.ref ?? data.location.default()))
-        ?.directory,
-  )
   const [locationWidth, setLocationWidth] = createSignal(dimensions().width)
   const locationLabelDisplay = createMemo(() => {
     const label = locationLabel()
@@ -2001,6 +2003,9 @@ export function Prompt(props: PromptProps) {
               paddingTop={modelHold.model() ? 0 : 1}
               gap={1}
               justifyContent="space-between"
+              onSizeChange={function (this: BoxRenderable) {
+                setMetadataWidth(this.width)
+              }}
             >
               <PromptMetadataRow
                 mode={store.mode}
@@ -2017,6 +2022,16 @@ export function Prompt(props: PromptProps) {
                 modelAlpha={modelMetaAlpha()}
                 variantAlpha={variantMetaAlpha()}
               />
+              <Show when={place()}>
+                {(value) => (
+                  <PromptPlace
+                    place={value()}
+                    colour={titleColour(props.sessionID, promptBg())}
+                    background={promptBg()}
+                    width={metadataWidth()}
+                  />
+                )}
+              </Show>
             </box>
           </box>
         </box>
@@ -2061,20 +2076,6 @@ export function Prompt(props: PromptProps) {
                 <Switch>
                   <Match when={sidebarResizing()}>
                     <SidebarResizeHint />
-                  </Match>
-                  <Match when={machineNotice()}>
-                    {(notice) => (
-                      <text
-                        id="prompt.footer.machine"
-                        marginLeft={1}
-                        fg={theme.text.feedback.warning.base}
-                        wrapMode="none"
-                        truncate
-                        flexShrink={1}
-                      >
-                        {notice()}
-                      </text>
-                    )}
                   </Match>
                   <Match when={status() === "running"}>
                     <box flexDirection="row" gap={1} flexGrow={1} justifyContent="flex-start">
@@ -2151,29 +2152,44 @@ export function Prompt(props: PromptProps) {
       </box>
       <Autocomplete
         sessionID={props.sessionID}
-        argumentAutocomplete={(command) => (command.id === "session.cd" ? "directory" : undefined)}
+        argumentAutocomplete={(command) => (command.id === "session.enter" ? "directory" : undefined)}
+        listDirectories={false}
         directoryOptions={(query): AutocompleteOption[] => {
-          if (query !== "") return []
-          const projectID =
-            (props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined) ??
-            data.location.info()?.project.id
-          if (!projectID) return []
-          return directoryRecents.list(projectID).map((item) => {
-            const value = directoryRecentValue(item.directory, paths.home)
-            return {
-              display: value,
-              value,
-              description: "recent",
+          refreshMachines()
+          const projectID = props.sessionID ? data.session.get(props.sessionID)?.projectID : undefined
+          const recents = (projectID ? directoryRecents.list(projectID) : [])
+            .filter((item) => PLACE_PATH.test(item.directory))
+            .map(
+              (item): AutocompleteOption => ({
+                display: item.directory,
+                value: item.directory,
+                description: "recent",
+                isDirectory: true,
+                path: item.directory,
+                absolute: item.directory,
+                // A folder entered before is entered again at once: picking it is the person's whole command.
+                onSelect: () => {
+                  resetComposer()
+                  void enterFolder(item.directory)
+                },
+                destructive: {
+                  id: item.directory,
+                  confirm: "Press ctrl+d to confirm",
+                  run: () => directoryRecents.remove(projectID!, item.directory),
+                },
+              }),
+            )
+          const machineOptions = machineNames().map(
+            (name): AutocompleteOption => ({
+              display: `${name}:~/`,
+              value: `${name}:~/`,
+              description: "machine",
               isDirectory: true,
-              path: value,
-              absolute: item.directory,
-              destructive: {
-                id: item.directory,
-                confirm: "Press ctrl+d to confirm",
-                run: () => directoryRecents.remove(projectID, item.directory),
-              },
-            }
-          })
+              path: `${name}:~/`,
+              absolute: `${name}:~`,
+            }),
+          )
+          return [...recents, ...machineOptions].filter((item) => item.value!.startsWith(query))
         }}
         ref={(r) => {
           setAuto(() => r)

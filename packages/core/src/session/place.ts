@@ -83,7 +83,8 @@ export const of = Effect.fn("SessionPlace.of")(function* (session: { readonly in
 
 /**
  * Marks a tool call's result inside a folder (spec section 6): its first line is `[machine]`, success or failure, so the
- * agent knows where every result came from. Nothing marks a result at home.
+ * agent knows where every result came from, and its metadata's `place` names the machine for the TUI's tag. Nothing marks
+ * a result at home.
  */
 export const mark =
   (place: Current | undefined) =>
@@ -95,6 +96,7 @@ export const mark =
         const first = result.content[0]
         return {
           ...result,
+          metadata: { ...result.metadata, place: place.inside.machine },
           content:
             first?.type === "text"
               ? [{ ...first, text: `${label}\n${first.text}` }, ...result.content.slice(1)]
@@ -108,7 +110,12 @@ export const mark =
         if (visible.type !== "tool.execution") return error
         const down = unreachable(error)
         const message = down ? `${down.message} Nothing ran. Leave to keep working at home.` : visible.message
-        return new ToolSchema.Error({ message: `${label}\n${message}`, metadata: error.metadata }) as E
+        return new ToolSchema.Error({
+          ...error,
+          message: `${label}
+${message}`,
+          metadata: { ...error.metadata, place: place.inside.machine },
+        }) as E
       }),
     )
   }

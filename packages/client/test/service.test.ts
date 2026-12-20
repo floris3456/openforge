@@ -1,6 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { expect, test } from "bun:test"
-import { Effect, FileSystem } from "effect"
+import { Clock, Duration, Effect, FileSystem } from "effect"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Service, type EnsureReason } from "../src/effect/service"
@@ -12,7 +12,7 @@ import {
   stopSignal,
   stoppedExitCode,
 } from "./fixture/service-fixture"
-import { accelerate } from "./fixture/service-timing"
+import { accelerate, waitForExit } from "./fixture/service-timing"
 import { until } from "./fixture/wait"
 import { defaultEnsureTiming, withEnsureTiming } from "../src/service-timing"
 
@@ -582,21 +582,36 @@ test("reports overlapping contender failures without recruiting replacements", a
   expect(await fixture.starts()).toHaveLength(2)
 })
 
+// ensure's deadline runs on a clock that stands still until the test moves it past: on the busy 5090 the contenders
+// took longer to start than a real 500 ms deadline, which ended ensure before the first of them failed.
 test("retains a contender failure until the deadline while its survivor stalls", async () => {
   await using fixture = await serviceFixture()
   const deadline = 500
-  const started = Date.now()
+  const clock = heldClock()
+  const settled = { early: false, done: false }
   const pending = run(
     ensure(
       { file: fixture.registration, version: "test", command: fixture.command("controlled") },
       { spawnDelay: 50, promiseTimeout: deadline },
-    ),
-  ).catch((error: unknown) => error)
+    ).pipe(Effect.provideService(Clock.Clock, clock)),
+  )
+    .catch((error: unknown) => error)
+    .finally(() => {
+      settled.done = true
+      settled.early = clock.moved === 0
+    })
   const [first, second] = await fixture.waitForStarts(2)
+  // The shell that started the first contender passes its exit status on to ensure; once that shell is gone and this
+  // process has had its turn at the pipe, ensure knows the first contender failed.
+  const shell = process.platform === "win32" ? undefined : ancestors(first)[0]
   await fixture.release(first, "fail")
+  if (shell !== undefined) await waitForExit(shell)
+  for (const _ of Array.from({ length: 3 })) await new Promise((resolve) => setImmediate(resolve))
+  expect(settled.done).toBe(false)
+  clock.move(deadline + 1)
   const error = await pending
 
-  expect(Date.now() - started).toBeGreaterThanOrEqual(deadline)
+  expect(settled.early).toBe(false)
   expect(error).toBeInstanceOf(Error)
   if (!(error instanceof Error)) throw error
   expect(error.message).toContain("Server process exited with code 23")
@@ -708,6 +723,24 @@ test("replaces an incompatible owner that appears during startup", async () => {
   expect(info.version).toBe("test")
   await old.exited
 })
+
+/** The live clock's sleeps with a time that stands still until `move` puts it forward. */
+function heldClock() {
+  const live = Clock.Clock.defaultValue()
+  const start = live.currentTimeMillisUnsafe()
+  const clock = {
+    moved: 0,
+    move: (millis: number) => void (clock.moved += millis),
+    currentTimeMillisUnsafe: () => start + clock.moved,
+    currentTimeMillis: Effect.sync(() => start + clock.moved),
+    currentTimeNanosUnsafe: () => BigInt(start + clock.moved) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(start + clock.moved) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => BigInt(start + clock.moved) * 1_000_000n,
+    monotonicTimeNanos: Effect.sync(() => BigInt(start + clock.moved) * 1_000_000n),
+    sleep: (duration: Duration.Duration) => live.sleep(duration),
+  }
+  return clock
+}
 
 function run<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) {
   return Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)))

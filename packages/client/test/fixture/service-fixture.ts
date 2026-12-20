@@ -75,13 +75,14 @@ export async function serviceFixture() {
     registration,
     command,
     starts,
+    // These waits have no bound of their own: the test's timeout bounds them. A count of attempts, 600 of 5 ms, ran
+    // out in 4 s on a busy machine while the starts it waited for came.
     async waitForStarts(count: number) {
-      for (let attempt = 0; attempt < 600; attempt++) {
+      while (true) {
         const result = await starts()
         if (result.length >= count) return result
         await Bun.sleep(5)
       }
-      throw new Error(`Timed out waiting for ${count} contenders`)
     },
     async release(pid: number, action: "fail" | "hang" | "ready") {
       const file = registration + `.release-${pid}`
@@ -115,11 +116,7 @@ export async function serviceFixture() {
         .catch(() => undefined)
     },
     async waitForFile(file = registration) {
-      for (let attempt = 0; attempt < 600; attempt++) {
-        if (await Bun.file(file).exists()) return
-        await Bun.sleep(5)
-      }
-      throw new Error(`Timed out waiting for ${file}`)
+      while (!(await Bun.file(file).exists())) await Bun.sleep(5)
     },
     async [Symbol.asyncDispose]() {
       // Every service it started, tracked or not: detached contenders that never registered, and services a test

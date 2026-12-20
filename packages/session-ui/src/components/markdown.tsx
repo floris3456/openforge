@@ -1175,7 +1175,9 @@ export function Markdown(
     if (readImage !== markdown?.readImage) {
       images?.dispose()
       readImage = markdown?.readImage
-      images = readImage ? createMarkdownImages(readImage) : undefined
+      images = readImage
+        ? createMarkdownImages(readImage, (path) => i18n.t("ui.markdown.image.notShown", { path }))
+        : undefined
     }
 
     const codeBlocks = markdown?.codeBlocks

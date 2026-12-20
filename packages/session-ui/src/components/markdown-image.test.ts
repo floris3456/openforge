@@ -74,6 +74,35 @@ describe("createMarkdownImages", () => {
 
   afterEach(() => jest.useRealTimers())
 
+  test("a picture that can't be read says so with its path; while it loads, no bare alt text shows", async () => {
+    let release: (blob: Blob | undefined) => void = () => {}
+    const images = createMarkdownImages(
+      (path) =>
+        path.endsWith("gone.png") ? Promise.resolve(undefined) : new Promise((resolve) => (release = resolve)),
+      (path) => `Picture not shown: ${path}`,
+    )
+
+    const root = document.createElement("div")
+    root.innerHTML =
+      '<img data-local-image="/tmp/openforge/panel.png" alt="idle"><img data-local-image="/tmp/openforge/gone.png" alt="add">'
+    document.body.replaceChildren(root)
+    const [shown, gone] = Array.from(root.querySelectorAll("img"))
+
+    images.update(root)
+    await settle()
+    expect(shown!.dataset.localImageState).toBe("loading")
+    expect(gone!.dataset.localImageState).toBe("failed")
+    expect(gone!.alt).toBe("Picture not shown: /tmp/openforge/gone.png")
+    expect(gone!.title).toBe("/tmp/openforge/gone.png")
+
+    release(new Blob(["png"], { type: "image/png" }))
+    await settle()
+    expect(shown!.dataset.localImageState).toBe("loaded")
+    expect(shown!.alt).toBe("idle")
+    expect(shown!.getAttribute("src")).toStartWith("blob:")
+    images.dispose()
+  })
+
   test("retries a failed read and shows the image without another update", async () => {
     jest.useFakeTimers()
     const reads: string[] = []

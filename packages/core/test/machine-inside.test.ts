@@ -18,6 +18,7 @@ import { Machines } from "@opencode/core/machine/machines"
 import { MachinePersistentPty } from "@opencode/core/machine/persistent-pty"
 import { MachinePlace } from "@opencode/core/machine/place"
 import { MachineShell } from "@opencode/core/machine/shell"
+import { Flag } from "@opencode/core/flag"
 import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
 import { PersistentPty } from "@opencode/core/persistent-pty"
@@ -194,6 +195,39 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
         expect(text("call-home-after")).toContain(home)
         expect(yield* sessions.place(session.id)).toBeUndefined()
       }).pipe(Effect.provide(services())),
+    180_000,
+  )
+
+  it.live(
+    "Code Mode's file calls inside go there",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const test = yield* TestLLM.Test
+        yield* addBox("box", machine!.command)
+        const { session } = yield* homeChat("Code Mode inside")
+        yield* test.push(
+          TestLLM.toolCall("call-enter", "enter", { folder: "box:/tmp/chat" }),
+          TestLLM.toolCall("call-code", "execute", {
+            code: [
+              'const read = await Bun.file("src/greet.py").text()',
+              'await Bun.write("from-code.txt", "from code\\n")',
+              'const found = await Array.fromAsync(new Bun.Glob("src/*.py").scan())',
+              'return JSON.stringify([read, found, path.resolve("src")])',
+            ].join("\n"),
+          }),
+          TestLLM.text("Done", "done"),
+        )
+        yield* sessions.prompt({ sessionID: session.id, text: "Use Code Mode in there" })
+        yield* sessions.wait(session.id).pipe(Effect.timeout("90 seconds"))
+        const text = yield* results(session.id)
+        expect(text("call-code")).toStartWith("[box]\n")
+        expect(text("call-code")).toContain("hello")
+        expect(text("call-code")).toContain("src/greet.py")
+        expect(text("call-code")).toContain("/tmp/chat/src")
+        expect(yield* Effect.promise(() => machine!.sh("cat /tmp/chat/from-code.txt"))).toBe("from code\n")
+        // Code Mode's files (`Bun` and `path`) come with full Code Mode.
+      }).pipe(Effect.provide(services()), Effect.provide(Layer.succeed(Flag.Overrides, "full_codemode"))),
     180_000,
   )
 

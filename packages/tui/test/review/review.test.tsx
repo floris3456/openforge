@@ -354,6 +354,35 @@ describe("the review screen", () => {
     expect(frame).toContain("Draw the counter on the badge card")
   })
 
+  test("opened again, a review shows what CLIProxyPacer keeps now: a note made elsewhere and a round handed in since", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressEscape()
+    await setup.frame((frame) => !frame.includes("to go"))
+    const first = fake.review.reviews[TASK]!.rounds[0]!
+    fake.review.reviews[TASK] = review({
+      rounds: [{ ...first, notes: [...first.notes, { id: "n2", item: 1, pane: "result", text: "keep it here" }] }],
+    })
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    await setup.frame((frame) => frame.includes("keep it here"))
+    setup.app.mockInput.pressEscape()
+    await setup.frame((frame) => !frame.includes("to go"))
+    fake.review.reviews[TASK] = review({
+      rounds: [
+        { ...first, verdict: "deny" },
+        {
+          round: 2,
+          opened: NOW - 60_000,
+          by: "floris's lead",
+          items: [{ ...first.items[0]!, n: 4, name: "after3.png", comment: "The counter at 80%." }],
+          notes: [],
+        },
+      ],
+    })
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK, round: 2 })
+    await setup.frame((frame) => frame.includes("after3.png") && frame.includes("The counter at 80%."))
+  })
+
   test("an answer CLIProxyPacer refuses is put back, and says why", async () => {
     const { setup, fake, toast } = await opened()
     await using _ = setup

@@ -166,6 +166,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     refresh: (sessionID: string) => readWaiting(sessionID),
     /** A task's review: the one read ahead when there is one, unless `fresh`. */
     read,
+    /** The task's review as last read, if it was: shown while it is read again. */
+    ahead: (sessionID: string, task: string) => reads.get(`${sessionID}\n${task}`),
     /** A file's bytes: a picture's copy at most 2560 or 320 px long, or a text whole. */
     file: (sha256: string, copy?: "2560" | "320") => client.api.experimental.pacer.review.file({ sha256, copy }),
     /**

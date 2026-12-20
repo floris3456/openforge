@@ -1,7 +1,12 @@
+import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { Agent } from "@opencode/core/agent"
+import { Config } from "@opencode/core/config"
+import { Document, type Entry, Info } from "@opencode/schema/config"
+import { ConfigMachines } from "@opencode/schema/config/machines"
 import { Database } from "@opencode/core/database/database"
+import { Git } from "@opencode/core/git"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Environments } from "@opencode/core/environment/environments"
 import { Environment } from "@opencode/core/environment/index"
@@ -50,9 +55,15 @@ const context = (sessionID: SessionSchema.ID) => ({
 const text = (result: { readonly content: ReadonlyArray<{ readonly type: string; readonly text?: string }> }) =>
   result.content.map((part) => part.text ?? "").join("")
 
-const layer = (directory: AbsolutePath, options: { readonly machinesFlag?: boolean } = {}) =>
+const layer = (
+  directory: AbsolutePath,
+  options: { readonly machinesFlag?: boolean; readonly entries?: Entry[] } = {},
+) =>
   AppNodeBuilder.build(
     LayerNode.group([
+      Config.node,
+      Git.node,
+      Global.node,
       Database.node,
       Environment.node,
       Environments.node,
@@ -70,7 +81,11 @@ const layer = (directory: AbsolutePath, options: { readonly machinesFlag?: boole
     [
       Location.node.replace(Layer.succeed(Location.Service, Location.Service.of(location({ directory })))),
       Global.node.replace(Global.layerWith({ config: directory, tmp: directory })),
-      Flag.node.replace(Flag.testLayer([], { overrides: options.machinesFlag === false ? "-machines" : "machines" })),
+      // Flag's test layer brings the config it reads, which is the chat's config too.
+      Flag.node.replace(
+        Flag.testLayer(options.entries, { overrides: options.machinesFlag === false ? "-machines" : "machines" }),
+      ),
+      Config.node.replace(Config.testLayer(options.entries)),
       Permission.node.replace(Layer.mock(Permission.Service, { assert: () => Effect.void })),
     ],
   )
@@ -199,6 +214,53 @@ describe("enter and leave", () => {
         )
         expect(yield* sessions.place(sessionID)).toBeUndefined()
       }).pipe(Effect.provide(layer(home)))
+    }),
+  )
+
+  // Spec section 9: entering the folder a home stands for fetches the home's own files again; a failed fetch leaves
+  // them as they were and says so.
+  it.live("entering the folder a home stands for fetches the home's own files again", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const git = (cwd: string, ...args: string[]) => {
+        const run = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd })
+        if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`)
+      }
+      const origin = `${tmp.path}/origin.git`
+      const writer = `${tmp.path}/writer`
+      const home = AbsolutePath.make(`${tmp.path}/home`)
+      git(tmp.path, "init", "-q", "--bare", "-b", "main", origin)
+      git(tmp.path, "clone", "-q", origin, writer)
+      yield* Effect.promise(() => Bun.write(`${writer}/AGENTS.md`, "# first\n"))
+      git(writer, "add", "-A")
+      git(writer, "commit", "-qm", "first")
+      git(writer, "push", "-q", "origin", "HEAD:main")
+      git(tmp.path, "clone", "-q", "-b", "main", origin, home)
+      yield* Effect.promise(() => Bun.write(`${writer}/AGENTS.md`, "# second\n"))
+      git(writer, "commit", "-qam", "second")
+      git(writer, "push", "-q", "origin", "HEAD:main")
+      const entries = [
+        new Document({
+          type: "document",
+          info: new Info({ machines: new ConfigMachines.Info({ homes: { [home]: "devbox:/root/app" } }) }),
+        }),
+      ]
+      const sessionID = SessionSchema.ID.make("ses_place_refresh")
+      yield* Effect.gen(function* () {
+        yield* seed(home, sessionID)
+        const { enter } = yield* tools
+        const box = yield* connected("devbox")
+        yield* box.files.mkdir("/root/app")
+
+        const first = text(yield* execute(enter!, { folder: "devbox:/root/app" }, context(sessionID)))
+        expect(first.endsWith(`Use leave to return home to ${home}.`)).toBe(true)
+        expect(yield* Effect.promise(() => Bun.file(`${home}/AGENTS.md`).text())).toBe("# second\n")
+
+        yield* Effect.promise(() => fs.rename(origin, `${origin}.gone`))
+        const again = text(yield* execute(enter!, { folder: "devbox:/root/app" }, context(sessionID)))
+        expect(again).toMatch(/ Its home's own files couldn't be fetched again \(.+\); they stay as they were\.$/)
+        expect(yield* Effect.promise(() => Bun.file(`${home}/AGENTS.md`).text())).toBe("# second\n")
+      }).pipe(Effect.provide(layer(home, { entries })))
     }),
   )
 })

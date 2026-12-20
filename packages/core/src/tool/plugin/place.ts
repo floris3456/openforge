@@ -3,7 +3,10 @@ export * as PlaceTools from "./place.js"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { Effect, Schema } from "effect"
+import { Global } from "@opencode/util/global"
+import { Config } from "../../config.js"
 import { Environments } from "../../environment/environments.js"
+import { Git } from "../../git.js"
 import { FileAccess } from "../../file-access.js"
 import { Flag } from "../../flag.js"
 import { MachineCommand } from "../../machine/command.js"
@@ -32,6 +35,9 @@ export const Plugin = {
     const machines = yield* Machines.Service
     const commands = yield* MachineCommand.Service
     const sessions = yield* Session.Service
+    const config = yield* Config.Service
+    const global = yield* Global.Service
+    const git = yield* Git.Service
     const home = ctx.location.directory
 
     yield* ctx.tool
@@ -60,6 +66,9 @@ export const Plugin = {
               Effect.provideService(Environments.Service, environments),
               Effect.provideService(Machines.Service, machines),
               Effect.provideService(MachineCommand.Service, commands),
+              Effect.provideService(Config.Service, config),
+              Effect.provideService(Global.Service, global),
+              Effect.provideService(Git.Service, git),
               Effect.mapError((error) =>
                 error instanceof ToolFailure
                   ? error

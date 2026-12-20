@@ -2,7 +2,7 @@ export * as SessionPlace from "./place.js"
 
 import type { SessionPlace as Schema } from "@opencode/schema/session-place"
 import { Tool as ToolSchema } from "@opencode/schema/tool"
-import { Effect, Option } from "effect"
+import { Effect } from "effect"
 import { Database } from "../database/database.js"
 import { Environments } from "../environment/environments.js"
 import { Environment } from "../environment/index.js"
@@ -49,14 +49,13 @@ export const describe = (place: Resolved, homeEnvironmentID: Environment.ID) => 
  * flag is off.
  */
 export const make = Effect.gen(function* () {
-  const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
-  const environments = Option.getOrUndefined(yield* Effect.serviceOption(Environments.Service))
-  const flags = Option.getOrUndefined(yield* Effect.serviceOption(Flag.Service))
+  const database = yield* Database.Service
+  const environments = yield* Environments.Service
+  const flags = yield* Flag.Service
 
   const current = Effect.fn("SessionPlace.current")(function* (
     sessionID: SessionSchema.ID,
   ): Effect.fn.Return<Current | undefined> {
-    if (!database || !environments || !flags) return undefined
     if (!(yield* flags.enabled("machines"))) return undefined
     const inside = yield* read(database.db, sessionID)
     if (!inside) return undefined

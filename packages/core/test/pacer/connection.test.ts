@@ -4198,6 +4198,35 @@ describe("PacerConnection news", () => {
     }),
   )
 
+  // The workspace's task ag94hmhh608w: a chat moved to another home kept a copy here, archived, which still claimed
+  // the board's news and ran steps with the moved chat's session id.
+  it.effect("claims nothing for an archived chat, by its id or by its UUID alone, and wakes it never", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* withNews(h)
+      yield* online(h)
+      yield* listed(h)
+      const sessionID = yield* chat(h)
+      const uuid = PacerSessionID.make(sessionID)
+      yield* h.sessions.archive(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+
+      notice(h, { session: uuid, chat: sessionID })
+      notice(h, { session: uuid, chat: null })
+      yield* heartbeat(h)
+      yield* settle
+      expect(claims(h, uuid)).toHaveLength(0)
+      expect(yield* admitted(h, sessionID)).toEqual([])
+      expect(h.execution.woken).not.toContain(sessionID)
+
+      // Taken out of the archive, it is this install's again.
+      yield* h.sessions.unarchive(sessionID)
+      notice(h, { session: uuid, chat: sessionID })
+      yield* until("acked", () => acks(h, uuid).length === 1)
+      expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_news-1"])
+    }),
+  )
+
   /** A subagent's caps that are full: each wake waits, told so, until the test runs it with room. */
   const full = () => {
     const waiting: SubagentCaps.Admit[] = []

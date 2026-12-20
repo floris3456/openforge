@@ -159,10 +159,10 @@ describe("the review screen", () => {
     expect(frame).toContain("The counter must read from a metre away.")
     // The agent's mark, its label over it with its name.
     expect(frame).toContain(" 1 Main · make this bold ")
-    // The large count, three rows tall, and what is left.
-    expect(frame).toContain("▀█    ╱ ▀▀█")
-    expect(frame).toContain("0 answered")
-    expect(frame).toContain("3 to go")
+    // The item's number large, three rows tall, its place, and what is left.
+    expect(frame).toContain(" ▀█ ")
+    expect(frame).toContain("item 1 · 1 of 3")
+    expect(frame).toContain("0 answered · 3 to go")
     expect(frame).toContain("after.png  sent by floris's lead, 2 h ago")
     expect(frame).toContain("Comment on picture 1  C")
     expect(frame).toContain("What you think of this picture")
@@ -182,7 +182,7 @@ describe("the review screen", () => {
     expect(label).toBeGreaterThan(words)
     // Who sent it, cut with a mark where the comment box begins, never under it.
     const sent = rows.find((row) => row.includes("after.png  sent by"))!
-    expect(sent).toMatch(/sent by floris.s lead, 2 …\s+Comment on picture 1/)
+    expect(sent).toMatch(/sent by floris.s…\s+Comment on picture 1/)
   })
 
   test("at 80 × 24, not zoomed, the picture fits wholly below the agent's words, cut to one line", async () => {
@@ -297,10 +297,51 @@ describe("the review screen", () => {
     expect(header(taken)).not.toContain("Take option")
   })
 
+  test("a decision's options are taken by their number keys, named in the key line, and by a click on one", async () => {
+    for (const [width, height, taken] of [
+      [127, 48, "✓ Option 2 taken"],
+      [80, 24, "✓ Option 2"],
+    ] as const) {
+      const { setup, fake } = await screen({ width, height })
+      await using _ = setup
+      openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+      await setup.frame((frame) => frame.includes("0 answered"))
+      setup.app.mockInput.pressArrow("right")
+      const asked = await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+      const rows = asked.split("\n")
+      expect(rows.findLast((row) => row.trim().length > 0)).toContain("1 2  option")
+      const y = rows.findIndex((row) => row.includes("2. Small"))
+      await setup.app.mockMouse.click(rows[y]!.indexOf("2. Small") + 1, y)
+      await until(() => writes(fake).some(([, path, body]) => path.endsWith("/items/2") && (body as { choice?: number }).choice === 2), 5_000)
+      expect(writes(fake).at(-1)).toEqual(["PUT", `${TASK}/items/2`, { verdict: "pass", choice: 2 }])
+      setup.app.mockInput.pressArrow("left")
+      const back = await setup.frame((frame) => frame.includes("Which size should the counter be?") && frame.includes(taken))
+      expect(back.split("\n").find((row) => row.includes("Review 1 of 2"))).toContain(taken)
+    }
+  })
+
+  test("the count, the strip and the comment box name an item by the board's number, with its place beside", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    const first = fake.review.reviews[TASK]!.rounds[0]!
+    // Numbers as a later round has them: items 1 and 2 passed before, these went on.
+    fake.review.reviews[TASK] = review({
+      rounds: [{ ...first, items: first.items.map((one) => ({ ...one, n: one.n + 2 })), notes: [] }],
+    })
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    const frame = await setup.frame((frame) => frame.includes("item 3 · 1 of 3"))
+    expect(frame).toContain("Comment on picture 3")
+    expect(frame).toContain("0 answered · 3 to go")
+    expect(frame).not.toMatch(/\b1\/3\b/)
+    setup.app.mockInput.pressArrow("right")
+    const next = await setup.frame((frame) => frame.includes("item 4 · 2 of 3"))
+    expect(next).toContain("Comment on decision 4")
+  })
+
   test("a decision's buttons show whole at 191 and 80 columns, shortened at 80", async () => {
     for (const [width, height, words] of [
       [191, 48, ["Send back D", "Dismiss X", "Take option 1 P", "Draw the counter on the badge card"]],
-      [80, 24, ["↩ D", "– X", "1 P"]],
+      [80, 24, ["↩ D", "– X", "Option 1 P"]],
     ] as const) {
       const { setup } = await screen({ width, height })
       await using _ = setup

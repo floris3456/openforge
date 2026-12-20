@@ -1049,8 +1049,8 @@ export function DialogReview(props: {
         { word: short ? "↩ D" : "Send back D", verdict: "deny", lit: lit("deny") },
         { word: short ? "– X" : "Dismiss X", verdict: "dismiss", lit: lit("dismiss") },
         chosen
-          ? { word: short ? `✓ ${chosen}` : `✓ Option ${chosen} taken`, verdict: "pass", choice: chosen, lit: true }
-          : { word: short ? "1 P" : "Take option 1 P", verdict: "pass", choice: 1, lit: false },
+          ? { word: short ? `✓ Option ${chosen}` : `✓ Option ${chosen} taken`, verdict: "pass", choice: chosen, lit: true }
+          : { word: short ? "Option 1 P" : "Take option 1 P", verdict: "pass", choice: 1, lit: false },
       ]
     }
     return [
@@ -1139,6 +1139,9 @@ export function DialogReview(props: {
     return [
       { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
       { keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) },
+      ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0
+        ? [{ keys: [(shown.options ?? []).map((_, at) => String(at + 1)).join(" ")], words: "option" }]
+        : []),
       ...(picture ? [{ keys: ["Drag"], words: "box" }, { keys: ["Click"], words: "outline" }] : []),
       ...(text ? [{ keys: ["Drag"], words: "note on lines" }] : []),
       ...(shown && shown.kind !== "decision" ? [{ keys: ["N"], words: "note", run: startGrid }] : []),
@@ -1219,6 +1222,7 @@ export function DialogReview(props: {
           <DecisionPane
             item={shown()}
             chosen={answers[shown().n]?.verdict === "pass" ? (answers[shown().n]?.choice ?? 1) : undefined}
+            onChoose={(option) => answer("pass", option)}
           />
         }
       >
@@ -1339,9 +1343,13 @@ export function DialogReview(props: {
                 <box height={layout().gap} flexShrink={0} />
               </Show>
               <box flexDirection="row" height={BAR} flexShrink={0}>
-                <Count at={Math.min(index() + 1, items().length)} of={items().length} answered={answered()} />
+                <Count n={item()?.n ?? 0} at={Math.min(index() + 1, items().length)} of={items().length} answered={answered()} />
                 <Strip
-                  width={layout().width - layout().comment - countWidth(Math.min(index() + 1, items().length), items().length)}
+                  width={
+                    layout().width -
+                    layout().comment -
+                    countWidth(item()?.n ?? 0, Math.min(index() + 1, items().length), items().length, answered())
+                  }
                   index={index()}
                   tiles={tiles()}
                   name={item()?.name ?? ""}

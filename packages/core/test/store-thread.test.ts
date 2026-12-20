@@ -433,3 +433,30 @@ it.live("by default, without its switch, the store stays on the main thread", ()
     }),
   ),
 )
+
+it.live("a statement queued behind others' doesn't hold the main thread while it waits its turn", () =>
+  Effect.gen(function* () {
+    const file = yield* storeFile
+    yield* Effect.gen(function* () {
+      const client = yield* createProbe
+      // About 300 ms of work on the store thread, ahead of everything sent after it.
+      const slow =
+        yield* client`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000000) SELECT count(*) AS c FROM n`.pipe(
+          Effect.forkChild,
+        )
+      yield* Effect.sleep("5 millis")
+      // 2,000 chats' statements, each sent behind it: none may hold the main thread for its answer. A 1 ms timer
+      // counts how often the main thread was free meanwhile; before, each held it up to 0.25 ms, about all the wait.
+      const ticks = { count: 0 }
+      const timer = setInterval(() => ticks.count++, 1)
+      const answered = yield* Effect.forEach(
+        Array.from({ length: 2_000 }, (_, i) => i),
+        (i) => client`SELECT ${i} AS i`,
+        { concurrency: "unbounded" },
+      ).pipe(Effect.ensuring(Effect.sync(() => clearInterval(timer))))
+      yield* Fiber.join(slow)
+      expect(answered).toHaveLength(2_000)
+      expect(ticks.count).toBeGreaterThanOrEqual(50)
+    }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)
+  }),
+)

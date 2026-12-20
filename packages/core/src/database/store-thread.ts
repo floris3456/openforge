@@ -171,8 +171,11 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     }
     // Most statements are answered within microseconds: the main thread waits that long for the answer, as it waited
     // for a statement it ran itself, and reads it off the port. One not answered within SYNC_WAIT_MS is waited for
-    // without holding the main thread.
+    // without holding the main thread. openforge (task hwhy5dzpn3xr): only a statement with nothing queued ahead of it
+    // is waited for so: behind other chats' statements and events, its answer comes after theirs, and holding the main
+    // thread meanwhile made 50 chats' tool turns 29 % slower than with the statements on the main thread.
     const awaitBriefly = (slot: Slot) => {
+      if (sent[0] !== slot) return
       const until = performance.now() + SYNC_WAIT_MS
       const behind = () => ((slot.number - Atomics.load(opened.answered, 0)) | 0) > 0
       for (let left = SYNC_WAIT_MS; behind() && left > 0; left = until - performance.now())

@@ -18,9 +18,18 @@ export type Fields = Readonly<Record<string, string | number | boolean | undefin
  * One call of `path` under the service's cloud routes: CLIProxyPacer's JSON answer, or `undefined` once the refusal is
  * printed (one line on stderr, with `json` the error's JSON on stdout) and the exit status set to 1.
  */
-export const call = Effect.fn("cli.cpp.cloud.call")(function* (
+export const call = (
   method: "GET" | "POST",
   path: string,
+  fields: Fields,
+  json: boolean,
+  body?: Readonly<Record<string, unknown>>,
+) => callAt(`cloud/${path}`, method, fields, json, body)
+
+/** {@link call} of `route` under the service's inspection routes, as `openforge cpp admin` calls its own. */
+export const callAt = Effect.fn("cli.cpp.call")(function* (
+  route: string,
+  method: "GET" | "POST" | "PATCH",
   fields: Fields,
   json: boolean,
   body?: Readonly<Record<string, unknown>>,
@@ -34,7 +43,7 @@ export const call = Effect.fn("cli.cpp.cloud.call")(function* (
   if (typeof way === "string") return fail(way, json)
   const answer = yield* Effect.tryPromise({
     try: async () => {
-      const response = await fetch(new URL(`${PREFIX}cloud/${path}${query ? `?${query}` : ""}`, way.url), {
+      const response = await fetch(new URL(`${PREFIX}${route}${query ? `?${query}` : ""}`, way.url), {
         method,
         headers: body ? { ...way.headers, "content-type": "application/json" } : way.headers,
         redirect: "manual",

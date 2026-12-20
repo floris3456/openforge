@@ -278,6 +278,18 @@ export const makePacer = Effect.gen(function* () {
         const send = write ? { method: write.method, body: sent(write) } : undefined
         return relayed(yield* inspect.cloud(withFields(path, query), send, from.headers))
       }),
+    /**
+     * `pacer.inspect.admin*` (workspace spec admin-switch.md): CPP's `/pacer/v1/admin…`, a read or a write sent once,
+     * each with the headers of where it comes from ({@link asking}): CPP holds admin for a chat by its project, role and
+     * id.
+     */
+    admin: (path: string, query: Query, write?: Write) =>
+      Effect.gen(function* () {
+        const from = yield* asking(write?.payload ?? query)
+        if (from.refused) return relayed(from.refused)
+        const send = write ? { method: write.method, body: sent(write) } : undefined
+        return relayed(yield* inspect.admin(withFields(path, query), send, from.headers))
+      }),
   }
 })
 

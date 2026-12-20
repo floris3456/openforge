@@ -145,6 +145,10 @@ const Handlers = Runtime.handlers(Commands, {
       add: () => import("./commands/handlers/cpp/dataset/add"),
       import: () => import("./commands/handlers/cpp/dataset/import"),
     },
+    admin: {
+      show: () => import("./commands/handlers/cpp/admin/show"),
+      set: () => import("./commands/handlers/cpp/admin/set"),
+    },
     cloud: {
       accounts: () => import("./commands/handlers/cpp/cloud/accounts"),
       envs: () => import("./commands/handlers/cpp/cloud/envs"),

@@ -88,6 +88,16 @@ export interface Interface {
     write?: PacerHttp.Write,
     headers?: Readonly<Record<string, string>>,
   ) => Effect.Effect<Answer>
+  /**
+   * One call of CPP's admin switch under `/pacer/v1/admin` (`openforge cpp admin`, workspace spec admin-switch.md;
+   * `path` from `admin`, with its query): whether the chat holds admin, or with `write` a change of the owner's
+   * settings, sent once, with `headers` naming the project, role and chat it comes from, which CPP holds admin by.
+   */
+  readonly admin: (
+    path: string,
+    write?: PacerHttp.Write,
+    headers?: Readonly<Record<string, string>>,
+  ) => Effect.Effect<Answer>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerInspect") {}
@@ -104,8 +114,8 @@ export const NO_POSTS = "This CLIProxyPacer takes no tasks or goals from other p
 export const NO_DATASETS = "This CLIProxyPacer has no datasets for agents yet."
 /** The CLIProxyPacer release that brings cloud sessions. */
 export const CLOUD_SINCE = "next-14"
-export const NO_CLOUD =
-  `This CLIProxyPacer has no Claude cloud sessions yet: they need CLIProxyPacer ${CLOUD_SINCE} or later.`
+export const NO_CLOUD = `This CLIProxyPacer has no Claude cloud sessions yet: they need CLIProxyPacer ${CLOUD_SINCE} or later.`
+export const NO_ADMIN = "This CLIProxyPacer has no admin switch yet."
 
 /** What a route needs of CPP's capabilities, and the refusal of a CPP without it. */
 const NEEDS = {
@@ -114,6 +124,7 @@ const NEEDS = {
   posts: { type: "no_posts", message: NO_POSTS },
   datasets: { type: "no_datasets", message: NO_DATASETS },
   cloud: { type: "no_cloud", message: NO_CLOUD },
+  admin: { type: "no_admin", message: NO_ADMIN },
 } as const
 
 /** Where each kind of call goes under CPP's client API. */
@@ -123,6 +134,7 @@ const BASE: Record<keyof typeof NEEDS, string> = {
   posts: "/pacer/v1/inspect/",
   datasets: "/pacer/v1/",
   cloud: "/pacer/v1/cloud/",
+  admin: "/pacer/v1/",
 }
 
 export const layer = (options: Options = {}) =>
@@ -145,22 +157,28 @@ export const layer = (options: Options = {}) =>
         // A CPP whose capabilities say memory and not inspection (or not rules, or not posts) is one from before it;
         // unknown capabilities, or none of memory (CPP's memory off: CPP says so itself), go on to CPP.
         const memory = catalog?.pacer?.memory
-        // Cloud sessions are not memory's: a CPP without them answers 404 to the route itself (see `withoutCloud`).
-        const named = needs === "cloud" ? undefined : needs
+        // Cloud sessions and the admin switch are not memory's: a CPP without them answers 404 to the route itself (see
+        // `withoutCloud` and `withoutAdmin`).
+        const named = needs === "cloud" || needs === "admin" ? undefined : needs
         if (catalog?.pacer === null || (memory && named && !memory[named]))
           return refused(404, NEEDS[needs].type, NEEDS[needs].message)
         return yield* http
           .relay(`${BASE[needs]}${path}`, { failover: true, timeout: "30 seconds", headers }, write)
           .pipe(
-            Effect.map((answer): Answer => ({
-              status: answer.status,
-              contentType: answer.headers["content-type"] ?? "application/json",
-              ...(answer.headers["x-pacer-next"] ? { next: answer.headers["x-pacer-next"] } : {}),
-              ...(answer.headers["x-feed-head"] ? { head: answer.headers["x-feed-head"] } : {}),
-              body: answer.body,
-            })),
+            Effect.map(
+              (answer): Answer => ({
+                status: answer.status,
+                contentType: answer.headers["content-type"] ?? "application/json",
+                ...(answer.headers["x-pacer-next"] ? { next: answer.headers["x-pacer-next"] } : {}),
+                ...(answer.headers["x-feed-head"] ? { head: answer.headers["x-feed-head"] } : {}),
+                body: answer.body,
+              }),
+            ),
             Effect.map((answer) =>
               needs === "cloud" && withoutCloud(answer) ? refused(404, "no_cloud", NO_CLOUD) : answer,
+            ),
+            Effect.map((answer) =>
+              needs === "admin" && withoutAdmin(answer) ? refused(404, "no_admin", NO_ADMIN) : answer,
             ),
             Effect.catch((error) =>
               Effect.gen(function* () {
@@ -190,6 +208,7 @@ export const layer = (options: Options = {}) =>
         posts: (path, write, headers) => relay(path, "posts", write, headers),
         datasets: (path, write, headers) => relay(path, "datasets", write, headers),
         cloud: (path, write, headers) => relay(path, "cloud", write, headers),
+        admin: (path, write, headers) => relay(path, "admin", write, headers),
       })
     }),
   )
@@ -215,6 +234,11 @@ function withoutCloud(answer: Answer) {
   if (answer.status !== 404) return false
   const said = decodeKind(answer.body)
   return said._tag === "None" || !CLOUD_404.has(said.value.error.type)
+}
+
+/** Whether `answer` is a CPP's 404 for the admin routes it doesn't have: one without an error of CPP's own. */
+function withoutAdmin(answer: Answer) {
+  return answer.status === 404 && decodeKind(answer.body)._tag === "None"
 }
 
 function refused(status: number, type: string, message: string): Answer {

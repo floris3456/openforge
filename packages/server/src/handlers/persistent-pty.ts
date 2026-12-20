@@ -284,6 +284,11 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
             payload: ctx.payload,
           }),
         )
+        // The admin switch (workspace spec admin-switch.md): CPP's answers as they came.
+        .handleRaw("pacer.inspect.admin", (ctx) => pacer.admin("admin", ctx.query))
+        .handle("pacer.inspect.adminSettings", (ctx) =>
+          pacer.admin("admin/settings", ctx.query, { method: "PATCH", payload: ctx.payload }),
+        )
         .handle("pacer.inspect.cloudUnarchive", (ctx) =>
           pacer.cloud(`sessions/${encodeURIComponent(ctx.params.id)}/unarchive`, ctx.query, {
             method: "POST",

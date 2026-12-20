@@ -20519,6 +20519,175 @@
         }
       }
     },
+    "/api/experimental/pacer/inspect/admin": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.admin",
+        "parameters": [
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "`on`, until when, what it may change and what stays the owner's, and the changes its key's chats made as admin. Relayed to CLIProxyPacer's `/pacer/v1/admin` with the install's client key and the project, role and chat the call comes from. A chat holds admin only where the owner turned it on (a project's settings for a role or one of its chats, or a client key), for a day, a week or until he turns it off; no client can give it. Admin itself, money, sign-ins, deleting, Your verdict is final and secret hiding stay his. Every change needs a reason and is logged for him with Undo. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Whether this chat holds admin"
+      }
+    },
+    "/api/experimental/pacer/inspect/admin/settings": {
+      "patch": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.adminSettings",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "A client key's number: its settings, or with `role` that role's outside any project."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "A project's id: its values for `role`, or for all roles."
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "A role of the key or the project."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Owner-only settings changed, the server's without `key` or `project`; every name is checked before anything is written. Relayed to CLIProxyPacer's `/pacer/v1/admin` with the install's client key and the project, role and chat the call comes from. A chat holds admin only where the owner turned it on (a project's settings for a role or one of its chats, or a client key), for a day, a week or until he turns it off; no client can give it. Admin itself, money, sign-ins, deleting, Your verdict is final and secret hiding stay his. Every change needs a reason and is logged for him with Undo. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Change the owner's settings as admin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "why": {
+                    "type": "string",
+                    "description": "Why, in a line: logged with the change and shown to the owner."
+                  },
+                  "changes": {
+                    "type": "object",
+                    "description": "The settings by name, each its new value or null to clear it."
+                  },
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["why", "changes"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/pacer/notices": {
       "get": {
         "tags": ["experimental"],

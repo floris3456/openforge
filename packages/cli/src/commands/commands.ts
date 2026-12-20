@@ -133,6 +133,21 @@ const CloudAccount = Flag.String("account").pipe(
 )
 const CloudOn = { account: CloudAccount, json: CppJson }
 
+// openforge: `openforge cpp admin` (workspace spec admin-switch.md).
+const AdminPlace = {
+  key: Flag.Int("key").pipe(
+    Flag.withDescription(
+      "A client key's number (CLIProxyPacer's Chats page): its settings, or with --role that role's",
+    ),
+    Flag.optional,
+  ),
+  project: Flag.String("project").pipe(
+    Flag.withDescription("A project's id (cpp projects): its values for --role, or for all roles"),
+    Flag.optional,
+  ),
+  role: Flag.String("role").pipe(Flag.withDescription("A role of the key or the project"), Flag.optional),
+}
+
 const LoginParams = {
   target: Argument.String("target").pipe(
     Argument.withDescription("Integration ID, name, or well-known provider URL"),
@@ -933,6 +948,34 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
                 ...CppDescribed,
                 category: CppCategory("A category of the project, at most 3 words").pipe(Flag.optional),
                 note: CppEditNote,
+                json: CppJson,
+              },
+            }),
+          ],
+        }),
+        Spec.make("admin", {
+          description:
+            "The admin switch: whether this chat holds it, and, holding it, a change of the owner's settings with its reason, logged for him with Undo. Only he turns it on, in CLIProxyPacer's settings",
+          commands: [
+            Spec.make("show", {
+              description:
+                "Whether this chat holds admin and until when, what it may change and what stays the owner's, and the changes this key's chats made as admin",
+              globalFlags: ServerFlags,
+              params: { json: CppJson },
+            }),
+            Spec.make("set", {
+              description:
+                'Set an owner-only setting as admin: the server\'s, or with --key or --project a key\'s or a project\'s (for --role); the value as JSON (true, 5, "1h", ["a"]) or plain text, null to clear it',
+              globalFlags: ServerFlags,
+              params: {
+                name: Argument.String("name").pipe(
+                  Argument.withDescription("The setting's name, as access.add_to_jobs"),
+                ),
+                value: Argument.String("value").pipe(Argument.withDescription("Its new value, or null")),
+                why: Flag.String("why").pipe(
+                  Flag.withDescription("Why, in a line: logged with the change and shown to the owner"),
+                ),
+                ...AdminPlace,
                 json: CppJson,
               },
             }),

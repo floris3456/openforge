@@ -318,6 +318,52 @@ describe("PacerInspect", () => {
     }),
   )
 
+  // `openforge cpp admin` (workspace spec admin-switch.md): CPP's admin switch is under /pacer/v1/admin, not memory's;
+  // a CPP without it answers its own 404, said plainly, while the routes' own refusals pass on unchanged.
+  it.live(
+    "sends the admin switch's calls under /pacer/v1/admin with the chat's headers, and says when CPP has none",
+    () =>
+      Effect.gen(function* () {
+        const cpp = yield* serve((url) =>
+          url.pathname === "/pacer/v1/admin"
+            ? Response.json({ on: true })
+            : url.searchParams.get("key") === "9"
+              ? Response.json({ error: { type: "not_found", message: "no client key 9" } }, { status: 404 })
+              : url.searchParams.get("key") === "8"
+                ? new Response("404 page not found", { status: 404 })
+                : Response.json({ changes: [] }),
+        )
+        const [status, set, unknown, older] = yield* withInspect(inspector(cpp.origin, inspecting), (inspect) =>
+          Effect.all([
+            inspect.admin("admin", undefined, { "X-Pacer-Session": "ses_1" }),
+            inspect.admin(
+              "admin/settings?key=5",
+              { method: "PATCH", body: { why: "testing", changes: { "access.add_to_jobs": true } } },
+              { "X-Pacer-Session": "ses_1" },
+            ),
+            inspect.admin("admin/settings?key=9", { method: "PATCH", body: { why: "x", changes: {} } }),
+            inspect.admin("admin/settings?key=8", { method: "PATCH", body: { why: "x", changes: {} } }),
+          ]),
+        )
+        expect([status.body, set.body]).toEqual(['{"on":true}', '{"changes":[]}'])
+        expect(cpp.seen.slice(0, 2)).toEqual([
+          { path: "/pacer/v1/admin", authorization: "Bearer inspect-test-key" },
+          { path: "/pacer/v1/admin/settings?key=5", authorization: "Bearer inspect-test-key" },
+        ])
+        expect(cpp.writes[0]).toEqual({
+          method: "PATCH",
+          body: JSON.stringify({ why: "testing", changes: { "access.add_to_jobs": true } }),
+          session: "ses_1",
+        })
+        expect([unknown.status, JSON.parse(unknown.body).error.type]).toEqual([404, "not_found"])
+        expect(older).toEqual({
+          status: 404,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { type: "no_admin", message: PacerInspect.NO_ADMIN } }),
+        })
+      }),
+  )
+
   it.live("says when no CPP is set up, and when CPP can't be reached", () =>
     Effect.gen(function* () {
       const none = yield* withInspect(inspector(undefined, inspecting), (inspect) => inspect.relay("projects"))

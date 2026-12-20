@@ -54,6 +54,11 @@ if (mode === "delayed" || mode === "delayed-failed" || mode === "coordinated" ||
   if (mode === "delayed-failed") process.exit(1)
 }
 
+// A contender that ensure starts for a replacement takes the place as openforge's service takes its lock: the first one
+// registers and a later one exits cleanly, as one that lost does. Both registering let the later one overwrite the
+// registration ensure had already answered with, when a busy machine's slow start had ensure start a second one.
+if (mode === "compatible" && !(await place())) process.exit(0)
+
 let requests = 0
 let version = "test"
 if (mode === "old" || mode === "handoff") version = "old"
@@ -163,6 +168,19 @@ async function shutdown(signal?: NodeJS.Signals) {
   }
   server.stop(true)
   process.exit()
+}
+
+// The place is held while its holder lives, as a lock is.
+async function place() {
+  const file = registration + ".owner"
+  const take = () =>
+    writeFile(file, String(process.pid), { flag: "wx" })
+      .then(() => true)
+      .catch(() => false)
+  if (await take()) return true
+  if (alive(Number(await Bun.file(file).text()))) return false
+  await rm(file, { force: true })
+  return take()
 }
 
 function alive(pid: number) {

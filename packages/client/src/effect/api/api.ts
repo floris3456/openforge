@@ -601,7 +601,7 @@ export type ExperimentalSessionEnterOutput = {
   readonly inside: {
     readonly machine: string
     readonly folder: AbsolutePath
-    readonly project?: { readonly id: string; readonly name: string } | undefined
+    readonly project?: { readonly id: string; readonly name: string; readonly remote?: string | undefined } | undefined
   }
   readonly place: string
   readonly content: string
@@ -750,7 +750,9 @@ export type ExperimentalSessionLogOutput =
               | {
                   readonly machine: string
                   readonly folder: AbsolutePath
-                  readonly project?: { readonly id: string; readonly name: string } | undefined
+                  readonly project?:
+                    | { readonly id: string; readonly name: string; readonly remote?: string | undefined }
+                    | undefined
                 }
               | undefined
           }

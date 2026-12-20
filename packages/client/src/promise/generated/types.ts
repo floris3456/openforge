@@ -76,7 +76,7 @@ export type TokenUsageInfo = {
 
 export type RelativePath = string
 
-export type SessionPlaceProject = { id: string; name: string }
+export type SessionPlaceProject = { id: string; name: string; remote?: string }
 
 export type SessionMetadata = { [x: string]: JsonValue }
 
@@ -4755,7 +4755,7 @@ export type ExperimentalSessionImportInput = {
     readonly inside?: {
       readonly machine: string
       readonly folder: string
-      readonly project?: { readonly id: string; readonly name: string }
+      readonly project?: { readonly id: string; readonly name: string; readonly remote?: string }
     }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly permissions?: ReadonlyArray<{

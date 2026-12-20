@@ -190,7 +190,11 @@ describe("the person's /enter and /leave", () => {
   test("/cd is gone", async () => {
     await using setup = await window({ width: 127, height: 48 })
     await shows(setup, (frame) => frame.includes("home-pattern"))
+    setup.mockInput.typeText("/en")
+    await shows(setup, (frame) => frame.includes("/enter"))
+    for (const _ of "/en") setup.mockInput.pressBackspace()
     setup.mockInput.typeText("/cd")
+    await shows(setup, (frame) => /┃ \/\w+ {2,}\S/.test(frame))
     await setup.waitForVisualIdle({ quietFrames: 2 })
     expect(setup.captureCharFrame()).not.toContain("Change working directory")
   })

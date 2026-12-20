@@ -41,6 +41,7 @@ import { Worktree } from "../worktree.js"
 import { WorktreeStrategies } from "../worktree/strategies.js"
 import { Bus } from "../bus.js"
 import { Environment } from "../environment/index.js"
+import { Environments } from "../environment/environments.js"
 import { FileAccess } from "../file-access.js"
 import { FileMutation } from "../file-mutation.js"
 import { FileWrite } from "../file-write.js"
@@ -104,6 +105,7 @@ import { ImageGenerateTool } from "../tool/plugin/image-generate.js"
 import { ImageTool } from "../tool/plugin/image.js"
 import { VideoGenerateTool } from "../tool/plugin/video-generate.js"
 import { MachineTools } from "../tool/plugin/machine.js"
+import { PlaceTools } from "../tool/plugin/place.js"
 import { McpEventTools } from "../tool/plugin/mcp-events.js"
 import { McpResourceTools } from "../tool/plugin/mcp-resource.js"
 import { OpenCodeTools } from "../tool/plugin/opencode.js"
@@ -172,6 +174,7 @@ const nodes = [
   Credential.node,
   Bus.node,
   Environment.node,
+  Environments.node,
   FileAccess.node,
   FileMutation.node,
   FileWrite.node,
@@ -281,6 +284,7 @@ const pre = [
   ArtifactTools.Plugin,
   AutomationTools.Plugin,
   MachineTools.Plugin,
+  PlaceTools.Plugin,
   SessionInterruptTool.Plugin,
   SessionSearchTools.Plugin,
   ShellTool.Plugin,

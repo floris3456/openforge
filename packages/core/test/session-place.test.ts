@@ -20,6 +20,7 @@ import { Job } from "@opencode/core/job"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Machines } from "@opencode/core/machine/machines"
+import { MachineCommand } from "@opencode/core/machine/command"
 import { Permission } from "@opencode/core/permission"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -45,6 +46,7 @@ import { Tool } from "@opencode/core/tool"
 import { ReadTool } from "@opencode/core/tool/plugin/read"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { WriteTool } from "@opencode/core/tool/plugin/write"
+import { Tool as ToolSchema } from "@opencode/schema/tool"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
@@ -148,6 +150,49 @@ describe("Session place", () => {
 
       yield* sessions.setPlace({ sessionID: created.id, inside: undefined })
       expect((yield* sessions.get(created.id)).metadata).toEqual({ source: "updated" })
+    }),
+  )
+})
+
+// Spec section 6 and 7: every result inside starts with the machine's name, and a machine that is down says so in the
+// spec's words; nothing marks a result at home.
+describe("the mark on results inside", () => {
+  const inside = {
+    absolute: AbsolutePath.make("/work/app"),
+    environment: Environment.unavailable(Environment.ID.make("devbox"), new Error("unused")),
+    inside: { machine: "devbox", folder: AbsolutePath.make("/work/app") },
+  }
+  const done = Effect.succeed({ content: [{ type: "text" as const, text: "a\nb" }] })
+
+  state.effect("marks the first line inside, and nothing at home", () =>
+    Effect.gen(function* () {
+      expect((yield* SessionPlace.mark(inside)(done)).content).toEqual([{ type: "text", text: "[devbox]\na\nb" }])
+      expect((yield* SessionPlace.mark(undefined)(done)).content).toEqual([{ type: "text", text: "a\nb" }])
+      const picture = Effect.succeed({ content: [{ type: "file" as const, uri: "x", mime: "image/png" }] })
+      expect((yield* SessionPlace.mark(inside)(picture)).content[0]).toEqual({ type: "text", text: "[devbox]" })
+    }),
+  )
+
+  state.effect("says a machine that is down can't be reached, nothing ran, and to leave", () =>
+    Effect.gen(function* () {
+      const since = new Date(2026, 11, 20, 17, 40).getTime()
+      const down = new MachineCommand.Unreachable({
+        machine: Environment.ID.make("devbox"),
+        since,
+        reason: "ssh: connection refused",
+      })
+      const failed = Effect.fail(
+        new ToolSchema.Error({ message: "Unable to read x", error: new Environment.Failed({ path: "x", cause: down }) }),
+      )
+      const error = yield* SessionPlace.mark(inside)(failed).pipe(Effect.flip)
+      expect(error.message).toBe(
+        `[devbox]\ndevbox can't be reached since ${MachineCommand.zoned(since)} (ssh: connection refused). Nothing ran. Leave to keep working at home.`,
+      )
+      expect(MachineCommand.zoned(since)).toMatch(/^17:40 \S+$/)
+      const other = yield* SessionPlace.mark(inside)(Effect.fail(new ToolSchema.Error({ message: "nope" }))).pipe(
+        Effect.flip,
+      )
+      expect(other.message).toBe("[devbox]\nnope")
     }),
   )
 })

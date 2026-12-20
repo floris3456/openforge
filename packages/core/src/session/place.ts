@@ -1,13 +1,16 @@
 export * as SessionPlace from "./place.js"
 
 import type { SessionPlace as Schema } from "@opencode/schema/session-place"
+import { Tool as ToolSchema } from "@opencode/schema/tool"
 import { Effect, Option } from "effect"
 import { Database } from "../database/database.js"
 import { Environments } from "../environment/environments.js"
 import { Environment } from "../environment/index.js"
 import { EnvironmentPath } from "../environment/path.js"
 import { Flag } from "../flag.js"
+import { MachineCommand } from "../machine/command.js"
 import type { AbsolutePath } from "../schema.js"
+import type { Tool } from "../tool.js"
 import { read } from "./place-store.js"
 import type { SessionSchema } from "./schema.js"
 
@@ -67,3 +70,42 @@ export const current = Effect.fn("SessionPlace.current")(function* (sessionID: S
   const resolver = yield* make
   return yield* resolver.current(sessionID)
 })
+
+/**
+ * Marks a tool call's result inside a folder (spec section 6): its first line is `[machine]`, success or failure, so the
+ * agent knows where every result came from. Nothing marks a result at home.
+ */
+export const mark =
+  (place: Current | undefined) =>
+  <E, R>(execution: Effect.Effect<Tool.NormalizedResult, E, R>): Effect.Effect<Tool.NormalizedResult, E, R> => {
+    if (!place) return execution
+    const label = `[${place.inside.machine}]`
+    return execution.pipe(
+      Effect.map((result) => {
+        const first = result.content[0]
+        return {
+          ...result,
+          content:
+            first?.type === "text"
+              ? [{ ...first, text: `${label}\n${first.text}` }, ...result.content.slice(1)]
+              : [{ type: "text" as const, text: label }, ...result.content],
+        }
+      }),
+      Effect.mapError((error) => {
+        if (!(error instanceof ToolSchema.Error)) return error
+        const down = unreachable(error)
+        const message = down
+          ? `${down.message} Nothing ran. Leave to keep working at home.`
+          : error.message
+        return new ToolSchema.Error({ ...error, message: `${label}\n${message}` }) as E
+      }),
+    )
+  }
+
+/** The machine's link being down, anywhere in the chain of causes a tool's failure carries. */
+const unreachable = (error: unknown, depth = 0): MachineCommand.Unreachable | undefined => {
+  if (error instanceof MachineCommand.Unreachable) return error
+  if (depth > 8 || typeof error !== "object" || error === null) return undefined
+  const next = "error" in error && error.error !== undefined ? error.error : "cause" in error ? error.cause : undefined
+  return next === undefined ? undefined : unreachable(next, depth + 1)
+}

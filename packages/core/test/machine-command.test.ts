@@ -324,6 +324,47 @@ describe("machine command", () => {
     60_000,
   )
 
+  // Found on copies, 20 Dec 2026: three names of one service that reached one account shared its one worker, each link
+  // displacing the other's, 687 drops in 40 s. Each name gets a worker of its own there.
+  it.live(
+    "two names for one account each keep their link, their commands and their own name side by side",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        const alias = yield* machine.machines.add("alias")
+        const go = path.join(machine.home, "go")
+        const start = (id: Environment.ID) =>
+          Effect.gen(function* () {
+            yield* machine.command.set(id, standIn(machine.root))
+            const environment = (yield* machine.command.environment(id))!
+            return yield* environment.spawner
+              .string(
+                ChildProcess.make(
+                  "sh",
+                  ["-c", `printf "$OPENFORGE_MACHINE"; while [ ! -e ${go} ]; do sleep 0.02; done; printf -after`],
+                  { cwd: machine.home },
+                ),
+              )
+              .pipe(Effect.forkChild({ startImmediately: true }))
+          })
+
+        const first = yield* start(machine.id)
+        const second = yield* start(alias)
+        yield* machine.command.ready(machine.id)
+        yield* machine.command.ready(alias)
+        const links = [machine.id, alias].map((id) => machine.command.state(id))
+        expect(links).toMatchObject([{ _tag: "Connected" }, { _tag: "Connected" }])
+        yield* Effect.sleep("3 seconds")
+        expect([machine.command.state(machine.id), machine.command.state(alias)]).toEqual(links)
+
+        yield* Effect.promise(() => fs.writeFile(go, ""))
+        expect(yield* Fiber.join(first)).toBe("box-after")
+        expect(yield* Fiber.join(second)).toBe("alias-after")
+        expect([machine.command.state(machine.id), machine.command.state(alias)]).toEqual(links)
+      }),
+    60_000,
+  )
+
   it.live(
     "a call waits for the link, then fails saying since when and why the machine is unreachable",
     () =>

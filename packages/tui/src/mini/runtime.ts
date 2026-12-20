@@ -243,6 +243,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         })
         .then((result) => result.data.map((file) => file.path))
         .catch(() => []),
+    readFile: (location) => state.sdk.file.read({ path: location.path, location: { directory: location.directory } }),
     agents: [],
     references: [],
     sessionID: state.sessionID,

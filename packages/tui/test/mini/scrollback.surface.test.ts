@@ -19,6 +19,7 @@ import { entryGroupKey, entryWriter } from "../../src/mini/scrollback.writer"
 import { RUN_THEME_FALLBACK, RUN_THEME_MONO, type RunTheme } from "../../src/mini/theme"
 import type { StreamCommit } from "../../src/mini/types"
 import { canonicalToolPart } from "./fixture/tool-part"
+import { diffImageFixture } from "../fixture/diff-image"
 
 type ClaimedCommit = {
   snapshot: {
@@ -84,6 +85,8 @@ async function setup(
     mono?: boolean
     failHighlight?: boolean
     markdown?: "source" | "rendered"
+    readFile?: (location: { directory: string; path: string }) => Promise<Uint8Array>
+    directory?: string
   } = {},
 ) {
   const out = await createTestRenderer({
@@ -114,6 +117,8 @@ async function setup(
       onThemeRelease: input.onThemeRelease,
       mono: input.mono,
       markdown: input.markdown,
+      readFile: input.readFile,
+      directory: () => input.directory,
     }),
   }
 }
@@ -1069,6 +1074,63 @@ test("renders structured write finals once as code blocks", async () => {
       expect(output).toContain("# Wrote src/a.ts")
       expect(output).toMatch(/1\s+const x = 1/)
       expect(output).toMatch(/2\s+const y = 2/)
+    } finally {
+      destroy(commits)
+    }
+  } finally {
+    out.scrollback.destroy()
+  }
+})
+
+// openforge (task hn2qhg4f38ze): a reply's local picture in the scrollback is the line a chat image gets, or a one-line
+// notice with its path when it can't be read; never its bare alt word.
+test("a reply's local pictures show as picture lines in the scrollback, a missing one as its notice", async () => {
+  const png = new Uint8Array(diffImageFixture)
+  const reads: string[] = []
+  const out = await setup({
+    width: 80,
+    directory: "/home/bliss/repo",
+    readFile: async (location) => {
+      reads.push(`${location.directory}/${location.path}`)
+      if (location.path === "panel.png") return png
+      throw Object.assign(new Error("File not found"), { _tag: "FileNotFoundError" })
+    },
+  })
+  try {
+    await out.scrollback.append(assistant("The panel now:\n\n![idle](/tmp/openforge/panel.png)\n\n"))
+    await out.scrollback.append(assistant("And the old one, ![add](/tmp/openforge/gone.png), is gone.\n\nDone."))
+    await out.scrollback.complete()
+    const commits = claim(out.renderer)
+    try {
+      const text = render(commits)
+      expect(text).toContain("[Image: panel.png, 96×48]")
+      expect(text).toContain("Picture not shown: /tmp/openforge/gone.png (not found)")
+      expect(text).not.toMatch(/^\s*idle\s*$/m)
+      expect(text).not.toContain("add,")
+      expect(text).toContain("Done.")
+      expect(reads.sort()).toEqual(["/tmp/openforge/gone.png", "/tmp/openforge/panel.png"])
+    } finally {
+      destroy(commits)
+    }
+  } finally {
+    out.scrollback.destroy()
+  }
+})
+
+test("source Markdown keeps a reply's local picture as written in the scrollback", async () => {
+  const out = await setup({
+    width: 80,
+    markdown: "source",
+    readFile: async () => {
+      throw new Error("read")
+    },
+  })
+  try {
+    await out.scrollback.append(assistant("![idle](/tmp/openforge/panel.png)"))
+    await out.scrollback.complete()
+    const commits = claim(out.renderer)
+    try {
+      expect(render(commits)).not.toContain("Picture not shown")
     } finally {
       destroy(commits)
     }

@@ -19,6 +19,8 @@ import { turnSummaryCommit } from "./turn-summary"
 import { entryWriter, sameEntryGroup, separatorRows, spacerWriter, turnSummaryWriter } from "./scrollback.writer"
 import { type RunTheme } from "./theme"
 import type { RunEntryBody, ScrollbackOptions, StreamCommit } from "./types"
+import { pictureLocation, pictureParagraph, separatePictures, type ReplyPicture } from "../image/reply"
+import { finishedRead, pictureLine, readPicture, type ReadPicture } from "../image/reply-read"
 
 type ActiveBody = Exclude<RunEntryBody, { type: "none" | "structured" }>
 
@@ -95,6 +97,8 @@ export class RunScrollbackStream {
   private shellOutput: () => boolean
   private mono: boolean
   private markdown: ScrollbackOptions["markdown"]
+  private readFile: ReadPicture | undefined
+  private directory: () => string | undefined
   private destroyed = false
   private pendingThemes: RunTheme[] = []
   private pendingStyles: SyntaxStyle[] = []
@@ -109,9 +113,15 @@ export class RunScrollbackStream {
       shellOutput?: () => boolean
       mono?: boolean
       markdown?: ScrollbackOptions["markdown"]
+      /** Reads a reply's local picture through the server; without it, pictures show as OpenTUI shows them. */
+      readFile?: ReadPicture
+      /** The chat's folder, in which a relative picture is read. */
+      directory?: () => string | undefined
     } = {},
   ) {
     this.markdown = options.markdown
+    this.readFile = options.readFile
+    this.directory = options.directory ?? (() => undefined)
     this.treeSitterClient = options.treeSitterClient
     this.wrote = options.wrote ?? false
     this.shellOutput = options.shellOutput ?? (() => true)
@@ -211,6 +221,7 @@ export class RunScrollbackStream {
               tableOptions: this.mono ? monoMarkdownTableOptions : { style: "columns", widthMode: "content" },
               fg: entryColor(commit, this.theme),
               treeSitterClient,
+              renderBlock: this.pictures() ? (block) => this.pictureBlock(block, surface) : undefined,
             })
 
     if (this.mono && renderable instanceof MarkdownRenderable) monoMarkdownRenderable(renderable)
@@ -230,6 +241,52 @@ export class RunScrollbackStream {
       pendingSpacerRows: rows || (!this.rendered && this.wrote ? 1 : 0),
       rendered: false,
     }
+  }
+
+  // openforge (task hn2qhg4f38ze): a reply's local picture goes to the scrollback as the line a chat image gets, or the
+  // notice that it can't be shown, never as its alt word. The scrollback can't change what it has written, so a
+  // picture is read before its block is laid out (`pictureContent`), and its block is that line.
+  private pictures() {
+    return this.readFile !== undefined && this.markdown !== "source"
+  }
+
+  private pictureBlock(block: { kind: string; raw: string }, surface: ScrollbackSurface) {
+    const pictures = block.kind === "paragraph" ? pictureParagraph(block.raw) : undefined
+    if (!pictures) return undefined
+    const lines = pictures.map((picture) => {
+      const location = pictureLocation(picture.path, this.directory())
+      const read =
+        location && this.readFile
+          ? finishedRead(this.readFile, location)
+          : { status: "missing" as const, reason: "can't be read" as const }
+      return read ? pictureLine(picture, read) : `[Image: ${picture.path}]`
+    })
+    return new TextRenderable(surface.renderContext, {
+      content: lines.join("\n"),
+      width: "100%",
+      wrapMode: "word",
+      fg: this.theme.block.muted,
+    })
+  }
+
+  /** The entry's Markdown with its local pictures set apart, once every picture in it has been read. */
+  private async pictureContent(content: string) {
+    const read = this.readFile
+    if (!read || !this.pictures()) return content
+    const separated = separatePictures(content)
+    let fence = false
+    const pictures: ReplyPicture[] = []
+    for (const line of separated.split("\n")) {
+      if (/^\s{0,3}(`{3,}|~{3,})/.test(line)) fence = !fence
+      if (!fence) pictures.push(...(pictureParagraph(line) ?? []))
+    }
+    await Promise.all(
+      pictures.map((picture) => {
+        const location = pictureLocation(picture.path, this.directory())
+        return location ? readPicture(read, location) : undefined
+      }),
+    )
+    return separated
   }
 
   private markRendered(commit: StreamCommit | undefined): void {
@@ -312,7 +369,9 @@ export class RunScrollbackStream {
     }
 
     const renderable = active.renderable
-    renderable.content = active.content
+    const content = await this.pictureContent(active.content)
+    if (this.active !== active || active.surface.isDestroyed) return false
+    renderable.content = content
     renderable.streaming = !done
     await active.surface.settle()
     this.releasePendingThemes()

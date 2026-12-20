@@ -167,7 +167,6 @@ const layer = Layer.effect(
                             )
                           : null,
                       idle_outcome: input.data.info.time.idle ? (input.data.info.outcome ?? null) : null,
-                      idle_unsent: input.data.info.time.idle && input.data.info.unsent ? 1 : null,
                       time_archived: input.data.info.time.archived
                         ? DateTime.toEpochMillis(input.data.info.time.archived)
                         : null,

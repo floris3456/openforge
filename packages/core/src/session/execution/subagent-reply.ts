@@ -38,9 +38,3 @@ export function delivered(input: {
 
 /** The line the parent's chat shows for a headed reply: `<title> · done`. */
 export const description = (title: string, kind: Kind | undefined) => (kind ? `${title} · ${kind}` : title)
-
-/**
- * The terminal event's metadata key that marks a subagent idle with nothing running whose reply, without a header,
- * stayed in its chat; the session's projection keeps it as `Session.Info.unsent`.
- */
-export const UNSENT = "unsent"

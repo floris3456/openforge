@@ -35121,9 +35121,6 @@
             "type": "string",
             "enum": ["succeeded", "failed", "interrupted"]
           },
-          "unsent": {
-            "type": "boolean"
-          },
           "time": {
             "type": "object",
             "properties": {

@@ -150,15 +150,13 @@ export const make = (deps: Deps) => {
     periods.delete(sessionID)
     const jobState = yield* deps.jobs.prepareSubagentReport(sessionID, period?.boundGeneration)
     // openforge: a foreground subagent call takes the answer itself.
-    if (jobState.mode === "foreground")
-      return { commit: released(deps, sessionID), deliver: Effect.void, unsent: false }
+    if (jobState.mode === "foreground") return { commit: released(deps, sessionID), deliver: Effect.void }
     const initial = yield* deps.store.get(sessionID)
     // An automation run's child finishes quietly; only a follow-up the parent sent through a Job reports back.
     if ((!initial?.parentID || Automation.isRunSession(sessionID)) && jobState.mode === "none") {
       return {
         commit: released(deps, sessionID),
         deliver: Effect.void,
-        unsent: false,
       }
     }
     const running = initial?.parentID
@@ -233,12 +231,7 @@ export const make = (deps: Deps) => {
       }),
     )
 
-    // openforge: a subagent idle with nothing running whose reply stayed in its chat (`Session.Info.unsent`).
-    return {
-      commit,
-      deliver,
-      unsent: kept && initial?.parentID !== undefined && running.length === 0 && outcome.type === "succeeded",
-    }
+    return { commit, deliver }
   })
 
   return { started, clear, prepare }

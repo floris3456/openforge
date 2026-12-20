@@ -70,26 +70,6 @@ describe("replies to the parent: a reply without a header", () => {
       expect(yield* h.jobs.runningBackground).toEqual([])
     }),
   )
-
-  it.effect("marks a subagent that ends with nothing running as having sent nothing up, and only such a one", () =>
-    Effect.gen(function* () {
-      const h = yield* harness()
-      const t = yield* tree(h, "marked")
-      const done = yield* h.work(t.worker, "Door kit done.")
-      yield* h.turn(t.lead, () => h.say(t.lead, answer("Told the worker to use oak.")))
-      // The lead's turn ended while its worker ran.
-      expect((yield* h.session(t.lead))?.unsent).toBeUndefined()
-      yield* Deferred.succeed(done, undefined)
-      yield* h.jobs.wait({ id: t.worker })
-      yield* h.idle(t.worker)
-      yield* settle
-      expect((yield* h.session(t.worker))?.unsent).toBe(true)
-
-      // A headed reply clears it.
-      yield* h.turn(t.worker, () => h.say(t.worker, answer("[parent: done] The kit is in review.")))
-      expect((yield* h.session(t.worker))?.unsent).toBeUndefined()
-    }),
-  )
 })
 
 describe("replies to the parent: a header", () => {
@@ -134,7 +114,6 @@ describe("replies to the parent: a header", () => {
 
       yield* h.turn(t.planner, () => h.say(t.planner, answer("[parent: done] Nothing above me.")))
       expect(h.wakes(t.planner)).toBe(2)
-      expect((yield* h.session(t.planner))?.unsent).toBeUndefined()
     }),
   )
 })
@@ -290,7 +269,6 @@ const harness = Effect.fnUntraced(function* () {
   const bus = yield* Bus.Service
   const inbox = yield* SessionInbox.Service
   const jobs = yield* Job.Service
-  const store = yield* SessionStore.Service
   const drains = new Map<SessionID, number>()
   const scripts = new Map<SessionID, Script>()
   const context = yield* buildExecution(yield* Scope.Scope, ({ sessionID }) =>
@@ -345,8 +323,6 @@ const harness = Effect.fnUntraced(function* () {
     until,
     say,
     turn,
-    /** The chat as the store reads it. */
-    session: (sessionID: SessionID) => store.get(sessionID),
     /** A worker started as its lead's background subagent, working until the answer resolves. */
     work: Effect.fnUntraced(function* (worker: SessionID, last = "Done.") {
       const done = yield* Deferred.make<void>()

@@ -39,9 +39,8 @@ import { permissionLayer } from "./lib/permission"
 import { registerToolPlugin, toolIdentity } from "./lib/tool"
 
 // Workspace task qty37j716xs8: a subagent (a chat with a parent, whatever agent it runs) is offered no question tool,
-// which would put its question on the person's screen. Its instructions say so, and that its reply reaches the agent
-// that started it only with a header (workspace spec `docs/specs/replies-to-parent.md`). A top-level chat keeps the
-// tool.
+// which would put its question on the person's screen. Its instructions say only that: whom it asks is its role's rule
+// (workspace spec `docs/specs/standing-text.md`). A top-level chat keeps the tool.
 
 const lead = Session.ID.make("ses_questions_lead")
 const helper = Session.ID.make("ses_questions_helper")
@@ -242,12 +241,11 @@ describe("a subagent's questions", () => {
     }),
   )
 
-  it.effect("a subagent's instructions say it has no question tool, and which headers reach the agent above it", () =>
+  it.effect("a subagent's instructions say only that it has no question tool", () =>
     Effect.gen(function* () {
       const context = yield* chats
       const said = yield* instructions(yield* context.select(helper))
       expect(said).toContain("You are a subagent, so you have no question tool.")
-      for (const kind of ["done", "blocked", "decision", "question"]) expect(said).toContain(`\`[parent: ${kind}]\``)
       expect(said).not.toContain("ask_parent")
       expect(yield* instructions(yield* context.select(lead))).not.toContain("subagent")
     }),

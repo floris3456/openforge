@@ -34,7 +34,6 @@ import type { SessionSchema } from "./schema.js"
 import { SessionHistory } from "./history.js"
 import { SessionRecentText } from "./recent-text.js"
 import { ProjectTable } from "../project/sql.js"
-import { SubagentReply } from "./execution/subagent-reply.js"
 
 type DatabaseService = Database.Interface["db"]
 type MessageEvent = Exclude<
@@ -899,7 +898,6 @@ function projectIdle(
       // Unread uses a strict timestamp comparison, so every terminal must advance even within one millisecond.
       time_idle: sql`max(${time}, coalesce(${SessionTable.time_idle} + 1, ${time}))`,
       idle_outcome: outcome,
-      idle_unsent: event.metadata?.[SubagentReply.UNSENT] === true ? 1 : null,
       time_updated: sql`${SessionTable.time_updated}`,
     })
   })

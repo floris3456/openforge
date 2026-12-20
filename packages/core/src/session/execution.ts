@@ -20,7 +20,6 @@ import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { SessionSynthetic } from "./synthetic.js"
 import { toSessionError } from "./to-session-error.js"
-import { SubagentReply } from "./execution/subagent-reply.js"
 
 export interface Interface {
   /** Snapshots active execution owned by this process. */
@@ -201,7 +200,6 @@ export const layer = Layer.effect(
                 settlement.commit,
                 StoredCommit.make([SessionStoreCommits.clear(sessionID)], () => continuity.clear(sessionID)),
               ),
-              settlement.unsent,
             )
             // Post-commit delivery is best effort: a retained outbox marker is recovered on the
             // next restart, and a delivery defect must not fail the settled hook.
@@ -250,15 +248,8 @@ function publishTerminal(
   sessionID: SessionSchema.ID,
   outcome: ReturnType<typeof terminal>,
   commit: (seq: number) => Effect.Effect<void>,
-  /** openforge: the subagent's reply stayed in its chat, with nothing of its own running (`Session.Info.unsent`). */
-  unsent = false,
 ) {
-  if (outcome.type === "succeeded")
-    return bus.publish(
-      SessionEvent.Execution.Succeeded,
-      { sessionID },
-      { commit, ...(unsent ? { metadata: { [SubagentReply.UNSENT]: true } } : {}) },
-    )
+  if (outcome.type === "succeeded") return bus.publish(SessionEvent.Execution.Succeeded, { sessionID }, { commit })
   if (outcome.type === "interrupted") {
     return bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: outcome.reason }, { commit })
   }

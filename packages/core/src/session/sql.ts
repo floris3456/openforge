@@ -67,8 +67,6 @@ export const SessionTable = sqliteTable(
     time_idle: integer(),
     time_viewed: integer(),
     idle_outcome: text().$type<NonNullable<Session.Info["outcome"]>>(),
-    /** openforge: 1 when the last execution's reply stayed in the chat (`Session.Info.unsent`). */
-    idle_unsent: integer(),
     time_compacting: integer(),
     time_archived: integer(),
     /** The execution claim timestamp (historical column name; see SessionStore.claim). */

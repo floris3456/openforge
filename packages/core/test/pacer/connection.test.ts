@@ -108,6 +108,8 @@ interface Cpp {
   readonly inflight: { now: number; most: number }
   /** How long each `wake` event waits for its answer, in real ms (a CPP slow to answer). */
   wakeDelay: number
+  /** How long every answer waits, in real ms (a loaded machine, where a call takes real time while the clock moves). */
+  answerDelay: number
   /**
    * The digests of the .env value sets this instance holds (workspace spec env-redaction, section 3), each `PUT`
    * to `/pacer/v1/redaction/env`; in memory only, so a fresh instance holds none.
@@ -154,6 +156,7 @@ const fakeCpp = (now: () => number) =>
             await new Promise<void>((resolve) => waiting.push(resolve))
           if (counted) cpp.inflight.now--
           if (cpp.wakeDelay > 0 && text.includes('"type":"wake"')) await Bun.sleep(cpp.wakeDelay)
+          if (cpp.answerDelay > 0) await Bun.sleep(cpp.answerDelay)
           if (failure === "plain") return new Response("404 page not found", { status: 404 })
           if (failure)
             return answer(
@@ -356,6 +359,7 @@ const fakeCpp = (now: () => number) =>
         },
         inflight: { now: 0, most: 0 },
         wakeDelay: 0,
+        answerDelay: 0,
         sets: new Set(),
         streams: () => controllers.size,
         notice: (event, data) => {
@@ -760,9 +764,13 @@ const until = Effect.fnUntraced(function* (what: string, ok: () => boolean) {
     yield* TestClock.withLive(Effect.sleep("2 millis"))
   }
 })
-/** Moves the test clock 100 ms at a time, letting real work run between, until `ok` holds; at most 2 virtual minutes. */
-const ahead = Effect.fnUntraced(function* (what: string, ok: () => boolean) {
+/**
+ * Moves the test clock 100 ms at a time, letting real work run between, until `ok` holds; at most 2 virtual minutes.
+ * Each step waits for the connection to be idle, so a call to CPP takes no test time however slowly it is answered.
+ */
+const ahead = Effect.fnUntraced(function* (h: Harness, what: string, ok: () => boolean) {
   for (let tick = 0; tick < 1_200 && !ok(); tick++) {
+    yield* idle(h)
     yield* TestClock.adjust("100 millis")
     yield* TestClock.withLive(Effect.sleep("1 millis"))
   }
@@ -1026,7 +1034,7 @@ describe("PacerConnection states", () => {
       // Tried again after the wait, as any unreachable CPP: no catalog read has to find the pacer first.
       h.cpp.failure = undefined
       const asked = seen(h, "/pacer/v1/state").length
-      yield* ahead("asked again", () => seen(h, "/pacer/v1/state").length === asked + 1)
+      yield* ahead(h, "asked again", () => seen(h, "/pacer/v1/state").length === asked + 1)
       yield* until("on", () => status(h).state === "on")
       expect(
         h.published.some((event) => (event.data as { status?: { state?: string } }).status?.state === "no-pacer"),
@@ -1091,14 +1099,14 @@ describe("PacerConnection states", () => {
         // A Retry-After longer than the wait is honoured.
         h.cpp.failure = { status: 503, retryAfter: 45 }
         const count = seen(h, "/pacer/v1/state").length
-        yield* ahead("asked once more", () => seen(h, "/pacer/v1/state").length === count + 1)
+        yield* ahead(h, "asked once more", () => seen(h, "/pacer/v1/state").length === count + 1)
         const before = seen(h, "/pacer/v1/state")[count].at
-        yield* ahead("asked again", () => seen(h, "/pacer/v1/state").length === count + 2)
+        yield* ahead(h, "asked again", () => seen(h, "/pacer/v1/state").length === count + 2)
         expect(seen(h, "/pacer/v1/state")[count + 1].at - before).toBeGreaterThanOrEqual(45_000)
 
         // CPP is back: on again.
         h.cpp.failure = undefined
-        yield* ahead("on again", () => status(h).state === "on")
+        yield* ahead(h, "on again", () => status(h).state === "on")
       }),
   )
 
@@ -1110,13 +1118,15 @@ describe("PacerConnection states", () => {
         // pair_forward.rs's 502 of a failed forward: a standby's, with Retry-After: 30.
         const forward = { status: 502, type: "upstream", retryAfter: 30 }
         h.cpp.failure = forward
+        // Each answer takes real time, as on a loaded machine: the waits are still measured on the test clock alone.
+        h.cpp.answerDelay = 40
         yield* h.connect()
         yield* until("unreachable", () => status(h).state === "unreachable")
         const reads = () => seen(h, "/pacer/v1/state")
         /** Waits for the next read, then sets CPP's answer to the read after it. */
         const then = Effect.fnUntraced(function* (failure: Cpp["failure"]) {
           const count = reads().length
-          yield* ahead(`read ${count + 1}`, () => reads().length === count + 1)
+          yield* ahead(h, `read ${count + 1}`, () => reads().length === count + 1)
           h.cpp.failure = failure
         })
         // Two 502s, a 503, two 502s again, then CPP answers.
@@ -1124,7 +1134,7 @@ describe("PacerConnection states", () => {
         yield* then(forward)
         yield* then(forward)
         yield* then(undefined)
-        yield* ahead("on", () => status(h).state === "on")
+        yield* ahead(h, "on", () => status(h).state === "on")
         const times = reads().map((item) => item.at)
         const gaps = times.slice(1).map((at, index) => at - times[index])
         expect(gaps).toHaveLength(5)
@@ -1181,7 +1191,7 @@ describe("PacerConnection states", () => {
       yield* until("unreachable", () => status(h).state === "unreachable")
       h.cpp.release()
       h.cpp.quiet = false
-      yield* ahead("on again", () => status(h).state === "on" && h.cpp.streams() >= 1)
+      yield* ahead(h, "on again", () => status(h).state === "on" && h.cpp.streams() >= 1)
     }),
   )
 
@@ -1204,7 +1214,7 @@ describe("PacerConnection states", () => {
       yield* TestClock.adjust("1 second")
       yield* until("the silent stream closed", () => h.cpp.streams() === 0)
       const closed = yield* Clock.currentTimeMillis
-      yield* ahead("a second stream", () => seen(h, "/pacer/v1/stream").length === 2)
+      yield* ahead(h, "a second stream", () => seen(h, "/pacer/v1/stream").length === 2)
       const again = seen(h, "/pacer/v1/state")[1].at - closed
       expect(again).toBeGreaterThanOrEqual(1_000)
       expect(again).toBeLessThan(1_300)
@@ -2567,7 +2577,11 @@ describe("PacerConnection chats", () => {
         expect(wakesTold(h, other)).toEqual([due])
         const states = seen(h, "/pacer/v1/state").length
         h.cpp.end()
-        yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
+        yield* ahead(
+          h,
+          "connected again",
+          () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1,
+        )
         yield* idle(h)
         expect(wakesTold(h, other)).toEqual([due, due])
         expect(toldNow(h, other)).toBe(due)
@@ -2605,7 +2619,11 @@ describe("PacerConnection chats", () => {
       expect(asked()).toBe(1)
       const states = seen(h, "/pacer/v1/state").length
       h.cpp.end()
-      yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
+      yield* ahead(
+        h,
+        "connected again",
+        () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1,
+      )
       yield* idle(h)
       expect(asked()).toBe(2)
       yield* elapse(h, 2 * PacerWakes.POLL_MS)
@@ -2803,7 +2821,11 @@ describe("PacerConnection chats", () => {
         yield* until("held again", () => durations(h, worker).length === 3)
         const states = seen(h, "/pacer/v1/state").length
         h.cpp.end()
-        yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
+        yield* ahead(
+          h,
+          "connected again",
+          () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1,
+        )
         yield* until("asked again", () => asked().length === 2)
         yield* elapse(h, 60_000, 25_000)
         expect(asked()).toHaveLength(2)
@@ -2892,7 +2914,11 @@ describe("PacerConnection chats", () => {
         const states = seen(h, "/pacer/v1/state").length
         h.cpp.end()
         yield* stopEnded
-        yield* ahead("connected again", () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1)
+        yield* ahead(
+          h,
+          "connected again",
+          () => seen(h, "/pacer/v1/state").length === states + 1 && h.cpp.streams() === 1,
+        )
         yield* until(
           "told again",
           () =>
@@ -3921,12 +3947,12 @@ describe("PacerConnection cache notices", () => {
       // CPP goes away for three hours, recording a miss of the chat at the start and one a minute before it is back.
       h.cpp.failure = { status: 503 }
       h.cpp.end()
-      yield* ahead("unreachable", () => status(h).state === "unreachable")
+      yield* ahead(h, "unreachable", () => status(h).state === "unreachable")
       h.cpp.rows = [...h.cpp.rows, row(2, { session_ext: uuid, cache_verdict: "miss", at: h.cpp.time() })]
       yield* TestClock.adjust("3 hours")
       h.cpp.rows = [...h.cpp.rows, row(3, { session_ext: uuid, cache_verdict: "miss", at: h.cpp.time() - 60_000 })]
       h.cpp.failure = undefined
-      yield* ahead("on again", () => status(h).state === "on" && h.cpp.streams() === 1)
+      yield* ahead(h, "on again", () => status(h).state === "on" && h.cpp.streams() === 1)
 
       // The rows recorded meanwhile are read at the next request notice: the one within the lifetime raises its notice.
       h.cpp.notice("request", { keys: [1], at: 2 })
@@ -4070,7 +4096,7 @@ describe("PacerConnection news", () => {
       // An install that was away claims at its next connect what came meanwhile.
       h.cpp.end()
       h.cpp.news.set(uuid, { chat: null, items: [item("news-1"), item("news-2")] })
-      yield* ahead("connected again", () => seen(h, "/pacer/v1/news").length === 2 && h.cpp.streams() === 1)
+      yield* ahead(h, "connected again", () => seen(h, "/pacer/v1/news").length === 2 && h.cpp.streams() === 1)
       yield* until("acked again", () => acks(h, uuid).length === 2)
       expect(acks(h, uuid)).toEqual([["news-1"], ["news-2"]])
     }),
@@ -4519,7 +4545,7 @@ describe("PacerConnection news", () => {
       // A connect lists no chat whose news is a rule alone: nothing wakes it.
       h.cpp.news.set(uuid, { chat: null, items: [rule("news-3")] })
       h.cpp.end()
-      yield* ahead("connected again", () => seen(h, "/pacer/v1/news").length >= 4 && h.cpp.streams() === 2)
+      yield* ahead(h, "connected again", () => seen(h, "/pacer/v1/news").length >= 4 && h.cpp.streams() === 2)
       yield* settle
       expect(claims(h, uuid)).toHaveLength(1)
       expect(h.execution.woken).toEqual([])
@@ -4579,7 +4605,7 @@ describe("PacerConnection and the chats' .env values", () => {
       // CPP restarts, or the pair fails over: the serving instance holds no set, and the stream ends.
       h.cpp.sets.clear()
       h.cpp.end()
-      yield* ahead("the stream open again, the set handed over", () => h.cpp.streams() === 1 && puts(h) > handed)
+      yield* ahead(h, "the stream open again, the set handed over", () => h.cpp.streams() === 1 && puts(h) > handed)
       const next = yield* request(h, place)
       expect(next).toEqual({ status: 200, sent: [first.sent.at(-1)!] })
     }),
@@ -4610,7 +4636,7 @@ describe("PacerConnection and the chats' .env values", () => {
       // Without the capability the request names no set, and CPP holds none.
       expect((yield* request(h, place)).sent).toEqual([""])
       h.cpp.end()
-      yield* ahead("the stream open again", () => h.cpp.streams() === 1)
+      yield* ahead(h, "the stream open again", () => h.cpp.streams() === 1)
       yield* settle
       expect(puts(h)).toBe(0)
     }),

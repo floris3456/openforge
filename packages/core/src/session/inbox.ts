@@ -1,7 +1,7 @@
 export * as SessionInbox from "./inbox.js"
 
 import { and, asc, eq, or } from "drizzle-orm"
-import { Array, Context, DateTime, Effect, Layer, Schema } from "effect"
+import { Array, Context, DateTime, Effect, Layer, Option, Schema } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import {
   Compaction,
@@ -23,6 +23,7 @@ import { Database } from "../database/database.js"
 import { Bus } from "../bus.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
 import { SessionEvent } from "./event.js"
+import { SessionPlace } from "@opencode/schema/session-place"
 import { SessionBlob } from "./blob.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
@@ -535,7 +536,16 @@ export type Prompt = {
   readonly delivery: Delivery
   /** openforge: a subagent's quiet note (`SubagentNote`), which never makes a turn take one more step. */
   readonly quiet?: true
+  /**
+   * openforge: the person's enter or leave (`Session.enter`, `Session.leave`): the place his message takes the chat to,
+   * home when `inside` is absent. It changes as the message is delivered, so what the new place brings comes after it.
+   */
+  readonly place?: { readonly inside?: SessionPlace.Inside }
 }
+
+/** The metadata key of a user message that takes the chat to a place as it is delivered (`Prompt.place`). */
+export const PLACE = "openforge_place"
+const decodePlace = Schema.decodeUnknownOption(Schema.Struct({ inside: SessionPlace.Inside.pipe(Schema.optional) }))
 
 /** A pending control the runner handles itself; a move's payload and a compaction's are read. */
 export type Control =
@@ -660,6 +670,14 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
                 )
               : Effect.die(defect),
           ),
+          Effect.andThen(
+            item.place
+              ? bus.publish(SessionEvent.PlaceUpdated, {
+                  sessionID,
+                  ...(item.place.inside ? { inside: item.place.inside } : {}),
+                })
+              : Effect.void,
+          ),
         ),
     { discard: true },
   )
@@ -717,5 +735,9 @@ const promotion = (
     return { id: row.id, type: "compaction", delivery: row.delivery, payload: decodeCompaction(row.payload) }
   if (row.type === "synthetic" && "metadata" in row.payload && row.payload.metadata?.quiet !== undefined)
     return { id: row.id, type: row.type, delivery: row.delivery, quiet: true }
-  return { id: row.id, type: row.type, delivery: row.delivery }
+  const place =
+    row.type === "user" && "metadata" in row.payload && row.payload.metadata?.[PLACE] !== undefined
+      ? Option.getOrUndefined(decodePlace(row.payload.metadata[PLACE]))
+      : undefined
+  return { id: row.id, type: row.type, delivery: row.delivery, ...(place ? { place } : {}) }
 }

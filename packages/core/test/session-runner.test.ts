@@ -279,6 +279,8 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
     systemUnavailable: false,
     systemLoadHook: Effect.void,
     activationHook: Effect.void,
+    /** What the echo tool does as it runs, such as entering a folder as the enter tool does. */
+    echoHook: Effect.void as Effect.Effect<void>,
     skillBaselines: new Map<Agent.ID, string>(),
     authorizations: new Array<Tool.Context>(),
     executions: new Array<string>(),
@@ -360,6 +362,7 @@ const layer = Layer.unwrap(
                 Effect.gen(function* () {
                   state.authorizations.push(context)
                   state.executions.push(text)
+                  yield* state.echoHook
                   yield* state.awaitToolBarrier
                   return { output: { text }, content: text }
                 }),
@@ -1756,6 +1759,55 @@ describe("SessionRunnerLLM", () => {
       expect(told(s.requests[2]!)).toContain("Home again: the folder's rules no longer apply.")
     },
   )
+
+  // Spec section 4: the folder's instructions arrive after the enter result and are withdrawn after the leave result, for
+  // the person's command (his message) and the agent's tool (its result) alike; the stored order is what the model reads.
+  // The session's messages come newest first.
+  const storedOrder = (messages: readonly SessionMessage.Info[]) =>
+    [...messages].reverse().flatMap((message) => {
+      if (message.type === "user") return [`user: ${message.text.split("\n")[0]}`]
+      if (message.type === "system") return [`update: ${message.text.split("\n")[0]}`]
+      if (message.type === "assistant")
+        return message.content.flatMap((part) => (part.type === "tool" ? [`tool: ${part.name}`] : []))
+      return []
+    })
+
+  scenario("the person's enter and leave: his message first, the folder's instructions after it", function* (s) {
+    yield* s.runPrompt("At home")
+    const inside = { machine: "devbox", folder: AbsolutePath.make("/root/app") }
+    // His message carries where it takes the chat, as Session.enter and Session.leave write it.
+    const say = (text: string, place: { inside?: typeof inside }) =>
+      s.session
+        .prompt({ sessionID, text, metadata: { [SessionInbox.PLACE]: place }, resume: false })
+        .pipe(Effect.andThen(s.resume))
+    yield* say("/enter devbox:/root/app\n\nEntered devbox:/root/app.", { inside })
+    expect((yield* s.session.get(sessionID)).inside).toEqual(inside)
+    yield* say("/leave\n\nLeft devbox:/root/app.", {})
+    expect((yield* s.session.get(sessionID)).inside).toBeUndefined()
+
+    expect(storedOrder(yield* s.messages)).toEqual([
+      "user: At home",
+      "user: /enter devbox:/root/app",
+      "update: Inside devbox:/root/app: its rules.",
+      "user: /leave",
+      "update: Home again: the folder's rules no longer apply.",
+    ])
+  })
+
+  scenario("the agent's enter: its result first, the folder's instructions after it", function* (s) {
+    s.echoHook = s.session
+      .setPlace({ sessionID, inside: { machine: "devbox", folder: AbsolutePath.make("/root/app") } })
+      .pipe(Effect.orDie)
+    yield* s.admit("Enter the folder")
+    yield* s.llm.push(TestLLM.toolCall("call-enter", "echo", { text: "entered" }), TestLLM.text("Inside", "text-in"))
+    yield* s.resume
+
+    expect(storedOrder(yield* s.messages)).toEqual([
+      "user: Enter the folder",
+      "tool: echo",
+      "update: Inside devbox:/root/app: its rules.",
+    ])
+  })
 
   scenario("marks the initial instruction sync as baseline metadata", function* (s) {
     const instructionEvents: Event.Payload[] = []

@@ -25,6 +25,7 @@ import { SessionModelTransport } from "../model-transport.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
 import { SessionStore } from "../store.js"
+import { SessionPlaceStore } from "../place-store.js"
 import { SessionMessageTable } from "../sql.js"
 import { SessionThinkingBudget } from "../thinking-budget.js"
 import { SessionTitle } from "../title.js"
@@ -256,7 +257,7 @@ const layer = Layer.effect(
               }
               const ready = yield* restore(
                 Effect.gen(function* () {
-                  const selected = yield* prepareContext(sessionID)
+                  const prepared = yield* prepareContext(sessionID)
                   // Delivery re-plans after preparation; only a fresh turn's entry may take a queued prompt.
                   const promoted = yield* inbox.promote(
                     sessionID,
@@ -264,6 +265,14 @@ const layer = Layer.effect(
                   )
                   // A control admitted during context preparation owns this boundary.
                   if (promoted === undefined) return undefined
+                  // openforge: the person's enter or leave took the chat to its place as his message was delivered;
+                  // what that place brings is prepared now, after his message (spec enter-remote-folder, section 4).
+                  const before = prepared.session.inside
+                  const now = promoted > 0 ? yield* SessionPlaceStore.read(db, sessionID) : before
+                  const selected =
+                    now?.machine !== before?.machine || now?.folder !== before?.folder
+                      ? yield* prepareContext(sessionID)
+                      : prepared
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
                     yield* FiberMap.run(titles, sessionID, title.generate(sessionID), {
                       onlyIfMissing: true,
@@ -447,10 +456,7 @@ const layer = Layer.effect(
               ...prepared,
               // A tool call can arrive during a reload; its permission check reads the session's agent.
               executeTool: (call) =>
-                plugins.awaitActivation.pipe(
-                  Effect.andThen(prepared.executeTool(call)),
-                  SessionPlace.mark(activeCwd),
-                ),
+                plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call)), SessionPlace.mark(activeCwd)),
             },
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
             retryAttempt,

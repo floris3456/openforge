@@ -50,6 +50,14 @@ export function ensureTiming(options: object) {
   return timings.get(options) ?? defaultEnsureTiming
 }
 
+/** A copy of `options` with `changes`, keeping the timing a test gave `options` (a spread copy alone loses it). */
+export function withChanges<A extends object, B extends object>(options: A, changes: B): A & B {
+  const copy = { ...options, ...changes }
+  const timing = timings.get(options)
+  if (timing) timings.set(copy, timing)
+  return copy
+}
+
 // Keep test timing out of the public lifecycle option types.
 export function withEnsureTiming<A extends object>(options: A, overrides: Partial<EnsureTiming>): A {
   timings.set(options, { ...defaultEnsureTiming, ...overrides })

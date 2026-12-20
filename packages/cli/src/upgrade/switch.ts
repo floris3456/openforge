@@ -138,9 +138,9 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
           if (held.type === "busy") return held
           const old = held.type === "paused" ? held.endpoint : undefined
           yield* log("stopping the background service")
-          const stopped = yield* Service.stop({ ...target.service, reason: `release switch to ${input.to}` }).pipe(
-            Effect.exit,
-          )
+          const stopped = yield* Service.stop(
+            Service.withChanges(target.service, { reason: `release switch to ${input.to}` }),
+          ).pipe(Effect.exit)
 
           if (Exit.isFailure(stopped)) {
             // Not the new release's fault, so it is not remembered as bad. A paused service that is still there

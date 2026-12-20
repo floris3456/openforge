@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Option, Schedule, Schema } from "effect"
 import type { DiscoverOptions, EnsureOptions, StopOptions } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
-import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
+import { defaultEnsureTiming, ensureTiming, withChanges, type EnsureTiming } from "../service-timing.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
 import { ServiceRecord } from "../service-record.js"
@@ -285,4 +285,4 @@ const terminate = Effect.fnUntraced(function* (
 })
 
 /** Effect-based local service lifecycle operations. */
-export const Service = { discover, discovered, incumbent, ensure, launch, stop, handoff, headers, Info }
+export const Service = { discover, discovered, incumbent, ensure, launch, stop, handoff, headers, Info, withChanges }

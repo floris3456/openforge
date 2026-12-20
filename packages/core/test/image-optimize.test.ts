@@ -98,6 +98,7 @@ const noisy = () => {
 const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4
 const opus = ImageFit.MODELS["claude-opus-5-5"]
 const deepseek = ImageFit.MODELS["deepseek-v4.1-flash"]
+const astra = ImageFit.MODELS["gpt-6.3-astra"]
 const MiB = 1024 * 1024
 /** CLIProxyPacer as a provider of Open Responses models, which it is for every model but Claude. */
 const cliproxypacer = { provider: "cliproxypacer", endpoint: { baseURL: "http://127.0.0.1:8317/v1" } }
@@ -164,6 +165,45 @@ describe("the size rule, against DeepSeek's calculator", () => {
   })
 })
 
+// OpenAI's vision guide for gpt-6-astra (memory c7ee9hzzvs07): 32-px patches, ⌈w/32⌉×⌈h/32⌉, billed ×1.2 rounded up;
+// at the default detail an image is read at its own size and a request with one over 30,000 patches is refused, never
+// shrunk. openforge's cap is 4,800 tokens (4,000 patches): what 97-98 % of the owner's pictures already fit.
+describe("the size rule, against OpenAI's for gpt-6.3-astra", () => {
+  test("⌈w/32⌉×⌈h/32⌉ patches, billed ×1.2 rounded up", () => {
+    expect(ImageFit.tokens(1920, 1080, astra)).toBe(2_448)
+    expect(ImageFit.tokens(2560, 1440, astra)).toBe(4_320)
+    expect(ImageFit.tokens(2560, 1600, astra)).toBe(4_800)
+    expect(ImageFit.tokens(2561, 1600, astra)).toBe(4_860)
+    expect(ImageFit.tokens(1100, 349, astra)).toBe(462)
+    expect(ImageFit.tokens(1, 1, astra)).toBe(2)
+  })
+
+  test("1920×1080 and 2560×1440 stay as they are; 3840×2160 is shown at 2675×1504, 4,738 tokens", () => {
+    expect(ImageFit.fit(1920, 1080, astra)).toEqual({ width: 1920, height: 1080 })
+    expect(ImageFit.fit(2560, 1440, astra)).toEqual({ width: 2560, height: 1440 })
+    expect(ImageFit.fit(3840, 2160, astra)).toEqual({ width: 2675, height: 1504 })
+    expect(ImageFit.tokens(2675, 1504, astra)).toBe(4_738)
+    expect(ImageFit.fit(4000, 3000, astra)).toEqual({ width: 2305, height: 1728 })
+    expect(ImageFit.shownAs(4000, 3000, astra)).toBe("scaled to 2305×1728 (0.58×)")
+    expect(ImageFit.shownAs(2560, 1440, astra)).toBe("shown at full resolution")
+  })
+
+  test("never over 4,800 tokens, so never near the 30,000 patches OpenAI refuses; never enlarged", () => {
+    for (const [width, height] of [
+      [100_000, 100_000],
+      [65_535, 40],
+      [40, 65_535],
+      [16_000, 9_000],
+      [7_000, 7_000],
+    ] as const) {
+      const shown = ImageFit.fit(width, height, astra)
+      expect(ImageFit.tokens(shown.width, shown.height, astra)).toBeLessThanOrEqual(4_800)
+      expect(Math.ceil(shown.width / 32) * Math.ceil(shown.height / 32)).toBeLessThanOrEqual(4_000)
+    }
+    expect(ImageFit.fit(300, 200, astra)).toEqual({ width: 300, height: 200 })
+  })
+})
+
 describe("conversion on arrival", () => {
   test("the same image always gives the same bytes, sized to the rule, as WebP", async () => {
     const source = await gradient(4000, 3000)
@@ -215,6 +255,44 @@ describe("conversion on arrival", () => {
     const chosen = sizes.findIndex((bytes) => Buffer.from(bytes).equals(Buffer.from(converted!.data)))
     expect(chosen).toBeGreaterThan(0)
     expect(base64Length(sizes[chosen - 1].length)).toBeGreaterThan(cap)
+  })
+
+  test("gpt-6.3-astra: sized to its rule, the highest quality within 130 base64 bytes per visual token", async () => {
+    const photo = await ImageFit.convert(await gradient(4000, 3000), "image/png", astra)
+    expect(photo!.shown).toEqual({ width: 2305, height: 1728 })
+    expect(await new Bun.Image(photo!.data).metadata()).toMatchObject({ width: 2305, height: 1728, format: "webp" })
+    const source = await noisy()
+    const converted = await ImageFit.convert(source, "image/png", astra)
+    // 1200×900 is 1,323 of its tokens: 171,990 bytes, about the bytes a pixel Opus gets (130 a 853-px token, 120 a
+    // 784-px one).
+    const cap = 130 * ImageFit.tokens(1200, 900, astra)
+    expect(cap).toBe(171_990)
+    expect(base64Length(converted!.data.length)).toBeLessThanOrEqual(cap)
+    const sizes = await Promise.all(
+      [95, 90, 85, 80, 75, 70].map((quality) =>
+        new Bun.Image(source).resize(1200, 900, { filter: "lanczos3" }).webp({ quality }).bytes(),
+      ),
+    )
+    const chosen = sizes.findIndex((bytes) => Buffer.from(bytes).equals(Buffer.from(converted!.data)))
+    expect(chosen).toBeGreaterThan(0)
+    expect(base64Length(sizes[chosen - 1].length)).toBeGreaterThan(cap)
+  })
+
+  // CLIProxyPacer zstd-compresses Codex bodies, and Codex answers a bare 400 once a piece of the body, about 16 KiB of
+  // the compressed frame, decodes to over about 100× its size (openai/codex #61489): a blank picture stored without
+  // compression does that alone. A converted picture never goes out so: it is WebP, at most 130 base64 bytes a token,
+  // 624,000 bytes, less than the 1.6 MB a 16 KiB piece would have to decode to.
+  test("gpt-6.3-astra: a converted picture is too small to be the zstd trap, even a blank one stored raw", async () => {
+    const blank = await new Bun.Image(bmp(2000, 1500, () => [250, 250, 250])).png({ compressionLevel: 0 }).bytes()
+    const base64 = (bytes: Uint8Array) => Buffer.from(Buffer.from(bytes).toString("base64"))
+    // As it came, it is the trap: 12 MB of base64 that zstd makes over 100 times smaller.
+    expect(base64(blank).length / Bun.zstdCompressSync(base64(blank), { level: 3 }).length).toBeGreaterThan(100)
+    for (const source of [blank, await noisy(), await gradient(4000, 3000)]) {
+      const converted = await ImageFit.convert(source, "image/png", astra)
+      expect(converted!.mime).toBe("image/webp")
+      expect(base64(converted!.data).length).toBeLessThanOrEqual(130 * 4_800)
+    }
+    expect(130 * 4_800).toBeLessThan(100 * 16 * 1024)
   })
 
   test("an image that already fits and is smaller than its WebP is kept as it came", async () => {
@@ -350,6 +428,18 @@ describe("requests", () => {
     expect(JSON.stringify(sent.slice(3)).match(/Image not shown/g)).toHaveLength(2)
   })
 
+  test("gpt-6.3-astra: 1,500 images and 120 MB of images a request, the most its context holds at 130 bytes a token", () => {
+    expect(ImageFit.requestLimits(astra)).toEqual({ count: 1_500, bytes: 120_000_000 })
+  })
+
+  test("gpt-6.3-astra: visual tokens count exactly, at the size it reads", async () => {
+    const png = Buffer.from(await gradient(1920, 1080))
+    expect(ImageFit.visualTokens(png.toString("base64"), astra)).toBe(2_448)
+    expect(ImageFit.visualTokens(Buffer.from(await gradient(4000, 3000)).toString("base64"), astra)).toBe(
+      ImageFit.tokens(2305, 1728, astra),
+    )
+  })
+
   test("deepseek-v4.1-flash: visual tokens count exactly, at the size DeepSeek reads", async () => {
     const webp = Buffer.from(await new Bun.Image(await gradient(1722, 969)).webp({ quality: 90 }).bytes())
     expect(ImageFit.visualTokens(webp.toString("base64"), deepseek)).toBe(1_010)
@@ -379,6 +469,17 @@ describe("which chats", () => {
     expect(ImageFit.forModel({ model: OpenAIChat.route.model({ id: "deepseek-v4.1-flash" }) })).toBeUndefined()
   })
 
+  test("gpt-6.3-astra on Open Responses, as CLIProxyPacer serves it; not its other versions or variants", () => {
+    const responses = OpenAICompatibleResponses.route.with(cliproxypacer)
+    const found = ImageFit.forModel({ model: responses.model({ id: "gpt-6.3-astra" }) })
+    expect(found).toMatchObject({ protocol: "open-responses", tokens: 4_800 })
+    expect(found).toBe(astra)
+    expect(ImageFit.forModel({ model: responses.model({ id: "openai/gpt-6.3-astra" }) })).toBe(astra)
+    expect(ImageFit.forModel({ model: responses.model({ id: "gpt-6-astra" }) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: responses.model({ id: "gpt-6.3-astra-fast" }) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: OpenAIChat.route.model({ id: "gpt-6.3-astra" }) })).toBeUndefined()
+  })
+
   test("the setting is off unless the last config that sets it turns it on", () => {
     const doc = (optimize?: boolean): Entry =>
       Document.make({ type: "document", info: Info.make(optimize === undefined ? {} : { media: { image: { optimize } } }) })
@@ -394,6 +495,9 @@ describe("which chats", () => {
     )
     expect(ImageTool.ZOOM).toContain(
       "deepseek-v4.1-flash: long edge 4,096 px and 1,024 visual tokens, (⌈w/42⌉+1)×⌈h/42⌉+2, about 1.70 MP, e.g. 1722×969",
+    )
+    expect(ImageTool.ZOOM).toContain(
+      "gpt-6.3-astra: long edge 65,535 px and 4,800 visual tokens, ⌈1.2×⌈w/32⌉×⌈h/32⌉⌉, about 4.06 MP, e.g. 2675×1504",
     )
     expect(ImageTool.ZOOM).toContain("a larger region is scaled down to fit")
     // The catalog lists the first line, up to 120 characters, and the signature with `zoom`'s description.

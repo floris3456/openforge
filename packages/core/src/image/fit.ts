@@ -35,12 +35,16 @@ export interface Zoom {
   readonly ruler?: { readonly margin: { readonly top: number; readonly left: number } }
 }
 
-/** ⌈h/cell⌉ × (⌈w/cell⌉ + row) + image tokens; an image of fewer than `least` pixels is first scaled up to that area. */
+/**
+ * ⌈h/cell⌉ × (⌈w/cell⌉ + row) + image tokens, times `bill` rounded up when the model bills its patches so; an image of
+ * fewer than `least` pixels is first scaled up to that area.
+ */
 export interface Grid {
   readonly cell: number
   readonly row: number
   readonly image: number
   readonly least: number
+  readonly bill?: number
 }
 
 export const MODELS: Readonly<Record<string, Model>> = {
@@ -82,6 +86,27 @@ export const MODELS: Readonly<Record<string, Model>> = {
     // for 6,000-7,500 more output tokens an answer (spec image-zoom, deepseek-v4.1-flash).
     zoom: { enlarge: 4 },
   },
+  // OpenAI's vision guide for gpt-6-astra (memory c7ee9hzzvs07): 32-px patches, ⌈w/32⌉×⌈h/32⌉, billed ×1.2 rounded
+  // up; at the default detail, which openforge sends (none), an image is read at its own size up to 65,535 px a side,
+  // and a request with one over 30,000 patches is refused, never shrunk. 1,500 images and 512 MB a request.
+  // The cap is 4,000 patches, 4,800 tokens: about Opus's 4,784 a picture, so a chat fills its context at the rate it
+  // would on Opus; it keeps a 2560×1440 screenshot at its own pixels, and 97-98 % of the pictures in the owner's two
+  // openforge homes (session_image, 20 Dec 2026: 98 % of 6,009 and 97 % of 164,208 within 4,000 patches); it is 7.5×
+  // below the refusal, and finer detail is the zoom's, which enlarges. 130 bytes a token are Opus's 120 a 28-px one,
+  // the same bytes a pixel (853 px a token here, 784 there), so 872k tokens of pictures, the largest context Codex
+  // states for the astra family, are 113 MB: within 120 MB, far below the 512 MB a request.
+  "gpt-6.3-astra": {
+    protocol: "open-responses",
+    edge: 65_535,
+    tokens: 4_800,
+    grid: { cell: 32, row: 0, image: 0, least: 0, bill: 1.2 },
+    count: 1_500,
+    bytes: 120_000_000,
+    imageBytes: 120_000_000,
+    bytesPerToken: 130,
+    // Enlarged within its own limits, without the ruler, as for DeepSeek: the owner's ask (no ruler).
+    zoom: { enlarge: 4 },
+  },
 }
 
 /**
@@ -114,7 +139,9 @@ export const tokens = (width: number, height: number, model: Model) => {
   const grid = model.grid
   const up = width * height < grid.least ? Math.sqrt(grid.least / (width * height)) : 1
   const rows = Math.ceil(Math.trunc(height * up) / grid.cell)
-  return rows * (Math.ceil(Math.trunc(width * up) / grid.cell) + grid.row) + grid.image
+  const counted = rows * (Math.ceil(Math.trunc(width * up) / grid.cell) + grid.row) + grid.image
+  // In tenths, so 1.2 × 3,600 is 4,320 exactly, not 4,320.000000000001 rounded up.
+  return grid.bill === undefined ? counted : Math.ceil((counted * Math.round(grid.bill * 10)) / 10)
 }
 
 /** The largest aspect-preserving size the model reads without downscaling; never larger than the image. */

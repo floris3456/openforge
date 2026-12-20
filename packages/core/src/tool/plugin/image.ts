@@ -37,7 +37,8 @@ const limitsOf = (id: string, model: ImageFit.Model) => {
   const square = ImageFit.fit(100_000, 100_000, model).width
   const grid = model.grid
   const columns = grid.row === 0 ? `⌈w/${grid.cell}⌉` : `(⌈w/${grid.cell}⌉+${grid.row})`
-  const count = `${columns}×⌈h/${grid.cell}⌉${grid.image === 0 ? "" : `+${grid.image}`}`
+  const counted = `${columns}×⌈h/${grid.cell}⌉${grid.image === 0 ? "" : `+${grid.image}`}`
+  const count = grid.bill === undefined ? counted : `⌈${grid.bill}×${counted}⌉`
   return `${id}: long edge ${model.edge.toLocaleString("en-US")} px and ${model.tokens.toLocaleString("en-US")} visual tokens, ${count}, about ${((square * square) / 1e6).toFixed(2)} MP, e.g. ${example.width}×${example.height}`
 }
 

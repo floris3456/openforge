@@ -46,6 +46,7 @@ import { noToolCalls, registerToolPlugin, toolIdentity } from "./lib/tool"
 
 const opus = ImageFit.MODELS["claude-opus-5-5"]
 const deepseek = ImageFit.MODELS["deepseek-v4.1-flash"]
+const astra = ImageFit.MODELS["gpt-6.3-astra"]
 const settings = opus.zoom!
 const photon = await PhotonNormalize.load()
 
@@ -283,6 +284,60 @@ describe("deepseek-v4.1-flash: enlarged within its own limits, without a ruler",
   })
 })
 
+describe("gpt-6.3-astra: enlarged within its 4,800 tokens, without a ruler", () => {
+  const zoomedAstra = async (source: Uint8Array, region: ImageFit.Region) => {
+    const cut = await ImageFit.zoom(source, region, astra, astra.zoom!)
+    if (typeof cut === "string") throw new Error(cut)
+    return cut
+  }
+  // 2000×1500 is 63×47 patches, 3,554 tokens, shown as it is, so a region's pixels are the original's.
+  const source = picture(2000, 1500)
+
+  test("the largest whole factor from 4× down within 4,800 visual tokens of 32-px patches billed ×1.2", async () => {
+    // 4×600×300 = 2400×1200: 75×38 patches, 3,420 tokens.
+    expect((await zoomedAstra(await source, { x: 10, y: 10, width: 600, height: 300 })).factor).toBe(4)
+    // 4×700×400 = 2800×1600 is 88×50 patches, 5,280 tokens: 3×, 2100×1200, 3,010.
+    const three = await zoomedAstra(await source, { x: 10, y: 10, width: 700, height: 400 })
+    expect([three.factor, three.size]).toEqual([3, { width: 2100, height: 1200 }])
+    const image = decode(three.bytes)
+    expect([image.width, image.height]).toEqual([2100, 1200])
+    expect(ImageFit.tokens(image.width, image.height, astra)).toBeLessThanOrEqual(4_800)
+  })
+
+  test("at its own resolution when no factor of 2 or more fits", async () => {
+    // 2× of 1400×1000 is 88×63 patches, 6,653 tokens; 1× is 2,016.
+    const cut = await zoomedAstra(await source, { x: 0, y: 0, width: 1400, height: 1000 })
+    expect([cut.factor, cut.size]).toEqual([1, { width: 1400, height: 1000 }])
+  })
+
+  test("no margin and no ruler: the image is the enlarged region, pixel for pixel", async () => {
+    const bytes = await source
+    const cut = await zoomedAstra(bytes, { x: 400, y: 300, width: 120, height: 80 })
+    expect([cut.factor, cut.margin, cut.ticks]).toEqual([4, { top: 0, left: 0 }, []])
+    const original = photon.PhotonImage.new_from_byteslice(bytes)
+    const crop = photon.crop(original, 400, 300, 520, 380)
+    const enlarged = photon.resize(crop, 480, 320, photon.SamplingFilter.Lanczos3)
+    const image = decode(cut.bytes)
+    expect(Buffer.from(image.pixels).equals(Buffer.from(enlarged.get_raw_pixels()))).toBe(true)
+    new Set([original, crop, enlarged]).forEach((item) => item.free())
+  })
+
+  test("never shrunk: a region too large is refused with the largest of its shape, no ruler named", async () => {
+    // 4000×3000 is shown at 2305×1728: the whole of it is 4000×3000 of the original, over 4,800 tokens at 1×.
+    const large = await picture(4000, 3000)
+    const refused = await ImageFit.zoom(large, { x: 0, y: 0, width: 2305, height: 1728 }, astra, astra.zoom!)
+    const found = String(refused).match(
+      /^The zoom shows a region at its own resolution or enlarged, never smaller: this one, 4000×3000 pixels of the original, is too large\. The largest region of its shape that fits is (\d+)×(\d+) pixels of the image as shown\.$/,
+    )
+    expect(found).not.toBeNull()
+    const largest = { width: Number(found![1]), height: Number(found![2]) }
+    const cut = await zoomedAstra(large, { x: 2305 - largest.width, y: 1728 - largest.height, ...largest })
+    expect(cut.factor).toBe(1)
+    const image = decode(cut.bytes)
+    expect(ImageFit.tokens(image.width, image.height, astra)).toBeLessThanOrEqual(4_800)
+  })
+})
+
 // A chat's bank and image.show, through the registry, with Optimize images on.
 const optimized = Config.testLayer([new Document({ type: "document", info: new Info({ media: { image: { optimize: true } } }) })])
 const registryLayer = Layer.merge(
@@ -426,9 +481,11 @@ const OPUS_ZOOM =
   "The region to show, in pixels of the image as shown. It is enlarged by the largest whole factor, up to 4×, that keeps it within 2576×1449 and 4,784 visual tokens, and never shrunk: a region too large to show at its own resolution is refused, and the refusal gives the largest region of its shape that fits. Choose the region loosely, with room around what you want to see so that it is surely all in frame; it need not be tight. It comes with rulers in a margin along its top and left, labelled in the original's pixels."
 const DEEPSEEK_ZOOM =
   "The region to show, in pixels of the image as shown. It is enlarged by the largest whole factor, up to 4×, that keeps it within a long edge of 4,096 px and 1,024 visual tokens, and never shrunk: a region too large to show at its own resolution is refused, and the refusal gives the largest region of its shape that fits. Choose the region loosely, with room around what you want to see so that it is surely all in frame; it need not be tight."
+const ASTRA_ZOOM =
+  "The region to show, in pixels of the image as shown. It is enlarged by the largest whole factor, up to 4×, that keeps it within a long edge of 65,535 px and 4,800 visual tokens, and never shrunk: a region too large to show at its own resolution is refused, and the refusal gives the largest region of its shape that fits. Choose the region loosely, with room around what you want to see so that it is surely all in frame; it need not be tight."
 // Today's, for a chat whose model has no entry.
 const TODAY_ZOOM =
-  "The region to show at full detail, in pixels of the image as shown. It is shown at its own resolution up to the model's limits (claude-opus-5-5: long edge 2,576 px and 4,784 visual tokens, ⌈w/28⌉×⌈h/28⌉, about 3.73 MP, e.g. 2576×1449; deepseek-v4.1-flash: long edge 4,096 px and 1,024 visual tokens, (⌈w/42⌉+1)×⌈h/42⌉+2, about 1.70 MP, e.g. 1722×969); a larger region is scaled down to fit. Omit it to show the whole image again."
+  "The region to show at full detail, in pixels of the image as shown. It is shown at its own resolution up to the model's limits (claude-opus-5-5: long edge 2,576 px and 4,784 visual tokens, ⌈w/28⌉×⌈h/28⌉, about 3.73 MP, e.g. 2576×1449; deepseek-v4.1-flash: long edge 4,096 px and 1,024 visual tokens, (⌈w/42⌉+1)×⌈h/42⌉+2, about 1.70 MP, e.g. 1722×969; gpt-6.3-astra: long edge 65,535 px and 4,800 visual tokens, ⌈1.2×⌈w/32⌉×⌈h/32⌉⌉, about 4.06 MP, e.g. 2675×1504); a larger region is scaled down to fit. Omit it to show the whole image again."
 
 /** image.show's line in Code Mode's catalog, and the catalog, as a chat with this variant gets them. */
 const listing = (variant: Tool.Variant | undefined) =>
@@ -458,6 +515,10 @@ describe("the description per model", () => {
       expect(switched.line).not.toContain("claude-opus-5-5")
       expect(switched.line).not.toContain("2576×1449")
       expect(switched.line).not.toContain("rulers")
+      const astraLine = (yield* listing(ImageTool.variant(astra))).line
+      expect(astraLine).toContain(ASTRA_ZOOM)
+      expect(astraLine).not.toContain("rulers")
+      expect(astraLine).not.toContain("deepseek")
       // And back: the first chat's text again, the same object.
       expect((yield* listing(ImageTool.variant(opus))).tools.codeModeCatalog).toBe(first.tools.codeModeCatalog)
       // Without an entry, today's text.

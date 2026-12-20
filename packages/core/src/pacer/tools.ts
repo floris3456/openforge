@@ -9,6 +9,7 @@ import {
   Duration,
   Effect,
   Exit,
+  FiberSet,
   Layer,
   Option,
   Schema,
@@ -304,6 +305,8 @@ interface Chat {
   agent?: string
   /** The project the held list was read for: its `X-Pacer-Project`, empty for none. */
   project?: string
+  /** Its project changed: its colour is read again after its next model answer, once CPP holds the new project. */
+  recolour?: boolean
   stale: boolean
   /** Counts the events that make the list stale, so one during a read leaves it stale. */
   generation: number
@@ -317,8 +320,6 @@ interface Read {
   readonly list: List | undefined
   readonly answered: boolean
   readonly reason?: string
-  /** The read was for another project than the list it replaced. */
-  readonly moved?: boolean
 }
 const none: Read = { list: undefined, answered: true }
 
@@ -332,6 +333,7 @@ export const layer = Layer.effect(
     const bus = yield* Bus.Service
     const kv = yield* KV.Service
     const scope = yield* Scope.Scope
+    const fork = yield* FiberSet.makeRuntime()
 
     const load = (endpoint: PacerEndpoint.Endpoint | undefined) =>
       endpoint === undefined
@@ -486,10 +488,9 @@ export const layer = Layer.effect(
                 chat.agent = input.agent
                 chat.project = projectOf(input.project)
                 if (chat.generation === generation) chat.stale = false
-                return { list, answered: true, moved }
+                if (moved) chat.recolour = true
+                return { list, answered: true }
               }).pipe(
-                // A chat that entered or left a folder of another project takes the colour it has there.
-                Effect.tap((read) => (read.moved && badges ? badges.forget(input.sessionID) : Effect.void)),
                 Effect.tap((read) =>
                   read.list && epoch === state.epoch ? learn(state.endpoint, read.list.meta, "list") : Effect.void,
                 ),
@@ -667,8 +668,14 @@ export const layer = Layer.effect(
     return Service.of({
       list,
       seen: (sessionID, version) => {
-        if (version === undefined) return
         const chat = chats.get(sessionID)
+        // A chat that entered or left a folder of another project takes the colour it has there: CPP names the chat's
+        // project by its last model request, so its view is read again once one answered.
+        if (chat?.recolour) {
+          chat.recolour = false
+          if (badges) fork(badges.forget(sessionID))
+        }
+        if (version === undefined) return
         if (chat?.list && chat.list.version !== version) stale(chat)
       },
       cold: (sessionID) => {

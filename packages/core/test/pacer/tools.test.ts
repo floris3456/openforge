@@ -197,13 +197,22 @@ describe("PacerTools.list", () => {
       expect(cpp.lists()).toHaveLength(1)
       yield* tools.list({ ...step(chat), project: inside })
       yield* tools.list({ ...step(chat), project: inside })
+      // CPP names the chat's project by its model requests: the colour is read again once one answered there.
+      expect(forgotten).toEqual([])
+      tools.seen(chat, undefined)
+      yield* settle
+      expect(forgotten).toEqual([chat])
+      tools.seen(chat, undefined)
+      yield* settle
+      expect(forgotten).toEqual([chat])
       yield* tools.list({ ...step(chat), project: home })
+      tools.seen(chat, undefined)
+      yield* settle
       expect(cpp.lists().map((read) => read.headers.get("x-pacer-project"))).toEqual([
         "home-project",
         "inside-project",
         "home-project",
       ])
-      // Each change of project reads the chat's colour there again.
       expect(forgotten).toEqual([chat, chat])
     }),
   )

@@ -20,7 +20,7 @@ import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
 import { useClient } from "../../context/client"
-import { usePlace } from "../place"
+import { useCommandLocation, usePlace } from "../place"
 import { useRoute } from "../../context/route"
 import { usePromptRef } from "../../context/prompt"
 import { useSessionTabs } from "../../context/session-tabs"
@@ -293,6 +293,10 @@ export function Prompt(props: PromptProps) {
     if (entered && projectID) directoryRecents.touch(projectID, entered.place)
   }
   const place = usePlace(() => props.sessionID)
+  const commandLocation = useCommandLocation(
+    () => props.sessionID,
+    () => currentLocation.ref,
+  )
   const [metadataWidth, setMetadataWidth] = createSignal(dimensions().width)
   const titleColour = useTitleColour()
   // The folder picker offers the machines this service has, read again when it opens after a while.
@@ -1264,7 +1268,7 @@ export function Prompt(props: PromptProps) {
     const slashHead = parseSlashHead(inputText, /\s/)
     const isCommand =
       slashHead !== undefined &&
-      (data.location.command.list(currentLocation.ref) ?? []).some((command) => command.name === slashHead.name)
+      (data.location.command.list(commandLocation()) ?? []).some((command) => command.name === slashHead.name)
     const editorSelection = editorContext()
     const pendingEditorSelection = editorSelection && editor.labelState() === "pending" ? editorSelection : undefined
     if (delivery === "queue" && pendingEditorSelection) {

@@ -43,6 +43,7 @@ import { stringWidth } from "../../util/string-width"
 import { parseFileLineRange, stripFileLineRange } from "../../prompt/parse"
 import { moveSelection, reconcileSelectionWindow, revealSelectionOffset } from "../../ui/select-controller"
 import { directoryAutocomplete, slashArgumentAutocomplete } from "../../prompt/directory-completion"
+import { useCommandLocation } from "../place"
 
 export type AutocompleteRef = {
   onInput: (value: string) => void
@@ -108,6 +109,10 @@ export function Autocomplete(props: {
   const newDesigns = useNewDesigns()
   const paths = useTuiPaths()
   const location = useLocation()
+  const commandLocation = useCommandLocation(
+    () => props.sessionID,
+    () => location.current,
+  )
   const [store, setStore] = createStore({
     index: 0,
     selected: 0,
@@ -500,7 +505,7 @@ export function Autocomplete(props: {
     })
     const commandNames = new Set<string>()
 
-    for (const serverCommand of data.location.command.list(location.current) ?? []) {
+    for (const serverCommand of data.location.command.list(commandLocation()) ?? []) {
       commandNames.add(serverCommand.name)
       results.push({
         display: "/" + serverCommand.name,

@@ -109,6 +109,28 @@ async function window(input: {
       if (url.pathname === "/api/session/ses_place/message") return json({ data: messages, cursor: {} })
       if (/^\/api\/session\/ses_place\/(inbox|permission|form)$/.test(url.pathname))
         return json({ data: [], cursor: {} })
+      // The commands of the folder the chat is inside, read from its Location on the machine, and the home's.
+      const at = url.searchParams.get("location[directory]") ?? directory
+      const location = { directory: at, project: { id: "proj_test", directory: at, canonical: at } }
+      if (url.pathname === "/api/command")
+        return json({
+          location,
+          data:
+            at === "devbox:/root/projects/app"
+              ? [{ name: "ship", description: "Ships it from the folder" }]
+              : [{ name: "homecmd", description: "Runs at home" }],
+        })
+      if (url.pathname === "/api/agent")
+        return json({ location, data: [{ id: "build", mode: "primary", hidden: false, permissions: [] }] })
+      if (url.pathname === "/api/provider") return json({ location, data: [{ id: "demo", name: "Demo" }] })
+      if (url.pathname === "/api/model")
+        return json({ location, data: [{ id: "model", providerID: "demo", name: "Demo Model", variants: [] }] })
+      if (request.method === "POST" && /^\/api\/session\/ses_place\/(agent|model)$/.test(url.pathname))
+        return new Response(null, { status: 204 })
+      if (request.method === "POST" && url.pathname === "/api/session/ses_place/command") {
+        input.posted?.push({ path: url.pathname, body: await request.text() })
+        return new Response(null, { status: 204 })
+      }
       if (url.pathname === "/api/experimental/machine")
         return json({
           data: [
@@ -236,6 +258,41 @@ describe("the person's /enter and /leave", () => {
       () => `no leave was sent:\n${setup.captureCharFrame()}`,
     )
     expect(posted[1]!.path).toBe("/api/experimental/session/ses_place/leave")
+  })
+
+  test("inside, the slash list offers the folder's commands and runs them; at home the home's", async () => {
+    const posted: { path: string; body: string }[] = []
+    await using setup = await window({ width: 127, height: 48, inside: INSIDE, posted })
+    await shows(setup, (frame) => frame.includes("Demo Model"))
+    setup.mockInput.typeText("/homecm")
+    await setup.waitForVisualIdle({ quietFrames: 3 })
+    expect(setup.captureCharFrame()).not.toContain("Runs at home")
+    for (const _ of "/homecm") setup.mockInput.pressBackspace()
+    setup.mockInput.typeText("/shi")
+    await shows(setup, (frame) => frame.includes("Ships it from the folder"))
+    setup.mockInput.pressEnter()
+    await setup.waitForVisualIdle({ quietFrames: 2 })
+    setup.mockInput.pressEnter()
+    await within(
+      () => posted.some((item) => item.path.endsWith("/command")),
+      10_000,
+      () => `the folder's command was not run:\n${setup.captureCharFrame()}`,
+    )
+    expect(JSON.parse(posted.find((item) => item.path.endsWith("/command"))!.body)).toMatchObject({ name: "ship" })
+  })
+
+  test("at home, the slash list offers the home's commands only", async () => {
+    await using setup = await window({ width: 127, height: 48 })
+    await shows(setup, (frame) => frame.includes("Demo Model"))
+    setup.mockInput.typeText("/shi")
+    await setup.waitForVisualIdle({ quietFrames: 3 })
+    expect(setup.captureCharFrame()).not.toContain("Ships it from the folder")
+    for (const _ of "/shi") setup.mockInput.pressBackspace()
+    setup.mockInput.typeText("/homecm")
+    await shows(setup, (frame) => frame.includes("Runs at home"))
+    // A draft left in the composer is kept for the chat across windows; leave none for the next test.
+    for (const _ of "/homecm") setup.mockInput.pressBackspace()
+    await setup.waitForVisualIdle({ quietFrames: 2 })
   })
 
   test("/cd is gone", async () => {

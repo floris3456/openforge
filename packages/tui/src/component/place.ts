@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { useClient } from "../context/client"
 import { useData } from "../context/data"
+import type { LocationRef } from "@opencode/client"
 
 // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 8): where a chat is, for the prompt bar and the
 // sidebar. A chat is home unless it entered a folder on a machine (its `inside`); while it is inside, the machine list is
@@ -65,4 +66,23 @@ export const placePath = (place: Pick<Place, "machine" | "folder">) => `${place.
 export const clock = (at: number) => {
   const time = new Date(at)
   return `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`
+}
+
+/**
+ * The Location whose commands the person's slash commands are (spec section 4): the folder the chat is inside, on its
+ * machine, as a chat started there has them, read from that Location; else `home`. Its commands are read once it is
+ * entered.
+ */
+export function useCommandLocation(sessionID: () => string | undefined, home: () => LocationRef | undefined) {
+  const data = useData()
+  const folder = createMemo(() => {
+    const id = sessionID()
+    const inside = id ? data.session.get(id)?.inside : undefined
+    return inside ? { directory: placePath(inside) } : undefined
+  })
+  createEffect(() => {
+    const location = folder()
+    if (location) void data.location.command.sync(location).catch(() => undefined)
+  })
+  return () => folder() ?? home()
 }

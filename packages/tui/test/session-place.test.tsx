@@ -45,6 +45,39 @@ const messages = [
     time: { created: 1, completed: 2 },
     content: [tool("home_call", "home-pattern"), tool("inside_call", "inside-pattern", "devbox")],
   },
+  {
+    id: "msg_place_more",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "fixture", id: "fixture" },
+    time: { created: 3, completed: 4 },
+    content: [
+      {
+        type: "tool",
+        id: "inside_shell",
+        name: "shell",
+        time: { created: 3, completed: 4 },
+        state: {
+          status: "completed",
+          input: { command: "echo shell-inside" },
+          metadata: { output: "shell-inside\n", exit: 0, place: "devbox" },
+          content: [{ type: "text", text: "[devbox]\nshell-inside" }],
+        },
+      },
+      {
+        type: "tool",
+        id: "inside_read",
+        name: "read",
+        time: { created: 3, completed: 4 },
+        state: {
+          status: "completed",
+          input: { path: "src/counter.ts" },
+          metadata: { place: "devbox" },
+          content: [{ type: "text", text: "[devbox]\nexport const size = 48" }],
+        },
+      },
+    ],
+  },
 ]
 
 async function window(input: {
@@ -132,6 +165,9 @@ describe("a chat inside a folder on a machine", () => {
     expect(inside).toMatch(/ devbox .*inside-pattern/)
     expect(home).not.toContain("devbox")
     expect(setup.captureCharFrame()).not.toContain("[devbox]")
+    // A shell block carries it beside its command, a run of reads on its summary.
+    expect(lines.find((line) => line.includes("$ echo shell-inside"))).toMatch(/ devbox .*\$ echo shell-inside/)
+    expect(lines.find((line) => line.includes("Explored"))).toMatch(/ devbox .*Explored/)
   })
 
   test("turns red with the time the machine went while it is down", async () => {

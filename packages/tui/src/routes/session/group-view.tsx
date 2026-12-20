@@ -16,6 +16,7 @@ import {
   type SessionNode,
 } from "./grouping/session"
 import { explorationLabel, summarizeActivity } from "./activity-summary"
+import { toolPlace } from "../../util/tool-display"
 import { InlineToolRow, ReasoningBody, reasoningContent } from "./message-parts"
 import { use } from "./render-context"
 import { resolvePart } from "./rows"
@@ -144,6 +145,9 @@ function GroupContent(props: GroupProps) {
                 complete={completed()}
                 pending={label()}
                 spinner={!completed()}
+                tag={tools()
+                  .map((part) => toolPlace(part.state))
+                  .find((place) => place !== undefined)}
                 onMouseOver={() => setHover(true)}
                 onMouseOut={() => setHover(false)}
                 onMouseUp={toggle}

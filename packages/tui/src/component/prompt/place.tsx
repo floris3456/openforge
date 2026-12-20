@@ -22,6 +22,7 @@ export function PromptPlace(props: { place: Place; colour?: RGBA; background: RG
   return (
     <text
       id="prompt.place"
+      marginLeft="auto"
       flexShrink={0}
       wrapMode="none"
       bg={theme.decrease(props.background)}

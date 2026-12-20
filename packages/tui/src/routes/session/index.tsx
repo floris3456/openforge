@@ -3308,17 +3308,38 @@ function BlockTool(props: BlockToolProps) {
         props.onClick?.()
       }}
     >
-      <Show when={place()} fallback={header()}>
+      {/* A block without a heading carries the tag beside what it shows. */}
+      <Show
+        when={place()}
+        fallback={
+          <>
+            {header()}
+            {props.children}
+          </>
+        }
+      >
         {(machine) => (
-          <box flexDirection="row" gap={1}>
-            <ToolTag machine={machine()} background={background()} />
-            <box flexGrow={1} minWidth={0}>
-              {header()}
+          <Show
+            when={props.path || props.title}
+            fallback={
+              <box flexDirection="row" gap={1}>
+                <ToolTag machine={machine()} background={background()} />
+                <box flexGrow={1} minWidth={0} gap={1}>
+                  {props.children}
+                </box>
+              </box>
+            }
+          >
+            <box flexDirection="row" gap={1}>
+              <ToolTag machine={machine()} background={background()} />
+              <box flexGrow={1} minWidth={0}>
+                {header()}
+              </box>
             </box>
-          </box>
+            {props.children}
+          </Show>
         )}
       </Show>
-      {props.children}
       <Show when={error()}>
         <text fg={props.errorColor ?? theme.text.feedback.error.base}>{error()}</text>
       </Show>

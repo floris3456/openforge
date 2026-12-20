@@ -2934,6 +2934,50 @@ describe("PacerConnection chats", () => {
       }),
   )
 
+  it.effect(
+    "tells CPP at once of a job that comes back or starts after the connect pass, with no step or run end of its chat",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        const [restarted, moved] = yield* Effect.forEach([0, 1], () => chat(h))
+        h.cpp.stated = [
+          { id: 7, ext: PacerSessionID.make(restarted), descendants: [] },
+          { id: 8, ext: PacerSessionID.make(moved), descendants: [] },
+        ]
+        // Connected and its chats counted before the restarted service takes its shell back (20 Dec 2026, 04:04 CET:
+        // a shell running across 0.0.146 -> 0.0.147 came back 3 s after the service started, and its chat told no
+        // `active` for 66 minutes).
+        yield* online(h)
+        yield* settle
+        expect(activities(h, restarted)).toEqual([])
+        const end = yield* Deferred.make<string>()
+        yield* h.jobs.start({
+          id: "sh_back",
+          type: "shell",
+          background: true,
+          recovery: { kind: "shell", sessionID: restarted, shellID: "sh_back", command: "sleep 4000" },
+          run: Deferred.await(end),
+        })
+        yield* until("active for the job taken back", () => activities(h, restarted).length === 1)
+        // A job moved to the background with no call of its chat's ending here counts at once too.
+        const stopMoved = yield* background(h, "sh_moved", {
+          kind: "shell",
+          sessionID: moved,
+          shellID: "sh_moved",
+          command: "bun run dev",
+        })
+        yield* until("active for the job moved", () => activities(h, moved).length === 1)
+        yield* settle
+        expect(activities(h, restarted)).toEqual(["active"])
+        expect(activities(h, moved)).toEqual(["active"])
+        // Its renewal goes on while the job runs.
+        yield* elapse(h, PacerConnection.RENEW_MS)
+        yield* until("renewed", () => activities(h, restarted).length === 2)
+        yield* Deferred.succeed(end, "done")
+        yield* stopMoved
+      }),
+  )
+
   it.effect("tells no inactive for a chat closed with work: CPP ends its activity with its pings", () =>
     Effect.gen(function* () {
       const h = yield* harness()

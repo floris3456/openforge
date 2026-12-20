@@ -6,6 +6,7 @@ import { makeParser } from "effect/encoding/Sse"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import type { Model } from "@opencode/schema/model"
 import { Pacer } from "@opencode/schema/pacer"
+import { Event as JobEvent } from "@opencode/schema/job"
 import type { SessionID } from "@opencode/schema/session-id"
 import { Bus } from "../bus.js"
 import { Job } from "../job.js"
@@ -1728,6 +1729,20 @@ export const layer = Layer.effect(
 
     yield* bus.subscribe(followed).pipe(
       Stream.runForEach((event) => Effect.suspend(() => observe(event) ?? Effect.void)),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    // A background job that starts with no call of its chat ending here (one a restarted service takes back, or one
+    // moved to the background) is counted for its chat at once, its `active` told then, not at its chat's next run end.
+    yield* bus.subscribe([JobEvent.Updated]).pipe(
+      Stream.runForEach((event) =>
+        Effect.sync(() => {
+          if (event.data.info.status !== "running") return
+          const chat = known(event.data.info.sessionID)
+          if (!chat) return
+          chat.count = true
+          mark(chat)
+        }),
+      ),
       Effect.forkScoped({ startImmediately: true }),
     )
 

@@ -378,7 +378,7 @@ const layer = Layer.effect(
           loaded.machines,
           loaded.discovery,
           loaded.builtins,
-          SubagentQuestions.instructions(session, tools),
+          SubagentQuestions.instructions(session),
           loaded.cwd,
           loaded.entries,
           // Last: it changes whenever the user switches agents, so the sources above stay cached.

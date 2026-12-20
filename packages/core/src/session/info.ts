@@ -51,6 +51,7 @@ export function fromRow(row: typeof SessionTable.$inferSelect): SessionSchema.In
     permissions: row.permission ?? undefined,
     revert: row.revert ? decodeRevert(row.revert) : undefined,
     outcome: row.idle_outcome ?? undefined,
+    unsent: row.idle_unsent === 1 ? true : undefined,
     time: {
       created: DateTime.makeUnsafe(row.time_created),
       updated: DateTime.makeUnsafe(row.time_updated),

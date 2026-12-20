@@ -9,12 +9,6 @@ test("Agent.Color preserves configured colors at the public boundary", () => {
   expect(encode("info")).toBe("info")
   expect(encode("custom-color")).toBe("custom-color")
 })
-
-// Workspace spec nested-agents, section 3.1: quiet notes wait at most this many minutes before they wake the chat.
-test("an agent's subagents.digest takes 0 to 1,440 minutes", () => {
-  const decode = Schema.decodeUnknownSync(ConfigAgent.Subagents)
-
-  expect(decode({ digest: 15 })).toEqual({ digest: 15 })
   expect(decode({ digest: 0, max: 8 })).toEqual({ digest: 0, max: 8 })
   expect(() => decode({ digest: 1441 })).toThrow()
   expect(() => decode({ digest: -1 })).toThrow()

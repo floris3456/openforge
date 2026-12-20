@@ -424,8 +424,7 @@ export const layer = (options?: Options) =>
             synthetic: (input) =>
               sessions.synthetic({ ...input, resume: false }).pipe(
                 Effect.tap(() => {
-                  // openforge: a quiet note waits for its chat's next turn (`SubagentNote`).
-                  if (input.resume === false || suspended.has(input.sessionID)) return Effect.void
+                  if (suspended.has(input.sessionID)) return Effect.void
                   if (!state.defer) return wake(input.sessionID)
                   wakes.add(input.sessionID)
                   return Effect.void
@@ -504,16 +503,6 @@ export const layer = (options?: Options) =>
           // already counted.
           if (Option.isSome(openQuestions)) yield* openQuestions.value.restore
           if (rested) yield* continuity.settleRested
-          // openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): last, the quiet notes' digest, and a
-          // subagent owed its finish by a notice that didn't wake it.
-          if (execution.sweepQuiet)
-            yield* execution.sweepQuiet(
-              pending.map((background) =>
-                background.recovery.kind === "subagent"
-                  ? background.recovery.parentSessionID
-                  : background.recovery.sessionID,
-              ),
-            )
         }).pipe(Effect.scoped),
       })
     }),

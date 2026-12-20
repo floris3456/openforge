@@ -30,7 +30,7 @@ const backgroundResult = (sessionID: SessionSchema.ID) => ({
   sessionID,
   status: "running" as const,
   output: [
-    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it finishes, fails or asks for you; an update it sends while its own subagents or jobs still run waits as a quiet note, read at your next turn.`,
+    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it fails, is stopped by the person, or sends you a reply marked for you (done, blocked, a decision or a question); its other replies stay in its own chat.`,
     "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
     "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
     "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.",
@@ -75,7 +75,7 @@ export const Output = Schema.Struct({
 export const description = [
   "Starts an agent in a child session, or sends a follow-up to one you started (sessionID).",
   "A new child starts with fresh context: put everything it needs in the prompt.",
-  "By default the call waits for the child's final answer. With background: true it returns at once, for independent work, and a `<background-result kind=\"subagent\">` message comes when the child finishes, fails or asks for you; updates it sends meanwhile wait as quiet notes. Don't sleep or poll for it.",
+  "By default the call waits for the child's final answer. With background: true it returns at once, for independent work, and a `<background-result kind=\"subagent\">` message comes when the child fails, is stopped by the person, or sends a reply marked for you (done, blocked, a decision or a question); its other replies stay in its own chat. Don't sleep or poll for it.",
   "A follow-up to a running child joins its run.",
 ].join("\n")
 

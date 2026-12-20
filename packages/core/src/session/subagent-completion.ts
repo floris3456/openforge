@@ -3,7 +3,7 @@ export * as SubagentCompletion from "./subagent-completion.js"
 import { Effect } from "effect"
 import { BackgroundResult } from "./background-result.js"
 import type { Job } from "../job.js"
-import { SubagentNote } from "./execution/subagent-note.js"
+import { SubagentReply } from "./execution/subagent-reply.js"
 import type { SessionBackground } from "./background.js"
 import type { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
@@ -20,8 +20,6 @@ export interface SyntheticSession<E = never> {
     readonly text: string
     readonly description?: string
     readonly metadata?: SessionSchema.Metadata
-    /** openforge: false for a quiet note, admitted without waking its chat (`SubagentNote`). */
-    readonly resume?: boolean
   }) => Effect.Effect<unknown, E>
 }
 
@@ -83,23 +81,16 @@ export const deliver = Effect.fnUntraced(function* <E>(
         : (input.output ?? input.error ?? "Subagent cancelled")
   // Older rows lack the snapshot. Replay their recorded job status and preserve the full report body.
   const state = input.status === "completed" && recovery.outstanding?.length ? "running" : input.status
-  // openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): a turn that asked for its parent opens with
-  // the questions and wakes it.
-  const asks = recovery.asks ?? []
-  const answer = recovery.note ? SubagentNote.text(recovery.agent, recovery.note, input.status, body) : body
+  // openforge (workspace spec `docs/specs/replies-to-parent.md`): a headed reply shows its header once, on its line.
   const formatted = formatBody(
-    asks.length > 0 ? `${asks.map((question) => `${recovery.agent} asks: ${question}`).join("\n")}\n\n${answer}` : answer,
+    recovery.reply ? SubagentReply.parse(body).text : body,
     recovery.childSessionID,
     recovery.outstanding,
   )
   yield* sessions.synthetic({
     ...(input.notificationID ? { id: input.notificationID } : {}),
     sessionID: recovery.parentSessionID,
-    description: recovery.note
-      ? SubagentNote.description(recovery.description, recovery.note)
-      : asks.length > 0
-        ? `${recovery.description}: asks for you`
-        : recovery.description,
+    description: SubagentReply.description(recovery.description, recovery.reply),
     text: BackgroundResult.render(
       `kind="subagent" sessionID="${recovery.childSessionID}" state="${state}" description="${recovery.description}"`,
       formatted,
@@ -109,11 +100,8 @@ export const deliver = Effect.fnUntraced(function* <E>(
       childID: recovery.childSessionID,
       agent: recovery.agent,
       state: input.status,
-      // `quietLine`: read under the quiet updates' line (`quietOpenings`), which notes stored before it never were.
-      ...(recovery.note ? { quiet: recovery.note.kind, quietLine: true } : {}),
-      ...(asks.length > 0 ? { asks: asks.join("\n") } : {}),
+      ...(recovery.reply ? { reply: recovery.reply } : {}),
     },
-    ...(recovery.note ? { resume: false } : {}),
   })
   if (input.notificationID) yield* jobs.completeBackground(input.notificationID)
 })

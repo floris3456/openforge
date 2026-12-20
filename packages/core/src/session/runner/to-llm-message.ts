@@ -255,7 +255,6 @@ function toLLMMessage(
   message: SessionMessage.Info,
   model: Model.Ref,
   providerMetadataKey: string,
-  opening?: string,
 ): Message[] {
   switch (message.type) {
     case "agent-switched":
@@ -286,14 +285,12 @@ function toLLMMessage(
         }),
       ]
     case "synthetic": {
-      // openforge: the digest's line opens the notes it woke the chat for, and is no message of its own.
-      if (message.metadata?.quiet === "digest") return []
       const text = message.reminder ? systemReminder(message.text) : message.text
       return [
         Message.make({
           id: message.id,
           role: "user",
-          content: opening === undefined ? text : `${opening}\n\n${text}`,
+          content: text,
         }),
       ]
     }
@@ -379,31 +376,9 @@ const withPastes = (message: SessionMessage.User) =>
       )
     : message.text
 
-/**
- * openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): the line that opens each run of quiet notes a
- * turn took in together, by the id of the run's first note. A run the digest woke the chat for says so. Only notes
- * stored with `metadata.quietLine` take part: a quiet note an earlier release stored (the person's talk, a hand-in)
- * reaches the model as that release sent it, so a warm chat's history keeps its bytes across the upgrade.
- */
-export const quietOpenings = (messages: readonly SessionMessage.Info[]) => {
-  const openings = new Map<SessionMessage.ID, string>()
-  const quiet = (message: SessionMessage.Info | undefined) =>
-    message?.type === "synthetic" && message.metadata?.quietLine === true
-  messages.forEach((message, index) => {
-    if (!quiet(message) || quiet(messages[index - 1])) return
-    const end = messages.findIndex((next, at) => at > index && !quiet(next))
-    const run = messages.slice(index, end === -1 ? undefined : end)
-    const digest = run.find((item) => item.type === "synthetic" && item.metadata?.quiet === "digest")
-    const waited = digest?.type === "synthetic" ? ` (${digest.text})` : ""
-    openings.set(message.id, `Quiet updates from your subagents, oldest first${waited}:`)
-  })
-  return openings
-}
-
 /** Translate projected Session history into canonical @opencode/ai context. */
 export const toLLMMessages = (
   messages: readonly SessionMessage.Info[],
   model: Model.Ref,
   providerMetadataKey: string = model.providerID,
-  openings: ReadonlyMap<SessionMessage.ID, string> = quietOpenings(messages),
-) => messages.flatMap((message) => toLLMMessage(message, model, providerMetadataKey, openings.get(message.id)))
+) => messages.flatMap((message) => toLLMMessage(message, model, providerMetadataKey))

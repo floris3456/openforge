@@ -19,7 +19,6 @@ import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SubagentReport } from "@opencode/core/session/execution/subagent-report"
-import { SubagentNote } from "@opencode/core/session/execution/subagent-note"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionMessage } from "@opencode/core/session/message"
@@ -709,9 +708,9 @@ describe("SubagentReport outbox", () => {
   )
 })
 
-// Workspace spec nested-agents, section 3: a turn the person started in a subagent's chat, or one that ended handing work
-// to the person, reaches the parent as a quiet note, admitted without waking it; any other turn's answer wakes it.
-describe("SubagentReport quiet notes", () => {
+// Workspace spec `docs/specs/replies-to-parent.md`: a turn's reply reaches the parent, and wakes it, only when it opens
+// with a header; any other reply stays in the subagent's chat, its job settled all the same.
+describe("SubagentReport headers", () => {
   /** Settles `child`'s turn since seq 100, `job` bound when given, and answers what the parent got and whether woken. */
   const settle = (
     parent: SessionID,
@@ -732,7 +731,6 @@ describe("SubagentReport quiet notes", () => {
         inbox,
         draining: Effect.succeed(new Set()),
         wake: (sessionID) => Effect.sync(() => void wakes.push(sessionID)),
-        note: SubagentNote.make(database.db),
       })
       if (job)
         yield* jobs.start({
@@ -767,13 +765,25 @@ describe("SubagentReport quiet notes", () => {
       return { database, parent, child }
     })
 
-  it.effect("a turn the person started gives the parent a quiet note, and the parent stays idle", () =>
+  it.effect("a reply without a header reaches no one, also when the person started the turn or the parent's job ran it", () =>
     Effect.gen(function* () {
-      const { database, parent, child } = yield* seed("person")
-      yield* seedMessage(database, child, 101, user("msg_person_1", "Make the door red"))
+      const { database, parent, child } = yield* seed("plain")
+      yield* seedMessage(database, child, 101, user("msg_plain_person", "Make the door red"))
       yield* seedAssistant(database, child, 102, "The door is red now.")
-      const result = yield* settle(parent, child)
-      expect(result.wakes).toEqual([])
+      expect(yield* settle(parent, child)).toEqual({ wakes: [], inbox: [] })
+
+      const other = yield* seed("plain_job")
+      yield* seedAssistant(other.database, other.child, 101, "Handed in.")
+      expect(yield* settle(other.parent, other.child, "background")).toEqual({ wakes: [], inbox: [] })
+    }),
+  )
+
+  it.effect("a headed reply wakes the parent, its line naming the header and its text without it", () =>
+    Effect.gen(function* () {
+      const { database, parent, child } = yield* seed("headed")
+      yield* seedAssistant(database, child, 101, "[parent: question] Oak or pine for the door?")
+      const result = yield* settle(parent, child, "background")
+      expect(result.wakes).toEqual([parent])
       expect(result.inbox).toMatchObject([
         {
           type: "synthetic",
@@ -781,114 +791,31 @@ describe("SubagentReport quiet notes", () => {
           payload: {
             text: [
               `<background-result kind="subagent" sessionID="${child}" state="completed" description="Scene lead">`,
-              "The person wrote to lead: Make the door red. It answered: The door is red now.",
+              "Oak or pine for the door?",
               "</background-result>",
             ].join("\n"),
-            description: "Scene lead: the person wrote to it",
-            metadata: { source: "subagent", childID: child, agent: "lead", state: "completed", quiet: "person" },
+            description: "Scene lead · question",
+            metadata: { source: "subagent", childID: child, agent: "lead", state: "completed", reply: "question" },
           },
         },
       ])
     }),
   )
 
-  it.effect("a turn ending in a hand-in to the person is quiet too, also when the parent's job ran it", () =>
+  it.effect("a failure reaches the parent without a header; its parent's stop doesn't", () =>
     Effect.gen(function* () {
-      const { database, parent, child } = yield* seed("handed")
-      yield* seedMessage(database, child, 101, synthetic("msg_handed_news", "The board's news for this chat"))
-      yield* seedMessage(
-        database,
-        child,
-        102,
-        taskCall(
-          "msg_handed_call",
-          { id: "t1", state: "review" },
-          "Task t1 is in review. It waits for the person to accept it; nothing more to call.",
-        ),
-      )
-      yield* seedAssistant(database, child, 103, "Handed in.")
-      const result = yield* settle(parent, child)
-      expect(result.wakes).toEqual([])
-      expect(result.inbox).toMatchObject([
-        {
-          type: "synthetic",
-          payload: {
-            text: expect.stringContaining("\nlead handed in task t1 and waits for the person.\n"),
-            description: "Scene lead: waits for the person",
-            metadata: { quiet: "handed" },
-          },
-        },
-      ])
+      const failed = yield* seed("failed")
+      const result = yield* settle(failed.parent, failed.child, "background", {
+        type: "failed",
+        error: { message: "Disconnected" },
+      })
+      expect(result.wakes).toEqual([failed.parent])
+      expect(result.inbox).toMatchObject([{ payload: { description: "Scene lead", metadata: { state: "error" } } }])
 
-      const other = yield* seed("handed_job")
-      yield* seedMessage(other.database, other.child, 101, user("msg_handed_job_prompt", "Hand it in"))
-      yield* seedMessage(
-        other.database,
-        other.child,
-        102,
-        taskCall(
-          "msg_handed_job_call",
-          { id: "t2", state: "review" },
-          "It waits for the person to accept it; nothing more to call.",
-        ),
-      )
-      const job = yield* settle(other.parent, other.child, "background")
-      expect(job.wakes).toEqual([])
-      expect(text(job.inbox[0])).toContain("lead handed in task t2 and waits for the person.")
-    }),
-  )
-
-  it.effect("a follow-up's answer wakes the parent, as does a turn news started, as today", () =>
-    Effect.gen(function* () {
-      // The parent's follow-up is a user message too, but its job is bound: not the person's.
-      const followed = yield* seed("follow")
-      yield* seedMessage(followed.database, followed.child, 101, user("msg_follow_prompt", "Now the window"))
-      yield* seedMessage(
-        followed.database,
-        followed.child,
-        102,
-        taskCall(
-          "msg_follow_call",
-          { id: "t3", state: "review" },
-          "It waits for the lead that gave it (your parent chat) to accept it; nothing more to call.",
-        ),
-      )
-      yield* seedAssistant(followed.database, followed.child, 103, "The window is done.")
-      const job = yield* settle(followed.parent, followed.child, "background")
-      expect(job.wakes).toEqual([followed.parent])
-      expect(job.inbox).toMatchObject([
-        { payload: { text: expect.stringContaining("The window is done."), metadata: { source: "subagent" } } },
-      ])
-      expect((job.inbox[0]?.type === "synthetic" && job.inbox[0].payload.metadata) || {}).not.toHaveProperty("quiet")
-
-      const news = yield* seed("news")
-      yield* seedMessage(news.database, news.child, 101, synthetic("msg_news_item", "The board's news for this chat"))
-      yield* seedAssistant(news.database, news.child, 102, "Went on with it.")
-      expect((yield* settle(news.parent, news.child)).wakes).toEqual([news.parent])
-    }),
-  )
-
-  // Section 3.1: the first row of the table that fits decides, and a failure comes before a hand-in.
-  it.effect("a failed turn wakes the parent, also when its last task call handed work in", () =>
-    Effect.gen(function* () {
-      const { database, parent, child } = yield* seed("handed_failed")
-      yield* seedMessage(database, child, 101, synthetic("msg_handed_failed_news", "The board's news for this chat"))
-      yield* seedMessage(
-        database,
-        child,
-        102,
-        taskCall(
-          "msg_handed_failed_call",
-          { id: "t4", state: "review" },
-          "It waits for the person to accept it; nothing more to call.",
-        ),
-      )
-      const result = yield* settle(parent, child, undefined, { type: "failed", error: { message: "Disconnected" } })
-      expect(result.wakes).toEqual([parent])
-      expect(text(result.inbox[0])).toContain('state="error"')
-      expect((result.inbox[0]?.type === "synthetic" && result.inbox[0].payload.metadata) || {}).not.toHaveProperty(
-        "quiet",
-      )
+      const stopped = yield* seed("stopped")
+      expect(
+        yield* settle(stopped.parent, stopped.child, "background", { type: "interrupted", reason: "user", parent: true }),
+      ).toEqual({ wakes: [], inbox: [] })
     }),
   )
 })
@@ -1023,35 +950,6 @@ function user(id: string, text: string) {
     type: "user",
     text,
     time: { created: DateTime.makeUnsafe(0) },
-  })
-}
-
-function synthetic(id: string, text: string) {
-  return SessionMessage.Synthetic.make({
-    id: SessionMessage.ID.make(id),
-    type: "synthetic",
-    text,
-    time: { created: DateTime.makeUnsafe(0) },
-  })
-}
-
-/** An assistant step whose one part is a completed call of the task tool answering `answer`. */
-function taskCall(id: string, input: Record<string, unknown>, answer: string) {
-  return SessionMessage.Assistant.make({
-    id: SessionMessage.ID.make(id),
-    type: "assistant",
-    agent: Agent.ID.make("lead"),
-    model: { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") },
-    content: [
-      SessionMessage.AssistantTool.make({
-        type: "tool",
-        id: `call_${id}`,
-        name: "task",
-        state: { status: "completed", input, content: [{ type: "text", text: answer }] },
-        time: { created: DateTime.makeUnsafe(0), completed: DateTime.makeUnsafe(1) },
-      }),
-    ],
-    time: { created: DateTime.makeUnsafe(0), completed: DateTime.makeUnsafe(1) },
   })
 }
 

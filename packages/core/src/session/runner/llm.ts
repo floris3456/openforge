@@ -143,13 +143,7 @@ const layer = Layer.effect(
               const pending = yield* inbox.serialized(
                 sessionID,
                 Effect.gen(function* () {
-                  // openforge: at a turn's end quiet notes alone never take a step (`SessionInbox.plan`).
-                  const next = yield* SessionInbox.boundary(
-                    db,
-                    sessionID,
-                    reach(at, entering, promotable),
-                    at._tag === "BetweenTurns",
-                  )
+                  const next = yield* SessionInbox.boundary(db, sessionID, reach(at, entering, promotable))
                   if (next._tag !== "Control") return next
                   const item = next.item
                   if (item.type === "compaction")
@@ -250,8 +244,7 @@ const layer = Layer.effect(
                     ),
                   ),
                 )
-                // openforge: what the hook admitted takes a step, quiet notes alone don't (`SessionInbox.plan`).
-                if ((yield* SessionInbox.boundary(db, sessionID, "input", true))._tag === "Empty")
+                if ((yield* SessionInbox.boundary(db, sessionID, "input"))._tag === "Empty")
                   return DrainResult.Complete()
                 continue
               }

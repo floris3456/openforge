@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "33ce2603-9412-42cc-9e10-ff407b298300",
-  "prevIds": ["0c7c6ae0-01e7-47e1-94b9-cec976b8d7ad"],
+  "id": "81742aad-e55f-429d-85b8-5b0c2cc0e50b",
+  "prevIds": ["33ce2603-9412-42cc-9e10-ff407b298300"],
   "ddl": [
     {
       "name": "memory_held",
@@ -73,11 +73,11 @@
       "entityType": "tables"
     },
     {
-      "name": "session_media_cleared",
+      "name": "machine",
       "entityType": "tables"
     },
     {
-      "name": "machine",
+      "name": "session_media_cleared",
       "entityType": "tables"
     },
     {
@@ -1406,26 +1406,6 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
-      "name": "session_id",
-      "entityType": "columns",
-      "table": "session_media_cleared"
-    },
-    {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "time_updated",
-      "entityType": "columns",
-      "table": "session_media_cleared"
-    },
-    {
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
       "name": "id",
       "entityType": "columns",
       "table": "machine"
@@ -1449,6 +1429,26 @@
       "name": "time_created",
       "entityType": "columns",
       "table": "machine"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "session_media_cleared"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_updated",
+      "entityType": "columns",
+      "table": "session_media_cleared"
     },
     {
       "type": "text",
@@ -2496,6 +2496,16 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "idle_unsent",
+      "entityType": "columns",
+      "table": "session_v2"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "time_compacting",
       "entityType": "columns",
       "table": "session_v2"
@@ -3075,17 +3085,17 @@
       "entityType": "pks"
     },
     {
-      "columns": ["session_id"],
-      "nameExplicit": false,
-      "name": "session_media_cleared_pk",
-      "table": "session_media_cleared",
-      "entityType": "pks"
-    },
-    {
       "columns": ["id"],
       "nameExplicit": false,
       "name": "machine_pk",
       "table": "machine",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["session_id"],
+      "nameExplicit": false,
+      "name": "session_media_cleared_pk",
+      "table": "session_media_cleared",
       "entityType": "pks"
     },
     {

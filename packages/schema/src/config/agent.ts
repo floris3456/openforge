@@ -27,10 +27,6 @@ export const Subagents = Schema.Struct({
     description:
       "Whether this agent's chat judges the review rounds its subagents hand in. With `false` (a planner over leads), CLIProxyPacer gives such a round to the nearest chat above it that judges, or to the person, and never holds this chat's follow-ups to a subagent for one. Without one, it judges",
   }),
-  digest: NonNegativeInt.check(Schema.isLessThanOrEqualTo(1440)).pipe(optional).annotate({
-    description:
-      "Minutes a quiet note from a subagent (an update while its own work still runs, the person's talk with it, a hand-in) waits unread before it wakes this agent's chat, all of them at once. 0 wakes it at each update. Without one, 15",
-  }),
 }).annotate({ identifier: "Config.Agent.Subagents" })
 
 export class Info extends Schema.Class<Info>("Config.Agent")({

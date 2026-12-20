@@ -541,8 +541,6 @@ export type Prompt = {
   readonly id: SessionMessage.ID
   readonly type: "user" | "synthetic"
   readonly delivery: Delivery
-  /** openforge: a subagent's quiet note (`SubagentNote`), which never makes a turn take one more step. */
-  readonly quiet?: true
   /**
    * openforge: the person's enter or leave (`Session.enter`, `Session.leave`): the place his message takes the chat to,
    * home when `inside` is absent. It changes as the message is delivered, so what the new place brings comes after it.
@@ -587,18 +585,8 @@ export type Boundary =
  * compaction ahead of every steered prompt before the first steered move, otherwise the steered
  * prompts up to the first steered control. With no steers, the queue head goes alone, if the
  * reach allows its kind.
- *
- * openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): `held`, at a turn's end, keeps quiet notes
- * waiting when nothing else would take a step; they go with whatever does.
  */
-export function plan(pending: ReadonlyArray<Promotion>, reach: Reach, held = false): Boundary {
-  if (held && pending.some(isQuiet)) {
-    const next = plan(
-      pending.filter((item) => !isQuiet(item)),
-      reach,
-    )
-    if (next._tag === "Empty" || next._tag === "Parked") return next
-  }
+export function plan(pending: ReadonlyArray<Promotion>, reach: Reach): Boundary {
   const steers = pending.filter((item) => item.delivery === "steer")
   const prompts = Array.takeWhile(steers, isPrompt)
   const control = steers.find(isControl)
@@ -615,18 +603,15 @@ export function plan(pending: ReadonlyArray<Promotion>, reach: Reach, held = fal
 
 const isPrompt = (item: Promotion): item is Prompt => item.type === "user" || item.type === "synthetic"
 
-const isQuiet = (item: Promotion) => isPrompt(item) && item.quiet === true
-
 const isControl = (item: Promotion): item is Control => item.type === "compaction" || item.type === "move"
 
-/** Reads the pending inbox and plans its next boundary; `held` keeps quiet notes waiting at a turn's end (`plan`). */
+/** Reads the pending inbox and plans its next boundary. */
 export const boundary = Effect.fn("SessionInbox.boundary")(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   reach: Reach,
-  held = false,
 ) {
-  return plan(yield* pending(db, sessionID), reach, held)
+  return plan(yield* pending(db, sessionID), reach)
 })
 
 /** Which pending rows count: "input" means any item in either delivery mode. */
@@ -762,8 +747,6 @@ const promotion = (
   if (row.type === "move") return { id: row.id, type: "move", delivery: row.delivery, payload: decodeMove(row.payload) }
   if (row.type === "compaction")
     return { id: row.id, type: "compaction", delivery: row.delivery, payload: decodeCompaction(row.payload) }
-  if (row.type === "synthetic" && "metadata" in row.payload && row.payload.metadata?.quiet !== undefined)
-    return { id: row.id, type: row.type, delivery: row.delivery, quiet: true }
   const place =
     row.type === "user" && "metadata" in row.payload && row.payload.metadata?.[PLACE] !== undefined
       ? Option.getOrUndefined(decodePlace(row.payload.metadata[PLACE]))

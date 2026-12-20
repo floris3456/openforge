@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
 import { diffImageFixture } from "../fixture/diff-image"
-import { imageTerminal, renderWithImages, until } from "../fixture/image"
+import { imageTerminal, renderWithImages, transmitted, until } from "../fixture/image"
 import { pictureLocation, pictureParagraph, separatePictures } from "../../src/image/reply"
 import { ReplyMarkdown } from "../../src/image/reply-markdown"
 import { useTheme, useThemes } from "../../src/context/theme"
@@ -98,6 +98,9 @@ test("a reply's local picture shows as its line and opens on a click; a missing 
     const column = frame.split("\n")[row]!.indexOf("[Image")
     await app.mockMouse.click(column + 2, row)
     await until(app, () => app.captureCharFrame().includes("1 of 1 · 96×48"))
+    // Inside tmux with a terminal that shows them, the viewer draws the picture with Kitty graphics: its 96×48 pixels as they are, padded to whole cells (99×60).
+    await until(app, () => transmitted(terminal.sent).length === 1)
+    expect(transmitted(terminal.sent)[0]!.keys).toMatchObject({ s: "99", v: "60" })
   } finally {
     app.renderer.destroy()
   }

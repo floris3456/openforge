@@ -47,7 +47,11 @@ export const load = async (
       }),
     subscribe: () => Stream.never,
   } as unknown as Bus.Interface
-  const client = Layer.effect(SqlClient.SqlClient, makeClient(connection, execute)).pipe(
+  // A run may touch the connection only while it runs: one whose transaction waits is declined and goes on alone, and
+  // its later statements, the ROLLBACK or COMMIT of its transaction among them, would land in another transaction on
+  // this connection. Refused, they end it.
+  const gate = { open: false }
+  const client = Layer.effect(SqlClient.SqlClient, makeClient(connection, execute, gate)).pipe(
     Layer.provide(Reactivity.layer),
   )
   const database = Layer.effect(
@@ -77,6 +81,7 @@ export const load = async (
         ...(call.metadata ? { metadata: call.metadata } : {}),
         data: Schema.decodeUnknownSync(definition.data)(call.data),
       } as Event.Payload
+      gate.open = true
       const exit = runtime.runSyncExit(
         db
           .transaction(
@@ -95,6 +100,7 @@ export const load = async (
           )
           .pipe(Effect.catchIf(isSqlError, Effect.die)),
       )
+      gate.open = false
       // A transaction that suspended would let the thread's next message run inside it: it is undone at once.
       if (connection.inTransaction) connection.run("ROLLBACK")
       if (Exit.isSuccess(exit)) return [[exit.value!.seq], false]
@@ -107,17 +113,20 @@ export const load = async (
 const makeClient = (
   connection: SqliteDatabase,
   execute: (sql: string, params: ReadonlyArray<unknown>, flags: number) => Array<unknown>,
+  gate: { readonly open: boolean },
 ) =>
   Effect.gen(function* () {
     const run = (sql: string, params: ReadonlyArray<unknown>, values: boolean, operation: string) =>
       Effect.withFiber<Array<any>, SqlError>((fiber) =>
         Effect.try({
-          try: () =>
-            execute(
+          try: () => {
+            if (!gate.open) throw new Error("a declined event's run touched the store after it was declined")
+            return execute(
               sql,
               params,
               (values ? VALUES : 0) | (Context.get(fiber.context, SqlClient.SafeIntegers) ? SAFE_INTEGERS : 0),
-            ) as Array<any>,
+            ) as Array<any>
+          },
           catch: (cause) =>
             new SqlError({ reason: classifySqliteError(cause, { message: "Failed to execute statement", operation }) }),
         }),

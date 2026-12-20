@@ -284,15 +284,20 @@ const layer = (options?: PersistentPty.Options) =>
           )
         })
 
-      /** The machine a chat works on, or undefined for the service's own computer. */
-      const machineOf = (sessionID: Session.ID) =>
-        sessions
-          .get(sessionID)
-          .pipe(
-            Effect.map((session) =>
-              session ? MachinePlacePath.parse(session.location.directory)?.machine : undefined,
-            ),
-          )
+      /**
+       * The machine a chat works on and the folder there: the one it entered (workspace spec
+       * `docs/specs/enter-remote-folder.md`), or its Location's; undefined for the service's own computer.
+       */
+      const placeOf = (sessionID: Session.ID) =>
+        sessions.get(sessionID).pipe(
+          Effect.map((session) => {
+            if (!session) return undefined
+            if (session.inside) return { machine: session.inside.machine, folder: session.inside.folder as string }
+            const named = MachinePlacePath.parse(session.location.directory)
+            return named ? { machine: named.machine, folder: named.path } : undefined
+          }),
+        )
+      const machineOf = (sessionID: Session.ID) => placeOf(sessionID).pipe(Effect.map((place) => place?.machine))
 
       /** Runs `use` on the terminal's computer, with the id it has there, and names what it gives as clients do. */
       const byID = <A, E>(
@@ -322,19 +327,28 @@ const layer = (options?: PersistentPty.Options) =>
               )
               return [...own, ...others.flat()]
             }
+            // A chat's terminals on every computer: one opened inside a folder stays open after it leaves.
             const machine = yield* machineOf(sessionID)
-            if (!machine) return yield* local.list(sessionID)
-            const terminals = yield* (yield* on(machine)).list(sessionID)
-            return terminals.map((terminal) => outerInfo(machine, terminal))
+            if (machine) yield* on(machine)
+            const own = yield* local.list(sessionID)
+            const others = yield* Effect.forEach([...machines], ([name, service]) =>
+              service.list(sessionID).pipe(
+                Effect.map((terminals) => terminals.map((terminal) => outerInfo(name, terminal))),
+                Effect.orElseSucceed(() => []),
+              ),
+            )
+            return [...own, ...others.flat()]
           }),
         get: (id) => byID(id, (service, id) => service.get(id), outerInfo),
         create: (sessionID, input) =>
           Effect.gen(function* () {
-            const machine = yield* machineOf(sessionID)
-            if (!machine) return yield* local.create(sessionID, input)
-            // A client names the chat's folder as it knows it, on the machine (`devbox:/root/x`).
+            // A client names a folder on a machine as it knows it (`devbox:/root/x`); without one, a terminal opens
+            // where the chat is: inside the folder it entered, or at home.
             const named = input.cwd === undefined ? undefined : MachinePlacePath.parse(input.cwd)
-            const cwd = named ? named.path : input.cwd
+            const place = yield* placeOf(sessionID)
+            const machine = named?.machine ?? (input.cwd === undefined ? place?.machine : undefined)
+            if (!machine) return yield* local.create(sessionID, input)
+            const cwd = named ? named.path : place?.folder
             const terminal = yield* (yield* on(machine)).create(sessionID, { ...input, cwd })
             return outerInfo(machine, terminal)
           }),

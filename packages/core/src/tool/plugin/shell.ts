@@ -68,7 +68,9 @@ const sandboxDescription = (confinement: ShellWrap.Confinement) => {
   if (confinement.type === "refused")
     return [
       `This machine can't sandbox commands: ${confinement.reason}.`,
-      `The config requires the sandbox, so to run a command, ${leave}`,
+      confinement.sealed
+        ? "This chat's commands run only in the sandbox, so none can run here."
+        : `The config requires the sandbox, so to run a command, ${leave}`,
     ]
   const places =
     confinement.mode === "write"
@@ -77,7 +79,9 @@ const sandboxDescription = (confinement: ShellWrap.Confinement) => {
   return [
     `Commands run in a sandbox that lets them write only to ${places}${confinement.network ? "" : ", and gives them no network"}.`,
     "When a sandboxed command fails, its result says where it may write.",
-    `If the sandbox stopped a command that has to ${confinement.network ? "write elsewhere" : "write elsewhere or use the network"}, ${leave}`,
+    confinement.sealed
+      ? "This chat's commands can't leave the sandbox."
+      : `If the sandbox stopped a command that has to ${confinement.network ? "write elsewhere" : "write elsewhere or use the network"}, ${leave}`,
   ]
 }
 
@@ -417,8 +421,11 @@ export const Plugin = {
         (request) => permission.assert({ ...request, ...Permission.invocation(context) }),
         { discard: true },
       )
-      // Leaving a sandbox needs the permission; with none to leave there is nothing to ask.
-      if (unsandboxed && (yield* shell.confinement(context.agent)).type !== "none")
+      // Leaving a sandbox needs the permission; with none to leave there is nothing to ask, and a sealed one can't be left.
+      const confinement = unsandboxed ? yield* shell.confinement(context.agent) : undefined
+      if (confinement?.sealed)
+        return yield* new ToolFailure({ message: "This chat's commands can't leave the sandbox: run it without `sandbox: false`." })
+      if (confinement && confinement.type !== "none")
         yield* permission.assert({
           action: Sandbox.permission,
           resources: [invocation.command],
@@ -695,7 +702,7 @@ export const Plugin = {
         tool.description = description(ShellSelect.name(yield* compatibleShell), false, confinement)
         // With no sandbox to leave, the model is not offered the way out.
         const properties = tool.input.properties
-        if (confinement.type === "none" && typeof properties === "object" && properties !== null)
+        if ((confinement.type === "none" || confinement.sealed) && typeof properties === "object" && properties !== null)
           tool.input = {
             ...tool.input,
             properties: Object.fromEntries(Object.entries(properties).filter(([key]) => key !== "sandbox")),

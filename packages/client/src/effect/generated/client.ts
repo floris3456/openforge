@@ -962,7 +962,10 @@ const EndpointExperimentalSessionSnooze =
 
 const EndpointExperimentalSessionEnter = (raw: RawClient["server.session"]) => (input: ExperimentalSessionEnterInput) =>
   preserveEffect<ExperimentalSessionEnterOutput>()(
-    raw["session.enter"]({ params: { sessionID: input["sessionID"] }, payload: { folder: input["folder"] } }).pipe(
+    raw["session.enter"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { folder: input["folder"], resume: input["resume"] },
+    }).pipe(
       Effect.mapError(mapClientError),
       Effect.map((value) => value.data),
     ),

@@ -48,8 +48,9 @@ async function launch(options: { enter?: string; failEnters?: number } = {}) {
         return json({ data: sessionInfo(record) })
       }
       if (/^\/api\/experimental\/session\/[^/]+\/enter$/.test(url.pathname)) {
-        const body: { folder: string } = await request.json()
-        calls.push(`enter ${body.folder}`)
+        const body: { folder: string; resume?: boolean } = await request.json()
+        // It waits for the first message, so the chat answers both at once.
+        calls.push(`enter ${body.folder}${body.resume === false ? "" : " (answered alone)"}`)
         if (failures > 0) {
           failures--
           return json({ _tag: "ServiceUnavailableError", message: "devbox can't be reached" }, { status: 503 })

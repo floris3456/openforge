@@ -484,7 +484,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.enter",
         Effect.fn(function* (ctx) {
           const data = yield* session
-            .enter({ sessionID: ctx.params.sessionID, folder: ctx.payload.folder })
+            .enter({ sessionID: ctx.params.sessionID, folder: ctx.payload.folder, resume: ctx.payload.resume })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Session.EnterRefusedError", (error) =>

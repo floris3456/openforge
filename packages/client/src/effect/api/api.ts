@@ -596,7 +596,11 @@ export type ExperimentalSessionSnoozeOperation<E = never> = (
   input: ExperimentalSessionSnoozeInput,
 ) => Effect.Effect<ExperimentalSessionSnoozeOutput, E>
 
-export type ExperimentalSessionEnterInput = { readonly sessionID: Session.ID; readonly folder: string }
+export type ExperimentalSessionEnterInput = {
+  readonly sessionID: Session.ID
+  readonly folder: string
+  readonly resume?: boolean | undefined
+}
 export type ExperimentalSessionEnterOutput = {
   readonly inside: {
     readonly machine: string

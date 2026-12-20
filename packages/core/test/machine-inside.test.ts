@@ -50,7 +50,9 @@ beforeAll(async () => {
   scratch = await tmpdir()
   worker = await TestMachine.workerScript(scratch.path)
   rg = await TestMachine.ripgrep()
-  await machine.sh(["set -e", "mkdir -p /tmp/chat/src", "printf 'print(\"hello\")\\n' > /tmp/chat/src/greet.py"].join("\n"))
+  await machine.sh(
+    ["set -e", "mkdir -p /tmp/chat/src", "printf 'print(\"hello\")\\n' > /tmp/chat/src/greet.py"].join("\n"),
+  )
 }, 120_000)
 
 afterAll(async () => {
@@ -266,6 +268,30 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
   )
 
   it.live(
+    "a chat started on a folder enters with its first message and answers once",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        yield* addBox("box", machine!.command)
+        const { session } = yield* homeChat("Started on the box")
+        // As `openforge box:/tmp/chat` starts it: the enter waits for the person's first message.
+        yield* sessions.enter({ sessionID: session.id, folder: "box:/tmp/chat", resume: false })
+        // The person may take his time over that message: nothing answers the enter meanwhile.
+        yield* sessions.wait(session.id).pipe(Effect.timeout("60 seconds"))
+        yield* sessions.prompt({ sessionID: session.id, text: "First words" })
+        yield* sessions.wait(session.id).pipe(Effect.timeout("60 seconds"))
+        const messages = yield* sessions.messages({ sessionID: session.id })
+        expect(
+          messages.flatMap((message) =>
+            message.type === "user" ? [message.text.split("\n")[0]] : message.type === "assistant" ? ["reply"] : [],
+          ),
+        ).toEqual(["reply", "First words", "/enter box:/tmp/chat"])
+        expect(yield* sessions.place(session.id)).toEqual({ machine: "box", folder: AbsolutePath.make("/tmp/chat") })
+      }).pipe(Effect.provide(services())),
+    180_000,
+  )
+
+  it.live(
     "a background command started inside runs on after leave and its end reaches the chat at home",
     () =>
       Effect.gen(function* () {
@@ -336,7 +362,10 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
         yield* Effect.promise(() => other.sh("mkdir -p /tmp/chat"))
         yield* addBox("gone", other.command)
         const { home, session } = yield* homeChat("Machine goes away")
-        yield* test.push(TestLLM.toolCall("call-enter", "enter", { folder: "gone:/tmp/chat" }), TestLLM.text("In", "done"))
+        yield* test.push(
+          TestLLM.toolCall("call-enter", "enter", { folder: "gone:/tmp/chat" }),
+          TestLLM.text("In", "done"),
+        )
         yield* sessions.prompt({ sessionID: session.id, text: "Go in" })
         yield* sessions.wait(session.id).pipe(Effect.timeout("60 seconds"))
 
@@ -363,4 +392,3 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
     240_000,
   )
 })
-

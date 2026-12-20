@@ -1387,12 +1387,14 @@ export function Prompt(props: PromptProps) {
             await client.api.session.environment({ sessionID: created.id, variables: terminalEnvironment.variables })
           }
           // A folder named before the chat started (`openforge devbox:/path`, or /enter at the home view): the chat
-          // enters it ahead of the first message, so that message is read inside.
+          // enters it with the first message, which is read inside, and answers both at once.
           if (entering !== undefined) {
-            await client.api.experimental.session.enter({ sessionID: created.id, folder: entering }).catch((error) => {
-              args.restoreEnter(entering)
-              throw new Error(`Couldn't enter ${entering}: ${errorMessage(error)}`, { cause: error })
-            })
+            await client.api.experimental.session
+              .enter({ sessionID: created.id, folder: entering, resume: false })
+              .catch((error) => {
+                args.restoreEnter(entering)
+                throw new Error(`Couldn't enter ${entering}: ${errorMessage(error)}`, { cause: error })
+              })
           }
         }),
         recover: (error) => {

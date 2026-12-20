@@ -243,6 +243,8 @@ export interface Interface {
   readonly enter: (input: {
     sessionID: SessionSchema.ID
     folder: string
+    /** false: the enter waits for the person's next message, and the chat answers both at once. */
+    resume?: boolean
   }) => Effect.Effect<SessionEnter.Entered, NotFoundError | EnterRefusedError>
   /** The person's /leave: goes home, and says so in the chat as the person's message. */
   readonly leave: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
@@ -600,6 +602,7 @@ const layer = Layer.effect(
             sessionID: input.sessionID,
             text: `/enter ${entered.place}\n\n${entered.content}`,
             metadata: { [SessionInbox.PLACE]: { inside: entered.inside } },
+            ...(input.resume === false ? { resume: false } : {}),
           })
           .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
         return entered

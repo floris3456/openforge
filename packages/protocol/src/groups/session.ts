@@ -560,14 +560,21 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Session.ID },
         payload: Schema.Struct({
           folder: Schema.String.annotate({
-            description: "The folder: `machine:/path`, `machine:~/path`, or a path relative to the folder the chat is in.",
+            description:
+              "The folder: `machine:/path`, `machine:~/path`, or a path relative to the folder the chat is in.",
+          }),
+          resume: Schema.optional(Schema.Boolean).annotate({
+            description:
+              "false: the chat reads the enter with the person's next message and answers both at once, as a chat started on a folder does. Default true: it answers the enter at its next step.",
           }),
         }),
         success: Schema.Struct({
           data: Schema.Struct({
             inside: SessionPlace.Inside,
             place: Schema.String,
-            content: Schema.String.annotate({ description: "What the chat is told, as the agent's enter tool says it." }),
+            content: Schema.String.annotate({
+              description: "What the chat is told, as the agent's enter tool says it.",
+            }),
           }),
         }),
         error: [InvalidRequestError, SessionNotFoundError],

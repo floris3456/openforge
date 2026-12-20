@@ -1244,7 +1244,7 @@ export function make(options: ClientOptions) {
             {
               method: "POST",
               path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/enter`,
-              body: { folder: input["folder"] },
+              body: { folder: input["folder"], resume: input["resume"] },
               successStatus: 200,
               declaredStatuses: [400, 401, 404],
               empty: false,

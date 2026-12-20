@@ -40,8 +40,14 @@ describe("runner process", () => {
           runner,
           RunnerClient.launch([...serve, runner, "test", "200"], runner),
         )
-        const input = command(directory.path, "trap '' TERM; while :; do sleep 0.05; done")
+        const input = command(directory.path, "trap '' TERM; echo armed; while :; do sleep 0.05; done")
         const started = yield* connection.start(input)
+        // A SIGTERM before the command's trap is set ends it at once, with no SIGKILL to wait for (20 Dec 2026, the busy
+        // 5090): it is stopped only once it says the trap is set.
+        yield* Effect.promise(async () => {
+          while (!(fs.existsSync(input.output) && fs.readFileSync(input.output, "utf8").includes("armed")))
+            await Bun.sleep(10)
+        })
         const exit = yield* connection
           .watch(input.id, { offset: 0, output: false })
           .pipe(Stream.runLast, Effect.forkScoped({ startImmediately: true }))

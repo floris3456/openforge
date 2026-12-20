@@ -728,8 +728,16 @@ const layer = (options: Options) =>
                   (error.cause instanceof Machine.Unknown || error.cause instanceof Machine.NotSent),
               }),
             )
+          // A change the link never sent (its link went as it was handed out) is sent on the next link, which a
+          // machine that is down fails within `downWait`.
           const write = <A, E>(path: string, run: () => Effect.Effect<A, E | Failed>) =>
-            waitFor(path).pipe(Effect.andThen(Effect.suspend(run)))
+            waitFor(path).pipe(
+              Effect.andThen(Effect.suspend(run)),
+              Effect.retry({
+                times: 1,
+                while: (error) => error instanceof Failed && error.cause instanceof Machine.NotSent,
+              }),
+            )
           const overrides: Files = {
             read: (path, range) => read(path, () => raw.files.read(path, range)),
             stat: (path) => read(path, () => raw.files.stat(path)),
@@ -748,6 +756,7 @@ const layer = (options: Options) =>
             move: (from, to) => write(from, () => raw.files.move(from, to)),
             stream: raw.files.stream,
           }
+          // A start the link never sent is sent on the next link, as a change is.
           const spawn = ChildProcessSpawner.make((command) =>
             ready(id).pipe(
               Effect.mapError((cause) =>
@@ -760,6 +769,10 @@ const layer = (options: Options) =>
                 }),
               ),
               Effect.andThen(raw.spawner.spawn(command)),
+              Effect.retry({
+                times: 1,
+                while: (error) => error.reason.cause instanceof Machine.NotSent,
+              }),
             ),
           )
           const made = Environment.make(id, {

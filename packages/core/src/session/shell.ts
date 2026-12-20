@@ -31,14 +31,13 @@ export const start = Effect.fn("SessionShell.start")(function* (input: { session
   const context = yield* Effect.gen(function* () {
     yield* Plugin.awaitActivation
     return {
-      cwd: yield* SessionPlace.current(input.session.id),
+      cwd: yield* SessionPlace.of(input.session),
       shell: yield* Shell.Service,
     }
   }).pipe(instances.provide(input.session), Effect.interruptible)
   const info = yield* context.shell.create({
     command: input.command,
-    // Without one changed to, the Location's own folder on its own computer: the chat's directory names its machine
-    // (`box:/work`), which is no path there.
+    // Inside a folder on a machine, there; at home, the Location's own folder on its own computer.
     cwd: context.cwd?.absolute,
     environment: context.cwd?.environment,
     timeout: 0,

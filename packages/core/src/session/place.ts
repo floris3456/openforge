@@ -12,6 +12,7 @@ import { MachineCommand } from "../machine/command.js"
 import type { AbsolutePath } from "../schema.js"
 import type { Tool } from "../tool.js"
 import { read } from "./place-store.js"
+import { toSessionError } from "./to-session-error.js"
 import type { SessionSchema } from "./schema.js"
 
 // openforge (workspace spec `docs/specs/enter-remote-folder.md`): where a chat's tools work. Every chat is home, in its
@@ -71,6 +72,16 @@ export const current = Effect.fn("SessionPlace.current")(function* (sessionID: S
   return yield* resolver.current(sessionID)
 })
 
+/** Where a chat whose record is at hand works: the folder it entered, bound to its machine, or undefined at home. */
+export const of = Effect.fn("SessionPlace.of")(function* (session: { readonly inside?: Inside }) {
+  if (!session.inside) return undefined
+  const flags = yield* Flag.Service
+  if (!(yield* flags.enabled("machines"))) return undefined
+  const environments = yield* Environments.Service
+  const environment = yield* environments.get(Environment.ID.make(session.inside.machine))
+  return { absolute: session.inside.folder, environment, inside: session.inside } satisfies Current
+})
+
 /**
  * Marks a tool call's result inside a folder (spec section 6): its first line is `[machine]`, success or failure, so the
  * agent knows where every result came from. Nothing marks a result at home.
@@ -93,11 +104,12 @@ export const mark =
       }),
       Effect.mapError((error) => {
         if (!(error instanceof ToolSchema.Error)) return error
+        // What the model would read, marked; a refusal of another kind (a person's no) keeps its kind unmarked.
+        const visible = toSessionError(error)
+        if (visible.type !== "tool.execution") return error
         const down = unreachable(error)
-        const message = down
-          ? `${down.message} Nothing ran. Leave to keep working at home.`
-          : error.message
-        return new ToolSchema.Error({ ...error, message: `${label}\n${message}` }) as E
+        const message = down ? `${down.message} Nothing ran. Leave to keep working at home.` : visible.message
+        return new ToolSchema.Error({ message: `${label}\n${message}`, metadata: error.metadata }) as E
       }),
     )
   }

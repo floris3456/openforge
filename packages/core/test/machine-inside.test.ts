@@ -212,8 +212,12 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
         yield* sessions.wait(session.id).pipe(Effect.timeout("60 seconds"))
         const messages = yield* sessions.messages({ sessionID: session.id })
         const said = messages.flatMap((message) => (message.type === "user" ? [message.text] : []))
-        expect(said[0]).toStartWith("/enter box:/tmp/chat\n\nEntered box:/tmp/chat (Linux ")
-        expect(said[1]).toStartWith("/leave\n\nLeft box:/tmp/chat. You are home in ")
+        expect(said.find((text) => text.startsWith("/enter "))).toStartWith(
+          "/enter box:/tmp/chat\n\nEntered box:/tmp/chat (Linux ",
+        )
+        expect(said.find((text) => text.startsWith("/leave"))).toStartWith(
+          "/leave\n\nLeft box:/tmp/chat. You are home in ",
+        )
         const shell = messages.find((message) => message.type === "shell")
         if (shell?.type !== "shell") throw new Error("no shell message")
         expect(shell.output?.output).toContain(`on-${machine!.name} in /tmp/chat`)

@@ -544,6 +544,8 @@ export function TextPane(props: {
 export function DecisionPane(props: {
   readonly item: PacerReviewItem
   readonly chosen: number | undefined
+  /** An option clicked: the option taken, as its number key takes it. */
+  readonly onChoose: (option: number) => void
 }) {
   const theme = useTheme().surface("dialog")
   return (
@@ -560,7 +562,11 @@ export function DecisionPane(props: {
       </Show>
       <For each={props.item.options ?? []}>
         {(option, at) => (
-          <text fg={props.chosen === at() + 1 ? theme.text.feedback.success.base : theme.text.base} wrapMode="word">
+          <text
+            fg={props.chosen === at() + 1 ? theme.text.feedback.success.base : theme.text.base}
+            wrapMode="word"
+            onMouseUp={() => props.onChoose(at() + 1)}
+          >
             {props.chosen === at() + 1 ? "● " : "○ "}
             {at() + 1}. {option}
             {at() === 0 ? "  (recommended)" : ""}

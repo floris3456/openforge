@@ -124,13 +124,26 @@ export function figures(text: string) {
 }
 
 /** The columns the large count of `at` of `of` takes, its words and its gap to the strip included. */
-export const countWidth = (at: number, of: number) => Math.max(figures(`${at}/${of}`)[0]!.length, 10) + 2
+// The item on show by the board's number, as the strip and the comment box name it, with its place among the round's
+// items beside: "item 5 · 2 of 4" (the owner, reviewing the live test: one numbering everywhere).
+const countLines = (n: number, at: number, of: number, answered: number) => [
+  `item ${n} · ${at} of ${of}`,
+  `${answered} answered · ${of - answered} to go`,
+]
 
-export function Count(props: { readonly at: number; readonly of: number; readonly answered: number }) {
+export const countWidth = (n: number, at: number, of: number, answered: number) =>
+  Math.max(figures(String(n))[0]!.length, ...countLines(n, at, of, answered).map((line) => line.length)) + 2
+
+export function Count(props: {
+  readonly n: number
+  readonly at: number
+  readonly of: number
+  readonly answered: number
+}) {
   const theme = useTheme().surface("dialog")
-  const rows = () => figures(`${props.at}/${props.of}`)
+  const rows = () => figures(String(props.n))
   return (
-    <box width={countWidth(props.at, props.of)} flexShrink={0} paddingTop={1}>
+    <box width={countWidth(props.n, props.at, props.of, props.answered)} flexShrink={0} paddingTop={1}>
       <Index each={rows()}>
         {(row) => (
           <text fg={theme.text.base} wrapMode="none" selectable={false}>
@@ -138,12 +151,13 @@ export function Count(props: { readonly at: number; readonly of: number; readonl
           </text>
         )}
       </Index>
-      <text fg={theme.text.muted} wrapMode="none">
-        {`${props.answered} answered`}
-      </text>
-      <text fg={theme.text.muted} wrapMode="none">
-        {`${props.of - props.answered} to go`}
-      </text>
+      <Index each={countLines(props.n, props.at, props.of, props.answered)}>
+        {(line) => (
+          <text fg={theme.text.muted} wrapMode="none">
+            {line()}
+          </text>
+        )}
+      </Index>
     </box>
   )
 }

@@ -15,6 +15,7 @@ import { PacerModels } from "../../pacer/models.js"
 import { Permission } from "../../permission.js"
 import { PermissionRefusal } from "../../permission/refusal.js"
 import { Session } from "../../session.js"
+import { SessionPlaceInstructions } from "../../session/place-instructions.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentCaps } from "../../session/subagent-caps.js"
 import { SubagentCompletion } from "../../session/subagent-completion.js"
@@ -92,6 +93,7 @@ export const Plugin = {
     const sessions = yield* Session.Service
     const jobs = yield* Job.Service
     const agents = yield* Agent.Service
+    const folder = Option.getOrUndefined(yield* Effect.serviceOption(SessionPlaceInstructions.Service))
     const config = yield* Config.Service
     const permission = yield* Permission.Service
     const models = yield* Model.Service
@@ -190,7 +192,10 @@ export const Plugin = {
                 return yield* new ToolFailure({
                   message: `Subagent depth limit reached (${limit}): a subagent can't start its own subagents here. Do this work yourself, or tell your lead what needs another helper.`,
                 })
-              const agent = yield* agents.resolve(input.agent)
+              // openforge: inside a folder, a subagent of the folder's is started by its name (workspace spec
+              // `docs/specs/enter-remote-folder.md`, section 4); the child starts inside it too.
+              const agent =
+                (folder && (yield* folder.agent(parent.inside, input.agent))) ?? (yield* agents.resolve(input.agent))
               // openforge: each refusal names the subagents this caller may start (the workspace's task apwm0ahjafbz).
               const offer = Effect.gen(function* () {
                 return offered(startable(yield* agents.list(), yield* agents.resolve(context.agent)))

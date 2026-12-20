@@ -9,6 +9,7 @@ import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { Service as Plugins } from "@opencode/core/plugin/service"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -88,6 +89,7 @@ const services = (place: Places) =>
     Context.add(Skill.Service, { list: () => Effect.succeed([...place.skills]) } as unknown as Skill.Interface),
     Context.add(Agent.Service, { list: () => Effect.succeed([...place.agents]) } as unknown as Agent.Interface),
     Context.add(Command.Service, { list: () => Effect.succeed([...place.commands]) } as unknown as Command.Interface),
+    Context.add(Plugins, { awaitActivation: Effect.void } as unknown as Context.Service.Shape<typeof Plugins>),
   )
 
 /** The machine: whether it is ready, and whether its folder's Location boots. */

@@ -46,6 +46,7 @@ import { modelTools } from "../tool/model-policy.js"
 import { WebSearch } from "../websearch.js"
 import { SessionPlace } from "./place.js"
 import { SessionPlaceInstructions } from "./place-instructions.js"
+
 import { AgentNotFoundError } from "./error.js"
 import { SessionHistory } from "./history.js"
 import { InstructionEntry } from "./instruction-entry.js"
@@ -286,7 +287,14 @@ const layer = Layer.effect(
         return yield* Effect.interrupt
 
       yield* mcpTools.flush
-      const agent = yield* agents.select(session.agent)
+      const own = yield* agents.select(session.agent)
+      // openforge: a subagent inside a folder runs as the folder's agent of its name, as it was started (spec
+      // `docs/specs/enter-remote-folder.md`, section 4); a primary agent stays the home's.
+      const folderAgent =
+        session.inside && (own.info === undefined || own.info.mode === "subagent")
+          ? yield* cwdInstructions.agent(session.inside, own.id)
+          : undefined
+      const agent = folderAgent ? { id: own.id, info: folderAgent } : own
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
       const permissions = Permission.merge(agent.info.permissions, session.permissions ?? [])

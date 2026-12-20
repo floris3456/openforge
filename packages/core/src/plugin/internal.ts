@@ -61,6 +61,7 @@ import { Job } from "../job.js"
 import { KV } from "../kv.js"
 import { Location } from "../location.js"
 import { MachineCommand } from "../machine/command.js"
+import { MachinePlace } from "../machine/place.js"
 import { Machines } from "../machine/machines.js"
 import { ModelsDev } from "../models-dev.js"
 import { Mcp } from "../mcp/index.js"
@@ -84,6 +85,7 @@ import { Ripgrep } from "../ripgrep.js"
 import { Automation } from "../automation.js"
 import { Session } from "../session.js"
 import { SessionCompaction } from "../session/compaction.js"
+import { SessionPlaceInstructions } from "../session/place-instructions.js"
 import { SessionInstructions } from "../session/instructions.js"
 import { SessionOpenQuestions } from "../session/open-questions.js"
 import { SessionSearch } from "../session/search.js"
@@ -196,6 +198,7 @@ const nodes = [
   llmClient,
   Location.node,
   MachineCommand.node,
+  MachinePlace.node,
   Machines.node,
   ModelsDev.node,
   Mcp.node,
@@ -219,6 +222,7 @@ const nodes = [
   Session.node,
   SessionCompaction.node,
   SessionInstructions.node,
+  SessionPlaceInstructions.node,
   SessionContinuity.node,
   SessionOpenQuestions.node,
   SessionSearch.node,

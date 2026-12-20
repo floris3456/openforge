@@ -3,7 +3,8 @@ export * as SessionPlaceInstructions from "./place-instructions.js"
 import { Node } from "@opencode/util/effect/app-node"
 import type { LayerNode } from "@opencode/util/effect/layer-node"
 import { eq } from "drizzle-orm"
-import { Context, Effect, Layer, Option, Result, Schema } from "effect"
+import { FSUtil } from "@opencode/util/fs-util"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import { Agent } from "../agent.js"
 import { Command } from "../command.js"
 import { Database } from "../database/database.js"
@@ -12,11 +13,11 @@ import { Environment } from "../environment/index.js"
 import { EnvironmentPath } from "../environment/path.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Instructions } from "../instructions/index.js"
-import { Location } from "../location.js"
 import { LocationServiceMap } from "../location-service-map.js"
-import { AbsolutePath } from "../schema.js"
+import { MachinePlace } from "../machine/place.js"
 import { Skill } from "../skill.js"
 import type { SessionPlace } from "./place.js"
+import { SessionPlaceFolder } from "./place-folder.js"
 import type { SessionSchema } from "./schema.js"
 import { InstructionStateTable } from "./sql.js"
 
@@ -27,9 +28,6 @@ import { InstructionStateTable } from "./sql.js"
 // read from the folder's own Location, which works them out on the machine.
 
 const key = Instructions.Key.make("core/place-instructions")
-
-/** How long the folder's Location may take to answer before the step goes on without it, as a call inside does. */
-const READ = "10 seconds"
 
 const Named = Schema.Struct({ name: Schema.String, description: Schema.optional(Schema.String) })
 type Named = typeof Named.Type
@@ -51,15 +49,15 @@ export interface Interface {
     inside: SessionPlace.Inside | undefined,
     sessionID?: SessionSchema.ID,
   ) => Effect.Effect<Instructions.List>
+  /** The folder's agent of that name, started by its name inside; undefined at home or when the folder has none. */
+  readonly agent: (inside: SessionPlace.Inside | undefined, id: string) => Effect.Effect<Agent.Info | undefined>
+  /** The folder's skills and the files they are read with, for a skill loaded by its name inside. */
+  readonly skills: (
+    inside: SessionPlace.Inside | undefined,
+  ) => Effect.Effect<{ readonly skills: Skill.Interface; readonly fs?: FSUtil.Interface } | undefined>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionPlaceInstructions") {}
-
-/** The Location of the folder a chat is inside, on its machine. */
-export const locationOf = (inside: SessionPlace.Inside) =>
-  Location.Ref.make({
-    directory: AbsolutePath.make(EnvironmentPath.format(Environment.ID.make(inside.machine), inside.folder)),
-  })
 
 const list = (items: ReadonlyArray<Named>, intro: string, prefix = "") =>
   items.length === 0
@@ -97,6 +95,7 @@ const layer = Layer.effect(
     const skills = yield* Skill.Service
     const agents = yield* Agent.Service
     const commands = yield* Command.Service
+    const places = Option.getOrUndefined(yield* Effect.serviceOption(MachinePlace.Service))
 
     const hasStoredInstructions = (sessionID: SessionSchema.ID | undefined) => {
       if (!database || !sessionID) return Effect.succeed(false)
@@ -120,11 +119,8 @@ const layer = Layer.effect(
 
     const read = (inside: SessionPlace.Inside, sessionID: SessionSchema.ID | undefined) =>
       Effect.gen(function* () {
-        const there = yield* Effect.result(
-          Effect.scoped(locations.contextEffect(locationOf(inside))).pipe(Effect.timeout(READ)),
-        )
-        if (Result.isFailure(there)) return yield* unavailable(sessionID)
-        const services = there.success
+        const services = yield* SessionPlaceFolder.services(locations, inside)
+        if (!services) return yield* unavailable(sessionID)
         const [files, ownFiles, folderSkills, ownSkills, folderAgents, ownAgents, folderCommands, ownCommands] =
           yield* Effect.all(
             [
@@ -145,14 +141,19 @@ const layer = Layer.effect(
         )
         const homeSkills = new Set(ownSkills.map((skill) => `${skill.id}\0${skill.path}`))
         const agentKey = (agent: Agent.Info) =>
-          JSON.stringify([agent.id, agent.system, agent.instructions, agent.description, agent.mode])
+          JSON.stringify([agent.id, agent.description, agent.mode])
         const homeAgents = new Set(ownAgents.map(agentKey))
         const homeCommands = new Set(ownCommands.map((command) => `${command.name}\0${command.description ?? ""}`))
+        const machine = Environment.ID.make(inside.machine)
         return {
-          place: EnvironmentPath.format(Environment.ID.make(inside.machine), inside.folder),
+          place: EnvironmentPath.format(machine, inside.folder),
           files: files
             .filter((file) => !homeFiles.has(`${file.path}\0${file.content}`))
-            .map((file) => ({ path: file.path, content: file.content })),
+            // Named as the agent writes the machine's paths; a path of this computer's stays as it is.
+            .map((file) => ({
+              path: EnvironmentPath.parse(file.path) ? file.path : EnvironmentPath.format(machine, file.path),
+              content: file.content.trimEnd(),
+            })),
           skills: folderSkills
             .filter((skill) => !homeSkills.has(`${skill.id}\0${skill.path}`))
             .map((skill) => named(skill.name, skill.description)),
@@ -166,6 +167,19 @@ const layer = Layer.effect(
       })
 
     return Service.of({
+      agent: (inside, id) => SessionPlaceFolder.agent(locations, inside, id),
+      skills: Effect.fnUntraced(function* (inside) {
+        const there = yield* SessionPlaceFolder.services(locations, inside)
+        if (!there || !inside) return undefined
+        // The machine's files, which the folder's skills are on.
+        const machine =
+          places &&
+          (yield* places.services(Environment.ID.make(inside.machine)).pipe(Effect.option, Effect.map(Option.getOrUndefined)))
+        return {
+          skills: Context.get(there, Skill.Service),
+          ...(machine ? { fs: Context.get(machine, FSUtil.Service) } : {}),
+        }
+      }),
       load: Effect.fn("SessionPlaceInstructions.load")(function* (
         inside: SessionPlace.Inside | undefined,
         sessionID?: SessionSchema.ID,

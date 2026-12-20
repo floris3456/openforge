@@ -2,11 +2,13 @@ export * as SkillTool from "./skill.js"
 
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai/effect"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Skill } from "../../skill.js"
 import { SkillParts } from "../../skill/parts.js"
 import { Permission } from "../../permission.js"
+import { Session } from "../../session.js"
+import { SessionPlaceInstructions } from "../../session/place-instructions.js"
 
 export const name = "skill"
 
@@ -35,9 +37,12 @@ const unableToLoad = (name: string, error?: unknown) =>
 export const Plugin = {
   id: "opencode.tool.skill",
   effect: Effect.fn("SkillTool.Plugin")(function* (ctx: Context) {
-    const fs = yield* FSUtil.Service
-    const skills = yield* Skill.Service
+    const homeFs = yield* FSUtil.Service
+    const homeSkills = yield* Skill.Service
     const permission = yield* Permission.Service
+    // openforge: optional, so a host without sessions keeps loading its own skills.
+    const sessions = Option.getOrUndefined(yield* Effect.serviceOption(Session.Service))
+    const folder = Option.getOrUndefined(yield* Effect.serviceOption(SessionPlaceInstructions.Service))
     yield* ctx.tool
       .transform((editor) =>
         editor.add({
@@ -48,10 +53,22 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
+              // openforge: inside a folder, a skill of the folder's is loaded by its name, from the folder (workspace
+              // spec `docs/specs/enter-remote-folder.md`, section 4); one the folder hasn't is the home's.
+              const inside =
+                sessions && (yield* sessions.place(context.sessionID).pipe(Effect.orElseSucceed(() => undefined)))
+              const there = folder && inside ? yield* folder.skills(inside) : undefined
+              const fromFolder =
+                there &&
+                (yield* SkillParts.find(there.skills, input.id).pipe(Effect.orElseSucceed(() => undefined)))
+              const skills = fromFolder && there ? there.skills : homeSkills
+              const fs = (fromFolder && there?.fs) || homeFs
               // openforge: `<skill>/<part>` loads one part of a skill (SkillParts), under the skill's permission.
-              const target = yield* SkillParts.find(skills, input.id).pipe(
-                Effect.mapError((error) => unableToLoad(input.id, error)),
-              )
+              const target =
+                fromFolder ??
+                (yield* SkillParts.find(skills, input.id).pipe(
+                  Effect.mapError((error) => unableToLoad(input.id, error)),
+                ))
               if (!target) return yield* unableToLoad(input.id)
               const skill = target.skill
               const loaded = yield* Effect.gen(function* () {

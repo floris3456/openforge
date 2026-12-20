@@ -18,8 +18,11 @@ import { ProviderRefresh } from "./refresh.js"
 
 const clientID = "app_EMoamEEZ73f0CkXaXp7hrann"
 const issuer = "https://auth.openai.com"
-const callbackPort = 1455
-const callbackFallbackPort = 1457
+// openforge: tests on a shared machine name ports of their own (OPENFORGE_OPENAI_CALLBACK_PORTS="<port>,<fallback>").
+const callbackPorts = () => {
+  const [port, fallback] = (process.env.OPENFORGE_OPENAI_CALLBACK_PORTS ?? "").split(",").map(Number)
+  return port && fallback ? { port, fallback } : { port: 1455, fallback: 1457 }
+}
 const callbackBindAttempts = 10
 const callbackBindRetryDelay = 200
 const pollingSafetyMargin = 3000
@@ -116,6 +119,7 @@ const browser = (app: App.Info) =>
   }) satisfies IntegrationOAuthMethodRegistration
 
 function listen(server: Server) {
+  const { port: callbackPort, fallback: callbackFallbackPort } = callbackPorts()
   return bind(server, callbackPort).pipe(
     Effect.as(callbackPort),
     Effect.catchIf(addressInUse, () =>

@@ -11,6 +11,16 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+// OpenAI's login listens on 1455, then 1457; on a machine other test runs share, this file takes two free ports of its
+// own instead, which another run's same test can't hold.
+const [port, fallback] = [0, 1].map(() => {
+  const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() })
+  const free = probe.port!
+  probe.stop(true)
+  return free
+})
+process.env.OPENFORGE_OPENAI_CALLBACK_PORTS = `${port},${fallback}`
+
 const options = {
   app: { version: "test-version" },
   database: { path: ":memory:" },
@@ -467,27 +477,27 @@ it.live("returns 404 when a previously readable file is deleted", () =>
 
 it.live("cancels a stale OpenAI OAuth callback server before falling back", () =>
   Effect.gen(function* () {
-    const requests = yield* occupy(1455, true)
+    const requests = yield* occupy(port, true)
     const handler = yield* isolated
     const response = yield* connectOpenAI(handler)
 
     expect(response.status).toBe(200)
     expect(requests).toContain("/cancel")
     const body = (yield* Effect.promise(() => response.json())) as { data: { url: string } }
-    expect(new URL(body.data.url).searchParams.get("redirect_uri")).toBe("http://localhost:1455/auth/callback")
+    expect(new URL(body.data.url).searchParams.get("redirect_uri")).toBe(`http://localhost:${port}/auth/callback`)
   }),
 )
 
 it.live("falls back to port 1457 when OpenAI OAuth port 1455 remains busy", () =>
   Effect.gen(function* () {
-    const requests = yield* occupy(1455)
+    const requests = yield* occupy(port)
     const handler = yield* isolated
     const response = yield* connectOpenAI(handler)
 
     expect(response.status).toBe(200)
     expect(requests).toContain("/cancel")
     const body = (yield* Effect.promise(() => response.json())) as { data: { url: string } }
-    expect(new URL(body.data.url).searchParams.get("redirect_uri")).toBe("http://localhost:1457/auth/callback")
+    expect(new URL(body.data.url).searchParams.get("redirect_uri")).toBe(`http://localhost:${fallback}/auth/callback`)
   }),
 )
 
@@ -495,16 +505,15 @@ it.live(
   "explains how to recover when both OpenAI OAuth callback ports are busy",
   () =>
     Effect.gen(function* () {
-      yield* occupy(1455)
-      yield* occupy(1457)
+      yield* occupy(port)
+      yield* occupy(fallback)
       const handler = yield* isolated
       const response = yield* connectOpenAI(handler)
 
       expect(response.status).toBe(400)
       expect(yield* Effect.promise(() => response.json())).toEqual({
         _tag: "InvalidRequestError",
-        message:
-          "OpenAI browser login needs local port 1455 or 1457, but both are already in use. Stop the processes using those ports or choose Codex device code (legacy), then try again.",
+        message: `OpenAI browser login needs local port ${port} or ${fallback}, but both are already in use. Stop the processes using those ports or choose Codex device code (legacy), then try again.`,
         kind: "integration_authorization",
       })
     }),

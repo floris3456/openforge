@@ -1612,10 +1612,18 @@ describe("ShellTool", () => {
             registry,
             call({ command: progressOverflowCommand(0, "release"), timeout: 0 }, "call-zero-timeout"),
           ).pipe(Effect.forkScoped({ startImmediately: true }))
-          // The wait starts only after the command spawns, so keep advancing the clock until the call returns.
+          // The wait starts only after the command spawns, so keep advancing the clock until the call returns. Until it
+          // runs, the clock keeps pace with real time: a jump of minutes would outrun the runner's start, a real process
+          // with a 10 s limit, on a busy machine ("the runner … did not start", 20 Dec 2026 on the 5090).
+          const shells = yield* Shell.Service
           const result = yield* Fiber.join(running).pipe(
             Effect.raceFirst(
-              Effect.forever(Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("2 minutes")))),
+              Effect.forever(
+                Effect.promise(() => Bun.sleep(20)).pipe(
+                  Effect.andThen(shells.list()),
+                  Effect.flatMap((list) => TestClock.adjust(list.length > 0 ? "2 minutes" : "20 millis")),
+                ),
+              ),
             ),
           )
           expect(result.content?.[0]).toMatchObject({

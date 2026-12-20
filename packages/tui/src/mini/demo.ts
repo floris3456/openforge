@@ -507,7 +507,7 @@ function emitPatch(state: State): void {
 function subagentLaunch(sessionID: string) {
   return {
     output: [
-      `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it finishes, fails or asks for you; an update it sends while its own subagents or jobs still run waits as a quiet note, read at your next turn.`,
+      `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it fails, is stopped by the person, or sends you a reply marked for you (done, blocked, a decision or a question); its other replies stay in its own chat.`,
       "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
       "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
       "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.",

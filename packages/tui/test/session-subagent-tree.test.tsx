@@ -22,7 +22,15 @@ const session = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo => (
 const PLANNER = session("ses_planner", { title: "Plan the scene", agent: "planner" })
 const LEAD = session("ses_lead", { title: "Lead the stage", parentID: PLANNER.id, agent: "lead" })
 const WORKER = session("ses_worker", { title: "Build the hall", parentID: LEAD.id, agent: "worker" })
-const SESSIONS = [PLANNER, LEAD, WORKER]
+// Idle, nothing of its own running, its last reply without a header: its lead was sent nothing.
+const HELPER = session("ses_helper", {
+  title: "Paint the doors",
+  parentID: LEAD.id,
+  agent: "worker",
+  outcome: "succeeded",
+  unsent: true,
+})
+const SESSIONS = [PLANNER, LEAD, WORKER, HELPER]
 
 /** Each chat's one message, which shows which chat is on screen. */
 const message = (sessionID: string) => ({
@@ -104,6 +112,15 @@ describe("talking to any agent in a subagent tree", () => {
     setup.mockInput.pressBackspace()
     setup.mockInput.pressKey("a", { ctrl: true })
     await shows(setup, (frame) => frame.includes("Lead the stage") && frame.includes(`Said in ${PLANNER.id}`))
+  })
+
+  // Workspace spec replies-to-parent: a subagent that ended idle and sent nothing up says so in its parent's list.
+  test("an idle subagent whose reply stayed in its chat reads idle · nothing sent up", async () => {
+    await using setup = await window(LEAD.id)
+    await shows(setup, (frame) => frame.includes(`Said in ${LEAD.id}`) && frame.includes("Build the hall"))
+    expect(setup.captureCharFrame()).not.toContain("Paint the doors")
+    setup.mockInput.pressKey("a", { ctrl: true })
+    await shows(setup, (frame) => frame.includes("Paint the doors") && frame.includes("idle · nothing sent up"))
   })
 
   test("ctrl+x p goes to the tree's top chat from anywhere in it", async () => {

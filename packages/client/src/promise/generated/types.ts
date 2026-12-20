@@ -39,13 +39,7 @@ export type PermissionEffect = "allow" | "deny" | "ask"
 
 export type ConfigSandboxMode = "write" | "read" | "off"
 
-export type ConfigAgentSubagents = {
-  depth?: number
-  max?: number
-  roles?: { [x: string]: number }
-  judges?: boolean
-  digest?: number
-}
+export type ConfigAgentSubagents = { depth?: number; max?: number; roles?: { [x: string]: number }; judges?: boolean }
 
 export type PluginID = string
 
@@ -3106,6 +3100,7 @@ export type SessionInfo = {
   cost: MoneyUSD
   tokens: TokenUsageInfo
   outcome?: "succeeded" | "failed" | "interrupted"
+  unsent?: boolean
   time: { created: number; updated: number; busy?: number; idle?: number; viewed?: number; archived?: number }
   title?: string
   subpath?: RelativePath
@@ -4758,6 +4753,7 @@ export type ExperimentalSessionImportInput = {
       readonly cache: { readonly read: number; readonly write: number }
     }
     readonly outcome?: "succeeded" | "failed" | "interrupted"
+    readonly unsent?: boolean
     readonly time: {
       readonly created: number
       readonly updated: number

@@ -25,6 +25,9 @@ interface SubagentEntry {
   status: string
   // Running jobs in its tree. A subagent stays active while any of them runs.
   jobs: string[]
+  // openforge (workspace spec `docs/specs/replies-to-parent.md`): it ended idle, nothing running, its reply without a
+  // header: its parent was sent nothing.
+  unsent: boolean
 }
 
 // The list's height in rows.
@@ -75,6 +78,7 @@ export function SubagentsTab(props: { sessionID: string }) {
           title: agentMatch ? title.replace(agentMatch[0], "").trim() || title : title,
           status: data.session.status(child.id),
           jobs: (owned.get(child.id) ?? []).map((job) => job.id),
+          unsent: child.unsent === true,
         }
       })
       .filter((entry) => filter.active === (entry.status === "running" || entry.jobs.length > 0))
@@ -309,7 +313,7 @@ export function SubagentsTab(props: { sessionID: string }) {
               const active = createMemo(() => index() === store.selected)
               const wait = useRetryWait(() => data.session.retry(entry.sessionID))
               const status = createMemo(() => {
-                if (entry.status !== "running") return ""
+                if (entry.status !== "running") return entry.unsent && entry.jobs.length === 0 ? UNSENT : ""
                 // A child waiting on a retry says so, so it does not look like one that never started.
                 return wait() ?? "Running"
               })
@@ -359,6 +363,9 @@ export function SubagentsTab(props: { sessionID: string }) {
     </Show>
   )
 }
+
+/** The mark of a subagent idle with nothing running whose last reply, without a header, stayed in its chat. */
+export const UNSENT = "idle · nothing sent up"
 
 function rowID(sessionID: string) {
   return `subagent-${sessionID}`

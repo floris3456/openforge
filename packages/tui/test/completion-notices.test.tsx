@@ -196,8 +196,8 @@ test.each([40, 120])("subagent completion notices navigate to the child session 
   }
 })
 
-// Workspace spec nested-agents, section 3.1: a quiet update, an ask and a stop by the parent each read as one line.
-test("a subagent's quiet update, ask and stop read as their own lines", async () => {
+// Workspace spec replies-to-parent: a reply marked for the parent reads "<title> · done" (blocked, decision, question).
+test("a subagent's headed replies read as its title and their header, and a finish as before", async () => {
   await using state = await tmpdir()
   const setup = await createTestRenderer({ width: 120, height: 20, kittyKeyboard: true })
   await setup.renderer.setupTerminal()
@@ -222,10 +222,11 @@ test("a subagent's quiet update, ask and stop read as their own lines", async ()
   })
   const messages = [
     { id: "user-0", type: "user", text: "Plan the village", time: { created: 0 } },
-    report("notice-update", "Scene lead", { quiet: "running" }, 1),
-    report("notice-ask", "Scene lead: asks for you", { asks: "Can I take the GPU lock?" }, 2),
-    report("notice-stop", "Scene lead", { state: "cancelled", quiet: "stopped" }, 3),
-    report("notice-finish", "Scene lead", {}, 4),
+    report("notice-done", "Scene lead · done", { reply: "done" }, 1),
+    report("notice-blocked", "Scene lead · blocked", { reply: "blocked" }, 2),
+    report("notice-decision", "Scene lead · decision", { reply: "decision" }, 3),
+    report("notice-question", "Scene lead · question", { reply: "question" }, 4),
+    report("notice-failed", "Scene lead", { state: "error" }, 5),
   ]
   const calls = createFetch((url) => {
     if (url.pathname === "/api/session") return json({ data: [parent, child], cursor: {} })
@@ -253,13 +254,14 @@ test("a subagent's quiet update, ask and stop read as their own lines", async ()
     }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
   )
   try {
-    await setup.waitForFrame((frame) => frame.includes("Lead finished"))
+    await setup.waitForFrame((frame) => frame.includes("Lead failed"))
     await setup.waitForVisualIdle()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain("↳ Lead update · Scene lead")
-    expect(frame).toContain("↳ Lead asks · Can I take the GPU lock?")
-    expect(frame).toContain("↳ Lead stopped · Scene lead")
-    expect(frame).toContain("↳ Lead finished · Scene lead")
+    for (const kind of ["done", "blocked", "decision", "question"]) {
+      expect(frame).toContain(`↳ Lead · Scene lead · ${kind}`)
+      expect(frame).not.toContain(`Lead finished · Scene lead · ${kind}`)
+    }
+    expect(frame).toContain("! Lead failed · Scene lead")
   } finally {
     setup.renderer.destroy()
     await task

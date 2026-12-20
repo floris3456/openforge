@@ -2418,11 +2418,9 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   const check = () => checkOf(props.message)
   const childID = () => (source() === "subagent" ? stringValue(metadata()?.childID) : undefined)
   const state = () => stringValue(metadata()?.state)
-  // openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): a subagent's quiet update or stop by its
-  // parent reads as such, muted, and an ask shows its question.
-  const quiet = () => (source() === "subagent" ? stringValue(metadata()?.quiet) : undefined)
-  const asks = () => (source() === "subagent" ? stringValue(metadata()?.asks)?.split("\n")[0] : undefined)
-  const muted = () => quiet() === "running" || quiet() === "stopped"
+  // openforge (workspace spec `docs/specs/replies-to-parent.md`): a subagent's reply marked for its parent reads
+  // "<title> · done" (blocked, decision, question), its description, in that kind's colour.
+  const reply = () => (source() === "subagent" ? stringValue(metadata()?.reply) : undefined)
   const actor = () => {
     if (source() === "shell") return "Shell"
     if (source() === "codemode") return "Script"
@@ -2435,21 +2433,22 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   }
   const description = () => {
     if (source() === "codemode") return stringValue(metadata()?.jobID) ?? ""
-    return asks() ?? (source() === "shell" ? text().replace(/\s+/g, " ").trim() : text())
+    return source() === "shell" ? text().replace(/\s+/g, " ").trim() : text()
   }
   const status = () => {
-    if (asks() !== undefined) return "asks"
-    if (quiet() === "running") return "update"
-    if (quiet() === "stopped") return "stopped"
+    if (reply() !== undefined) return ""
     if (state() === "completed") return "finished"
     if (state() === "error") return "failed"
     return state() ?? "finished"
   }
-  const heading = () => `${state() === "completed" || quiet() === "stopped" ? "↳" : "!"} ${actor()} ${status()}`
+  const heading = () =>
+    [state() === "completed" ? "↳" : "!", actor(), status()].filter((word) => word.length > 0).join(" ")
   const suffix = () => Locale.truncateWidth(` · ${description()}`, Math.max(0, ctx.width - 3 - stringWidth(heading())))
   const color = () => {
-    if (hover() && childID() && muted()) return theme.text.base
-    if (muted()) return theme.text.muted
+    if (reply() === "done") return hover() && childID() ? theme.text.base : theme.text.feedback.success.base
+    if (reply() === "blocked") return hover() && childID() ? theme.text.base : theme.text.feedback.error.base
+    if (reply() === "decision") return hover() && childID() ? theme.text.base : theme.text.feedback.warning.base
+    if (reply() === "question") return hover() && childID() ? theme.text.base : theme.text.feedback.info.base
     if (state() === "error") return theme.text.feedback.error.base
     if (state() === "cancelled") return theme.text.feedback.warning.base
     if (hover() && childID()) return theme.text.base

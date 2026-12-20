@@ -1,5 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
+import { mkdir } from "node:fs/promises"
+import path from "node:path"
 import { TextareaRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { onMount } from "solid-js"
@@ -120,6 +122,7 @@ async function renderSessionList(
 
   return {
     app,
+    state: temporary.path,
     get local() {
       return local
     },
@@ -129,6 +132,7 @@ async function renderSessionList(
     async [Symbol.asyncDispose]() {
       app.renderer.destroy()
       await storage.flush()
+      await local.session.saved()
       await temporary[Symbol.asyncDispose]()
     },
   }
@@ -149,6 +153,20 @@ test("pin toggle keeps the cursor on the toggled session", async () => {
   setup.app.mockInput.pressKey("f", { ctrl: true })
   await setup.app.waitForFrame((frame) => !frame.includes("Pinned"))
   expect(setup.local.session.pinned()).toEqual([])
+})
+
+// A pin is saved in the background: a save that fails (here a folder where the file goes) must not surface as an
+// unhandled error. On the busy 5090 a save outlived its test's folder and failed the next test this way.
+test("a pin whose save fails keeps the pin and fails nothing", async () => {
+  const now = Date.now()
+  await using setup = await renderSessionList([session("ses_A", "session-A", now)])
+  await mkdir(path.join(setup.state, "session.json", "taken"), { recursive: true })
+  await setup.app.waitForFrame((frame) => frame.includes("session-A"))
+
+  setup.app.mockInput.pressKey("f", { ctrl: true })
+  await setup.app.waitForFrame((frame) => frame.includes("Pinned"))
+  expect(setup.local.session.pinned()).toEqual(["ses_A"])
+  await setup.local.session.saved()
 })
 
 test("rename after arming delete prefills the session title", async () => {

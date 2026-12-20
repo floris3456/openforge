@@ -30,6 +30,11 @@ export const PromptStartTable = sqliteTable("session_prompt_start", {
   told_parts: text(),
   /** The `seq` of the chat's latest completed compaction when it was recorded; null before any. */
   compaction: integer(),
+  /**
+   * How many of the chat's oldest pictures its requests replace by a note since this cold point (`ImageCut`); null
+   * when none was kept, in a record from before it was.
+   */
+  images_cut: integer(),
   time_created: integer().notNull(),
 })
 

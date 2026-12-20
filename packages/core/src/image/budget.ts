@@ -44,7 +44,7 @@ const SUMMARY_IMAGES =
 const isImage = (mime: string) => mime.toLowerCase().startsWith("image/")
 
 /**
- * The request's images, instead of `SessionModelRequest.boundImages`: in the order the history gained them while they
+ * The request's images, instead of `ImageCut`: in the order the history gained them while they
  * fit `limits`; from the first one that does not fit on, each is replaced where it arrives by a note, until a
  * compaction starts a new history. Each decision depends only on the images before it. Before a step the runner
  * compacts instead of leaving an image out, so only a compaction's own request, or a chat that doesn't compact

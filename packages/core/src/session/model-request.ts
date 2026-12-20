@@ -9,7 +9,6 @@ import {
   LanguageModel,
   type LLM,
   type LLMRequest,
-  type Media,
   type MediaPart,
   Message,
   SystemPart,
@@ -38,6 +37,7 @@ import { App } from "../app.js"
 import { Database } from "../database/database.js"
 import { ImageBank } from "../image/bank.js"
 import { ImageBudget } from "../image/budget.js"
+import { ImageCut } from "../image/cut.js"
 import { ImageFit } from "../image/fit.js"
 import { PacerHeaders } from "../pacer/headers.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
@@ -64,10 +64,6 @@ import { SessionThinkingBudget } from "./thinking-budget.js"
 import { systemReminder, toLLMMessages } from "./runner/to-llm-message.js"
 import type { SessionMessage } from "./message.js"
 
-const IMAGE_BYTES_TRIGGER = 25 * 1024 * 1024 // 25 MiB
-const IMAGE_BYTES_TARGET = 15 * 1024 * 1024 // 15 MiB
-const IMAGE_REMOVED =
-  "[This image was removed to reduce the request size and is no longer visible. Do not make claims about its contents from memory. If needed, retrieve it again with an available tool or ask the user to attach it again.]"
 // Used when the catalog has no output limit for the model.
 const OUTPUT_TOKEN_FALLBACK = 32_000
 // No reply needs more, however much the model allows.
@@ -220,11 +216,6 @@ const unsupportedMedia = (
 
 // The inline budget counts base64 characters, which are ASCII, so a string's length is its size without scanning it.
 // Remote and provider-referenced media carry no local payload and never count toward the inline budget.
-const mediaBytes = (media: Media.Asset) => {
-  if (media.source.type === "base64") return media.source.data.length
-  if (media.source.type === "bytes") return Math.ceil(media.source.data.byteLength / 3) * 4
-  return 0
-}
 
 /** Replaces media with the returned text; messages without replacements are returned unchanged. */
 const replaceMedia = (
@@ -232,7 +223,7 @@ const replaceMedia = (
   replace: (media: { mime: string; name: string | undefined; bytes: () => number }) => string | undefined,
 ) => {
   const media = (part: MediaPart) => {
-    const text = replace({ mime: part.media.mediaType, name: part.filename, bytes: () => mediaBytes(part.media) })
+    const text = replace({ mime: part.media.mediaType, name: part.filename, bytes: () => ImageCut.mediaBytes(part.media) })
     return text === undefined ? part : Message.text(text)
   }
   const toolResult = (part: ToolResultPart) => {
@@ -277,35 +268,16 @@ export const unsupportedParts = (
   provider?: string,
 ) => replaceMedia(messages, (media) => unsupportedMedia(media.mime, media.name, capabilities, provider))
 
-export const boundImages = (messages: LLMRequest["messages"]) => {
-  const isImage = (mime: string) => mime.toLowerCase().startsWith("image/")
-  const sizes = messages.flatMap((message) =>
-    message.content.flatMap((part) => {
-      if (part.type === "media") return isImage(part.media.mediaType) ? [mediaBytes(part.media)] : []
-      if (part.type !== "tool-result" || part.result.type !== "content") return []
-      return part.result.value.flatMap((item: Content) =>
-        item.type === "file" && isImage(item.mime) ? [item.uri.length] : [],
-      )
-    }),
-  )
-  // Replay the images in order, dropping the oldest down to the target whenever the kept payload passes the trigger.
-  // A new image then moves the cut only every (trigger - target) bytes instead of on every request, so the replaced
-  // prefix, and with it the provider's prompt cache, stays the same between cuts.
-  let cut = 0
-  let kept = 0
-  for (const size of sizes) {
-    kept += size
-    if (kept <= IMAGE_BYTES_TRIGGER) continue
-    while (kept > IMAGE_BYTES_TARGET) kept -= sizes[cut++]!
-  }
-  if (cut === 0) return messages
-
+/** The messages with the `count` oldest pictures replaced by the note that says so (`ImageCut`). */
+export const cutImages = (messages: LLMRequest["messages"], count: number) => {
+  if (count === 0) return messages
   let index = 0
-  return replaceMedia(messages, (media) => {
-    if (!isImage(media.mime)) return
-    return index++ < cut ? IMAGE_REMOVED : undefined
-  })
+  return replaceMedia(messages, (media) => (ImageCut.isImage(media.mime) ? ImageCut.note(index++, count) : undefined))
 }
+
+/** As a request without a kept cut sends `messages`: their pictures replayed as they came (`ImageCut.cut`). */
+export const boundStateless = (messages: LLMRequest["messages"], limits: ImageCut.Limits) =>
+  cutImages(messages, ImageCut.cut(ImageCut.sizes(messages), undefined, limits))
 
 type Definitions = PluginHooks.Domains["session"]["context"]["tools"]
 
@@ -555,8 +527,13 @@ export const layer = Layer.effect(
         model.capabilities,
         model.model.provider,
       )
-      // openforge: optimized images are never cut (ImageBudget).
+      // openforge: optimized images are never cut (ImageBudget). Others are cut at the chat's cold points only, unless the
+      // request would be over its provider's limits (ImageCut): the cut its record keeps, made at its latest cold point.
       const images = input.images
+      const held = "images" in start ? start.images : undefined
+      const pictures = images ? 0 : ImageCut.cut(ImageCut.sizes(supported), held?.cut, ImageCut.limits(model.model))
+      if (!images && held === undefined && kind === "primary" && Option.isSome(starts) && input.alone !== true)
+        yield* starts.value.keepImages(session.id, pictures)
       const built = ai.request({
         model: model.model,
         headers: {
@@ -585,7 +562,7 @@ export const layer = Layer.effect(
         promptCacheKey: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
         cache: model.cache?.ttl === undefined ? undefined : { ttl: model.cache.ttl },
         system: [...start.system],
-        messages: images ? ImageBudget.bound(supported, ImageFit.requestLimits(images)) : boundImages(supported),
+        messages: images ? ImageBudget.bound(supported, ImageFit.requestLimits(images)) : cutImages(supported, pictures),
         // The AI package decides each tool's freeform format from the model's capabilities.
         tools: [...start.definitions],
         toolChoice: input.toolChoice,

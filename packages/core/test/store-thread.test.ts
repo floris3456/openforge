@@ -1,7 +1,7 @@
 import path from "node:path"
 import { chmod } from "node:fs/promises"
 import { Database } from "bun:sqlite"
-import { expect } from "bun:test"
+import { afterAll, beforeAll, expect } from "bun:test"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql"
 import type { SqlError } from "effect/sql/SqlError"
@@ -13,8 +13,16 @@ import { StorageFailure } from "@opencode/core/database/storage-failure"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
 
-// The service's store (spec database-off-main-thread): every statement on a file store runs on a thread of its own,
-// in the order sent, so the main thread answers while a statement waits on the disk or on another process's lock.
+// The service's store (spec database-off-main-thread): with its switch on, every statement on a file store runs on a
+// thread of its own, in the order sent, so the main thread answers while a statement waits on the disk or on another
+// process's lock. Off by default: the tests of the thread turn it on, and the last one sees it off.
+
+const switched = { before: process.env.OPENFORGE_STORE_THREAD }
+beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
+afterAll(() => {
+  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
+  else process.env.OPENFORGE_STORE_THREAD = switched.before
+})
 
 const storeFile = Effect.map(tmpdirScoped("store-thread-"), (dir) => path.join(dir.path, "store.db"))
 
@@ -46,18 +54,17 @@ const holdWriteLock = (file: string, millis: number) =>
       }),
   )
 
-const withOffSwitch = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+const withSwitchOff = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
-      const before = process.env.OPENFORGE_STORE_ON_MAIN_THREAD
-      process.env.OPENFORGE_STORE_ON_MAIN_THREAD = "1"
+      const before = process.env.OPENFORGE_STORE_THREAD
+      delete process.env.OPENFORGE_STORE_THREAD
       return before
     }),
     () => effect,
     (before) =>
       Effect.sync(() => {
-        if (before === undefined) delete process.env.OPENFORGE_STORE_ON_MAIN_THREAD
-        else process.env.OPENFORGE_STORE_ON_MAIN_THREAD = before
+        if (before !== undefined) process.env.OPENFORGE_STORE_THREAD = before
       }),
   )
 
@@ -410,8 +417,8 @@ it.live("the idle measure counts nothing of the test process's own work", () =>
   }),
 )
 
-it.live("the off-switch keeps the store on the main thread", () =>
-  withOffSwitch(
+it.live("by default, without its switch, the store stays on the main thread", () =>
+  withSwitchOff(
     Effect.gen(function* () {
       const file = yield* storeFile
       yield* Effect.gen(function* () {

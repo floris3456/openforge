@@ -1,5 +1,5 @@
 import path from "node:path"
-import { expect } from "bun:test"
+import { afterAll, beforeAll, expect } from "bun:test"
 import { eq } from "drizzle-orm"
 import { Cause, Effect, Exit, Schema } from "effect"
 import { Bus } from "@opencode/core/bus"
@@ -20,6 +20,14 @@ import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
+
+// The store thread is off by default: these tests turn it on.
+const switched = { before: process.env.OPENFORGE_STORE_THREAD }
+beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
+afterAll(() => {
+  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
+  else process.env.OPENFORGE_STORE_THREAD = switched.before
+})
 
 // An event of this process sent whole to the store thread (EventCall): its transaction, its session projectors and its
 // store-only commit steps in one round trip; an event the thread declines or fails runs on the main thread, as before.

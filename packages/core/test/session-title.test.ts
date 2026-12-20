@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { beforeEach, expect } from "bun:test"
+import { afterAll, beforeAll, beforeEach, expect } from "bun:test"
 import {
   AIError,
   InvalidRequestError,
@@ -42,6 +42,14 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Money } from "@opencode/schema/money"
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { testEffect } from "./lib/effect"
+
+// The store thread is off by default: these tests turn it on.
+const switched = { before: process.env.OPENFORGE_STORE_THREAD }
+beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
+afterAll(() => {
+  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
+  else process.env.OPENFORGE_STORE_THREAD = switched.before
+})
 
 let requests: LLMRequest[] = []
 let selectedSmall: Model.Info | undefined

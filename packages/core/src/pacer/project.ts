@@ -11,6 +11,7 @@ import { Location } from "../location.js"
 import { MemoryClient } from "../memory/client.js"
 import { Project } from "../project.js"
 import { SessionEvent } from "../session/event.js"
+import type { SessionPlace } from "../session/place.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SessionStore } from "../session/store.js"
 import { PacerHeaders } from "./headers.js"
@@ -44,8 +45,11 @@ export type Chat =
       readonly project: string
       /** The headers naming it ({@link PacerHeaders.project}). */
       readonly headers: Readonly<Record<string, string>>
-      /** The root of the checkout the project comes from, whose .env files CPP is handed (`PacerEnv`). */
-      readonly repository: string
+      /**
+       * The root of the checkout the project comes from, whose .env files CPP is handed (`PacerEnv`); none for a folder
+       * entered on a machine, whose files this computer doesn't read.
+       */
+      readonly repository?: string
     }
   | {
       /** A chat outside any project (outside git), which has no memory, and names none. */
@@ -55,15 +59,17 @@ export type Chat =
       readonly why: string
     }
 
-/** What names a chat's place in its tree. */
-export type Placed = Pick<SessionSchema.Info, "id" | "projectID" | "parentID">
+/** What names a chat's place in its tree, and the folder it has entered on a machine. */
+export type Placed = Pick<SessionSchema.Info, "id" | "projectID" | "parentID" | "inside">
 
 export interface Interface {
   /** The memory project of a chat of this location in project `projectID`, and its headers. */
   readonly chat: (projectID: string) => Effect.Effect<Chat>
   /**
-   * The project chat `session` of this location is in: its own ({@link chat}), else, for a helper whose own has none,
-   * its nearest ancestor's that has one ({@link Ancestors}); a chat no ancestor gives one keeps its own answer.
+   * The project chat `session` of this location is in: the project of the folder it has entered on a machine, when
+   * that folder is one (workspace spec `docs/specs/enter-remote-folder.md`, section 5); else its own ({@link chat}),
+   * else, for a helper whose own has none, its nearest ancestor's that has one ({@link Ancestors}); a chat no ancestor
+   * gives one keeps its own answer.
    */
   readonly session: (session: Placed) => Effect.Effect<Chat>
   /** The headers naming `project`, a memory project of this location's chats. */
@@ -140,16 +146,27 @@ export const layer = Layer.effect(
       headers,
       chat,
       session: (session) =>
-        chat(session.projectID).pipe(
-          Effect.flatMap((own) =>
-            own.project !== undefined || session.parentID === undefined
-              ? Effect.succeed(own)
-              : ancestors.nearest(session, here).pipe(Effect.map((found) => found ?? own)),
-          ),
-        ),
+        session.inside?.project
+          ? Effect.succeed(entered(session.inside.project))
+          : chat(session.projectID).pipe(
+              Effect.flatMap((own) =>
+                own.project !== undefined || session.parentID === undefined
+                  ? Effect.succeed(own)
+                  : ancestors.nearest(session, here).pipe(Effect.map((found) => found ?? own)),
+              ),
+            ),
     })
   }),
 )
+
+/** The chat inside a folder on a machine that is a project: that project, named as the machine's checkout names it. */
+const entered = (project: SessionPlace.Project): Chat => ({
+  project: project.id,
+  headers: PacerHeaders.project(project.id, {
+    name: project.name,
+    ...(project.remote ? { remote: project.remote } : {}),
+  }),
+})
 
 const ancestorsLayer = Layer.effect(
   Ancestors,

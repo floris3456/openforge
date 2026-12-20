@@ -173,14 +173,16 @@ const layer = Layer.effect(
       cold: boolean,
       pins: PacerPins.Pins,
     ) {
-      // A switch of agent, a cold point, reads the new agent's list, so its instructions are that list's.
-      if (!cold && pacerTools.held(session.id, agent.id) !== undefined) return
+      // A switch of agent, a cold point, reads the new agent's list, so its instructions are that list's; so does an
+      // enter or a leave that changes the chat's project (workspace spec `docs/specs/enter-remote-folder.md`, section 5).
+      const project = (yield* pacerProject.session(session)).headers
+      if (!cold && pacerTools.held(session.id, agent.id, project) !== undefined) return
       const ref = session.model ?? agent.model ?? (yield* model.default())
       if (ref === undefined || ref.providerID !== PACER) return
       yield* pacerTools.list(
         PacerTools.listInput({
           session,
-          project: (yield* pacerProject.session(session)).headers,
+          project,
           model: String(ref.id),
           agent: agent.id,
           pins,

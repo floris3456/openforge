@@ -79,6 +79,21 @@ describe("admission", () => {
     ])
   })
 
+  test("an ask names the command's track, its chat's task and its agent when the client gives them", async () => {
+    await using host = await served(patient)
+    const socket = path.join(host.path, "admission.sock")
+    await using fake = await service(socket, { onAsk: (asked) => asked.reply(start(3)) })
+    await admitted(host.path, host.runner.directory, socket, "true", {
+      track: "qf: Fix the parser",
+      task: "t1",
+      agent: "build",
+    })
+    expect(fake.heard[0]).toMatchObject({
+      op: "ask",
+      ask: { session: "ses_test", chat: "Fix the parser", track: "qf: Fix the parser", task: "t1", agent: "build" },
+    })
+  })
+
   test("a shell's script reads the gate itself; anything else runs under a shell that does", () => {
     const [gate] = RunnerAdmission.gated(["/bin/bash", "-c", ""]).slice(2)
     expect(RunnerAdmission.gated(["/bin/bash", "-c", "make"])).toEqual(["/bin/bash", "-c", `${gate}make`])

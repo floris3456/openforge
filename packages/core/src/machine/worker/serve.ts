@@ -600,6 +600,9 @@ export const make = (
           ...(message.session ? { session: message.session } : {}),
           ...(message.chat ? { chat: message.chat } : {}),
           ...(message.project ? { project: message.project } : {}),
+          ...(message.track ? { track: message.track } : {}),
+          ...(message.task ? { task: message.task } : {}),
+          ...(message.agent ? { agent: message.agent } : {}),
         })
       case "x-output":
         copies.set(message.id, message.path)

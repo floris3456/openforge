@@ -36,6 +36,7 @@ import { TEXTAREA_MIN_ROWS, footerPromptLayout } from "./footer.prompt"
 import { RunFooterView } from "./footer.view"
 import { monoSnapshot } from "./mono"
 import { RunScrollbackStream } from "./scrollback.surface"
+import type { ReadPicture } from "../image/reply-read"
 import { resolveRunTheme, type RunTheme } from "./theme"
 import { modelInfo } from "./variant.shared"
 import { entrySplash } from "./splash"
@@ -75,6 +76,8 @@ type CycleResult = {
 type RunFooterOptions = {
   directory: () => string
   findFiles: (query: string) => Promise<string[]>
+  /** Reads a reply's local picture through the server, for its line in the scrollback. */
+  readFile?: ReadPicture
   agents: RunAgent[]
   references: RunReference[]
   wrote?: boolean
@@ -233,6 +236,8 @@ export class RunFooter implements FooterApi {
       shellOutput: () => this.miniSettings().shell_output === "show",
       mono: this.miniSettings().mono,
       markdown: this.options.tuiConfig.session?.markdown,
+      readFile: this.options.readFile,
+      directory: this.options.directory,
     })
   }
 

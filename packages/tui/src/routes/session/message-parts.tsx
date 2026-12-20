@@ -18,6 +18,7 @@ import { canonicalToolName } from "../../util/tool-display"
 import { WEB_TOOLS } from "../../pacer/web-tools"
 import { useSessionLinks } from "../../ui/session-link"
 import { useFindHighlight } from "./find-view"
+import { ReplyMarkdown } from "../../image/reply-markdown"
 
 export const INLINE_TOOL_ICON_WIDTH = 2
 
@@ -222,7 +223,8 @@ export function TextPart(props: {
     <Show when={props.part.text.trim()}>
       <box paddingLeft={3} flexShrink={0}>
         {/* Configure custom nodes before parsing; apply content before streaming so completion keeps the final tokens. */}
-        <markdown
+        <ReplyMarkdown
+          directory={ctx.directory()}
           ref={(renderable) => {
             links(renderable)
             find(renderable)

@@ -112,11 +112,14 @@ export const node = makeLocationNode({
  * (`MachineServerAccess`). The chat is told which it skipped (`MachineInstructions`).
  */
 export const loadable = (
-  location: { readonly machine?: string },
+  location: { readonly machine?: string; readonly directory: string },
   global: { readonly config: string },
   entries: readonly Entry[],
 ) => {
-  if (location.machine === undefined || MachineServerAccess.open(entries, global)) return entries
+  // openforge: as at a home that stands for a folder on a machine (workspace spec `docs/specs/enter-remote-folder.md`).
+  const closed =
+    location.machine !== undefined || MachineServerAccess.home(entries, global, location.directory) !== undefined
+  if (!closed || MachineServerAccess.open(entries, global)) return entries
   const folders = MachineServerAccess.installed(global)
   return entries.filter((entry) => MachineServerAccess.own(entry, folders))
 }

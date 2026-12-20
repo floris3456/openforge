@@ -1,6 +1,7 @@
 export * as MachineInstructions from "./instructions.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { Global } from "@opencode/util/global"
 import { Context, Effect, Layer, Schema } from "effect"
 import { Config } from "../config.js"
 import { Environment } from "../environment/index.js"
@@ -9,6 +10,7 @@ import { Instructions } from "../instructions/index.js"
 import { Location } from "../location.js"
 import { MachineCommand } from "./command.js"
 import { Machines } from "./machines.js"
+import { MachineServerAccess } from "./server-access.js"
 
 // An online and an offline machine are one entry, so a connection that drops and returns appends nothing; a call on an
 // offline machine says so. Only a machine that needs someone to act, one not yet joined or refused, is listed apart:
@@ -108,6 +110,7 @@ export const layer = Layer.effect(
     const commands = yield* MachineCommand.Service
     const location = yield* Location.Service
     const config = yield* Config.Service
+    const global = yield* Global.Service
     const own = location.machine
 
     return Service.of({
@@ -125,7 +128,13 @@ export const layer = Layer.effect(
           )
           .filter((entry) => entry.name !== own)
           .toSorted((left, right) => left.name.localeCompare(right.name))
-        const skipped = own !== undefined && config.machineSkipped ? yield* config.machineSkipped() : undefined
+        // openforge: a home that stands for a folder on a machine leaves out what its project's config names too.
+        const home =
+          own === undefined
+            ? MachineServerAccess.home(yield* config.entries(), global, location.directory)?.machine
+            : undefined
+        const closedTo = own ?? home
+        const skipped = closedTo !== undefined && config.machineSkipped ? yield* config.machineSkipped() : undefined
         const listed = Instructions.make<ReadonlyArray<Entry>>({
           // v2: the stored value went from names to entries, and an old one does not decode as the new.
           key: Instructions.Key.make("core/machines/v2"),
@@ -145,7 +154,7 @@ export const layer = Layer.effect(
                 : "Other machines are no longer available. Do not use any previously listed machine.",
           },
         })
-        if (own === undefined) return listed
+        if (closedTo === undefined) return listed
         return Instructions.combine([
           listed,
           Instructions.make<Skipped>({
@@ -163,8 +172,8 @@ export const layer = Layer.effect(
                 : Instructions.removed,
             ),
             render: {
-              initial: (current) => leftOut(own, current),
-              changed: (_previous, current) => leftOut(own, current),
+              initial: (current) => leftOut(closedTo, current),
+              changed: (_previous, current) => leftOut(closedTo, current),
               removed: () => "This project's config no longer names anything this chat leaves out.",
             },
           }),
@@ -177,5 +186,5 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Config.node, Flag.node, Location.node, Machines.node, MachineCommand.node],
+  deps: [Config.node, Flag.node, Global.node, Location.node, Machines.node, MachineCommand.node],
 })

@@ -370,12 +370,13 @@ export const layer = (options?: Options) =>
         ]
         // openforge: the project's files load after the install's own, which say whether a chat on a machine may reach
         // this computer; on a machine they are the machine's (`loadFile`).
+        // openforge: so are a home's, at a home that stands for a folder on a machine (workspace spec
+        // `docs/specs/enter-remote-folder.md`, section 9): the chat there can write them.
+        const installs = [...globalSupplementary, ...explicitHere, ...content, ...integrations.values()]
         const closed =
-          location.machine !== undefined &&
-          !MachineServerAccess.open(
-            [...globalSupplementary, ...explicitHere, ...content, ...integrations.values()],
-            globalService,
-          )
+          (location.machine !== undefined ||
+            MachineServerAccess.home(installs, globalService, location.directory) !== undefined) &&
+          !MachineServerAccess.open(installs, globalService)
             ? MachineServerAccess.skipped()
             : undefined
         const explicit = explicitThere ? yield* loadExplicit(closed) : explicitHere

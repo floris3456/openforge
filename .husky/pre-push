@@ -2,6 +2,8 @@
 set -e
 # OpenForge: secret scan of the pushed commits first; it needs git's pre-push lines on stdin.
 sh script/secret-scan.sh
+# OpenForge: the Bun the repository pins, from a folder above the checkout when PATH has another.
+. script/pinned-bun.sh
 # Check if bun version matches package.json
 # keep in sync with packages/script/src/index.ts semver qualifier
 bun -e '

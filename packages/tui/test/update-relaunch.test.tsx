@@ -1,22 +1,24 @@
-import { expect, test } from "bun:test"
+import { expect, jest, test } from "bun:test"
 import { stashDrafts, stashedDrafts, takeDraft } from "../src/component/prompt/draft-stash"
 import type { UpgradeState } from "@opencode/client"
 import { createAppFixture } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
 import { until } from "./fixture/wait"
 
+/** Lets what the last step queued run: promises and Solid's effects, which no timer holds. */
+const settled = async () => {
+  for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+}
+
 // A source whose updater reports a finished switch whenever the test says so, and records restarts.
 function source() {
   const listeners = new Set<(state: UpgradeState) => void>()
   const relaunches: Array<string | undefined> = []
-  const relaunched: number[] = []
   /** The folder each restart was asked for, beside its chat. */
   const folders: Array<string | undefined> = []
   return {
     relaunches,
     folders,
-    /** When each restart was asked for, by `performance.now()`. */
-    relaunched,
     switched: (version: string) => listeners.forEach((notify) => notify({ type: "switched", version })),
     updater: {
       subscribe: (notify: (state: UpgradeState) => void) => {
@@ -27,7 +29,6 @@ function source() {
       relaunch: (sessionID?: string, directory?: string) => {
         relaunches.push(sessionID)
         folders.push(directory)
-        relaunched.push(performance.now())
       },
     },
   }
@@ -100,21 +101,26 @@ test("waits with the restart while keys are coming in", async () => {
   await using setup = await createAppFixture({ updater: fake.updater })
   await setup.ready
   await setup.waitForFrame((frame) => frame.includes("commands"))
-  fake.switched("0.0.1")
-  // The restart runs 300 ms after the last key. Each key goes once the screen shows the one before, so the keys take
-  // several frames, and a restart that ignored them would come sooner after the last one.
-  let last = 0
-  let typed = ""
-  for (const key of "typing on") {
-    typed += key
-    last = performance.now()
-    await setup.mockInput.typeText(key)
-    await setup.waitForFrame((frame) => frame.includes(typed))
+  // The restart runs 300 ms after the last key: on a clock of the test's own, so a busy machine's slow frames between
+  // the keys don't make a pause (20 Dec 2026, the busy 5090: the screen restarted between two keys).
+  jest.useFakeTimers()
+  try {
+    fake.switched("0.0.1")
+    await settled()
+    for (const key of "typing on") {
+      await setup.mockInput.typeText(key)
+      await settled()
+      jest.advanceTimersByTime(299)
+      await settled()
+      expect(fake.relaunches).toHaveLength(0)
+    }
+    jest.advanceTimersByTime(1)
+    await settled()
+    expect(fake.relaunches).toEqual([undefined])
+  } finally {
+    jest.useRealTimers()
+    takeDraft(undefined)
   }
-  await until(() => fake.relaunches.length > 0)
-  expect(fake.relaunches).toEqual([undefined])
-  expect(fake.relaunched[0] - last).toBeGreaterThanOrEqual(295)
-  takeDraft(undefined)
 })
 
 test("the screen that ran /update restarts too, with its dialog still open", async () => {

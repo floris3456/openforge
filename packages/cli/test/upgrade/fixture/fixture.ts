@@ -5,7 +5,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { Database } from "bun:sqlite"
-import { Duration, Effect, Layer } from "effect"
+import { Clock, Duration, Effect, Layer } from "effect"
 import { rmSync } from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
@@ -62,11 +62,11 @@ export function paths(directory: string) {
   }
 }
 
-/** Services the upgrade code needs, with Global pointed at `directory`. */
+/** Services the upgrade code needs, with Global pointed at `directory`, and the switch's checks on `checkClock`. */
 export function layer(directory: string) {
   return LayerNode.compile(LayerNode.group([Global.node, AppProcess.node, EffectFlock.node]), {
     replacements: [Global.node.replace(Global.layerWith(paths(directory)))],
-  }).pipe(Layer.provideMerge(NodeServices.layer))
+  }).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(Layer.succeed(Clock.Clock, checkClock(directory))))
 }
 
 /** The switch target for an install under `directory`; its services stop at scope end. */
@@ -76,6 +76,9 @@ export const target = Effect.fnUntraced(function* (directory: string) {
   yield* Effect.addFinalizer(() => Service.stop({ file: switching.service.file }).pipe(Effect.ignore))
   return switching
 })
+
+/** How long the switch's check of a started release waits in these tests (the product's is 10 s). */
+export const checkTimeout = Duration.seconds(4)
 
 /** The switch target for an install under `directory`, as `target` makes it, for another process of the same test. */
 export function switchTarget(directory: string) {
@@ -91,8 +94,47 @@ export function switchTarget(directory: string) {
       pty: "handoff" as const,
     },
     log: path.join(dirs.log, "upgrade.log"),
-    timeout: Duration.seconds(4),
+    timeout: checkTimeout,
   } satisfies ReleaseSwitch.Target
+}
+
+/**
+ * The live clock, but for the switch's check of a started release, which waits as long as the target's `timeout`: the
+ * check gives up only once the service registered for `directory` runs and answers with another version than the one
+ * `current` points at, the one case in which it never passes; otherwise it waits until the release answers or exits,
+ * bounded by the test's timeout. On real time each check had 4 s, and on the busy 5090 a release that does start took
+ * longer.
+ */
+function checkClock(directory: string): Clock.Clock {
+  const live = Clock.Clock.defaultValue()
+  const switching = switchTarget(directory)
+  const answersOther = async () => {
+    const started = path.basename(await fs.readlink(switching.layout.current).catch(() => ""))
+    const registered = await Bun.file(switching.service.file)
+      .json()
+      .catch(() => undefined)
+    if (typeof registered?.pid !== "number" || registered.version === started) return false
+    try {
+      process.kill(registered.pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  return {
+    currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+    currentTimeMillis: live.currentTimeMillis,
+    currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+    currentTimeNanos: live.currentTimeNanos,
+    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: live.monotonicTimeNanos,
+    sleep: (duration) => {
+      if (Duration.toMillis(duration) !== Duration.toMillis(checkTimeout)) return live.sleep(duration)
+      return Effect.promise(async () => {
+        while (!(await answersOther())) await Bun.sleep(20)
+      })
+    },
+  }
 }
 
 /** `flock` with locks that count as stale after `staleMs` instead of 60 s, for every process of a test alike. */

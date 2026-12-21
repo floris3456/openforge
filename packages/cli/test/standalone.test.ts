@@ -13,10 +13,8 @@ test("standalone server exits when its owner is killed", async () => {
     stdout: "pipe",
     stderr: "pipe",
   })
-  const line = await Promise.race([
-    readLine(owner.stdout, "STANDALONE_READY "),
-    Bun.sleep(10_000).then(() => undefined),
-  ])
+  // No wait of its own besides the test's timeout: a fixed 10 s ran out on the busy 5090 before the server had started.
+  const line = await readLine(owner.stdout, "STANDALONE_READY ")
   const [, rawPID, url, status] = line?.split(" ") ?? []
   const pid = Number(rawPID)
 
@@ -29,7 +27,8 @@ test("standalone server exits when its owner is killed", async () => {
     owner.kill("SIGKILL")
     await owner.exited
 
-    expect(await waitForExit(pid)).toBe(true)
+    await waitForExit(pid)
+    expect(running(pid)).toBe(false)
   } finally {
     owner.kill("SIGKILL")
     await owner.exited
@@ -56,11 +55,8 @@ async function readLine(stream: ReadableStream<Uint8Array>, prefix: string) {
   return (chunks.join("") + decoder.decode()).split("\n").find((line) => line.startsWith(prefix))
 }
 
-async function waitForExit(pid: number, attempts = 100): Promise<boolean> {
-  if (!running(pid)) return true
-  if (attempts === 0) return false
-  await Bun.sleep(50)
-  return waitForExit(pid, attempts - 1)
+async function waitForExit(pid: number) {
+  while (running(pid)) await Bun.sleep(50)
 }
 
 function running(pid: number) {

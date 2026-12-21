@@ -57,10 +57,8 @@ it.live(
       yield* list(".")
       expect(yield* loaded).toEqual([{ directory: current }])
       expect(
-        yield* count.pipe(
-          Effect.repeat({ while: (n) => n === 0, schedule: Schedule.spaced("25 millis") }),
-          Effect.timeout("5 seconds"),
-        ),
+        // No deadline of its own, the test's bounds it: 5 s ran out on the busy 5090 while the MCP process started.
+        yield* count.pipe(Effect.repeat({ while: (n) => n === 0, schedule: Schedule.spaced("25 millis") })),
       ).toBe(1)
 
       yield* list("..")

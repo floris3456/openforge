@@ -2161,7 +2161,8 @@ describe("SubagentTool caps", () => {
       // One ends: once its run is over a place frees, and the wake waiting, the newer, runs with it.
       working.delete(fixture.children[0]!.id)
       yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: fixture.children[0]!.id })
-      yield* poll("the wake waiting run", () => told.length === 3)
+      // Until it has woken: the admission is told first, and its news is written and the chat woken after.
+      yield* poll("the wake waiting run", () => told.length === 3 && woken.includes(idle.id))
       expect(told[2]).toEqual(["second", true])
       expect(woken).toContain(idle.id)
       expect((yield* fixture.sessions.inbox(idle.id)).map((item) => String(item.id))).toEqual([

@@ -270,6 +270,12 @@ const server = Bun.serve({
   },
 })
 
+// Before it registers: a switch that finds it may stop it at once, and a SIGTERM before the handler ends it unrecorded
+// (20 Dec 2026, the busy 5090).
+process.on("SIGTERM", () => {
+  record("stopped")
+  process.exit(0)
+})
 const registration = process.env.FAKE_REGISTRATION ?? ""
 writeFileSync(
   registration,
@@ -279,7 +285,3 @@ writeFileSync(
 record(paused ? "started paused" : "started")
 // Once its test has removed its folder it exits: a test that failed may have left it running unregistered.
 setInterval(() => existsSync(path.dirname(registration)) || process.exit(0), 1_000)
-process.on("SIGTERM", () => {
-  record("stopped")
-  process.exit(0)
-})

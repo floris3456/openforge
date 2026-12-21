@@ -563,6 +563,8 @@ interface Harness {
   readonly warmth: PacerWarmth.Interface
   /** The chats' .env values, over the same CPP (`PacerEnv`). */
   readonly env: PacerEnv.Interface
+  /** How many times the connection told `env` its change stream opened, once that was taken in. */
+  readonly opens: { count: number }
   /** The chats held with rule news, which their next step takes (`PacerNews`). */
   readonly news: PacerNews.Interface
   /** The store the automations are in (`PacerWakes` reads them). */
@@ -674,6 +676,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     yield* Layer.build(PacerEnv.layer.pipe(Layer.provide(Layer.mergeAll(http, endpoints, catalogs)))),
     PacerEnv.Service,
   )
+  const opens = { count: 0 }
   const badges = Context.get(
     yield* Layer.build(
       PacerBadges.layer.pipe(Layer.provide(Layer.mergeAll(http, catalogs, Layer.succeed(Bus.Service, bus)))),
@@ -710,7 +713,10 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
           http,
           endpoints,
           catalogs,
-          Layer.succeed(PacerEnv.Service, env),
+          Layer.succeed(PacerEnv.Service, {
+            ...env,
+            opened: (endpoint) => env.opened(endpoint).pipe(Effect.ensuring(Effect.sync(() => opens.count++))),
+          }),
           Layer.succeed(Bus.Service, bus),
           Layer.succeed(Job.Service, Context.get(context, Job.Service)),
           Layer.succeed(Session.Service, counted),
@@ -752,6 +758,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     shared,
     warmth,
     env,
+    opens,
     news,
   } satisfies Harness
 })
@@ -821,10 +828,16 @@ const heartbeat = Effect.fnUntraced(function* (h: Harness) {
 const online = Effect.fnUntraced(function* (h: Harness) {
   yield* h.connect()
   // What needs attention is read once at connect, beside the stream, from a fiber of its own: a test counting the
-  // requests CPP saw takes its count only once that read went out too.
+  // requests CPP saw takes its count only once that read went out too. The stream open as CPP sees it is not yet open
+  // as the connection does: the .env sets are handed over once it takes the stream in, and a request before that sees
+  // its set handed over again (20 Dec 2026, the busy 5090: three hand-overs where the test counts two).
   yield* until(
     "the pacer is on",
-    () => status(h).state === "on" && h.cpp.streams() === 1 && seen(h, "/pacer/v1/attention").length === 1,
+    () =>
+      status(h).state === "on" &&
+      h.cpp.streams() === 1 &&
+      h.opens.count === 1 &&
+      seen(h, "/pacer/v1/attention").length === 1,
   )
 })
 
@@ -2060,6 +2073,36 @@ describe("PacerConnection chats", () => {
         yield* settle
         expect(seen(h, viewPath(id))).toHaveLength(round + 1)
       }
+    }),
+  )
+
+  // 21 Dec 2026, booked run high-4 on the 5090: a step streamed while a read of the view was under way, and the TUI's
+  // ask at its end was dropped, so the view stayed the one from before the step until the chat's next step. The ask
+  // waits for the read under way and reads again once it ends, as that read's answer is older than the step.
+  it.effect("reads again after a read under way when a step streamed meanwhile and the TUI asked", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const id = yield* chat(h)
+      const uuid = PacerSessionID.make(id)
+      h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { warm_until: h.cpp.time() + 300_000 }))
+      yield* step(h, id)
+      yield* ask(h, id)
+      // A read under way, CPP slow to answer it.
+      yield* step(h, id)
+      h.cpp.holds.add(viewPath(id))
+      yield* h.connection.chat(id)
+      yield* until("the read under way", () => seen(h, viewPath(id)).length === 2)
+      // Meanwhile the chat's next step moved CPP's view, and the TUI asks at its end.
+      const moved = h.cpp.time() + 600_000
+      h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { warm_until: moved }))
+      yield* step(h, id)
+      yield* h.connection.chat(id)
+      h.cpp.holds.delete(viewPath(id))
+      h.cpp.release()
+      yield* until("read again once the read under way ended", () => seen(h, viewPath(id)).length === 3)
+      yield* settle
+      expect(seen(h, viewPath(id))).toHaveLength(3)
     }),
   )
 

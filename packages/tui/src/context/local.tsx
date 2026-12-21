@@ -634,17 +634,18 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       const filePath = path.join(paths.state, "session.json")
       const state = {
         pending: false,
+        saving: Promise.resolve(),
       }
 
+      // A save that fails keeps the pins of this run: it was an unhandled rejection.
       function save() {
         if (!sessionStore.ready) {
           state.pending = true
           return
         }
         state.pending = false
-        void writeJsonAtomic(filePath, {
-          pinned: sessionStore.pinned,
-        })
+        const pinned = sessionStore.pinned
+        state.saving = state.saving.then(() => writeJsonAtomic(filePath, { pinned }).catch(() => undefined))
       }
 
       readJson<unknown>(filePath)
@@ -692,6 +693,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       return {
         get ready() {
           return sessionStore.ready
+        },
+        /** Settles once every save asked for so far has ended. */
+        saved() {
+          return state.saving
         },
         pinned() {
           return sessionStore.pinned

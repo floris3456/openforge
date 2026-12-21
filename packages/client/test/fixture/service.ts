@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, writeFileSync } from "node:fs"
 import { appendFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
@@ -53,6 +53,11 @@ if (mode === "delayed" || mode === "delayed-failed" || mode === "coordinated" ||
   } else await Bun.sleep(Number(delay))
   if (mode === "delayed-failed") process.exit(1)
 }
+
+// A contender that ensure starts for a replacement takes the place as openforge's service takes its lock: the first one
+// registers and a later one exits cleanly, as one that lost does. Both registering let the later one overwrite the
+// registration ensure had already answered with, when a busy machine's slow start had ensure start a second one.
+if (mode === "compatible" && !(await place())) process.exit(0)
 
 let requests = 0
 let version = "test"
@@ -140,7 +145,9 @@ await rename(registration + ".tmp", registration)
 // so it accepts no connection, for `delay` ms.
 if (mode === "stalled") {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(delay))
-  await writeFile(registration + ".resumed", "")
+  // Written before the event loop runs again: written asynchronously, a check could be answered first, and on a busy
+  // machine the client went on before the file was there.
+  writeFileSync(registration + ".resumed", "")
 }
 // A running service that answers until a test writes `.freeze`, then stalls for `delay` ms.
 if (mode === "freezes") {
@@ -161,6 +168,19 @@ async function shutdown(signal?: NodeJS.Signals) {
   }
   server.stop(true)
   process.exit()
+}
+
+// The place is held while its holder lives, as a lock is.
+async function place() {
+  const file = registration + ".owner"
+  const take = () =>
+    writeFile(file, String(process.pid), { flag: "wx" })
+      .then(() => true)
+      .catch(() => false)
+  if (await take()) return true
+  if (alive(Number(await Bun.file(file).text()))) return false
+  await rm(file, { force: true })
+  return take()
 }
 
 function alive(pid: number) {

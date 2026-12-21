@@ -16,8 +16,9 @@ export function accelerate<A extends object, B>(fn: (options?: A) => B) {
     fn(withEnsureTiming(options, overrides === undefined ? timing : { ...timing, ...overrides }))
 }
 
+/** Resolves once `pid` is gone; the test's timeout bounds it, not a count of attempts that runs out sooner under load. */
 export async function waitForExit(pid: number) {
-  for (let attempt = 0; attempt < 600; attempt++) {
+  while (true) {
     try {
       process.kill(pid, 0)
     } catch {
@@ -25,5 +26,4 @@ export async function waitForExit(pid: number) {
     }
     await Bun.sleep(5)
   }
-  throw new Error(`Timed out waiting for process ${pid}`)
 }

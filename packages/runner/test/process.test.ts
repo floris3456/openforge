@@ -25,7 +25,12 @@ describe("runner process", () => {
         process.kill(connection.pid, "SIGKILL")
         expect(yield* connection.closed).toBe("lost")
         expect(alive(started.command.pgid)).toBe(true)
-        expect(yield* Effect.promise(() => RunnerLock.held(RunnerPaths.lock(runner)))).toBe(false)
+        // The kernel closes a dead process's files one by one: its client can see the socket close before its lock
+        // goes (a booked suites run on the busy 5090, 21 Dec 2026; 1 run in 20 to 40 with busy loops beside it). The
+        // lock goes with it all the same; the test's timeout bounds the wait.
+        yield* Effect.promise(async () => {
+          while (await RunnerLock.held(RunnerPaths.lock(runner))) await Bun.sleep(5)
+        })
         process.kill(-started.command.pgid, "SIGKILL")
       }),
     )
@@ -40,8 +45,14 @@ describe("runner process", () => {
           runner,
           RunnerClient.launch([...serve, runner, "test", "200"], runner),
         )
-        const input = command(directory.path, "trap '' TERM; while :; do sleep 0.05; done")
+        const input = command(directory.path, "trap '' TERM; echo armed; while :; do sleep 0.05; done")
         const started = yield* connection.start(input)
+        // A SIGTERM before the command's trap is set ends it at once, with no SIGKILL to wait for (20 Dec 2026, the busy
+        // 5090): it is stopped only once it says the trap is set.
+        yield* Effect.promise(async () => {
+          while (!(fs.existsSync(input.output) && fs.readFileSync(input.output, "utf8").includes("armed")))
+            await Bun.sleep(10)
+        })
         const exit = yield* connection
           .watch(input.id, { offset: 0, output: false })
           .pipe(Stream.runLast, Effect.forkScoped({ startImmediately: true }))

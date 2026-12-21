@@ -1,5 +1,5 @@
 import fs from "fs/promises"
-import { realpathSync, watch } from "node:fs"
+import { existsSync, realpathSync, watch } from "node:fs"
 import path from "path"
 import { describe, expect } from "bun:test"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream, Tracer } from "effect"
@@ -16,6 +16,9 @@ import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { App } from "@opencode/core/app"
+import { RunnerClient } from "@opencode/runner/client"
+import { RunnerPaths } from "@opencode/runner/paths"
 import { Location } from "@opencode/core/location"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
@@ -208,6 +211,18 @@ const permissionIt = testEffect(
     offlineModels,
   ]).pipe(Layer.provide(noFlagOverrides)),
 )
+
+/** A connection of the test's own to the tool runner the shells run in, wherever the service keeps it. */
+const runnerOf = Effect.gen(function* () {
+  const global = yield* Global.Service
+  const app = yield* App.Service
+  const directory = [
+    RunnerPaths.directory(global.state, app.version),
+    path.join(global.tmp, "runner", `${app.version}-${process.pid}`),
+  ].find((candidate) => existsSync(RunnerPaths.token(candidate)))
+  if (!directory) return yield* Effect.die(new Error("no tool runner's folder"))
+  return yield* RunnerClient.connect(directory)
+})
 
 const call = (input: typeof ShellTool.Input.Type, id = "call-shell") => ({
   sessionID,
@@ -2142,16 +2157,23 @@ describe("ShellTool", () => {
             yield* shell.timeout(timedShellID, 50)
             expect((yield* shell.wait(timedShellID)).status).toBe("timeout")
 
+            // The deadline a clear takes away, as the runner holds it: one the test never reaches, so the clear comes
+            // before it however long the start takes (a deadline 50 ms on passed before the clear on the busy 5090,
+            // 20 Dec 2026).
             const cleared = yield* executeTool(
               registry,
-              call({ command: idleCommand, timeout: 50, background: true }, "call-cleared-timeout"),
+              call({ command: idleCommand, timeout: 600_000, background: true }, "call-cleared-timeout"),
             )
             const clearedID = cleared.metadata?.shellID
             expect(typeof clearedID).toBe("string")
             if (typeof clearedID !== "string") return
             const clearedShellID = ID.make(clearedID)
+            const runner = yield* runnerOf
+            const held = () =>
+              runner.list.pipe(Effect.map((commands) => commands.find((command) => command.id === clearedID)?.deadline))
+            expect(yield* held()).toBeGreaterThan(Date.now())
             yield* shell.timeout(clearedShellID, 0)
-            yield* Effect.sleep(Duration.millis(100))
+            expect(yield* held()).toBeNull()
             expect((yield* shell.get(clearedShellID)).status).toBe("running")
             yield* shell.remove(clearedShellID)
           }),

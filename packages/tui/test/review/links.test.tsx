@@ -46,17 +46,24 @@ async function transcript(offered: boolean) {
       .lines.flatMap((line) => line.spans)
       .filter((span) => span.attributes & TextAttributes.UNDERLINE)
       .map((span) => span.text.trim())
-  return { setup, fake, linked }
+  /** Draws a frame, then looks: a look while a requested frame is drawn fails ("OutputBusy"; 20 Dec 2026, on the 5090). */
+  const drawnUntil = async (ok: () => boolean, timeout = 5_000) => {
+    const deadline = Date.now() + timeout
+    for (;;) {
+      await setup.app.renderOnce()
+      if (ok()) return
+      if (Date.now() > deadline) throw new Error(`the links did not show within ${timeout} ms`)
+      await Bun.sleep(10)
+    }
+  }
+  return { setup, fake, linked, drawnUntil }
 }
 
 describe("task links", () => {
   test("only the words CLIProxyPacer knows as tasks link, all asked in one read; a click opens that round", async () => {
-    const { setup, fake, linked } = await transcript(true)
+    const { setup, fake, linked, drawnUntil } = await transcript(true)
     await using _ = setup
-    await until(() => {
-      setup.app.renderer.requestRender()
-      return linked().length === 2
-    }, 5_000)
+    await drawnUntil(() => linked().length === 2)
     expect(linked()).toEqual([TASK, `round 2 of ${SPEC}`])
     const asked = fake.calls.filter((call) => call.path === `chat/${CHAT}/review/known`)
     expect(asked).toHaveLength(1)
@@ -71,7 +78,7 @@ describe("task links", () => {
   })
 
   test("a draw while the words' read is under way asks them no second time", async () => {
-    const { setup, fake, linked } = await transcript(true)
+    const { setup, fake, linked, drawnUntil } = await transcript(true)
     await using _ = setup
     let answer!: () => void
     fake.review.knownAnswered = new Promise<void>((resolve) => (answer = resolve))
@@ -83,10 +90,7 @@ describe("task links", () => {
     }
     expect(reads()).toHaveLength(1)
     answer()
-    await until(() => {
-      setup.app.renderer.requestRender()
-      return linked().length === 2
-    }, 5_000)
+    await drawnUntil(() => linked().length === 2)
     expect(reads()).toHaveLength(1)
   })
 

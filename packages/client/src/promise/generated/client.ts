@@ -543,7 +543,11 @@ export function make(options: ClientOptions) {
       if (response.body === null) throw new ClientError("MalformedResponse")
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
-      let buffer = ""
+      // The event read so far, kept in its pieces and joined once when its blank line arrives: a large event in many
+      // chunks then costs its length once, where scanning it whole again at every chunk cost its length per chunk.
+      let pending: string[] = []
+      let pendingLength = 0
+      let carriedReturn = false
       try {
         while (true) {
           let next
@@ -553,17 +557,26 @@ export function make(options: ClientOptions) {
             throw new ClientError("Transport", { cause })
           }
           if (!next.done) requestOptions?.onActivity?.()
-          buffer += decoder.decode(next.value, { stream: !next.done })
-          if (buffer.length > maxSseEventBytes) throw new ClientError("SseEventTooLarge")
-          const trailingCarriageReturn = !next.done && buffer.endsWith("\r")
-          if (trailingCarriageReturn) buffer = buffer.slice(0, -1)
-          buffer = buffer.replaceAll("\r\n", "\n").replaceAll("\r", "\n")
-          if (trailingCarriageReturn) buffer += "\r"
-          if (next.done && buffer !== "") buffer += "\n\n"
-          let boundary = buffer.indexOf("\n\n")
+          let text: string = (carriedReturn ? "\r" : "") + decoder.decode(next.value, { stream: !next.done })
+          if (pendingLength + text.length > maxSseEventBytes) throw new ClientError("SseEventTooLarge")
+          carriedReturn = !next.done && text.endsWith("\r")
+          if (carriedReturn) text = text.slice(0, -1)
+          text = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n")
+          if (next.done && pendingLength + text.length > 0) text += "\n\n"
+          // A blank line can begin with the last character read before.
+          const last = pending.length - 1
+          if (pending[last]?.endsWith("\n")) {
+            pending[last] = pending[last].slice(0, -1)
+            pendingLength -= 1
+            text = "\n" + text
+          }
+          let start = 0
+          let boundary = text.indexOf("\n\n")
           while (boundary >= 0) {
-            const block = buffer.slice(0, boundary)
-            buffer = buffer.slice(boundary + 2)
+            const block = pending.join("") + text.slice(start, boundary)
+            pending = []
+            pendingLength = 0
+            start = boundary + 2
             const data = block
               .split("\n")
               .flatMap((line) => (line.startsWith("data:") ? [line.slice(5).trimStart()] : []))
@@ -575,7 +588,12 @@ export function make(options: ClientOptions) {
                 throw new ClientError("MalformedResponse", { cause })
               }
             }
-            boundary = buffer.indexOf("\n\n")
+            boundary = text.indexOf("\n\n", start)
+          }
+          const rest = text.slice(start)
+          if (rest !== "") {
+            pending.push(rest)
+            pendingLength += rest.length
           }
           if (next.done) return
         }

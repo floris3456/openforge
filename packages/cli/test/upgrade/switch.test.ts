@@ -220,7 +220,6 @@ describe("switch steps", () => {
         expect(error.message).toContain("did not answer with that version within 4s")
         expect(yield* test.happened).toEqual(["0.1.0 stopped", "0.1.1 started paused", "0.1.1 stopped"])
       }),
-    // The check waits its full 4 s for the version.
     15_000,
   )
 
@@ -569,7 +568,6 @@ describe("switch", () => {
         expect(yield* paused(test.switching)).toMatchObject({ state: "running" })
         expect(migrations(test.switching.database)).toEqual(["m-0.1.0"])
       }),
-    // The check waits its full 4 s for the version.
     15_000,
   )
 

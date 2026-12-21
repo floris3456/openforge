@@ -21,6 +21,7 @@ import { ConfigWebSearchPlugin } from "@opencode/core/config/plugin/websearch"
 import { Credential } from "@opencode/core/credential"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { Integration } from "@opencode/core/integration"
+import { Flag } from "@opencode/core/flag"
 import { Model } from "@opencode/core/model"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { Plugin } from "@opencode/core/plugin"
@@ -39,6 +40,8 @@ import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
 const it = testEffect(PluginTestLayer)
+// openforge: a home whose free models are on (the `free_models` flag; off by default).
+const free = testEffect(PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "free_models"))))
 
 const addPlugin = Effect.fn(function* () {
   const plugin = yield* Plugin.Service
@@ -701,7 +704,7 @@ describe("OpencodePlugin", () => {
     ),
   )
 
-  it.live("offers only the voice and transcription models Console's config leaves on, at the URLs it gives them", () =>
+  free.live("offers only the voice and transcription models Console's config leaves on, at the URLs it gives them", () =>
     Effect.acquireUseRelease(
       Effect.sync(() =>
         Bun.serve({
@@ -2211,7 +2214,7 @@ describe("OpencodePlugin", () => {
       }),
     )
 
-  it.effect("defaults to gzip when Console config targets an opencode.ai host", () =>
+  free.effect("defaults to gzip when Console config targets an opencode.ai host", () =>
     Effect.gen(function* () {
       expect(
         yield* resolveFromConsole("https://dev.opencode.ai", {
@@ -2221,7 +2224,7 @@ describe("OpencodePlugin", () => {
     }),
   )
 
-  it.effect("honors Console remote encoding kill switch", () =>
+  free.effect("honors Console remote encoding kill switch", () =>
     Effect.gen(function* () {
       expect(
         yield* resolveFromConsole("https://dev.opencode.ai", {
@@ -2232,7 +2235,28 @@ describe("OpencodePlugin", () => {
     }),
   )
 
-  it.effect("uses a public key and disables paid models without credentials", () =>
+  // openforge: a home without credentials sent its chats to opencode.ai on the public key: none unless it opted in.
+  it.effect("uses no public key and offers no OpenCode model without credentials unless the home opted in", () =>
+    withEnv({ OPENCODE_API_KEY: undefined }, () =>
+      Effect.gen(function* () {
+        const catalog = yield* Provider.Service
+        const models = yield* Model.Service
+        yield* catalog.transform((catalog) => {
+          catalog.update(Provider.ID.opencode, () => {})
+          catalog.models.update(Provider.ID.opencode, Model.ID.make("free"), (draft) => {
+            draft.cost = cost(0)
+          })
+        })
+        yield* addPlugin()
+        expect(required(yield* catalog.get(Provider.ID.opencode)).settings?.apiKey).toBeUndefined()
+        expect((yield* catalog.available()).map((provider) => provider.id)).not.toContain(Provider.ID.opencode)
+        expect(yield* models.get(Provider.ID.opencode, Model.ID.make("free"))).toBeUndefined()
+        expect(yield* models.default()).toBeUndefined()
+      }),
+    ),
+  )
+
+  free.effect("uses a public key and disables paid models without credentials", () =>
     withEnv({ OPENCODE_API_KEY: undefined }, () =>
       Effect.gen(function* () {
         const catalog = yield* Provider.Service
@@ -2250,7 +2274,7 @@ describe("OpencodePlugin", () => {
     ),
   )
 
-  it.effect("keeps free models without credentials", () =>
+  free.effect("keeps free models without credentials", () =>
     withEnv({ OPENCODE_API_KEY: undefined }, () =>
       Effect.gen(function* () {
         const catalog = yield* Provider.Service
@@ -2270,7 +2294,7 @@ describe("OpencodePlugin", () => {
     ),
   )
 
-  it.effect("treats output-only cost as free without credentials", () =>
+  free.effect("treats output-only cost as free without credentials", () =>
     withEnv({ OPENCODE_API_KEY: undefined }, () =>
       Effect.gen(function* () {
         const catalog = yield* Provider.Service
@@ -2772,9 +2796,9 @@ describe("OpencodePlugin with a Console config", () => {
 
 for (const key of [undefined, "secret"]) {
   testEffect(Layer.empty).effect(
-    `disabled free models with ${key ? "an API key" : "a Console login after startup"}`,
+    `free models, off by default, with ${key ? "an API key" : "a Console login after startup"}`,
     () =>
-      withEnv({ OPENCODE_DISABLE_FREE_MODELS: "true", OPENCODE_API_KEY: key }, () =>
+      withEnv({ OPENCODE_API_KEY: key }, () =>
         Effect.gen(function* () {
           const catalog = yield* Provider.Service
           const models = yield* Model.Service

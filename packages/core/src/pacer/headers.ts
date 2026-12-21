@@ -28,6 +28,8 @@ export interface Input {
   readonly agent?: string
   /** Whether that agent judges its subagents' review rounds (`subagents.judges`); a step says so only when it doesn't. */
   readonly judges?: boolean
+  /** This home's install id (`PacerInstall`). */
+  readonly install?: string
 }
 
 /**
@@ -44,6 +46,7 @@ export function make(input: Input): Readonly<Record<string, string>> {
   return {
     ...chat({ ...input, agent: undefined }),
     ...agent(input.agent),
+    ...install(input.install),
     ...(kind === "primary"
       ? {
           "X-Pacer-Compact": input.auto ? "auto, cold, before-cold" : "before-cold",
@@ -83,6 +86,16 @@ export function agent(name: string | undefined): Readonly<Record<string, string>
 }
 
 export const WHERE = "X-Pacer-Where"
+
+export const INSTALL = "X-Pacer-Install"
+
+/**
+ * This home's install (`PacerInstall`): on every request to CPP, which gives a chat's news to the install of its latest
+ * turn alone. The model request passes it to {@link make}; `PacerHttp` adds it to each of its requests.
+ */
+export function install(id: string | undefined): Readonly<Record<string, string>> {
+  return id === undefined || id === "" ? {} : { [INSTALL]: id }
+}
 
 /**
  * On a tool call: the client shows the pictures an answer's metadata names (`pictures: [{sha256, name}]`), as the task

@@ -3,6 +3,7 @@ import { Cause, Effect, Exit, Layer, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
+import { PacerInstall } from "@opencode/core/pacer/install"
 import { testEffect } from "../lib/effect"
 
 type Seen = {
@@ -67,6 +68,22 @@ const Ok = Schema.Struct({ ok: Schema.Boolean })
 const it = testEffect(Layer.empty)
 
 describe("PacerHttp", () => {
+  it.live("names this home's install on every request, keeping one the caller named", () =>
+    Effect.gen(function* () {
+      const named: (string | null)[] = []
+      const cpp = yield* serve((request) => (named.push(request.headers.get("x-pacer-install")), Response.json({ ok: true })))
+      const install = Layer.succeed(PacerInstall.Service, PacerInstall.Service.of({ id: "home-install-1" }))
+      yield* withHttp(endpoint(cpp.origin), (http) =>
+        Effect.gen(function* () {
+          yield* http.get("/pacer/v1/news", Ok)
+          yield* http.post("/pacer/v1/sessions/abc/news", {}, Ok, { headers: { "X-Pacer-Session": "abc" } })
+          yield* http.get("/pacer/v1/news", Ok, { headers: { "X-Pacer-Install": "given" } })
+        }),
+      ).pipe(Effect.provide(install))
+      expect(named).toEqual(["home-install-1", "home-install-1", "given"])
+    }),
+  )
+
   it.live("reads JSON under the endpoint's root with the key as Bearer", () =>
     Effect.gen(function* () {
       const cpp = yield* serve(() => Response.json({ ok: true, extra: 1 }))

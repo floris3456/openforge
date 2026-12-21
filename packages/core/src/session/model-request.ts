@@ -43,6 +43,7 @@ import { PacerHeaders } from "../pacer/headers.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerEnv } from "../pacer/env.js"
 import { PacerWhere } from "../pacer/where.js"
+import { PacerInstall } from "../pacer/install.js"
 import { PacerOffer } from "../pacer/offer.js"
 import type { PacerPins } from "../pacer/pins.js"
 import { PacerProject } from "../pacer/project.js"
@@ -360,6 +361,7 @@ export const layer = Layer.effect(
     const database = yield* Effect.serviceOption(Database.Service)
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
     const where = yield* Effect.serviceOption(PacerWhere.Service)
+    const install = yield* Effect.serviceOption(PacerInstall.Service)
     const env = yield* Effect.serviceOption(PacerEnv.Service)
     // openforge: the tool's images arrive whole in its result and are fitted once, here (ImageBank).
     const bankImages = (
@@ -554,6 +556,7 @@ export const layer = Layer.effect(
             auto: input.autoCompaction === true,
             project,
             where: place,
+            install: Option.isSome(install) ? install.value.id : undefined,
             agent: input.agent,
             judges: input.judges,
           }),
@@ -725,6 +728,7 @@ export const node = makeLocationNode({
     Database.node,
     SessionPromptStart.node,
     PacerWhere.node,
+    PacerInstall.node,
     PacerEnv.node,
   ],
 })

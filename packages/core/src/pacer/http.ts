@@ -6,6 +6,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { PacerEndpoint } from "./endpoint.js"
 import { PacerHeaders } from "./headers.js"
+import { PacerInstall } from "./install.js"
 import { PacerWhere } from "./where.js"
 
 /** No CPP is set up: no base URL or no key. */
@@ -211,11 +212,14 @@ export const layer = Layer.effect(
     const http = yield* HttpClient.HttpClient
     const endpoints = yield* PacerEndpoint.Service
     const where = yield* Effect.serviceOption(PacerWhere.Service)
-    /** The request's headers, with where its chat works when they name one. */
+    const install = yield* Effect.serviceOption(PacerInstall.Service)
+    /** The request's headers, with where its chat works when they name one, and this home's install. */
     const headers = Effect.fnUntraced(function* (given: Readonly<Record<string, string>> | undefined) {
-      const uuid = given?.["X-Pacer-Session"]
-      if (!given || uuid === undefined || Option.isNone(where) || given[PacerHeaders.WHERE] !== undefined) return given
-      return { ...given, ...PacerHeaders.where(yield* where.value.chat(uuid)) }
+      const named = Option.isSome(install) && given?.[PacerHeaders.INSTALL] === undefined
+      const own = named ? { ...given, ...PacerHeaders.install(install.value.id) } : given
+      const uuid = own?.["X-Pacer-Session"]
+      if (!own || uuid === undefined || Option.isNone(where) || own[PacerHeaders.WHERE] !== undefined) return own
+      return { ...own, ...PacerHeaders.where(yield* where.value.chat(uuid)) }
     })
 
     const send = Effect.fn("PacerHttp.send")(function* (
@@ -393,7 +397,7 @@ export const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [PacerEndpoint.node, httpClient, PacerWhere.node],
+  deps: [PacerEndpoint.node, httpClient, PacerWhere.node, PacerInstall.node],
 })
 
 /** The request URL for a path under the endpoint's root, when it stays on the endpoint's origin. */

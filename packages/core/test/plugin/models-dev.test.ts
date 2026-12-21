@@ -34,6 +34,10 @@ const layer = AppNodeBuilder.build(LayerNode.group([Provider.node, Model.node, I
   Location.node.replace(locationLayer),
 ])
 const it = testEffect(Layer.merge(layer, Flag.testLayer()))
+// openforge: a home whose free models are on (the `free_models` flag; off by default).
+const free = testEffect(
+  Layer.merge(layer, Flag.testLayer()).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "free_models"))),
+)
 const real = testEffect(PluginTestLayer)
 const isolated = testEffect(Layer.empty)
 const models = (file: string) =>
@@ -1070,7 +1074,7 @@ describe("ModelsDevPlugin", () => {
     }),
   )
 
-  it.effect("converts reasoning options into settings variants", () =>
+  free.effect("converts reasoning options into settings variants", () =>
     Effect.gen(function* () {
       const providers = yield* Provider.Service
       const modelState = yield* Model.Service

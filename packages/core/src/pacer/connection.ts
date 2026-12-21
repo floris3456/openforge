@@ -1920,8 +1920,9 @@ export const layer = Layer.effect(
         Effect.sync(() => {
           const chat = touch(sessionID)
           // The held view at once; one read beside it, through the chats' queue, when it may be out of date or none is
-          // held. It comes as `pacer.chat.updated` when it changed.
-          if (on() && !chat.missing && !chat.reading && (chat.stale || !chat.view)) {
+          // held. It comes as `pacer.chat.updated` when it changed. One asked for while a read is under way waits for it
+          // and runs after it when the view went out of date meanwhile (a step streamed): that read's answer is older.
+          if (on() && !chat.missing && (chat.stale || (!chat.view && !chat.reading))) {
             chat.read = true
             mark(chat)
           }

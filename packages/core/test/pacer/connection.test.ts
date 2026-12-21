@@ -2076,6 +2076,36 @@ describe("PacerConnection chats", () => {
     }),
   )
 
+  // 21 Dec 2026, booked run high-4 on the 5090: a step streamed while a read of the view was under way, and the TUI's
+  // ask at its end was dropped, so the view stayed the one from before the step until the chat's next step. The ask
+  // waits for the read under way and reads again once it ends, as that read's answer is older than the step.
+  it.effect("reads again after a read under way when a step streamed meanwhile and the TUI asked", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const id = yield* chat(h)
+      const uuid = PacerSessionID.make(id)
+      h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { warm_until: h.cpp.time() + 300_000 }))
+      yield* step(h, id)
+      yield* ask(h, id)
+      // A read under way, CPP slow to answer it.
+      yield* step(h, id)
+      h.cpp.holds.add(viewPath(id))
+      yield* h.connection.chat(id)
+      yield* until("the read under way", () => seen(h, viewPath(id)).length === 2)
+      // Meanwhile the chat's next step moved CPP's view, and the TUI asks at its end.
+      const moved = h.cpp.time() + 600_000
+      h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { warm_until: moved }))
+      yield* step(h, id)
+      yield* h.connection.chat(id)
+      h.cpp.holds.delete(viewPath(id))
+      h.cpp.release()
+      yield* until("read again once the read under way ended", () => seen(h, viewPath(id)).length === 3)
+      yield* settle
+      expect(seen(h, viewPath(id))).toHaveLength(3)
+    }),
+  )
+
   // Spec cliproxypacer-usage-meters, section 5: a TUI showing the chat asks for its view as its first step starts, so
   // the Usage section marks the account in use.
   it.effect("reads a held view without an account again once a step of the chat starts, not one with an account", () =>

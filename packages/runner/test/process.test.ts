@@ -25,7 +25,12 @@ describe("runner process", () => {
         process.kill(connection.pid, "SIGKILL")
         expect(yield* connection.closed).toBe("lost")
         expect(alive(started.command.pgid)).toBe(true)
-        expect(yield* Effect.promise(() => RunnerLock.held(RunnerPaths.lock(runner)))).toBe(false)
+        // The kernel closes a dead process's files one by one: its client can see the socket close before its lock
+        // goes (a booked suites run on the busy 5090, 21 Dec 2026; 1 run in 20 to 40 with busy loops beside it). The
+        // lock goes with it all the same; the test's timeout bounds the wait.
+        yield* Effect.promise(async () => {
+          while (await RunnerLock.held(RunnerPaths.lock(runner))) await Bun.sleep(5)
+        })
         process.kill(-started.command.pgid, "SIGKILL")
       }),
     )

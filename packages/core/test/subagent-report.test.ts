@@ -724,6 +724,7 @@ describe("SubagentReport headers", () => {
     job?: "background",
     outcome: SubagentReport.Outcome = { type: "succeeded" },
     project = true,
+    draining: ReadonlySet<SessionID> = new Set(),
   ) =>
     Effect.gen(function* () {
       const database = yield* Database.Service
@@ -736,7 +737,7 @@ describe("SubagentReport headers", () => {
         store,
         jobs,
         inbox,
-        draining: Effect.succeed(new Set()),
+        draining: Effect.succeed(draining),
         wake: (sessionID) => Effect.sync(() => void wakes.push(sessionID)),
         inProject: () => project,
       })
@@ -759,8 +760,34 @@ describe("SubagentReport headers", () => {
       const settlement = yield* report.prepare(child, outcome)
       yield* settlement.commit()
       yield* settlement.deliver
-      expect(yield* jobs.pendingBackground).toEqual([])
+      expect((yield* jobs.pendingBackground).filter((p) => p.notificationID !== sibling)).toEqual([])
       return { wakes, inbox: yield* SessionInbox.list(database.db, parent) }
+    })
+
+  /** The notification id of a sibling child's job left running under `parent`, if one was started. */
+  let sibling: SessionMessage.ID | undefined
+  /** A second child of `parent` whose job runs on. */
+  const running = (parent: SessionID, child: SessionID) =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      yield* seedSessions(database, [child], { parent_id: parent, agent: "lead", title: "Other lead" })
+      yield* jobs.start({
+        id: child,
+        type: "subagent",
+        recovery: {
+          kind: "subagent",
+          parentSessionID: parent,
+          childSessionID: child,
+          agent: "lead",
+          description: "Other lead",
+        },
+        background: true,
+        run: Effect.never,
+      })
+      sibling = (yield* jobs.pendingBackground).find(
+        (p) => p.recovery.kind === "subagent" && p.recovery.childSessionID === child,
+      )?.notificationID
     })
 
   const seed = (name: string) =>
@@ -774,7 +801,7 @@ describe("SubagentReport headers", () => {
     })
 
   it.effect(
-    "a reply without a header wakes no one and leaves a silent note, also when the person started the turn or the parent's job ran it",
+    "a reply without a header wakes no one and leaves a silent note while its parent is busy, also when the person started the turn or the parent's job ran it",
     () =>
       Effect.gen(function* () {
         const note = (child: SessionID) => ({
@@ -790,16 +817,44 @@ describe("SubagentReport headers", () => {
         const { database, parent, child } = yield* seed("plain")
         yield* seedMessage(database, child, 101, user("msg_plain_person", "Make the door red"))
         yield* seedAssistant(database, child, 102, "The door is red now.", "")
-        const person = yield* settle(parent, child)
+        // Its parent runs a step (a tool call): busy.
+        const person = yield* settle(parent, child, undefined, { type: "succeeded" }, true, new Set([parent]))
         expect(person.wakes).toEqual([])
         expect(person.inbox).toMatchObject([note(child)])
 
+        // Another child of its parent still runs: busy.
         const other = yield* seed("plain_job")
         yield* seedAssistant(other.database, other.child, 101, "Handed in.", "")
+        yield* running(other.parent, sessionID("ses_plain_job_sibling"))
         const job = yield* settle(other.parent, other.child, "background")
         expect(job.wakes).toEqual([])
         expect(job.inbox).toMatchObject([note(other.child)])
       }),
+  )
+
+  // Task pjr42pjdptww (21 Dec 2026): a worker ended twice without a header while its lead sat idle waiting on it, and
+  // the lead slept 1 to 2 hours on the quiet note. A parent with nothing else running is woken, told the child ended
+  // without a header, with its last reply.
+  it.effect("a reply without a header wakes a parent with nothing else running, saying so, with the reply", () =>
+    Effect.gen(function* () {
+      const { database, parent, child } = yield* seed("lone")
+      yield* seedAssistant(database, child, 101, "The door is red now.", "")
+      const result = yield* settle(parent, child, "background")
+      expect(result.wakes).toEqual([parent])
+      expect(result.inbox).toMatchObject([
+        {
+          type: "synthetic",
+          delivery: "steer",
+          payload: {
+            description: "Scene lead · no header",
+            metadata: { source: "subagent", childID: child, agent: "lead", state: "completed", reply: "none" },
+          },
+        },
+      ])
+      const said = text(result.inbox[0])
+      expect(said).toContain("Scene lead ended without a [parent: …] header, and nothing else of yours is running.")
+      expect(said).toContain("The door is red now.")
+    }),
   )
 
   it.effect("outside a project a reply without a header reaches the parent and wakes it, as before", () =>

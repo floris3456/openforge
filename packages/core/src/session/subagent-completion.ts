@@ -77,10 +77,32 @@ export const deliver = Effect.fnUntraced(function* <E>(
   jobs: Pick<Job.Interface, "completeBackground">,
   input: Pick<Job.Info, "status" | "output" | "error" | "notificationID"> & {
     recovery: Extract<Job.Recovery, { kind: "subagent" }>
+    /** openforge: a silent note whose parent has nothing else running wakes it, with the reply (`SubagentReply.unheaded`). */
+    lone?: boolean
   },
 ) {
   if (input.status === "running") return
   const recovery = input.recovery
+  if (recovery.silent && input.lone) {
+    yield* sessions.synthetic({
+      ...(input.notificationID ? { id: input.notificationID } : {}),
+      sessionID: recovery.parentSessionID,
+      description: SubagentReply.description(recovery.description, "no header"),
+      text: BackgroundResult.render(
+        `kind="subagent" sessionID="${recovery.childSessionID}" state="${input.status}" description="${recovery.description}"`,
+        `${SubagentReply.unheaded(recovery.description)}\n\n${input.output ?? NO_TEXT}`,
+      ),
+      metadata: {
+        source: "subagent",
+        childID: recovery.childSessionID,
+        agent: recovery.agent,
+        state: input.status,
+        reply: "none",
+      },
+    })
+    if (input.notificationID) yield* jobs.completeBackground(input.notificationID)
+    return
+  }
   if (recovery.silent) {
     yield* sessions.synthetic({
       ...(input.notificationID ? { id: input.notificationID } : {}),

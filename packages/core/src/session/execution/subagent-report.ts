@@ -83,6 +83,14 @@ export const make = (deps: Deps) => {
     return undefined
   })
 
+  /** Whether `parentID` runs nothing: no step now, and nothing in the background but `child`. */
+  const idleParent = Effect.fnUntraced(function* (parentID: SessionSchema.ID, child: SessionSchema.ID) {
+    const draining = yield* deps.draining
+    if (draining.has(parentID)) return false
+    const running = yield* SessionBackground.outstanding(deps.jobs, deps.store, parentID, draining)
+    return running.every((item) => item.kind === "subagent" && item.childSessionID === child)
+  })
+
   const deliverReport = Effect.fnUntraced(function* (settled: Job.SubagentOutboxReport) {
     const report =
       deps.ended && settled.output !== undefined
@@ -93,6 +101,9 @@ export const make = (deps: Deps) => {
       yield* deps.jobs.completeBackground(report.notificationID)
       return
     }
+    // openforge (task pjr42pjdptww): a reply without a header wakes a parent that runs nothing else: no step of its own
+    // and nothing in the background, this child aside.
+    const lone = report.recovery.silent === true && (yield* idleParent(parentID, report.recovery.childSessionID))
     const delivered = yield* SubagentCompletion.deliver(
       {
         synthetic: (notice) =>
@@ -114,7 +125,7 @@ export const make = (deps: Deps) => {
           }),
       },
       deps.jobs,
-      report,
+      { ...report, lone },
     ).pipe(
       Effect.as(true),
       // Retain the outbox row: the conflict proves the notification ID is already
@@ -142,7 +153,7 @@ export const make = (deps: Deps) => {
       ),
     )
     // A silent note waits for the parent's next request.
-    if (!delivered || report.recovery.silent) return
+    if (!delivered || (report.recovery.silent && !lone)) return
     const parent = yield* deps.store.get(parentID)
     if (!parent || parent.revert) return
     yield* deps.wake(parentID)

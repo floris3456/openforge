@@ -22,6 +22,7 @@ import { location } from "./fixture/location"
 import { tmpdir, withTempDir } from "./fixture/tmpdir"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { testEffect } from "./lib/effect"
+import { areasRepository } from "./fixture/areas"
 import { permissionLayer } from "./lib/permission"
 import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "./lib/tool"
 
@@ -743,7 +744,10 @@ describe("EditTool", () => {
       // A CRLF file with a block pasted in from an LF editor, edited with surrounding context.
       const target = path.join(tmp.path, "store.cs")
       return Effect.promise(() =>
-        fs.writeFile(target, "All(item.Sku);\r\n\r\nFind(sku);\r\n\r\nvoid Add()\n{\n  _items[item.Sku] = item;\n}\r\n"),
+        fs.writeFile(
+          target,
+          "All(item.Sku);\r\n\r\nFind(sku);\r\n\r\nvoid Add()\n{\n  _items[item.Sku] = item;\n}\r\n",
+        ),
       ).pipe(
         Effect.andThen(
           withTool(tmp.path, edit, (registry) =>
@@ -787,7 +791,10 @@ describe("EditTool", () => {
           withTool(tmp.path, edit, (registry) =>
             Effect.gen(function* () {
               expect(
-                yield* executeTool(registry, call({ path: "strip.sh", oldString: "\r", newString: "", replaceAll: true })),
+                yield* executeTool(
+                  registry,
+                  call({ path: "strip.sh", oldString: "\r", newString: "", replaceAll: true }),
+                ),
               ).toMatchObject({ status: "completed", output: "Edited strip.sh (2 replacements)" })
               expect(
                 yield* executeTool(registry, call({ path: "whole.sh", oldString: "x\r\ny\r\n", newString: "x\ny\n" })),
@@ -827,7 +834,10 @@ describe("EditTool", () => {
             Effect.gen(function* () {
               // The typography tier matches the curly quote, and the replacement writes the same bytes back.
               expect(
-                yield* executeTool(registry, call({ path: "quote.txt", oldString: "it's here", newString: "it’s here" })),
+                yield* executeTool(
+                  registry,
+                  call({ path: "quote.txt", oldString: "it's here", newString: "it’s here" }),
+                ),
               ).toEqual({
                 status: "error",
                 error: {
@@ -897,5 +907,61 @@ describe("EditTool", () => {
         ),
       )
     }),
+  )
+})
+
+// A repository's `.opencode/areas.json` names the owner's areas (the workspace's task 2xh3p1qj4rd6): an edit there is refused with the
+// area's reason and ruling, and so is an edit of the file itself; a file outside them is edited as ever.
+describe("EditTool in a repository with areas", () => {
+  it.live("refuses an edit in an area, naming its reason and ruling, and edits outside them", () =>
+    withTempDir((tmp) =>
+      areasRepository(tmp.path).pipe(
+        Effect.andThen(
+          withTool(tmp.path, makeEditFixture(), (registry) =>
+            Effect.gen(function* () {
+              expect(
+                yield* executeTool(
+                  registry,
+                  call({ path: "library/cars/van.py", oldString: "before", newString: "after" }),
+                ),
+              ).toMatchObject({
+                status: "error",
+                error: {
+                  message:
+                    "library/cars/van.py is in an area of this repository (.opencode/areas.json) that only the owner changes: Vehicle models (their bodies, cabs, seats, interiors and lamps) are the owner's own work: nobody else changes them. (ruling 7czanc0sprdd)",
+                },
+              })
+              expect(yield* Effect.promise(() => fs.readFile(path.join(tmp.path, "library/cars/van.py"), "utf8"))).toBe(
+                "before\n",
+              )
+              expect(
+                yield* executeTool(
+                  registry,
+                  call({ path: "tools/stage/helper.py", oldString: "before", newString: "after" }),
+                ),
+              ).toMatchObject({ status: "completed" })
+            }),
+          ),
+        ),
+      ),
+    ),
+  )
+
+  it.live("refuses an edit of the areas file itself", () =>
+    withTempDir((tmp) =>
+      areasRepository(tmp.path).pipe(
+        Effect.andThen(
+          withTool(tmp.path, makeEditFixture(), (registry) =>
+            executeTool(registry, call({ path: ".opencode/areas.json", oldString: "areas", newString: "zones" })),
+          ),
+        ),
+        Effect.map((settled) =>
+          expect(settled).toMatchObject({
+            status: "error",
+            error: { message: ".opencode/areas.json names this repository's areas: only the owner changes his areas." },
+          }),
+        ),
+      ),
+    ),
   )
 })

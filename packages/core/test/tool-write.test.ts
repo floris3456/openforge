@@ -22,6 +22,7 @@ import { location } from "./fixture/location"
 import { tmpdir, withTempDir } from "./fixture/tmpdir"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { testEffect } from "./lib/effect"
+import { areasRepository } from "./fixture/areas"
 import { permissionLayer } from "./lib/permission"
 import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "./lib/tool"
 
@@ -445,4 +446,25 @@ describe("WriteTool", () => {
       ).pipe(Effect.provideService(Tracer.Tracer, tracer))
     })
   })
+})
+
+// A repository's `.opencode/areas.json` (the workspace's task 2xh3p1qj4rd6): a new file in an area is refused too.
+describe("WriteTool in a repository with areas", () => {
+  it.live("refuses a file written into an area", () =>
+    withTempDir((tmp) =>
+      areasRepository(tmp.path).pipe(
+        Effect.andThen(
+          withTool(tmp.path, makeWriteFixture(), (registry) =>
+            executeTool(registry, call({ path: "library/_kits/poses/sitting.json", content: "{}" })),
+          ),
+        ),
+        Effect.map((settled) =>
+          expect(settled).toMatchObject({
+            status: "error",
+            error: { message: expect.stringContaining("People's poses are the owner's own work") },
+          }),
+        ),
+      ),
+    ),
+  )
 })

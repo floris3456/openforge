@@ -26,6 +26,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { SessionInstructions } from "@opencode/core/session/instructions"
 import { Environment } from "@opencode/core/environment/index"
 import { testEffect } from "./lib/effect"
+import { areasRepository } from "./fixture/areas"
 import { permissionLayer } from "./lib/permission"
 import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "./lib/tool"
 
@@ -1364,5 +1365,19 @@ describe("ReadTool", () => {
         }),
       )
     }),
+  )
+})
+
+// A repository's `.opencode/areas.json` (the workspace's task 2xh3p1qj4rd6): reading stays allowed, in an area and of the file.
+describe("ReadTool in a repository with areas", () => {
+  live.live("reads a file in an area and the areas file", () =>
+    withTempDir((tmp) =>
+      areasRepository(tmp.path).pipe(
+        Effect.andThen(
+          Effect.all([readReal(tmp.path, "library/cars/van.py"), readReal(tmp.path, ".opencode/areas.json")]),
+        ),
+        Effect.map((reads) => expect(reads.map((read) => read.status)).toEqual(["completed", "completed"])),
+      ),
+    ),
   )
 })

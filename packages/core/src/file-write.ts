@@ -5,7 +5,9 @@ import type { FileDiff } from "@opencode/schema/file-diff"
 import { Bom } from "@opencode/util/bom"
 import { Context, Effect, Layer } from "effect"
 import { Environment } from "./environment/index.js"
+import type { ToolFailure } from "@opencode/ai/effect"
 import { FileAccess } from "./file-access.js"
+import { FileAreas } from "./file-areas.js"
 import { FileMutation } from "./file-mutation.js"
 import { Formatter } from "./formatter.js"
 import { Permission } from "./permission.js"
@@ -23,11 +25,17 @@ export interface Written extends FileMutation.TextWriteResult {
 }
 
 export interface Interface {
-  /** Resolve a file to write and obtain external-directory approval. */
+  /**
+   * Resolve a file to write and obtain external-directory approval; a file in its repository's areas, or the areas
+   * file itself, is refused (`FileAreas`).
+   */
   readonly target: (
     file: string,
     context: FileAccess.Invocation,
-  ) => Effect.Effect<FileAccess.Target, Environment.Failed | Permission.Error | SessionErrors.NotFoundError>
+  ) => Effect.Effect<
+    FileAccess.Target,
+    Environment.Failed | Permission.Error | SessionErrors.NotFoundError | ToolFailure
+  >
   /** Request edit approval for a resolved target, showing the change when it is known. */
   readonly authorize: (
     target: FileAccess.Target,
@@ -45,7 +53,12 @@ export interface Interface {
     context: FileAccess.Invocation,
   ) => Effect.Effect<
     Written,
-    Environment.NotFound | Environment.WrongKind | Environment.Failed | Permission.Error | SessionErrors.NotFoundError
+    | Environment.NotFound
+    | Environment.WrongKind
+    | Environment.Failed
+    | Permission.Error
+    | SessionErrors.NotFoundError
+    | ToolFailure
   >
 }
 
@@ -62,6 +75,8 @@ const layer = Layer.effect(
     const target = Effect.fn("FileWrite.target")(function* (file: string, context: FileAccess.Invocation) {
       const target = yield* access.resolve({ path: file, kind: "file" })
       yield* access.authorizeExternal([target], context)
+      // After the folder's approval: nothing outside the location is read before it.
+      yield* FileAreas.assertWritable(target)
       return target
     })
 

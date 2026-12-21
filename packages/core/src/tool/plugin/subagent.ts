@@ -23,6 +23,7 @@ import { SubagentDepth } from "../../session/subagent-depth.js"
 import { SubagentEnded } from "../../session/subagent-ended.js"
 import { SubagentJob } from "../../session/subagent-job.js"
 import { normalizeContent } from "../runtime.js"
+import { ToolRefusal } from "../refusal.js"
 
 export const name = "subagent"
 
@@ -191,6 +192,7 @@ export const Plugin = {
               if (limit !== undefined)
                 return yield* new ToolFailure({
                   message: `Subagent depth limit reached (${limit}): a subagent can't start its own subagents here. Do this work yourself, or tell your lead what needs another helper.`,
+                  metadata: ToolRefusal.metadata("depth limit"),
                 })
               // openforge: inside a folder, a subagent of the folder's is started by its name (workspace spec
               // `docs/specs/enter-remote-folder.md`, section 4); the child starts inside it too.
@@ -217,7 +219,14 @@ export const Plugin = {
                   Effect.catchTag("Permission.BlockedError", (error) =>
                     Effect.flatMap(offer, (instead) => Effect.fail(refused(error, instead))),
                   ),
-                  Effect.mapError((error) => new ToolFailure({ message: `Subagent denied: ${agent.id}`, error })),
+                  Effect.mapError(
+                    (error) =>
+                      new ToolFailure({
+                        message: `Subagent denied: ${agent.id}`,
+                        error,
+                        metadata: ToolRefusal.metadata("permission"),
+                      }),
+                  ),
                 )
 
               const existing =
@@ -243,7 +252,10 @@ export const Plugin = {
                 const owed = yield* held.owed(parent, existing)
                 if (owed.length > 0) {
                   yield* held.hold(parent.id, existing.id, { description: input.description, prompt: input.prompt })
-                  return yield* new ToolFailure({ message: MemoryHeld.heldText(owed) })
+                  return yield* new ToolFailure({
+                    message: MemoryHeld.heldText(owed),
+                    metadata: ToolRefusal.metadata("held"),
+                  })
                 }
                 yield* held.drop(existing.id)
               }

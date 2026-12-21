@@ -11,6 +11,7 @@ import { Job } from "../job.js"
 import { Session } from "../session.js"
 import { SessionEvent } from "./event.js"
 import type { SessionSchema } from "./schema.js"
+import { ToolRefusal } from "../tool/refusal.js"
 
 // openforge (workspace spec `docs/specs/nested-agents.md`, section 2): an agent's `subagents.max` and `roles` cap the
 // children of its chat working at once, in all and per role (the child's agent). What counts is a child that works, or
@@ -223,7 +224,9 @@ export const layer: Layer.Layer<Service, never, Session.Service | Job.Service | 
         reserve: (input) =>
           place(input).pipe(
             Effect.flatMap((placed) =>
-              typeof placed === "string" ? Effect.fail(new ToolFailure({ message: placed })) : Effect.succeed(placed),
+              typeof placed === "string"
+                ? Effect.fail(new ToolFailure({ message: placed, metadata: ToolRefusal.metadata("subagent places") }))
+                : Effect.succeed(placed),
             ),
           ),
         release,

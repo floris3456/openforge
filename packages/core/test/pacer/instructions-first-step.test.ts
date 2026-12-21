@@ -278,6 +278,12 @@ const setup = Effect.fnUntraced(function* (
     readonly file?: { readonly path: AbsolutePath; readonly pinned: Readonly<Record<string, boolean>> }
     /** The build agent's `subagents.depth`: how many levels may sit below its tree's top chat. */
     readonly depth?: number
+    /**
+     * A tree of chats by their agents, its top chat on `model` and each below a subagent of the one before it, as the
+     * workspace's agent definitions make them (QuettaForge's `.opencode/agent/` and `opencode.jsonc`): the chat is the
+     * last.
+     */
+    readonly chain?: readonly string[]
   } = {},
 ) {
   yield* SubscriptionRef.set(catalogRef, catalog(true))
@@ -309,6 +315,23 @@ const setup = Effect.fnUntraced(function* (
       agent.mode = "primary"
       agent.system = "You are the plan agent."
     })
+    // The workspace's own: the planner over leads, each lead marked one, and `general` as their workers.
+    editor.update(Agent.ID.make("planner"), (agent) => {
+      agent.mode = "primary"
+      agent.subagents = { depth: 2, judges: false, roles: { lead: 3 } }
+      agent.permissions = [
+        { action: "subagent", resource: "*", effect: "deny" },
+        { action: "subagent", resource: "lead", effect: "allow" },
+        { action: "subagent", resource: "explore", effect: "allow" },
+      ]
+    })
+    editor.update(Agent.ID.make("lead"), (agent) => {
+      agent.mode = "subagent"
+      agent.subagents = { max: 6, leads: true }
+    })
+    editor.update(Agent.ID.make("general"), (agent) => {
+      agent.mode = "subagent"
+    })
   })
   const project = Project.ID.make(crypto.randomUUID().replaceAll("-", "").padEnd(40, "0"))
   yield* db
@@ -319,14 +342,15 @@ const setup = Effect.fnUntraced(function* (
     .pipe(Effect.orDie)
   const parentID = Session.ID.make(`ses_parent_${project.slice(0, 12)}`)
   const sessionID = Session.ID.make(`ses_first_${project.slice(0, 12)}`)
-  const row = (id: Session.ID, model: Model.Ref | undefined, parent?: Session.ID) => {
-    chats.set(id, model)
+  const row = (id: Session.ID, model: Model.Ref | undefined, parent?: Session.ID, agent?: string) => {
+    chats.set(id, model ?? (parent === undefined ? undefined : chats.get(parent)))
     return db
       .insert(SessionTable)
       .values({
         id,
         ...(model ? { model: { id: model.id, providerID: model.providerID } } : {}),
         ...(parent ? { parent_id: parent } : {}),
+        ...(agent ? { agent: Agent.ID.make(agent) } : {}),
         project_id: project,
         slug: id,
         directory: "/project",
@@ -336,17 +360,23 @@ const setup = Effect.fnUntraced(function* (
       .run()
       .pipe(Effect.orDie)
   }
-  if (input.subagent) {
+  const chain = input.chain ?? []
+  const tree = chain.map((_, index) =>
+    index === chain.length - 1 ? sessionID : Session.ID.make(`ses_tree${index}_${project.slice(0, 12)}`),
+  )
+  for (const [index, agent] of chain.entries())
+    yield* row(tree[index]!, index === 0 ? input.model : undefined, tree[index - 1], agent)
+  if (chain.length === 0 && input.subagent) {
     yield* row(parentID, input.model)
     yield* row(sessionID, undefined, parentID)
-  } else yield* row(sessionID, input.model)
+  } else if (chain.length === 0) yield* row(sessionID, input.model)
   const session = yield* Session.Service
   const pacerTools = yield* PacerTools.Service
   const requests = yield* LLMRequests
   const started = requests.length
   return {
     sessionID,
-    parentID: input.subagent ? parentID : undefined,
+    parentID: chain.length > 1 ? tree[chain.length - 2] : input.subagent ? parentID : undefined,
     session,
     pacerTools,
     /** The model requests of this test. */
@@ -526,23 +556,23 @@ describe("A chat's list read telling CLIProxyPacer the Code Mode pins its agent 
 })
 
 describe("What CLIProxyPacer is told of a subagent that leads (X-Pacer-Leads)", () => {
-  // The workspace's task 5xsypz8nmnf7: CPP counts a subagent as a lead only once its own workers have made requests,
-  // so a fresh lead's first board call was refused; openforge says so of a subagent whose agent may start subagents.
-  it.live(
-    "tell CPP that a subagent whose agent may start subagents of its own leads, on its list read and its calls",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* setup({ model: cppRef, subagent: true, depth: 2 })
-        yield* h.prompt("Make a task.")
-        expect(fake.leads).toEqual(["true"])
-        yield* h.pacerTools.call({ sessionID: h.sessionID, parentID: h.parentID, name: "moon_phase", args: {} })
-        expect(fake.callLeads).toEqual(["true"])
-      }),
+  // The workspace's task 5xsypz8nmnf7: CPP counts a subagent as a lead only once its own workers have made requests, so
+  // a fresh lead's first board call was refused; openforge says so of a subagent whose agent is marked a lead
+  // (`subagents.leads`), its role, not of every subagent that could start subagents: a worker files nothing.
+  it.live("on a lead's list read and its calls, the planner's lead whose agent says it leads", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: cppRef, chain: ["planner", "lead"] })
+      yield* h.prompt("Make a task.")
+      expect(fake.leads).toEqual(["true"])
+      yield* h.pacerTools.call({ sessionID: h.sessionID, parentID: h.parentID, name: "moon_phase", args: {} })
+      expect(fake.callLeads).toEqual(["true"])
+    }),
   )
 
-  it.live("say nothing of a subagent at its tree's depth limit, nor of a top chat", () =>
+  it.live("never for a worker, though its agent could start subagents of its own, nor for a top chat", () =>
     Effect.gen(function* () {
-      const worker = yield* setup({ model: cppRef, subagent: true })
+      // The planner's lead's worker, at the tree's depth.
+      const worker = yield* setup({ model: cppRef, chain: ["planner", "lead", "general"] })
       yield* worker.prompt("Make a task.")
       yield* worker.pacerTools.call({
         sessionID: worker.sessionID,
@@ -551,7 +581,17 @@ describe("What CLIProxyPacer is told of a subagent that leads (X-Pacer-Leads)", 
         args: {},
       })
       expect([fake.leads, fake.callLeads]).toEqual([[null], [null]])
-      const top = yield* setup({ model: cppRef, depth: 2 })
+      // A build chat's worker, whose tree allows two levels: it could start subagents, and is still a worker.
+      const helper = yield* setup({ model: cppRef, depth: 2, chain: ["build", "general"] })
+      yield* helper.prompt("Make a task.")
+      yield* helper.pacerTools.call({
+        sessionID: helper.sessionID,
+        parentID: helper.parentID,
+        name: "moon_phase",
+        args: {},
+      })
+      expect([fake.leads, fake.callLeads]).toEqual([[null], [null]])
+      const top = yield* setup({ model: cppRef, chain: ["planner"] })
       yield* top.prompt("Make a task.")
       expect(fake.leads).toEqual([null])
     }),

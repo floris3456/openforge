@@ -27,6 +27,10 @@ export const Subagents = Schema.Struct({
     description:
       "Whether this agent's chat judges the review rounds its subagents hand in. With `false` (a planner over leads), CLIProxyPacer gives such a round to the nearest chat above it that judges, or to the person, and never holds this chat's follow-ups to a subagent for one. Without one, it judges",
   }),
+  leads: Schema.Boolean.pipe(optional).annotate({
+    description:
+      "Whether this agent is a lead: run as a subagent, its chat tells CLIProxyPacer so on every request, and has a lead's rights on the board from its first, before any subagent of its own has worked. Without one, a subagent counts as a lead once its own subagents have made requests",
+  }),
 }).annotate({ identifier: "Config.Agent.Subagents" })
 
 export class Info extends Schema.Class<Info>("Config.Agent")({
@@ -51,6 +55,6 @@ export class Info extends Schema.Class<Info>("Config.Agent")({
   }),
   subagents: Subagents.pipe(optional).annotate({
     description:
-      "The subagents this agent's chat may have: how many levels below it (`depth`), how many working at once, in all (`max`) and per agent (`roles`), and whether it judges their review rounds (`judges`)",
+      "The subagents this agent's chat may have: how many levels below it (`depth`), how many working at once, in all (`max`) and per agent (`roles`), whether it judges their review rounds (`judges`), and whether it is a lead (`leads`)",
   }),
 }) {}

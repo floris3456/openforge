@@ -309,19 +309,9 @@ const layer = Layer.effect(
       const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       // openforge: where the chat's start is recorded anew, its list is read again, so the start holds what CPP offers
       // now; and before the instructions, so they hold the text CPP writes for that list.
-      // openforge: a subagent that may start subagents of its own is a lead to CPP from its first request
+      // openforge: a subagent whose agent is a lead by its definition is one to CPP from its first request
       // (`PacerLeads`), its list read, its calls and its start block's among them.
-      if (Option.isSome(leads))
-        yield* leads.value.set(
-          session.id,
-          yield* PacerLeads.of({
-            session,
-            permissions,
-            sessions: store,
-            config: Option.isSome(config) ? config.value : { entries: () => Effect.succeed([]) },
-            agents,
-          }),
-        )
+      if (Option.isSome(leads)) yield* leads.value.set(session.id, PacerLeads.of(session, agent.info))
       const point = yield* coldPoint(session, agent.info.id)
       if (point.cold) pacerTools.cold(session.id)
       const configured = Option.isSome(config) ? yield* config.value.entries() : []

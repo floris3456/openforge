@@ -45,6 +45,11 @@ export interface Interface {
     { readonly info: Model.Info; readonly variant: Model.VariantID | undefined },
     ModelNotSelectedError | ModelUnavailableError
   >
+  /**
+   * The model the chat runs on as it names it, without asking the catalog: its own, its agent's, its parent's for a
+   * subagent (by the same order), else the default's; none when nothing names one.
+   */
+  readonly named: (session: SessionSchema.Info) => Effect.Effect<Model.Ref | undefined>
   /** Availability is sampled lazily for each explicitly selected model resolution. */
   readonly resolve: (
     session: SessionSchema.Info,
@@ -94,46 +99,39 @@ const layer = Layer.effect(
     // a named model that isn't there is an error, never a run on another provider's model: a home's free models once
     // took the work of chats whose named model was missing. Only a chat that names none anywhere takes the first one
     // available.
+    const asked = Effect.fn("SessionRunnerModel.named")(function* (
+      session: SessionSchema.Info,
+    ): Effect.fn.Return<Model.Ref | undefined> {
+      if (session.model) return session.model
+      const agent = (yield* agents.select(session.agent)).info?.model
+      if (agent) return agent
+      const parent = session.parentID === undefined ? undefined : yield* store.get(session.parentID)
+      if (parent) return yield* asked(parent)
+      const requested = yield* models.requested()
+      return requested && Model.Ref.make({ providerID: requested.providerID, id: requested.modelID })
+    })
     const select = Effect.fn("SessionRunnerModel.select")(function* (
       session: SessionSchema.Info,
       available: () => Effect.Effect<ReadonlyArray<Model.Info>>,
-    ): Effect.fn.Return<
-      { readonly info: Model.Info; readonly variant: Model.VariantID | undefined },
-      ModelNotSelectedError | ModelUnavailableError
-    > {
+    ) {
       const find = (ref: Model.Ref) =>
         available().pipe(
           Effect.map((models) => models.find((model) => model.providerID === ref.providerID && model.id === ref.id)),
         )
-      if (session.model) {
-        const own = session.model
-        // openforge: a chat's own model waits as a named one does for a catalog read after the service starts, as at
-        // a restart's resume; only one still missing then fails.
-        const info = (yield* find(own)) ?? (yield* named.wait(session.id, own, () => find(own)))
-        if (info) return { info, variant: own.variant }
-        return yield* new ModelUnavailableError({ providerID: own.providerID, modelID: own.id })
-      }
-      const agent = (yield* agents.select(session.agent)).info?.model
-      if (agent) {
-        // The model the agent names may still come (`SessionNamedModel`).
-        const info = (yield* find(agent)) ?? (yield* named.wait(session.id, agent, () => find(agent)))
-        if (info) return { info, variant: agent.variant }
-        return yield* new ModelUnavailableError({ providerID: agent.providerID, modelID: agent.id })
-      }
-      const parent = session.parentID === undefined ? undefined : yield* store.get(session.parentID)
-      if (parent) return yield* select(parent, available)
-      const requested = yield* models.requested()
-      if (requested) {
-        const asked = { providerID: requested.providerID, id: requested.modelID }
-        const info = (yield* find(asked)) ?? (yield* named.wait(session.id, asked, () => find(asked)))
+      const ref = yield* asked(session)
+      if (!ref) {
+        const info = yield* resolver.fallback()
         if (info) return { info, variant: undefined }
-        return yield* new ModelUnavailableError({ providerID: asked.providerID, modelID: asked.id })
+        return yield* new ModelNotSelectedError({ sessionID: session.id })
       }
-      const info = yield* resolver.fallback()
-      if (info) return { info, variant: undefined }
-      return yield* new ModelNotSelectedError({ sessionID: session.id })
+      // A named model may still come, as a CLIProxyPacer model does once CPP's catalog is read after the service starts
+      // (`SessionNamedModel`); only one still missing then fails.
+      const info = (yield* find(ref)) ?? (yield* named.wait(session.id, ref, () => find(ref)))
+      if (info) return { info, variant: ref.variant }
+      return yield* new ModelUnavailableError({ providerID: ref.providerID, modelID: ref.id })
     })
     return Service.of({
+      named: asked,
       select,
       resolve: Effect.fn("SessionRunnerModel.resolve")(function* (session, available, request) {
         const selected = yield* select(session, available)

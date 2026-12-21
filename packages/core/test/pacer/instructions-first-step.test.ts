@@ -128,15 +128,20 @@ const testLLM = Layer.unwrap(
 
 /** How many times a chat's model was resolved. */
 const resolutions = { count: 0 }
+/** The models of the chats the tests made, by id: a subagent's is its parent's, as `SessionRunnerModel.named` says. */
+const chats = new Map<Session.ID, Model.Ref | undefined>()
+const named = (session: { readonly id: Session.ID; readonly model?: Model.Ref; readonly parentID?: Session.ID }) =>
+  session.model ?? (session.parentID === undefined ? undefined : chats.get(session.parentID))
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
+  named: (session) => Effect.succeed(named(session)),
   resolve: (session) =>
     Effect.sync(() => {
       resolutions.count++
       return SessionRunnerModel.resolved(
         LanguageModel.make({
-          id: session.model?.id ?? "fake-model",
-          provider: session.model?.providerID ?? "fake",
+          id: named(session)?.id ?? "fake-model",
+          provider: named(session)?.providerID ?? "fake",
           route: OpenAIChat.route,
         }),
         {
@@ -260,6 +265,8 @@ const cppRef = Model.Ref.make({ providerID: Provider.ID.make("cliproxypacer"), i
 const setup = Effect.fnUntraced(function* (
   input: {
     readonly model?: Model.Ref
+    /** A subagent of a chat on `model`, with no model of its own. */
+    readonly subagent?: boolean
     readonly entries?: Entry[]
     readonly file?: { readonly path: AbsolutePath; readonly pinned: Readonly<Record<string, boolean>> }
   } = {},
@@ -298,20 +305,29 @@ const setup = Effect.fnUntraced(function* (
     .onConflictDoNothing()
     .run()
     .pipe(Effect.orDie)
+  const parentID = Session.ID.make(`ses_parent_${project.slice(0, 12)}`)
   const sessionID = Session.ID.make(`ses_first_${project.slice(0, 12)}`)
-  yield* db
-    .insert(SessionTable)
-    .values({
-      id: sessionID,
-      ...(input.model ? { model: { id: input.model.id, providerID: input.model.providerID } } : {}),
-      project_id: project,
-      slug: sessionID,
-      directory: "/project",
-      title: "test",
-      version: "test",
-    })
-    .run()
-    .pipe(Effect.orDie)
+  const row = (id: Session.ID, model: Model.Ref | undefined, parent?: Session.ID) => {
+    chats.set(id, model)
+    return db
+      .insert(SessionTable)
+      .values({
+        id,
+        ...(model ? { model: { id: model.id, providerID: model.providerID } } : {}),
+        ...(parent ? { parent_id: parent } : {}),
+        project_id: project,
+        slug: id,
+        directory: "/project",
+        title: "test",
+        version: "test",
+      })
+      .run()
+      .pipe(Effect.orDie)
+  }
+  if (input.subagent) {
+    yield* row(parentID, input.model)
+    yield* row(sessionID, undefined, parentID)
+  } else yield* row(sessionID, input.model)
   const session = yield* Session.Service
   const pacerTools = yield* PacerTools.Service
   const requests = yield* LLMRequests
@@ -341,6 +357,16 @@ describe("CLIProxyPacer's instructions in a chat's first step", () => {
       const [first] = h.requests()
       expect(section(first)).toContain(text)
       // The request's own read found the list held: one read for the step.
+      expect(fake.reads).toBe(1)
+    }),
+  )
+
+  it.live("are in a subagent's first request when its parent's model is CPP's, after one list read", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: cppRef, subagent: true })
+      yield* h.prompt("Make a task.")
+      const [first] = h.requests()
+      expect(section(first)).toContain(text)
       expect(fake.reads).toBe(1)
     }),
   )

@@ -132,6 +132,7 @@ const start = (input: {
         offlineModels,
         SessionRunnerModel.node.replace(
           Layer.succeed(SessionRunnerModel.Service, {
+            named: (session) => Effect.succeed(session.model),
             select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
             resolve: () =>
               Effect.succeed(

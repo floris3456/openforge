@@ -92,6 +92,7 @@ const nodes = LayerNode.group([
 const modelLayer = Layer.succeed(
   SessionRunnerModel.Service,
   SessionRunnerModel.Service.of({
+    named: (session) => Effect.succeed(session.model),
     select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
     resolve: (_session, _available, request) =>
       Effect.succeed(

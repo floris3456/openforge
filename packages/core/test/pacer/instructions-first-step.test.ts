@@ -78,6 +78,9 @@ const fake = {
   agents: [] as Array<string | null>,
   /** The pins each read told (`X-Pacer-Pins`), decoded. */
   pins: [] as Array<unknown>,
+  /** What each read and each tool call said of the chat's agent starting subagents (`X-Pacer-Leads`). */
+  leads: [] as Array<string | null>,
+  callLeads: [] as Array<string | null>,
   instructions: { text, version: "1" } as { readonly text: string; readonly version: string } | undefined,
 }
 const server = Bun.serve({
@@ -85,8 +88,13 @@ const server = Bun.serve({
   hostname: "127.0.0.1",
   fetch: (request) => {
     const url = new URL(request.url)
+    if (request.method === "POST" && url.pathname === "/pacer/v1/tools/moon_phase") {
+      fake.callLeads.push(request.headers.get("x-pacer-leads"))
+      return Response.json({ text: "Waxing." })
+    }
     if (url.pathname !== "/pacer/v1/tools") return Response.json({ error: { type: "not_found" } }, { status: 404 })
     fake.reads++
+    fake.leads.push(request.headers.get("x-pacer-leads"))
     const agent = request.headers.get("x-pacer-agent")
     fake.agents.push(agent)
     const pins = request.headers.get("x-pacer-pins")
@@ -268,12 +276,16 @@ const setup = Effect.fnUntraced(function* (
     readonly subagent?: boolean
     readonly entries?: Entry[]
     readonly file?: { readonly path: AbsolutePath; readonly pinned: Readonly<Record<string, boolean>> }
+    /** The build agent's `subagents.depth`: how many levels may sit below its tree's top chat. */
+    readonly depth?: number
   } = {},
 ) {
   yield* SubscriptionRef.set(catalogRef, catalog(true))
   fake.reads = 0
   fake.agents = []
   fake.pins = []
+  fake.leads = []
+  fake.callLeads = []
   fake.instructions = { text, version: "1" }
   const config = Context.get(configs, Config.Test)
   yield* config.setEntries(input.entries ?? [])
@@ -291,6 +303,7 @@ const setup = Effect.fnUntraced(function* (
       agent.mode = "primary"
       agent.system = BASE
       agent.codemode = file && { pinned: { ...file.pinned } }
+      agent.subagents = input.depth === undefined ? undefined : { depth: input.depth }
     })
     editor.update(Agent.ID.make("plan"), (agent) => {
       agent.mode = "primary"
@@ -333,6 +346,7 @@ const setup = Effect.fnUntraced(function* (
   const started = requests.length
   return {
     sessionID,
+    parentID: input.subagent ? parentID : undefined,
     session,
     pacerTools,
     /** The model requests of this test. */
@@ -507,6 +521,39 @@ describe("A chat's list read telling CLIProxyPacer the Code Mode pins its agent 
         null,
         { "context7.*": { pinned: true, from: "opencode.json" }, recall: { pinned: false, from: "opencode.json" } },
       ])
+    }),
+  )
+})
+
+describe("What CLIProxyPacer is told of a subagent that leads (X-Pacer-Leads)", () => {
+  // The workspace's task 5xsypz8nmnf7: CPP counts a subagent as a lead only once its own workers have made requests,
+  // so a fresh lead's first board call was refused; openforge says so of a subagent whose agent may start subagents.
+  it.live(
+    "tell CPP that a subagent whose agent may start subagents of its own leads, on its list read and its calls",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* setup({ model: cppRef, subagent: true, depth: 2 })
+        yield* h.prompt("Make a task.")
+        expect(fake.leads).toEqual(["true"])
+        yield* h.pacerTools.call({ sessionID: h.sessionID, parentID: h.parentID, name: "moon_phase", args: {} })
+        expect(fake.callLeads).toEqual(["true"])
+      }),
+  )
+
+  it.live("say nothing of a subagent at its tree's depth limit, nor of a top chat", () =>
+    Effect.gen(function* () {
+      const worker = yield* setup({ model: cppRef, subagent: true })
+      yield* worker.prompt("Make a task.")
+      yield* worker.pacerTools.call({
+        sessionID: worker.sessionID,
+        parentID: worker.parentID,
+        name: "moon_phase",
+        args: {},
+      })
+      expect([fake.leads, fake.callLeads]).toEqual([[null], [null]])
+      const top = yield* setup({ model: cppRef, depth: 2 })
+      yield* top.prompt("Make a task.")
+      expect(fake.leads).toEqual([null])
     }),
   )
 })

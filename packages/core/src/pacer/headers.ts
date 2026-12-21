@@ -87,6 +87,15 @@ export function agent(name: string | undefined): Readonly<Record<string, string>
 
 export const WHERE = "X-Pacer-Where"
 
+/**
+ * A subagent whose agent may start subagents of its own (`PacerLeads`): on its tool list reads and tool calls, so that
+ * CPP counts it as a lead from its first call, before any worker of its own has made a request (the workspace's task
+ * 5xsypz8nmnf7). None for a chat that may not, and none for a top chat, which CPP counts as a lead anyway.
+ */
+export function leads(value: boolean | undefined): Readonly<Record<string, string>> {
+  return value === true ? { "X-Pacer-Leads": "true" } : {}
+}
+
 export const INSTALL = "X-Pacer-Install"
 
 /**

@@ -33,6 +33,7 @@ import { Environments } from "../environment/environments.js"
 import { McpInstructions } from "../mcp/instructions.js"
 import { McpTool } from "../tool/mcp.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
+import { PacerLeads } from "../pacer/leads.js"
 import { PacerInstructions } from "../pacer/instructions.js"
 import { PacerOffer } from "../pacer/offer.js"
 import { PacerPins } from "../pacer/pins.js"
@@ -144,6 +145,7 @@ const layer = Layer.effect(
     const config = yield* Effect.serviceOption(Config.Service)
     const agentSources = yield* ConfigAgentSources.Service
     const pacerTools = yield* PacerTools.Service
+    const leads = yield* Effect.serviceOption(PacerLeads.Service)
     const pacerProject = yield* PacerProject.Service
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
     const images = (model: SessionRunnerModel.Resolved) => ImageBank.applies(config, model)
@@ -307,6 +309,19 @@ const layer = Layer.effect(
       const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       // openforge: where the chat's start is recorded anew, its list is read again, so the start holds what CPP offers
       // now; and before the instructions, so they hold the text CPP writes for that list.
+      // openforge: a subagent that may start subagents of its own is a lead to CPP from its first request
+      // (`PacerLeads`), its list read, its calls and its start block's among them.
+      if (Option.isSome(leads))
+        yield* leads.value.set(
+          session.id,
+          yield* PacerLeads.of({
+            session,
+            permissions,
+            sessions: store,
+            config: Option.isSome(config) ? config.value : { entries: () => Effect.succeed([]) },
+            agents,
+          }),
+        )
       const point = yield* coldPoint(session, agent.info.id)
       if (point.cold) pacerTools.cold(session.id)
       const configured = Option.isSome(config) ? yield* config.value.entries() : []
@@ -473,6 +488,7 @@ export const node = makeLocationNode({
     Environments.node,
     McpInstructions.node,
     McpTool.node,
+    PacerLeads.node,
     PacerProject.node,
     PacerTools.node,
     ReferenceInstructions.node,

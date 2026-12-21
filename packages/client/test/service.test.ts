@@ -702,6 +702,10 @@ test("reports a slow contender that eventually fails", async () => {
   ).rejects.toThrow("Server process exited with code 1")
 })
 
+// The contender stays starting until the old owner it must replace has appeared and been stopped, however long the old
+// one takes to start: with a contender that started serving 500 ms on, a busy machine's slow start of the old one let
+// the contender register first, ensure answered, and the old one, never replaced, kept the test waiting (21 Dec 2026,
+// a booked suites run on the 5090; reproduced with the old one started 700 ms late).
 test("replaces an incompatible owner that appears during startup", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
@@ -709,19 +713,20 @@ test("replaces an incompatible owner that appears during startup", async () => {
     ensure({
       file: registration,
       version: "test",
-      command: fixture.command("delayed", "500"),
+      command: fixture.command("controlled"),
     }),
   )
-  await fixture.waitForFile(registration + ".starts")
+  const [contender] = await fixture.waitForStarts(1)
   const old = fixture.spawn("old")
-  await fixture.waitForFile()
+  await old.exited
+  await fixture.release(contender!, "ready")
   const endpoint = await starting
   const info = await Bun.file(registration).json()
   fixture.track(info.pid)
 
   expect(endpoint.url).toBe(info.url)
   expect(info.version).toBe("test")
-  await old.exited
+  expect(info.pid).toBe(contender)
 })
 
 /** The live clock's sleeps with a time that stands still until `move` puts it forward. */

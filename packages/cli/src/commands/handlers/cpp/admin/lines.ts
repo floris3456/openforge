@@ -35,8 +35,8 @@ function target(value: unknown) {
   return "?"
 }
 
-/** One change as a line: when, what changed where, before → after, who and why, and whether undone; who and where by
- * the names CPP gives, else by their ids. */
+/** One change as a line: when, what changed where, before → after, who and why, and whether undone; a setting by its
+ * title, who and where by the names CPP gives, else by their names and ids. */
 export function changeLine(value: unknown) {
   const c = record(value)
   const by = record(c.by)
@@ -45,7 +45,7 @@ export function changeLine(value: unknown) {
   return [
     `#${text(c.id)}`,
     typeof c.at === "number" ? when(c.at) : "",
-    `${text(c.name)} of ${text(c.target_name) || target(c.target)}: ${shown(c.before)} → ${shown(c.after)}`,
+    `${text(c.title) || text(c.name)} of ${text(c.target_name) || target(c.target)}: ${shown(c.before)} → ${shown(c.after)}`,
     who ? `by ${who}` : "",
     `“${text(c.why)}”`,
     typeof undone.at === "number" ? `undone ${when(undone.at)}` : "",

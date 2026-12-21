@@ -130,6 +130,7 @@ const CHANGE = {
   target: { key: 5 },
   target_name: "key trainwatch",
   name: "access.add_to_jobs",
+  title: "May add to Jobs",
   before: null,
   after: true,
   why: "testing trainwatch",
@@ -892,7 +893,7 @@ describe("openforge cpp", () => {
         cpp(["admin", "set", "access.daily_limit_usd", "5", "--key", "6", "--why", "more"], zone),
       ])
       const line =
-        "#4  Sun 20 Dec 16:12 CET  access.add_to_jobs of key trainwatch: unset → true  by Lead · Admin switch  “testing trainwatch”"
+        "#4  Sun 20 Dec 16:12 CET  May add to Jobs of key trainwatch: unset → true  by Lead · Admin switch  “testing trainwatch”"
       expect(shown).toEqual({
         stdout: [
           "Admin is on for this chat until Sun 27 Dec 16:20 CET.",

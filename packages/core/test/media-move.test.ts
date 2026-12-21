@@ -685,10 +685,12 @@ describe("MediaKeeper", () => {
   // holds the service's connection. Each transaction here reads, waits 3 ms and writes, while the worker moves 50 rows:
   // 200 took 2.85 s alone, half of it the disk's syncs, past bun's 5 s with four copies of the file at once; 20, 50 and
   // 200 rows all fail without the worker's write gate: the service's transactions, back to back, keep the worker's
-  // writes out until its busy timeout (5 s) ends the move with "database is locked". A move the keeper gave up on (it
-  // logs it and waits for its next round) fails the test with its cause as soon as it is logged.
+  // writes out until its busy timeout ends the move with "database is locked". Here that timeout is 1 s, well under
+  // bun's 5 s, so a move the keeper gave up on (it logs it and waits for its next round) fails the test with its cause.
   it.live("never makes a transaction of the service's fail while it moves on its worker", () => {
     const failures: string[] = []
+    const busy = process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS
+    process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS = "1000"
     const logger = Logger.make(({ logLevel, message }) => {
       if (logLevel === "Error") failures.push(Bun.inspect(message))
     })
@@ -744,7 +746,15 @@ describe("MediaKeeper", () => {
         expect(outcome.failed.slice(0, 3)).toEqual([])
         expect(outcome.ok).toBeGreaterThan(0)
       }),
-    ).pipe(Effect.provide(Logger.layer([logger])))
+    ).pipe(
+      Effect.provide(Logger.layer([logger])),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (busy === undefined) delete process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS
+          else process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS = busy
+        }),
+      ),
+    )
   })
 
   // A checkpoint syncs the database file, which on a busy disk held the service's thread for seconds while the move

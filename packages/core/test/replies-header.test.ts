@@ -53,7 +53,7 @@ type SessionID = SessionSchema.ID
 type Script = (sessionID: SessionID) => Effect.Effect<void, SessionRunner.RunError>
 
 describe("replies to the parent: a reply without a header", () => {
-  it.effect("reaches no one: the lead's update while its worker runs, and the worker's finish", () =>
+  it.effect("reaches no one while its lead's worker runs; the worker's finish wakes its idle lead, saying so", () =>
     Effect.gen(function* () {
       const h = yield* harness()
       const t = yield* tree(h, "plain")
@@ -66,9 +66,16 @@ describe("replies to the parent: a reply without a header", () => {
       yield* h.jobs.wait({ id: t.worker })
       yield* h.idle(t.worker, t.lead, t.planner)
       yield* settle
-      expect(h.wakes(t.lead)).toBe(1)
-      // Idle with nothing running, it leaves its lead a silent note, which wakes nothing.
-      expect((yield* SessionInbox.list(h.db, t.lead)).map(text)).toEqual([IDLE("Door kit")])
+      yield* h.idle(t.lead)
+      // Its lead, idle with nothing else running, is woken by it (task pjr42pjdptww), told the worker ended without a
+      // header, with its reply.
+      expect(h.wakes(t.lead)).toBe(2)
+      const [woken] = yield* h.read(t.lead)
+      expect(woken).toMatchObject({ type: "synthetic", description: "Door kit · no header" })
+      expect(text(woken)).toContain(
+        "Door kit ended without a [parent: …] header, and nothing else of yours is running.",
+      )
+      expect(text(woken)).toContain("Door kit done.")
       // Its background job is settled all the same: nothing of the worker's is left running or waiting to be delivered.
       expect(yield* h.jobs.pendingBackground).toEqual([])
       expect(yield* h.jobs.runningBackground).toEqual([])

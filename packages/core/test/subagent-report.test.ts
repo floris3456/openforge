@@ -801,7 +801,7 @@ describe("SubagentReport headers", () => {
     })
 
   it.effect(
-    "a reply without a header wakes no one and leaves a silent note while its parent is busy, also when the person started the turn or the parent's job ran it",
+    "a reply without a header wakes no one and leaves a silent note: to a turn the person started, and to its parent's job while its parent is busy",
     () =>
       Effect.gen(function* () {
         const note = (child: SessionID) => ({
@@ -817,10 +817,24 @@ describe("SubagentReport headers", () => {
         const { database, parent, child } = yield* seed("plain")
         yield* seedMessage(database, child, 101, user("msg_plain_person", "Make the door red"))
         yield* seedAssistant(database, child, 102, "The door is red now.", "")
-        // Its parent runs a step (a tool call): busy.
-        const person = yield* settle(parent, child, undefined, { type: "succeeded" }, true, new Set([parent]))
+        // The person prompted the chat: its parent, idle, waits on nothing.
+        const person = yield* settle(parent, child)
         expect(person.wakes).toEqual([])
         expect(person.inbox).toMatchObject([note(child)])
+
+        // Its parent runs a step (a tool call): busy.
+        const step = yield* seed("plain_step")
+        yield* seedAssistant(step.database, step.child, 101, "Handed in.", "")
+        const stepping = yield* settle(
+          step.parent,
+          step.child,
+          "background",
+          { type: "succeeded" },
+          true,
+          new Set([step.parent]),
+        )
+        expect(stepping.wakes).toEqual([])
+        expect(stepping.inbox).toMatchObject([note(step.child)])
 
         // Another child of its parent still runs: busy.
         const other = yield* seed("plain_job")

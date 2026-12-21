@@ -51,7 +51,12 @@ export type Inbox = {
 type PostCommit =
   | { readonly type: "none" }
   | { readonly type: "cleanup"; readonly notificationID: SessionMessage.ID }
-  | { readonly type: "deliver"; readonly report: Job.SubagentOutboxReport }
+  | {
+      readonly type: "deliver"
+      readonly report: Job.SubagentOutboxReport
+      /** openforge: its parent's job ran the turn, so the parent waits on it (none: the person prompted the chat). */
+      readonly ran: boolean
+    }
 
 export const make = (deps: Deps) => {
   const periods = new Map<SessionSchema.ID, Period>()
@@ -91,7 +96,7 @@ export const make = (deps: Deps) => {
     return running.every((item) => item.kind === "subagent" && item.childSessionID === child)
   })
 
-  const deliverReport = Effect.fnUntraced(function* (settled: Job.SubagentOutboxReport) {
+  const deliverReport = Effect.fnUntraced(function* (settled: Job.SubagentOutboxReport, ran: boolean) {
     const report =
       deps.ended && settled.output !== undefined
         ? { ...settled, output: yield* deps.ended(settled.recovery.childSessionID, settled.output) }
@@ -101,9 +106,9 @@ export const make = (deps: Deps) => {
       yield* deps.jobs.completeBackground(report.notificationID)
       return
     }
-    // openforge (task pjr42pjdptww): a reply without a header wakes a parent that runs nothing else: no step of its own
-    // and nothing in the background, this child aside.
-    const lone = report.recovery.silent === true && (yield* idleParent(parentID, report.recovery.childSessionID))
+    // openforge (task pjr42pjdptww): a reply without a header to work its parent gave it wakes a parent that runs nothing
+    // else: no step of its own and nothing in the background, this child aside. A turn the person prompted stays quiet.
+    const lone = ran && report.recovery.silent === true && (yield* idleParent(parentID, report.recovery.childSessionID))
     const delivered = yield* SubagentCompletion.deliver(
       {
         synthetic: (notice) =>
@@ -243,7 +248,7 @@ export const make = (deps: Deps) => {
           ...(jobState.mode === "background" ? { startedAt: jobState.startedAt } : {}),
         }
         yield* deps.jobs.recordSubagentReport(report)
-        box.postCommit = { type: "deliver", report }
+        box.postCommit = { type: "deliver", report, ran: jobState.mode === "background" }
       })
 
     const deliver = Effect.uninterruptible(
@@ -251,7 +256,7 @@ export const make = (deps: Deps) => {
         const current = box.postCommit
         if (current.type === "none") return Effect.void
         if (current.type === "cleanup") return deps.jobs.completeBackground(current.notificationID)
-        return deliverReport(current.report)
+        return deliverReport(current.report, current.ran)
       }),
     )
 

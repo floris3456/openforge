@@ -238,6 +238,36 @@ describe("tool calls' times", () => {
     }),
   )
 
+  // A refusal by design (workspace task 1mksecrpzhkv) goes as refused beside its error; a failure as before.
+  it.live("a call refused by design goes as refused, a failed one as failed", () =>
+    Effect.sync(() => {
+      const running = { tool: "subagent", start: 10 }
+      expect(PacerCalls.ended("c1", running, { failed: true, metadata: { refused: "depth limit" } }, 20)).toEqual({
+        id: "c1",
+        tool: "subagent",
+        start: 10,
+        end: 20,
+        error: true,
+        refused: true,
+      })
+      expect(PacerCalls.ended("c2", running, { failed: true, metadata: { sessionID: "x" } }, 20)).toEqual({
+        id: "c2",
+        tool: "subagent",
+        start: 10,
+        end: 20,
+        error: true,
+      })
+      expect(PacerCalls.ended("c3", { ...running, command: "ls" }, { failed: false }, 20)).toEqual({
+        id: "c3",
+        tool: "subagent",
+        start: 10,
+        end: 20,
+        error: false,
+        command: "ls",
+      })
+    }),
+  )
+
   it.live("a call's command goes with it, cut to its first characters", () =>
     Effect.sync(() => {
       expect(PacerCalls.commandOf({ command: "bin/cargo test -p cpa-pacer" })).toBe("bin/cargo test -p cpa-pacer")

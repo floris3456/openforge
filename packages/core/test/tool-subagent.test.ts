@@ -54,6 +54,7 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Permission } from "@opencode/core/permission"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
+import { ToolRefusal } from "@opencode/core/tool/refusal"
 import { Tool } from "@opencode/core/tool"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { initGit } from "./fixture/git"
@@ -541,6 +542,40 @@ describe("SubagentTool", () => {
             },
           })
           expect((yield* sessions.list({ parentID: parent.id })).data).toHaveLength(0)
+        }),
+      ),
+    ),
+  )
+
+  // openforge: a refusal by design is marked apart from a failure, so that CLIProxyPacer's health sweep doesn't count
+  // it as one (workspace task 1mksecrpzhkv).
+  it.live("marks the depth limit's refusal as refused, not as a failure", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const root = yield* sessions.create({ location })
+          const parent = yield* sessions.create({ parentID: root.id, title: "parent" })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const failure = yield* registry.snapshot(undefined).pipe(
+            Effect.flatMap((tools) =>
+              tools.execute({
+                sessionID: parent.id,
+                ...toolIdentity,
+                call: {
+                  type: "tool-call",
+                  id: "call-refused-subagent",
+                  name: SubagentTool.name,
+                  input: { agent: "reviewer", description: "nested", prompt: "should be refused" },
+                },
+              }),
+            ),
+            Effect.flip,
+          )
+          expect(ToolRefusal.of(failure.metadata)).toBe("depth limit")
         }),
       ),
     ),

@@ -45,6 +45,7 @@ import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { Tool } from "@opencode/core/tool"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
+import { ToolRefusal } from "@opencode/core/tool/refusal"
 import { catalogOf, endpointAt } from "./memory/fixture"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
@@ -313,7 +314,24 @@ const prepare = Effect.fnUntraced(function* (dir: { readonly path: string }) {
       .all()
       .pipe(Effect.orDie)
   })
-  return { sessions, lead, helper, call, follow, task, inbox, rows, services }
+  /** A follow-up's failure itself, with its metadata. */
+  const refusal = (prompt: string) =>
+    registry.snapshot(undefined).pipe(
+      Effect.flatMap((tools) =>
+        tools.execute({
+          sessionID: lead.id,
+          ...toolIdentity,
+          call: {
+            type: "tool-call",
+            id: `call-held-${++calls}`,
+            name: SubagentTool.name,
+            input: { agent: "reviewer", description: "follow up", prompt, sessionID: helper },
+          },
+        }),
+      ),
+      Effect.flip,
+    )
+  return { sessions, lead, helper, call, follow, task, inbox, rows, services, refusal }
 })
 const withLead = <A, E, R>(body: (h: Effect.Success<ReturnType<typeof prepare>>) => Effect.Effect<A, E, R>) =>
   tmpdirScoped().pipe(Effect.flatMap(prepare), Effect.flatMap(body))
@@ -325,6 +343,18 @@ const backText = (helper: string, description: string, quote: string, said = "It
   `Your held message to subagent ${helper} ("${description}") was not sent: you wrote it before the helper's round was answered, and what you have seen since may change it. Send it again with the subagent tool and sessionID ${helper}, as is or edited, or leave it. ${said}\n${quote}`
 
 describe("a lead's message to its helper", () => {
+  // A held message is a refusal by design, marked apart from a failure (workspace task 1mksecrpzhkv).
+  it.live("is refused as held, marked refused rather than failed", () =>
+    withLead((h) =>
+      Effect.gen(function* () {
+        cpp.owed.set(h.helper, [round([1, 2])])
+        const failure = yield* h.refusal("Make the colours match too.")
+        expect(failure.message).toBe(heldText("items 1 screen 1.png and 2 spec.md"))
+        expect(ToolRefusal.of(failure.metadata)).toBe("held")
+      }),
+    ),
+  )
+
   it.live(
     "is held while the helper's handed-in round is unanswered, and comes back unsent with the marks that answer it",
     () =>

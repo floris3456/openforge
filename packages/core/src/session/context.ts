@@ -178,13 +178,12 @@ const layer = Layer.effect(
       // enter or a leave that changes the chat's project (workspace spec `docs/specs/enter-remote-folder.md`, section 5).
       const project = (yield* pacerProject.session(session)).headers
       if (!cold && pacerTools.held(session.id, agent.id, project) !== undefined) return
-      // openforge: the model the chat runs on, as the run picks it (`SessionRunnerModel.named`: a subagent's is its
-      // parent's), else the first one available.
+      // openforge: the model the chat names, as the run takes it (`SessionRunnerModel.named`: a subagent's is the one
+      // its parent names), else the default.
       const ref =
         (yield* SessionRunnerModel.named({ ...session, agent: agent.id }).pipe(
           Effect.provideService(Agent.Service, agents),
           Effect.provideService(SessionStore.Service, store),
-          Effect.provideService(Model.Service, model),
         )) ?? (yield* model.default())
       if (ref === undefined || ref.providerID !== PACER) return
       yield* pacerTools.list(

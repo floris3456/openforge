@@ -81,22 +81,20 @@ export const resolved = (
 })
 
 /**
- * The model a chat runs on as it names it, without asking the catalog: its own, its agent's, its parent's for a subagent
- * (by the same order), else the default's; none when nothing names one. The run's selection and CPP's tool list read
- * before a chat's first request both take it.
+ * The model a chat names, without asking the catalog: its own, else its agent's, else, for a subagent, the one its parent
+ * names by the same order; none when none of them names one (the default's then). The run's selection and CPP's tool
+ * list read before a chat's first request both take it.
  */
 export const named: (
   session: SessionSchema.Info,
-) => Effect.Effect<Model.Ref | undefined, never, Agent.Service | SessionStore.Service | Model.Service> = Effect.fn(
+) => Effect.Effect<Model.Ref | undefined, never, Agent.Service | SessionStore.Service> = Effect.fn(
   "SessionRunnerModel.named",
 )(function* (session: SessionSchema.Info) {
   if (session.model) return session.model
   const agent = (yield* (yield* Agent.Service).select(session.agent)).info?.model
   if (agent) return agent
   const parent = session.parentID === undefined ? undefined : yield* (yield* SessionStore.Service).get(session.parentID)
-  if (parent) return yield* named(parent)
-  const requested = yield* (yield* Model.Service).requested()
-  return requested && Model.Ref.make({ providerID: requested.providerID, id: requested.modelID })
+  return parent && (yield* named(parent))
 })
 
 const layer = Layer.effect(
@@ -113,12 +111,15 @@ const layer = Layer.effect(
     // a named model that isn't there is an error, never a run on another provider's model: a home's free models once
     // took the work of chats whose named model was missing. Only a chat that names none anywhere takes the first one
     // available.
-    const asked = (session: SessionSchema.Info) =>
-      named(session).pipe(
+    const asked = Effect.fnUntraced(function* (session: SessionSchema.Info) {
+      const ref = yield* named(session).pipe(
         Effect.provideService(Agent.Service, agents),
         Effect.provideService(SessionStore.Service, store),
-        Effect.provideService(Model.Service, models),
       )
+      if (ref) return ref
+      const requested = yield* models.requested()
+      return requested && Model.Ref.make({ providerID: requested.providerID, id: requested.modelID })
+    })
     const select = Effect.fn("SessionRunnerModel.select")(function* (
       session: SessionSchema.Info,
       available: () => Effect.Effect<ReadonlyArray<Model.Info>>,

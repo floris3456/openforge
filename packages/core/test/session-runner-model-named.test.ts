@@ -129,7 +129,7 @@ it.effect("a subagent without a model of its own takes its parent's, and a missi
       // Its parent's parent, when the parent names none either.
       const middle = chat("ses_middle", { parentID: parent.id })
       expect(yield* selected(chat("ses_grandchild", { parentID: middle.id }))).toBe("kept/there")
-      // What the run names, without the catalog, as CPP's tool list read before a chat's first request takes it.
+      // What the chat names, without the catalog, as CPP's tool list read before a chat's first request takes it.
       expect(
         yield* SessionRunnerModel.named(chat("ses_named_child", { parentID: middle.id })).pipe(
           Effect.provideService(SessionStore.Service, store),

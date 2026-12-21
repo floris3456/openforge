@@ -25,6 +25,7 @@ import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerOffer } from "@opencode/core/pacer/offer"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { PacerWhere } from "@opencode/core/pacer/where"
+import { PacerInstall } from "@opencode/core/pacer/install"
 import { PacerWarmth } from "@opencode/core/pacer/warmth"
 import { Permission } from "@opencode/core/permission"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -132,6 +133,8 @@ const setup = Effect.fnUntraced(function* (
     readonly known?: Readonly<Record<string, PacerTools.Meta>>
     /** Where chats work (`PacerWhere`); none by default. */
     readonly where?: PacerWhere.Interface
+    /** This home's install (`PacerInstall`); none by default. */
+    readonly install?: PacerInstall.Interface
   } = {},
 ) {
   const cpp = yield* fakeCpp
@@ -147,6 +150,7 @@ const setup = Effect.fnUntraced(function* (
     Effect.provideService(PacerTools.Service, started.tools),
     Effect.provide(placedAt(options.remote, options.outside)),
     (effect) => (options.where ? Effect.provideService(effect, PacerWhere.Service, options.where) : effect),
+    (effect) => (options.install ? Effect.provideService(effect, PacerInstall.Service, options.install) : effect),
   )
   const input = (tools: Tool.Snapshot, model: string | LanguageModel = "claude-haiku-5-5") => ({
     session: options.session ?? session,
@@ -1036,6 +1040,31 @@ describe("SessionModelRequest saying where the chat works", () => {
         }
         expect(asked).toHaveLength(4)
       }),
+  )
+})
+
+describe("SessionModelRequest naming this home's install", () => {
+  it.effect("on a turn, a title, a generation and a compaction to CPP; none to another provider", () =>
+    Effect.gen(function* () {
+      const h = yield* setup(true, { install: PacerInstall.Service.of({ id: "home-install-1" }) })
+      const input = h.input(snapshot(all))
+      const prepared = [
+        yield* h.requests.primary(input),
+        yield* h.requests.title(input),
+        yield* h.requests.generate(input),
+        yield* h.requests.compaction(input),
+      ]
+      expect(prepared.map((item) => item.request.headers?.["X-Pacer-Install"])).toEqual([
+        "home-install-1",
+        "home-install-1",
+        "home-install-1",
+        "home-install-1",
+      ])
+      for (const other of others) {
+        const plain = yield* h.requests.primary(h.input(snapshot(all), other.model))
+        expect({ model: other.label, pacer: pacerHeaders(plain) }).toEqual({ model: other.label, pacer: [] })
+      }
+    }),
   )
 })
 

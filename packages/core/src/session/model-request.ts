@@ -43,6 +43,7 @@ import { PacerHeaders } from "../pacer/headers.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerEnv } from "../pacer/env.js"
 import { PacerWhere } from "../pacer/where.js"
+import { PacerInstall } from "../pacer/install.js"
 import { PacerOffer } from "../pacer/offer.js"
 import type { PacerPins } from "../pacer/pins.js"
 import { PacerProject } from "../pacer/project.js"
@@ -223,7 +224,11 @@ const replaceMedia = (
   replace: (media: { mime: string; name: string | undefined; bytes: () => number }) => string | undefined,
 ) => {
   const media = (part: MediaPart) => {
-    const text = replace({ mime: part.media.mediaType, name: part.filename, bytes: () => ImageCut.mediaBytes(part.media) })
+    const text = replace({
+      mime: part.media.mediaType,
+      name: part.filename,
+      bytes: () => ImageCut.mediaBytes(part.media),
+    })
     return text === undefined ? part : Message.text(text)
   }
   const toolResult = (part: ToolResultPart) => {
@@ -360,6 +365,7 @@ export const layer = Layer.effect(
     const database = yield* Effect.serviceOption(Database.Service)
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
     const where = yield* Effect.serviceOption(PacerWhere.Service)
+    const install = yield* Effect.serviceOption(PacerInstall.Service)
     const env = yield* Effect.serviceOption(PacerEnv.Service)
     // openforge: the tool's images arrive whole in its result and are fitted once, here (ImageBank).
     const bankImages = (
@@ -554,6 +560,7 @@ export const layer = Layer.effect(
             auto: input.autoCompaction === true,
             project,
             where: place,
+            install: Option.isSome(install) ? install.value.id : undefined,
             agent: input.agent,
             judges: input.judges,
           }),
@@ -562,7 +569,9 @@ export const layer = Layer.effect(
         promptCacheKey: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
         cache: model.cache?.ttl === undefined ? undefined : { ttl: model.cache.ttl },
         system: [...start.system],
-        messages: images ? ImageBudget.bound(supported, ImageFit.requestLimits(images)) : cutImages(supported, pictures),
+        messages: images
+          ? ImageBudget.bound(supported, ImageFit.requestLimits(images))
+          : cutImages(supported, pictures),
         // The AI package decides each tool's freeform format from the model's capabilities.
         tools: [...start.definitions],
         toolChoice: input.toolChoice,
@@ -725,6 +734,7 @@ export const node = makeLocationNode({
     Database.node,
     SessionPromptStart.node,
     PacerWhere.node,
+    PacerInstall.node,
     PacerEnv.node,
   ],
 })

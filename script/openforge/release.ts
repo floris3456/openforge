@@ -25,12 +25,14 @@ const published = ["release.json", ...targets.map(Release.archive), "SHA256SUMS"
 const versionTimeout = 30_000
 
 const usage = `Usage: bun script/openforge/release.ts --version <x.y.z> [--out <dir>]
-       bun script/openforge/release.ts --version <x.y.z> [--out <dir>] --publish [--notes-file <file>] [--dry-run]
+       bun script/openforge/release.ts --version <x.y.z> [--out <dir>] --publish [--not-latest] [--notes-file <file>] [--dry-run]
 
 Without --publish, builds ${targets.join(" and ")} with packages/cli/script/build.ts (channel latest) and
 writes the release assets to <dir>, by default ~/QuettaForge/releases/<x.y.z>.
 
 --publish   uploads the assets already in <dir> as release v<x.y.z> of ${Product.repository}, marked Latest
+--not-latest  with --publish: the release is published without being marked Latest, so installs and upgrades keep
+            the release marked Latest until \`gh release edit v<x.y.z> --latest\` marks this one
 --dry-run   checks the assets and prints the gh command --publish would run, without running it`
 
 const root = path.resolve(import.meta.dir, "../..")
@@ -44,6 +46,7 @@ const { values } = parseArgs({
     version: { type: "string" },
     out: { type: "string" },
     publish: { type: "boolean", default: false },
+    "not-latest": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
     "notes-file": { type: "string" },
     help: { type: "boolean", short: "h", default: false },
@@ -188,7 +191,8 @@ async function publish(version: string) {
     `v${version}`,
     "--repo",
     Product.repository,
-    "--latest",
+    // GitHub marks a new release Latest by its date and version unless told not to.
+    values["not-latest"] ? "--latest=false" : "--latest",
     ...(info ? ["--target", info.commit] : []),
     ...(notes ? ["--notes-file", path.resolve(notes)] : ["--notes", ""]),
     ...published.map((name) => path.join(out, name)),

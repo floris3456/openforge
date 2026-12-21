@@ -651,6 +651,11 @@ describe("MediaKeeper", () => {
             .run()
             .pipe(Effect.orDie)
 
+          // The setup's garbage (the pictures' base64 text, the rows' copies) collected before the measure: else the
+          // collector takes it during the move, and on a loaded machine, its helper threads left without a CPU, the
+          // service's thread marks the whole heap itself, 23 to 26 ms alone and 58 ms in the 5090's core suite, which
+          // says nothing about the keeper.
+          Bun.gc(true)
           const onCpu = () => Number(readFileSync("/proc/thread-self/schedstat", "utf8").split(" ")[0]) / 1e6
           const gaps = { last: onCpu(), longest: 0 }
           const sampler = setInterval(() => {

@@ -71,7 +71,9 @@ describe("PacerHttp", () => {
   it.live("names this home's install on every request, keeping one the caller named", () =>
     Effect.gen(function* () {
       const named: (string | null)[] = []
-      const cpp = yield* serve((request) => (named.push(request.headers.get("x-pacer-install")), Response.json({ ok: true })))
+      const cpp = yield* serve(
+        (request) => (named.push(request.headers.get("x-pacer-install")), Response.json({ ok: true })),
+      )
       const install = Layer.succeed(PacerInstall.Service, PacerInstall.Service.of({ id: "home-install-1" }))
       yield* withHttp(endpoint(cpp.origin), (http) =>
         Effect.gen(function* () {

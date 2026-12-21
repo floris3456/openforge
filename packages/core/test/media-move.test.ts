@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { readFile, mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { asc, sql } from "drizzle-orm"
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -682,9 +682,17 @@ describe("MediaKeeper", () => {
 
   // The worker writes over a connection of its own. A transaction of the service's that read before one of its writes
   // committed and writes after it would fail with SQLITE_BUSY_SNAPSHOT, so each of the worker's writes waits until it
-  // holds the service's connection. Each transaction here reads, waits 3 ms and writes, while the worker moves 200 rows.
-  it.live("never makes a transaction of the service's fail while it moves on its worker", () =>
-    withDatabase(() =>
+  // holds the service's connection. Each transaction here reads, waits 3 ms and writes, while the worker moves 50 rows:
+  // 200 took 2.85 s alone, half of it the disk's syncs, past bun's 5 s with four copies of the file at once; 20, 50 and
+  // 200 rows all fail without the worker's write gate: the service's transactions, back to back, keep the worker's
+  // writes out until its busy timeout (5 s) ends the move with "database is locked". A move the keeper gave up on (it
+  // logs it and waits for its next round) fails the test with its cause as soon as it is logged.
+  it.live("never makes a transaction of the service's fail while it moves on its worker", () => {
+    const failures: string[] = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Error") failures.push(Bun.inspect(message))
+    })
+    return withDatabase(() =>
       Effect.gen(function* () {
         const db = (yield* Database.Service).db
         const keeper = yield* MediaKeeper.Service
@@ -693,7 +701,7 @@ describe("MediaKeeper", () => {
         yield* db
           .insert(SessionMessageTable)
           .values(
-            Array.from({ length: 200 }, (_, index) =>
+            Array.from({ length: 50 }, (_, index) =>
               assistant(SessionMessage.ID.make(`msg_move_many_${index}`), 100 + index, [
                 tool(`call_many_${index}`, [
                   {
@@ -714,6 +722,7 @@ describe("MediaKeeper", () => {
         const deadline = performance.now() + 60_000
         while ((yield* kv.get(MediaKeeper.MOVED)) === undefined) {
           if (performance.now() > deadline) return yield* Effect.die(new Error("the move didn't end within 60 s"))
+          if (failures.length > 0) return yield* Effect.die(new Error(`the move failed: ${failures[0]}`))
           const exit = yield* db
             .transaction(() =>
               Effect.gen(function* () {
@@ -731,12 +740,12 @@ describe("MediaKeeper", () => {
         }
         yield* Fiber.interrupt(running)
 
-        expect(yield* kv.get(MediaKeeper.MOVED)).toMatchObject({ blobs: 2, rows: 204 })
+        expect(yield* kv.get(MediaKeeper.MOVED)).toMatchObject({ blobs: 2, rows: 54 })
         expect(outcome.failed.slice(0, 3)).toEqual([])
         expect(outcome.ok).toBeGreaterThan(0)
       }),
-    ),
-  )
+    ).pipe(Effect.provide(Logger.layer([logger])))
+  })
 
   // A checkpoint syncs the database file, which on a busy disk held the service's thread for seconds while the move
   // wrote its files: for the round, the worker checkpoints and the service's connection makes none, then makes them

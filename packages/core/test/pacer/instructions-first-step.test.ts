@@ -128,13 +128,12 @@ const testLLM = Layer.unwrap(
 
 /** How many times a chat's model was resolved. */
 const resolutions = { count: 0 }
-/** The models of the chats the tests made, by id: a subagent's is its parent's, as `SessionRunnerModel.named` says. */
+/** The models of the chats the tests made, by id: a subagent's resolves to its parent's, as the run's does. */
 const chats = new Map<Session.ID, Model.Ref | undefined>()
 const named = (session: { readonly id: Session.ID; readonly model?: Model.Ref; readonly parentID?: Session.ID }) =>
   session.model ?? (session.parentID === undefined ? undefined : chats.get(session.parentID))
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
-  named: (session) => Effect.succeed(named(session)),
   resolve: (session) =>
     Effect.sync(() => {
       resolutions.count++

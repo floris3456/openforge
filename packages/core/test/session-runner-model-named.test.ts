@@ -130,12 +130,19 @@ it.effect("a subagent without a model of its own takes its parent's, and a missi
       const middle = chat("ses_middle", { parentID: parent.id })
       expect(yield* selected(chat("ses_grandchild", { parentID: middle.id }))).toBe("kept/there")
       // What the run names, without the catalog, as CPP's tool list read before a chat's first request takes it.
-      const runner = yield* SessionRunnerModel.Service
-      expect(yield* runner.named(chat("ses_named_child", { parentID: middle.id }))).toEqual({
+      expect(
+        yield* SessionRunnerModel.named(chat("ses_named_child", { parentID: middle.id })).pipe(
+          Effect.provideService(SessionStore.Service, store),
+        ),
+      ).toEqual({
         providerID: kept,
         id: there,
       })
-      expect(yield* runner.named(chat("ses_named_alone"))).toBeUndefined()
+      expect(
+        yield* SessionRunnerModel.named(chat("ses_named_alone")).pipe(
+          Effect.provideService(SessionStore.Service, store),
+        ),
+      ).toBeUndefined()
       const lost = chat("ses_lost", { model: { providerID: kept, id: gone } })
       expect(yield* selected(chat("ses_lost_child", { parentID: lost.id }))).toBe("Model unavailable: kept/gone")
     }),

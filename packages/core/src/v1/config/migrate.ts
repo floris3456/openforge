@@ -10,7 +10,7 @@ import { ConfigPermissionV1 } from "./permission.js"
 import { ConfigProviderV1 } from "./provider.js"
 import { ConfigProviderOptionsV1 } from "./provider-options.js"
 import { Provider } from "../../provider.js"
-import { Model } from "../../model.js"
+import { compatibility as modelCompatibility } from "../../model-compatibility.js"
 
 const decodeOptions = { errors: "all", onExcessProperty: "ignore" } as const
 const decodeAgent = Schema.decodeUnknownSync(Schema.fromJsonString(ConfigAgent.Info), decodeOptions)
@@ -220,7 +220,7 @@ function migrateModel(info: typeof ConfigProviderV1.Model.Type, npm: string | un
       : { settings: ConfigProviderOptionsV1.model(input), body: undefined }
   const migrated = options && split(options)
   const settings = migrated?.settings
-  const compatibility = Model.compatibility(info.interleaved)
+  const compatibility = modelCompatibility(info.interleaved)
   const costs = info.cost && [
     {
       input: info.cost.input,

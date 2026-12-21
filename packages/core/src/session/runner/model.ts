@@ -11,6 +11,7 @@ import { ModelResolver } from "../../model-resolver.js"
 import { PluginHooks } from "../../plugin/hooks.js"
 import { SessionSchema } from "../schema.js"
 import { SessionNamedModel } from "./named-model.js"
+import { SessionStore } from "../store.js"
 
 export class ModelNotSelectedError extends Schema.TaggedError<ModelNotSelectedError>()(
   "SessionRunnerModel.ModelNotSelectedError",
@@ -87,11 +88,19 @@ const layer = Layer.effect(
     const hooks = yield* PluginHooks.Service
     const models = yield* Model.Service
     const named = yield* SessionNamedModel.Service
+    const store = yield* SessionStore.Service
     // Location plugins populate and filter the catalog asynchronously during layer startup.
+    // openforge: a chat runs on the model it, its agent, its parent (a subagent) or the default names, in that order, and
+    // a named model that isn't there is an error, never a run on another provider's model: a home's free models once
+    // took the work of chats whose named model was missing. Only a chat that names none anywhere takes the first one
+    // available.
     const select = Effect.fn("SessionRunnerModel.select")(function* (
       session: SessionSchema.Info,
       available: () => Effect.Effect<ReadonlyArray<Model.Info>>,
-    ) {
+    ): Effect.fn.Return<
+      { readonly info: Model.Info; readonly variant: Model.VariantID | undefined },
+      ModelNotSelectedError | ModelUnavailableError
+    > {
       const find = (ref: Model.Ref) =>
         available().pipe(
           Effect.map((models) => models.find((model) => model.providerID === ref.providerID && model.id === ref.id)),
@@ -105,17 +114,22 @@ const layer = Layer.effect(
         return yield* new ModelUnavailableError({ providerID: own.providerID, modelID: own.id })
       }
       const agent = (yield* agents.select(session.agent)).info?.model
-      const preferred = agent && (yield* find(agent))
-      if (preferred) return { info: preferred, variant: agent.variant }
-      // openforge: the model the agent or the default names may still come (`SessionNamedModel`), and a run on
-      // another one says so.
-      const requested = agent ? undefined : yield* models.requested()
-      const asked = agent ?? (requested && { providerID: requested.providerID, id: requested.modelID })
-      const waited = asked && (yield* named.wait(session.id, asked, () => find(asked)))
-      if (waited && agent) return { info: waited, variant: agent.variant }
+      if (agent) {
+        // The model the agent names may still come (`SessionNamedModel`).
+        const info = (yield* find(agent)) ?? (yield* named.wait(session.id, agent, () => find(agent)))
+        if (info) return { info, variant: agent.variant }
+        return yield* new ModelUnavailableError({ providerID: agent.providerID, modelID: agent.id })
+      }
+      const parent = session.parentID === undefined ? undefined : yield* store.get(session.parentID)
+      if (parent) return yield* select(parent, available)
+      const requested = yield* models.requested()
+      if (requested) {
+        const asked = { providerID: requested.providerID, id: requested.modelID }
+        const info = (yield* find(asked)) ?? (yield* named.wait(session.id, asked, () => find(asked)))
+        if (info) return { info, variant: undefined }
+        return yield* new ModelUnavailableError({ providerID: asked.providerID, modelID: asked.id })
+      }
       const info = yield* resolver.fallback()
-      if (info && asked && (info.providerID !== asked.providerID || info.id !== asked.id))
-        yield* named.dropped(session.id, asked, info)
       if (info) return { info, variant: undefined }
       return yield* new ModelNotSelectedError({ sessionID: session.id })
     })
@@ -148,5 +162,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [ModelResolver.node, Agent.node, PluginHooks.node, Model.node, SessionNamedModel.node],
+  deps: [ModelResolver.node, Agent.node, PluginHooks.node, Model.node, SessionNamedModel.node, SessionStore.node],
 })

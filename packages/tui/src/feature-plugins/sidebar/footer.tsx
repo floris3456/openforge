@@ -1,5 +1,4 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { Product } from "@opencode/schema/product"
 import { createMemo, createSignal, Show } from "solid-js"
 import type { BoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
@@ -56,11 +55,9 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
               ✕
             </text>
           </box>
+          {/* openforge: no free models by default, so the card names none (the `free_models` flag). */}
           <text fg={props.context.theme.text.muted}>
-            {Product.name} includes free models so you can start immediately.
-          </text>
-          <text fg={props.context.theme.text.muted}>
-            Connect from 75+ providers to use other models, including Claude, GPT, Gemini etc
+            Connect one of 75+ providers to use its models, including Claude, GPT and Gemini.
           </text>
           <box
             id="sidebar.footer.getting-started.connect"

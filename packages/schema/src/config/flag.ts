@@ -8,6 +8,8 @@ export const wildcard = "all"
  * named explicitly in `experimental.<key>` or `OPENCODE_FLAGS`. Read a flag with Core's `Flag.enabled("<key>")`.
  */
 export const registry = {
+  free_models:
+    "Offer OpenCode's free models (Big Pickle and the like), which send the chat to opencode.ai without a key of yours. Off by default in every build; a home opts in with OPENCODE_FLAGS=free_models or experimental.free_models: true.",
   todo: "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.",
   artifacts: "Enable experimental artifacts backed by pluggable providers.",
   console_watches:
@@ -39,7 +41,8 @@ export type Key = keyof typeof registry
 /** Flags the server reports to clients at `GET /api/experimental/flag`, so they can adapt their UI. */
 export const ui: readonly Key[] = ["full_codemode"]
 
-export const optInOnly: ReadonlySet<Key> = new Set(["todo"])
+// openforge: free models stay off unless a home names them (task: free models off by default).
+export const optInOnly: ReadonlySet<Key> = new Set(["todo", "free_models"])
 
 /** openforge: flags our release builds turn on by default too (remote machines, spec remote-machines). */
 export const onInReleases: ReadonlySet<Key> = new Set(["machines"])

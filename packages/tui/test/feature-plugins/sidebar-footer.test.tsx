@@ -90,7 +90,8 @@ test("sidebar shows onboarding without a connected integration", async () => {
   try {
     const frame = app.captureCharFrame()
     expect(frame).toContain("Getting started")
-    expect(frame).toContain("openforge includes free models")
+    expect(frame).not.toContain("free models")
+    expect(frame).toContain("Connect one of 75+")
     expect(frame).toContain("Connect provider")
     expect(frame).toContain("/connect")
   } finally {

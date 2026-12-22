@@ -10,7 +10,8 @@ import { definition, normalizeContent } from "../tool/runtime.js"
 
 // Repairs apply only when the input schema unambiguously supports them:
 // - Stringified root or nested object: '{"limit":"20"}' -> { limit: 20 }
-// - Closed object: { limit: "20", extra: true } -> { limit: 20 }
+// - Closed object: { limit: "20", extra: true } -> { limit: 20 }, but not in a program (`exact`): openforge refuses the
+//   field there, at any depth (`decodeInput` in tool/runtime.ts), rather than do something else than the call says
 // - Optional null or empty-object placeholder: { limit: null } -> {}
 // - Numeric or boolean string: { limit: "20", enabled: "false" } -> { limit: 20, enabled: false }
 // - Nullable field: { count: "2" } -> { count: 2 }
@@ -54,7 +55,7 @@ export const Plugin = define({
           const called = event.tool
           if (aliased) event.tool = aliased.id
           const schema = definition(tool, event.codemode).inputSchema
-          if (schema.type === "object") event.input = repair(event.input, schema, schema, 0)
+          if (schema.type === "object") event.input = repair(event.input, schema, schema, 0, event.codemode)
           if (!target || !isRecord(event.input)) return
           const input = { ...event.input }
           event.input = input
@@ -97,7 +98,13 @@ export const Plugin = define({
     }),
 })
 
-function repair(value: unknown, schema: JsonSchema.JsonSchema, root: JsonSchema.JsonSchema, depth: number): unknown {
+function repair(
+  value: unknown,
+  schema: JsonSchema.JsonSchema,
+  root: JsonSchema.JsonSchema,
+  depth: number,
+  exact: boolean,
+): unknown {
   if (depth > maxDepth) return value
 
   if (typeof schema.$ref === "string") {
@@ -117,14 +124,14 @@ function repair(value: unknown, schema: JsonSchema.JsonSchema, root: JsonSchema.
         .replaceAll("~1", "/")
         .replaceAll("~0", "~")
     ]
-    return target ? repair(value, target, root, depth + 1) : value
+    return target ? repair(value, target, root, depth + 1, exact) : value
   }
 
   if (Array.isArray(schema.type)) {
     if (value === null && schema.type.includes("null")) return value
     if (schema.type.includes(typeof value)) return value
     const types = schema.type.filter((type) => type !== "null")
-    return types.length === 1 ? repair(value, { ...schema, type: types[0] }, root, depth + 1) : value
+    return types.length === 1 ? repair(value, { ...schema, type: types[0] }, root, depth + 1, exact) : value
   }
 
   if (schema.type === undefined) {
@@ -133,7 +140,7 @@ function repair(value: unknown, schema: JsonSchema.JsonSchema, root: JsonSchema.
     if (!Array.isArray(branches) || value === null) return value
     if (branches.some((branch) => !Predicate.isObject(branch) || branch.type === typeof value)) return value
     const candidates = branches.filter((branch) => Predicate.isObject(branch) && branch.type !== "null")
-    return candidates.length === 1 ? repair(value, candidates[0], root, depth + 1) : value
+    return candidates.length === 1 ? repair(value, candidates[0], root, depth + 1, exact) : value
   }
 
   if (schema.type === "number" || schema.type === "integer") {
@@ -142,8 +149,8 @@ function repair(value: unknown, schema: JsonSchema.JsonSchema, root: JsonSchema.
     return Number.isFinite(parsed) && (schema.type !== "integer" || Number.isSafeInteger(parsed)) ? parsed : value
   }
   if (schema.type === "boolean") return value === "true" ? true : value === "false" ? false : value
-  if (schema.type === "object") return repairObject(value, schema, root, depth)
-  if (schema.type === "array") return repairArray(value, schema, root, depth)
+  if (schema.type === "object") return repairObject(value, schema, root, depth, exact)
+  if (schema.type === "array") return repairArray(value, schema, root, depth, exact)
   return value
 }
 
@@ -152,6 +159,7 @@ function repairObject(
   schema: JsonSchema.JsonSchema,
   root: JsonSchema.JsonSchema,
   depth: number,
+  exact: boolean,
 ): unknown {
   const parsed = typeof value === "string" ? Option.getOrUndefined(decodeJson(value)) : value
   if (!Predicate.isObject(parsed)) return value
@@ -167,7 +175,7 @@ function repairObject(
     const declared = Object.hasOwn(properties, key)
     const property = declared ? properties[key] : !patterned ? schema.additionalProperties : undefined
 
-    if (!declared && schema.additionalProperties === false && !patterned && !composed && !missing) {
+    if (!exact && !declared && schema.additionalProperties === false && !patterned && !composed && !missing) {
       const next = { ...result }
       delete next[key]
       return next
@@ -188,7 +196,7 @@ function repairObject(
       return next
     }
 
-    const repaired = repair(current, property, root, depth + 1)
+    const repaired = repair(current, property, root, depth + 1, exact)
     return repaired === current ? result : { ...result, [key]: repaired }
   }, parsed)
 }
@@ -198,6 +206,7 @@ function repairArray(
   schema: JsonSchema.JsonSchema,
   root: JsonSchema.JsonSchema,
   depth: number,
+  exact: boolean,
 ): unknown {
   const parsed = typeof value === "string" ? Option.getOrUndefined(decodeJson(value)) : value
   const tuple = Array.isArray(schema.prefixItems)
@@ -211,13 +220,13 @@ function repairArray(
       const member = tuple
         ? (tuple[index] ?? (Array.isArray(schema.prefixItems) ? schema.items : schema.additionalItems))
         : schema.items
-      return Predicate.isObject(member) ? repair(item, member, root, depth + 1) : item
+      return Predicate.isObject(member) ? repair(item, member, root, depth + 1, exact) : item
     })
     return repaired.every((item, index) => item === parsed[index]) ? parsed : repaired
   }
 
   if (tuple || !Predicate.isObject(schema.items)) return value
-  const repaired = repair(value, schema.items, root, depth + 1)
+  const repaired = repair(value, schema.items, root, depth + 1, exact)
   const type = schema.items.type
   const compatible =
     type === "object"

@@ -651,8 +651,12 @@ describe("machine command", () => {
             yield* Effect.promise(() => fs.writeFile(path.join(machine.home, `${reader}`, part, "new.txt"), ""))
         yield* Effect.promise(() => fs.writeFile(up, ""))
         yield* until(() => told.length >= 10)
-        expect(told.map((item) => item.reader)).toEqual(readers.flatMap((reader) => [reader, reader]))
-        const starts = readers.map((reader) => told.find((item) => item.reader === reader)!.at)
+        yield* Effect.sleep("500 millis")
+        // Whichever comes first, each is told of both its folders together.
+        const order = [...new Set(told.map((item) => item.reader))]
+        expect(order.toSorted()).toEqual(readers)
+        expect(told.map((item) => item.reader)).toEqual(order.flatMap((reader) => [reader, reader]))
+        const starts = order.map((reader) => told.find((item) => item.reader === reader)!.at)
         for (const [index, at] of starts.slice(1).entries()) expect(at - starts[index]!).toBeGreaterThan(20)
       }),
     60_000,

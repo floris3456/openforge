@@ -8,7 +8,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { isRecord } from "@opencode/util/record"
 import { Cause, Context, Effect, FiberSet, Layer, PubSub, Queue, RcMap, Stream } from "effect"
 import { lazy } from "../util/lazy.js"
-import { existsSync, statSync, watch } from "node:fs"
+import { existsSync, realpathSync, statSync, watch } from "node:fs"
 import path from "path"
 import loadBinding from "./watcher-binding.js"
 
@@ -314,12 +314,15 @@ function subscribeDirectory(
       Effect.as(undefined),
     )
   }
+  // openforge: the backend may name the folder by its canonical path, which can't be looked up once it is gone.
+  const real = existsSync(directory) ? realpathSync(directory) : directory
   const callback: ParcelWatcher.SubscribeCallback = (error, updates) => {
     if (error) runFork(Effect.logError("watcher callback failed", { error }))
     for (const update of updates) publish(update)
     // openforge: Parcel calls a subscription no more after an error, nor once its folder is deleted or moved.
     if (error) return lost(String(error))
-    if (updates.some((update) => update.type === "delete" && update.path === directory)) lost(WENT)
+    if (updates.some((update) => update.type === "delete" && (update.path === directory || update.path === real)))
+      lost(WENT)
   }
   // Copy `ignore`: it aliases the RcMap key, whose structural hash is cached,
   // so the array handed to native code must never be the mutable original.

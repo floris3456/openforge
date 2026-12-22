@@ -72,67 +72,77 @@ describe("Watcher lifecycle", () => {
 
   // openforge: such a watch saw nothing more, without an error (workspace task vctsfyhv37qh).
   for (const kind of ["directory", "file", "entries"] as const)
-    for (const how of ["made again at once", "away for a while", "moved"] as const)
-      it.live(`a ${kind} watch whose folder is ${how} is logged, comes back and has its reader look again`, () => {
-        const lines: string[] = []
-        const logger = Logger.make(
-          ({ logLevel, message }) => void lines.push(`${logLevel} ${JSON.stringify(message)}`),
-        )
-        const logged = (text: string) => lines.filter((line) => line.includes(text))
-        return withTmp((directory) =>
-          Effect.gen(function* () {
-            const folder = path.join(directory, "watched")
-            const file = path.join(folder, "a.txt")
-            yield* Effect.promise(() => fs.mkdir(folder))
-            const watcher = yield* Watcher.Service
-            const seen: string[] = []
-            const updates = yield* watcher.subscribe(
-              kind === "file"
-                ? { path: file, type: kind }
-                : kind === "entries"
-                  ? { path: folder, type: kind, names: ["a.txt"] }
-                  : { path: folder, type: kind },
-            )
-            yield* updates.pipe(
-              Stream.runForEach((update) => Effect.sync(() => void seen.push(update.path))),
-              Effect.forkScoped({ startImmediately: true }),
-            )
-            const until = (ready: () => boolean) =>
-              Effect.gen(function* () {
-                const deadline = Date.now() + 10_000
-                while (!ready() && Date.now() < deadline) yield* Effect.sleep("20 millis")
-                expect(ready()).toBe(true)
-              })
-            const live = Effect.gen(function* () {
-              seen.length = 0
-              const deadline = Date.now() + 5_000
-              while (!seen.includes(file) && Date.now() < deadline) {
-                yield* Effect.promise(() => fs.writeFile(file, String(Date.now())))
-                yield* Effect.sleep("50 millis")
-              }
-              expect(seen).toContain(file)
-            })
-            yield* live
-            yield* Effect.sleep("700 millis")
-            seen.length = 0
-            if (how === "moved") fsSync.renameSync(folder, `${folder} away`)
-            else fsSync.rmSync(folder, { recursive: true })
-            if (how !== "away for a while") fsSync.mkdirSync(folder)
-            yield* until(() => logged("watcher lost").length === 1)
-            expect(logged("watcher lost")[0]).toContain("Warn")
-            // Its reader hears that what it watched went, also while the folder stays away.
-            yield* until(() => seen.length > 0)
-            if (how === "away for a while") {
-              yield* Effect.sleep("500 millis")
-              expect(logged("watcher back")).toEqual([])
+    for (const how of ["made again at once", "away for a while", "moved", "made again below a link"] as const)
+      it.live(
+        `a ${kind} watch whose folder is ${how} is logged, comes back and has its reader look again`,
+        () => {
+          const lines: string[] = []
+          const logger = Logger.make(
+            ({ logLevel, message }) => void lines.push(`${logLevel} ${JSON.stringify(message)}`),
+          )
+          const logged = (text: string) => lines.filter((line) => line.includes(text))
+          return withTmp((directory) =>
+            Effect.gen(function* () {
+              const linked = path.join(directory, "linked")
+              if (how === "made again below a link")
+                yield* Effect.promise(async () => {
+                  await fs.mkdir(path.join(directory, "real"))
+                  await fs.symlink(path.join(directory, "real"), linked, "junction")
+                })
+              const folder = path.join(how === "made again below a link" ? linked : directory, "watched")
+              const file = path.join(folder, "a.txt")
               yield* Effect.promise(() => fs.mkdir(folder))
-            }
-            yield* until(() => logged("watcher back").length === 1)
-            yield* until(() => seen.includes(kind === "directory" ? folder : file))
-            yield* live
-          }).pipe(Effect.provide(AppNodeBuilder.build(Watcher.node)), Effect.provide(Logger.layer([logger]))),
-        )
-      }, 30_000)
+              const watcher = yield* Watcher.Service
+              const seen: string[] = []
+              const updates = yield* watcher.subscribe(
+                kind === "file"
+                  ? { path: file, type: kind }
+                  : kind === "entries"
+                    ? { path: folder, type: kind, names: ["a.txt"] }
+                    : { path: folder, type: kind },
+              )
+              yield* updates.pipe(
+                Stream.runForEach((update) => Effect.sync(() => void seen.push(update.path))),
+                Effect.forkScoped({ startImmediately: true }),
+              )
+              const until = (ready: () => boolean) =>
+                Effect.gen(function* () {
+                  const deadline = Date.now() + 10_000
+                  while (!ready() && Date.now() < deadline) yield* Effect.sleep("20 millis")
+                  expect(ready()).toBe(true)
+                })
+              const live = Effect.gen(function* () {
+                seen.length = 0
+                const deadline = Date.now() + 5_000
+                while (!seen.includes(file) && Date.now() < deadline) {
+                  yield* Effect.promise(() => fs.writeFile(file, String(Date.now())))
+                  yield* Effect.sleep("50 millis")
+                }
+                expect(seen).toContain(file)
+              })
+              yield* live
+              yield* Effect.sleep("700 millis")
+              seen.length = 0
+              if (how === "moved") fsSync.renameSync(folder, `${folder} away`)
+              else fsSync.rmSync(folder, { recursive: true })
+              if (how !== "away for a while") fsSync.mkdirSync(folder)
+              yield* until(() => logged("watcher lost").length === 1)
+              expect(logged("watcher lost")[0]).toContain("Warn")
+              // Its reader hears that what it watched went, also while the folder stays away.
+              yield* until(() => seen.length > 0)
+              if (how === "away for a while") {
+                yield* Effect.sleep("500 millis")
+                expect(logged("watcher back")).toEqual([])
+                yield* Effect.promise(() => fs.mkdir(folder))
+              }
+              yield* until(() => logged("watcher back").length === 1)
+              yield* until(() => seen.includes(kind === "directory" ? folder : file))
+              yield* live
+            }).pipe(Effect.provide(AppNodeBuilder.build(Watcher.node)), Effect.provide(Logger.layer([logger]))),
+          )
+        },
+        30_000,
+      )
 
   it.live("still logs an error when watching fails for a reason other than ENOENT", () => {
     const errors: unknown[] = []

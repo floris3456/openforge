@@ -924,6 +924,8 @@ const subscribe = async (
   const { createWrapper } = await import("@parcel/watcher/wrapper.js")
   const { default: loadBinding } = await import("../../filesystem/watcher-binding.js")
   const native = createWrapper(loadBinding()) as typeof import("@parcel/watcher")
+  // The backend may name the folder by its canonical path, which can't be looked up once it is gone.
+  const real = await realpath(message.target)
   const subscription = await parcel(() =>
     native.subscribe(
       message.target,
@@ -931,7 +933,8 @@ const subscribe = async (
         // Parcel calls a subscription no more after an error, nor once its folder is deleted or moved.
         if (error) return lost(messageOf(error))
         for (const event of events) publish({ type: event.type, path: event.path })
-        if (events.some((event) => event.type === "delete" && event.path === message.target)) lost(WENT)
+        if (events.some((event) => event.type === "delete" && (event.path === message.target || event.path === real)))
+          lost(WENT)
       },
       { ignore: [...message.ignore], backend },
     ),

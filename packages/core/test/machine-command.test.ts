@@ -569,17 +569,67 @@ describe("machine command", () => {
           (events) => void seen.push(...events.map((e) => e.path)),
         )
         yield* machine.command.watch(machine.id, entries, (events) => void seen.push(...events.map((e) => e.path)))
-        yield* Effect.sleep("500 millis")
+        // Long enough for the worker to say what stands there, so that only what changed is read again.
+        yield* Effect.sleep("4 seconds")
         expect(seen).toEqual([])
         yield* Effect.promise(() => fs.rm(up))
         yield* machine.command.drop(machine.id)
         yield* until(() => machine.command.state(machine.id)?._tag === "Reconnecting")
         yield* Effect.promise(() => fs.writeFile(path.join(target, "changed.txt"), ""))
         yield* Effect.promise(() => fs.writeFile(up, ""))
-        yield* until(() => seen.length >= 3)
-        expect(seen.toSorted()).toEqual(
-          [target, path.join(machine.home, "a.txt"), path.join(machine.home, "b.txt")].toSorted(),
-        )
+        yield* until(() => seen.length > 0)
+        yield* Effect.sleep("1 second")
+        expect(seen).toEqual([target])
+        // A drop under which nothing changed has nobody look again, on this worker or a new one.
+        const link = machine.command.state(machine.id)!
+        yield* Effect.sleep("3 seconds")
+        yield* machine.command.drop(machine.id)
+        const again = yield* connectedAfter(machine.command, machine.id, link.since)
+        yield* Effect.sleep("1 second")
+        yield* TestMachine.stopDaemons(path.join(machine.root, "sockets"))
+        yield* connectedAfter(machine.command, machine.id, again.since)
+        yield* Effect.sleep("1 second")
+        expect(seen).toEqual([target])
+      }),
+    60_000,
+  )
+
+  // Measured on the 5090 with 100 folders of TheorySnap's config open: told all at once, their readers held the
+  // service's event loop for 0.8 s.
+  it.live(
+    "readers look again one after another, each once for all it watches",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        const up = path.join(machine.root, "up")
+        yield* Effect.promise(() => fs.writeFile(up, ""))
+        yield* machine.command.set(machine.id, toggled(up, machine.root))
+        yield* machine.command.ready(machine.id)
+        const told: { reader: number; at: number }[] = []
+        const readers = [0, 1, 2, 3, 4]
+        for (const part of ["one", "two"])
+          for (const reader of readers) {
+            const target = path.join(machine.home, `${reader}`, part)
+            yield* Effect.promise(() => fs.mkdir(target, { recursive: true }))
+            yield* machine.command.watch(
+              machine.id,
+              folder(target),
+              () => void told.push({ reader, at: performance.now() }),
+              `reader ${reader}`,
+            )
+          }
+        yield* Effect.sleep("500 millis")
+        yield* Effect.promise(() => fs.rm(up))
+        yield* machine.command.drop(machine.id)
+        yield* until(() => machine.command.state(machine.id)?._tag === "Reconnecting")
+        for (const reader of readers)
+          for (const part of ["one", "two"])
+            yield* Effect.promise(() => fs.writeFile(path.join(machine.home, `${reader}`, part, "new.txt"), ""))
+        yield* Effect.promise(() => fs.writeFile(up, ""))
+        yield* until(() => told.length >= 10)
+        expect(told.map((item) => item.reader)).toEqual(readers.flatMap((reader) => [reader, reader]))
+        const starts = readers.map((reader) => told.find((item) => item.reader === reader)!.at)
+        for (const [index, at] of starts.slice(1).entries()) expect(at - starts[index]!).toBeGreaterThan(20)
       }),
     60_000,
   )

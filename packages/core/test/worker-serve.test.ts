@@ -583,6 +583,67 @@ describe("worker", () => {
     await worker.stop()
   }, 60_000)
 
+  test("gives a watch a mark of what stands there, and says when a new link's watch finds the same", async () => {
+    await using tmp = await tmpdir()
+    const root = path.join(tmp.path, "config")
+    const worker = WorkerServe.make()
+    await fs.mkdir(path.join(root, "agent"), { recursive: true })
+    await fs.mkdir(path.join(root, "node_modules", "x"), { recursive: true })
+    await fs.writeFile(path.join(root, "agent", "a.md"), "one")
+    const watches = (["directory", "file", "entries"] as const).map((kind) => ({
+      type: "watch" as const,
+      id: kind as string,
+      target: kind === "file" ? path.join(root, "agent", "a.md") : root,
+      kind,
+      names: kind === "entries" ? ["agent", "opencode.json"] : [],
+      ignore: kind === "directory" ? ["node_modules", "**/{node_modules}/**"] : [],
+    }))
+    const marks = new Map<string, string>()
+    // Asks for the watches with the marks known, and takes the marks that come.
+    const ask = async (change?: () => Promise<unknown>) => {
+      const wire = link()
+      const served = worker.connect(wire.end)
+      for (const watch of watches)
+        served.receive({ ...watch, ...(marks.has(watch.id) ? { mark: marks.get(watch.id)! } : {}) })
+      const same: string[] = []
+      for (const watch of watches)
+        if ((await wire.until(is("watch-started", (message) => message.id === watch.id))).same) same.push(watch.id)
+      const from = wire.messages.length
+      await change?.()
+      for (const watch of watches)
+        if (!same.includes(watch.id) || change)
+          marks.set(
+            watch.id,
+            (await wire.until(is("watch-marked", (message) => message.id === watch.id), change ? from : 0)).mark,
+          )
+      served.closed()
+      return same
+    }
+    expect(await ask()).toEqual([])
+    expect(await ask()).toEqual(["directory", "file", "entries"])
+    // What is ignored doesn't count.
+    await fs.writeFile(path.join(root, "node_modules", "x", "y.js"), "")
+    expect(await ask()).toEqual(["directory", "file", "entries"])
+    await fs.writeFile(path.join(root, "agent", "a.md"), "two")
+    expect(await ask()).toEqual(["entries"])
+    await fs.writeFile(path.join(root, "opencode.json"), "{}")
+    expect(await ask()).toEqual(["file"])
+    // A folder made again is another one, though it holds the same.
+    fsSync.cpSync(root, path.join(tmp.path, "copy"), { recursive: true, preserveTimestamps: true })
+    fsSync.rmSync(root, { recursive: true })
+    fsSync.renameSync(path.join(tmp.path, "copy"), root)
+    expect(await ask()).toEqual([])
+    // A change its reader was told of moves the mark on.
+    expect(
+      await ask(async () => {
+        await fs.writeFile(path.join(root, "agent", "a.md"), "three")
+        await fs.writeFile(path.join(root, "opencode.json"), "{ }")
+      }),
+    ).toEqual(["directory", "file", "entries"])
+    expect(await ask()).toEqual(["directory", "file", "entries"])
+    await worker.stop()
+  }, 60_000)
+
   test("lets an ended command no service releases go some time after its link closed, never a running one", async () => {
     await using tmp = await tmpdir()
     const worker = WorkerServe.make({ kept: 100 })

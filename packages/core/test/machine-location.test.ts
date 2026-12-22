@@ -23,7 +23,6 @@ import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
 import { Project } from "@opencode/core/project"
 import { Pty } from "@opencode/core/pty"
-import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { Shell } from "@opencode/core/shell"
@@ -46,16 +45,12 @@ import { executeTool, toolIdentity, waitForTool } from "./lib/tool"
 const ORIGIN = "https://github.com/example/remote-app.git"
 
 let machine: TestMachine.TestMachine | undefined
-let worker = ""
-let rg: string | undefined
 let scratch: Awaited<ReturnType<typeof tmpdir>> | undefined
 
 beforeAll(async () => {
   if (!TestMachine.available) return
   machine = await TestMachine.start()
   scratch = await tmpdir()
-  worker = await TestMachine.workerScript(scratch.path)
-  rg = await TestMachine.ripgrep()
   await machine.sh(
     [
       "set -e",
@@ -90,10 +85,8 @@ afterAll(async () => {
   await scratch?.[Symbol.asyncDispose]()
 })
 
-/** The worker a service brings: by default this checkout's, as release `test-1`. */
-type Release = { readonly file: string; readonly version: string }
-
-const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, database?: string, release?: Release) =>
+/** A service; `version` is the release of the worker it brings. */
+const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, database?: string, version?: string) =>
   AppNodeBuilder.build(
     LayerNode.group([
       LocationServiceMap.node,
@@ -109,16 +102,7 @@ const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, databas
       Watcher.node.replace(Watcher.configured({ enabled: true })),
       offlineModels,
       Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
-      MachineCommand.node.replace(
-        MachineCommand.configured({ worker: release ?? { file: worker, version: "test-1" }, wait: "40 seconds" }),
-      ),
-      ...(rg
-        ? [
-            RipgrepBinary.node.replace(
-              Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(rg) })),
-            ),
-          ]
-        : []),
+      ...TestMachine.service(scratch!.path, { version, wait: "40 seconds" }),
     ],
   )
 
@@ -464,14 +448,8 @@ describe.skipIf(!TestMachine.available)("a command on a machine", () => {
         // One service, then the next release of it on the same database and folders: each brings a worker of its own
         // release, so the second links to a daemon of its own while the first one's runs on with the command.
         const { global, database } = yield* serviceHome
-        const release = (version: string) =>
-          Effect.promise(() => TestMachine.workerScript(scratch!.path, version)).pipe(
-            Effect.map((file): Release => ({ file, version })),
-          )
-        const earlier = yield* release("rel-1")
-        const later = yield* release("rel-2")
         const first = yield* Scope.make()
-        const before = yield* Layer.buildWithScope(services(global, database, earlier), first)
+        const before = yield* Layer.buildWithScope(services(global, database, "rel-1"), first)
         const info = yield* onMachine(
           Effect.gen(function* () {
             const shell = yield* Shell.Service
@@ -482,7 +460,7 @@ describe.skipIf(!TestMachine.available)("a command on a machine", () => {
         yield* Effect.sleep("1500 millis")
         yield* Scope.close(first, Exit.void)
 
-        const result = yield* onMachine(finished(info.id)).pipe(Effect.provide(services(global, database, later)))
+        const result = yield* onMachine(finished(info.id)).pipe(Effect.provide(services(global, database, "rel-2")))
         expect(result.done).toMatchObject({ status: "exited", exit: 0 })
         expect(result.lines).toEqual([1, 2, 3, 4, 5, 6].map((n) => `step-${n}`))
         // Both releases' daemons ran for this machine of the service.

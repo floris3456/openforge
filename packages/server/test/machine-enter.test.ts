@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
 import { Effect, Layer, Schema } from "effect"
 import { llmClient } from "@opencode/core/effect/app-node-platform"
-import { MachineCommand } from "@opencode/core/machine/command"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Session } from "@opencode/schema/session"
 import * as TestMachine from "../../core/test/fixture/test-machine"
@@ -17,13 +16,11 @@ import { ServerFetch } from "../src/fetch"
 
 let machine: TestMachine.TestMachine | undefined
 let scratch: Awaited<ReturnType<typeof tmpdir>> | undefined
-let worker = ""
 
 beforeAll(async () => {
   if (!TestMachine.available) return
   machine = await TestMachine.start()
   scratch = await tmpdir()
-  worker = await TestMachine.workerScript(scratch.path)
   await machine.sh("mkdir -p /tmp/app")
 }, 120_000)
 
@@ -72,9 +69,7 @@ describe.skipIf(!TestMachine.available)("the person's enter and leave through th
                   resolve: () => Effect.succeed(model),
                 }),
               ),
-              MachineCommand.node.replace(
-                MachineCommand.configured({ worker: { file: worker, version: "test-1" }, wait: "40 seconds" }),
-              ),
+              ...TestMachine.service(scratch!.path, { wait: "40 seconds" }),
             ],
           },
         )

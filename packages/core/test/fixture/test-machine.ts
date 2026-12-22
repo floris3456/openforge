@@ -1,6 +1,10 @@
+import { existsSync, writeFileSync } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Effect } from "effect"
+import { MachineCommand } from "@opencode/core/machine/command"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
+import type { LayerNode } from "@opencode/util/effect/layer-node"
+import { Effect, Layer } from "effect"
 
 // A machine for tests: a container this test starts, reached by `docker exec`, as the spec's tests ask. It runs
 // openforge's worker from this checkout (mounted read-only, with the Bun running the tests), which the service brings
@@ -43,13 +47,17 @@ const mount = async (directory: string) => {
   return ["--mount", `type=volume,src=${volume[1]},dst=${directory},volume-subpath=${subpath},readonly`]
 }
 
+/**
+ * Starts a machine. Its main process reads a pipe that only this process holds, so the container ends, and is removed,
+ * once this process is gone, however it went: a run ended with SIGKILL gets to stop nothing itself.
+ */
 export const start = async (): Promise<TestMachine> => {
   const name = `openforge-test-${crypto.randomUUID().slice(0, 8)}`
-  const run = Bun.spawnSync(
+  const main = Bun.spawn(
     [
       "docker",
       "run",
-      "-d",
+      "-i",
       "--rm",
       "--name",
       name,
@@ -58,12 +66,15 @@ export const start = async (): Promise<TestMachine> => {
       ...(await mount(checkout)),
       ...(await mount(path.dirname(process.execPath))),
       IMAGE,
-      "sleep",
-      "infinity",
+      "sh",
+      "-c",
+      "echo up; exec cat",
     ],
-    { stdout: "pipe", stderr: "pipe" },
+    { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   )
-  if (run.exitCode !== 0) throw new Error(`docker run failed: ${run.stderr.toString()}`)
+  main.unref()
+  const { done } = await main.stdout.getReader().read()
+  if (done) throw new Error(`docker run failed: ${await new Response(main.stderr).text()}`)
   const sh = async (script: string) => {
     const child = Bun.spawn(["docker", "exec", "-i", name, "sh", "-c", script], { stdout: "pipe", stderr: "pipe" })
     const [stdout, stderr, code] = await Promise.all([
@@ -80,17 +91,9 @@ export const start = async (): Promise<TestMachine> => {
     sh,
     stop: async () => {
       Bun.spawnSync(["docker", "rm", "-f", name], { stdout: "ignore", stderr: "ignore" })
+      await main.exited
     },
   }
-}
-
-/** The worker a test service brings: this checkout's CLI, run by the Bun that runs the tests. */
-export const workerScript = async (directory: string, version?: string) => {
-  const file = path.join(directory, version ? `openforge-worker-${version}` : "openforge-worker")
-  const env = version ? `env OPENFORGE_WORKER_VERSION=${JSON.stringify(version)} ` : ""
-  await fs.writeFile(file, `#!/bin/sh\nexec ${env}${JSON.stringify(process.execPath)} ${JSON.stringify(entry)} "$@"\n`)
-  await fs.chmod(file, 0o755)
-  return file
 }
 
 /**
@@ -103,6 +106,40 @@ export const ripgrep = async () => {
   const head = await fs.readFile(found, "utf8").catch(() => "")
   if (!head.startsWith("#!")) return found
   return /(\/\S+\/rg)\b/.exec(head)?.[1]
+}
+
+const found = await ripgrep()
+
+/**
+ * What a service under test brings to the machine, as replacements for its nodes: this checkout's CLI as the worker, run
+ * by the Bun that runs the tests, and this computer's ripgrep, as the machine has none. Always both: a service left to
+ * find a ripgrep itself downloads one into its fresh home, which no test may. Without one here the machine gets none.
+ *
+ * The worker's script goes in `directory`; `version` makes it a release of its own, else it is `test-1`.
+ */
+export const service = (
+  directory: string,
+  options: { readonly version?: string; readonly rg?: string } & Pick<MachineCommand.Options, "wait" | "downWait"> = {},
+): LayerNode.Replacements => {
+  const { version, rg = found, ...rest } = options
+  const file = path.join(directory, version ? `openforge-worker-${version}` : "openforge-worker")
+  const env = version ? `env OPENFORGE_WORKER_VERSION=${JSON.stringify(version)} ` : ""
+  // Once: another service of the same test may be reading it.
+  if (!existsSync(file))
+    writeFileSync(file, `#!/bin/sh\nexec ${env}${JSON.stringify(process.execPath)} ${JSON.stringify(entry)} "$@"\n`, {
+      mode: 0o755,
+    })
+  return [
+    MachineCommand.node.replace(MachineCommand.configured({ ...rest, worker: { file, version: version ?? "test-1" } })),
+    RipgrepBinary.node.replace(
+      Layer.succeed(
+        RipgrepBinary.Service,
+        RipgrepBinary.Service.of({
+          filepath: rg ? Effect.succeed(rg) : Effect.fail(new Error("no ripgrep on this computer's PATH")),
+        }),
+      ),
+    ),
+  ]
 }
 
 /** Stops the workers a stand-in machine keeps in `sockets`, as a machine that stops would. */

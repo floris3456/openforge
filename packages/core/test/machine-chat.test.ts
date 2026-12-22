@@ -28,7 +28,6 @@ import { MachinePlacePath } from "@opencode/core/machine/place-path"
 import { MachineShell } from "@opencode/core/machine/shell"
 import { Permission } from "@opencode/core/permission"
 import { Project } from "@opencode/core/project"
-import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
@@ -53,16 +52,12 @@ import { executeTool, toolIdentity, waitForCodeModeTool, waitForTool } from "./l
 
 let box: TestMachine.TestMachine | undefined
 let other: TestMachine.TestMachine | undefined
-let worker = ""
-let rg: string | undefined
 let scratch: Awaited<ReturnType<typeof tmpdir>> | undefined
 
 beforeAll(async () => {
   if (!TestMachine.available) return
   ;[box, other] = await Promise.all([TestMachine.start(), TestMachine.start()])
   scratch = await tmpdir()
-  worker = await TestMachine.workerScript(scratch.path)
-  rg = await TestMachine.ripgrep()
   await fs.writeFile(path.join(scratch.path, "local.txt"), "only on the service's computer\n")
   await box.sh(
     [
@@ -137,16 +132,7 @@ const services = (serverAccess = false) =>
       SessionExecution.node.replace(
         Layer.mock(SessionExecution.Service, { wake: () => Effect.void, isActive: () => Effect.succeed(false) }),
       ),
-      MachineCommand.node.replace(
-        MachineCommand.configured({ worker: { file: worker, version: "test-1" }, wait: "40 seconds" }),
-      ),
-      ...(rg
-        ? [
-            RipgrepBinary.node.replace(
-              Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(rg) })),
-            ),
-          ]
-        : []),
+      ...TestMachine.service(scratch!.path, { wait: "40 seconds" }),
     ],
   )
 
@@ -198,7 +184,6 @@ const codeTool = (call: string, input: unknown, sessionID?: Session.ID) =>
       return first?.type === "text" ? (first.text ?? "") : JSON.stringify(result)
     }),
   )
-
 
 /** A machine tool's answer, which is `{ from, to }` when it did its work. */
 const machineTool = (name: string, input: { readonly from: string; readonly to: string }) =>

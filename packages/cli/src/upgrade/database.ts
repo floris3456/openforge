@@ -2,24 +2,28 @@
 // the database's own `migration` journal with SQLite directly instead of asking Core for its migrations.
 
 import type { Database } from "bun:sqlite"
-import { Deferred, Effect, Exit, FileSystem, Option, Queue, type Scope } from "effect"
+import { Deferred, Effect, Exit, FileSystem, Option, Queue } from "effect"
 import path from "node:path"
 import { errorMessage } from "../util/error"
 import type { Copied, Finished, Go, Options, Reply, Request } from "./database-worker"
 import { UpgradeError } from "./release"
 
-const sidecars = ["-wal", "-shm", "-journal"]
+// `-whole` belongs to a copy that is being folded (see database-worker.ts); it goes first, so it never outlives one.
+const sidecars = ["-whole", "-wal", "-shm", "-journal"]
 
-/** The first part of a copy (see `prepare`), and `finish`, its second. */
+/** The first part of a copy (see `prepare`), and its second and third. */
 export type Prepared = Copied & {
-  readonly finish: Effect.Effect<Finished, UpgradeError, FileSystem.FileSystem | Scope.Scope>
+  readonly finish: Effect.Effect<Finished, UpgradeError>
+  readonly fold: Effect.Effect<void, UpgradeError, FileSystem.FileSystem>
 }
 
 /**
  * Copies `database` to `target` while the service still runs and writes to it; undefined when there is no database.
- * `finish`, once the service has stopped, adds what was written meanwhile and puts the copy at `target`: it then holds
- * exactly what the service left. Its time follows what was written meanwhile, not the database's size
- * (see database-worker.ts). The scope's end drops a copy that was not finished.
+ * `finish`, once the service has stopped, adds what was written meanwhile: the copy then holds exactly what the service
+ * left, on the disk, whatever happens after. Its time follows what was written since `prepare`, not the database's size
+ * (see database-worker.ts). `fold` puts it at `target`, as one file, and lets go of `database`: it can wait until the
+ * next service runs, but comes before anything replaces `database` or uses `target`. The scope's end drops a copy that
+ * was not finished; one that was not folded stays for `foldLeft`.
  */
 export const prepare = Effect.fn("upgrade.database.prepare")(function* (
   database: string,
@@ -29,35 +33,67 @@ export const prepare = Effect.fn("upgrade.database.prepare")(function* (
   const fs = yield* FileSystem.FileSystem
   if (!(yield* fs.exists(database))) return undefined
   const partial = `${target}.partial`
+  const old = `${target}.replaced`
   yield* fs.makeDirectory(path.dirname(target), { recursive: true })
   yield* remove(partial)
   // What a switch that was cut off left, removed here, while no chat waits for it.
   yield* Effect.forEach([target, database], (file) => discard(`${file}.replaced`))
   // A copy can be as large as the database, so one that isn't finished never stays.
-  yield* Effect.addFinalizer(() => remove(partial).pipe(Effect.ignore))
+  let finished = false
+  yield* Effect.addFinalizer(() => (finished ? Effect.void : remove(partial).pipe(Effect.ignore)))
   const job = yield* start({ type: "copy", from: database, to: partial, ...options })
   const copied = yield* job.reply("copied")
+  // The copy from when this release was left before is out of date since it runs again. It goes now, so that nothing
+  // can take it for the new one, in steps at the end of the scope.
+  if (yield* fs.exists(target)) {
+    yield* Effect.addFinalizer(() => discard(old))
+    yield* fs.rename(target, old)
+  }
   return {
     cloned: copied.cloned,
     bytes: copied.bytes,
     finish: Effect.gen(function* () {
       job.post("finish")
-      const finished = yield* job.reply("finished")
+      const reply = yield* job.reply("finished")
+      finished = true
+      return { log: reply.log, mostlyFree: reply.mostlyFree }
+    }),
+    fold: Effect.gen(function* () {
+      job.post("fold")
       yield* job.reply("done")
-      yield* replace(partial, target).pipe(
-        Effect.mapError((cause) => new UpgradeError({ reason: `could not keep the copy ${target}: ${cause.message}` })),
-      )
-      return { log: finished.log, mostlyFree: finished.mostlyFree }
+      yield* keep(partial, target)
     }),
   } satisfies Prepared
 })
 
-/** `prepare` and its `finish` at once, for a database no service uses. False when there is no database. */
+const keep = Effect.fnUntraced(function* (partial: string, target: string) {
+  const fs = yield* FileSystem.FileSystem
+  yield* fs.rename(partial, target).pipe(
+    Effect.andThen(remove(partial)),
+    Effect.mapError((cause) => new UpgradeError({ reason: `could not keep the copy ${target}: ${cause.message}` })),
+  )
+})
+
+/**
+ * Folds the copy for `target` that a switch finished but was cut off before it folded, by a power cut above all. Under
+ * the switch lock, before anything reads `target`.
+ */
+export const foldLeft = Effect.fn("upgrade.database.fold-left")(function* (target: string) {
+  const fs = yield* FileSystem.FileSystem
+  const partial = `${target}.partial`
+  if (!(yield* fs.exists(partial))) return
+  const whole = yield* Effect.scoped(
+    start({ type: "fold", file: partial }).pipe(Effect.flatMap((job) => job.reply("folded"))),
+  )
+  if (whole.whole) yield* keep(partial, target)
+})
+
+/** `prepare` and all that follows at once, for a database no service uses. False when there is no database. */
 export const copy = (database: string, target: string) =>
   Effect.scoped(
     Effect.gen(function* () {
       const prepared = yield* prepare(database, target)
-      if (prepared) yield* prepared.finish
+      if (prepared) yield* prepared.finish.pipe(Effect.andThen(prepared.fold))
       return prepared !== undefined
     }),
   )

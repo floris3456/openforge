@@ -90,7 +90,8 @@ describe("the rollback copy", () => {
             const log = yield* Effect.promise(() => fs.stat(`${test.database}-wal`))
             expect(log.size).toBeGreaterThan(700 * 9000)
 
-            yield* prepared.finish.pipe(test.provide)
+            yield* prepared.finish
+            yield* prepared.fold.pipe(test.provide)
 
             expect(rows(test.copy)).toHaveLength(1000)
             expect(rows(test.copy)).toEqual(rows(test.database))
@@ -125,23 +126,141 @@ describe("the rollback copy", () => {
       yield* service.end("close")
       const partial = path.join(path.dirname(test.copy), "opencode.db.partial")
       yield* Effect.promise(async () => fs.truncate(partial, (await fs.stat(partial)).size - 4096))
-      const error = yield* prepared!.finish.pipe(test.provide, Effect.flip)
+      const error = yield* prepared!.finish.pipe(Effect.flip)
       expect(error.message).toContain("the copy is cut off")
       expect(yield* Effect.promise(() => fs.exists(test.copy))).toBe(false)
       expect(rows(test.database)).toHaveLength(101)
     }),
   )
 
-  it.live("is never taken for a good one when the last changes could not be added", () =>
+  // Folding the log in waits for the disk several times, up to seconds each on a busy one (the workspace's task
+  // t50zxwsy385v), so neither the finish does it nor a commit of the service that starts next.
+  it.live("lets the next service write without folding the log in, until it is folded itself", () =>
+    Effect.gen(function* () {
+      const test = yield* files
+      const service = yield* writer(test.database, 300)
+      const prepared = yield* ReleaseDatabase.prepare(test.database, test.copy).pipe(test.provide)
+      yield* service.write(700)
+      yield* service.end("close")
+      const left = rows(test.database)
+      const [file, log] = [pages(test.database), yield* Effect.promise(() => fs.stat(`${test.database}-wal`))]
+      yield* prepared!.finish
+      expect(yield* Effect.promise(() => fs.exists(test.copy))).toBe(false)
+
+      const next = yield* writer(test.database, 700)
+      expect(pages(test.database)).toBe(file)
+      expect((yield* Effect.promise(() => fs.stat(`${test.database}-wal`))).size).toBeGreaterThan(log.size)
+
+      yield* prepared!.fold.pipe(test.provide)
+      expect(pages(test.database)).not.toBe(file)
+      expect(rows(test.copy)).toEqual(left)
+      yield* next.write()
+      yield* next.end("close")
+      expect(rows(test.database)).toHaveLength(1701)
+    }),
+  )
+
+  // A switch cut off, by a power cut or a kill, after `finish`: what is on the disk at each point until the copy is one
+  // file. The next release has written to the live database since.
+  const cutOff = Effect.gen(function* () {
+    const test = yield* files
+    const service = yield* writer(test.database, 300)
+    const scope = yield* Scope.make()
+    const prepared = yield* ReleaseDatabase.prepare(test.database, test.copy).pipe(test.provide, Scope.provide(scope))
+    yield* service.write(200)
+    yield* service.end("close")
+    const left = rows(test.database)
+    yield* prepared!.finish
+    yield* Scope.close(scope, Exit.void)
+    const next = yield* writer(test.database, 100)
+    yield* next.end("close")
+    return { ...test, left, partial: `${test.copy}.partial` }
+  })
+  const points: Record<string, (partial: string) => Promise<void>> = {
+    "before any of it was folded": async () => {},
+    "with part of it folded": async (partial) => {
+      const aside = `${partial}.aside`
+      {
+        using db = new Database(partial)
+        db.query("PRAGMA wal_checkpoint(PASSIVE)").get()
+        await fs.copyFile(partial, aside)
+        await fs.copyFile(`${partial}-wal`, `${aside}-wal`)
+      }
+      await fs.rename(aside, partial)
+      await fs.rename(`${aside}-wal`, `${partial}-wal`)
+      await fs.writeFile(`${partial}-whole`, "")
+    },
+    "with its log folded and gone": async (partial) => {
+      await fs.writeFile(`${partial}-whole`, "")
+      const db = new Database(partial)
+      db.query("SELECT count(*) FROM note").get()
+      db.close(true)
+      expect(await fs.exists(`${partial}-wal`)).toBe(false)
+    },
+  }
+  for (const [point, reach] of Object.entries(points))
+    it.live(`holds exactly what the service left when the switch was cut off ${point}`, () =>
+      Effect.gen(function* () {
+        const test = yield* cutOff
+        yield* Effect.promise(() => reach(test.partial))
+        yield* ReleaseDatabase.foldLeft(test.copy).pipe(test.provide)
+        expect(rows(test.copy)).toHaveLength(500)
+        expect(rows(test.copy)).toEqual(test.left)
+        expect(yield* Effect.promise(() => fs.readdir(path.dirname(test.copy)))).toEqual(["opencode.db"])
+      }),
+    )
+
+  it.live("is not taken from a switch that was cut off before it held the last changes", () =>
+    Effect.gen(function* () {
+      const test = yield* files
+      const service = yield* writer(test.database, 300)
+      yield* ReleaseDatabase.prepare(test.database, test.copy).pipe(test.provide)
+      yield* service.write(200)
+      // What is on the disk now.
+      const cut = path.join(test.directory, "cut", "opencode.db")
+      yield* Effect.promise(() => fs.cp(path.dirname(test.copy), path.dirname(cut), { recursive: true }))
+      expect(yield* Effect.promise(() => fs.exists(`${cut}.partial-wal`))).toBe(true)
+      yield* ReleaseDatabase.foldLeft(cut).pipe(test.provide)
+      expect(yield* Effect.promise(() => fs.exists(cut))).toBe(false)
+      yield* service.end("close")
+    }),
+  )
+
+  it.live("takes in a log that started over while the service ran on", () =>
+    Effect.gen(function* () {
+      const test = yield* files
+      const service = yield* writer(test.database, 300)
+      // All of the log is in the database before the copy starts, so the next commit starts it over.
+      yield* Effect.sync(() => {
+        using db = new Database(test.database)
+        db.query("PRAGMA wal_checkpoint(PASSIVE)").get()
+      })
+      const prepared = yield* ReleaseDatabase.prepare(test.database, test.copy).pipe(test.provide)
+      yield* service.write(5)
+      yield* service.end("close")
+      yield* prepared!.finish
+      yield* prepared!.fold.pipe(test.provide)
+      expect(rows(test.copy)).toHaveLength(305)
+      expect(rows(test.copy)).toEqual(rows(test.database))
+    }),
+  )
+
+  it.live("is never taken for a good one when its last changes were damaged", () =>
     Effect.gen(function* () {
       const test = yield* files
       const service = yield* writer(test.database, 100)
       const prepared = yield* ReleaseDatabase.prepare(test.database, test.copy).pipe(test.provide)
       yield* service.write()
       yield* service.end("close")
-      // A folder where the log's copy goes, so it can't be written.
-      yield* Effect.promise(() => fs.mkdir(path.join(path.dirname(test.copy), "opencode.db.partial-wal")))
-      yield* prepared!.finish.pipe(test.provide, Effect.flip)
+      yield* prepared!.finish
+      yield* Effect.promise(async () => {
+        const log = await fs.open(`${test.copy}.partial-wal`, "r+")
+        const size = (await log.stat()).size
+        await log.write(Buffer.alloc(2000, 0xff), 0, 2000, size - 2100)
+        await log.close()
+      })
+      const error = yield* prepared!.fold.pipe(test.provide, Effect.flip)
+      expect(error.message).toMatch(/the copy took in \d+ of \d+ changes of the write-ahead log/)
       expect(yield* Effect.promise(() => fs.exists(test.copy))).toBe(false)
       expect(rows(test.database)).toHaveLength(101)
     }),

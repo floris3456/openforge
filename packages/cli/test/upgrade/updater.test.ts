@@ -7,6 +7,7 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { withEnsureTiming } from "../../../client/src/service-timing"
 import { testEffect } from "../../../core/test/lib/effect"
+import { ReleaseDatabase } from "../../src/upgrade/database"
 import { ReleaseLayout } from "../../src/upgrade/layout"
 import { ReleaseSwitch } from "../../src/upgrade/switch"
 import { Updater } from "../../src/upgrade/updater"
@@ -223,7 +224,9 @@ describe("automatic update", () => {
       const updater = yield* test.make("0.1.0", { local: true })
       expect(yield* updater.unavailable()).toContain("source checkout")
       expect(yield* updater.newer()).toBeUndefined()
-      expect(yield* (yield* test.make("0.1.0", { platform: undefined })).unavailable()).toContain("releases are built for")
+      expect(yield* (yield* test.make("0.1.0", { platform: undefined })).unavailable()).toContain(
+        "releases are built for",
+      )
       expect(test.server.requests).toEqual([])
       expect(yield* (yield* test.make()).unavailable()).toBeUndefined()
     }),
@@ -580,6 +583,26 @@ describe("going back by hand", () => {
       expect(migrations(test.switching.database)).toEqual(["m-0.1.0"])
       // The newer database stays beside 0.1.1, so going forward again can take it back.
       expect(migrations(ReleaseSwitch.copyOf(test.switching, "0.1.1"))).toEqual(["m-0.1.0", "m-0.1.1"])
+    }),
+  )
+
+  it.live("goes back with the copy of a switch that was cut off before the copy was one file", () =>
+    Effect.gen(function* () {
+      const test = yield* upgraded
+      const copy = ReleaseSwitch.copyOf(test.switching, "0.1.0")
+      // What 0.1.0 left, as the switch had it when it started 0.1.1.
+      const left = path.join(test.directory, "left.db")
+      yield* Effect.promise(() => fs.rename(copy, left))
+      yield* ReleaseDatabase.prepare(left, copy).pipe(
+        Effect.flatMap((prepared) => prepared!.finish),
+        Effect.scoped,
+        Effect.provide(layer(test.directory)),
+      )
+      expect(yield* Effect.promise(() => fs.exists(copy))).toBe(false)
+      const error = yield* test.updater.upgrade({ target: "0.1.0" }).pipe(Effect.flip)
+      expect(error.message).toContain("openforge upgrade 0.1.0 --restore-database")
+      expect(yield* test.updater.upgrade({ target: "0.1.0", restoreDatabase: true })).toMatchObject({ to: "0.1.0" })
+      expect(migrations(test.switching.database)).toEqual(["m-0.1.0"])
     }),
   )
 

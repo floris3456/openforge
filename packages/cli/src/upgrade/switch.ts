@@ -7,10 +7,11 @@
 //   2. If that takes longer than 2 minutes the service opens again by itself, and the switch tries again once the work
 //      it reported has finished.
 //   3. Stop the service.
-//   4. Add to the copy what the service wrote since: it then holds exactly what the service left. Point `current` at the
-//      new release and start it paused.
+//   4. Add to the copy what the service wrote since: it then holds exactly what the service left, also after a power
+//      cut. Point `current` at the new release and start it paused.
 //   5. Check within 10 s that it answers with the new version, reads its database and reaches the tool runners.
 //   6. Resume it: every chat continues where it rested.
+//   7. Make the copy one file, which takes the disk several times longer than step 4.
 // If anything fails after the stop it points `current` back, restores the copy, and starts and resumes the old
 // release, so the chats continue there. A service from before 0.0.2 cannot pause; the switch then waits until no chat
 // is running, as those releases did.
@@ -97,6 +98,26 @@ export function copyOf(target: Target, version: string) {
   return path.join(ReleaseLayout.folder(target.layout, version), path.basename(target.database))
 }
 
+/** Finishes the copy of `version` that a switch away from it left when it was cut off, once no other switch runs. */
+export const foldLeft = Effect.fn("upgrade.switch.fold-left")(function* (target: Target, version: string) {
+  const fs = yield* FileSystem.FileSystem
+  const copy = copyOf(target, version)
+  if (!(yield* fs.exists(`${copy}.partial`))) return
+  yield* Effect.scoped(locked(target).pipe(Effect.andThen(ReleaseDatabase.foldLeft(copy))))
+})
+
+/** Holds the switch lock until the scope closes. */
+const locked = Effect.fnUntraced(function* (target: Target) {
+  const flock = yield* EffectFlock.Service
+  yield* flock
+    .acquire(SwitchLock.key, target.layout.locks, { timeoutMs: Duration.toMillis(SwitchLock.timeout) })
+    .pipe(
+      Effect.mapError(
+        () => new UpgradeError({ reason: `another ${Product.name} process is still switching releases` }),
+      ),
+    )
+})
+
 /** Whether `version`'s service can pause, start paused (`serve --paused`) and resume: 0.0.2 and later. */
 export function pausable(version: string) {
   return ReleaseVersion.parse(version) !== undefined && !ReleaseVersion.newer("0.0.2-0", version)
@@ -117,7 +138,6 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
     readonly automatic?: boolean
   },
 ) {
-  const flock = yield* EffectFlock.Service
   const fs = yield* FileSystem.FileSystem
   const log = (message: string) => note(target, input, message)
   // A failure that changed nothing; `from` stays in use.
@@ -125,9 +145,7 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
   yield* Logging.trim(target.log, logSize).pipe(Effect.ignore)
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      yield* flock
-        .acquire(SwitchLock.key, target.layout.locks, { timeoutMs: Duration.toMillis(SwitchLock.timeout) })
-        .pipe(Effect.catch(() => fail(`another ${Product.name} process is still switching releases`)))
+      yield* locked(target)
       const current = yield* ReleaseLayout.current(target.layout)
       if (current === input.to) return { type: "unchanged" as const, version: input.to }
       if (current !== input.from)
@@ -169,7 +187,12 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
           }
           yield* log(`the background service stopped in ${yield* stopping}`)
           const existed = yield* fs.exists(target.database)
-          const progress = { copied: false, starting: false }
+          const progress = { copied: false, starting: false, folded: false }
+          const fold = Effect.gen(function* () {
+            if (!prepared || !progress.copied || progress.folded) return
+            yield* prepared.fold
+            progress.folded = true
+          })
           const switched = yield* Effect.gen(function* () {
             const finishing = yield* time
             const finished = prepared ? yield* prepared.finish : undefined
@@ -178,6 +201,8 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
               yield* log(
                 `the database copy took in the last changes in ${yield* finishing} (${ReleaseDatabase.amount(finished.log)} of write-ahead log)`,
               )
+            // The copy lets go of the database before another file takes its place.
+            if (staged || finished?.mostlyFree) yield* fold
             if (staged) {
               yield* ReleaseDatabase.use(staged, target.database)
               yield* log(
@@ -202,6 +227,13 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
             ServiceEnvironment.forget(target.service.file)
             yield* log(`switched; the service reports ${input.to}`)
             yield* log(`no service answered for ${yield* waited}`)
+            const folding = yield* time
+            const folded = yield* fold.pipe(Effect.exit)
+            yield* log(
+              Exit.isSuccess(folded)
+                ? `the database copy is one file after ${yield* folding}`
+                : `the database copy of ${input.from} could not be made one file: ${failureMessage(folded)}`,
+            )
             yield* ReleaseLayout.clearBad(target.layout, input.to)
             const removed = yield* ReleaseLayout.prune(target.layout, [input.to, input.from])
             if (removed.length) yield* log(`removed old releases ${removed.join(", ")}`)
@@ -217,7 +249,11 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
           if (yield* fs.exists(target.service.file).pipe(Effect.orElseSucceed(() => true)))
             yield* Service.stop(target.service).pipe(Effect.ignore)
           yield* ReleaseLayout.point(target.layout, input.from)
-          if (progress.copied) yield* ReleaseDatabase.putBack(copyOf(target, input.from), target.database)
+          // Before the new service started, only a database that took another's place changed, and its copy is folded.
+          if (progress.starting || progress.folded) {
+            yield* fold
+            if (progress.copied) yield* ReleaseDatabase.putBack(copyOf(target, input.from), target.database)
+          }
           // Without a database before the switch, whatever the new release created goes. A database whose copy
           // failed was not touched yet.
           if (!existed) yield* ReleaseDatabase.remove(target.database)

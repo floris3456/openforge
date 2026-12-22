@@ -188,7 +188,9 @@ export const make = Effect.fn("upgrade.updater.make")(function* (options: Option
     input: { readonly from: string; readonly to: string; readonly restore: boolean },
   ) {
     const copy = ReleaseSwitch.copyOf(switching, input.to)
+    const left = ReleaseSwitch.foldLeft(switching, input.to)
     if (input.restore) {
+      yield* left
       if (yield* fs.exists(copy)) return copy
       return yield* new UpgradeError({
         reason: `there is no database copy from when ${Product.name} ${input.to} was left`,
@@ -198,6 +200,7 @@ export const make = Effect.fn("upgrade.updater.make")(function* (options: Option
     if (!ReleaseVersion.newer(input.from, input.to)) return undefined
     const live = yield* ReleaseDatabase.migrations(switching.database)
     if (!live?.length) return undefined
+    yield* left
     const known = yield* ReleaseDatabase.migrations(copy)
     if (!known)
       return yield* new UpgradeError({

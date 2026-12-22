@@ -158,9 +158,7 @@ async function app(input: {
     },
   })
   await setup.ready
-  await waitForHighlightedFrame(setup, (frame) => frame.includes(input.route === GAMMA.id ? "Gamma" : "Subagent"), {
-    maxPasses: 200,
-  })
+  await waitForHighlightedFrame(setup, (frame) => frame.includes(input.route === GAMMA.id ? "Gamma" : "Subagent"))
   // The features are read once CPP's status says it is set up.
   await until(() => fake.calls.some((call) => call.path === "features"), 5_000)
   const dispose = setup[Symbol.asyncDispose]
@@ -213,15 +211,15 @@ function screenPlaces(setup: Setup, layout: "vertical" | "horizontal" = "vertica
 /** The subagents tab, opened under the chat with its inactive subagents shown: its subagent's row, and how to close it. */
 async function subagentsTab(setup: Setup) {
   setup.mockInput.pressArrow("down")
-  await setup.waitForFrame((frame) => frame.includes("Subagents"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Subagents"))
   setup.mockInput.pressKey("a", { ctrl: true })
-  await setup.waitForFrame((frame) => frame.includes("General: Alpha subagent"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("General: Alpha subagent"))
   return {
     place: () => at(setup, "Alpha subagent", middle, "General: Alpha subagent"),
     // ↑ on its top row: in a top chat, Escape leaves the list open (workspace spec nested-agents, 3.3).
     async close() {
       setup.mockInput.pressArrow("up")
-      await setup.waitForFrame((frame) => !frame.includes("General: Alpha subagent"), { maxPasses: 100 })
+      await setup.waitForFrame((frame) => !frame.includes("General: Alpha subagent"))
     },
   }
 }
@@ -229,7 +227,7 @@ async function subagentsTab(setup: Setup) {
 /** The session list's rows, the list opened over the chat. */
 async function listPlaces(setup: Setup) {
   setup.mockInput.pressKey("l", { ctrl: true })
-  await setup.waitForFrame((frame) => frame.includes("Gamma chat") && frame.includes("Sessions"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Gamma chat") && frame.includes("Sessions"))
   return () => ({
     listAlpha: at(setup, "Alpha plan", middle),
     listBeta: at(setup, "Beta plan", middle),
@@ -451,9 +449,9 @@ test.each(["dark", "light"] as const)(
     const parent = screen(setup)
     // Its subagent's row, the way the owner opens it: ↓ to the subagents, Enter on its row, ↑ into its chat.
     setup.mockInput.pressArrow("down")
-    await setup.waitForFrame((frame) => frame.includes("Subagents"), { maxPasses: 100 })
+    await setup.waitForFrame((frame) => frame.includes("Subagents"))
     setup.mockInput.pressKey("a", { ctrl: true })
-    await setup.waitForFrame((frame) => frame.includes("General: Alpha subagent"), { maxPasses: 100 })
+    await setup.waitForFrame((frame) => frame.includes("General: Alpha subagent"))
     setup.mockInput.pressEnter()
     await drawn(setup, () => !screen(setup).equals(parent))
     const child = screen(setup)
@@ -463,7 +461,7 @@ test.each(["dark", "light"] as const)(
     const lighter = rgbToOklch(child.r, child.g, child.b).l - rgbToOklch(parent.r, parent.g, parent.b).l
     expect(mode === "dark" ? lighter : -lighter).toBeGreaterThan(0.05)
     setup.mockInput.pressArrow("up")
-    await setup.waitForFrame((frame) => !frame.includes("General: Alpha subagent"), { maxPasses: 100 })
+    await setup.waitForFrame((frame) => !frame.includes("General: Alpha subagent"))
     expect(screen(setup).equals(child)).toBeTrue()
   },
 )

@@ -164,7 +164,7 @@ describe("the divider in the chat", () => {
     const { setup, state } = await chat(160)
     await using _state = state
     await using _ = setup
-    const frame = await waitForHighlightedFrame(setup, (frame) => frame.includes("Summary three."), { maxPasses: 200 })
+    const frame = await waitForHighlightedFrame(setup, (frame) => frame.includes("Summary three."))
     expect(dividers(frame)).toEqual([
       FULL,
       "Compaction · by openforge · CLIProxyPacer couldn't: 501 remote_compaction_unsupported",
@@ -176,7 +176,7 @@ describe("the divider in the chat", () => {
     const { setup, state } = await chat(80)
     await using _state = state
     await using _ = setup
-    const frame = await waitForHighlightedFrame(setup, (frame) => frame.includes("Summary three."), { maxPasses: 200 })
+    const frame = await waitForHighlightedFrame(setup, (frame) => frame.includes("Summary three."))
     // The transcript is 76 cells wide here: the line gets 70, with two cells of rule on each side.
     expect(dividers(frame)).toEqual([
       "Compaction · by CLIProxyPacer on gemini-3.8-flash-high · cold",

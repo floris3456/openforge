@@ -1,7 +1,7 @@
 import path from "node:path"
 import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
-import { Clock, Duration, Effect, Fiber, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { LanguageModel } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
 import { TestLLM } from "@opencode/ai/testing"
@@ -131,25 +131,6 @@ const soon = (check: Effect.Effect<boolean>) =>
     while (!(yield* check)) yield* Effect.promise(() => Bun.sleep(5))
   }).pipe(Effect.timeout("15 seconds"), Effect.orDie)
 
-/** The start's wait is over as soon as `over` holds; every other time is the real one. */
-const waitEnds = (over: () => Promise<boolean>): Clock.Clock => {
-  const live = Clock.Clock.defaultValue()
-  return {
-    currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
-    currentTimeMillis: live.currentTimeMillis,
-    currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
-    currentTimeNanos: live.currentTimeNanos,
-    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
-    monotonicTimeNanos: live.monotonicTimeNanos,
-    sleep: (duration) =>
-      Duration.toSeconds(duration) === 3
-        ? Effect.promise(async () => {
-            while (!(await over())) await Bun.sleep(5)
-          })
-        : live.sleep(duration),
-  }
-}
-
 describe("a chat that starts at the home of a machine's folder", () => {
   for (const watch of [true, false])
     it.live(`sends the remote's newest agent, instructions and skills in its first request, watcher ${watch}`, () =>
@@ -206,13 +187,8 @@ describe("a chat that starts at the home of a machine's folder", () => {
       yield* home.land("second")
       yield* home.hold
       const chat = yield* home.start()
-      yield* home.say(chat.id, "hi").pipe(
-        Effect.provideService(
-          Clock.Clock,
-          waitEnds(() => Effect.runPromise(home.waiting)),
-        ),
-      )
-      // The remote still answers nothing, and the chat has its reply.
+      // Waits out the real 3 seconds. The remote still answers nothing, and the chat has its reply.
+      yield* home.say(chat.id, "hi")
       expect((yield* home.sent)[0]!.start).toContain("lead-first")
       expect(yield* home.told(chat.id)).toEqual([])
       yield* home.release

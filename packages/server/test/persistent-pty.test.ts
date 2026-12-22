@@ -614,10 +614,7 @@ smoke(
       const stopping = Date.now()
       yield* Scope.close(originalScope, Exit.void)
       expect(Date.now() - stopping).toBeLessThan(5_000)
-      yield* Effect.promise(async () => {
-        for (let attempt = 0; attempt < 100 && !attached.closed; attempt++) await Bun.sleep(20)
-      })
-      expect(attached.closed).toBeTrue()
+      yield* Effect.promise(() => attached.ended)
       expect(closeCode).toBe(1000)
       expect(process.kill(registration.pid, 0)).toBeTrue()
       expect(process.kill(first.pid, 0)).toBeTrue()
@@ -967,7 +964,8 @@ async function verifySharedControl(base: string, ptyID: string) {
     second.socket.close()
     // Promotion is emitted by the daemon only after the server detaches the closed socket.
     await waitForController(first, "first")
-    expect(second.closed).toBeTrue()
+    // Told on another connection than the promotion, so either may be heard first.
+    await second.ended
     first.socket.send(inputFrame(70, 20, "after-detach\n"))
     await waitForSocketOutput([first], "after-detach")
 
@@ -1008,8 +1006,11 @@ async function openTerminalSocket(
   url.searchParams.set("role", role)
   url.searchParams.set("takeover", "true")
   url.searchParams.set("input_protocol", "1")
+  const ended = Promise.withResolvers<void>()
   const state = {
     socket: new WebSocket(url),
+    /** Resolves once this connection's own close is heard. */
+    ended: ended.promise,
     output: "",
     closed: false,
     resizes: 0,
@@ -1065,6 +1066,7 @@ async function openTerminalSocket(
     })
     state.socket.addEventListener("close", () => {
       state.closed = true
+      ended.resolve()
     })
     state.socket.addEventListener("error", () => {
       clearTimeout(timeout)

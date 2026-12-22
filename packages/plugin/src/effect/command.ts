@@ -9,6 +9,8 @@ export interface CommandInvocation {
   readonly sessionID: Session.ID
   readonly prompt: PromptInput.Prompt
   readonly delivery: SessionInbox.Delivery
+  /** openforge: who ran the command, when the client says; the command passes it on with the prompt it sends. */
+  readonly sender?: SessionInbox.Sender
 }
 
 export interface CommandDefinition {

@@ -890,6 +890,7 @@ export function make(options: ClientOptions) {
               metadata: input["metadata"],
               delivery: input["delivery"],
               resume: input["resume"],
+              sender: input["sender"],
             },
             successStatus: 200,
             declaredStatuses: [400, 401, 404, 409, 502],
@@ -911,6 +912,7 @@ export function make(options: ClientOptions) {
               skills: input["skills"],
               pastes: input["pastes"],
               delivery: input["delivery"],
+              sender: input["sender"],
             },
             successStatus: 204,
             declaredStatuses: [400, 401, 404, 500],
@@ -1262,7 +1264,7 @@ export function make(options: ClientOptions) {
             {
               method: "POST",
               path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/enter`,
-              body: { folder: input["folder"], resume: input["resume"] },
+              body: { folder: input["folder"], resume: input["resume"], sender: input["sender"] },
               successStatus: 200,
               declaredStatuses: [400, 401, 404],
               empty: false,
@@ -1274,6 +1276,7 @@ export function make(options: ClientOptions) {
             {
               method: "POST",
               path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/leave`,
+              query: { sender: input["sender"] },
               successStatus: 204,
               declaredStatuses: [400, 401, 404],
               empty: true,

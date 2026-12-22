@@ -2256,6 +2256,16 @@
                       }
                     ],
                     "description": "false adds the message to the inbox without starting the agent; it is delivered the next time the session runs."
+                  },
+                  "sender": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.Inbox.Sender"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": ["text"],
@@ -2391,6 +2401,16 @@
                     "anyOf": [
                       {
                         "$ref": "#/components/schemas/Session.Inbox.Delivery"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "sender": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.Inbox.Sender"
                       },
                       {
                         "type": "null"
@@ -3045,6 +3065,16 @@
                       }
                     ],
                     "description": "false: the chat reads the enter with the person's next message and answers both at once, as a chat started on a folder does. Default true: it answers the enter at its next step."
+                  },
+                  "sender": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.Inbox.Sender"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": ["folder"],
@@ -3068,6 +3098,14 @@
               "$ref": "#/components/schemas/Session.ID"
             },
             "required": true
+          },
+          {
+            "name": "sender",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.Inbox.Sender"
+            },
+            "required": false
           }
         ],
         "security": [],
@@ -25702,6 +25740,9 @@
           },
           "judges": {
             "type": "boolean"
+          },
+          "leads": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -26372,6 +26413,9 @@
                 "type": "boolean"
               },
               "all_flags": {
+                "type": "boolean"
+              },
+              "free_models": {
                 "type": "boolean"
               },
               "todo": {
@@ -34957,6 +35001,11 @@
         },
         "required": ["location", "projectID"],
         "additionalProperties": false
+      },
+      "Session.Inbox.Sender": {
+        "type": "string",
+        "enum": ["person", "script", "agent"],
+        "description": "Who sent it. person: typed or spoken by a person in an interactive interface. script: a non-interactive run, an API or SDK call, a schedule. agent: another agent or a loop. Leave it out when you can't tell."
       },
       "Session.Inbox.Synthetic": {
         "type": "object",

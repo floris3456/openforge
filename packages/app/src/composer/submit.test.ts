@@ -674,6 +674,7 @@ describe("Composer submission", () => {
       expect(requests[0]?.text).toBe("> Selected passage\n\nCompare @src/api.ts with @here")
       expect(requests[0]).toMatchObject({
         delivery,
+        sender: "person",
         files: [{ uri: "file:///C:/repo/src/api.ts", name: "api.ts" }],
         agents: [],
         skills: [],

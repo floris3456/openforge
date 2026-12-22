@@ -337,6 +337,7 @@ export const Plugin = {
                       ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
                       : input.prompt,
                   ...(running ? {} : { resume: false }),
+                  sender: "agent",
                 })
                 .pipe(
                   Effect.mapError(

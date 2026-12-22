@@ -3,6 +3,7 @@ export * as PacerHeaders from "./headers.js"
 import { Schema } from "effect"
 import type { SessionRequestKind } from "@opencode/plugin/effect/session"
 import { ConfigMemory } from "@opencode/schema/config/memory"
+import type { SessionInbox } from "@opencode/schema/session-inbox"
 import type { SessionID } from "@opencode/schema/session-id"
 import { PacerSessionID } from "./session-id.js"
 
@@ -30,6 +31,8 @@ export interface Input {
   readonly judges?: boolean
   /** This home's install id (`PacerInstall`). */
   readonly install?: string
+  /** Who sent the message that started the turn (`SessionSender`); a step says so when it can be told. */
+  readonly sender?: SessionInbox.Sender
 }
 
 /**
@@ -51,6 +54,7 @@ export function make(input: Input): Readonly<Record<string, string>> {
       ? {
           "X-Pacer-Compact": input.auto ? "auto, cold, before-cold" : "before-cold",
           ...(input.judges === false ? { "X-Pacer-Judges": "false" } : {}),
+          ...(input.sender === undefined ? {} : { "X-Pacer-Sender": input.sender }),
         }
       : { "X-Pacer-Kind": kind }),
   }

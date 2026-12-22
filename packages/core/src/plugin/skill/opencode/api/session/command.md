@@ -13,6 +13,7 @@ Body:
 - `skills?: PromptInput.SkillAttachment[]`
 - `pastes?: Prompt.Paste[]`
 - `delivery?: "steer" | "queue"` steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.
+- `sender?: "person" | "script" | "agent"` Who sent it. person: typed or spoken by a person in an interactive interface. script: a non-interactive run, an API or SDK call, a schedule. agent: another agent or a loop. Leave it out when you can't tell.
 
 Returns: nothing
 

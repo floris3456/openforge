@@ -23,6 +23,7 @@ import { Skill } from "../skill.js"
 import { SkillParts } from "../skill/parts.js"
 import { SessionBlob } from "./blob.js"
 import { SessionRunnerModel } from "./runner/model.js"
+import { SessionSender } from "./sender.js"
 import { AttachmentError, SkillNotFoundError } from "./error.js"
 import { SessionStored } from "./stored.js"
 
@@ -37,6 +38,8 @@ export type Input = {
   pastes?: PromptInput.Prompt["pastes"]
   metadata?: Record<string, unknown>
   delivery?: SessionInbox.Delivery
+  /** openforge: who sent it, as the client says; kept in the message's metadata (`SessionSender`). */
+  sender?: SessionInbox.Sender
 }
 
 export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
@@ -90,6 +93,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       }),
     )
   })
+  const metadata = arrived?.lines ? { ...event.metadata, imageLines: arrived.lines } : event.metadata
   return {
     type: "user",
     payload: SessionInbox.UserPayload.make({
@@ -98,7 +102,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       files,
       skills: selected?.length ? selected : undefined,
       pastes: pastes(request.input, input.text),
-      metadata: arrived?.lines ? { ...event.metadata, imageLines: arrived.lines } : event.metadata,
+      metadata: request.input.sender ? { ...metadata, ...SessionSender.mark(request.input.sender) } : metadata,
     }),
     delivery: event.delivery,
   } satisfies SessionInbox.Item
@@ -211,7 +215,8 @@ const arriveImages = Effect.fnUntraced(function* (
     images.map((image) => ({
       data: Buffer.from(image.file.data, "base64"),
       mime: image.file.mime,
-      name: image.file.name ?? (image.file.source.type === "uri" ? path.basename(image.file.source.uri) : "pasted image"),
+      name:
+        image.file.name ?? (image.file.source.type === "uri" ? path.basename(image.file.source.uri) : "pasted image"),
     })),
   )
   const byIndex = new Map(images.map((image, position) => [image.index, arrived[position]]))

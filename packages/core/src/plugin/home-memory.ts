@@ -99,6 +99,7 @@ export const Plugin = define({
         sessionID: session,
         text: maintenance(directory, skills, transcripts),
         delivery: "queue",
+        sender: "script",
       })
     }).pipe(Effect.catchCause((cause) => Effect.logWarning("home memory maintenance failed", { cause })))
 

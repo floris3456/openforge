@@ -24,6 +24,7 @@ import { SessionModelRequest } from "../model-request.js"
 import { SessionModelTransport } from "../model-transport.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
+import { SessionSender } from "../sender.js"
 import { SessionStore } from "../store.js"
 import { SessionMessageTable } from "../sql.js"
 import { SessionThinkingBudget } from "../thinking-budget.js"
@@ -414,6 +415,10 @@ const layer = Layer.effect(
             session: loaded.session,
             agent: loaded.agent.id,
             judges: loaded.agent.info.subagents?.judges,
+            sender:
+              String(loaded.model.ref.providerID) === PacerEndpoint.id
+                ? yield* SessionSender.current(db, sessionID)
+                : undefined,
             model: loaded.model,
             tools: loaded.tools,
             system: transcript.system,

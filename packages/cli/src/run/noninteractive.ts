@@ -220,6 +220,7 @@ export async function runNonInteractivePrompt(input: Input) {
       text: input.message,
       files: input.files,
       delivery: "steer",
+      sender: "script",
     })
     await state.admission
     const [permissions, forms, globals] = await Promise.all([

@@ -12,6 +12,22 @@ function runPromptQueue(input: Omit<QueueInput, "admit" | "settle"> & Partial<Pi
 }
 
 describe("run runtime queue", () => {
+  test("marks what is typed, not the input given on the command line", async () => {
+    const ui = createFooterApiFixture()
+    const typed: Array<boolean | undefined> = []
+    const task = runPromptQueue({
+      footer: ui.api,
+      initialInput: "from the command line",
+      run: async (input) => {
+        typed.push(input.typed)
+        if (typed.length === 1) return void ui.submit("typed")
+        ui.api.close()
+      },
+    })
+    await task
+    expect(typed).toEqual([undefined, true])
+  })
+
   test("ignores empty prompts", async () => {
     const ui = createFooterApiFixture()
     let calls = 0

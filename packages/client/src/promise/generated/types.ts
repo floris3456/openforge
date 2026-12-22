@@ -4353,6 +4353,7 @@ export type SessionPromptInput = {
   readonly metadata?: { readonly [x: string]: JsonValue } | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
   readonly resume?: boolean | null | undefined
+  readonly sender?: ("person" | "script" | "agent") | null | undefined
 }
 
 export type SessionPromptOutput = { data: SessionInboxUser }["data"]
@@ -4385,6 +4386,7 @@ export type SessionCommandInput = {
     | undefined
   readonly pastes?: ReadonlyArray<{ readonly start: number; readonly end: number }> | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
+  readonly sender?: ("person" | "script" | "agent") | null | undefined
 }
 
 export type SessionCommandOutput = void
@@ -4825,13 +4827,17 @@ export type ExperimentalSessionEnterInput = {
   readonly sessionID: string
   readonly folder: string
   readonly resume?: boolean | undefined
+  readonly sender?: ("person" | "script" | "agent") | undefined
 }
 
 export type ExperimentalSessionEnterOutput = {
   data: { inside: SessionPlaceInside; place: string; content: string }
 }["data"]
 
-export type ExperimentalSessionLeaveInput = { readonly sessionID: string }
+export type ExperimentalSessionLeaveInput = {
+  readonly sessionID: string
+  readonly sender?: ("person" | "script" | "agent") | undefined
+}
 
 export type ExperimentalSessionLeaveOutput = void
 

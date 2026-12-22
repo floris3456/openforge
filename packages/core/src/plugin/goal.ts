@@ -5,6 +5,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionIdleBackground } from "@opencode/plugin/effect/session"
 import { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
+import { SessionSender } from "../session/sender.js"
 import { isExactRootFallback } from "@opencode/util/session-title-fallback"
 import { Cause, Clock, DateTime, Duration, Effect, FiberMap, Option, Schema, Stream } from "effect"
 import CONTINUATION from "./goal/continuation.txt"
@@ -385,7 +386,7 @@ export const Plugin = define({
               return yield* ctx.session.synthetic({
                 sessionID: input.sessionID,
                 text: continuation(resumed, ["The user resumed the goal."]),
-                metadata: { source: "goal", goalID: resumed.id },
+                metadata: { source: "goal", goalID: resumed.id, ...SessionSender.mark(input.sender ?? "unknown") },
               })
             }
             if (control === "clear") {
@@ -417,7 +418,7 @@ export const Plugin = define({
             )
               yield* ctx.session.update({ sessionID: input.sessionID, title: truncate(text, 60) })
             const kickoff = render(KICKOFF, { objective: escape(text) })
-            const metadata = { source: "goal", goalID: created.id }
+            const metadata = { source: "goal", goalID: created.id, ...SessionSender.mark(input.sender ?? "unknown") }
             const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
               (items) => items !== undefined && items.length > 0,
             )

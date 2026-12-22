@@ -34,6 +34,21 @@ describe("PacerHeaders", () => {
     }
   })
 
+  test("says who sent the turn's message on its steps alone, one word, and nothing when it can't be told", () => {
+    const make = (
+      kind: PacerHeaders.Input["kind"],
+      sender?: PacerHeaders.Input["sender"],
+      providerID = "cliproxypacer",
+    ) => PacerHeaders.make({ providerID, kind, sessionID, auto: true, sender })
+    for (const sender of ["person", "script", "agent"] as const) {
+      expect(make("primary", sender)).toMatchObject({ "X-Pacer-Sender": sender })
+      for (const kind of ["title", "generate", "compaction"] as const)
+        expect(make(kind, sender)).not.toHaveProperty("X-Pacer-Sender")
+      expect(make("primary", sender, "anthropic")).toEqual({})
+    }
+    expect(make("primary")).not.toHaveProperty("X-Pacer-Sender")
+  })
+
   test("names a subagent's parent on each of its requests", () => {
     for (const kind of ["primary", "title", "generate", "compaction"] as const)
       expect(PacerHeaders.make({ providerID: PacerEndpoint.id, kind, sessionID, parentID, auto: true })).toMatchObject({

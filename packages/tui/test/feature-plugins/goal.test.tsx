@@ -24,7 +24,7 @@ test.each([
   "scrolls long goal content while keeping header and actions visible ($width x $height)",
   async ({ width, height }) => {
     await using temporary = await tmpdir()
-    const commands: { sessionID: string; name: string; text: string }[] = []
+    const commands: { sessionID: string; name: string; text: string; sender?: string }[] = []
     const [goal] = createSignal({
       id: "goal_1",
       objective,
@@ -49,7 +49,12 @@ test.each([
               client: {
                 session: {
                   command: async (input) => {
-                    commands.push({ sessionID: input.sessionID, name: input.name, text: input.text ?? "" })
+                    commands.push({
+                      sessionID: input.sessionID,
+                      name: input.name,
+                      text: input.text ?? "",
+                      sender: input.sender ?? undefined,
+                    })
                   },
                 },
               },
@@ -114,7 +119,7 @@ test.each([
 
       app.mockInput.pressKey("p")
       await app.renderOnce()
-      expect(commands).toEqual([{ sessionID: "ses_1", name: "goal", text: "pause" }])
+      expect(commands).toEqual([{ sessionID: "ses_1", name: "goal", text: "pause", sender: "person" }])
 
       app.mockInput.pressEscape()
       await app.renderOnce()

@@ -1769,6 +1769,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
     const attachments = await prepareAttachments(next, command ? "command" : "prompt", input.readTextFile)
     const agents = promptAgents(next)
     const skills = promptSkills(next)
+    const sender = next.prompt.typed ? ("person" as const) : undefined
     if (!command) {
       input.trace?.write("send.prompt", { sessionID: input.sessionID, messageID, delivery })
       return client.session.prompt(
@@ -1780,6 +1781,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
           agents: agents.length ? agents : undefined,
           skills: skills.length ? skills : undefined,
           delivery,
+          sender,
         },
         { signal: next.signal },
       )
@@ -1796,6 +1798,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
         agents: agents.length ? agents : undefined,
         skills: skills.length ? skills : undefined,
         delivery,
+        sender,
       },
       { signal: next.signal },
     )

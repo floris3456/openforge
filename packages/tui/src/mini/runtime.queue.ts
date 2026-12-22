@@ -294,7 +294,7 @@ export async function runPromptQueue(input: QueueInput): Promise<void> {
   }
 
   const offPrompt = input.footer.onPrompt((prompt) => {
-    submit(prompt)
+    submit({ ...prompt, typed: true })
   })
   const offClose = input.footer.onClose(() => {
     close()

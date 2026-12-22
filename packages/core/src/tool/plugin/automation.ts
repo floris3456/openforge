@@ -167,6 +167,7 @@ export const Plugin = {
               sessionID: input.sessionID,
               text: PROMPT_AUTOMATION.replaceAll("$ARGUMENTS", () => input.prompt.text.trim()),
               delivery: input.delivery,
+              sender: input.sender,
             })
             .pipe(Effect.asVoid),
       })

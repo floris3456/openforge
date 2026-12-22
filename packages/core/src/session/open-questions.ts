@@ -11,6 +11,7 @@ import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
+import { SessionSender } from "./sender.js"
 import { SessionStore } from "./store.js"
 import { SessionSynthetic } from "./synthetic.js"
 
@@ -233,7 +234,7 @@ function answeredMessage(form: Form.Info, answer: Form.Answer) {
       asked.length === 1
         ? `Answer to "${short(asked[0]!.text)}": ${value(answer[asked[0]!.key])}`
         : `Answers to ${asked.length} questions`,
-    metadata: { source: "question", state: "answered", formID: form.id },
+    metadata: { source: "question", state: "answered", formID: form.id, ...SessionSender.mark("unknown") },
   }
 }
 
@@ -243,7 +244,7 @@ function dismissedMessage(form: Form.Info) {
     text: `The person dismissed your ${asked.length === 1 ? "question" : "questions"} ${quoted(asked)}.`,
     description:
       asked.length === 1 ? `Question "${short(asked[0]!.text)}" dismissed` : `${asked.length} questions dismissed`,
-    metadata: { source: "question", state: "dismissed", formID: form.id },
+    metadata: { source: "question", state: "dismissed", formID: form.id, ...SessionSender.mark("unknown") },
   }
 }
 

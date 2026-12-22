@@ -285,7 +285,12 @@ export function createSessionQueue(input: {
 
     // Admit before cancelling so a failed replacement never discards the original. A queued edit rebuilds its position
     // in one rewrite, which leaves the queue unchanged if any admission fails.
-    const admission = { ...replacement, id: operation.moved[operation.original], delivery: operation.delivery }
+    const admission = {
+      ...replacement,
+      id: operation.moved[operation.original],
+      delivery: operation.delivery,
+      sender: "person" as const,
+    }
 
     if (operation.delivery === "queue")
       return rewrite(operation.attempt, progress, undefined, {

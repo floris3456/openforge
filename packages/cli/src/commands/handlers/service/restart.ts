@@ -4,6 +4,7 @@ import { Service } from "@opencode/client/effect/service"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { ServiceConfig } from "../../../services/service-config"
+import { ServiceNotes } from "../../../services/service-notes"
 
 export default Runtime.handler(
   Commands.commands.service.commands.restart,
@@ -13,5 +14,6 @@ export default Runtime.handler(
     yield* Service.stop(options)
     const transport = yield* Service.ensure(options)
     process.stdout.write(transport.url + EOL)
+    ServiceNotes.settings()
   }),
 )

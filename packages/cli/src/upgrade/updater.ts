@@ -284,7 +284,7 @@ export const make = Effect.fn("upgrade.updater.make")(function* (options: Option
 
   const unavailable = Effect.fnUntraced(function* () {
     if (options.disabled)
-      return `Updates are turned off for this ${Product.name} by OPENCODE_DISABLE_AUTOUPDATE.`
+      return `OPENCODE_DISABLE_AUTOUPDATE is set in the background service's environment. Remove it with "${Product.binary} service unset env OPENCODE_DISABLE_AUTOUPDATE", or where the service is started directly.`
     const status = yield* inspect()
     return status.type === "unavailable" ? status.message : undefined
   })

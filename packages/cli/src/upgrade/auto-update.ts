@@ -12,7 +12,9 @@ import { watch } from "node:fs"
 import path from "node:path"
 import { selfCommand } from "../util/process"
 import { ReleaseLayout } from "./layout"
+import { ReleaseSwitch } from "./switch"
 import { Updater } from "./updater"
+import { OPENCODE_VERSION } from "../version"
 
 // The global config's files, in the order Updater reads `update` from them: the last that sets it wins.
 const files = ["config.json", "opencode.json", "opencode.jsonc"]
@@ -47,6 +49,10 @@ export const make = Effect.fnUntraced(function* () {
       Effect.as(changes(global.config)),
       Effect.orElseSucceed(() => Stream.empty),
     ),
+    note: (message) =>
+      ReleaseSwitch.append(path.join(global.log, "upgrade.log"), `${OPENCODE_VERSION}: ${message}`).pipe(
+        Effect.provide(context),
+      ),
     interval: interval(process.env[intervalVariable]),
   } satisfies AutoUpdate.Driver
 })

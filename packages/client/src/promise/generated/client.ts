@@ -289,6 +289,7 @@ import type {
   ExperimentalJobCancelInput,
   ExperimentalJobCancelOutput,
   ExperimentalServiceStatusOutput,
+  ExperimentalServiceEnvironmentOutput,
   ExperimentalServicePauseInput,
   ExperimentalServicePauseOutput,
   ExperimentalServiceResumeOutput,
@@ -1969,6 +1970,17 @@ export function make(options: ClientOptions) {
             {
               method: "GET",
               path: `/api/experimental/service/status`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        environment: (requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalServiceEnvironmentOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/service/environment`,
               successStatus: 200,
               declaredStatuses: [400, 401],
               empty: false,

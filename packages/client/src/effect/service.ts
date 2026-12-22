@@ -4,6 +4,7 @@ import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, withChanges, type EnsureTiming } from "../service-timing.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
+import { ServiceEnvironment } from "../service-environment.js"
 import { ServiceRecord } from "../service-record.js"
 import {
   decide,
@@ -122,6 +123,7 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
       const decision = decide(service, options)
       if (decision._tag === "fail") return yield* Effect.fail(decision.error)
       if (decision._tag === "reuse") {
+        ServiceEnvironment.forget(options.file ?? fallback())
         yield* Effect.tryPromise(() => PtyHandoff.complete(options.file ?? fallback(), service.info))
         return Option.some(service)
       }
@@ -175,7 +177,7 @@ export const launch = Effect.fn("service.launch")(function* (options: {
   if (command === undefined) return yield* Effect.fail(new Error("Missing service command"))
   const env = yield* Effect.tryPromise(() => PtyHandoff.environment(options.file ?? fallback(), options.env))
   return yield* Effect.try({
-    try: () => spawnServiceContender(command, args, env),
+    try: () => spawnServiceContender(command, args, ServiceEnvironment.variables(options.file ?? fallback(), env)),
     catch: (cause) => new Error("Failed to start server", { cause }),
   })
 })
@@ -183,12 +185,19 @@ export const launch = Effect.fn("service.launch")(function* (options: {
 /** Stop the registered local service. */
 export const stop = Effect.fn("service.stop")(function* (options: StopOptions = {}) {
   const info = yield* read(options.file)
+  const replacing = options.pty === "handoff" && info !== undefined
+  const environment = Effect.promise(async () =>
+    replacing
+      ? ServiceEnvironment.keep(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
+      : ServiceEnvironment.forget(options.file ?? fallback()),
+  )
   // Terminal handoff is best-effort; it must never keep the old service running.
-  yield* Effect.tryPromise(() =>
-    options.pty === "handoff" && info !== undefined
+  const terminals = Effect.tryPromise(() =>
+    replacing
       ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
       : PtyHandoff.clear(options.file ?? fallback()),
   ).pipe(Effect.catch((cause) => Effect.logWarning("Failed to prepare persistent terminals for replacement", cause)))
+  yield* Effect.all([terminals, environment], { concurrency: 2 })
   if (info !== undefined) yield* terminate(info, options, ensureTiming(options), options.reason ?? "asked to stop")
 })
 

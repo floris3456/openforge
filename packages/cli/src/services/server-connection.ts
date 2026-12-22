@@ -1,7 +1,8 @@
 import { Service, type Endpoint, type EnsureOptions } from "@opencode/client/effect/service"
 import { ClientError, isUnauthorizedError, OpenCode } from "@opencode/client/promise"
 import { OPENCODE_VERSION } from "../version"
-import { Effect, Fiber, Option, Redacted } from "effect"
+import { Global } from "@opencode/util/global"
+import { Effect, Fiber, FileSystem, Option, Redacted } from "effect"
 import { Server, Standalone } from "../commands/commands"
 import { Env } from "../env"
 import { Updater } from "../upgrade/updater"
@@ -21,7 +22,7 @@ export type Args = {
 
 export type Resolved = {
   readonly endpoint: Endpoint
-  readonly service?: ReturnType<typeof managedService>
+  readonly service?: Effect.Success<ReturnType<typeof managedService>>
   /** The computer an explicit server says it runs on; undefined for one found or started here. */
   readonly hostname?: string
   /** A private server started for this command alone. */
@@ -71,7 +72,7 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
   if (args.autostart === false) {
     const endpoint = yield* Service.discover({ ...options, version: undefined })
     if (!endpoint) return { endpoint: yield* start(), standalone: true } satisfies Resolved
-    return { endpoint, service: managedService(options, switched) } satisfies Resolved
+    return { endpoint, service: yield* managedService(options, switched) } satisfies Resolved
   }
   return {
     // One that starts during a switch does the same, rather than replace the service the switch started because it
@@ -79,22 +80,29 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
     endpoint: switching
       ? yield* duringSwitch({ ...options, version: undefined, onStart: args.onStart, onWait: args.onWait }, switched)
       : yield* resolveManaged({ ...options, onStart: args.onStart, onWait: args.onWait }, mismatch),
-    service: managedService(options, switched),
+    service: yield* managedService(options, switched),
   } satisfies Resolved
 })
 
-function managedService(options: EnsureOptions, switched: Effect.Effect<void>) {
-  const reconnectOptions = { ...options, version: undefined }
+const managedService = Effect.fnUntraced(function* (options: EnsureOptions, switched: Effect.Effect<void>) {
+  const context = yield* Effect.context<FileSystem.FileSystem | Global.Service>()
+  // This client may outlive a change of the service's settings, so a service it starts later gets those of then.
+  const current = ServiceConfig.options().pipe(
+    Effect.map((now) => ({ ...options, env: now.env, version: undefined })),
+    Effect.orElseSucceed(() => ({ ...options, version: undefined })),
+    Effect.provide(context),
+  )
   return {
-    reconnect: () => duringSwitch(reconnectOptions, switched),
+    options: current,
+    reconnect: () => current.pipe(Effect.flatMap((options) => duringSwitch(options, switched))),
     restart: () =>
       Effect.gen(function* () {
         yield* switched
         yield* Service.stop({ file: options.file, pty: "handoff" })
-        yield* Service.ensure(reconnectOptions)
+        yield* Service.ensure(yield* current)
       }),
   }
-}
+})
 
 /**
  * Connects while a release switch may run, to a service of any version. The service a switch starts is taken as soon

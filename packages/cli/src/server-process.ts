@@ -2,6 +2,7 @@ export * as ServerProcess from "./server-process"
 
 import { NodeServices } from "@effect/platform-node"
 import { Service } from "@opencode/client/effect/service"
+import { ServiceEnvironment } from "@opencode/client/service-environment"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { EffectFlock } from "@opencode/util/effect-flock"
 import { Global } from "@opencode/util/global"
@@ -84,6 +85,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
           : undefined
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
+      const variables = Object.fromEntries(
+        Object.entries(ServiceEnvironment.clean(process.env)).filter(([name]) => config.env?.[name] === undefined),
+      )
       // Desktop can launch the service directly without injecting its saved environment.
       Object.assign(process.env, ServiceConfig.processEnv(config.env))
       const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
@@ -93,7 +97,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           ? yield* Effect.gen(function* () {
               const { AutoUpdate } = yield* Effect.promise(() => import("@opencode/server/auto-update"))
               const driver = yield* AutoUpdateDriver.make().pipe(Effect.provide(Updater.layer))
-              return [AutoUpdate.node.replace(AutoUpdate.configured(driver))]
+              const environment = yield* Effect.promise(() => import("@opencode/server/service-environment"))
+              return [
+                AutoUpdate.node.replace(AutoUpdate.configured(driver)),
+                environment.ServiceEnvironment.node.replace(environment.ServiceEnvironment.configured(variables)),
+              ]
             })
           : undefined
       const environmentPassword = yield* Env.password

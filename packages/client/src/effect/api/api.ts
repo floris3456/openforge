@@ -2693,6 +2693,12 @@ export type ExperimentalServiceStatusOutput = {
 }
 export type ExperimentalServiceStatusOperation<E = never> = () => Effect.Effect<ExperimentalServiceStatusOutput, E>
 
+export type ExperimentalServiceEnvironmentOutput = { readonly variables: { readonly [x: string]: string } }
+export type ExperimentalServiceEnvironmentOperation<E = never> = () => Effect.Effect<
+  ExperimentalServiceEnvironmentOutput,
+  E
+>
+
 export type ExperimentalServicePauseInput = {
   readonly timeout?: number | undefined
   readonly version?: string | undefined
@@ -3372,6 +3378,7 @@ export interface ExperimentalApi<E = never> {
   readonly job: { readonly list: ExperimentalJobListOperation<E>; readonly cancel: ExperimentalJobCancelOperation<E> }
   readonly service: {
     readonly status: ExperimentalServiceStatusOperation<E>
+    readonly environment: ExperimentalServiceEnvironmentOperation<E>
     readonly pause: ExperimentalServicePauseOperation<E>
     readonly resume: ExperimentalServiceResumeOperation<E>
   }

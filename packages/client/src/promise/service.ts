@@ -4,6 +4,7 @@ import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
+import { ServiceEnvironment } from "../service-environment.js"
 import { ServiceRecord } from "../service-record.js"
 import {
   decide,
@@ -54,7 +55,12 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
     if (command === undefined) throw new Error("Missing service command")
     const env = { ...options.env, [ServiceRecord.reason]: `${why}; started by ${ServiceRecord.caller()}` }
     try {
-      return spawnServiceContender(command, args, await PtyHandoff.environment(options.file ?? fallback(), env))
+      const file = options.file ?? fallback()
+      return spawnServiceContender(
+        command,
+        args,
+        ServiceEnvironment.variables(file, await PtyHandoff.environment(file, env)),
+      )
     } catch (cause) {
       throw new Error("Failed to start server", { cause })
     }
@@ -89,6 +95,7 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
         const decision = decide(service, options)
         if (decision._tag === "fail") throw decision.error
         if (decision._tag === "reuse") {
+          ServiceEnvironment.forget(options.file ?? fallback())
           await PtyHandoff.complete(options.file ?? fallback(), service.info)
           return service.endpoint
         }
@@ -127,12 +134,17 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
 /** Stop the registered local service. */
 export async function stop(options: StopOptions = {}) {
   const info = await read(options.file)
+  const replacing = options.pty === "handoff" && info !== undefined
+  const environment = replacing
+    ? ServiceEnvironment.keep(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
+    : ServiceEnvironment.forget(options.file ?? fallback())
   // Terminal handoff is best-effort; it must never keep the old service running.
   await (
-    options.pty === "handoff" && info !== undefined
+    replacing
       ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
       : PtyHandoff.clear(options.file ?? fallback())
   ).catch((cause: unknown) => console.warn("Failed to prepare persistent terminals for replacement", cause))
+  await environment
   if (info !== undefined) await terminate(info, options, ensureTiming(options), options.reason ?? "asked to stop")
 }
 

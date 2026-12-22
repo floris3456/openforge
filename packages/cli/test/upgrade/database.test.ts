@@ -180,4 +180,24 @@ describe("the rollback copy", () => {
       expect(yield* Effect.promise(() => fs.readdir(path.dirname(test.copy)))).toEqual(["opencode.db"])
     }),
   )
+
+  it.live("never harms the live database through a second name that a switch cut off half-way left it", () =>
+    Effect.gen(function* () {
+      const test = yield* files
+      const service = yield* writer(test.database, 10)
+      yield* service.end("close")
+      yield* Effect.sync(() => {
+        using db = new Database(test.database)
+        db.run("CREATE TABLE filler (data BLOB)")
+        db.run("INSERT INTO filler VALUES (zeroblob(140000000))")
+        db.run("PRAGMA wal_checkpoint(TRUNCATE)")
+      })
+      const before = pages(test.database)
+      yield* Effect.promise(() => fs.link(test.database, `${test.database}.replaced`))
+      expect(yield* ReleaseDatabase.copy(test.database, test.copy).pipe(test.provide)).toBe(true)
+      expect(yield* Effect.promise(() => fs.exists(`${test.database}.replaced`))).toBe(false)
+      expect(pages(test.database)).toBe(before)
+      expect(pages(test.copy)).toBe(before)
+    }),
+  )
 })

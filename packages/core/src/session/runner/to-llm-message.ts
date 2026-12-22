@@ -9,6 +9,7 @@ import {
   type ProviderMetadata,
   type TextPart,
 } from "@opencode/ai/effect"
+import { StartBinding } from "@opencode/ai/protocols"
 import type { Model } from "@opencode/schema/model"
 import { Option, Schema } from "effect"
 import { fileURLToPath } from "url"
@@ -152,9 +153,25 @@ const toolResult = (tool: SessionMessage.AssistantTool, providerMetadata: Provid
 const ranTool = (item: SessionMessage.AssistantContent) =>
   item.type === "tool" && (item.time.ran !== undefined || item.state.status === "completed")
 
-const assistant = (message: SessionMessage.Assistant, model: Model.Ref, providerMetadataKey: string) => {
+/**
+ * openforge: whether `model` gets the native state `from` left, its reasoning's proof with it, though it is another
+ * model: Anthropic and OpenAI leave out what the new model can't read, without an error, and read it again after a
+ * switch back, as long as the messages stay as they were. Not documented for Gemini, so not done there.
+ */
+const reads = (model: string, from: string) => {
+  const maker = StartBinding.maker(model)
+  return maker !== undefined && maker !== "google" && StartBinding.maker(from) === maker
+}
+
+const assistant = (
+  message: SessionMessage.Assistant,
+  model: Model.Ref,
+  providerMetadataKey: string,
+  shares: boolean | undefined,
+) => {
   const sameProvider = message.model.providerID === model.providerID
-  const sameModel = sameProvider && message.model.id === model.id
+  const sameModel =
+    sameProvider && (message.model.id === model.id || (shares === true && reads(model.id, message.model.id)))
   // A failed stream is retried from what had already happened: the local calls that ran and everything
   // before them. Cutting after a local call's result keeps the retried request from ending on an assistant
   // reply; hosted calls after it are provider-side reads, so the retry can redo them.
@@ -251,7 +268,12 @@ const modelSwitched = (message: SessionMessage.ModelSelected, model: Model.Ref):
   return [Message.effort({ effort: to.effort, previous: from.effort })]
 }
 
-function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMetadataKey: string): Message[] {
+function toLLMMessage(
+  message: SessionMessage.Info,
+  model: Model.Ref,
+  providerMetadataKey: string,
+  shares: boolean | undefined,
+): Message[] {
   switch (message.type) {
     case "agent-switched":
     case "idle":
@@ -307,7 +329,7 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
         }),
       ]
     case "assistant":
-      return assistant(message, model, providerMetadataKey)
+      return assistant(message, model, providerMetadataKey, shares)
     case "compaction": {
       if (message.status !== "completed") return []
       const lists = [
@@ -379,4 +401,6 @@ export const toLLMMessages = (
   messages: readonly SessionMessage.Info[],
   model: Model.Ref,
   providerMetadataKey: string = model.providerID,
-) => messages.flatMap((message) => toLLMMessage(message, model, providerMetadataKey))
+  /** openforge: the messages carry the reasoning of other models of the maker (`SessionPromptStart.Point.shares`). */
+  shares?: boolean,
+) => messages.flatMap((message) => toLLMMessage(message, model, providerMetadataKey, shares))

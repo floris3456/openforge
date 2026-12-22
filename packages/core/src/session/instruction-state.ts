@@ -1,13 +1,13 @@
 export * as InstructionState from "./instruction-state.js"
 
-import { and, eq, gte, inArray, sql } from "drizzle-orm"
+import { and, asc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import type { Database } from "../database/database.js"
 import type { Bus } from "../bus.js"
 import { Instructions } from "../instructions/index.js"
 import { SessionEvent } from "./event.js"
 import { SessionSchema } from "./schema.js"
-import { InstructionBlobTable, InstructionStateTable } from "./sql.js"
+import { InstructionBlobTable, InstructionStateTable, SessionMessageTable } from "./sql.js"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -87,7 +87,7 @@ export const prepare = Effect.fn("InstructionState.prepare")(function* (
 })
 
 /**
- * openforge: `prepare` at a cold point, where the chat's start is recorded anew (`SessionPromptStart.cold`). The
+ * openforge: `prepare` at a cold point, where the chat's start is recorded anew (`SessionPromptStart.Point`). The
  * instructions as they are now become its baseline, as a completed compaction makes them, so this step's system prompt
  * holds them and the steps after it send them unchanged. The new epoch supersedes the updates before it, which the
  * history no longer sends (`SessionHistory`), and a change since the chat's last step renders none; nothing is
@@ -184,6 +184,92 @@ export const rewind = Effect.fn("InstructionState.rewind")(function* (
     .where(and(eq(InstructionStateTable.session_id, sessionID), gte(InstructionStateTable.through_seq, boundary)))
     .run()
     .pipe(Effect.orDie)
+})
+
+const decodeDelta = Schema.decodeUnknownOption(
+  Schema.Struct({ instructionDelta: Schema.Record(Schema.String, Schema.String) }),
+)
+
+/**
+ * openforge: the values as the chat's history up to `through` tells them: its baseline with the updates since. One
+ * without a text left no message, so its value is told, or taken, again. Undefined when the baseline starts later, or
+ * an update is from before its message kept what it changed.
+ */
+const valuesThrough = Effect.fnUntraced(function* (db: DatabaseService, state: Row, through: number) {
+  if (state.epoch_start > through) return undefined
+  if (state.through_seq <= through) return state.current_values
+  const updates = yield* db
+    .select({ metadata: sql<string | null>`json_extract(${SessionMessageTable.data}, '$.metadata')` })
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, state.session_id),
+        eq(SessionMessageTable.type, "system"),
+        gt(SessionMessageTable.seq, state.epoch_start),
+        lte(SessionMessageTable.seq, through),
+        sql`json_extract(${SessionMessageTable.data}, '$.metadata.notice') = 'instructions'`,
+      ),
+    )
+    .orderBy(asc(SessionMessageTable.seq))
+    .all()
+    .pipe(Effect.orDie)
+  const deltas = updates.flatMap((update) =>
+    Option.toArray(decodeDelta(update.metadata === null ? undefined : JSON.parse(update.metadata))),
+  )
+  if (deltas.length !== updates.length) return undefined
+  return deltas.reduce<Instructions.Values>(
+    (values, update) => Instructions.applyHashDelta(values, update.instructionDelta as Instructions.Delta),
+    state.initial_values,
+  )
+})
+
+/**
+ * openforge: `rewind` for a chat that keeps its start until a compaction (`PromptStartHistory`): the baseline stays, as
+ * the start holds it, and so do the updates that survive, which its history goes on sending. What a removed one told is
+ * told again.
+ */
+export const rewindTo = Effect.fn("InstructionState.rewindTo")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  boundary: number,
+) {
+  const state = yield* find(db, sessionID)
+  if (!state || state.through_seq < boundary) return
+  const values = yield* valuesThrough(db, state, boundary - 1)
+  if (!values) return yield* rewind(db, sessionID, boundary)
+  yield* db
+    .update(InstructionStateTable)
+    .set({ through_seq: boundary - 1, current_values: values })
+    .where(eq(InstructionStateTable.session_id, sessionID))
+    .run()
+    .pipe(Effect.orDie)
+})
+
+/**
+ * openforge: gives a fork its parent's baseline, with the values the history it took up to `through` tells, so that it
+ * sends the start and the updates its parent sent. False when that baseline starts later.
+ */
+export const inherit = Effect.fn("InstructionState.inherit")(function* (
+  db: DatabaseService,
+  parentID: SessionSchema.ID,
+  sessionID: SessionSchema.ID,
+  through: number,
+) {
+  const state = yield* find(db, parentID)
+  const values = state && (yield* valuesThrough(db, state, through))
+  if (!state || !values) return false
+  yield* db
+    .insert(InstructionStateTable)
+    .values({
+      ...state,
+      session_id: sessionID,
+      through_seq: Math.min(state.through_seq, through),
+      current_values: values,
+    })
+    .onConflictDoNothing()
+    .run()
+    .pipe(Effect.orDie)
+  return true
 })
 
 /** Renders the epoch baseline shown at the start of every model request. */

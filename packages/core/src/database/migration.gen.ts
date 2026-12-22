@@ -73,6 +73,7 @@ import m70 from "./migration/20261120181245_media_files.js"
 import m71 from "./migration/20261123115523_space.js"
 import m72 from "./migration/20261125015820_memory_held.js"
 import m73 from "./migration/20261220222646_prompt_start_images_cut.js"
+import m74 from "./migration/20261222151804_prompt_start_marks.js"
 
 export const migrations = [
   m00,
@@ -149,4 +150,5 @@ export const migrations = [
   m71,
   m72,
   m73,
+  m74,
 ] satisfies DatabaseMigration.Migration[]

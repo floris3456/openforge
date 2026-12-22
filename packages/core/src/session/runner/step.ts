@@ -41,8 +41,8 @@ export type Outcome = Data.TaggedEnum<{
   RecoverFull: {}
   Compacted: {}
   /**
-   * The provider asked to compact the chat first, before it moves it or for a cold chat's next step; the runner
-   * answered, and sends the step again.
+   * The provider asked to compact the chat first, before it moves it or for a cold chat's next step, and the runner
+   * answered; or it refused a tool message, and the chat records its start anew. The runner sends the step again.
    */
   Asked: {}
   OutputLimit: { readonly needsContinuation: boolean }
@@ -333,6 +333,22 @@ export const make = Effect.gen(function* () {
               ? "CLIProxyPacer asked to compact the cold chat first; answered"
               : "CLIProxyPacer asked to compact before it moves the chat; answered",
             { sessionID: input.sessionID, model: input.model.ref },
+          )
+          return Outcome.Asked()
+        }
+
+        if (
+          !publisher.record().outputStarted &&
+          !PacerAnswers.refused(input.model.ref, streamFailure) &&
+          (yield* input.prepared.toolsRefused?.(streamFailure) ?? Effect.succeed(false))
+        ) {
+          yield* Effect.logWarning(
+            "provider refused a tool message; the chat's start is recorded anew with its tools",
+            {
+              sessionID: input.sessionID,
+              model: input.model.ref,
+              message: streamFailure?.message,
+            },
           )
           return Outcome.Asked()
         }

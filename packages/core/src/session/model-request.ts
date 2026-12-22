@@ -97,6 +97,14 @@ export interface Prepared<Event = SessionRequest> {
    * step records the start as it is then (`SessionPromptStart`).
    */
   readonly refused?: Effect.Effect<void>
+  /**
+   * openforge: whether the step failed because the provider refused a tool message in its history (`SessionPromptStart`).
+   * The chat's recorded start then goes, so that the step sent again records one with the tools in it. Absent for a
+   * request without such a message.
+   */
+  readonly toolsRefused?: (failure: unknown) => Effect.Effect<boolean>
+  /** openforge: the chat keeps its start, and its pictures no longer fit a request without cutting one it was sent. */
+  readonly crowded?: boolean
   /** Runs a tool call against the tools this request advertised. */
   readonly executeTool: (
     input: Parameters<Tool.Snapshot["execute"]>[0],
@@ -162,6 +170,8 @@ export const baseTranscript = (input: {
   readonly tools: Tool.Snapshot
   readonly initial: ReadonlyArray<Instructions.Rendered>
   readonly messages: ReadonlyArray<SessionMessage.Info>
+  /** openforge: the request carries the reasoning of other models of the maker (`SessionPromptStart.Point.shares`). */
+  readonly shares?: boolean
 }) => {
   const providerMetadataKey = input.model.model.route.providerMetadataKey ?? input.model.model.provider
   const start = input.agent.system
@@ -180,7 +190,7 @@ export const baseTranscript = (input: {
     ].filter((part) => part.text.length > 0),
     // Hooks read each stored message's metadata on the messages built from it; `prepare` strips it before the request.
     messages: input.messages.flatMap((message) =>
-      toLLMMessages([message], input.model.ref, providerMetadataKey).map(
+      toLLMMessages([message], input.model.ref, providerMetadataKey, input.shares).map(
         (item): SessionRequestMessage =>
           message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
       ),
@@ -403,7 +413,7 @@ export const layer = Layer.effect(
           : { root: session.location.directory, deep: false }
       const envHttp =
         String(model.ref.providerID) === PacerEndpoint.id && Option.isSome(env) ? env.value.http(envPlace) : undefined
-      const tools = input.tools ?? {
+      const tools: Tool.Snapshot = input.tools ?? {
         definitions: [],
         execute: () => new Tool.Error({ message: "Tools are not available for this request" }),
       }
@@ -432,12 +442,7 @@ export const layer = Layer.effect(
         )
       })
       const definitions = yield* now
-      const chat = {
-        sessionID: session.id,
-        agent: input.agent,
-        model: model.ref,
-        ...(model.cache?.ttl === undefined ? {} : { ttl: model.cache.ttl }),
-      }
+      const chat = SessionPromptStart.chat(session.id, input.agent, model)
       // A chat recorded before the system parts were builds this step's start as 0.0.50 did, from its record: the
       // bytes 0.0.50 sent, so the upgrade costs no cache (`SessionPromptStart.legacy`).
       const legacy =
@@ -489,7 +494,7 @@ export const layer = Layer.effect(
             )
       // A warm chat sends its start as recorded at its latest cold point, every system part and tool definition as
       // they were sent then, whatever changed since (`SessionPromptStart`).
-      const start =
+      const start: SessionPromptStart.Start =
         Option.isSome(starts) && input.alone !== true
           ? yield* starts.value.resolve({
               kind,
@@ -498,6 +503,7 @@ export const layer = Layer.effect(
               definitions: sending.sent,
               prompt: input.start !== undefined,
               moved: PacerOffer.codemode(yield* pacerTools.known()),
+              ...(tools.denied === undefined ? {} : { denied: tools.denied }),
               ...(current ? { now: { system: current.shaped.system, definitions: current.sent } } : {}),
             })
           : { system: shaped.system, definitions: sending.sent }
@@ -507,18 +513,32 @@ export const layer = Layer.effect(
       const runs = new Map(reshaped.map((entry) => [entry.sent.name, entry.t] as const))
       if (start.definitions !== (current ?? sending).sent)
         for (const t of start.definitions) if (!runs.has(t.name)) runs.set(t.name, t)
+      // The tools a reminder told of go right after it, where the model takes them so (`SessionPromptStart.Changes`);
+      // a call to one that went since answers as a recorded one's does.
+      const history: Array<SessionRequestMessage> = []
+      const send = (message: SessionRequestMessage, changes: SessionPromptStart.Changes | undefined) => {
+        history.push(message)
+        if (!changes) return
+        history.push(Message.make(Message.tools(changes)))
+        for (const t of changes.add) if (!runs.has(t.name)) runs.set(t.name, t)
+      }
+      for (const message of shaped.messages)
+        send(
+          message,
+          Option.isSome(starts) && start.marks !== undefined && message.metadata?.promptStart === true
+            ? yield* starts.value.changes(start, message.metadata)
+            : undefined,
+        )
       // A reminder stored for this step goes after the history, where the next step's history holds it; before the
       // closing assistant message a step at its limit adds, which is not stored.
-      const reminder = "reminder" in start ? start.reminder : undefined
-      const end = shaped.messages.at(-1)?.role === "assistant" ? shaped.messages.length - 1 : shaped.messages.length
-      const messages = reminder
-        ? [
-            ...shaped.messages.slice(0, end),
-            // As the next step's history sends it: a synthetic message, marked (spec checkpoint, section 1).
-            Message.make({ id: reminder.id, role: "user", content: systemReminder(reminder.text) }),
-            ...shaped.messages.slice(end),
-          ]
-        : shaped.messages
+      const reminder = start.reminder
+      const closing = reminder && history.at(-1)?.role === "assistant" ? history.splice(-1) : []
+      // As the next step's history sends it: a synthetic message, marked (spec checkpoint, section 1).
+      if (reminder)
+        send(Message.make({ id: reminder.id, role: "user", content: systemReminder(reminder.text) }), reminder.changes)
+      const messages = [...history, ...closing]
+      const placed = messages.findLastIndex((message) => message.role === "system" && message.tools !== undefined)
+      const fresh = !messages.slice(placed).some((message) => message.role === "assistant")
       const entries = Object.entries(shaped.options)
       const generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
@@ -536,9 +556,11 @@ export const layer = Layer.effect(
       // openforge: optimized images are never cut (ImageBudget). Others are cut at the chat's cold points only, unless the
       // request would be over its provider's limits (ImageCut): the cut its record keeps, made at its latest cold point.
       const images = input.images
-      const held = "images" in start ? start.images : undefined
+      const held = start.images
       const pictures = images ? 0 : ImageCut.cut(ImageCut.sizes(supported), held?.cut, ImageCut.limits(model.model))
-      if (!images && held === undefined && kind === "primary" && Option.isSome(starts) && input.alone !== true)
+      // A chat that keeps its start keeps the cut of a record from before cuts were, too: replayed, it would move.
+      const uncut = held === undefined || (start.keeps === true && held.cut === undefined)
+      if (!images && uncut && kind === "primary" && Option.isSome(starts) && input.alone !== true)
         yield* starts.value.keepImages(session.id, pictures)
       const built = ai.request({
         model: model.model,
@@ -558,6 +580,7 @@ export const layer = Layer.effect(
             sessionID: session.id,
             parentID: session.parentID,
             auto: input.autoCompaction === true,
+            start: start.keeps,
             project,
             where: place,
             install: Option.isSome(install) ? install.value.id : undefined,
@@ -679,6 +702,17 @@ export const layer = Layer.effect(
         options: { ...(http ? { http } : {}), ...(webSocket ? { webSocket } : {}) },
         ...(proxy ? { proxyRequestID: proxy.current, responded: proxy.responded, reached: proxy.reached } : {}),
         ...(kind === "primary" && Option.isSome(starts) ? { refused: starts.value.refused(session.id) } : {}),
+        ...(kind === "primary" && Option.isSome(starts) && placed >= 0
+          ? {
+              toolsRefused: (failure: unknown) =>
+                SessionPromptStart.toolsRefused(failure, fresh)
+                  ? starts.value.refused(session.id).pipe(Effect.as(true))
+                  : Effect.succeed(false),
+            }
+          : {}),
+        ...(kind === "primary" && start.keeps && held?.cut !== undefined && pictures > held.cut
+          ? { crowded: true }
+          : {}),
         retry: (event: Parameters<Prepared["retry"]>[0]) =>
           hooks.trigger("session", "retry", event).pipe(Effect.asVoid),
         // Permission.assert and the question tool throw declines as defects so tools cannot

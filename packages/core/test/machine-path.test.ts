@@ -257,6 +257,20 @@ on.live("reads, writes and runs commands on a paired machine without requesting 
       const permission = yield* Permission.Service
       expect(yield* permission.list()).toEqual([])
       expect(prompts).toEqual([])
+      // openforge (workspace spec `docs/specs/rule-messages.md`): a refusal there ends with its rule's message too.
+      yield* agents.transform((editor) =>
+        editor.update(toolIdentity.agent, (agent) => {
+          agent.permissions.push(
+            { action: "read", resource: "gpu:/work/a.txt", effect: "deny", message: "Ask for a copy." },
+            { action: "shell", resource: "pwd", effect: "deny", message: "The folder is /work." },
+          )
+        }),
+      )
+      const read = yield* executeTool(registry, call("read", { path: "gpu:/work/a.txt" }))
+      expect(read.error?.message).toEndWith(" Ask for a copy.")
+      const shell = yield* executeTool(registry, call("shell", { command: "pwd", workdir: "gpu:/work" }))
+      expect(shell.error?.message).toEndWith(" The folder is /work.")
+      expect(worker.runs).toHaveLength(1)
     }).pipe(Effect.provide(graph(fixture(tmp.path), true))),
   ),
 )

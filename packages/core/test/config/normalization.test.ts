@@ -351,6 +351,24 @@ describe("ConfigNormalize", () => {
     expect(result.agents).toMatchObject({ build: { permissions: [{ ...rule, action: "generate_video" }] } })
   })
 
+  // openforge (workspace spec `docs/specs/rule-messages.md`): a message that isn't text never costs its rule.
+  test("keeps a rule's message, and the rule when its message isn't text", () => {
+    const rule = { action: "read", resource: "*", effect: "deny" }
+    const permissions = [
+      { ...rule, message: "Ask first." },
+      { ...rule, message: "" },
+      { ...rule, message: null },
+      { ...rule, message: 5 },
+      { ...rule, message: ["Ask"] },
+      rule,
+    ]
+    const kept = [{ ...rule, message: "Ask first." }, { ...rule, message: "" }, rule, rule, rule, rule]
+    const result = normalized({ permissions, agents: { build: { permissions } } })
+    expect(result.encoded.permissions).toEqual(kept)
+    expect(result.encoded.agents).toEqual({ build: { permissions: kept } })
+    expect(result.diagnostics).toEqual([])
+  })
+
   test.each(["agent", "mode"])("preserves legacy %s permission source order", (key) => {
     const build = {
       tools: { write: false, read: true },

@@ -2001,19 +2001,24 @@ const reportingFixture = () =>
 // openforge (the workspace's task apwm0ahjafbz): a refused start says why and which subagents the caller may start.
 describe("SubagentTool refusals", () => {
   /** The caller's rules: every subagent denied but those it names. */
-  const only = (location: Location.Ref, allowed: ReadonlyArray<string>) =>
+  const only = (location: Location.Ref, allowed: ReadonlyArray<string>, message?: string) =>
     Effect.gen(function* () {
       const locations = yield* LocationServiceMap.Service
       yield* Agent.Service.use((agents) =>
         agents.transform((editor) =>
           editor.update(toolIdentity.agent, (agent) => {
-            agent.permissions.push({ action: "subagent", resource: "*", effect: "deny" })
+            agent.permissions.push({
+              action: "subagent",
+              resource: "*",
+              effect: "deny",
+              ...(message === undefined ? {} : { message }),
+            })
             for (const id of allowed) agent.permissions.push({ action: "subagent", resource: id, effect: "allow" })
           }),
         ),
       ).pipe(Effect.provide(locations.get(location)))
     })
-  const start = (agent: string, allowed: ReadonlyArray<string>) =>
+  const start = (agent: string, allowed: ReadonlyArray<string>, message?: string) =>
     tmpdirScoped().pipe(
       Effect.flatMap((dir) =>
         Effect.gen(function* () {
@@ -2021,7 +2026,7 @@ describe("SubagentTool refusals", () => {
             location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
           })
           yield* withSubagent(parent.location)
-          yield* only(parent.location, allowed)
+          yield* only(parent.location, allowed, message)
           const locations = yield* LocationServiceMap.Service
           const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
           return yield* executeTool(registry, {
@@ -2056,6 +2061,10 @@ describe("SubagentTool refusals", () => {
             "Permission denied: subagent `fallback`. The rule `subagent *: deny` refuses it. You may start no subagent: do this work yourself.",
         },
       })
+      // The rule's own message comes last (workspace spec `docs/specs/rule-messages.md`).
+      expect((yield* start("fallback", ["reviewer"], "Reviews only.")).error?.message).toBe(
+        "Permission denied: subagent `fallback`. The rule `subagent *: deny` refuses it. You may start: reviewer. Reviews only.",
+      )
     }),
   )
 

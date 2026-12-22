@@ -373,6 +373,59 @@ describe("Permission", () => {
     }),
   )
 
+  // openforge (workspace spec `docs/specs/rule-messages.md`): a rule's own message ends the refusal it makes.
+  it.effect("a refusal ends with its rule's message, on one line of at most 500 characters", () =>
+    Effect.gen(function* () {
+      const service = yield* Permission.Service
+      yield* setup([])
+      const refusal = (rules: Permission.Ruleset, resources = ["a.txt"]) =>
+        Effect.gen(function* () {
+          yield* setRules([{ action: "read", resource: "*", effect: "allow" }, ...rules])
+          const asserted = (yield* service.assert(assertion({ resources })).pipe(Effect.flip)).message
+          expect((yield* service.assertNotDenied(assertion({ resources })).pipe(Effect.flip)).message).toBe(asserted)
+          return asserted
+        })
+      const denied = (message?: string): Permission.Rule => ({
+        action: "read",
+        resource: "a.txt",
+        effect: "deny",
+        ...(message === undefined ? {} : { message }),
+      })
+      const plain =
+        "Permission denied: read `a.txt`. The rule `read a.txt: deny` refuses it. Other read targets are allowed."
+      expect(yield* refusal([denied()])).toBe(plain)
+      expect(yield* refusal([denied("Read b.txt instead.")])).toBe(`${plain} Read b.txt instead.`)
+      expect(yield* refusal([denied("  Read b.txt:\n\n  it is newer.\n")])).toBe(`${plain} Read b.txt: it is newer.`)
+      for (const blank of ["", "  \n\t "]) expect(yield* refusal([denied(blank)])).toBe(plain)
+      expect(yield* refusal([denied("é".repeat(500))])).toBe(`${plain} ${"é".repeat(500)}`)
+      // Cut between characters, never inside one.
+      expect(yield* refusal([denied("🔒".repeat(501))])).toBe(`${plain} ${"🔒".repeat(500)}…`)
+
+      // The first rule that refuses is the one named, so its message is the one shown; the last matching rule decides.
+      const other: Permission.Rule = { action: "read", resource: "b.txt", effect: "deny", message: "Not b." }
+      expect(yield* refusal([denied("Not a."), other], ["a.txt", "b.txt"])).toBe(`${plain} Not a.`)
+      expect(yield* refusal([denied(), other], ["a.txt", "b.txt"])).toBe(plain)
+      expect(yield* refusal([denied("Old."), denied("New.")])).toBe(`${plain} New.`)
+    }),
+  )
+
+  it.effect("a message on a rule that allows or asks changes nothing", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "read", resource: "*", effect: "allow", message: "Unused." }])
+      const service = yield* Permission.Service
+      yield* service.assert(assertion())
+      yield* setRules([{ action: "read", resource: "*", effect: "ask", message: "Unused." }])
+      const { fiber, request } = yield* waitForRequest()
+      expect(request.message).toBeUndefined()
+      yield* service.reply({ requestID: request.id, reply: "once" })
+      yield* Fiber.join(fiber)
+      const refused = yield* service
+        .assert(assertion())
+        .pipe(Effect.provideService(Permission.Unattended, []), Effect.flip)
+      expect(refused.message).toBe("Permission read needs approval, and nobody is present to give it")
+    }),
+  )
+
   it.effect("checks for a deny without asking", () =>
     Effect.gen(function* () {
       yield* setup([])

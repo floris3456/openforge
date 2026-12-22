@@ -29,7 +29,7 @@ export interface Received {
   readonly sender: unknown
   /** The latest step before it since the chat was last idle, by its `seq`; null when none ran yet. */
   readonly after: number | null
-  /** Whether that step had ended its turn: it finished with no call left to answer. */
+  /** Whether that step had ended its turn: it finished with no call left to answer, not cut by a limit, stop or error. */
   readonly ended: boolean
 }
 
@@ -78,7 +78,8 @@ export const current = Effect.fn("SessionSender.current")(function* (
           json_extract(message.data, ${`$.metadata.${KEY}`}) as sender,
           step.seq as after,
           json_extract(step.data, '$.finish') is not null
-            and json_extract(step.data, '$.finish') <> 'length'
+            and json_extract(step.data, '$.finish') not in ('length', 'error')
+            and json_extract(step.data, '$.error') is null
             and not exists (
               select 1 from ${SessionPartTable} as part
               where part.message_id = step.id and part.type = 'tool'

@@ -26,7 +26,7 @@ const text = (content: unknown): string =>
 /**
  * A model that records each request's headers. What a step does depends on the chat's latest user message: `[read]`
  * calls a tool first, `[helper]` starts a background helper, `[shell]` a background command; `[hold]` waits for
- * `release` before it answers, or calls the tool with `[read]`.
+ * `release` before it answers, or calls the tool with `[read]`; `[cut]` streams a word and no more until `release`.
  */
 const recordingModel = Effect.acquireRelease(
   Effect.sync(() => {
@@ -52,6 +52,20 @@ const recordingModel = Effect.acquireRelease(
           sender: request.headers.get("x-pacer-sender"),
           text: text(sent.messages.findLast((message) => message.role === "user")?.content),
         })
+        if (kind === "primary" && latest.includes("[cut]") && !released.all)
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "chat", choices: [{ index: 0, delta: { role: "assistant", content: "word " }, finish_reason: null }] })}\n\n`,
+                  ),
+                )
+                holds.push(() => {})
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          )
         if (kind === "primary" && latest.includes("[hold]") && !answered && !released.all)
           await new Promise<void>((resolve) => holds.push(resolve))
         const call = kind !== "primary" || answered ? undefined : calls(latest)
@@ -94,7 +108,7 @@ const recordingModel = Effect.acquireRelease(
     }),
 )
 
-const marked = (value: string) => /\[(read|helper|shell|hold|plain)\]/.test(value)
+const marked = (value: string) => /\[(read|helper|shell|hold|cut|plain)\]/.test(value)
 
 function calls(latest: string) {
   if (latest.includes("[read]")) return { name: "read", input: { filePath: "notes.txt" } }
@@ -172,6 +186,16 @@ const boot = Effect.fnUntraced(function* (test: Effect.Success<typeof setup>) {
     models: { fetch: false },
   })
   yield* server.pluginsLoaded(test.directory)
+  // The chats whose reply began to stream, from the event feed.
+  const streaming = new Set<string>()
+  const feed = (yield* Effect.promise(() => server.fetch("http://opencode.local/api/event"))).body!.getReader()
+  const reading = (async () => {
+    const decoder = new TextDecoder()
+    for (let item = await feed.read(); !item.done; item = await feed.read())
+      for (const line of decoder.decode(item.value, { stream: true }).split("\n"))
+        if (line.includes('"session.text.')) streaming.add(line.match(/"sessionID":"([^"]+)"/)?.[1] ?? "")
+  })()
+  yield* Effect.addFinalizer(() => Effect.promise(() => feed.cancel().then(() => reading.catch(() => {}))))
   const send = async (method: string, route: string, body?: unknown) => {
     const response = await server.fetch(`http://opencode.local${route}`, {
       method,
@@ -186,6 +210,7 @@ const boot = Effect.fnUntraced(function* (test: Effect.Success<typeof setup>) {
   return {
     send,
     steps,
+    streamed: (session: string) => streaming.has(session),
     senders: (session: string) => steps(session).map((item) => item.sender),
     chat: async (): Promise<string> =>
       (
@@ -392,9 +417,10 @@ live("a scheduled prompt is a script's", async (_, s) => {
   expect(s.senders(session)).toEqual(["script"])
 })
 
-for (const [name, sender, expected] of [
-  ["a turn resumed after a restart keeps its sender", "person", "person"],
-  ["a turn resumed after a restart stays unknown when nobody said", undefined, null],
+for (const [name, prompt, sender, steps] of [
+  ["a turn resumed after a restart keeps its sender", "[hold] [read]", "person", 3],
+  ["a turn cut off while it streamed keeps its sender after the restart", "[cut] go", "person", 2],
+  ["a turn resumed after a restart stays unknown when nobody said", "[cut] go", undefined, 2],
 ] as const)
   it.live(
     name,
@@ -405,23 +431,22 @@ for (const [name, sender, expected] of [
         const before = yield* boot(test).pipe(Scope.provide(scope))
         const session = yield* Effect.promise(async () => {
           const session = await before.chat()
-          await before.post(session, "prompt", {
-            text: "[hold] [read]",
-            sender,
-          })
+          await before.post(session, "prompt", { text: prompt, sender })
           await before.reached(session, 1)
+          if (prompt.includes("[cut]"))
+            await eventually(() => (before.streamed(session) ? true : undefined), "the first word")
           return session
         })
         yield* Scope.close(scope, Exit.void)
         test.release()
         const after = yield* boot(test)
         yield* Effect.promise(async () => {
-          await after.reached(session, 3)
+          await after.reached(session, steps)
           await after.idle(session)
         })
         const senders = after.senders(session)
-        expect(senders.length).toBeGreaterThanOrEqual(3)
-        expect(new Set(senders)).toEqual(new Set([expected]))
+        expect(senders.length).toBeGreaterThanOrEqual(steps)
+        expect(new Set(senders)).toEqual(new Set([sender ?? null]))
       }).pipe(Effect.scoped),
     60_000,
   )

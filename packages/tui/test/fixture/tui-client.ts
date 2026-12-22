@@ -16,6 +16,7 @@ export function createEventStream() {
   const encoder = new TextEncoder()
   const v2 = new Set<ReadableStreamDefaultController<Uint8Array>>()
   const pending: Uint8Array[] = []
+  const connected = Promise.withResolvers<void>()
   const response = (
     controllers: Set<ReadableStreamDefaultController<Uint8Array>>,
     queued: Uint8Array[],
@@ -54,7 +55,10 @@ export function createEventStream() {
     emit(event: OpenCodeEvent) {
       send(v2, pending, event)
     },
+    /** Settles once a client first asked for the events. */
+    connected: connected.promise,
     v2() {
+      connected.resolve()
       return response(v2, pending, { id: "evt_connected", type: "server.connected", data: {} })
     },
     disconnect() {

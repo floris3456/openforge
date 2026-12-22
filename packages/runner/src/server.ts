@@ -5,6 +5,7 @@ import fs from "node:fs"
 import net from "node:net"
 import path from "node:path"
 import { RunnerAdmission } from "./admission.js"
+import { RunnerLimits } from "./limits.js"
 import { RunnerLock } from "./lock.js"
 import { RunnerOutput } from "./output.js"
 import { RunnerPaths } from "./paths.js"
@@ -119,6 +120,7 @@ export async function serve(options: Options): Promise<Runner> {
     }
   }
   const admission = RunnerAdmission.make({ warn: report, timeouts: options.admission })
+  const limit = await RunnerLimits.make({ warn: report })
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
   const acquired = await acquire(RunnerPaths.lock(directory), options.wait ?? LOCK_WAIT)
   if (!acquired) throw new LockedError(directory)
@@ -235,19 +237,20 @@ export async function serve(options: Options): Promise<Runner> {
       writer = new RunnerOutput.Writer(input.output, options.bounds)
       // Not node:child_process: in Bun it backs every chunk read from a pipe with a fresh 256 KiB buffer, and an
       // ended command leaves several times the garbage.
-      child = asked
-        ? Bun.spawn(RunnerAdmission.gated(input.argv), {
-            cwd: input.cwd,
-            env: input.env,
-            detached: true,
-            stdio: ["ignore", "pipe", "pipe", "pipe"],
-          })
-        : Bun.spawn([...input.argv], {
-            cwd: input.cwd,
-            env: input.env,
-            detached: true,
-            stdio: ["ignore", "pipe", "pipe"],
-          })
+      child =
+        asked || input.limits
+          ? Bun.spawn(RunnerAdmission.gated(input.argv), {
+              cwd: input.cwd,
+              env: input.env,
+              detached: true,
+              stdio: ["ignore", "pipe", "pipe", "pipe"],
+            })
+          : Bun.spawn([...input.argv], {
+              cwd: input.cwd,
+              env: input.env,
+              detached: true,
+              stdio: ["ignore", "pipe", "pipe"],
+            })
     } catch (cause) {
       return failed(cause)
     }
@@ -291,21 +294,22 @@ export async function serve(options: Options): Promise<Runner> {
       gate.open = false
       guarded(`cannot close the gate of ${input.id}`, () => fs.closeSync(gate.fd))
     }
+    const openGate = (code?: number) =>
+      guarded(`cannot let ${input.id} run`, () => {
+        if (!gate?.open) return
+        try {
+          fs.writeSync(gate.fd, code === undefined ? "\n" : `${code}\n`)
+        } finally {
+          closeGate()
+        }
+      })
     const admitted =
       asked &&
       admission(
         { ...asked, cwd: input.cwd },
         {
           pid: child.pid,
-          open: (code) =>
-            guarded(`cannot let ${input.id} run`, () => {
-              if (!gate?.open) return
-              try {
-                fs.writeSync(gate.fd, code === undefined ? "\n" : `${code}\n`)
-              } finally {
-                closeGate()
-              }
-            }),
+          open: openGate,
           notice: (line) => append(Buffer.from(`${line}\n`)),
           stop: (code) => {
             if (entry.ended) return
@@ -314,6 +318,9 @@ export async function serve(options: Options): Promise<Runner> {
           },
         },
       )
+    if (input.limits) limit(child.pid, input.limits)
+    // Without an admission service to wait for, the command runs as soon as it has its limits.
+    if (!asked) openGate()
     const readers = [child.stdout.getReader(), child.stderr.getReader()]
     const drained = readers.map(async (reader) => {
       while (true) {

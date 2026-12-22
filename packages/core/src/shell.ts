@@ -354,6 +354,7 @@ const layer = () =>
           env: command.env,
           deadline,
           admission,
+          limits: Config.latest(yield* config.entries(), "command_limits"),
         })
       })
 

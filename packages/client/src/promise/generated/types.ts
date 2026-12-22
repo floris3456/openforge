@@ -3303,6 +3303,7 @@ export type ConfigEntry =
         worktree?: ConfigWorktree
         warming?: boolean | { prompt?: string; interval?: "auto" | (string & {}); duration?: string }
         admission?: { socket: string; track?: string | null }
+        command_limits?: { cpus?: string | null; priority?: "idle" | number | null; disk?: "low" | "idle" | null }
         freeze_prompt?: boolean
         providers?: {
           [x: string]: {

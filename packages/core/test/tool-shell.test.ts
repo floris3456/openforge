@@ -1837,6 +1837,26 @@ describe("ShellTool", () => {
         }).pipe(Effect.scoped)
       }),
   )
+  ;(process.platform === "linux" ? it.live : it.live.skip)(
+    "gives a command the limits the config sets for commands",
+    () =>
+      withTempDir((tmp) => {
+        reset()
+        return Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(path.join(tmp.path, "opencode.json"), JSON.stringify({ command_limits: { priority: "idle" } })),
+          )
+          // The scheduling policy, field 41 of its stat: 5 is the idle class.
+          const settled = yield* withSession(tmp.path, (registry) =>
+            executeTool(registry, call({ command: "cut -d' ' -f41 /proc/self/stat" }, "call-limits")),
+          )
+          expect(settled.metadata).toMatchObject({ exit: 0 })
+          const content = settled.content?.[0]
+          if (!content || content.type !== "text") throw new Error("Expected text content")
+          expect(content.text.trim().split("\n")[0]).toBe("5")
+        }).pipe(Effect.scoped)
+      }),
+  )
   ;(isWindows ? it.live.skip : it.live)(
     "names each command's track as the config's template makes it, and its agent",
     () =>

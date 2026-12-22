@@ -37,7 +37,8 @@ const writer = Effect.fnUntraced(function* (database: string, first: number) {
       void child.stdin.flush()
     })
   return {
-    write: say("write").pipe(Effect.andThen(read)),
+    /** Commits that many rows, one by one, and gives the last one's number. */
+    write: (count = 1) => say(String(count)).pipe(Effect.andThen(read)),
     end: (how: "close" | "leave") => say(how).pipe(Effect.andThen(Effect.promise(() => child.exited))),
   }
 })
@@ -81,16 +82,17 @@ describe("the rollback copy", () => {
             const service = yield* writer(test.database, 300)
             const prepared = yield* ReleaseDatabase.prepare(test.database, test.copy, { clone }).pipe(test.provide)
             if (!prepared) throw new Error("no copy")
-            // Writes after the copy was taken: only the write-ahead log has them.
-            for (let i = 0; i < 40; i++) yield* service.write
+            // Writes after the copy was taken, twice what SQLite lets a write-ahead log hold before it folds it in and
+            // starts it over: only the log has them.
+            expect(yield* service.write(700)).toBe(1000)
             expect(yield* Effect.promise(() => fs.exists(test.copy))).toBe(false)
             yield* service.end(how)
             const log = yield* Effect.promise(() => fs.stat(`${test.database}-wal`))
-            expect(log.size).toBeGreaterThan(40 * 9000)
+            expect(log.size).toBeGreaterThan(700 * 9000)
 
             yield* prepared.finish.pipe(test.provide)
 
-            expect(rows(test.copy)).toHaveLength(340)
+            expect(rows(test.copy)).toHaveLength(1000)
             expect(rows(test.copy)).toEqual(rows(test.database))
             expect(pages(test.copy)).toBe(pages(test.database))
             // It can be read later without files beside it, and only its owner can.
@@ -105,9 +107,9 @@ describe("the rollback copy", () => {
       const service = yield* writer(test.database, 100)
       const scope = yield* Scope.make()
       yield* ReleaseDatabase.prepare(test.database, test.copy).pipe(test.provide, Scope.provide(scope))
-      expect(yield* service.write).toBe(101)
+      expect(yield* service.write()).toBe(101)
       yield* Scope.close(scope, Exit.void)
-      expect(yield* service.write).toBe(102)
+      expect(yield* service.write()).toBe(102)
       yield* service.end("close")
       expect(rows(test.database)).toHaveLength(102)
       expect(yield* Effect.promise(() => fs.readdir(path.dirname(test.copy)))).toEqual([])
@@ -119,7 +121,7 @@ describe("the rollback copy", () => {
       const test = yield* files
       const service = yield* writer(test.database, 100)
       const prepared = yield* ReleaseDatabase.prepare(test.database, test.copy).pipe(test.provide)
-      yield* service.write
+      yield* service.write()
       yield* service.end("close")
       const partial = path.join(path.dirname(test.copy), "opencode.db.partial")
       yield* Effect.promise(async () => fs.truncate(partial, (await fs.stat(partial)).size - 4096))
@@ -135,7 +137,7 @@ describe("the rollback copy", () => {
       const test = yield* files
       const service = yield* writer(test.database, 100)
       const prepared = yield* ReleaseDatabase.prepare(test.database, test.copy).pipe(test.provide)
-      yield* service.write
+      yield* service.write()
       yield* service.end("close")
       // A folder where the log's copy goes, so it can't be written.
       yield* Effect.promise(() => fs.mkdir(path.join(path.dirname(test.copy), "opencode.db.partial-wal")))
@@ -158,7 +160,7 @@ describe("the rollback copy", () => {
         /^not enough free disk space for the copy of the database: it needs .+ and .+ has 1 MB$/,
       )
       expect(yield* Effect.promise(() => fs.readdir(path.dirname(test.copy)))).toEqual([])
-      expect(yield* service.write).toBe(101)
+      expect(yield* service.write()).toBe(101)
     }),
   )
 

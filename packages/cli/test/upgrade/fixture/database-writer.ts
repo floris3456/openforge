@@ -1,5 +1,5 @@
 // Another process on a test's database, as the running service is: it opens it in WAL mode, writes `first` rows, then
-// one row for each line it reads, and prints each row's number once that row is committed. On `close` it closes its
+// as many rows as each line it reads says, and prints the last row's number once they are committed. On `close` it closes its
 // connection and exits; on `leave` it exits with the connection open, as a killed service does.
 //   database-writer.ts <database> <first>
 import { Database } from "bun:sqlite"
@@ -21,6 +21,6 @@ console.log(Number(first))
 for await (const line of console) {
   if (line === "leave") process.kill(process.pid, "SIGKILL")
   if (line === "close") break
-  console.log(write())
+  console.log(Array.from({ length: Number(line) }, write).at(-1))
 }
 db.close(true)

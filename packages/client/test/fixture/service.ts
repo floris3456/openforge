@@ -22,6 +22,12 @@ if (mode === "record-start") {
   await writeFile(registration + ".started", "")
   process.exit(1)
 }
+// A contender that ensure starts for a replacement takes the place as openforge's service takes its lock: the first one
+// registers and a later one exits cleanly, as one that lost does. Both registering let the later one overwrite the
+// registration ensure had already answered with, when a busy machine's slow start had ensure start a second one.
+// Both registering at once also crossed over: one published the other's registration, the other then crashed, and
+// ensure waited for the first, which nothing named.
+if ((mode === "compatible" || mode === "environment") && !(await place())) process.exit(0)
 if (mode === "environment") {
   await writeFile(registration + ".environment", process.env.OPENCODE_SERVICE_ENV_TEST ?? "")
   await writeFile(registration + ".handoff", process.env.OPENCODE_PTY_HANDOFF ?? "null")
@@ -54,11 +60,6 @@ if (mode === "delayed" || mode === "delayed-failed" || mode === "coordinated" ||
   } else await Bun.sleep(Number(delay))
   if (mode === "delayed-failed") process.exit(1)
 }
-
-// A contender that ensure starts for a replacement takes the place as openforge's service takes its lock: the first one
-// registers and a later one exits cleanly, as one that lost does. Both registering let the later one overwrite the
-// registration ensure had already answered with, when a busy machine's slow start had ensure start a second one.
-if (mode === "compatible" && !(await place())) process.exit(0)
 
 let requests = 0
 let version = "test"

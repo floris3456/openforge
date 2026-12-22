@@ -1,5 +1,6 @@
 export * as Variant from "./variant.js"
 
+import { claudeVersion } from "@opencode/ai/protocols/claude-model"
 import { ConfigProvider } from "@opencode/schema/config/provider"
 import { Model } from "./model.js"
 import { Provider } from "./provider.js"
@@ -69,11 +70,13 @@ const modelID = (model: Model.Info) => model.modelID ?? model.id
 
 function claudeInfo(model: Model.Info) {
   const id = modelID(model)
+  const version = claudeVersion(id)
+  // Names it leaves unread: GitLab's `duo-chat-opus-4-5`, and the version before the family (`claude-4.5-opus`).
   const familyFirst = /(?:claude-)?(opus|sonnet|haiku|fable|mythos)-(\d+)(?:[.-](\d+))?/i.exec(id)
   const versionFirst = /claude-(\d+)(?:[.-](\d+))?-(opus|sonnet|haiku|fable|mythos)/i.exec(id)
-  const family = (familyFirst?.[1] ?? versionFirst?.[3])?.toLowerCase()
-  const major = Number(familyFirst?.[2] ?? versionFirst?.[1])
-  const minor = Number(familyFirst?.[3] ?? versionFirst?.[2] ?? 0)
+  const family = version?.family ?? (familyFirst?.[1] ?? versionFirst?.[3])?.toLowerCase()
+  const major = version?.major ?? Number(familyFirst?.[2] ?? versionFirst?.[1])
+  const minor = version?.minor ?? Number(familyFirst?.[3] ?? versionFirst?.[2] ?? 0)
   return {
     family,
     major,

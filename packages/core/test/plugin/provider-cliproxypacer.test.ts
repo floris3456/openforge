@@ -1141,7 +1141,12 @@ describe("CLIProxyPacer's unpriced models", () => {
 describe("CLIProxyPacer's Claude models whose name has an ending", () => {
   it.effect("drop thinking bound to a changed start and take system updates in mid-chat, as the plain name does", () =>
     Effect.gen(function* () {
-      const listing = ["claude-opus-5-6", "claude-opus-5-6[1m]", "anthropic/claude-opus-5-6-20261101", "claude-opus-5[1m]"]
+      const listing = [
+        "claude-opus-5-6",
+        "claude-opus-5-6[1m]",
+        "anthropic/claude-opus-5-6-20261101",
+        "claude-opus-5[1m]",
+      ]
       yield* addPlugin(
         yield* fakeCPP(configKey, { ...catalog, models: listing.map((id) => ({ id, ownedBy: "anthropic" })) }),
       )

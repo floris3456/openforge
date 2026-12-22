@@ -105,7 +105,12 @@ test("recognizes Claude version spellings and future models", () => {
 })
 
 test("reads a Claude snapshot's date as no minor version, whatever follows the version", () => {
-  for (const id of ["claude-sonnet-4", "claude-sonnet-4-20250514", "claude-sonnet-4-20250514[1m]", "claude-sonnet-4(high)"])
+  for (const id of [
+    "claude-sonnet-4",
+    "claude-sonnet-4-20250514",
+    "claude-sonnet-4-20250514[1m]",
+    "claude-sonnet-4(high)",
+  ])
     expect(resolve(model("@opencode/ai/providers/anthropic", id, 64_000), [{ type: "toggle" }])).toEqual([
       { id: "none", settings: { thinking: { type: "disabled" } } },
       { id: "thinking", settings: { thinking: { type: "enabled", budgetTokens: 16_000 } } },
@@ -580,9 +585,5 @@ test("reads models.dev v2 reasoning as variant support", () => {
   expect(Variant.supports({ supported: true })).toEqual([])
   expect(
     Variant.supports({ supported: true, toggle: true, effort: ["default", "low"], budget: { min: 1024, max: 8000 } }),
-  ).toEqual([
-    { type: "toggle" },
-    { type: "effort", values: ["low"] },
-    { type: "budget_tokens", min: 1024, max: 8000 },
-  ])
+  ).toEqual([{ type: "toggle" }, { type: "effort", values: ["low"] }, { type: "budget_tokens", min: 1024, max: 8000 }])
 })

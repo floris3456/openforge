@@ -22,6 +22,7 @@ describe("SubagentProject", () => {
     Effect.gen(function* () {
       const project = yield* SubagentProject.Service
       expect([project.holds(inside), project.holds(outside)]).toEqual([true, true])
+      expect(project.recalls(inside)).toBe(false)
 
       // Only the services the model request reads as it is built; none is used here.
       const unused = <S>(service: Parameters<typeof Layer.succeed>[0]) =>
@@ -30,7 +31,10 @@ describe("SubagentProject", () => {
       const tools = Layer.succeed(
         PacerTools.Service,
         // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
-        { holds: (sessionID: SessionSchema.ID, name: string) => sessionID === inside && name === "task" } as never,
+        {
+          holds: (sessionID: SessionSchema.ID, name: string) =>
+            sessionID === inside && (name === "task" || name === "recall"),
+        } as never,
       )
       yield* Effect.scoped(
         Layer.build(
@@ -49,6 +53,7 @@ describe("SubagentProject", () => {
         ),
       )
       expect([project.holds(inside), project.holds(outside)]).toEqual([true, false])
+      expect([project.recalls(inside), project.recalls(outside)]).toEqual([true, false])
     }),
   )
 })

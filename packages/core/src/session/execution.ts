@@ -124,7 +124,7 @@ export const layer = Layer.effect(
       wake,
       draining,
       ...(Option.isSome(subagentEnded) ? { ended: subagentEnded.value.apply } : {}),
-      ...(Option.isSome(project) ? { inProject: project.value.holds } : {}),
+      ...(Option.isSome(project) ? { inProject: project.value.holds, recalls: project.value.recalls } : {}),
     })
     // Why a Session's execution is being interrupted, read from the coordinator once it exists.
     let interruption: (sessionID: SessionSchema.ID) => InterruptReason | undefined = () => undefined

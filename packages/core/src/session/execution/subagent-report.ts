@@ -37,6 +37,8 @@ export type Deps = {
    * its parent; outside one every finish does. Without it, every chat is taken as in one.
    */
   readonly inProject?: (sessionID: SessionSchema.ID) => boolean
+  /** openforge: whether the chat can look a reply up in the log of all replies (`SubagentProject`). */
+  readonly recalls?: (sessionID: SessionSchema.ID) => boolean
 }
 
 /** Narrow inbox admission so delivery does not depend on the full lifecycle service shape. */
@@ -130,7 +132,7 @@ export const make = (deps: Deps) => {
           }),
       },
       deps.jobs,
-      { ...report, lone },
+      { ...report, lone, recalls: deps.recalls?.(parentID) },
     ).pipe(
       Effect.as(true),
       // Retain the outbox row: the conflict proves the notification ID is already

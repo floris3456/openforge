@@ -191,7 +191,7 @@ const boot = (
         LayerNodePlatform.llmClient.replace(Layer.succeedContext(input.llm)),
         SessionRunnerModel.node.replace(modelLayer),
         // As in a project, where a reply's header decides what reaches the parent (`SubagentProject`).
-        SubagentProject.node.replace(Layer.succeed(SubagentProject.Service, SubagentProject.fixed(true))),
+        SubagentProject.node.replace(Layer.succeed(SubagentProject.Service, SubagentProject.fixed(true, true))),
         ...(input.inbox ? [SessionInbox.node.replace(input.inbox)] : []),
       ]),
       scope,
@@ -520,7 +520,12 @@ describe("subagent idle reports end to end", () => {
         yield* h.sessions.wait(childID)
         // Idle without a header: a silent note waits for the parent's next request.
         expect(yield* h.sessions.inbox(h.parent.id)).toMatchObject([
-          { payload: { text: "review is idle; its last reply is in its log.", metadata: { silent: true } } },
+          {
+            payload: {
+              text: `review is idle and sent no report. Its last reply: recall({query: "", kinds: ["replies"], session: "${childID}"}).`,
+              metadata: { silent: true },
+            },
+          },
         ])
         expect(yield* parentRequests).toBe(asked)
 

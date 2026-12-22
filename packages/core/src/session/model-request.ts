@@ -374,7 +374,10 @@ export const layer = Layer.effect(
     // openforge: a chat whose list holds the board's task tool works in a project (`SubagentProject`).
     const subagentProject = yield* Effect.serviceOption(SubagentProject.Service)
     if (Option.isSome(subagentProject))
-      yield* subagentProject.value.register((sessionID) => pacerTools.holds(sessionID, "task") === true)
+      yield* subagentProject.value.register({
+        holds: (sessionID) => pacerTools.holds(sessionID, "task") === true,
+        recalls: (sessionID) => pacerTools.holds(sessionID, "recall") === true,
+      })
     const database = yield* Effect.serviceOption(Database.Service)
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
     const where = yield* Effect.serviceOption(PacerWhere.Service)

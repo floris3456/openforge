@@ -12,6 +12,7 @@ import { existsSync } from "node:fs"
 import path from "node:path"
 import { Context, Effect, Exit, Fiber, Layer } from "effect"
 import { ChildProcess } from "effect/process"
+import * as TestMachine from "./fixture/test-machine"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
 
@@ -63,19 +64,6 @@ const services = (directory: string, options: MachineCommand.Options) =>
     MachineCommand.node.replace(MachineCommand.configured(options)),
   ])
 
-/** Stops the stand-in machine's daemons, as a machine that stops would. */
-const stopDaemons = (root: string) =>
-  Effect.promise(async () => {
-    const sockets = path.join(root, "sockets")
-    const names = await fs.readdir(sockets).catch(() => [])
-    for (const name of names.filter((name) => name.endsWith(".pid"))) {
-      const pid = Number(await fs.readFile(path.join(sockets, name), "utf8"))
-      try {
-        process.kill(pid, "SIGTERM")
-      } catch {}
-    }
-  })
-
 const setup = Effect.fnUntraced(function* (options?: Partial<MachineCommand.Options>) {
   const tmp = yield* tmpdirScoped()
   const root = path.join(tmp.path, "machine")
@@ -84,7 +72,7 @@ const setup = Effect.fnUntraced(function* (options?: Partial<MachineCommand.Opti
   const context = yield* Layer.build(
     services(path.join(tmp.path, "service"), { worker: { file, version: "test-1" }, ...options }),
   )
-  yield* Effect.addFinalizer(() => stopDaemons(root))
+  yield* Effect.addFinalizer(() => TestMachine.stopDaemons(path.join(root, "sockets")))
   const machines = Context.get(context, Machines.Service)
   const command = Context.get(context, MachineCommand.Service)
   const id = yield* machines.add("box")

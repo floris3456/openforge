@@ -1,6 +1,8 @@
 import { FileSystem } from "@opencode/core/filesystem"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-services"
+import { MachineCommand } from "@opencode/core/machine/command"
+import { MachinePlace } from "@opencode/core/machine/place"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { LocationNotFoundError, LocationUnavailableError, InvalidRequestError } from "@opencode/protocol/errors"
@@ -26,6 +28,20 @@ export function locationErrors<A, E, R>(effect: Effect.Effect<A, E, R>) {
     ),
   )
 }
+
+/**
+ * openforge: an open folder outlives its machine's link, so a route may still find the machine gone under it: answered
+ * as a folder that can't be opened is.
+ */
+export const machineLost =
+  (ref: Location.Ref) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.catchDefect((defect) => {
+        const lost = MachineCommand.unreachable(defect)
+        return lost ? Effect.fail(locationError(MachinePlace.unreached(ref)(lost))) : Effect.die(defect)
+      }),
+    )
 
 function locationError(error: FileSystem.DirectoryNotFoundError | Location.UnavailableError) {
   if (error instanceof Location.UnavailableError)
@@ -86,7 +102,8 @@ export const layer = Layer.effect(
     return LocationMiddleware.of((effect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
-        return yield* effect.pipe(Effect.provide(locations.get(requestRef(request))), locationErrors)
+        const ref = requestRef(request)
+        return yield* effect.pipe(Effect.provide(locations.get(ref)), locationErrors, machineLost(ref))
       }),
     )
   }),

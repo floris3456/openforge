@@ -236,13 +236,11 @@ export function layer(ref: Location.Ref, options: Options = {}): Layer.Layer<Ser
 const refusal = (ref: Location.Ref, cause: Cause.Cause<unknown>): Error | undefined => {
   for (const reason of cause.reasons) {
     if (Cause.isInterruptReason(reason)) continue
-    let error: unknown = Cause.isFailReason(reason) ? reason.error : reason.defect
-    for (let depth = 0; depth < 8 && error instanceof globalThis.Error; depth++) {
-      if (error instanceof FileSystem.DirectoryNotFoundError || error instanceof Location.UnavailableError) return error
-      if (error instanceof FileSystem.DirectoryAccessDeniedError) return Location.unreadable(error.directory, error)
-      if (error instanceof MachineCommand.Unreachable) return MachinePlace.unreached(ref)(error)
-      error = "cause" in error ? error.cause : undefined
-    }
+    const error = Cause.isFailReason(reason) ? reason.error : reason.defect
+    if (error instanceof FileSystem.DirectoryNotFoundError || error instanceof Location.UnavailableError) return error
+    if (error instanceof FileSystem.DirectoryAccessDeniedError) return Location.unreadable(error.directory, error)
+    const lost = MachineCommand.unreachable(error)
+    if (lost) return MachinePlace.unreached(ref)(lost)
   }
   return undefined
 }

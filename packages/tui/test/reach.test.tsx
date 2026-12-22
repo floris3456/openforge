@@ -18,7 +18,7 @@ const unavailable = {
   machine: "devbox",
 }
 const down = () => json(unavailable, { status: 503 })
-const up = () => json(place)
+const up = () => json({ ...place, location: place, data: [] })
 
 async function launch(input: { answer: () => Response | Promise<Response>; width?: number }) {
   /** What the service was asked about the folder and the chat, in order. */
@@ -29,7 +29,7 @@ async function launch(input: { answer: () => Response | Promise<Response>; width
     config: { animations: false, tabs: { mode: "off" } },
     fetch: async (url, request) => {
       const location = { directory, project: { id: "project", directory, canonical: directory } }
-      if (url.pathname === "/api/location" && url.searchParams.get("location[directory]") === FOLDER) {
+      if (/^\/api\/(location|fs\/list)$/.test(url.pathname) && url.searchParams.get("location[directory]") === FOLDER) {
         calls.push("folder")
         return input.answer()
       }
@@ -82,9 +82,7 @@ for (const width of [100, 44])
     const run = await launch({ answer: down, width })
     await using _ = run.setup
     await run.shows("devbox can't be reached: its container devbox is stopped")
-    expect(run.has("Trying again by itself · enter on an empty prompt tries now · ctrl+x l opens your chats")).toBe(
-      true,
-    )
+    expect(run.has("Trying again by itself · enter tries now · ctrl+x l opens your chats")).toBe(true)
     // The chat list opens over it, to read from.
     run.setup.mockInput.pressKey("x", { ctrl: true })
     run.setup.mockInput.pressKey("l")
@@ -123,7 +121,7 @@ test("a machine that takes long is said to be connecting, and the message waits 
   await run.setup.mockInput.typeText("hello")
   run.setup.mockInput.pressEnter()
   await until(() => run.calls.includes("create"))
-  await run.shows("No answer yet: it may be slow, or down. Still trying", 8_000)
+  await run.shows("No answer yet: slow, or down. Still trying", 8_000)
   expect(run.has("can't be reached")).toBe(false)
   expect(run.calls).not.toContain("enter")
   answered.resolve(up())

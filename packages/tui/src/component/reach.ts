@@ -1,5 +1,5 @@
 import { createEffect, createSignal, on, onCleanup } from "solid-js"
-import { isLocationNotFoundError, isLocationUnavailableError } from "@opencode/client"
+import { isFileNotFoundError, isLocationNotFoundError, isLocationUnavailableError } from "@opencode/client"
 import { useClient } from "../context/client"
 import { parsePlacePath } from "./place"
 
@@ -43,8 +43,9 @@ export function useReach(folder: () => string | undefined, down: () => string | 
             : refused(`${place.machine} can't be reached`, reason),
         )
         while (!controller.signal.aborted) {
-          const answer = await client.api.location
-            .get({ location: { directory: path } }, { signal: controller.signal })
+          // Its files, not the folder's info: the service keeps an open folder's through the machine's absence.
+          const answer = await client.api.file
+            .list({ location: { directory: path } }, { signal: controller.signal })
             .then((): Reach => ({ type: "ready" }))
             .catch((error: unknown) => {
               if (isLocationUnavailableError(error))
@@ -52,7 +53,8 @@ export function useReach(folder: () => string | undefined, down: () => string | 
                   error.machine ? `${error.machine} can't be reached` : `${path} can't be opened`,
                   error.reason,
                 )
-              if (isLocationNotFoundError(error)) return refused(`No such folder on ${place.machine}`, place.folder)
+              if (isLocationNotFoundError(error) || isFileNotFoundError(error))
+                return refused(`No such folder on ${place.machine}`, place.folder)
               // The service itself didn't answer, which says nothing of the machine: asked again.
               return undefined
             })

@@ -7,7 +7,7 @@ import type { Reach } from "./reach"
 /** A machine that answers within this is not worth a word: one here takes a fraction of it. */
 const QUIET = 1_000
 /** Past this the person is told that it takes long, and what he can do meanwhile. */
-const LONG = 5_000
+const LONG = 3_000
 
 /**
  * openforge: over the prompt, that the folder it is for can't be opened now, or that its machine takes long to answer.
@@ -42,7 +42,7 @@ export function ReachNotice(props: { folder?: string; reach?: Reach; trying: boo
           >
             <text fg={theme.text.feedback.error.base}>{title()}</text>
             <text fg={theme.text.muted}>
-              {props.trying ? "Trying now…" : "Trying again by itself · enter on an empty prompt tries now"}
+              {props.trying ? "Trying now…" : "Trying again by itself · enter tries now"}
               {others(" · ")}
             </text>
           </box>
@@ -52,7 +52,7 @@ export function ReachNotice(props: { folder?: string; reach?: Reach; trying: boo
         <box id="prompt.reach" flexDirection="column" flexShrink={0} paddingLeft={2} paddingRight={1} paddingBottom={1}>
           <Spinner color={theme.text.muted}>{`Connecting to ${machine()}… ${Math.floor(waited() / 1000)} s`}</Spinner>
           <Show when={waited() >= LONG}>
-            <text fg={theme.text.muted}>No answer yet: it may be slow, or down. Still trying{others(" · ")}</text>
+            <text fg={theme.text.muted}>No answer yet: slow, or down. Still trying{others(" · ")}</text>
           </Show>
         </box>
       </Match>

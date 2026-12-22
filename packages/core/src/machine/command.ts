@@ -85,6 +85,14 @@ export class Unreachable extends Schema.TaggedError<Unreachable>()("Machine.Unre
   }
 }
 
+/** The machine's link being down, anywhere in the chain of causes a failure carries. */
+export const unreachable = (error: unknown, depth = 0): Unreachable | undefined => {
+  if (error instanceof Unreachable) return error
+  if (depth > 8 || typeof error !== "object" || error === null) return undefined
+  const next = "error" in error && error.error !== undefined ? error.error : "cause" in error ? error.cause : undefined
+  return next === undefined ? undefined : unreachable(next, depth + 1)
+}
+
 /** Why one attempt at a link failed, in the words the person sees. */
 class Attempt extends Schema.TaggedError<Attempt>()("MachineCommand.Attempt", { reason: Schema.String }) {}
 
@@ -689,7 +697,7 @@ const layer = (options: Options) =>
         current.supervisor = Effect.runSyncWith(context)(supervise(id, current).pipe(Effect.forkIn(scope)))
       }
 
-      const unreachable = (id: Environment.ID, current: Entry) =>
+      const down = (id: Environment.ID, current: Entry) =>
         Effect.map(
           Clock.currentTimeMillis,
           (now) =>
@@ -721,7 +729,7 @@ const layer = (options: Options) =>
             while (true) {
               if (!(yield* blip(current))) current.wanted.openUnsafe()
               yield* Deferred.await(current.failed)
-              if (!(yield* blip(current))) return yield* yield* unreachable(id, current)
+              if (!(yield* blip(current))) return yield* yield* down(id, current)
             }
           })
           // A link coming up for the first time is waited for up to `wait`; one that is down, up to `downWait`.
@@ -733,7 +741,7 @@ const layer = (options: Options) =>
                   const next = Duration.sum(spent, downWait)
                   return current.state?._tag !== "Reconnecting" && Duration.isLessThan(next, wait)
                     ? waitFor(next)
-                    : Effect.flatMap(unreachable(id, current), Effect.fail)
+                    : Effect.flatMap(down(id, current), Effect.fail)
                 },
               }),
             )

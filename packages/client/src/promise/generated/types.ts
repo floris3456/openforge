@@ -520,7 +520,7 @@ export type PacerReviewKnown = {
 export type PacerReviewWaiting = {
   items: Array<{
     task: { id: string; title: string; parent?: { id: string; title: string } }
-    round: number
+    round?: number
     since: number
     items: number
     waiting: number
@@ -637,7 +637,7 @@ export type ConfigModelVariantSettings = { compaction?: ProviderCompaction; enco
   [x: string]: JsonValue | null
 }
 
-export type PermissionRule = { action: string; resource: string; effect: PermissionEffect }
+export type PermissionRule = { action: string; resource: string; effect: PermissionEffect; message?: string }
 
 export type ConfigSandbox = {
   mode?: ConfigSandboxMode
@@ -4288,7 +4288,12 @@ export type SessionCreateInput = {
   readonly location?: { readonly directory: string } | null | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | null | undefined
   readonly permissions?:
-    | ReadonlyArray<{ readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }>
+    | ReadonlyArray<{
+        readonly action: string
+        readonly resource: string
+        readonly effect: "allow" | "deny" | "ask"
+        readonly message?: string
+      }>
     | null
     | undefined
 }
@@ -4325,7 +4330,12 @@ export type SessionUpdateInput = {
   readonly title?: string | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | undefined
   readonly permissions?:
-    | ReadonlyArray<{ readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }>
+    | ReadonlyArray<{
+        readonly action: string
+        readonly resource: string
+        readonly effect: "allow" | "deny" | "ask"
+        readonly message?: string
+      }>
     | undefined
   readonly archived?: boolean | undefined
 }
@@ -4369,6 +4379,7 @@ export type SessionPromptInput = {
   readonly metadata?: { readonly [x: string]: JsonValue } | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
   readonly resume?: boolean | null | undefined
+  readonly sender?: ("person" | "script" | "agent") | null | undefined
 }
 
 export type SessionPromptOutput = { data: SessionInboxUser }["data"]
@@ -4401,6 +4412,7 @@ export type SessionCommandInput = {
     | undefined
   readonly pastes?: ReadonlyArray<{ readonly start: number; readonly end: number }> | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
+  readonly sender?: ("person" | "script" | "agent") | null | undefined
 }
 
 export type SessionCommandOutput = void
@@ -4795,6 +4807,7 @@ export type ExperimentalSessionImportInput = {
       readonly action: string
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
+      readonly message?: string
     }>
     readonly revert?: {
       readonly messageID: string
@@ -4841,13 +4854,17 @@ export type ExperimentalSessionEnterInput = {
   readonly sessionID: string
   readonly folder: string
   readonly resume?: boolean | undefined
+  readonly sender?: ("person" | "script" | "agent") | undefined
 }
 
 export type ExperimentalSessionEnterOutput = {
   data: { inside: SessionPlaceInside; place: string; content: string }
 }["data"]
 
-export type ExperimentalSessionLeaveInput = { readonly sessionID: string }
+export type ExperimentalSessionLeaveInput = {
+  readonly sessionID: string
+  readonly sender?: ("person" | "script" | "agent") | undefined
+}
 
 export type ExperimentalSessionLeaveOutput = void
 

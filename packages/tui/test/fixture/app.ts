@@ -2,7 +2,8 @@ import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testin
 import { Effect, FileSystem } from "effect"
 import path from "node:path"
 import { Global } from "@opencode/util/global"
-import type { TuiInput } from "../../src/app"
+// Loaded with the test file: the whole app takes 20 s on a busy machine, which the file's first test paid of its 30.
+import { run, type TuiInput } from "../../src/app"
 import type { Config } from "../../src/config"
 import { tmpdir } from "./fixture"
 import { createEventStream, createFetch, type FetchHandler } from "./tui-client"
@@ -29,7 +30,6 @@ export async function createAppFixture(
     websocket?: Bun.WebSocketHandler<undefined>
   } = {},
 ) {
-  const { run } = await import("../../src/app")
   const root = await tmpdir()
   for (const [name, theme] of Object.entries(input.themes ?? {}))
     await Bun.write(path.join(root.path, "config", "themes", `${name}.json`), JSON.stringify(theme))
@@ -57,6 +57,7 @@ export async function createAppFixture(
     theme: { name: "opencode-classic", ...base.theme },
   })
   const websocket = input.websocket
+  // Without `idleTimeout: 0` Bun drops a request a test holds longer than 10 s.
   const server = websocket
     ? Bun.serve({
         port: 0,
@@ -64,7 +65,7 @@ export async function createAppFixture(
         fetch: (request, server) => (server.upgrade(request) ? undefined : calls.fetch(request)),
         websocket,
       })
-    : Bun.serve({ port: 0, fetch: (request) => calls.fetch(request) })
+    : Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
   const task = Effect.runPromise(
     run({
       app: { name: "test", version: "test", channel: "test" },
@@ -114,7 +115,8 @@ export async function createAppFixture(
         if (!setup.renderer.isDestroyed) setup.renderer.destroy()
         await task
       } finally {
-        await server.stop()
+        // With its connections: a request a test still holds would keep it open.
+        await server.stop(true)
         await root[Symbol.asyncDispose]()
       }
     },

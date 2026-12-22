@@ -12,6 +12,27 @@ function runPromptQueue(input: Omit<QueueInput, "admit" | "settle"> & Partial<Pi
 }
 
 describe("run runtime queue", () => {
+  test("marks what is typed, not the input given on the command line", async () => {
+    const ui = createFooterApiFixture()
+    const typed: Array<boolean | undefined> = []
+    const task = runPromptQueue({
+      footer: ui.api,
+      initialInput: "from the command line",
+      run: async (input, _signal, admitted) => {
+        typed.push(input.typed)
+        admitted()
+        ui.submit("typed")
+      },
+      // Typed while the first one runs.
+      admit: async (input) => {
+        typed.push(input.typed)
+      },
+      settle: async () => ui.api.close(),
+    })
+    await task
+    expect(typed).toEqual([undefined, true])
+  })
+
   test("ignores empty prompts", async () => {
     const ui = createFooterApiFixture()
     let calls = 0
@@ -175,7 +196,7 @@ describe("run runtime queue", () => {
     ui.submit("/exit", "shell")
     await task
 
-    expect(seen).toEqual([{ text: "/exit", parts: [], mode: "shell" }])
+    expect(seen).toEqual([{ text: "/exit", parts: [], mode: "shell", typed: true }])
     expect(ui.commits).toEqual([])
   })
 
@@ -199,7 +220,7 @@ describe("run runtime queue", () => {
     await task
 
     expect(created).toBe(0)
-    expect(seen).toEqual([{ text: "/new", parts: [], mode: "shell" }])
+    expect(seen).toEqual([{ text: "/new", parts: [], mode: "shell", typed: true }])
     expect(ui.commits).toEqual([])
   })
 

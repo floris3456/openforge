@@ -85,6 +85,7 @@ export const Plugin = define({
                     sessionID: child.id,
                     text: ["You are a subagent spawned by another session.", text].join("\n"),
                     resume: false,
+                    sender: "agent",
                   })
                   const recovery = {
                     kind: "subagent" as const,
@@ -106,6 +107,7 @@ export const Plugin = define({
                   sessionID: input.sessionID,
                   text,
                   delivery: input.delivery,
+                  sender: input.sender,
                 })
               }).pipe(Effect.asVoid),
           })

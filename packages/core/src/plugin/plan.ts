@@ -8,6 +8,7 @@ import { Global } from "@opencode/util/global"
 import { Effect } from "effect"
 import path from "path"
 import { Permission } from "../permission.js"
+import { PermissionRefusal } from "../permission/refusal.js"
 
 const plan = Agent.ID.make("plan")
 
@@ -42,6 +43,8 @@ export const Plugin = define({
       if (event.status !== "error") return Effect.void
       if (event.tool !== "edit" && event.tool !== "write" && event.tool !== "patch") return Effect.void
       if (!(event.error.error instanceof Permission.BlockedError)) return Effect.void
+      // openforge: a rule that says itself what to do instead is not this agent's own.
+      if (PermissionRefusal.hasMessage(event.error.error)) return Effect.void
       event.error = new ToolFailure({
         message: `Cannot use ${event.tool} to modify files outside the Plan directory: ${directory}`,
       })

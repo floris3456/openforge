@@ -76,7 +76,8 @@ export const ToWorkerExtension = Schema.Union([
   Schema.Struct({ type: Schema.Literal("resize"), id: ProcessID, cols: Schema.Int, rows: Schema.Int }),
   /**
    * Watches a file, some entries of a directory, or a directory and everything under it, as the watcher's native
-   * subscription does (`Watcher.Native`). A second watch with the same `id` replaces the first.
+   * subscription does (`Watcher.Native`). A second watch with the same `id` replaces the first. `mark` is the last one
+   * the home was given for it (`watch-marked`).
    */
   Schema.Struct({
     type: Schema.Literal("watch"),
@@ -85,6 +86,7 @@ export const ToWorkerExtension = Schema.Union([
     kind: Schema.Literals(["file", "entries", "directory"]),
     names: Schema.Array(Schema.String),
     ignore: Schema.Array(Schema.String),
+    mark: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literal("unwatch"), id: Schema.String }),
   /** Opens a connection to the terminal program's socket, named `sid` by the home; answered by `x-socket-open`. */
@@ -128,8 +130,24 @@ export type ToWorkerExtension = typeof ToWorkerExtension.Type
 export const FromWorkerExtension = Schema.Union([
   Reply,
   Schema.Struct({ type: Schema.Literal("watched"), id: Schema.String, events: Schema.Array(WatchEvent) }),
-  /** A watch that could not start or stopped working, with the reason. */
-  Schema.Struct({ type: Schema.Literal("watch-failed"), id: Schema.String, message: Schema.String }),
+  /** The watch `id` sees changes from now on; `same` when what it covers stands as its `mark` says. */
+  Schema.Struct({
+    type: Schema.Literal("watch-started"),
+    id: Schema.String,
+    same: Schema.optionalKey(Schema.Boolean),
+  }),
+  /** What the watch `id` covers stands as `mark` says, every change up to it told (`WorkerMarks`). */
+  Schema.Struct({ type: Schema.Literal("watch-marked"), id: Schema.String, mark: Schema.String }),
+  /**
+   * A watch that could not start or stopped working, with the reason; `missing` when its folder isn't there. It has
+   * ended: the home asks for it again.
+   */
+  Schema.Struct({
+    type: Schema.Literal("watch-failed"),
+    id: Schema.String,
+    message: Schema.String,
+    missing: Schema.optionalKey(Schema.Boolean),
+  }),
   Schema.Struct({ type: Schema.Literal("pong"), n: Schema.Number }),
   Schema.Struct({ type: Schema.Literal("x-socket-open"), sid: Schema.String }),
   Schema.Struct({ type: Schema.Literal("x-socket-data"), sid: Schema.String, data: Schema.Uint8ArrayFromBase64 }),
@@ -181,6 +199,8 @@ export const encodeFromWorker = (message: FromWorkerAny | Hello) =>
 export const isExtension = (message: FromWorkerAny): message is FromWorkerExtension =>
   message.type === "x-reply" ||
   message.type === "watched" ||
+  message.type === "watch-started" ||
+  message.type === "watch-marked" ||
   message.type === "watch-failed" ||
   message.type === "pong" ||
   message.type === "x-socket-open" ||

@@ -2,6 +2,7 @@ export * as Speaker from "./speaker"
 
 import { Audio, type AudioSound } from "@opentui/core"
 import { Attention } from "@opencode/schema/attention"
+import { collect } from "@opencode/tui/sound-errors"
 import { SoundOutput } from "@opencode/tui/sound-output"
 import { errorMessage } from "../util/error"
 
@@ -13,40 +14,59 @@ export interface Speaker {
   dispose(): void
 }
 
+/** What of OpenTUI's audio the speaker uses. */
+type Output = Pick<Audio, "isStarted" | "start" | "stop" | "loadSound" | "play" | "dispose"> & {
+  on(event: "error", listener: (error: Error) => void): unknown
+  getStats(): { readonly voicesActive: number } | null
+}
+
 /**
  * `available`: whether this machine has anywhere to play a sound. Without one the audio is never opened: on Linux it
- * would print libasound's errors to the terminal.
+ * would print libasound's errors to the terminal. The tests give their own `create` and `restMs`.
  */
 export function openTui(
-  input: { readonly available: () => boolean } = { available: () => SoundOutput.available() },
+  input: { readonly available?: () => boolean; readonly create?: () => Output; readonly restMs?: number } = {},
 ): Speaker {
-  const state = { audio: undefined as Audio | undefined, error: "" }
+  const available = input.available ?? (() => SoundOutput.available())
+  const create = input.create ?? ((): Output => Audio.create({ autoStart: false }))
+  const state = {
+    audio: undefined as Output | undefined,
+    rest: undefined as ReturnType<typeof SoundOutput.rest> | undefined,
+    error: "",
+  }
   const sounds = new Map<string, AudioSound>()
   const audio = () => {
     if (state.audio !== undefined) return state.audio
-    const created = Audio.create({ autoStart: false })
+    const created = create()
     // Audio says why a call returned null or false only through this event.
     created.on("error", (error: Error) => {
       state.error = error.message
     })
     state.audio = created
+    state.rest = SoundOutput.rest(created, input.restMs)
     return created
   }
   const why = (fallback: string) => (state.error === "" ? fallback : state.error)
   return {
     async play(key, bytes, volume) {
-      if (!input.available()) throw new Error("this machine has no sound device (no PulseAudio server or ALSA card)")
+      if (!available()) throw new Error("this machine has no sound device (no PulseAudio server or ALSA card)")
       const current = audio()
       const known = sounds.get(key)
       const sound = known ?? current.loadSound(await bytes())
       if (sound === null) throw new Error(`the sound could not be decoded (${why("unknown format")})`)
       sounds.set(key, sound)
-      // The device opens with the first sound and stays open; after a failure the next sound tries again.
-      if (!current.isStarted() && !current.start()) throw new Error(`no sound device could be opened (${why("none")})`)
+      // The device opens with a sound and closes once none has played for a while; after a failure the next sound tries
+      // again. What its library says as it opens is part of why, not lines of its own on the terminal.
+      if (!current.isStarted()) {
+        const { value: started, said } = collect(() => current.start())
+        if (!started) throw new Error(`no sound device could be opened (${why("none")})${said && `\n${said}`}`)
+      }
       if (current.play(sound, { volume }) === null)
         throw new Error(`the sound could not be played (${why("no voice")})`)
+      state.rest?.played()
     },
     dispose() {
+      state.rest?.dispose()
       state.audio?.dispose()
       state.audio = undefined
       sounds.clear()

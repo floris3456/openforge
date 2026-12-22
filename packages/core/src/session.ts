@@ -248,9 +248,10 @@ export interface Interface {
     folder: string
     /** false: the enter waits for the person's next message, and the chat answers both at once. */
     resume?: boolean
+    sender?: SessionInbox.Sender
   }) => Effect.Effect<SessionEnter.Entered, NotFoundError | EnterRefusedError>
   /** The person's /leave: goes home, and says so in the chat as the person's message. */
-  readonly leave: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
+  readonly leave: (sessionID: SessionSchema.ID, sender?: SessionInbox.Sender) => Effect.Effect<void, NotFoundError>
   /** Enters a folder on a machine (`inside`) or goes home (undefined), from the Session's next step. */
   readonly setPlace: (input: {
     sessionID: SessionSchema.ID
@@ -276,6 +277,7 @@ export interface Interface {
     agents?: PromptInput.Prompt["agents"]
     skills?: PromptInput.Prompt["skills"]
     delivery?: SessionInbox.Delivery
+    sender?: SessionInbox.Sender
   }) => Effect.Effect<
     void,
     | NotFoundError
@@ -615,17 +617,19 @@ const layer = Layer.effect(
             text: `/enter ${entered.place}\n\n${entered.content}`,
             metadata: { [SessionInbox.PLACE]: { inside: entered.inside } },
             ...(input.resume === false ? { resume: false } : {}),
+            sender: input.sender,
           })
           .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
         return entered
       }),
-      leave: Effect.fn("Session.leave")(function* (sessionID) {
+      leave: Effect.fn("Session.leave")(function* (sessionID, sender) {
         const session = yield* result.get(sessionID)
         yield* result
           .prompt({
             sessionID,
             text: `/leave\n\n${SessionEnter.left(session.location.directory, session.inside)}`,
             ...(session.inside ? { metadata: { [SessionInbox.PLACE]: {} } } : {}),
+            sender,
           })
           .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
       }),

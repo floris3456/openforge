@@ -1,5 +1,6 @@
 import { Instance } from "@opencode/core/instance/service"
 import { Session } from "@opencode/core/session"
+import { SessionSender } from "@opencode/core/session/sender"
 import { SessionStats } from "@opencode/core/session/stats"
 import { SessionTitle } from "@opencode/core/session/title"
 import { SessionTransfer } from "@opencode/core/session/transfer"
@@ -325,6 +326,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               metadata: ctx.payload.metadata,
               delivery: ctx.payload.delivery,
               resume: ctx.payload.resume,
+              sender: ctx.payload.sender,
             })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
@@ -362,6 +364,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               agents: ctx.payload.agents,
               skills: ctx.payload.skills,
               delivery: ctx.payload.delivery,
+              sender: ctx.payload.sender,
             })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
@@ -417,7 +420,11 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               sessionID: ctx.params.sessionID,
               text: ctx.payload.text,
               description: ctx.payload.description,
-              metadata: ctx.payload.metadata,
+              // openforge: none of our interfaces starts a turn with one, so one that does is an API caller's.
+              metadata:
+                ctx.payload.resume === false
+                  ? ctx.payload.metadata
+                  : { ...SessionSender.mark("script"), ...ctx.payload.metadata },
               delivery: ctx.payload.delivery,
               resume: ctx.payload.resume,
             })
@@ -484,7 +491,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.enter",
         Effect.fn(function* (ctx) {
           const data = yield* session
-            .enter({ sessionID: ctx.params.sessionID, folder: ctx.payload.folder, resume: ctx.payload.resume })
+            .enter({
+              sessionID: ctx.params.sessionID,
+              folder: ctx.payload.folder,
+              resume: ctx.payload.resume,
+              sender: ctx.payload.sender,
+            })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Session.EnterRefusedError", (error) =>
@@ -497,7 +509,9 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.leave",
         Effect.fn(function* (ctx) {
-          yield* session.leave(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          yield* session
+            .leave(ctx.params.sessionID, ctx.query.sender)
+            .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           return HttpApiSchema.NoContent.make()
         }),
       )

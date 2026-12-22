@@ -96,11 +96,12 @@ export async function resolveSessionTarget(input: {
 /**
  * openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 10): a chat's place is a home on the service's
  * computer, never a folder on a machine: one started in such a folder starts at the service's home and enters it. It
- * reads the enter with its first prompt.
+ * reads the enter with its first prompt, which says whose turn it is: the enter is the command's own, a `script`'s, and
+ * takes nothing from a person's or an unknown sender's prompt beside it.
  */
 export function enterFolder(client: OpenCodeClient, sessionID: string, folder: string, signal?: AbortSignal) {
   return client.experimental.session
-    .enter({ sessionID, folder, resume: false }, ...requestOptions(signal))
+    .enter({ sessionID, folder, resume: false, sender: "script" }, ...requestOptions(signal))
     .catch((error) => {
       throw new SessionTargetMutationError(error)
     })

@@ -129,13 +129,15 @@ export function GoalDialog(props: {
   const goal = props.goal
   const run = (text: "pause" | "resume" | "clear") => {
     if (text === "clear") props.context.ui.dialog.clear()
-    void props.context.client.session.command({ sessionID: props.sessionID, name: "goal", text }).catch((error) =>
-      props.context.ui.toast.show({
-        title: "Failed to update the goal",
-        message: error instanceof Error ? error.message : String(error),
-        variant: "error",
-      }),
-    )
+    void props.context.client.session
+      .command({ sessionID: props.sessionID, name: "goal", text, sender: "person" })
+      .catch((error) =>
+        props.context.ui.toast.show({
+          title: "Failed to update the goal",
+          message: error instanceof Error ? error.message : String(error),
+          variant: "error",
+        }),
+      )
   }
   const actions = createMemo((): DialogFooterAction[] => {
     const current = goal()

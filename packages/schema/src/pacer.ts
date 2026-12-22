@@ -444,7 +444,8 @@ export const ReviewWaiting = Schema.Struct({
         title: ReviewTask.fields.title,
         parent: ReviewTask.fields.parent,
       }),
-      round: Schema.Finite,
+      /** The round that waits; none for a task whose steps' items wait. */
+      round: Schema.Finite.pipe(optional),
       /** When it started waiting. */
       since: Instant,
       /** Its round's items, and how many of them wait for the person. */

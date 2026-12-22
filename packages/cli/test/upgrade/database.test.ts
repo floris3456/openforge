@@ -1,8 +1,10 @@
 // The rollback copy a release switch makes of the database: taken while the service runs, completed after its stop.
 import { NodeServices } from "@effect/platform-node"
+import { EffectFlock } from "@opencode/util/effect-flock"
+import { Hash } from "@opencode/util/hash"
 import { Database } from "bun:sqlite"
 import { describe, expect } from "bun:test"
-import { Effect, Exit, Scope } from "effect"
+import { Effect, Exit, Fiber, Schedule, Scope } from "effect"
 import { readFileSync } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
@@ -113,6 +115,37 @@ describe("the rollback copy", () => {
       yield* service.end("close")
       expect(rows(test.database)).toHaveLength(102)
       expect(yield* Effect.promise(() => fs.readdir(path.dirname(test.copy)))).toEqual([])
+    }),
+  )
+
+  // The switch lock counts as abandoned once its heartbeat stops for 60 s, and a copy can take longer than that. The copy
+  // stands here, on a pipe nobody has written to yet, until the lock's heartbeat went on beside it.
+  it.live("is made on a thread of its own, so the switch lock's heartbeat goes on meanwhile", () =>
+    Effect.gen(function* () {
+      if (process.platform === "win32") return
+      const test = yield* files
+      const pipe = path.join(test.directory, "pipe")
+      yield* Effect.promise(() => Bun.$`mkfifo ${pipe}`)
+      const locks = path.join(test.directory, "locks")
+      const flock = yield* EffectFlock.Service.pipe(test.provide)
+      // Its heartbeat comes every third of the time it may be old.
+      yield* flock.acquire("copy", locks, { staleMs: 300 })
+      const heartbeat = path.join(locks, `${Hash.fast("copy")}.lock`, "heartbeat")
+      const beat = Effect.promise(async () => (await fs.stat(heartbeat)).mtimeMs)
+      // Ends the copy even when it holds up this thread, on which the test's own timeout runs too.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => Bun.spawn(["sh", "-c", 'sleep 20; : > "$0"', pipe])),
+        (child) => Effect.sync(() => child.kill()),
+      )
+      const copying = yield* ReleaseDatabase.stage(pipe, test.database).pipe(
+        test.provide,
+        Effect.forkChild({ startImmediately: true }),
+      )
+      const before = yield* beat
+      yield* beat.pipe(Effect.repeat({ until: (now) => now > before, schedule: Schedule.spaced("20 millis") }))
+      expect(copying.pollUnsafe()).toBeUndefined()
+      yield* Effect.promise(() => fs.writeFile(pipe, ""))
+      yield* Fiber.join(copying)
     }),
   )
 

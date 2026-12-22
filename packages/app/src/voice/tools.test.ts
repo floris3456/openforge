@@ -56,7 +56,7 @@ function setup(
   const calls = {
     open: [] as string[],
     background: [] as string[],
-    prompts: [] as { sessionID: string; text: string }[],
+    prompts: [] as { sessionID: string; text: string; sender?: string }[],
     switched: [] as unknown[],
   }
 
@@ -96,7 +96,7 @@ function setup(
     },
     data: {
       session: {
-        prompt: async (request: { sessionID: string; text: string }) => calls.prompts.push(request),
+        prompt: async (request: { sessionID: string; text: string; sender?: string }) => calls.prompts.push(request),
       },
     },
   } as unknown as ServerCtx
@@ -289,6 +289,8 @@ describe("send_message", () => {
     expect(parseVoiceDelegation(first.text)).toEqual({ instruction: "Run the tests.", framing: undefined })
     expect(second.text.startsWith(`${continuedHeader}\n`)).toBe(true)
     expect(other.sessionID).toBe("ses_here")
+    // Spoken by the person.
+    expect(voice.calls.prompts.map((prompt) => prompt.sender)).toEqual(["person", "person", "person"])
     expect(other.text.startsWith(`${header}\n`)).toBe(true)
   })
 

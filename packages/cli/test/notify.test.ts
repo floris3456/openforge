@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { writeSync } from "node:fs"
 import { chmod, mkdir, readdir, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Attention } from "@opencode/schema/attention"
@@ -366,6 +367,58 @@ describe("player", () => {
     player.receive(occurrence({ message: "next" }))
     await Bun.sleep(0)
     expect(logged).toEqual(["Sound done did not play: no sound device could be opened"])
+  })
+
+  // Found 2026-12-22: a device left open mixes silence 100 times a second and keeps the sound card on for days.
+  test("the sound device closes once nothing has played for a while, and opens again with the next sound", async () => {
+    const calls: string[] = []
+    const state = { started: false, voices: 0 }
+    const speaker = Speaker.openTui({
+      available: () => true,
+      restMs: 20,
+      create: () => ({
+        on: () => {},
+        loadSound: () => calls.push("load"),
+        isStarted: () => state.started,
+        start: () => (calls.push("start"), (state.started = true)),
+        stop: () => (calls.push("stop"), !(state.started = false)),
+        getStats: () => ({ voicesActive: state.voices }),
+        play: () => (calls.push("play"), (state.voices = 1)),
+        dispose: () => void calls.push("dispose"),
+      }),
+    })
+    const play = () => speaker.play("done", () => Promise.resolve(new Uint8Array()), 0.4)
+    await play()
+    // A sound longer than the wait plays to its end.
+    await Bun.sleep(80)
+    expect(calls).toEqual(["load", "start", "play"])
+    state.voices = 0
+    await Bun.sleep(80)
+    expect(calls).toEqual(["load", "start", "play", "stop"])
+    await play()
+    expect(calls.slice(4)).toEqual(["start", "play"])
+    speaker.dispose()
+    state.voices = 0
+    await Bun.sleep(80)
+    expect(calls.slice(6)).toEqual(["dispose"])
+  })
+
+  test("what the sound device's library prints as it fails to open is in the reason, not on the terminal", async () => {
+    const speaker = Speaker.openTui({
+      available: () => true,
+      create: () => ({
+        on: () => {},
+        loadSound: () => 1,
+        isStarted: () => false,
+        start: () => (writeSync(2, "ALSA lib: the device is busy\n"), false),
+        stop: () => true,
+        getStats: () => null,
+        play: () => null,
+        dispose: () => {},
+      }),
+    })
+    const played = speaker.play("done", () => Promise.resolve(new Uint8Array()), 0.4)
+    await expect(played).rejects.toThrow("no sound device could be opened (none)\nALSA lib: the device is busy")
   })
 
   // Found 2026-11-08 in the owner's devbox-theorysnap container: opening the audio with no sound server or card printed

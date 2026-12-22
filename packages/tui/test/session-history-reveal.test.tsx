@@ -81,7 +81,9 @@ test.each([100, 48].flatMap((width) => [false, true].map((child) => ({ width, ch
       await setup.waitForVisualIdle({ quietFrames: 3 })
       const recorder = new TestRecorder(setup.renderer)
       recorder.rec()
-      for (let step = 0; step < 200 && !setup.captureCharFrame().includes("Turn 39 answer"); step++) {
+      // By time, not steps: at the top of what is loaded a step takes no time, and the older page comes when it does.
+      const deadline = Date.now() + 20_000
+      while (Date.now() < deadline && !setup.captureCharFrame().includes("Turn 39 answer")) {
         await setup.mockMouse.scroll(30, 10, "up")
         await setup.renderOnce()
       }

@@ -36,6 +36,7 @@ export const Plugin = define({
               sessionID: input.sessionID,
               text: append(PROMPT_INITIALIZE.replace("${path}", location.project.directory), input.prompt.text),
               delivery: input.delivery,
+              sender: input.sender,
             })
             .pipe(Effect.asVoid),
       })
@@ -49,6 +50,7 @@ export const Plugin = define({
               sessionID: input.sessionID,
               text: append(PROMPT_REVIEW.replace("${path}", location.project.directory), input.prompt.text),
               delivery: input.delivery,
+              sender: input.sender,
             })
             .pipe(Effect.asVoid),
       })
@@ -96,6 +98,7 @@ export const Plugin = define({
                   .join("\n")
                   .trim(),
                 delivery: input.delivery,
+                sender: input.sender,
               })
             }).pipe(Effect.asVoid),
         })

@@ -268,10 +268,16 @@ describe("tool calls' times", () => {
     }),
   )
 
-  it.live("a call's command goes with it, cut to its first characters", () =>
+  // CPP names a chained command by the command in it that took the time, which often stands past the first 500
+  // characters: of the shell calls of a minute or more on 21 and 22 Dec 2026, two in three were longer.
+  it.live("a call's command goes with it whole, a very long one cut with a mark", () =>
     Effect.sync(() => {
       expect(PacerCalls.commandOf({ command: "bin/cargo test -p cpa-pacer" })).toBe("bin/cargo test -p cpa-pacer")
-      expect(PacerCalls.commandOf({ command: "x".repeat(900) })).toHaveLength(PacerCalls.COMMAND)
+      const chained = `git commit -qm "${"x".repeat(5_000)}"; python3 run.py`
+      expect(PacerCalls.commandOf({ command: chained })).toBe(chained)
+      const cut = PacerCalls.commandOf({ command: "x".repeat(PacerCalls.COMMAND + 1) })
+      expect(cut).toHaveLength(PacerCalls.COMMAND)
+      expect(cut?.endsWith("x…")).toBe(true)
       expect(PacerCalls.commandOf({ path: "README.md" })).toBeUndefined()
     }),
   )

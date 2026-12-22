@@ -278,7 +278,7 @@ it.effect("repairs nested Code Mode calls against the Code Mode input schema", (
         type: "tool-call",
         id: "call-codemode-dynamic",
         name: "execute",
-        input: { code: 'return await tools.inspect({ count: "3", detail: "true", extra: true })' },
+        input: { code: 'return await tools.inspect({ count: "3", detail: "true" })' },
       },
     })
     const direct = yield* registry.snapshot(undefined, { tools: { direct: new Set(["inspect"]) } })
@@ -292,6 +292,102 @@ it.effect("repairs nested Code Mode calls against the Code Mode input schema", (
       },
     })
     expect(executed).toEqual([{ count: 3, detail: true }, { count: 4 }])
+  }),
+)
+
+// openforge: a program's call says what it wants; a field left out without a word made it do something else.
+it.effect("leaves a field the tool doesn't have in a program's call for the refusal, and repairs the rest", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const registry = yield* Tool.Service
+    const executed: unknown[] = []
+    yield* plugins.activate([{ ...ToolInputRepairPlugin.Plugin, revision: "1" }])
+    const record = (input: unknown) => Effect.sync(() => executed.push(input)).pipe(Effect.as({ content: "ok" }))
+    yield* registry.transform((draft) => {
+      draft.add({
+        name: "crop",
+        options: { namespace: "example" },
+        description: "Crop",
+        input: Schema.Struct({
+          count: Schema.Int,
+          note: Schema.optionalKey(Schema.String),
+          box: Schema.optionalKey(Schema.Struct({ x: Schema.Int })),
+          marks: Schema.optionalKey(Schema.Array(Schema.Struct({ y: Schema.Int }))),
+        }),
+        execute: record,
+      })
+      draft.add({
+        name: "closed",
+        options: { namespace: "example" },
+        description: "A JSON Schema, as an MCP server's",
+        input: { type: "object", properties: { count: { type: "integer" } }, additionalProperties: false },
+        execute: record,
+      })
+      draft.add({
+        name: "none",
+        options: { namespace: "example" },
+        description: "Takes nothing",
+        input: Schema.Struct({}),
+        execute: record,
+      })
+      draft.add({
+        name: "place",
+        description: "A field only its direct form has",
+        input: Schema.Struct({ command: Schema.String, background: Schema.optionalKey(Schema.Boolean) }),
+        options: { codemode: { input: Schema.Struct({ command: Schema.String }) } },
+        execute: record,
+      })
+    })
+    const snapshot = yield* registry.snapshot()
+    const said = (call: string) =>
+      snapshot
+        .execute({
+          ...identity,
+          call: {
+            type: "tool-call",
+            id: "call-unknown-field",
+            name: "execute",
+            input: { code: `try { return await tools.${call} } catch (error) { return error.message }` },
+          },
+        })
+        .pipe(Effect.map((result) => (result.content[0]?.type === "text" ? result.content[0].text : "")))
+
+    const crop = "Its fields are `count`, `note`, `box` and `marks`."
+    expect(yield* said("example.crop({ count: 1, scale: 2 })")).toBe(
+      `example_crop did not run: it has no field \`scale\`. ${crop}`,
+    )
+    expect(yield* said('example.crop({ count: "1", note: null, box: \'{"x":"2"}\', scale: 2, turn: null })')).toBe(
+      `example_crop did not run: it has no fields \`scale\` and \`turn\`. ${crop}`,
+    )
+    expect(yield* said('example.closed({ count: "1", scale: 2 })')).toBe(
+      "example_closed did not run: it has no field `scale`. Its only field is `count`.",
+    )
+    expect(yield* said("example.none({ scale: 2 })")).toBe("example_none did not run: it takes no fields, not `scale`.")
+    expect(yield* said('place({ command: "ls", background: true })')).toBe(
+      "place did not run: it has no field `background`. Its only field is `command`.",
+    )
+    // A field of a field is refused as well, told with its path and the signature.
+    for (const [call, at] of [
+      ['example.crop({ count: "1", box: { x: "2", scale: 2 } })', "box.scale"],
+      ["example.crop({ count: 1, marks: [{ y: 1 }, { y: 2, scale: 2 }] })", "marks[1].scale"],
+    ] as const) {
+      const nested = yield* said(call)
+      expect(nested).toContain(`- ${at}: Unknown field`)
+      expect(nested).toContain("Call it as tools.example.crop(")
+    }
+    expect(executed).toEqual([])
+
+    expect(
+      yield* said('example.crop({ count: "1", note: null, box: \'{"x":"2"}\', marks: { y: "3" }, scale: undefined })'),
+    ).toBe("ok")
+    expect(executed).toEqual([{ count: 1, box: { x: 2 }, marks: [{ y: 3 }] }])
+
+    // The model's own call of such a tool, outside a program, still runs without the field.
+    yield* snapshot.execute({
+      ...identity,
+      call: { type: "tool-call", id: "call-direct", name: "example.crop", input: { count: "4", scale: 2 } },
+    })
+    expect(executed.slice(1)).toEqual([{ count: 4 }])
   }),
 )
 

@@ -656,6 +656,7 @@ const EndpointSessionPrompt = (raw: RawClient["server.session"]) => (input: Sess
         metadata: input["metadata"],
         delivery: input["delivery"],
         resume: input["resume"],
+        sender: input["sender"],
       },
     }).pipe(
       Effect.mapError(mapClientError),
@@ -676,6 +677,7 @@ const EndpointSessionCommand = (raw: RawClient["server.session"]) => (input: Ses
         skills: input["skills"],
         pastes: input["pastes"],
         delivery: input["delivery"],
+        sender: input["sender"],
       },
     }).pipe(Effect.mapError(mapClientError)),
   )
@@ -967,7 +969,7 @@ const EndpointExperimentalSessionEnter = (raw: RawClient["server.session"]) => (
   preserveEffect<ExperimentalSessionEnterOutput>()(
     raw["session.enter"]({
       params: { sessionID: input["sessionID"] },
-      payload: { folder: input["folder"], resume: input["resume"] },
+      payload: { folder: input["folder"], resume: input["resume"], sender: input["sender"] },
     }).pipe(
       Effect.mapError(mapClientError),
       Effect.map((value) => value.data),
@@ -976,7 +978,9 @@ const EndpointExperimentalSessionEnter = (raw: RawClient["server.session"]) => (
 
 const EndpointExperimentalSessionLeave = (raw: RawClient["server.session"]) => (input: ExperimentalSessionLeaveInput) =>
   preserveEffect<ExperimentalSessionLeaveOutput>()(
-    raw["session.leave"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["session.leave"]({ params: { sessionID: input["sessionID"] }, query: { sender: input["sender"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
   )
 
 const EndpointExperimentalSessionWait = (raw: RawClient["server.session"]) => (input: ExperimentalSessionWaitInput) =>

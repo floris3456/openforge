@@ -58,7 +58,7 @@ for (const size of [undefined, "full"] as const) {
       const frame = await app.waitForFrame((frame) => frame.includes("DIALOG BODY"))
       const shown = frame.includes("Not saved: the server said no")
         ? frame
-        : await app.waitForFrame((frame) => frame.includes("Not saved: the server said no"), { maxPasses: 30 })
+        : await app.waitForFrame((frame) => frame.includes("Not saved: the server said no"))
       // Drawn once, in the top-right corner, over the dialog's dimmed backdrop.
       expect(shown.split("Not saved: the server said no").length).toBe(2)
       expect(shown.split("\n").findIndex((row) => row.includes("Not saved"))).toBeLessThan(4)

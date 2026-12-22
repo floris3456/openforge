@@ -1847,6 +1847,66 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
     }),
   )
 
+  // Workspace spec `docs/specs/ping-patterns.md`: who sent a turn is told in a header (`SessionSender`). Its mark on a
+  // stored message reaches no request's body, or it would cost a running chat its cache and its reasoning.
+  it.live("who sent each turn changes a header only: the bytes are those of a chat where nobody says", () =>
+    Effect.gen(function* () {
+      const model = ref("claude-opus-5-6", "cliproxypacer")
+      const marked = yield* setup({ model })
+      const plain = yield* setup({ model })
+      yield* SubscriptionRef.set(catalogRef, catalogOf(true, ["auto", "cold", "before-cold", "start"]))
+      const key = modelOf("claude-opus-5-6", "cliproxypacer").route.providerMetadataKey ?? "anthropic"
+      const turn = (text: string, sender?: "person" | "script" | "agent") =>
+        Effect.forEach([marked, plain], (h) =>
+          h.llm
+            .push(
+              TestLLM.stop(
+                LLMEvent.reasoningStart({ id: "r" }),
+                LLMEvent.reasoningDelta({ id: "r", text: "Hm." }),
+                LLMEvent.reasoningEnd({ id: "r", providerMetadata: { [key]: { signature: `proof ${text}` } } }),
+                LLMEvent.textStart({ id: "t" }),
+                LLMEvent.textDelta({ id: "t", text: "Yes." }),
+                LLMEvent.textEnd({ id: "t" }),
+              ),
+            )
+            .pipe(
+              Effect.andThen(
+                h.session.prompt({
+                  sessionID: h.sessionID,
+                  text,
+                  resume: false,
+                  ...(h === marked && sender ? { sender } : {}),
+                }),
+              ),
+              Effect.andThen(h.session.resume(h.sessionID)),
+            ),
+        )
+      // A chat from before messages were marked goes on, by a person, a script, an agent and an older client.
+      yield* turn("one")
+      yield* turn("two", "person")
+      yield* marked.tools((editor) => editor.add(extra()))
+      yield* turn("three", "script")
+      yield* turn("four", "agent")
+      yield* turn("five")
+      yield* turn("six", "person")
+      const of = (h: Harness) =>
+        marked.requests().filter((request) => request.headers?.["x-opencode-session-id"] === h.sessionID)
+      const sent = yield* Effect.forEach(of(marked), wire)
+      expect(of(marked).map((request) => request.headers?.["X-Pacer-Sender"])).toEqual([
+        undefined,
+        "person",
+        "script",
+        "agent",
+        undefined,
+        "person",
+      ])
+      appendOnly(sent)
+      expect(sent).toEqual(yield* Effect.forEach(of(plain), wire))
+      expect(placed(sent.at(-1)!)).toEqual(["+extra: An extra tool"])
+      expect(JSON.stringify(sent.at(-1))).toContain("proof five")
+    }),
+  )
+
   it.live("a server that keeps no starts yet costs no chat its start, nor does its first one that does", () =>
     Effect.gen(function* () {
       const h = yield* setup({ model: ref("claude-opus-5-6", "cliproxypacer") })

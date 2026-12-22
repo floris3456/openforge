@@ -94,13 +94,16 @@ export const make = (
     { readonly model: string; readonly input: ReadonlyArray<unknown>; readonly instructions?: string },
     AIError
   > = OpenResponses.lowerConversation,
+  /** openforge: `place` keeps the tool changes the model takes where the conversation has them. */
+  options: { readonly place?: boolean } = {},
 ): CompactOperation =>
-  Effect.fn("ResponsesCompaction.execute")(function* (request, executor, options) {
+  Effect.fn("ResponsesCompaction.execute")(function* (request, executor, send) {
     const route = request.model.route
     // The standalone compaction endpoint rejects effort updates (`configuration_update`). Every tool goes in
     // top-level `tools`: after compacting a history whose tools were only in `additional_tools`, small models lost
     // track of them more often.
-    const folded = foldToolUpdates(stripEffortUpdates(request))
+    const stripped = stripEffortUpdates(request)
+    const folded = options.place ? stripped : foldToolUpdates(stripped)
     // The system prompt leads `input` as a developer message, as every step's request does, so `/compact` reads the
     // prefix those requests cached.
     const native = yield* lowerConversation(folded, adapter)
@@ -142,7 +145,7 @@ export const make = (
     const response = yield* RequestExecutor.withTimeout(
       RequestExecutor.withTls(executor.execute, request.http?.tls),
       request.timeout,
-    )(post, RequestExecutor.withFetch(request.fetch, options?.http))
+    )(post, RequestExecutor.withFetch(request.fetch, send?.http))
     const text = yield* RequestExecutor.responseText(response)
     const invalid = (message: string, cause?: unknown) =>
       new AIError({

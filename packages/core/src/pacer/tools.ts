@@ -32,7 +32,7 @@ import { PacerPins } from "./pins.js"
 // each chat's own list of their definitions, the memory tools with them while the chat has memory, and their calls.
 // CPP keeps a chat's copy frozen while its prompt cache is warm and makes a new one only where the cache is lost
 // anyway, so a list is read again only at those points: the chat's first request, at each of its cold points (after
-// its compaction, once its cache went cold, …: where its start is recorded anew, as `SessionPromptStart.cold` decides
+// its compaction, once its cache went cold, …: where its start is recorded anew, as `SessionPromptStart.point` decides
 // them and `SessionContext` tells this module), when its model or agent changes, and when a model answer's
 // `X-Pacer-Tools` names another version. No event of the chat's is listened to for that: this node is built under
 // whichever Location boots first, and the bus hands it only that Location's events (a chat deleted in another one
@@ -231,7 +231,7 @@ export interface Interface {
   /** A model answer's `X-Pacer-Tools`: another version than the held one is read at the chat's next step. */
   readonly seen: (sessionID: SessionID, version: string | undefined) => void
   /**
-   * The chat's step is at a cold point, where its start is recorded anew (`SessionPromptStart.cold`): the list it holds
+   * The chat's step is at a cold point, where its start is recorded anew, or its cache went cold (`SessionPromptStart.Point`): the list it holds
    * is read again by that step's first read, so what the step records is what CPP offers now.
    */
   readonly cold: (sessionID: SessionID) => void
@@ -247,7 +247,9 @@ export interface Interface {
    */
   readonly reviewItem: (input: ReviewItemInput) => Effect.Effect<ReviewItem, PacerHttp.Error>
   /** A file CPP holds, by its SHA-256: `GET /pacer/v1/files/{sha256}`, its bytes and type. */
-  readonly download: (sha256: string) => Effect.Effect<{ readonly bytes: Uint8Array; readonly mime: string }, PacerHttp.Error>
+  readonly download: (
+    sha256: string,
+  ) => Effect.Effect<{ readonly bytes: Uint8Array; readonly mime: string }, PacerHttp.Error>
   /** The tools the current endpoint's lists named, with their meta; empty without an endpoint. */
   readonly known: () => Effect.Effect<Known>
   readonly knownChanges: () => Stream.Stream<Known>
@@ -257,11 +259,7 @@ export interface Interface {
    * What the chat holds, its instructions among it; undefined while it holds none, or, with `agent` or `project`, none
    * read for that agent or that project's headers. Never reads from CPP.
    */
-  readonly held: (
-    sessionID: SessionID,
-    agent?: string,
-    project?: Readonly<Record<string, string>>,
-  ) => List | undefined
+  readonly held: (sessionID: SessionID, agent?: string, project?: Readonly<Record<string, string>>) => List | undefined
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerTools") {}
@@ -703,7 +701,11 @@ export const layer = Layer.effect(
             ReviewItem,
             {
               failover: true,
-              headers: PacerHeaders.chat({ sessionID: input.sessionID, parentID: input.parentID, project: input.project }),
+              headers: PacerHeaders.chat({
+                sessionID: input.sessionID,
+                parentID: input.parentID,
+                project: input.project,
+              }),
             },
           )
           .pipe(Effect.map((answer) => answer.body)),

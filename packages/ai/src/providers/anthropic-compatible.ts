@@ -27,7 +27,7 @@ export type Settings = ProviderPackage.Settings &
     readonly provider?: string
   }
 
-const compatibleRoute = AnthropicMessages.route.with({ id: "anthropic-compatible-messages", provider: id })
+const compatibleRoute = AnthropicMessages.route.with({ id: AnthropicMessages.COMPATIBLE, provider: id })
 export const routes = [compatibleRoute]
 
 const auth = (input: ProviderAuthOption<"optional">) => AuthOptions.apiKey(input, [], Auth.header("x-api-key"))

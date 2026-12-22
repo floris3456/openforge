@@ -8,7 +8,8 @@ import type { Content } from "@opencode/schema/tool"
 // missed the cache from the first cut picture on (a 189k-token miss on 20 Dec 2026). Here a chat's pictures are cut
 // only at its cold points, where its cache is gone anyway (`SessionPromptStart`: its first step, after a compaction,
 // after its cache went cold), and the cut is kept until the next one. While warm, a picture goes only once the request
-// would be over its provider's published limits. Chats with optimized images use `ImageBudget`, which never cuts.
+// would be over its provider's published limits; a chat that keeps its start until a compaction (a tied model) compacts
+// there instead, and a cold return cuts none of its pictures. Chats with optimized images use `ImageBudget`, which never cuts.
 
 const MiB = 1024 * 1024
 

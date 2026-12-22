@@ -83,8 +83,11 @@ export type Options = {
   readonly id?: string
 }
 
-const HEADER =
-  "While this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:"
+// A chat on a model whose reasoning is tied to the start keeps it until a compaction, any other until its cache is cold.
+const HEADERS: ReadonlyArray<string | undefined> = [
+  "While this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:",
+  "This chat's system prompt and tool list stay as they were sent until it is compacted; these changes apply from now on:",
+]
 const PART = "(The agent's prompt|Part \\d+ of the system prompt)"
 const HEADINGS = {
   partDiff: new RegExp(`^${PART} changed; the new passages apply from now on\\. Here's the diff:$`),
@@ -93,8 +96,9 @@ const HEADINGS = {
   partAdded: new RegExp(`^${PART} is new, and applies from now on:$`),
   toolChanged: /^The tool (.+) changed; its calls follow this from now on:$/,
   toolRemoved: /^The tool (.+) is gone: its calls answer that it is unavailable\.$/,
-  toolAdded:
-    /^A new tool, (.+), comes with this chat's next cold point \(such as a compaction\); until then it is in no list you have\.$/,
+  toolAdded: /^A new tool, (.+), can be called from now on\.$/,
+  toolComing:
+    /^A new tool, (.+), comes with this chat's next (?:cold point \(such as a compaction\)|compaction); until then it is in no list you have\.$/,
   fileDiff: /^The instructions from (.+) changed\. Here's the diff:$/,
   fileRemoved: /^The instructions from (.+) no longer apply\.$/,
   fileAdded: /^New instructions apply from:$/,
@@ -193,7 +197,7 @@ export function counts(change: Change) {
 /** What the heading adds about how the change came, empty for a change within it. */
 export function stateLabel(change: Change) {
   if (change.kind === "tool")
-    return { changed: "", added: "new", removed: "gone", rewritten: "", coming: "comes with the next cold point" }[
+    return { changed: "", added: "new", removed: "gone", rewritten: "", coming: "comes with the next compaction" }[
       change.state
     ]
   return { changed: "", added: "new", removed: "no longer applies", rewritten: "its whole new text", coming: "" }[
@@ -311,7 +315,7 @@ function read(text: string, options: Options): Notice | undefined {
     .replace(/^<system-reminder>\s*/, "")
     .replace(/\s*<\/system-reminder>$/, "")
     .split("\n")
-  const kind = lines[0] === HEADER ? "prompt" : "instructions"
+  const kind = HEADERS.includes(lines[0]) ? "prompt" : "instructions"
   const starts = lines.flatMap((line, index) =>
     (index === 0 || lines[index - 1] === "") && headingOf(line) !== undefined ? [index] : [],
   )
@@ -368,7 +372,8 @@ function change(block: ReadonlyArray<string>, context: Context) {
     return { change: made({ ...fileOf(match[1]!), state: "removed", lines: [] }), rest: body }
   const tool = { kind: "tool" as const, subject: match[1]! }
   if (heading === "toolRemoved") return { change: made({ ...tool, state: "removed", lines: [] }), rest: body }
-  if (heading === "toolAdded") return { change: made({ ...tool, state: "coming", lines: [] }), rest: body }
+  if (heading === "toolAdded") return { change: made({ ...tool, state: "added", lines: [] }), rest: body }
+  if (heading === "toolComing") return { change: made({ ...tool, state: "coming", lines: [] }), rest: body }
   return toolChange(tool, body, context.tools?.[match[1]!])
 }
 

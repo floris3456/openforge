@@ -17,6 +17,7 @@ import { SessionMessage } from "./message.js"
 import { SessionMessageUpdater } from "./message-updater.js"
 import { SessionInbox } from "./inbox.js"
 import { InstructionState } from "./instruction-state.js"
+import { PromptStartHistory } from "./prompt-start-history.js"
 import { ImageBank } from "../image/bank.js"
 import { SessionBlob } from "./blob.js"
 import { SessionInboxTable, SessionMessageTable, SessionPartTable, SessionTable, type SessionPartData } from "./sql.js"
@@ -347,6 +348,12 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     )
   }
   if (copiedSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, copiedSeq)
+  // openforge: with a recorded start its parent keeps, the fork goes on from it, its instructions with it.
+  if (
+    copiedSeq !== undefined &&
+    (yield* PromptStartHistory.fork(db, event.data.parentID, event.data.sessionID, copiedSeq))
+  )
+    return
   if (event.data.instructions)
     yield* InstructionState.initialize(db, event.data.sessionID, event.durable.seq, event.data.instructions)
 })
@@ -1223,6 +1230,7 @@ export const layer = Layer.effectDiscard(
           .get()
           .pipe(Effect.orDie)
         if (!boundary) return yield* Effect.die(new Error(`Revert boundary message not found: ${event.data.to}`))
+        const told = yield* PromptStartHistory.told(db, event.data.sessionID, boundary.seq)
         yield* db
           .delete(SessionMessageTable)
           .where(
@@ -1241,7 +1249,13 @@ export const layer = Layer.effectDiscard(
           .run()
           .pipe(Effect.orDie)
         yield* setSession(db, event.data.sessionID, { revert: null, time_updated: event.created })
-        yield* InstructionState.rewind(db, event.data.sessionID, boundary.seq)
+        // openforge: a chat that keeps its start keeps its instructions' baseline, and is told again what went.
+        if (told) yield* PromptStartHistory.retell(db, event.data.sessionID)
+        yield* (
+          (yield* PromptStartHistory.kept(db, event.data.sessionID))
+            ? InstructionState.rewindTo
+            : InstructionState.rewind
+        )(db, event.data.sessionID, boundary.seq)
         yield* SessionBlob.releaseFrom(db, event.data.sessionID, boundary.seq)
       }),
     )

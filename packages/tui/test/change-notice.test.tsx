@@ -81,7 +81,7 @@ async function render(input: { verbosity: "low" | "medium" | "high"; width: numb
     {
       id: "notice-prompt",
       type: "synthetic",
-      description: "What changed in the chat's prompt, from its next cold point",
+      description: "What changed in the chat's prompt",
       text: reminder,
       metadata: { promptStart: true, tools: { read: { description: "Reads a file.", fields: ["path", "limit"] } } },
       reminder: true,

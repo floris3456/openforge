@@ -417,6 +417,7 @@ const layer = Layer.effect(
           tools: loaded.tools,
           initial: loaded.initial,
           messages: loaded.messages,
+          shares: loaded.shares,
         })
         const prepared = yield* context.request
           .primary({
@@ -452,9 +453,20 @@ const layer = Layer.effect(
               responded: prepared.responded,
               reached: prepared.reached,
               refused: prepared.refused,
+              toolsRefused: prepared.toolsRefused,
+              crowded: prepared.crowded,
               executeTool: prepared.executeTool,
             })),
           )
+        // openforge: a chat that keeps its start compacts where its pictures would have to be cut (`ImageCut`), as one
+        // with optimized images does; without a summary the step goes out with the cut, as any other chat's does.
+        if (prepared.crowded && !finish) {
+          const compacted = yield* compaction.compact({ reason: "auto", context: loaded, estimate, images: true })
+          if (compacted.status === "completed") {
+            assistantMessageID = SessionMessage.ID.create()
+            continue
+          }
+        }
         const activeCwd = yield* cwd.current(sessionID)
         const endsTurnTool =
           (yield* flags.enabled("codemode_agents")) &&

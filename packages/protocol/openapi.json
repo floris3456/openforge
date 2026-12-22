@@ -33861,7 +33861,7 @@
                   "maximum": 9007199254740991
                 }
               },
-              "required": ["task", "round", "since", "items", "waiting"],
+              "required": ["task", "since", "items", "waiting"],
               "additionalProperties": false
             }
           }

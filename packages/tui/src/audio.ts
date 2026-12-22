@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises"
 import { SoundOutput } from "./sound-output"
 
 let audio: Audio | null | undefined
+let rest: ReturnType<typeof SoundOutput.rest> | undefined
 const sounds = new Map<string, Promise<AudioSound | null>>()
 
 function getAudio() {
@@ -18,6 +19,7 @@ function getAudio() {
       console.debug("tui audio error", { error, context })
     })
     audio = next
+    rest = SoundOutput.rest(next)
     return next
   } catch (error) {
     console.debug("failed to create tui audio", { error })
@@ -45,10 +47,14 @@ export function play(sound: AudioSound, options?: AudioPlayOptions) {
   const current = getAudio()
   if (!current) return null
   if (!current.isStarted() && !current.start()) return null
-  return current.play(sound, options)
+  const voice = current.play(sound, options)
+  rest?.played()
+  return voice
 }
 
 export function dispose() {
+  rest?.dispose()
+  rest = undefined
   audio?.dispose()
   audio = undefined
   sounds.clear()

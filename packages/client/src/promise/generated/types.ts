@@ -520,7 +520,7 @@ export type PacerReviewKnown = {
 export type PacerReviewWaiting = {
   items: Array<{
     task: { id: string; title: string; parent?: { id: string; title: string } }
-    round: number
+    round?: number
     since: number
     items: number
     waiting: number

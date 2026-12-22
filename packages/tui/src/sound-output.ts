@@ -34,6 +34,36 @@ export function available(probe: Probe = system()) {
   return probe.list("/dev/snd").some((name) => name.startsWith("pcm"))
 }
 
+/** How long the sound device stays open after a sound: sounds close together share one opening. */
+export const REST_MS = 10_000
+
+/**
+ * Closes `audio`'s device once nothing has played for `ms`; the sounds it loaded stay. An open one mixes silence 100
+ * times a second and keeps the sound server and the card awake, for days in a TUI or a notification player. `played` is
+ * called after each sound, `dispose` when the audio goes.
+ */
+export function rest(
+  audio: {
+    isStarted(): boolean
+    stop(): boolean
+    getStats(): { readonly voicesActive: number } | null
+  },
+  ms = REST_MS,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const dispose = () => clearTimeout(timer)
+  const played = () => {
+    dispose()
+    timer = setTimeout(() => {
+      if (!audio.isStarted()) return
+      if ((audio.getStats()?.voicesActive ?? 0) > 0) return played()
+      audio.stop()
+    }, ms)
+    timer.unref()
+  }
+  return { played, dispose }
+}
+
 function system(): Probe {
   return {
     platform: process.platform,

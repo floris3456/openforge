@@ -16,8 +16,9 @@ export default Runtime.handler(
       baseUrl: server.endpoint.url,
       headers: Service.headers(server.endpoint),
     })
-    yield* waitForPlugins(client, here())
-    const response = yield* Effect.promise(() => client.model.list({ location: { directory: here() } }))
+    const directory = yield* here(server)
+    yield* waitForPlugins(client, directory)
+    const response = yield* Effect.promise(() => client.model.list({ location: { directory } }))
     const models = response.data
       .map((model) => `${model.providerID}/${model.id}`)
       .toSorted((a, b) => a.localeCompare(b))

@@ -5,6 +5,7 @@ import { ServerConnection } from "../../services/server-connection"
 import { Config } from "../../config"
 import { resolve } from "@opencode/tui/config"
 import { Global } from "@opencode/util/global"
+import { here } from "../../util/here"
 
 export default Runtime.handler(Commands.commands.mini, (input) =>
   Effect.gen(function* () {
@@ -13,6 +14,7 @@ export default Runtime.handler(Commands.commands.mini, (input) =>
     const server = yield* ServerConnection.resolve({
       mismatch: "replace",
     })
+    const directory = yield* here(server)
     const config = yield* Config.Service
     const global = yield* Global.Service
     const resolved = resolve(yield* config.get(), { terminalSuspend: process.platform !== "win32" })
@@ -23,6 +25,7 @@ export default Runtime.handler(Commands.commands.mini, (input) =>
       runMini({
         server: {
           endpoint: server.endpoint,
+          directory,
           reconnect: service ? (signal) => runServicePromise(service.reconnect(), { signal }) : undefined,
         },
         continue: input.continue,

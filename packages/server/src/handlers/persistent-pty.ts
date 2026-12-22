@@ -67,6 +67,7 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("machine.list", () => machine.list())
         .handle("machine.add", (ctx) => machine.add(ctx.payload))
         .handle("machine.command", (ctx) => machine.command(ctx.payload))
+        .handle("machine.worker", (ctx) => machine.worker(ctx.params.name, ctx.query.service))
         .handle("machine.remove", (ctx) => machine.remove(ctx.params.name))
         .handle("push.get", () => push.get())
         .handle("push.device.register", (ctx) => push.register(ctx.params.deviceID, ctx.payload))

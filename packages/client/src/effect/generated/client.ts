@@ -349,6 +349,8 @@ import type {
   ExperimentalMachineAddOutput,
   ExperimentalMachineCommandInput,
   ExperimentalMachineCommandOutput,
+  ExperimentalMachineWorkerInput,
+  ExperimentalMachineWorkerOutput,
   ExperimentalMachineRemoveInput,
   ExperimentalMachineRemoveOutput,
   ExperimentalPushGetOutput,
@@ -2301,6 +2303,15 @@ const EndpointExperimentalMachineCommand =
       ),
     )
 
+const EndpointExperimentalMachineWorker =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalMachineWorkerInput) =>
+    preserveEffect<ExperimentalMachineWorkerOutput>()(
+      raw["machine.worker"]({ params: { name: input["name"] }, query: { service: input["service"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalMachineRemove =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalMachineRemoveInput) =>
     preserveEffect<ExperimentalMachineRemoveOutput>()(
@@ -2508,6 +2519,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     list: EndpointExperimentalMachineList(raw),
     add: EndpointExperimentalMachineAdd(raw),
     command: EndpointExperimentalMachineCommand(raw),
+    worker: EndpointExperimentalMachineWorker(raw),
     remove: EndpointExperimentalMachineRemove(raw),
   },
   push: {

@@ -8,14 +8,14 @@ import { handlePromptErrors, openUrl, prompt, requireInteractive } from "../../.
 import { errorMessage } from "../../../util/error"
 import { answerForm, secret } from "./form"
 import {
-  createClient,
+  connect,
   connectMethods,
   loadIntegrations,
-  location,
   request,
   resolveIntegration,
   resolveMethod,
   type ConnectMethod,
+  type Location,
 } from "./shared"
 
 const integrationPriority = new Map([
@@ -47,29 +47,35 @@ const login = Effect.fn("cli.auth.login.run")(function* (input: {
   if (!input.target)
     yield* requireInteractive("Pass an integration ID or name when running without an interactive terminal")
   intro("Connect an integration")
-  const client = yield* createClient()
-  const integration = yield* findIntegration(client, input.target)
+  const { client, location } = yield* connect()
+  const integration = yield* findIntegration(client, location, input.target)
   const methods = connectMethods(integration)
   if (methods.length === 0) yield* Effect.fail(new Error(`${integration.name} has no interactive login methods`))
   const method = yield* chooseMethod(methods, input.method)
   const answer = yield* answerForm(method.type === "command" ? undefined : method.form, input.answer)
-  yield* authenticate(client, integration, method, answer)
+  yield* authenticate(client, location, integration, method, answer)
   outro("Done")
 })
 
-const findIntegration = Effect.fn("cli.auth.login.integration")(function* (client: OpenCodeClient, target?: string) {
+const findIntegration = Effect.fn("cli.auth.login.integration")(function* (
+  client: OpenCodeClient,
+  location: Location,
+  target?: string,
+) {
   if (target && URL.canParse(target)) {
     const protocol = new URL(target).protocol
     if (protocol === "http:" || protocol === "https:") {
       const progress = spinner()
       progress.start("Discovering authentication provider...")
-      yield* request((signal) => client.experimental.integration.wellknown.add({ url: target, location }, { signal })).pipe(
+      yield* request((signal) =>
+        client.experimental.integration.wellknown.add({ url: target, location }, { signal }),
+      ).pipe(
         Effect.tap(() => Effect.sync(() => progress.stop("Authentication provider discovered"))),
         Effect.tapCause(() => Effect.sync(() => progress.stop("Discovery failed", 1))),
       )
     }
   }
-  const integrations = yield* loadIntegrations(client)
+  const integrations = yield* loadIntegrations(client, location)
   if (target) return yield* resolveIntegration(integrations, target)
   const choices = loginChoices(integrations)
   if (choices.length === 0) return yield* Effect.fail(new Error("No authentication integrations are available"))
@@ -125,18 +131,20 @@ const chooseMethod = Effect.fn("cli.auth.login.method")(function* (methods: Conn
 
 const authenticate = Effect.fn("cli.auth.login.authenticate")(function* (
   client: OpenCodeClient,
+  location: Location,
   integration: IntegrationInfo,
   method: ConnectMethod,
   answer?: FormAnswer,
 ) {
-  if (method.type === "key") return yield* keyLogin(client, integration, method, answer)
-  if (method.type === "command") return yield* commandLogin(client, integration, method)
-  if (method.type === "external") return yield* externalLogin(client, integration, method, answer)
-  return yield* oauthLogin(client, integration, method, answer)
+  if (method.type === "key") return yield* keyLogin(client, location, integration, method, answer)
+  if (method.type === "command") return yield* commandLogin(client, location, integration, method)
+  if (method.type === "external") return yield* externalLogin(client, location, integration, method, answer)
+  return yield* oauthLogin(client, location, integration, method, answer)
 })
 
 const externalLogin = Effect.fn("cli.auth.login.external")(function* (
   client: OpenCodeClient,
+  location: Location,
   integration: IntegrationInfo,
   method: Extract<ConnectMethod, { type: "external" }>,
   answer?: FormAnswer,
@@ -156,6 +164,7 @@ const externalLogin = Effect.fn("cli.auth.login.external")(function* (
 
 const keyLogin = Effect.fn("cli.auth.login.key")(function* (
   client: OpenCodeClient,
+  location: Location,
   integration: IntegrationInfo,
   method: Extract<ConnectMethod, { type: "key" }>,
   answer?: FormAnswer,
@@ -173,6 +182,7 @@ const keyLogin = Effect.fn("cli.auth.login.key")(function* (
 
 export const oauthLogin = Effect.fn("cli.auth.login.oauth")(function* (
   client: OpenCodeClient,
+  location: Location,
   integration: IntegrationInfo,
   method: Extract<ConnectMethod, { type: "oauth" }>,
   answer?: FormAnswer,
@@ -222,12 +232,12 @@ export const oauthLogin = Effect.fn("cli.auth.login.oauth")(function* (
   // Clack's spinner captures Ctrl+C and exits the process directly, which would skip the finalizer that
   // cancels the attempt. Waits that can last minutes use plain log lines so Ctrl+C interrupts normally.
   log.step("Waiting for authorization...")
-  const wait = waitForOAuth(client, integration.id, attempt.attemptID)
+  const wait = waitForOAuth(client, location, integration.id, attempt.attemptID)
   const status =
     attempt.paste && process.stdin.isTTY && process.stdout.isTTY
       ? yield* Effect.raceFirst(
           wait,
-          pasteRedirect(client, integration.id, attempt.attemptID).pipe(Effect.andThen(Effect.never)),
+          pasteRedirect(client, location, integration.id, attempt.attemptID).pipe(Effect.andThen(Effect.never)),
         )
       : yield* wait
   if (status.status === "complete") {
@@ -240,6 +250,7 @@ export const oauthLogin = Effect.fn("cli.auth.login.oauth")(function* (
 
 const commandLogin = Effect.fn("cli.auth.login.command")(function* (
   client: OpenCodeClient,
+  location: Location,
   integration: IntegrationInfo,
   method: Extract<ConnectMethod, { type: "command" }>,
 ) {
@@ -264,7 +275,7 @@ const commandLogin = Effect.fn("cli.auth.login.command")(function* (
   // The status message accumulates the command's stderr; print each completed line once.
   let printed = 0
   log.step("Waiting for authentication command...")
-  const status = yield* waitForCommand(client, integration.id, started.data.attemptID, (message) => {
+  const status = yield* waitForCommand(client, location, integration.id, started.data.attemptID, (message) => {
     const end = message.lastIndexOf("\n") + 1
     if (end <= printed) return
     const output = message.slice(printed, end).trim()
@@ -282,6 +293,7 @@ const commandLogin = Effect.fn("cli.auth.login.command")(function* (
 // Hands the redirect URL to the attempt, which still settles through its status; a rejected paste asks again.
 const pasteRedirect = Effect.fn("cli.auth.login.oauth.paste")(function* (
   client: OpenCodeClient,
+  location: Location,
   integrationID: string,
   attemptID: string,
 ) {
@@ -305,6 +317,7 @@ const pasteRedirect = Effect.fn("cli.auth.login.oauth.paste")(function* (
 
 const waitForOAuth = Effect.fn("cli.auth.login.oauth.wait")(function* (
   client: OpenCodeClient,
+  location: Location,
   integrationID: string,
   attemptID: string,
 ) {
@@ -319,6 +332,7 @@ const waitForOAuth = Effect.fn("cli.auth.login.oauth.wait")(function* (
 
 const waitForCommand = Effect.fn("cli.auth.login.command.wait")(function* (
   client: OpenCodeClient,
+  location: Location,
   integrationID: string,
   attemptID: string,
   update: (message: string) => void,

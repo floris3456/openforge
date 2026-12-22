@@ -11,6 +11,8 @@ import { Env } from "./env"
 export type MiniCommandInput = {
   server: {
     endpoint: Endpoint
+    /** The folder new sessions start in, as the server names it; this process's own without one. */
+    directory?: string
     reconnect?: (signal: AbortSignal) => Promise<Endpoint>
   }
   continue?: boolean
@@ -52,7 +54,7 @@ export async function runMini(input: MiniCommandInput) {
           resolve: (client) =>
             resolveSessionTarget({
               client,
-              location: { directory },
+              location: { directory: input.server.directory ?? directory },
               continue: input.continue,
               session: input.session,
               fork: input.fork,
@@ -113,7 +115,7 @@ export async function runMini(input: MiniCommandInput) {
         .runMiniFrontend({
           host: createMiniHost({ terminal, directory, paths: input.paths }),
           sdk,
-          directory,
+          directory: input.server.directory ?? directory,
           target: resolveTarget,
           reconnect: connection.reconnect,
           onEvent: connection.resender.observe,

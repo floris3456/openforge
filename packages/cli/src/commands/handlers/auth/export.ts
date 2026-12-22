@@ -2,16 +2,18 @@ import { EOL } from "node:os"
 import { Effect, Option } from "effect"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
-import { createClient, loadIntegrations, request, resolveIntegration } from "./shared"
+import { connect, loadIntegrations, request, resolveIntegration } from "./shared"
 import { errorMessage } from "../../../util/error"
 
 export default Runtime.handler(
   Commands.commands.auth.commands.export,
   Effect.fn("cli.auth.export")(
     function* (input) {
-      const client = yield* createClient()
+      const { client, location } = yield* connect()
       const target = Option.getOrUndefined(input.target)
-      const integrationID = target ? (yield* resolveIntegration(yield* loadIntegrations(client), target)).id : undefined
+      const integrationID = target
+        ? (yield* resolveIntegration(yield* loadIntegrations(client, location), target)).id
+        : undefined
       const credentials = (yield* request((signal) => client.credential.list({ signal }))).filter(
         (credential) => !integrationID || credential.integrationID === integrationID,
       )

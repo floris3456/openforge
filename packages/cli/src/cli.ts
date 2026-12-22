@@ -18,6 +18,7 @@ import { Heap } from "./heap"
 import { CpuProfile } from "./cpu-profile"
 import { ShutdownDeadline } from "./shutdown-deadline"
 import { FileLog } from "./file-log"
+import { PlainError } from "./util/error"
 
 // Keep requests to the local service off any proxy. Bun reads lowercase `no_proxy` alone whenever it is set, so both
 // spellings get the same merged list.
@@ -236,7 +237,7 @@ Effect.gen(function* () {
       usage =
         process.argv[2] === "cpp" && CliError.isCliError(error) && error._tag === "ShowHelp" && error.errors.length > 0
       if (!getErrorReported(error)) return
-      process.stderr.write(Cause.pretty(cause) + "\n")
+      process.stderr.write((error instanceof PlainError ? error.message : Cause.pretty(cause)) + "\n")
     }),
   ),
   NodeRuntime.runMain({

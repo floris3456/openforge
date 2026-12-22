@@ -32,11 +32,8 @@ export default Runtime.handler(
       baseUrl: server.endpoint.url,
       headers: Service.headers(server.endpoint),
     })
-    const location = yield* Effect.promise(() =>
-      client.location.get({
-        location: { directory: here(path.resolve(Option.getOrElse(input.directory, () => process.cwd()))) },
-      }),
-    )
+    const directory = yield* here(server, path.resolve(Option.getOrElse(input.directory, () => process.cwd())))
+    const location = yield* Effect.promise(() => client.location.get({ location: { directory } }))
     const response = yield* Effect.promise(() =>
       fetch(new URL("/api/experimental/session/import", server.endpoint.url), {
         method: "POST",

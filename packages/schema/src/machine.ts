@@ -69,6 +69,13 @@ export const CommandPayload = Schema.Struct({
 export type CommandPayload = typeof CommandPayload.Type
 export type Info = typeof Info.Type
 
+/** The worker daemon that serves a machine reached by a command. */
+export const Worker = Schema.Struct({
+  /** Which daemon it is: each has its own, and leaves it in a record on its machine. */
+  instance: Schema.String,
+}).annotate({ identifier: "Machine.Worker" })
+export type Worker = typeof Worker.Type
+
 /** A URL the machine's worker can dial this server at. */
 export const Reach = Schema.Struct({
   type: Schema.Literal("url"),

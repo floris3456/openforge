@@ -71,6 +71,7 @@ const layer = (
     Machines.node.replace(Layer.mock(Machines.Service, { list: () => Effect.succeed(list()) })),
     MachineCommand.node.replace(
       Layer.mock(MachineCommand.Service, {
+        service: "test",
         get: (id) => (commanded.includes(id) ? ["ssh", id] : undefined),
         state: () => undefined,
         send: () => false,

@@ -26,8 +26,9 @@ export default Runtime.handler(
         ? requested
         : yield* Effect.gen(function* () {
             intro("Export session", { output: process.stderr })
+            const directory = yield* here(server)
             const location = yield* Effect.tryPromise({
-              try: () => client.location.get({ location: { directory: here() } }),
+              try: () => client.location.get({ location: { directory } }),
               catch: (cause) => cause,
             })
             const page = yield* Effect.tryPromise({

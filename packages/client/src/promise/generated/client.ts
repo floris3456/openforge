@@ -355,6 +355,8 @@ import type {
   ExperimentalMachineAddOutput,
   ExperimentalMachineCommandInput,
   ExperimentalMachineCommandOutput,
+  ExperimentalMachineWorkerInput,
+  ExperimentalMachineWorkerOutput,
   ExperimentalMachineRemoveInput,
   ExperimentalMachineRemoveOutput,
   ExperimentalPushGetOutput,
@@ -2480,6 +2482,18 @@ export function make(options: ClientOptions) {
               body: { name: input["name"], command: input["command"] },
               successStatus: 200,
               declaredStatuses: [400, 401, 403],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        worker: (input: ExperimentalMachineWorkerInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalMachineWorkerOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/machine/${encodeURIComponent(input.name)}/worker`,
+              query: { service: input["service"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 404, 503],
               empty: false,
             },
             requestOptions,

@@ -17,6 +17,7 @@ import { WorkerFiles } from "./files.js"
 import { WorkerFrames } from "./frames.js"
 import { WorkerPaths } from "./paths.js"
 import { WorkerPty } from "./pty.js"
+import { WorkerRecord } from "./record.js"
 
 // The daemon a machine runs for a service elsewhere. It stays small, as the tool runner does: plain Node, no Effect and
 // no schemas, with what only some links need (terminals, recursive watches, globs) loaded the first time one asks.
@@ -74,6 +75,8 @@ export interface Link {
 }
 
 export interface Interface {
+  /** openforge: which daemon this is, as its hello says. */
+  readonly instance: Instance
   /** Serves a new link, replacing the current one, and says hello on it. */
   readonly connect: (link: Link) => {
     readonly receive: (message: ToWorkerAny) => void
@@ -636,6 +639,7 @@ export const make = (
   }
 
   return {
+    instance,
     connect: (next) => {
       const previous = link
       link = next
@@ -708,6 +712,18 @@ export const main = async (input: {
       if (worker.idle()) timer = setTimeout(() => finish(0), IDLE_EXIT)
     },
   })
+  // openforge: before the first link, so a CLI the service has told of this daemon finds its record.
+  const left = input.machine
+    ? attempt(() =>
+        WorkerRecord.write(input.version, {
+          service: input.service,
+          machine: input.machine!,
+          instance: worker.instance,
+        }),
+      )
+    : undefined
+  if (left instanceof Error)
+    process.stderr.write(`${new Date().toISOString()} no record of this machine's name was left: ${left.message}\n`)
   fs.rmSync(paths.socket, { force: true })
   const server = net.createServer((socket) => serveSocket(worker, socket))
   await new Promise<void>((resolve, reject) => {

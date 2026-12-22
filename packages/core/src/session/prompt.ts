@@ -215,8 +215,7 @@ const arriveImages = Effect.fnUntraced(function* (
     images.map((image) => ({
       data: Buffer.from(image.file.data, "base64"),
       mime: image.file.mime,
-      name:
-        image.file.name ?? (image.file.source.type === "uri" ? path.basename(image.file.source.uri) : "pasted image"),
+      name: image.file.name ?? (image.file.source.type === "uri" ? path.basename(image.file.source.uri) : "pasted image"),
     })),
   )
   const byIndex = new Map(images.map((image, position) => [image.index, arrived[position]]))

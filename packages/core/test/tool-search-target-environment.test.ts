@@ -72,7 +72,9 @@ describe("search tools", () => {
           ] as const) {
             const result = yield* execute(registry, name, input)
             expect(result.status).toBe("error")
-            expect(result.error?.message).toBe("Search is not available on elsewhere yet.")
+            expect(result.error?.message).toBe(
+              "Search is not available on elsewhere yet: run a search command there with the shell tool.",
+            )
           }
         }).pipe(
           Effect.provide(

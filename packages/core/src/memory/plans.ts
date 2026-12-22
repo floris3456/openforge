@@ -152,13 +152,13 @@ export const node = makeLocationNode({
 })
 
 /**
- * Whether the tools recorded at the chat's latest cold point hold `task` and whether they hold `execute` (Code Mode's
+ * Whether the tools recorded at the chat's latest cold point, with what its tool messages changed since, hold `task` and whether they hold `execute` (Code Mode's
  * tool, whose catalog decides whether `task` runs in it); undefined when none are recorded. One lookup, which reads the
  * recorded definitions in the database without decoding them here.
  */
 const recorded = Effect.fnUntraced(function* (db: Db, sessionID: SessionSchema.ID) {
   const holds = (name: string) =>
-    sql<number>`exists (select 1 from ${PromptToolsTable}, json_each(${PromptToolsTable.value}) where ${PromptToolsTable.hash} = ${PromptStartTable.tools} and json_extract(json_each.value, '$.name') = ${name})`
+    sql<number>`exists (select 1 from ${PromptToolsTable}, json_each(${PromptToolsTable.value}) where ${PromptToolsTable.hash} = case when ${PromptStartTable.marks} is null then ${PromptStartTable.tools} else ${PromptStartTable.told_tools} end and json_extract(json_each.value, '$.name') = ${name})`
   const row = yield* db
     .select({ task: holds("task"), execute: holds("execute") })
     .from(PromptStartTable)

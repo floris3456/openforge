@@ -2,7 +2,8 @@ import { describe, expect } from "bun:test"
 import { AIError, HttpContext, LanguageModel, type LLMRequest, Media, Message, SystemPart } from "@opencode/ai/effect"
 import { classifyProviderFailure } from "@opencode/ai/route"
 import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
-import { TestLLM } from "@opencode/ai/testing"
+import { AnthropicCompatible, OpenAICompatibleResponses } from "@opencode/ai/providers"
+import { compileRequest, TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
@@ -35,6 +36,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionProjector } from "@opencode/core/session/projector"
+import { SessionMessage } from "@opencode/core/session/message"
 import { SessionPromptStart } from "@opencode/core/session/prompt-start"
 import { PromptStartTable, PromptSystemTable, PromptToolsTable } from "@opencode/core/session/prompt-start.sql"
 import { SessionRunCoordinator } from "@opencode/core/session/run-coordinator"
@@ -68,9 +70,9 @@ const configs = Effect.runSync(Layer.build(Config.testLayer()).pipe(Effect.scope
 const config = Context.get(configs, Config.Test)
 const warmth = Context.get(Effect.runSync(Layer.build(PacerWarmth.layer).pipe(Effect.scoped)), PacerWarmth.Service)
 /** CPP's catalog with or without `pacer.freeze_prompt` off. */
-const catalogOf = (freezePrompt: boolean): PacerModels.Catalog => ({
+const catalogOf = (freezePrompt: boolean, compactTokens: ReadonlyArray<string> = ["auto"]): PacerModels.Catalog => ({
   at: 0,
-  pacer: { compactTokens: ["auto"], webTools: false, freezePrompt },
+  pacer: { compactTokens, webTools: false, freezePrompt },
   models: [],
 })
 
@@ -90,23 +92,23 @@ const testLLM = Layer.unwrap(
 
 /** The model's compaction point, as CLIProxyPacer's capabilities give it; a test moves it between steps. */
 const point: { compact?: number } = {}
+/** The route a model's chats take: Claude's and the Responses one CLIProxyPacer serves GPT and Gemini on. */
+const modelOf = (id: string, provider: string) => {
+  const config = { baseURL: "https://test.invalid/v1", apiKey: "test", provider }
+  if (/^claude-\w+-\d/.test(id)) return AnthropicCompatible.configure(config).model(id)
+  if (/^(gpt|gemini)-/.test(id)) return OpenAICompatibleResponses.configure(config).model(id)
+  return LanguageModel.make({ id, provider, route: OpenAIChat.route })
+}
 // The chat's own model, as `switchModel` sets it.
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: (session) =>
     Effect.succeed(
-      SessionRunnerModel.resolved(
-        LanguageModel.make({
-          id: session.model?.id ?? "fake-model",
-          provider: session.model?.providerID ?? "fake",
-          route: OpenAIChat.route,
-        }),
-        {
-          capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
-          cost: [],
-          limit: { context: 200_000, output: 32_000, ...point },
-        },
-      ),
+      SessionRunnerModel.resolved(modelOf(session.model?.id ?? "fake-model", session.model?.providerID ?? "fake"), {
+        capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+        cost: [],
+        limit: { context: 200_000, output: 32_000, ...point },
+      }),
     ),
 })
 const none = { load: () => Effect.succeed(Instructions.empty) }
@@ -1315,7 +1317,9 @@ describe("SessionPromptStart: a chat's pictures", () => {
 
   it.effect("at a cold point the oldest go down to 15 MiB, and the cut then holds while warm", () =>
     Effect.gen(function* () {
-      const h = yield* setup({ model: astra })
+      const h = yield* setup({
+        model: Model.Ref.make({ providerID: Provider.ID.make("openai"), id: Model.ID.make("gpt-6.1") }),
+      })
       yield* h.hook(pictures)
       for (const n of [1, 2, 3]) yield* h.prompt(`picture ${n}`)
       // The provider's cache time passes: a cold point, where a cut costs nothing.
@@ -1342,6 +1346,458 @@ describe("SessionPromptStart: a chat's pictures", () => {
       yield* h.hook(pictures)
       for (const n of [1, 2, 3]) yield* h.prompt(`picture ${n}`)
       expect(h.requests().map(removed)).toEqual([0, 0, 2])
+    }),
+  )
+})
+
+// The owner, 2026-12-22 (spec frozen-prefix): Claude from 5.1, GPT from 6.2 and Gemini tie a chat's reasoning to its
+// start, so such a chat keeps it until it is compacted, and what changed reaches it at the end.
+describe("SessionPromptStart: a chat on a tied model keeps its start until it is compacted", () => {
+  const ref = (id: string, providerID = "fake") =>
+    Model.Ref.make({ providerID: Provider.ID.make(providerID), id: Model.ID.make(id) })
+  const opus = ref("claude-opus-5-6")
+  const sonnet = ref("claude-sonnet-5-6")
+  const sol = ref("gpt-6.2-sol")
+  const neon = ref("gemini-4-neon-xhigh")
+  const until =
+    "This chat's system prompt and tool list stay as they were sent until it is compacted; these changes apply from now on:"
+  type Harness = Effect.Success<ReturnType<typeof setup>>
+
+  /** A request as its provider gets it, its newest cache markers aside: what comes before the messages, and those. */
+  const wire = Effect.fnUntraced(function* (request: LLMRequest | undefined) {
+    if (!request) throw new Error("no such request")
+    const body = JSON.parse(
+      JSON.stringify((yield* compileRequest(request)).body, (key, value) =>
+        key === "cache_control" || key === "prompt_cache_breakpoint" ? undefined : value,
+      ),
+    )
+    const { messages, input, system, instructions, tools } = body
+    return {
+      start: JSON.stringify({ system, instructions, tools }),
+      tools: (tools ?? []).map((tool: any) => tool.name) as string[],
+      sent: (messages ?? input) as any[],
+    }
+  })
+  type Wire = Effect.Success<ReturnType<typeof wire>>
+  /** Every request begins with the one before, byte for byte. */
+  const appendOnly = (requests: ReadonlyArray<Wire>) => {
+    for (const [index, next] of requests.slice(1).entries()) {
+      const before = requests[index]!
+      expect(next.start).toBe(before.start)
+      expect(JSON.stringify(next.sent.slice(0, before.sent.length))).toBe(JSON.stringify(before.sent))
+    }
+  }
+  const all = (h: Harness) => Effect.forEach(h.requests(), wire)
+  /** The definitions and names a request's tool messages bring, in order. */
+  const placed = (request: Wire) =>
+    request.sent.flatMap((item) => {
+      if (item.type === "additional_tools") return item.tools.map((tool: any) => `+${tool.name}: ${tool.description}`)
+      if (item.role !== "system" || !Array.isArray(item.content)) return []
+      return item.content.flatMap((block: any) =>
+        block.type === "tool_addition"
+          ? [`+${block.tool.definition.name}: ${block.tool.definition.description}`]
+          : block.type === "tool_removal"
+            ? [`-${block.tool.name}`]
+            : [],
+      )
+    })
+  const cold = TestClock.adjust("10 minutes")
+  /** A prompt the model answers, by which its step's messages stay where they were sent. */
+  const ask = (h: Harness, text: string) =>
+    h.llm.push(TestLLM.text(`Re: ${text}`, `re-${text}`)).pipe(Effect.andThen(h.prompt(text)))
+  const file = { text: "Use tabs." }
+  const agentsFile = Instructions.make({
+    key: Instructions.Key.make("project/agents.md"),
+    codec: Schema.toCodecJson(Schema.String),
+    read: Effect.sync(() => file.text),
+    render: {
+      initial: (text) => `Instructions from AGENTS.md:\n${text}`,
+      changed: (_previous, text) => `Instructions from AGENTS.md are now:\n${text}`,
+    },
+  })
+  const withFile = <A, E, R>(test: Effect.Effect<A, E, R>) =>
+    Effect.sync(() => {
+      file.text = "Use tabs."
+      sources.discovery = agentsFile
+    }).pipe(Effect.andThen(test), Effect.ensuring(Effect.sync(() => (sources.discovery = Instructions.empty))))
+
+  for (const [model, sibling] of [
+    [opus, sonnet],
+    [sol, ref("gpt-6.3-astra")],
+  ] as const)
+    it.effect(`${model.id}: each request begins with the one before, over every kind of change, warm and cold`, () =>
+      withFile(
+        Effect.gen(function* () {
+          const h = yield* setup({ model })
+          const release = { line: "Line of release one." }
+          yield* h.hook((event) => {
+            event.system.push(SystemPart.make(release.line))
+          })
+          yield* ask(h, "one")
+          yield* h.prompted(BASE.replace("Work carefully.", "Work very carefully."))
+          yield* cold
+          yield* ask(h, "two")
+          file.text = "Use spaces."
+          yield* cold
+          yield* ask(h, "three")
+          yield* h.tools((editor) => editor.add(extra()))
+          yield* cold
+          yield* h.llm.push(TestLLM.toolCall("call-1", "extra", { value: "x" }), TestLLM.text("Ran.", "ran"))
+          yield* h.prompt("four")
+          yield* h.tools((editor) => editor.update("extra", (tool) => (tool.description = "An extra tool, louder")))
+          yield* ask(h, "five")
+          yield* h.tools((editor) => editor.update("echo", (tool) => (tool.description = "Echo text, loudly")))
+          yield* cold
+          yield* ask(h, "six")
+          yield* h.tools((editor) => editor.remove("extra"))
+          yield* h.llm.push(TestLLM.toolCall("call-2", "extra", { value: "y" }), TestLLM.text("Gone.", "gone"))
+          yield* h.prompt("seven")
+          release.line = "Line of release two."
+          yield* h.session.switchModel({ sessionID: h.sessionID, model: sibling })
+          yield* ask(h, "eight")
+          yield* cold
+          yield* h.session.switchModel({ sessionID: h.sessionID, model })
+          yield* ask(h, "nine")
+          const requests = yield* all(h)
+          expect(requests).toHaveLength(11)
+          appendOnly(requests)
+          const last = requests.at(-1)!
+          expect(last.tools).toEqual(["echo", "execute"])
+          expect(placed(last)).toEqual([
+            "+extra: An extra tool",
+            "+extra: An extra tool, louder",
+            "+echo: Echo text, loudly",
+            ...(model === opus ? ["-extra"] : []),
+          ])
+          const text = JSON.stringify(last.sent)
+          expect(text).toContain("+Work very carefully.")
+          expect(text).toContain("Instructions from AGENTS.md are now:\\nUse spaces.")
+          expect(text).toContain("Line of release two.")
+          expect(text).toContain("is currently available. Please use a tool from the available tool list")
+          // One message a change: the file's own update, and a reminder for each of the others.
+          const reminders = yield* h.reminders()
+          expect(reminders).toHaveLength(6)
+          for (const reminder of reminders) expect(reminder).toStartWith(until)
+          expect(reminders[1]).toBe(`${until}\n\nA new tool, extra, can be called from now on.`)
+          expect(text).not.toContain("cold point")
+        }),
+      ),
+    )
+
+  it.effect("runs a tool added mid-chat at that very step", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: opus })
+      yield* ask(h, "one")
+      yield* h.tools((editor) => editor.add(extra()))
+      yield* h.llm.push(TestLLM.toolCall("call-1", "extra", { value: "x" }), TestLLM.text("Ran.", "ran"))
+      yield* h.prompt("two")
+      const requests = yield* all(h)
+      appendOnly(requests)
+      const result = requests[2]!.sent.flatMap((item) => (Array.isArray(item.content) ? item.content : []))
+      expect(JSON.stringify(result.filter((block: any) => block.type === "tool_result"))).toContain("extra")
+      expect(placed(requests[1]!)).toEqual(["+extra: An extra tool"])
+    }),
+  )
+
+  it.effect("takes the changes into its start at a compaction, with no tool message left", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: opus })
+      yield* ask(h, "one")
+      yield* h.prompted("Be brief.")
+      yield* h.tools((editor) => editor.add(extra()))
+      yield* h.llm.push(TestLLM.text("Two.", "two"))
+      yield* cold
+      yield* h.prompt("two")
+      yield* h.compact
+      yield* ask(h, "three")
+      const requests = yield* all(h)
+      // The summary's request sends the chat as its steps do.
+      appendOnly(requests.slice(0, 3))
+      const last = requests.at(-1)!
+      expect(last.tools).toEqual(["echo", "extra", "execute"])
+      expect(last.start).toContain("Be brief.")
+      expect(placed(last)).toEqual([])
+      expect(yield* h.reminders()).toHaveLength(1)
+    }),
+  )
+
+  for (const point of [
+    {
+      name: "a switch of agent",
+      model: opus,
+      act: (h: Harness) => h.session.switchAgent({ sessionID: h.sessionID, agent: Agent.ID.make("plan") }),
+      holds: "You are the plan agent.",
+    },
+    {
+      name: "a switch to another maker's model",
+      model: opus,
+      act: (h: Harness) => h.session.switchModel({ sessionID: h.sessionID, model: sol }),
+      holds: undefined,
+    },
+    {
+      name: "a switch to a model that is not tied",
+      model: sol,
+      act: (h: Harness) => h.session.switchModel({ sessionID: h.sessionID, model: ref("gpt-6.1") }),
+      holds: undefined,
+    },
+  ])
+    it.effect(`records its start anew after ${point.name}, the tools in it`, () =>
+      Effect.gen(function* () {
+        const h = yield* setup({ model: point.model })
+        yield* ask(h, "one")
+        yield* h.tools((editor) => editor.add(extra()))
+        yield* ask(h, "two")
+        yield* point.act(h)
+        yield* ask(h, "three")
+        const last = (yield* all(h)).at(-1)!
+        expect(last.tools).toEqual(["echo", "extra", "execute"])
+        expect(placed(last)).toEqual([])
+        if (point.holds) expect(last.start).toContain(point.holds)
+        // Back on the first model, whose start went with the switch.
+        yield* h.session.switchModel({ sessionID: h.sessionID, model: point.model })
+        yield* ask(h, "four")
+        const back = (yield* all(h)).at(-1)!
+        expect(back.tools).toEqual(["echo", "extra", "execute"])
+        expect(placed(back)).toEqual([])
+      }),
+    )
+
+  it.effect("gives any number of changes in one message, none when they cancel out", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: opus })
+      yield* ask(h, "one")
+      yield* h.tools((editor) => editor.add(extra()))
+      yield* h.tools((editor) => editor.remove("extra"))
+      yield* h.prompted("Be brief.")
+      yield* h.prompted(BASE)
+      yield* cold
+      yield* ask(h, "two")
+      expect(yield* h.reminders()).toEqual([])
+      yield* h.tools((editor) => editor.add(extra()))
+      yield* h.tools((editor) => editor.update("echo", (tool) => (tool.description = "Echo text, loudly")))
+      yield* h.prompted("Be brief.")
+      yield* ask(h, "three")
+      yield* ask(h, "four")
+      expect(yield* h.reminders()).toHaveLength(1)
+      const requests = yield* all(h)
+      appendOnly(requests)
+      expect(placed(requests.at(-1)!)).toEqual(["+echo: Echo text, loudly", "+extra: An extra tool"])
+    }),
+  )
+
+  it.effect("tells a change again after a revert past it, and keeps what came before", () =>
+    withFile(
+      Effect.gen(function* () {
+        const h = yield* setup({ model: opus })
+        yield* ask(h, "one")
+        file.text = "Use spaces."
+        yield* h.prompted("Be brief.")
+        yield* ask(h, "two")
+        const kept = yield* all(h)
+        const prompt = SessionMessage.ID.create()
+        file.text = "Use neither."
+        yield* h.tools((editor) => editor.add(extra()))
+        yield* h.llm.push(TestLLM.text("Three.", "three"))
+        yield* h.session.prompt({ sessionID: h.sessionID, id: prompt, text: "three", resume: false })
+        yield* h.session.resume(h.sessionID)
+        yield* h.session.revert.stage({ sessionID: h.sessionID, messageID: prompt })
+        yield* h.session.revert.commit(h.sessionID)
+        yield* ask(h, "three again")
+        const last = (yield* all(h)).at(-1)!
+        appendOnly([...kept, last])
+        expect(placed(last)).toEqual(["+extra: An extra tool"])
+        const text = JSON.stringify(last.sent)
+        expect(text.split("Use spaces.").length - 1).toBe(1)
+        expect(text.split("Use neither.").length - 1).toBe(1)
+        expect(text.split("from now on it is:\\nBe brief.").length - 1).toBe(1)
+      }),
+    ),
+  )
+
+  it.effect("gives a fork its parent's start, and tells it what changed since", () =>
+    withFile(
+      Effect.gen(function* () {
+        const h = yield* setup({ model: opus })
+        yield* ask(h, "one")
+        file.text = "Use spaces."
+        yield* h.tools((editor) => editor.add(extra()))
+        yield* ask(h, "two")
+        const fork = yield* h.session.fork({ sessionID: h.sessionID })
+        yield* h.prompted("Be brief.")
+        yield* cold
+        yield* h.llm.push(TestLLM.text("Three.", "three"), TestLLM.text("Two again.", "two-again"))
+        yield* h.session.prompt({ sessionID: fork.id, text: "three", resume: false })
+        yield* h.session.resume(fork.id)
+        const requests = yield* all(h)
+        expect(requests).toHaveLength(3)
+        appendOnly(requests)
+        expect(placed(requests[2]!)).toEqual(["+extra: An extra tool"])
+        expect(JSON.stringify(requests[2]!.sent)).toContain("Be brief.")
+        // One from before the changes has none of them, and is told of them all.
+        const first = (yield* h.session.messages({ sessionID: h.sessionID, order: "asc" })).filter(
+          (message) => message.type === "user",
+        )[1]!
+        const early = yield* h.session.fork({ sessionID: h.sessionID, before: first.id })
+        yield* h.session.prompt({ sessionID: early.id, text: "two, differently", resume: false })
+        yield* h.session.resume(early.id)
+        const last = (yield* all(h)).at(-1)!
+        expect(last.start).toBe(requests[0]!.start)
+        expect(placed(last)).toEqual(["+extra: An extra tool"])
+      }),
+    ),
+  )
+
+  it.effect("goes on when the provider refuses a tool message: once anew, with the tools in its start", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: opus })
+      yield* ask(h, "one")
+      yield* h.tools((editor) => editor.add(extra()))
+      yield* h.llm.push(
+        Stream.fail(refusal({ error: { type: "invalid_request_error", message: "messages.2: unexpected role" } })),
+        TestLLM.text("Two.", "two"),
+      )
+      yield* h.prompt("two")
+      yield* ask(h, "three")
+      const requests = yield* all(h)
+      expect(requests).toHaveLength(4)
+      expect(placed(requests[1]!)).toEqual(["+extra: An extra tool"])
+      expect(requests[2]!.tools).toEqual(["echo", "extra", "execute"])
+      expect(placed(requests[2]!)).toEqual([])
+      appendOnly(requests.slice(2))
+    }),
+  )
+
+  it.effect("keeps a tool denied meanwhile, says nothing of it, and denies its calls", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: opus })
+      yield* ask(h, "one")
+      yield* h.session.setPermissions({
+        sessionID: h.sessionID,
+        permissions: [{ action: "echo", resource: "*", effect: "deny" }],
+      })
+      yield* h.llm.push(TestLLM.toolCall("call-1", "echo", { text: "hi" }), TestLLM.text("done", "text-done"))
+      yield* h.prompt("two")
+      const requests = yield* all(h)
+      appendOnly(requests)
+      expect(placed(requests.at(-1)!)).toEqual([])
+      expect(yield* h.reminders()).toEqual([])
+      expect(JSON.stringify(requests.at(-1)!.sent)).toContain("Permission denied: echo")
+    }),
+  )
+
+  it.effect("on Gemini a new tool waits for the compaction, as its message says", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: neon })
+      yield* ask(h, "one")
+      yield* h.tools((editor) => editor.add(extra()))
+      yield* h.llm.push(TestLLM.text("Two.", "two"))
+      yield* cold
+      yield* h.prompt("two")
+      expect(yield* h.reminders()).toEqual([
+        `${until}\n\nA new tool, extra, comes with this chat's next compaction; until then it is in no list you have.`,
+      ])
+      const before = yield* all(h)
+      appendOnly(before)
+      expect(before[1]!.tools).toEqual(["echo", "execute"])
+      expect(placed(before[1]!)).toEqual([])
+      yield* h.compact
+      yield* ask(h, "three")
+      expect((yield* all(h)).at(-1)!.tools).toEqual(["echo", "extra", "execute"])
+    }),
+  )
+
+  it.live("on CLIProxyPacer only with a server that keeps its own parts too", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: ref("claude-opus-5-6", "cliproxypacer") })
+      yield* SubscriptionRef.set(catalogRef, catalogOf(true))
+      const cools = Effect.suspend(() =>
+        warmth
+          .set({ sessionID: h.sessionID, warm: false, asOf: Date.now() + 1 })
+          .pipe(Effect.andThen(Effect.sleep("5 millis"))),
+      )
+      yield* ask(h, "one")
+      yield* h.tools((editor) => editor.add(extra()))
+      yield* ask(h, "two")
+      expect(placed((yield* all(h))[1]!)).toEqual([])
+      expect((yield* h.reminders())[0]).toStartWith(header)
+      expect(h.requests()[1]?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
+      // The server is upgraded: the tool it was only told of comes at the end.
+      yield* SubscriptionRef.set(catalogRef, catalogOf(true, ["auto", "cold", "before-cold", "start"]))
+      yield* cools
+      yield* ask(h, "three")
+      yield* cools
+      yield* ask(h, "four")
+      const requests = yield* all(h)
+      appendOnly(requests)
+      expect(placed(requests[3]!)).toEqual(["+extra: An extra tool"])
+      expect(h.requests()[3]?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold, start")
+      // An older one again: the start is recorded with the tool in it.
+      yield* SubscriptionRef.set(catalogRef, catalogOf(true))
+      yield* ask(h, "five")
+      const last = (yield* all(h)).at(-1)!
+      expect(last.tools).toEqual(["echo", "extra", "execute"])
+      expect(placed(last)).toEqual([])
+      expect(h.requests().at(-1)?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
+    }),
+  )
+
+  it.effect("an upgrade keeps the start the release before it recorded, warm and cold", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: opus })
+      const release = { parts: ["Line of release one.", "Another line."] }
+      yield* h.hook((event) => {
+        event.system.push(...release.parts.map((text) => SystemPart.make(text)))
+      })
+      yield* ask(h, "one")
+      // As the release before wrote it.
+      const { db } = yield* Database.Service
+      yield* db
+        .update(PromptStartTable)
+        .set({ marks: null, shares: null })
+        .where(eq(PromptStartTable.session_id, h.sessionID))
+        .run()
+        .pipe(Effect.orDie)
+      // The new one words, orders and splits the parts differently, and changes a tool.
+      release.parts = ["Another line.", "Line of release two,", "in two parts."]
+      yield* h.tools((editor) => editor.update("echo", (tool) => (tool.description = "Echo text, loudly")))
+      yield* ask(h, "two")
+      yield* cold
+      yield* ask(h, "three")
+      const requests = yield* all(h)
+      appendOnly(requests)
+      expect(yield* h.reminders()).toHaveLength(1)
+      expect(placed(requests[2]!)).toEqual(["+echo: Echo text, loudly"])
+    }),
+  )
+
+  it.effect("compacts where its pictures would have to be cut, and cuts none at a cold return", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: opus })
+      const picture = Message.user({ type: "media", media: Media.base64("a".repeat(9 * 1024 * 1024), "image/png") })
+      yield* h.hook((event) => {
+        event.messages.forEach((message, index) => {
+          const text = message.role === "user" ? message.content.find((part) => part.type === "text") : undefined
+          if (text?.type !== "text" || !/^picture \d+$/.test(text.text)) return
+          event.messages[index] = Message.make({
+            ...message,
+            content: [...message.content, ...picture.content],
+          } as Message)
+        })
+      })
+      const shown = (request: LLMRequest | undefined) =>
+        (request?.messages ?? []).flatMap((message) => message.content.filter((part) => part.type === "media")).length
+      // 113 MB of the 120 a request may carry; at a cold return an untied chat would go down to 15 MiB.
+      const fits = Array.from({ length: 12 }, (_, index) => index + 1)
+      for (const n of fits) {
+        yield* ask(h, `picture ${n}`)
+        yield* cold
+      }
+      expect(h.requests().map(shown)).toEqual(fits)
+      yield* h.llm.push(TestLLM.text("## Objective\n- summary", "summary"), TestLLM.text("Seen 13.", "seen-13"))
+      yield* h.prompt("picture 13")
+      const messages = yield* h.session.messages({ sessionID: h.sessionID, order: "asc" })
+      expect(messages.some((message) => message.type === "compaction" && message.status === "completed")).toBe(true)
+      expect(shown(h.requests().at(-1))).toBe(1)
     }),
   )
 })

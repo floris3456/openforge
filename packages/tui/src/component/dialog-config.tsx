@@ -774,7 +774,7 @@ export const settings: Setting[] = [
     path: ["cliproxypacer", "compact_before_cold"],
     pacer: "compactBeforeCold",
     description: "For all chats: whether an idle chat compacts on its own model before its cache goes cold",
-    help: "With this on, an idle chat compacts on its own model shortly before its prompt cache goes cold, while the summary can still read the cache cheaply. A chat with a running or queued step is left alone. The toolbar shows when it will compact. This row is CLIProxyPacer's setting for all your chats; <leader>j switches it for one chat. Works only while CLIProxyPacer is connected.",
+    help: "With this on, an idle chat compacts on its own model shortly before its prompt cache goes cold, while the summary can still read the cache cheaply. On follows each provider's ping settings where CLIProxyPacer has them, which can leave a provider's chats alone. A chat with a running or queued step is left alone. The toolbar shows when it will compact. This row is CLIProxyPacer's setting for all your chats; <leader>j switches it for one chat. Works only while CLIProxyPacer is connected.",
     default: false,
     values: [false, true],
     labels: ["off", "on"],

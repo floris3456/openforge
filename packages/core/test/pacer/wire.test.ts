@@ -185,8 +185,41 @@ describe("PacerWire", () => {
         Schema.decodeUnknownSync(PacerWire.Settings)([row("warming.compact_cold_first", false, true, true, "key")]),
       ),
     ).toEqual({ compactColdFirst: true, compactBeforeCold: false })
+    // A CPP with the two switches of compacting before cold: on when either is.
+    for (const [always, follow] of [
+      [true, false],
+      [false, true],
+      [true, true],
+      [false, false],
+    ])
+      expect(
+        PacerWire.settings(
+          Schema.decodeUnknownSync(PacerWire.Settings)([
+            row("warming.compact_before_cold", null, follow, follow, "key"),
+            row("warming.compact_before_cold_always", null, always, always, "key"),
+          ]),
+        ).compactBeforeCold,
+      ).toBe(always || follow)
     // A CPP that lists neither: both off, as their defaults.
     expect(PacerWire.settings([])).toEqual({ compactColdFirst: false, compactBeforeCold: false })
+  })
+
+  test("writes compact before cold against what all clients have of its two switches", () => {
+    const listing = (always: boolean, follow: boolean) => [
+      { name: "warming.compact_before_cold", server: follow, value: follow },
+      { name: "warming.compact_before_cold_always", server: always, value: always },
+    ]
+    const change = (always: boolean, follow: boolean, on: boolean) =>
+      PacerWire.keyChange(Schema.decodeUnknownSync(PacerWire.Settings)(listing(always, follow)), {
+        "warming.compact_before_cold": on,
+      })["warming.compact_before_cold"]
+    // Off is the key's own where all clients always compact, though they don't follow the ping settings.
+    expect(change(true, false, false)).toBe(false)
+    expect(change(true, false, true)).toBe(null)
+    expect(change(false, true, false)).toBe(false)
+    expect(change(false, true, true)).toBe(null)
+    expect(change(false, false, false)).toBe(null)
+    expect(change(false, false, true)).toBe(true)
   })
 
   test("counts down to warm_until when no pings are planned, and marks pings that ended on a failure", () => {

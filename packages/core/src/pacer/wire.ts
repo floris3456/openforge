@@ -342,6 +342,13 @@ export const settingNames = {
   keepUserMessages: "compaction.user_messages",
 } as const
 
+/**
+ * CPP's second switch of compacting before cold (the workspace's spec `docs/specs/frozen-prefix.md`, "The two
+ * switches"), listed by a CPP that has both: compact always, where `compactBeforeCold`'s own follows each provider's ping
+ * settings. openforge shows one, on when either is, and writes `compactBeforeCold`'s alone, which CPP takes for both.
+ */
+const beforeColdAlways = "warming.compact_before_cold_always"
+
 /** `Pacer.SummaryWriter` as CPP's `compaction.writer` says it. */
 export const writers = { cliproxypacer: "server", openforge: "client" } as const satisfies Record<
   Pacer.SummaryWriter,
@@ -362,7 +369,7 @@ export function settings(items: ReadonlyArray<unknown>): Pacer.Settings {
   const values = new Map(each(items, decodeSetting).map((item) => [item.name, item.value]))
   return {
     compactColdFirst: values.get(settingNames.compactColdFirst) === true,
-    compactBeforeCold: values.get(settingNames.compactBeforeCold) === true,
+    compactBeforeCold: values.get(settingNames.compactBeforeCold) === true || values.get(beforeColdAlways) === true,
     ...(values.has(settingNames.summaryWriter)
       ? { summaryWriter: values.get(settingNames.summaryWriter) === writers.openforge ? "openforge" : "cliproxypacer" }
       : {}),
@@ -380,10 +387,14 @@ export function settings(items: ReadonlyArray<unknown>): Pacer.Settings {
  */
 export function keyChange(items: ReadonlyArray<unknown>, change: Readonly<Record<string, unknown>>) {
   const rows = new Map(each(items, decodeSetting).map((item) => [item.name, item]))
+  const applied = (name: string) => {
+    const row = rows.get(name)
+    return row?.server ?? row?.default ?? unset[name]
+  }
   return Object.fromEntries(
     Object.entries(change).map(([name, value]) => {
-      const row = rows.get(name)
-      return [name, row !== undefined && (row.server ?? row.default ?? unset[name]) === value ? null : value]
+      const without = name === settingNames.compactBeforeCold && applied(beforeColdAlways) === true ? true : applied(name)
+      return [name, rows.has(name) && without === value ? null : value]
     }),
   )
 }

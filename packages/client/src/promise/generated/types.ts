@@ -635,7 +635,7 @@ export type ConfigModelVariantSettings = { compaction?: ProviderCompaction; enco
   [x: string]: JsonValue | null
 }
 
-export type PermissionRule = { action: string; resource: string; effect: PermissionEffect }
+export type PermissionRule = { action: string; resource: string; effect: PermissionEffect; message?: string }
 
 export type ConfigSandbox = {
   mode?: ConfigSandboxMode
@@ -4285,7 +4285,12 @@ export type SessionCreateInput = {
   readonly location?: { readonly directory: string } | null | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | null | undefined
   readonly permissions?:
-    | ReadonlyArray<{ readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }>
+    | ReadonlyArray<{
+        readonly action: string
+        readonly resource: string
+        readonly effect: "allow" | "deny" | "ask"
+        readonly message?: string
+      }>
     | null
     | undefined
 }
@@ -4322,7 +4327,12 @@ export type SessionUpdateInput = {
   readonly title?: string | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | undefined
   readonly permissions?:
-    | ReadonlyArray<{ readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }>
+    | ReadonlyArray<{
+        readonly action: string
+        readonly resource: string
+        readonly effect: "allow" | "deny" | "ask"
+        readonly message?: string
+      }>
     | undefined
   readonly archived?: boolean | undefined
 }
@@ -4792,6 +4802,7 @@ export type ExperimentalSessionImportInput = {
       readonly action: string
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
+      readonly message?: string
     }>
     readonly revert?: {
       readonly messageID: string

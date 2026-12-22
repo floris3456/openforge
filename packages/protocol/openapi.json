@@ -34053,6 +34053,10 @@
           },
           "effect": {
             "$ref": "#/components/schemas/Permission.Effect"
+          },
+          "message": {
+            "type": "string",
+            "description": "What to do instead, shown at the end of the refusal when this rule denies a call"
           }
         },
         "required": ["action", "resource", "effect"],

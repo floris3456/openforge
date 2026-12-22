@@ -55,7 +55,7 @@ Returns: nothing
 
 - `Location.PublicRef`: `{ directory: string }`
 - `Model.Ref`: `{ id: string; providerID: string; variant?: string }`
-- `Permission.Rule`: `{ action: string; resource: string; effect: "allow" | "deny" | "ask" }`
+- `Permission.Rule`: `{ action: string; resource: string; effect: "allow" | "deny" | "ask"; message?: string }`
 - `Permission.Ruleset`: `Permission.Rule[]`
 - `Session.Info`: `{ id, parentID, fork, projectID, agent, model, cost, tokens, outcome, time, title, subpath, inside, metadata, permissions, revert, location }`
 - `Session.NewID`: `unknown`

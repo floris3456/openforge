@@ -190,7 +190,12 @@ export interface Interface {
     readonly context?: number
   }) => Effect.Effect<
     readonly FileDiff.Info[],
-    NotFoundError | MessageNotFoundError | TurnRangeError | Snapshot.Error | FileSystem.DirectoryNotFoundError
+    | NotFoundError
+    | MessageNotFoundError
+    | TurnRangeError
+    | Snapshot.Error
+    | FileSystem.DirectoryNotFoundError
+    | Location.UnavailableError
   >
   /**
    * Durable admitted session work not yet visible in projected history,
@@ -275,7 +280,11 @@ export interface Interface {
     delivery?: SessionInbox.Delivery
   }) => Effect.Effect<
     void,
-    NotFoundError | Command.NotFoundError | Command.ExecutionError | FileSystem.DirectoryNotFoundError
+    | NotFoundError
+    | Command.NotFoundError
+    | Command.ExecutionError
+    | FileSystem.DirectoryNotFoundError
+    | Location.UnavailableError
   >
   readonly shell: (
     input: Parameters<Session.Handle["shell"]>[0] & { sessionID: SessionSchema.ID },
@@ -306,11 +315,19 @@ export interface Interface {
       files?: boolean
     }) => Effect.Effect<
       SessionSchema.Revert,
-      NotFoundError | MessageNotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError
+      | NotFoundError
+      | MessageNotFoundError
+      | BusyError
+      | Snapshot.Error
+      | FileSystem.DirectoryNotFoundError
+      | Location.UnavailableError
     >
     readonly clear: (
       sessionID: SessionSchema.ID,
-    ) => Effect.Effect<void, NotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError>
+    ) => Effect.Effect<
+      void,
+      NotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError | Location.UnavailableError
+    >
     readonly commit: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | BusyError>
   }
 }

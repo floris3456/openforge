@@ -215,6 +215,10 @@ export const node = makeGlobalNode({
   ],
 })
 
+/** A Location's folder on a machine that can't be reached. */
+export const unreached = (ref: Location.Ref) => (cause: MachineCommand.Unreachable) =>
+  new Location.UnavailableError({ directory: ref.directory, machine: cause.machine, reason: cause.reason, cause })
+
 /** A Location on a machine: its project resolved there, its directory the machine's own path. */
 export const locationNode = (ref: Location.Ref) =>
   makeLocationNode({
@@ -228,7 +232,7 @@ export const locationNode = (ref: Location.Ref) =>
         const machine = Environment.ID.make(place.machine)
         const directory = AbsolutePath.make(place.path)
         // A folder that is not there gets no project row: the Location's file system refuses it, as a local one's does.
-        const resolved = yield* places.resolve(machine, place.path).pipe(Effect.orDie)
+        const resolved = yield* places.resolve(machine, place.path).pipe(Effect.mapError(unreached(ref)), Effect.orDie)
         return Location.Service.of(
           resolved ?? {
             directory,
@@ -262,7 +266,7 @@ export const host = (ref: Location.Ref, host: LayerNode.Host) =>
     const place = parse(ref.directory)
     if (!place) return host
     const places = Context.get(host.context as Context.Context<Service>, Service)
-    const services = yield* places.services(Environment.ID.make(place.machine)).pipe(Effect.orDie)
+    const services = yield* places.services(Environment.ID.make(place.machine)).pipe(Effect.mapError(unreached(ref)))
     return { ...host, context: Context.merge(host.context, services) as typeof host.context }
   })
 

@@ -36,6 +36,15 @@ const standIn = (root: string) => [
   `PATH=${process.env.PATH}`,
 ]
 
+/** The stand-in, refused while the file `up` isn't there. */
+const toggled = (up: string, root: string) => [
+  "sh",
+  "-c",
+  `[ -e ${up} ] || { echo "ssh: connect to host box port 22: Connection refused" >&2; exit 255; }; exec "$@"`,
+  "sh",
+  ...standIn(root),
+]
+
 const services = (directory: string, options: MachineCommand.Options) =>
   AppNodeBuilder.build(LayerNode.group([Database.node, Machines.node, Identity.node, MachineCommand.node]), [
     Global.node.replace(
@@ -408,5 +417,66 @@ describe("machine command", () => {
         expect(message).toContain("Connection refused")
       }),
     30_000,
+  )
+
+  // The owner's start on a stopped container, 18 Dec 2026: every call waited out 10 seconds of retries, though the first
+  // attempt had already come back with why.
+  it.live(
+    "a call on a machine that was never reached fails with the attempt that fails, saying why",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        yield* machine.command.set(machine.id, [
+          "sh",
+          "-c",
+          'echo "Error response from daemon: container devbox is not running" >&2; exit 1',
+        ])
+        for (const call of ["first", "next"]) {
+          const started = Date.now()
+          const error = yield* machine.command.ready(machine.id).pipe(Effect.flip)
+          expect({ call, reason: error.reason }).toEqual({ call, reason: "its container devbox is stopped" })
+          expect(Date.now() - started).toBeLessThan(3_000)
+        }
+      }),
+    30_000,
+  )
+
+  it.live(
+    "a call has a machine that is down tried again at once, so one that is back is used without waiting out the backoff",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        const up = path.join(machine.root, "up")
+        yield* machine.command.set(machine.id, toggled(up, machine.root))
+        // Six attempts that failed: the next would come 16 seconds later by itself.
+        for (let call = 0; call < 6; call++) yield* machine.command.ready(machine.id).pipe(Effect.flip)
+        expect(MachineCommand.delay(5)).toBe(16_000)
+        yield* Effect.promise(() => fs.writeFile(up, ""))
+        const started = Date.now()
+        yield* machine.command.ready(machine.id)
+        expect(Date.now() - started).toBeLessThan(10_000)
+      }),
+    60_000,
+  )
+
+  it.live(
+    "a call waits through a link lost just now, though the next attempt fails",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        const up = path.join(machine.root, "up")
+        yield* Effect.promise(() => fs.writeFile(up, ""))
+        yield* machine.command.set(machine.id, toggled(up, machine.root))
+        yield* machine.command.ready(machine.id)
+        yield* Effect.promise(() => fs.rm(up))
+        yield* machine.command.drop(machine.id)
+        yield* until(() => machine.command.state(machine.id)?._tag === "Reconnecting")
+        const call = yield* machine.command.ready(machine.id).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* Effect.sleep("500 millis")
+        yield* Effect.promise(() => fs.writeFile(up, ""))
+        yield* Fiber.join(call)
+        expect(machine.command.state(machine.id)).toMatchObject({ _tag: "Connected" })
+      }),
+    60_000,
   )
 })

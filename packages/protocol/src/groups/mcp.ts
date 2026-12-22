@@ -3,7 +3,7 @@ import { Location } from "@opencode/schema/location"
 import { PtyTicket } from "@opencode/schema/pty-ticket"
 import { Context, Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
-import { ForbiddenError, LocationNotFoundError, McpServerNotFoundError } from "../errors.js"
+import { ForbiddenError, LocationNotFoundError, LocationUnavailableError, McpServerNotFoundError } from "../errors.js"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
 import { PTY_CONNECT_TICKET_QUERY, PTY_CONNECT_TOKEN_HEADER, PTY_CONNECT_TOKEN_HEADER_VALUE } from "./pty.js"
 
@@ -151,7 +151,7 @@ export const makeMcpGroup = <LocationId extends HttpApiMiddleware.AnyId, Locatio
           }),
         }),
         success: Schema.Boolean,
-        error: [ForbiddenError, LocationNotFoundError],
+        error: [ForbiddenError, LocationNotFoundError, LocationUnavailableError],
       })
         .annotateMerge(locationQueryOpenApi)
         .annotateMerge(

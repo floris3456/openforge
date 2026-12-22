@@ -70,6 +70,7 @@ export class StrategyUnavailableError extends Schema.TaggedError<StrategyUnavail
 
 export type Error =
   | FileSystem.DirectoryNotFoundError
+  | Location.UnavailableError
   | Project.NotFoundError
   | SourceDirectoryNotFoundError
   | DestinationExistsError

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Cause, Context, Effect, Layer } from "effect"
 import { Agent } from "./agent.js"
 import { App } from "./app.js"
 import { Artifact } from "./artifact.js"
@@ -59,6 +59,7 @@ import { McpTool } from "./tool/mcp.js"
 import { Tool } from "./tool.js"
 import { ToolOutput } from "./tool-output.js"
 import { Vcs } from "./vcs.js"
+import { MachineCommand } from "./machine/command.js"
 import { MachinePlace } from "./machine/place.js"
 import { MachinePlacePath } from "./machine/place-path.js"
 
@@ -132,7 +133,7 @@ const nodes = [
 export const graph = LayerNode.group(nodes)
 
 export type Services = LayerNode.Output<typeof graph>
-export type Error = FileSystem.DirectoryNotFoundError
+export type Error = FileSystem.DirectoryNotFoundError | Location.UnavailableError
 
 export interface Options {
   // Plugins this instance is born with; empty and absent are equivalent.
@@ -206,16 +207,14 @@ export function layer(ref: Location.Ref, options: Options = {}): Layer.Layer<Ser
         : LayerNode.compileChild(graph, { host, replacements })
       : LayerNode.compile(graph, { replacements, shared: Node.tags.values.global })
   ).pipe(
-    // A missing directory is expected; other instance boot failures remain defects.
+    // A directory that is missing or can't be opened is expected; other instance boot failures remain defects.
     Layer.catchCause(
       (cause): Layer.Layer<Services, Error> =>
         Layer.unwrap(
-          Effect.failCause(cause).pipe(
-            Effect.catch(
-              (error): Effect.Effect<never, Error> =>
-                error instanceof FileSystem.DirectoryNotFoundError ? Effect.fail(error) : Effect.die(error),
-            ),
-          ),
+          Effect.suspend(() => {
+            const expected = refusal(ref, cause)
+            return expected ? Effect.fail(expected) : Effect.failCause(cause).pipe(Effect.orDie)
+          }),
         ),
     ),
     Layer.tap((context) => Effect.addFinalizer(() => Context.get(context, LocationLifecycle.Service).shutdown)),
@@ -227,4 +226,23 @@ export function layer(ref: Location.Ref, options: Options = {}): Layer.Layer<Ser
       }),
     ),
   )
+}
+
+/**
+ * Why `ref`'s directory can't be opened, when that is what stopped the boot: it is missing, it can't be read, or its
+ * machine can't be reached. Whichever service met it first may have failed with it or died of it, and one reading a
+ * machine whose link went meanwhile carries the link's loss as its cause.
+ */
+const refusal = (ref: Location.Ref, cause: Cause.Cause<unknown>): Error | undefined => {
+  for (const reason of cause.reasons) {
+    if (Cause.isInterruptReason(reason)) continue
+    let error: unknown = Cause.isFailReason(reason) ? reason.error : reason.defect
+    for (let depth = 0; depth < 8 && error instanceof globalThis.Error; depth++) {
+      if (error instanceof FileSystem.DirectoryNotFoundError || error instanceof Location.UnavailableError) return error
+      if (error instanceof FileSystem.DirectoryAccessDeniedError) return Location.unreadable(error.directory, error)
+      if (error instanceof MachineCommand.Unreachable) return MachinePlace.unreached(ref)(error)
+      error = "cause" in error ? error.cause : undefined
+    }
+  }
+  return undefined
 }

@@ -163,6 +163,8 @@ const server = Bun.serve({
     }
     if (url.pathname.startsWith("/api/experimental/persistent-pty/")) return Response.json({ handoff: null })
     if (url.pathname.startsWith(ServiceSwitch.path) && !pausable) return new Response(null, { status: 404 })
+    if (url.pathname === "/api/experimental/service/environment")
+      return Response.json({ data: { variables: process.env } })
     if (url.pathname === "/api/experimental/service/status") {
       await checked.promise
       read("status")
@@ -277,6 +279,8 @@ process.on("SIGTERM", () => {
   process.exit(0)
 })
 const registration = process.env.FAKE_REGISTRATION ?? ""
+// What it was started with, for the tests of a service's environment.
+writeFileSync(registration + ".variables", JSON.stringify(process.env), { mode: 0o600 })
 writeFileSync(
   registration,
   JSON.stringify({ id: randomUUID(), version: reported, url: `http://127.0.0.1:${server.port}`, pid: process.pid }),

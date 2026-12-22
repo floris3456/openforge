@@ -26,6 +26,7 @@ if (mode === "environment") {
   await writeFile(registration + ".environment", process.env.OPENCODE_SERVICE_ENV_TEST ?? "")
   await writeFile(registration + ".handoff", process.env.OPENCODE_PTY_HANDOFF ?? "null")
   await writeFile(registration + ".start-reason", process.env.OPENFORGE_SERVICE_START ?? "")
+  await writeFile(registration + ".variables", JSON.stringify(process.env))
 }
 if (mode === "signal") process.kill(process.pid, process.platform === "win32" ? "SIGTERM" : "SIGKILL")
 
@@ -87,6 +88,8 @@ const server = Bun.serve({
       await writeFile(registration + ".prepared", JSON.stringify(handoff))
       return Response.json({ handoff })
     }
+    if (pathname === "/api/experimental/service/environment" && mode === "handoff")
+      return Response.json({ data: { variables: { ...process.env, SERVICE_KEY: "the service's" } } })
     if (pathname === "/api/experimental/persistent-pty/handoff" && mode === "handoff-broken")
       return new Response(null, { status: 500 })
     if (pathname !== "/api/info") return new Response(null, { status: 404 })

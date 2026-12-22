@@ -1741,6 +1741,34 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
     }),
   )
 
+  it.effect("tells a cold point from a return whose start stays, where CLIProxyPacer's list is read again too", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: opus })
+      const context = yield* Layer.build(
+        SessionPromptStart.layer.pipe(
+          Layer.provide(Layer.succeed(PacerWarmth.Service, warmth)),
+          Layer.provide(catalogs),
+        ),
+      )
+      const starts = Context.get(context, SessionPromptStart.Service)
+      const point = (id: string, agent = "build") =>
+        starts.point(
+          SessionPromptStart.chat(h.sessionID, Agent.ID.make(agent), {
+            ref: ref(id),
+            model: modelOf(id, "fake"),
+          }),
+        )
+      expect(yield* point("claude-opus-5-6")).toEqual({ cold: true, returned: false, shares: true })
+      yield* ask(h, "one")
+      expect(yield* point("claude-opus-5-6")).toEqual({ cold: false, returned: false, shares: true })
+      yield* cold
+      expect(yield* point("claude-opus-5-6")).toEqual({ cold: false, returned: true, shares: true })
+      expect(yield* point("claude-opus-5-6", "plan")).toMatchObject({ cold: true, returned: false })
+      expect(yield* point("gpt-6.2-sol")).toMatchObject({ cold: true, returned: false })
+      expect(yield* point("fake-model")).toEqual({ cold: true, returned: false, shares: false })
+    }),
+  )
+
   it.effect("an upgrade keeps the start the release before it recorded, warm and cold", () =>
     Effect.gen(function* () {
       const h = yield* setup({ model: opus })

@@ -54,10 +54,6 @@ export const foldTools = <Item extends { readonly name: string }>(
  */
 export const planToolUpdates = (request: LLMRequest): LLMRequest => plan(request, toolUpdateKinds(request))
 
-/** openforge: keep every marker the route's encoding can place, whatever the model takes itself. */
-export const placeToolUpdates = (request: LLMRequest): LLMRequest =>
-  plan(request, request.model.route.toolUpdates?.kinds ?? [])
-
 /** Fold every marker into the top-level tools, as a route without in-place tool changes sends them. */
 export const foldToolUpdates = (request: LLMRequest): LLMRequest => plan(request, [])
 

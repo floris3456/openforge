@@ -122,7 +122,10 @@ describe("tools at the end, by the model's version", () => {
         [OpenAICompatibleResponses.compactSystemParts, "claude-haiku-5-5"],
       ] as const) {
         const request = ai.request({
-          model: route.with({ compact: { endpoint } }).model({ id }),
+          // A Messages chat's own model says what its turns carry (openforge's `pacer/summaries.ts`).
+          model: route
+            .with({ compact: { endpoint } })
+            .model({ id, capabilities: { tools: { updates: ["add", "replace", "remove"] } } }),
           tools: [read, edit],
           messages,
         })

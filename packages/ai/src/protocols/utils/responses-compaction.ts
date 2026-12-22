@@ -12,7 +12,7 @@ import {
 } from "../../schema/index.js"
 import type { CompactOperation } from "../../route/client.js"
 import { stripEffortUpdates } from "../../effort-updates.js"
-import { foldToolUpdates, placeToolUpdates } from "../../tool-updates.js"
+import { foldToolUpdates } from "../../tool-updates.js"
 import { Endpoint } from "../../route/endpoint.js"
 import { RequestExecutor } from "../../route/executor.js"
 import { HttpTransport } from "../../route/transport/index.js"
@@ -94,7 +94,7 @@ export const make = (
     { readonly model: string; readonly input: ReadonlyArray<unknown>; readonly instructions?: string },
     AIError
   > = OpenResponses.lowerConversation,
-  /** openforge: `place` keeps tool changes where the conversation has them, for an endpoint that takes them so. */
+  /** openforge: `place` keeps the tool changes the model takes where the conversation has them. */
   options: { readonly place?: boolean } = {},
 ): CompactOperation =>
   Effect.fn("ResponsesCompaction.execute")(function* (request, executor, send) {
@@ -102,7 +102,8 @@ export const make = (
     // The standalone compaction endpoint rejects effort updates (`configuration_update`). Every tool goes in
     // top-level `tools`: after compacting a history whose tools were only in `additional_tools`, small models lost
     // track of them more often.
-    const folded = (options.place ? placeToolUpdates : foldToolUpdates)(stripEffortUpdates(request))
+    const stripped = stripEffortUpdates(request)
+    const folded = options.place ? stripped : foldToolUpdates(stripped)
     // The system prompt leads `input` as a developer message, as every step's request does, so `/compact` reads the
     // prefix those requests cached.
     const native = yield* lowerConversation(folded, adapter)

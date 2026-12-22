@@ -1,5 +1,5 @@
 import { afterAll, expect } from "bun:test"
-import { ai, CacheHint, LLMClient, type LanguageModel, Message, ToolDefinition } from "@opencode/ai/effect"
+import { ai, CacheHint, LLMClient, LanguageModel, Message, ModelID, ToolDefinition } from "@opencode/ai/effect"
 import { AnthropicCompatible, OpenAICompatibleResponses } from "@opencode/ai/providers"
 import { Auth, RequestExecutor } from "@opencode/ai/route"
 import { Agent } from "@opencode/core/agent"
@@ -845,6 +845,44 @@ it.effect("a Messages chat whose reasoning came from another model: its summary 
     expect(JSON.stringify(step)).not.toContain("Readable reasoning of another model.")
     expect((sent.input as Array<{ type: string }>).some((item) => item.type === "reasoning")).toBe(false)
     expect(conversation(sent)).toEqual(conversation(step))
+  }),
+)
+
+// A chat on a tied model keeps its first tools and takes the others by a message: so does the summary's request, or its
+// start would differ from the step's and nothing of it be read from the cache.
+it.effect("a Messages chat's summary request has its step's tools, the added ones where the step has them", () =>
+  Effect.gen(function* () {
+    reset()
+    const tool = (name: string) =>
+      ToolDefinition.make({ name, description: `${name} tool`, inputSchema: { type: "object", properties: {} } })
+    const names = (tools: unknown) => (tools as Array<{ name: string }>).map((item) => item.name)
+    const request = (id: string) =>
+      ai.request({
+        model: LanguageModel.update(claude.model, { id: ModelID.make(id) }),
+        system: "You are an agent.",
+        tools: [tool("read")],
+        messages: [
+          Message.user("Plan a dark mode."),
+          Message.assistant("Here is a five-step plan."),
+          Message.user("Track the parcel."),
+          Message.tools({ add: [tool("track")] }),
+        ],
+      })
+    const llm = yield* LLMClient.Service
+    for (const [id, first] of [
+      ["claude-haiku-5-5", ["read"]],
+      ["claude-e2e", ["read", "track"]],
+    ] as const) {
+      fake.seen.length = 0
+      yield* llm.stream(request(id)).pipe(Stream.runDrain)
+      const step = fake.seen.find((item) => item.path === "/v1/messages")!.body
+      yield* llm.compact(PacerSummaries.responses(request(id)), { mechanism: "endpoint" })
+      const sent = compactions()[0]!.body
+      expect(names(step.tools)).toEqual([...first])
+      expect(names(sent.tools)).toEqual([...first])
+      const added = (sent.input as Array<Record<string, unknown>>).filter((item) => item.type === "additional_tools")
+      expect(added.map((item) => names(item.tools))).toEqual(first.length === 1 ? [["track"]] : [])
+    }
   }),
 )
 

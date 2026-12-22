@@ -26,7 +26,7 @@ function within(own: Permission.Ruleset, outer: Permission.Rule): Permission.Rul
     // No single pattern says where both apply: the deny holds everywhere and the exception is dropped, so the agent
     // is refused rather than let through. None of our configs gets here (run/evidence/91hkcb8qbn5c).
     if (action === undefined || resource === undefined) return rule.effect === "deny" ? [rule] : []
-    return [{ action, resource, effect: rule.effect === "deny" ? "deny" : outer.effect }]
+    return [rule.effect === "deny" ? { ...rule, action, resource } : { action, resource, effect: outer.effect }]
   })
 }
 

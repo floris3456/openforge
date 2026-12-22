@@ -1,6 +1,6 @@
 export * as PermissionRefusal from "./refusal.js"
 
-import type { Permission } from "@opencode/schema/permission"
+import { Permission } from "@opencode/schema/permission"
 import { Wildcard } from "../util/wildcard.js"
 import { PermissionPolicy } from "./policy.js"
 
@@ -21,7 +21,8 @@ const NAMED = 8
 /**
  * "Permission denied: subagent `general`. The rule `subagent *: deny` refuses it. Only these are allowed: helper." A
  * caller that knows better what the agent may do instead (the subagents it may start) says so in `instead`; one that
- * refuses a whole tool whose permission has another name names the tool as `subject`.
+ * refuses a whole tool whose permission has another name names the tool as `subject`. The rule's own message comes last
+ * (workspace spec `docs/specs/rule-messages.md`).
  */
 export function message(refused: Refused, instead?: string, subject = refused.permission) {
   const found = denied(refused)
@@ -31,12 +32,16 @@ export function message(refused: Refused, instead?: string, subject = refused.pe
       "A permission policy refuses it.",
       instead ?? "Don't retry it.",
     ].join(" ")
-  return [
+  const refusal = [
     `Permission denied: ${target(subject, found.resources)}.`,
     `The rule \`${found.rule.action} ${found.rule.resource}: deny\` refuses it.`,
     instead ?? allowed(refused.rules, refused.permission, subject),
   ].join(" ")
+  return Permission.withMessage(refusal, found.rule)
 }
+
+/** Whether the rule that refuses has a message of its own to show. */
+export const hasMessage = (refused: Refused) => Permission.withMessage("", denied(refused)?.rule) !== ""
 
 /** The rule that denies the first resource it denies, and the resources that rule denies. */
 function denied(refused: Refused) {

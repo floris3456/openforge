@@ -1,6 +1,6 @@
 export * as Permission from "./permission.js"
 
-import { Schema } from "effect"
+import { Effect as Fx, Schema } from "effect"
 import { optional } from "./schema.js"
 import { ephemeral, inventory } from "./event.js"
 import { ascending } from "./identifier.js"
@@ -61,7 +61,24 @@ export const Rule = Schema.Struct({
   action: Schema.String,
   resource: Schema.String,
   effect: Effect,
+  // openforge (workspace spec `docs/specs/rule-messages.md`): one that isn't text never costs the rule it is on.
+  message: Schema.String.annotate({
+    description: "What to do instead, shown at the end of the refusal when this rule denies a call",
+  }).pipe(
+    Schema.catchDecoding(() => Fx.succeedNone),
+    optional,
+  ),
 }).annotate({ identifier: "Permission.Rule" })
 
 export const Ruleset = Schema.Array(Rule).annotate({ identifier: "Permission.Ruleset" })
 export type Ruleset = typeof Ruleset.Type
+
+const MESSAGE_LIMIT = 500
+
+/** openforge: `refusal` with the message of the rule that made it as its end, on one line and cut at the limit. */
+export function withMessage(refusal: string, rule: Rule | undefined) {
+  const message = rule?.message?.replace(/\s+/g, " ").trim()
+  if (!message) return refusal
+  const characters = [...message]
+  return `${refusal} ${characters.length > MESSAGE_LIMIT ? `${characters.slice(0, MESSAGE_LIMIT).join("")}…` : message}`
+}

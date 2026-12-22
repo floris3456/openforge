@@ -6,7 +6,7 @@ import { BrowserFiles } from "./files.js"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { RpcRegistration } from "@opencode/plugin/effect/rpc"
 import { Location } from "@opencode/schema/location"
-import type { Permission } from "@opencode/schema/permission"
+import { Permission } from "@opencode/schema/permission"
 import { Session } from "@opencode/schema/session"
 import { Tool } from "@opencode/schema/tool"
 import { Cause, Deferred, Duration, Effect, Exit, Option, Schema, Scope, Semaphore, Stream } from "effect"
@@ -596,12 +596,15 @@ function denial(rules: readonly Permission.Rule[], operations: readonly string[]
     .map((operation) => ({ operation, rule: BrowserMachine.selectBrowserRule(rules, operation) }))
     .find((item) => item.rule?.effect === "deny")
   if (!denied) return undefined
-  return denied.rule?.resource === "*"
-    ? "[browser.denied] Browser tools are denied for this agent by configuration; no action ran. Do not retry browser tools."
-    : denied.operation === "preview"
-      ? // No tool has this name any more: it is the permission that covers showing a workspace file.
-        "[browser.denied] Showing a workspace file in the browser (permission browser.preview) is denied for this agent by configuration; no action ran. Do not retry it."
-      : `[browser.denied] browser.${denied.operation} is denied for this agent by configuration; no action ran. Do not retry it.`
+  const refusal =
+    denied.rule?.resource === "*"
+      ? "[browser.denied] Browser tools are denied for this agent by configuration; no action ran. Do not retry browser tools."
+      : denied.operation === "preview"
+        ? // No tool has this name any more: it is the permission that covers showing a workspace file.
+          "[browser.denied] Showing a workspace file in the browser (permission browser.preview) is denied for this agent by configuration; no action ran. Do not retry it."
+        : `[browser.denied] browser.${denied.operation} is denied for this agent by configuration; no action ran. Do not retry it.`
+
+  return Permission.withMessage(refusal, denied.rule)
 }
 
 function writePermissions(

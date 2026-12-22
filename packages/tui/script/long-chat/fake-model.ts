@@ -2,7 +2,8 @@
 // text at a steady rate, then calls the shell tool, until the turn has taken `[steps N]` steps (from the latest user
 // message, 8 by default); the last step only replies. With `[fast]` in that message, each step streams a few chunks
 // at once and its command prints about 30 KB, as a long-running chat's tool output does, to grow a transcript
-// quickly. Requests without `stream` (titles) are answered at once.
+// quickly; `[lines N]` sets how many lines (about 115 bytes each) a step's command prints. Requests without `stream`
+// (titles) are answered at once.
 // Usage: bun fake-model.ts <port> [chunks per second] [chunks per step]
 const port = Number(process.argv[2])
 const rate = Number(process.argv[3] ?? 25)
@@ -39,6 +40,7 @@ Bun.serve({
   port,
   idleTimeout: 0,
   async fetch(request) {
+    const received = performance.timeOrigin + performance.now()
     const url = new URL(request.url)
     if (url.pathname.endsWith("/models"))
       return Response.json({ object: "list", data: [{ id: "slow", object: "model", owned_by: "fake" }] })
@@ -52,6 +54,7 @@ Bun.serve({
     const steps = Number(/\[steps (\d+)\]/.exec(prompt)?.[1] ?? 8)
     const fast = prompt.includes("[fast]")
     const chunks = fast ? 12 : perStep
+    const lines = Number(/\[lines (\d+)\]/.exec(prompt)?.[1] ?? (fast ? 280 : 0))
     const done = messages.slice(lastUser + 1).filter((message) => message.role === "tool").length
     const shell = body.tools?.map((tool) => tool.function?.name ?? "").find((name) => name.includes("shell"))
     const call =
@@ -59,12 +62,26 @@ Bun.serve({
         ? {
             name: shell,
             arguments: JSON.stringify({
-              command: fast ? `echo step ${done + 1}; yes '${words.join(" ")}' | head -n 280` : `echo step ${done + 1}`,
+              command: lines
+                ? `echo step ${done + 1}; yes '${words.join(" ")}' | head -n ${lines}`
+                : `echo step ${done + 1}`,
             }),
           }
         : undefined
     const n = ++count
-    console.log(JSON.stringify({ n, at: Date.now(), messages: messages.length, steps, done, call: !!call }))
+    console.log(
+      JSON.stringify({
+        n,
+        at: Date.now(),
+        received,
+        stream: !!body.stream,
+        messages: messages.length,
+        steps,
+        done,
+        call: !!call,
+        prompt: prompt.slice(-80),
+      }),
+    )
     if (!body.stream)
       return Response.json({
         id: "fake",

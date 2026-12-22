@@ -562,6 +562,13 @@ describe("worker", () => {
         if (how === "moved") fsSync.renameSync(folder, `${folder} away`)
         else fsSync.rmSync(folder, { recursive: true })
         if (how === "made again") fsSync.mkdirSync(folder)
+        // macOS watches a path, not the folder standing there: only a whole folder that stays away ends its watch.
+        if (process.platform === "darwin" && (kind !== "directory" || how === "made again")) {
+          await Bun.sleep(300)
+          if (how !== "made again") await fs.mkdir(folder)
+          await live()
+          continue
+        }
         const failed = await wire.until(is("watch-failed", (message) => message.id === watch.id))
         // Its reader hears that what it watched is gone, also while the folder stays away.
         const gone = wire.messages
@@ -614,7 +621,12 @@ describe("worker", () => {
         if (!same.includes(watch.id) || change)
           marks.set(
             watch.id,
-            (await wire.until(is("watch-marked", (message) => message.id === watch.id), change ? from : 0)).mark,
+            (
+              await wire.until(
+                is("watch-marked", (message) => message.id === watch.id),
+                change ? from : 0,
+              )
+            ).mark,
           )
       served.closed()
       return same

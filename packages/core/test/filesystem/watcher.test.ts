@@ -74,7 +74,7 @@ describe("Watcher lifecycle", () => {
   for (const kind of ["directory", "file", "entries"] as const)
     for (const how of ["made again at once", "away for a while", "moved", "made again below a link"] as const)
       it.live(
-        `a ${kind} watch whose folder is ${how} is logged, comes back and has its reader look again`,
+        `a ${kind} watch whose folder is ${how} still sees changes, logged and its reader told if it was lost`,
         () => {
           const lines: string[] = []
           const logger = Logger.make(
@@ -111,14 +111,17 @@ describe("Watcher lifecycle", () => {
                   while (!ready() && Date.now() < deadline) yield* Effect.sleep("20 millis")
                   expect(ready()).toBe(true)
                 })
+              // macOS names a file by its canonical path.
+              const told = () =>
+                seen.some((item) => item === file || item === file.replace(linked, `${directory}/real`))
               const live = Effect.gen(function* () {
                 seen.length = 0
                 const deadline = Date.now() + 5_000
-                while (!seen.includes(file) && Date.now() < deadline) {
+                while (!told() && Date.now() < deadline) {
                   yield* Effect.promise(() => fs.writeFile(file, String(Date.now())))
                   yield* Effect.sleep("50 millis")
                 }
-                expect(seen).toContain(file)
+                expect({ seen, told: told() }).toMatchObject({ told: true })
               })
               yield* live
               yield* Effect.sleep("700 millis")
@@ -126,6 +129,13 @@ describe("Watcher lifecycle", () => {
               if (how === "moved") fsSync.renameSync(folder, `${folder} away`)
               else fsSync.rmSync(folder, { recursive: true })
               if (how !== "away for a while") fsSync.mkdirSync(folder)
+              // macOS watches a path, not the folder standing there: only a whole folder that stays away ends its watch.
+              if (process.platform === "darwin" && (kind !== "directory" || how !== "away for a while")) {
+                yield* Effect.sleep("300 millis")
+                if (how === "away for a while") yield* Effect.promise(() => fs.mkdir(folder))
+                yield* live
+                return
+              }
               yield* until(() => logged("watcher lost").length === 1)
               expect(logged("watcher lost")[0]).toContain("Warn")
               // Its reader hears that what it watched went, also while the folder stays away.

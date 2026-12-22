@@ -93,6 +93,16 @@ export const unreachable = (error: unknown, depth = 0): Unreachable | undefined 
   return next === undefined ? undefined : unreachable(next, depth + 1)
 }
 
+/** A machine's status as it is shown: one reached by a command has no key to pair with, and says how its link is. */
+export const status = (commands: Pick<Interface, "get" | "state">, info: Machines.Info): Machines.Status => {
+  const id = Environment.ID.make(info.id)
+  if (commands.get(id) === undefined || info.status.type === "online") return info.status
+  const state = commands.state(id)
+  if (state?._tag === "Reconnecting") return { type: "reconnecting", since: state.since, reason: state.reason }
+  if (state?._tag === "Connecting") return { type: "connecting", since: state.since }
+  return { type: "offline" }
+}
+
 /** Why one attempt at a link failed, in the words the person sees. */
 class Attempt extends Schema.TaggedError<Attempt>()("MachineCommand.Attempt", { reason: Schema.String }) {}
 

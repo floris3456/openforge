@@ -5,7 +5,10 @@ import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/sp
 import { Effect, JsonPointer, JsonSchema, Result, Schema, SchemaIssue, SchemaRepresentation } from "effect"
 import { $ZodType, toJSONSchema } from "zod/v4/core"
 
-const formatEffectIssues = SchemaIssue.makeFormatterStandardSchemaV1()
+const UNKNOWN_FIELD = "Unknown field"
+const formatEffectIssues = SchemaIssue.makeFormatterStandardSchemaV1({
+  leafHook: (issue) => (issue._tag === "UnexpectedKey" ? UNKNOWN_FIELD : SchemaIssue.defaultLeafHook(issue)),
+})
 
 // Codecs for raw JSON Schema inputs (mostly MCP tools), built once per schema object; schemas are not edited after
 // registration. Not an Effect `Cache`: each entry keeps its lookup fiber, which keeps the caller's stack frames and
@@ -40,7 +43,7 @@ export const definition = (tool: Tool.Info<any, any>, codemode = false): ToolDef
 export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool.Context) =>
   Effect.gen(function* () {
     const overrides = codemodeOverrides(tool, context.codemode === true)
-    const decoded = yield* decodeInput(tool, overrides?.input ?? tool.input, input)
+    const decoded = yield* decodeInput(tool, overrides?.input ?? tool.input, input, context.codemode === true)
     // Tool implementations declare `Tool.Error` but plugins can fail with anything at
     // runtime. A foreign typed failure would slip past every `catchTag("Tool.Error")`
     // downstream and leave its call permanently unsettled, so the declared contract is
@@ -57,7 +60,8 @@ export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool
     )
     const outputSchema = overrides?.output ?? tool.output
     if (outputSchema === undefined) {
-      if ("output" in result) return yield* Effect.die(new Error("Tool result declared output without an output schema"))
+      if ("output" in result)
+        return yield* Effect.die(new Error("Tool result declared output without an output schema"))
       return {
         output: undefined,
         content: normalizeContent(result.content),
@@ -76,9 +80,22 @@ export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool
 /** openforge: a call whose input its tool's schema refuses; Code Mode adds the signature the call needed. */
 export class InvalidInput extends Tool.Error {}
 
-const decodeInput = (tool: Pick<Tool.Info, "name" | "options">, schema: Tool.ValueSchema<any>, value: unknown) =>
+/** openforge: a call whose only fault is a field its tool doesn't have; the message names those it has. */
+export class UnknownFields extends Tool.Error {}
+
+// openforge: a program's call with a field the tool doesn't have is refused. Left out without a word, the call did
+// something else than it said: `image.show({ path })` listed the chat's images (workspace task 68f66q4c6jw6).
+const decodeInput = (
+  tool: Pick<Tool.Info, "name" | "options">,
+  schema: Tool.ValueSchema<any>,
+  value: unknown,
+  exact: boolean,
+) =>
   Effect.gen(function* () {
-    const result = yield* validateInput(schema, value)
+    const result = yield* validateInput(schema, value, exact)
+    const unknown = result.issues ? unknownFields(result.issues) : exact ? fieldsOfNone(schema, value) : []
+    if (unknown.length > 0)
+      return yield* new UnknownFields({ message: formatUnknownFields(effectiveName(tool), unknown, fieldsOf(schema)) })
     if (result.issues)
       return yield* new InvalidInput({ message: formatInputIssues(effectiveName(tool), result.issues, value) })
     return result.value
@@ -87,18 +104,54 @@ const decodeInput = (tool: Pick<Tool.Info, "name" | "options">, schema: Tool.Val
 const validateInput = (
   schema: Tool.ValueSchema<any>,
   value: unknown,
+  exact: boolean,
 ): Effect.Effect<StandardSchemaV1.Result<unknown>> => {
   if (isStandardSchema(schema)) return validateStandard(schema, value)
   return Effect.gen(function* () {
     const codec = Schema.isSchema(schema) ? schema : codecFor(schema)
     if (codec === undefined) return { value }
-    return yield* Schema.decodeUnknownEffect(codec)(value, { errors: "all" }).pipe(
+    return yield* Schema.decodeUnknownEffect(codec)(value, {
+      errors: "all",
+      onExcessProperty: exact ? "error" : "ignore",
+    }).pipe(
       Effect.match({
         onFailure: (error) => formatEffectIssues(error.issue),
         onSuccess: (value) => ({ value }),
       }),
     )
   })
+}
+
+/** The unknown fields of the input itself, when they are its only faults. */
+const unknownFields = (issues: ReadonlyArray<StandardSchemaV1.Issue>) => {
+  const names = issues.flatMap((issue) =>
+    issue.message === UNKNOWN_FIELD && issue.path?.length === 1 ? [String(issue.path[0])] : [],
+  )
+  return names.length === issues.length ? names : []
+}
+
+/** The fields given to a tool that takes none: Effect's empty struct decodes any object, whatever it holds. */
+const fieldsOfNone = (schema: Tool.ValueSchema<any>, value: unknown) =>
+  Schema.isSchema(schema) &&
+  isRecord(value) &&
+  inputJsonSchema(schema).additionalProperties === false &&
+  fieldsOf(schema).length === 0
+    ? Object.keys(value).filter((name) => value[name] !== undefined)
+    : []
+
+const fieldsOf = (schema: Tool.ValueSchema<any>) => {
+  const properties = inputJsonSchema(schema).properties
+  return isRecord(properties) ? Object.keys(properties) : []
+}
+
+const formatUnknownFields = (tool: string, unknown: ReadonlyArray<string>, fields: ReadonlyArray<string>) => {
+  const list = (names: ReadonlyArray<string>, word: string) => {
+    const quoted = names.map((name) => `\`${name}\``)
+    return quoted.length < 2 ? quoted.join("") : `${quoted.slice(0, -1).join(", ")} ${word} ${quoted.at(-1)}`
+  }
+  if (fields.length === 0) return `${tool} did not run: it takes no fields, not ${list(unknown, "or")}.`
+  const has = fields.length === 1 ? "Its only field is" : "Its fields are"
+  return `${tool} did not run: it has no ${unknown.length === 1 ? "field" : "fields"} ${list(unknown, "and")}. ${has} ${list(fields, "and")}.`
 }
 
 const formatInputIssues = (tool: string, issues: ReadonlyArray<StandardSchemaV1.Issue>, value: unknown) => {

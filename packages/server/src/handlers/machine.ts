@@ -288,13 +288,12 @@ export const makeMachine = Effect.gen(function* () {
     const argv = commands.get(Environment.ID.make(info.id))
     if (!argv) return info
     const command = argv.join(" ")
-    const state = commands.state(Environment.ID.make(info.id))
-    if (info.status.type === "online")
-      return { ...info, status: { ...info.status, connection: { type: "command" } }, command }
-    if (state?._tag === "Reconnecting")
-      return { ...info, status: { type: "reconnecting", since: state.since, reason: state.reason }, command }
-    if (state?._tag === "Connecting") return { ...info, status: { type: "connecting", since: state.since }, command }
-    return { ...info, status: { type: "offline" }, command }
+    const status = MachineCommand.status(commands, info)
+    return {
+      ...info,
+      status: status.type === "online" ? { ...status, connection: { type: "command" } } : status,
+      command,
+    }
   }
   const requireEnabled = Effect.gen(function* () {
     if (yield* enabled) return

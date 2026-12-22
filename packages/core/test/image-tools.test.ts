@@ -7,6 +7,7 @@ import { Model } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Provider } from "@opencode/core/provider"
+import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { ImageTool } from "@opencode/core/tool/plugin/image"
 import { ImageGenerateTool } from "@opencode/core/tool/plugin/image-generate"
@@ -14,7 +15,7 @@ import { Document, Event, Info } from "@opencode/schema/config"
 import { ImageLine } from "@opencode/util/image-line"
 import { Effect, Schedule } from "effect"
 import { testEffect } from "./lib/effect"
-import { codeModeListings } from "./lib/tool"
+import { codeModeListings, executeTool, toolIdentity } from "./lib/tool"
 import { PluginTestLayer } from "./plugin/fixture"
 
 // Spec image-tools: one image group in Code Mode, image.show and image.generate, each with its own condition; the line
@@ -103,6 +104,29 @@ describe("the image group", () => {
       expect(yield* paths(["image.generate", "image.show"])).toEqual(["image.generate", "image.show"])
       yield* optimize(false)
       expect(yield* paths(["image.generate"])).toEqual(["image.generate"])
+    }),
+  )
+
+  it.live("image.show refuses a file's path, rather than list the chat's images", () =>
+    Effect.gen(function* () {
+      yield* setup
+      yield* optimize(true)
+      yield* paths(["image.show"])
+      const registry = yield* Tool.Service
+      const said = (input: string) =>
+        executeTool(registry, {
+          sessionID: Session.ID.make("ses_image_path"),
+          ...toolIdentity,
+          call: {
+            type: "tool-call",
+            id: "call-show",
+            name: "execute",
+            input: { code: `try { return await tools.image.show(${input}) } catch (error) { return error.message }` },
+          },
+        }).pipe(Effect.map((result) => (result.content?.[0]?.type === "text" ? result.content[0].text : "")))
+      const refused = "image_show did not run: it has no field `path`. Its fields are `id` and `zoom`."
+      expect(yield* said('{ path: "/tmp/a.png" }')).toBe(refused)
+      expect(yield* said('{ path: "/tmp/a.png", zoom: { x: 0, y: 0, width: 9, height: 9 } }')).toBe(refused)
     }),
   )
 

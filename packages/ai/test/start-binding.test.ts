@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test"
 import { StartBinding } from "../src/protocols/start-binding.js"
-import { AnthropicCompatible, GoogleVertexMessages, OpenAICompatibleResponses } from "../src/providers.js"
+import {
+  AmazonBedrockMantle,
+  Anthropic,
+  AnthropicCompatible,
+  Azure,
+  GoogleVertexMessages,
+  OpenAICompatibleResponses,
+  VercelAIGateway,
+} from "../src/providers.js"
 
 test("names the maker of every model whose reasoning is tied to the chat's start, newer versions included", () => {
   const table: ReadonlyArray<readonly [string, StartBinding.Maker | undefined]> = [
@@ -29,11 +37,25 @@ test("names the maker of every model whose reasoning is tied to the chat's start
 test("tells whether the model takes tools at the end by the route it is called by", () => {
   const messages = AnthropicCompatible.configure({ baseURL: "https://cpp.test/v1", provider: "cliproxypacer" })
   const responses = OpenAICompatibleResponses.configure({ baseURL: "https://cpp.test/v1", provider: "cliproxypacer" })
-  const vertex = GoogleVertexMessages.configure({ accessToken: "test", location: "global", project: "test" })
   expect(StartBinding.of(messages.model("claude-opus-5-6"))).toEqual({ maker: "anthropic", tools: true })
   expect(StartBinding.of(responses.model("gpt-6.2-sol"))).toEqual({ maker: "openai", tools: true })
   expect(StartBinding.of(responses.model("gemini-4-neon-xhigh"))).toEqual({ maker: "google", tools: false })
-  // Google runs it, whose platform has no tool defined in a message.
-  expect(StartBinding.of(vertex.model("claude-opus-5-6"))).toEqual({ maker: "anthropic", tools: false })
+  expect(StartBinding.of(Anthropic.configure({ apiKey: "test" }).model("claude-opus-5-6"))).toEqual({
+    maker: "anthropic",
+    tools: true,
+  })
   expect(StartBinding.of(responses.model("deepseek/deepseek-v4.1-flash"))).toBeUndefined()
+})
+
+test("a cloud or a gateway that runs Claude gets no tools at the end by the model's version alone", () => {
+  // They speak Anthropic's protocol, whose name their routes carry, and may lack the beta: a catalog's entry says so.
+  for (const model of [
+    GoogleVertexMessages.configure({ accessToken: "test", location: "global", project: "test" }).model(
+      "claude-opus-5-6",
+    ),
+    AmazonBedrockMantle.configure({ apiKey: "test", region: "us-east-1" }).messages("claude-opus-5-6"),
+    Azure.configure({ apiKey: "test", baseURL: "https://azure.test/v1" }).messages("claude-opus-5-6"),
+    VercelAIGateway.configure({ apiKey: "test" }).messages("anthropic/claude-opus-5-6"),
+  ])
+    expect([model.route.id, StartBinding.of(model)]).toEqual([model.route.id, { maker: "anthropic", tools: false }])
 })

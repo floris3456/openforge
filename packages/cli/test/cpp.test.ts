@@ -686,6 +686,80 @@ describe("openforge cpp", () => {
     },
     { timeout: 60_000 },
   )
+  // 17 Dec 2026: a goal added with `--server <an address nobody answers at>` was made on the production board, as a
+  // chat's address and token were taken before the flag was looked at (`server-flag.test.ts` runs every command so).
+  test(
+    "inside a chat it uses the server --server names, as the folder's call and without the chat's token",
+    async () => {
+      const got: { readonly path: string; readonly authorization: string | null; readonly body: unknown }[] = []
+      const other = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        async fetch(request) {
+          const at = new URL(request.url)
+          const body = request.method === "GET" ? undefined : await request.json()
+          got.push({ path: at.pathname + at.search, authorization: request.headers.get("authorization"), body })
+          return at.pathname === "/api/info"
+            ? Response.json({ version: OPENCODE_VERSION })
+            : new Response("answer of another server\n")
+        },
+      })
+      const goal = ["goal", "add", "flagged", "--title", "Named server", "--category", "Checks"]
+      const signed = { ...chat(), OPENCODE_PASSWORD: PASSWORD }
+      const run = await cpp([...goal, "--server", other.url.origin], signed)
+      await other.stop(true)
+      const gone = await cpp([...goal, "--server", other.url.origin], signed)
+      const goneJson = await cpp([...goal, "--json", "--server", other.url.origin], signed)
+
+      expect(run).toEqual({ stdout: "answer of another server\n", stderr: "", exitCode: 0 })
+      const authorization = `Basic ${btoa(`opencode:${PASSWORD}`)}`
+      expect(got).toEqual([
+        { path: "/api/info", authorization, body: undefined },
+        {
+          path: `${PREFIX}projects/flagged/goals?format=text`,
+          authorization,
+          body: { title: "Named server", category: "Checks", directory: HERE },
+        },
+      ])
+      expect([gone.stdout, gone.exitCode]).toEqual(["", 1])
+      expect(gone.stderr).toStartWith(
+        `openforge's service can't be reached: Could not reach server at ${other.url.origin}: `,
+      )
+      expect(goneJson.exitCode).toBe(1)
+      expect(JSON.parse(goneJson.stdout).error.message + "\n").toBe(gone.stderr)
+      expect(seen.filter((one) => one.path.includes("/flagged/"))).toEqual([])
+    },
+    { timeout: 60_000 },
+  )
+
+  test(
+    "inside a chat --server with the chat's own service changes nothing, and --standalone is refused",
+    async () => {
+      const [own, standalone, both] = await Promise.all([
+        cpp(["review", "t-own", "--server", `${url()}/`]),
+        cpp(["review", "t-standalone", "--standalone"]),
+        cpp(["review", "t-both", "--standalone", "--server", url()]),
+      ])
+      expect(own).toEqual({ stdout: "answer of tasks/t-own/review\n", stderr: "", exitCode: 0 })
+      expect(reached("tasks/t-own/review")).toEqual([
+        { path: `${PREFIX}tasks/t-own/review?format=text&${FROM_CHAT}`, authorization: `Bearer ${TOKEN}` },
+      ])
+      expect(standalone).toEqual({
+        stdout: "",
+        stderr:
+          "--standalone starts a server for this command alone, which a chat's command may not: leave it out, or name a running one with --server.\n",
+        exitCode: 1,
+      })
+      expect(both).toEqual({
+        stdout: "",
+        stderr: "openforge's service can't be reached: --server and --standalone cannot be combined\n",
+        exitCode: 1,
+      })
+      expect([...reached("tasks/t-standalone/review"), ...reached("tasks/t-both/review")]).toEqual([])
+    },
+    { timeout: 60_000 },
+  )
+
   // TheorySnap's box, 17 Dec 2026: its CLI reaches the service on another computer, and named its folder by its bare
   // path, which the service looked for on its own disk and answered 500. A CLI on a machine says which in
   // OPENFORGE_MACHINE and names its folder on that machine.

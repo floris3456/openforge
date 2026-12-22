@@ -2,6 +2,7 @@ import { useRenderer } from "@opentui/solid"
 import { createContext, createSignal, onCleanup, useContext, type Accessor, type ParentProps } from "solid-js"
 import { createTuiAttention, type AttentionHost } from "../attention"
 import { createChatFilter } from "../attention-chats"
+import * as TuiAudio from "../audio"
 import { createReport } from "../attention-report"
 import { onScreen } from "../tmux-terminal"
 import { useConfig } from "../config"
@@ -30,6 +31,7 @@ export function AttentionProvider(props: ParentProps) {
       onCleanup(() => setAutoReplied((current) => (current === sessions ? () => [] : current)))
     },
   }
+  TuiAudio.logTo(log.warn)
   const attention = createTuiAttention({
     renderer: useRenderer(),
     config: config.data,

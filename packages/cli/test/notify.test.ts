@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { writeSync } from "node:fs"
 import { chmod, mkdir, readdir, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Attention } from "@opencode/schema/attention"
@@ -400,6 +401,24 @@ describe("player", () => {
     state.voices = 0
     await Bun.sleep(80)
     expect(calls.slice(6)).toEqual(["dispose"])
+  })
+
+  test("what the sound device's library prints as it fails to open is in the reason, not on the terminal", async () => {
+    const speaker = Speaker.openTui({
+      available: () => true,
+      create: () => ({
+        on: () => {},
+        loadSound: () => 1,
+        isStarted: () => false,
+        start: () => (writeSync(2, "ALSA lib: the device is busy\n"), false),
+        stop: () => true,
+        getStats: () => null,
+        play: () => null,
+        dispose: () => {},
+      }),
+    })
+    const played = speaker.play("done", () => Promise.resolve(new Uint8Array()), 0.4)
+    await expect(played).rejects.toThrow("no sound device could be opened (none)\nALSA lib: the device is busy")
   })
 
   // Found 2026-11-08 in the owner's devbox-theorysnap container: opening the audio with no sound server or card printed

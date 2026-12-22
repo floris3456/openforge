@@ -6,7 +6,6 @@ import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { Database } from "bun:sqlite"
 import { Clock, Duration, Effect, Layer } from "effect"
-import { rmSync } from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -137,54 +136,20 @@ function checkClock(directory: string): Clock.Clock {
   }
 }
 
-/** `flock` with locks that count as stale after `staleMs` instead of 60 s, for every process of a test alike. */
-export function staleAfter(flock: EffectFlock.Interface, staleMs: number): EffectFlock.Interface {
-  return {
-    ...flock,
-    acquire: (key, dir, options) => flock.acquire(key, dir, { ...options, staleMs }),
-    held: (key, dir) => flock.held(key, dir, { staleMs }),
-  }
-}
-
-/**
- * Adds empty tables to `file` until its copy with VACUUM INTO takes at least `copyMs` on this machine: SQLite copies the
- * tables one by one, in a time that grows with the square of their number, so a small file makes a long copy. A fixed
- * 8,000 tables took 1.7 s to make and 1.7 s to copy on a slower machine (20 Dec 2026), and a test using it ran past its
- * 5 s; the count now comes from one measured copy of 2,000.
- */
-export function slowToCopy(file: string, copyMs: number) {
-  using db = new Database(file)
-  const add = (from: number, to: number) =>
-    db.transaction(() => {
-      for (let index = from; index < to; index++) db.run(`CREATE TABLE filler_${index} (id INTEGER PRIMARY KEY)`)
-    })()
-  const probe = 2_000
-  add(0, probe)
-  const copy = `${file}.probe`
-  const started = performance.now()
-  db.run("VACUUM INTO ?", [copy])
-  const took = Math.max(1, performance.now() - started)
-  rmSync(copy, { force: true })
-  // The copy's time grows with the square of the tables: a tenth more than the count that should take copyMs.
-  add(probe, Math.max(probe, Math.ceil(probe * Math.sqrt(copyMs / took) * 1.1)))
-}
-
 /** What another process of a test does while the test switches releases (see contender.ts). */
 export type Contender = {
   readonly directory: string
   readonly mode: "watch" | "wait" | "switch"
-  /** The switch lock counts as stale after this many milliseconds, as in the test's own process. */
-  readonly staleMs: number
   readonly from: string
   readonly to: string
-  /** Written once it runs. */
+  /** Written once it sees the switch hold its lock. */
   readonly ready: string
 }
 
 const contenderProgram = path.join(import.meta.dir, "contender.ts")
 
 /**
- * Starts another process of the test (contender.ts) and returns once it runs. The effect it returns waits for it to
+ * Starts another process of the test (contender.ts) and returns once it sees the switch hold its lock. The effect it returns waits for it to
  * end and gives the lines it printed. It is stopped at scope end.
  */
 export const contender = Effect.fnUntraced(function* (input: Omit<Contender, "ready">) {
@@ -198,7 +163,7 @@ export const contender = Effect.fnUntraced(function* (input: Omit<Contender, "re
     ),
     (child) => Effect.sync(() => child.kill()),
   )
-  // Bounded by the test's timeout; one that fails to start shows why in its output.
+  // Bounded by the test's timeout; one that ends before it did shows why in its output.
   yield* Effect.promise(async () => {
     while (child.exitCode === null && !(await fs.exists(ready))) await Bun.sleep(20)
   })

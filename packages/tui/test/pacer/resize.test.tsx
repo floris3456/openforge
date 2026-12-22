@@ -154,7 +154,15 @@ describe.each(cases)("the first frame after a resize, $name", (input) => {
   test("has the new width's tab bar, column header and hints", async () => {
     const [start, ...resizes] = input.sizes
     await using setup = await app({ width: start![0], config: input.config })
-    await waitForHighlightedFrame(setup, (frame) => /warm \d+:\d\d/.test(frame) && frame.includes("Latest reply"))
+    // The chat's name is on its tab too, which comes once its file is written, and beside the chat in a docked sidebar.
+    const named = input.config.session?.sidebar === "hide" ? 1 : 2
+    await waitForHighlightedFrame(
+      setup,
+      (frame) =>
+        /warm \d+:\d\d/.test(frame) &&
+        frame.includes("Latest reply") &&
+        (frame.match(/ses_chat/g)?.length ?? 0) >= named,
+    )
     // A click on the toolbar's cache item opens the composer at the Requests tab.
     const lines = setup.captureCharFrame().split("\n")
     const row = lines.findIndex((line) => /warm \d+:\d\d/.test(line))

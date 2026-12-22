@@ -234,9 +234,13 @@ test("a cache notice of another chat, opened by key or by click, opens that chat
       const row = lines.findIndex((line) => line.includes("Cache miss"))
       await setup.mockMouse.click(lines[row]!.indexOf("Cache miss"), row)
     }
-    // The chat's transcript and, under it, its Requests tab showing what changed in the notice's request.
+    // The chat's transcript and, under it, its Requests tab showing what changed in the notice's request; above it both
+    // chats' tabs, each there once its file is written: the first is gone back to below.
     const opened = await setup.waitForFrame(
-      (frame) => frame.includes("Latest reply") && frame.includes("compared with req_prev"),
+      (frame) =>
+        frame.includes("Latest reply") &&
+        frame.includes("compared with req_prev") &&
+        /ses_other +ses_chat/.test(frame.split("\n")[0]!),
     )
     expect(opened).toContain("Cache miss. The system prompt changed since the step before.")
     expect(opened).not.toContain("Other chat's reply")

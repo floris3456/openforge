@@ -1,6 +1,6 @@
 import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Clock, Duration, Effect, Layer } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
 import { Document, type Entry, Info } from "@opencode/schema/config"
@@ -219,53 +219,6 @@ describe("enter and leave", () => {
     }),
   )
 
-  // Spec section 9: entering the folder a home stands for fetches the home's own files again; a failed fetch leaves
-  // them as they were and says so.
-  it.live("entering the folder a home stands for fetches the home's own files again", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      const git = (cwd: string, ...args: string[]) => {
-        const run = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd })
-        if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`)
-      }
-      const origin = `${tmp.path}/origin.git`
-      const writer = `${tmp.path}/writer`
-      const home = AbsolutePath.make(`${tmp.path}/home`)
-      git(tmp.path, "init", "-q", "--bare", "-b", "main", origin)
-      git(tmp.path, "clone", "-q", origin, writer)
-      yield* Effect.promise(() => Bun.write(`${writer}/AGENTS.md`, "# first\n"))
-      git(writer, "add", "-A")
-      git(writer, "commit", "-qm", "first")
-      git(writer, "push", "-q", "origin", "HEAD:main")
-      git(tmp.path, "clone", "-q", "-b", "main", origin, home)
-      yield* Effect.promise(() => Bun.write(`${writer}/AGENTS.md`, "# second\n"))
-      git(writer, "commit", "-qam", "second")
-      git(writer, "push", "-q", "origin", "HEAD:main")
-      const entries = [
-        new Document({
-          type: "document",
-          info: new Info({ machines: new ConfigMachines.Info({ homes: { [home]: "devbox:/root/app" } }) }),
-        }),
-      ]
-      const sessionID = SessionSchema.ID.make("ses_place_refresh")
-      yield* Effect.gen(function* () {
-        yield* seed(home, sessionID)
-        const { enter } = yield* tools
-        const box = yield* connected("devbox")
-        yield* box.files.mkdir("/root/app")
-
-        const first = text(yield* execute(enter!, { folder: "devbox:/root/app" }, context(sessionID)))
-        expect(first.endsWith(`Use leave to return home to ${home}.`)).toBe(true)
-        expect(yield* Effect.promise(() => Bun.file(`${home}/AGENTS.md`).text())).toBe("# second\n")
-
-        yield* Effect.promise(() => fs.rename(origin, `${origin}.gone`))
-        const again = text(yield* execute(enter!, { folder: "devbox:/root/app" }, context(sessionID)))
-        expect(again).toMatch(/ Its home's own files couldn't be fetched again \(.+\); they stay as they were\.$/)
-        expect(yield* Effect.promise(() => Bun.file(`${home}/AGENTS.md`).text())).toBe("# second\n")
-      }).pipe(Effect.provide(layer(home, { entries })))
-    }),
-  )
-
   it.live("enter names the folder's CLIProxyPacer project, or says that it keeps the home's", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
@@ -319,6 +272,284 @@ describe("enter and leave", () => {
         )
         expect(yield* sessions.place(sessionID)).toEqual({ machine: "devbox", folder: AbsolutePath.make("/root/plain") })
       }).pipe(Effect.provide(Layer.mergeAll(places, endpoint)), Effect.provide(layer(home)))
+    }),
+  )
+})
+
+const git = (cwd: string, ...args: string[]) => {
+  const run = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd })
+  if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`)
+  return run.stdout.toString().trim()
+}
+
+/**
+ * A home as a service has one: a sparse, blobless clone of the repository of `devbox:/root/app`, with only `AGENTS.md`
+ * and `.opencode/` checked out. `push` commits files to the remote. `remote` says how the remote answers a request
+ * after the next one (the fetch of the branch), which is the checkout's download of the files' contents.
+ */
+const sparseHome = Effect.gen(function* () {
+  const tmp = yield* tmpdirScoped()
+  const origin = `${tmp.path}/origin.git`
+  const writer = `${tmp.path}/writer`
+  const home = AbsolutePath.make(`${tmp.path}/home`)
+  const push = (files: Record<string, string>) =>
+    Effect.promise(async () => {
+      for (const [file, content] of Object.entries(files)) await Bun.write(`${writer}/${file}`, content)
+      git(writer, "add", "-A")
+      git(writer, "commit", "-qm", "change")
+      git(writer, "push", "-q", "origin", "HEAD:main")
+    })
+  git(tmp.path, "init", "-q", "--bare", "-b", "main", origin)
+  git(origin, "config", "uploadpack.allowFilter", "true")
+  git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+  git(tmp.path, "clone", "-q", origin, writer)
+  yield* push({ "AGENTS.md": "# first\n", ".opencode/agent/lead.md": "first\n", "src/main.ts": "first\n" })
+  git(tmp.path, "clone", "-q", "--filter=blob:none", "--no-checkout", "-b", "main", `file://${origin}`, home)
+  git(home, "sparse-checkout", "set", "--no-cone", "/AGENTS.md", "/.opencode/")
+  git(home, "checkout", "-q")
+  yield* Effect.promise(() =>
+    Bun.write(
+      `${tmp.path}/upload-pack`,
+      `#!/bin/sh
+cd '${tmp.path}'
+if [ -e answer ]; then
+  if [ -e asked ]; then
+    touch downloading
+    . ./answer
+  fi
+  touch asked
+fi
+exec git-upload-pack "$@"
+`,
+    ),
+  )
+  yield* Effect.promise(() => fs.chmod(`${tmp.path}/upload-pack`, 0o755))
+  git(home, "config", "remote.origin.uploadpack", `${tmp.path}/upload-pack`)
+  const remote = (answer: "ends" | "hangs" | "serves") =>
+    Effect.promise(async () => {
+      for (const file of ["answer", "asked", "downloading"]) await fs.rm(`${tmp.path}/${file}`, { force: true })
+      if (answer !== "serves") await Bun.write(`${tmp.path}/answer`, answer === "hangs" ? "exec sleep 300\n" : "exit 1\n")
+    })
+  return {
+    home,
+    origin,
+    push,
+    remote,
+    downloading: `${tmp.path}/downloading`,
+    file: (name: string) =>
+      Effect.promise(async () => ((await Bun.file(`${home}/${name}`).exists()) ? Bun.file(`${home}/${name}`).text() : undefined)),
+    entries: [
+      new Document({
+        type: "document",
+        info: new Info({ machines: new ConfigMachines.Info({ homes: { [home]: "devbox:/root/app" } }) }),
+      }),
+    ],
+  }
+})
+
+/** Runs `body` with a chat at the home, and what `enter` of a folder says to it after the usual words. */
+const atHome = <A, E, R>(
+  repository: Effect.Success<typeof sparseHome>,
+  body: (enter: (folder: string) => Effect.Effect<string>) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const sessionID = SessionSchema.ID.make("ses_place_refresh")
+    yield* seed(repository.home, sessionID)
+    const { enter } = yield* tools
+    const box = yield* connected("devbox")
+    yield* box.files.mkdir("/root/app/src")
+    yield* box.files.mkdir("/root/wt/topic")
+    const other = yield* connected("other")
+    yield* other.files.mkdir("/root/app")
+    return yield* body((folder) =>
+      execute(enter!, { folder }, context(sessionID)).pipe(
+        Effect.map((result) => text(result).split(`Use leave to return home to ${repository.home}.`)[1]!.trim()),
+        Effect.orDie,
+      ),
+    )
+  }).pipe(Effect.provide(layer(repository.home, { entries: repository.entries })))
+
+// Spec section 9, "Kept current": each enter of the home's machine brings the home's own files to its remote's newest
+// commit. What stops that is said in the result, and never costs the home a change or a commit of its own.
+describe("entering a machine from the home of a folder there", () => {
+  for (const folder of ["devbox:/root/app", "devbox:/root/app/src", "devbox:/root/wt/topic"])
+    it.live(`brings the home's own files to the remote's newest commit: ${folder}`, () =>
+      Effect.gen(function* () {
+        const repository = yield* sparseHome
+        yield* atHome(repository, (enter) =>
+          Effect.gen(function* () {
+            yield* repository.push({ "AGENTS.md": "# second\n", ".opencode/agent/planner.md": "new\n", "src/main.ts": "second\n" })
+            expect(yield* enter(folder)).toBe("")
+            expect(yield* repository.file("AGENTS.md")).toBe("# second\n")
+            expect(yield* repository.file(".opencode/agent/planner.md")).toBe("new\n")
+            expect(git(repository.home, "rev-parse", "HEAD")).toBe(git(repository.origin, "rev-parse", "main"))
+            expect(git(repository.home, "status", "--porcelain")).toBe("")
+            // Still without the code, on disk and in its objects.
+            expect(yield* repository.file("src/main.ts")).toBeUndefined()
+            expect(git(repository.home, "rev-list", "--objects", "--missing=print", "HEAD")).toMatch(/^\?/m)
+          }),
+        )
+      }),
+    )
+
+  it.live("leaves them alone for a folder on another machine", () =>
+    Effect.gen(function* () {
+      const repository = yield* sparseHome
+      yield* atHome(repository, (enter) =>
+        Effect.gen(function* () {
+          yield* repository.push({ "AGENTS.md": "# second\n" })
+          expect(yield* enter("other:/root/app")).toBe("")
+          expect(yield* repository.file("AGENTS.md")).toBe("# first\n")
+        }),
+      )
+    }),
+  )
+
+  it.live("does so for several enters at once", () =>
+    Effect.gen(function* () {
+      const repository = yield* sparseHome
+      yield* atHome(repository, (enter) =>
+        Effect.gen(function* () {
+          yield* repository.push({ "AGENTS.md": "# second\n" })
+          const said = yield* Effect.all(
+            Array.from({ length: 6 }, () => enter("devbox:/root/app")),
+            { concurrency: "unbounded" },
+          )
+          expect(said).toEqual(["", "", "", "", "", ""])
+          expect(yield* repository.file("AGENTS.md")).toBe("# second\n")
+        }),
+      )
+    }),
+  )
+
+  it.live("says why the fetch failed", () =>
+    Effect.gen(function* () {
+      const repository = yield* sparseHome
+      yield* atHome(repository, (enter) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => fs.rename(repository.origin, `${repository.origin}.gone`))
+          expect(yield* enter("devbox:/root/app")).toMatch(
+            /^Its home's own files couldn't be fetched again \(.+\); they stay as they were\.$/,
+          )
+          expect(yield* repository.file("AGENTS.md")).toBe("# first\n")
+        }),
+      )
+    }),
+  )
+
+  it.live("says that the checkout failed and why, and does it at the next enter", () =>
+    Effect.gen(function* () {
+      const repository = yield* sparseHome
+      yield* atHome(repository, (enter) =>
+        Effect.gen(function* () {
+          yield* repository.push({ "AGENTS.md": "# second\n" })
+          yield* repository.remote("ends")
+          expect(yield* enter("devbox:/root/app")).toMatch(
+            /^Its home's own files were fetched again but couldn't be checked out \(.+\); they stay as they were\.$/,
+          )
+          expect(yield* repository.file("AGENTS.md")).toBe("# first\n")
+          expect(git(repository.home, "status", "--porcelain")).toBe("")
+
+          yield* repository.remote("serves")
+          expect(yield* enter("devbox:/root/app")).toBe("")
+          expect(yield* repository.file("AGENTS.md")).toBe("# second\n")
+        }),
+      )
+    }),
+  )
+
+  it.live("says that the checkout timed out, and does it at the next enter", () =>
+    Effect.gen(function* () {
+      const repository = yield* sparseHome
+      const live = Clock.Clock.defaultValue()
+      // The refresh's 30 seconds are over as soon as the checkout waits for the remote.
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+        currentTimeMillis: live.currentTimeMillis,
+        currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+        currentTimeNanos: live.currentTimeNanos,
+        monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: live.monotonicTimeNanos,
+        sleep: (duration) =>
+          Duration.toSeconds(duration) === 30
+            ? Effect.promise(async () => {
+                while (!(await Bun.file(repository.downloading).exists())) await Bun.sleep(5)
+              })
+            : live.sleep(duration),
+      }
+      yield* atHome(repository, (enter) =>
+        Effect.gen(function* () {
+          yield* repository.push({ "AGENTS.md": "# second\n" })
+          yield* repository.remote("hangs")
+          expect(yield* enter("devbox:/root/app").pipe(Effect.provideService(Clock.Clock, clock))).toBe(
+            "Its home's own files were fetched again but couldn't be checked out (not done within 30 seconds); they stay as they were.",
+          )
+          expect(yield* repository.file("AGENTS.md")).toBe("# first\n")
+          expect(git(repository.home, "status", "--porcelain")).toBe("")
+
+          yield* repository.remote("serves")
+          expect(yield* enter("devbox:/root/app")).toBe("")
+          expect(yield* repository.file("AGENTS.md")).toBe("# second\n")
+        }),
+      )
+    }),
+  )
+
+  it.live("keeps a local change, and names the file that stops the checkout", () =>
+    Effect.gen(function* () {
+      const repository = yield* sparseHome
+      yield* atHome(repository, (enter) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => Bun.write(`${repository.home}/AGENTS.md`, "# mine\n"))
+          yield* repository.push({ ".opencode/agent/lead.md": "second\n" })
+          expect(yield* enter("devbox:/root/app")).toBe("")
+          expect(yield* repository.file("AGENTS.md")).toBe("# mine\n")
+          expect(yield* repository.file(".opencode/agent/lead.md")).toBe("second\n")
+
+          yield* repository.push({ "AGENTS.md": "# third\n", ".opencode/agent/lead.md": "third\n" })
+          const said = yield* enter("devbox:/root/app")
+          expect(said).toStartWith("Its home's own files were fetched again but couldn't be checked out (")
+          expect(said).toContain("AGENTS.md); they stay as they were.")
+          expect(yield* repository.file("AGENTS.md")).toBe("# mine\n")
+          expect(yield* repository.file(".opencode/agent/lead.md")).toBe("second\n")
+        }),
+      )
+    }),
+  )
+
+  it.live("keeps a local commit, and says that it stops the checkout", () =>
+    Effect.gen(function* () {
+      const repository = yield* sparseHome
+      yield* atHome(repository, (enter) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => Bun.write(`${repository.home}/AGENTS.md`, "# mine\n"))
+          git(repository.home, "commit", "-qam", "mine")
+          const mine = git(repository.home, "rev-parse", "HEAD")
+          expect(yield* enter("devbox:/root/app")).toBe("")
+          expect(git(repository.home, "rev-parse", "main")).toBe(mine)
+
+          yield* repository.push({ ".opencode/agent/lead.md": "second\n" })
+          expect(yield* enter("devbox:/root/app")).toMatch(
+            /^Its home's own files were fetched again but couldn't be checked out \(.*fast-forward.*\); they stay as they were\.$/,
+          )
+          expect(git(repository.home, "rev-parse", "main")).toBe(mine)
+          expect(yield* repository.file("AGENTS.md")).toBe("# mine\n")
+        }),
+      )
+    }),
+  )
+
+  it.live("says that a home on no branch has nothing to follow", () =>
+    Effect.gen(function* () {
+      const repository = yield* sparseHome
+      yield* atHome(repository, (enter) =>
+        Effect.gen(function* () {
+          git(repository.home, "checkout", "-q", "--detach")
+          expect(yield* enter("devbox:/root/app")).toBe(
+            "Its home's own files couldn't be fetched again (it is on no branch); they stay as they were.",
+          )
+        }),
+      )
     }),
   )
 })

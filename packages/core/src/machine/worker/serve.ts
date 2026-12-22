@@ -240,10 +240,13 @@ export const make = (
       return []
     })
     if (left.length === 0) return
-    forgetting = setTimeout(() => {
-      forget()
-      changed()
-    }, Math.min(...left))
+    forgetting = setTimeout(
+      () => {
+        forget()
+        changed()
+      },
+      Math.min(...left),
+    )
     forgetting.unref()
   }
 

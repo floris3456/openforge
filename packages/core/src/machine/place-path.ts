@@ -64,6 +64,9 @@ export const toolOutput = (home: string) => path.posix.join(workerData(home), "t
 /** openforge: the machine's copy of a shell command's output, which a chat there reads with its own shell. */
 export const output = (home: string, id: string) => path.posix.join(workerData(home), "shell", `${id}.out`)
 
+/** openforge: the note a command may leave for its result, beside that copy. */
+export const note = (output: string) => output.replace(/\.out$/, ".pipe")
+
 export const inside = (folders: ReadonlyArray<string>, file: string) =>
   folders.some((folder) => {
     const relative = path.relative(folder, file)

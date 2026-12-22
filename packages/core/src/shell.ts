@@ -1,6 +1,6 @@
 export * as Shell from "./shell.js"
 
-import { mkdir } from "fs/promises"
+import { mkdir, readFile } from "fs/promises"
 import path from "path"
 import { Context, Duration, Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { Shell } from "@opencode/schema/shell"
@@ -22,6 +22,7 @@ import { Project } from "./project.js"
 import { Config } from "./config.js"
 import { ToolOutput } from "./tool-output.js"
 import { ShellInProcess } from "./shell/in-process.js"
+import { ShellPipe } from "./shell/pipe.js"
 import { ShellResult } from "./shell/result.js"
 import { ShellRunner } from "./shell/runner.js"
 import { MachineShell } from "./machine/shell.js"
@@ -115,7 +116,17 @@ export const cleanup = Effect.fn("Shell.cleanup")(function* () {
       ),
     { concurrency: 8 },
   )
-  yield* FileRetention.cleanup(fs, files.flat(), RETENTION)
+  const notes = yield* fs.readDirectoryEntries(path.join(global.tmp, DIRECTORY)).pipe(
+    Effect.map((entries) =>
+      entries.flatMap((entry) =>
+        entry.type === "File" && /^sh_[0-9a-f]{12}.*\.pipe$/.test(entry.name)
+          ? [path.join(global.tmp, DIRECTORY, entry.name)]
+          : [],
+      ),
+    ),
+    Effect.orElseSucceed(() => []),
+  )
+  yield* FileRetention.cleanup(fs, [...files.flat(), ...notes], RETENTION)
 })
 
 const cleanupLayer = Layer.effectDiscard(
@@ -148,6 +159,10 @@ const layer = () =>
 
       const outputDir = path.join(global.data, DIRECTORY, location.project.id)
       yield* Effect.promise(() => mkdir(outputDir, { recursive: true }))
+      // openforge: where a command here may leave a note for its result (`ShellPipe`), in a folder its sandbox lets it write.
+      const notesDir = path.join(global.tmp, DIRECTORY)
+      yield* Effect.promise(() => mkdir(notesDir, { recursive: true }))
+      const noteFile = (id: Shell.ID) => path.join(notesDir, `${id}.pipe`)
       const toolsDir = path.join(global.state, "process-tools")
       const withTools = ShellTools.make(toolsDir)
 
@@ -169,6 +184,20 @@ const layer = () =>
         }
         return starts[wanted - 1] ?? (floor > 0 ? undefined : 0)
       })
+
+      const pipeNote = Effect.fnUntraced(
+        function* (info: Shell.Info) {
+          if (info.exit !== 0) return undefined
+          const watched = ShellPipe.watch(info.command, info.shell)
+          if (!watched) return undefined
+          const written = info.copy
+            ? yield* machineShell.note(info)
+            : yield* Effect.promise(() => readFile(noteFile(info.id), "utf8").catch(() => undefined))
+          if (written === undefined) return undefined
+          return ShellPipe.note(watched, written, yield* runner.lines(info.id))
+        },
+        Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)),
+      )
 
       const result = Effect.fn("Shell.result")(function* (
         started: Shell.Info,
@@ -235,10 +264,12 @@ const layer = () =>
         const killed = yield* runner
           .killed(info.id)
           .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
+        const hidden = yield* pipeNote(info)
         return {
           info,
           capture: capture && killed !== undefined ? { ...capture, killed } : capture,
           ...(sandboxNote ? { sandboxNote } : {}),
+          ...(hidden ? { pipeNote: hidden } : {}),
         }
       })
 
@@ -294,8 +325,16 @@ const layer = () =>
         const env: Record<string, string> = Object.fromEntries(
           Object.entries(invocation.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])),
         )
+        const id = Shell.ID.ascending()
+        const onMachine = machineShell.handles(target.id)
+        const watched =
+          input.agent && (onMachine || (here && process.platform !== "win32"))
+            ? ShellPipe.watch(invocation.command, invocation.shell)
+            : undefined
+        const file = watched && (onMachine ? yield* machineShell.noteFile(target.id, id) : noteFile(id))
+        const script = watched && file ? ShellPipe.wrap(invocation.command, watched.shell, file) : invocation.command
         const unwrapped: ShellWrap.Wrapped = {
-          argv: [invocation.shell, ...ShellSelect.args(invocation.shell, invocation.command)],
+          argv: [invocation.shell, ...ShellSelect.args(invocation.shell, script)],
           cwd: invocation.cwd,
           // openforge: a machine's worker does this for the commands it starts.
           env: here ? withTools(env) : env,
@@ -305,7 +344,6 @@ const layer = () =>
           : unwrapped
         // A shell still picks a tool it can't read or run, so a sandbox that hides them gets the system's own alone.
         const command = MachinePlacePath.inside(wrapped.denyRead ?? [], toolsDir) ? { ...wrapped, env } : wrapped
-        const id = Shell.ID.ascending()
         // Wall-clock time: the runner holds the deadline as a point in time, outside this service's clock.
         const started = Date.now()
         const info: Shell.Info = {
@@ -322,12 +360,12 @@ const layer = () =>
         const admitting = Config.latest(yield* config.entries(), "admission")
         const admission = admitting && {
           socket: admitting.socket,
-          command: unwrapped.argv,
+          command: [invocation.shell, ...ShellSelect.args(invocation.shell, invocation.command)],
           ...(yield* admissionNames(sessionID, input.agent, admitting.track)),
         }
         yield* annotate(info)
         // openforge: a command on a machine reached by a command outlives the link and this service (`MachineShell`).
-        if (machineShell.handles(target.id))
+        if (onMachine)
           return yield* machineShell.start(
             { info, location: ref, command, deadline, sandboxNote: command.sandboxNote },
             target,

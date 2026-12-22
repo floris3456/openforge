@@ -646,7 +646,11 @@ function environment(key: string) {
   return name ? process.env[name] : undefined
 }
 
-function prefix(tokens: string[]) {
+/** Whether `program` is one whose subcommands are known. */
+export const known = (program: string) => ARITY[program] !== undefined
+
+/** The words that say what a command does: `git status`, `npm run test`. */
+export function prefix(tokens: string[]) {
   for (let length = tokens.length; length > 0; length--) {
     const arity = ARITY[tokens.slice(0, length).join(" ")]
     if (arity !== undefined) return tokens.slice(0, arity)

@@ -131,6 +131,9 @@ const StructuredOutput = Schema.Struct({
     description:
       "Why the command ended without an exit code, when the reason is known: the machine's worker restarted or lost the process, or the local process daemon stopped",
   }),
+  pipeNote: Schema.optionalKey(Schema.String).annotate({
+    description: "Which command in the last pipe failed, when exitCode 0 hides it",
+  }),
   outputPath: Schema.optionalKey(Schema.String).annotate({
     description: "File with the full output, when output was truncated or the command is running in the background",
   }),

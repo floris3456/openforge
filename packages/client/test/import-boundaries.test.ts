@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import { realpathSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 
 const directory = resolve(import.meta.dir, "..")
@@ -15,7 +14,7 @@ const core = resolve(import.meta.dir, "../../core")
 const server = resolve(import.meta.dir, "../../server")
 
 describe("public import boundaries", () => {
-  test("isolates each public entrypoint", async () => {
+  test("isolates the root entrypoint", async () => {
     const root = await bundleInputs("@opencode/client", "browser")
 
     expect(within(root.all, effect)).toEqual([])
@@ -23,7 +22,9 @@ describe("public import boundaries", () => {
     expect(within(root.all, protocol)).toEqual([serviceSwitch])
     expect(within(root.all, core)).toEqual([])
     expect(within(root.all, server)).toEqual([])
+  })
 
+  test("isolates the effect entrypoint", async () => {
     const network = await bundleInputs("@opencode/client/effect", "browser")
 
     expect(within(network.eager, effect).length).toBeGreaterThan(0)
@@ -31,7 +32,9 @@ describe("public import boundaries", () => {
     expect(within(network.eager, protocol).length).toBeGreaterThan(0)
     expect(within(network.all, core)).toEqual([])
     expect(within(network.all, server)).toEqual([])
+  })
 
+  test("isolates the service entrypoint", async () => {
     const promiseService = await bundleInputs("@opencode/client/service", "bun")
 
     expect(within(promiseService.all, effect)).toEqual([])
@@ -39,13 +42,17 @@ describe("public import boundaries", () => {
     expect(within(promiseService.all, protocol)).toEqual([serviceSwitch])
     expect(within(promiseService.all, core)).toEqual([])
     expect(within(promiseService.all, server)).toEqual([])
+  })
 
+  test("isolates the effect service entrypoint", async () => {
     const effectService = await bundleInputs("@opencode/client/effect/service", "bun")
 
     expect(within(effectService.eager, effect).length).toBeGreaterThan(0)
     expect(within(effectService.all, core)).toEqual([])
     expect(within(effectService.all, server)).toEqual([])
+  })
 
+  test("isolates the MCP entrypoint", async () => {
     const mcp = await bundleInputs("@opencode/client/mcp", "browser")
 
     // The MCP entrypoint is dependency-free: only the generated entry and mcp.ts itself.
@@ -53,49 +60,30 @@ describe("public import boundaries", () => {
   })
 })
 
+// In this process, from an entry that is no file: a `bun build` of its own for each took most of the test's time.
 async function bundleInputs(specifier: string, target: "browser" | "bun") {
-  const temporary = await mkdtemp(join(import.meta.dir, ".import-boundary-"))
-  const entrypoint = join(temporary, "index.ts")
-  const metafile = join(temporary, "meta.json")
-  try {
-    await Bun.write(entrypoint, `export * from ${JSON.stringify(specifier)}`)
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "build",
-        entrypoint,
-        `--target=${target}`,
-        "--format=esm",
-        "--packages=bundle",
-        `--metafile=${metafile}`,
-        `--outdir=${join(temporary, "out")}`,
-      ],
-      { cwd: directory, stdout: "pipe", stderr: "pipe" },
-    )
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ])
-    if (exitCode !== 0) throw new Error(stdout + stderr)
-    const metadata: {
-      inputs: Record<string, { imports: Array<{ path: string; kind: string; external?: boolean }> }>
-    } = await Bun.file(metafile).json()
-    const inputs = new Map(Object.entries(metadata.inputs).map(([file, input]) => [resolve(directory, file), input]))
-    const eager = new Set<string>()
-    const visit = (file: string) => {
-      if (eager.has(file)) return
-      eager.add(file)
-      inputs
-        .get(file)
-        ?.imports.filter((input) => !input.external && input.kind !== "dynamic-import")
-        .forEach((input) => visit(resolve(directory, input.path)))
-    }
-    visit(entrypoint)
-    return { all: Array.from(inputs.keys()), eager: Array.from(eager) }
-  } finally {
-    await rm(temporary, { recursive: true, force: true })
+  const entrypoint = join(import.meta.dir, "import-boundary", "index.ts")
+  const built = await Bun.build({
+    entrypoints: [entrypoint],
+    files: { [entrypoint]: `export * from ${JSON.stringify(specifier)}` },
+    target,
+    format: "esm",
+    packages: "bundle",
+    metafile: true,
+  })
+  // Its paths are relative to the folder the tests run in.
+  const inputs = new Map(Object.entries(built.metafile!.inputs).map(([file, input]) => [resolve(file), input]))
+  const eager = new Set<string>()
+  const visit = (file: string) => {
+    if (eager.has(file)) return
+    eager.add(file)
+    inputs
+      .get(file)
+      ?.imports.filter((input) => !input.external && input.kind !== "dynamic-import")
+      .forEach((input) => visit(resolve(input.path)))
   }
+  visit(entrypoint)
+  return { all: Array.from(inputs.keys()), eager: Array.from(eager) }
 }
 
 function within(inputs: ReadonlyArray<string>, directory: string) {

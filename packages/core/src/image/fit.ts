@@ -7,6 +7,8 @@ import { ImageRuler } from "./ruler.js"
 // A model without an entry keeps today's handling.
 
 export interface Model {
+  /** Later versions of its family take it too, up to the family's next row ({@link forModel}); else only its exact ID. */
+  readonly newer?: true
   /** The protocol its requests use; its limits hold there. */
   readonly protocol: string
   /** Long edge and visual tokens ({@link tokens}) the model reads without downscaling. */
@@ -49,8 +51,10 @@ export interface Grid {
 
 export const MODELS: Readonly<Record<string, Model>> = {
   // Anthropic's Vision docs: 2,576 px and 4,784 visual tokens of 28 px; 600 images and 128 MB a request, 10 MB an
-  // image. 120 bytes a token keep a 1M context of images at 120 MB (spec images, Decided).
+  // image. 120 bytes a token keep a 1M context of images at 120 MB (spec images, Decided). The same for 5.6 (read 22 Dec
+  // 2026: "Claude 4.7 and later models"); a later version whose limits differ gets a row of its own.
   "claude-opus-5-5": {
+    newer: true,
     protocol: "anthropic-messages",
     edge: 2_576,
     tokens: 4_784,
@@ -111,12 +115,35 @@ export const MODELS: Readonly<Record<string, Model>> = {
 
 /**
  * The entry of a chat's model, when its route speaks the entry's protocol: by its ID, or the ID's last segment, so a
- * provider's prefix (`deepseek/deepseek-v4.1-flash` on CLIProxyPacer) names the same model.
+ * provider's prefix (`deepseek/deepseek-v4.1-flash` on CLIProxyPacer) names the same model; else its family's newest
+ * entry for `newer` versions that is not above its own, so a version not known yet keeps its images.
  */
 export const forModel = (model: Pick<SessionRunnerModel.Resolved, "model">) => {
-  const id = model.model.id
-  const entry = MODELS[id] ?? MODELS[id.split("/").at(-1) ?? id]
+  const id = model.model.id.split("/").at(-1) ?? model.model.id
+  const entry = MODELS[id] ?? newest(id)
   return entry?.protocol === model.model.route.protocol ? entry : undefined
+}
+
+const newest = (id: string) => {
+  const asked = versionOf(id)
+  if (!asked) return undefined
+  return Object.entries(MODELS)
+    .flatMap(([key, entry]) => {
+      const row = entry.newer && versionOf(key)
+      return row && row.family === asked.family && row.version <= asked.version ? [{ entry, version: row.version }] : []
+    })
+    .toSorted((a, b) => a.version - b.version)
+    .at(-1)?.entry
+}
+
+// `claude-opus-5-6` or `claude-opus-5.6`, then what a name may carry after it: a date (`-20261001`, never read as a
+// version), `[1m]`, `(high)`. Any other ending (`-fast`, Vertex's `@…`) or a Bedrock name (`anthropic.claude-…`), whose
+// requests carry less, is no version of the family.
+const VERSIONED = /^(?<family>.+?)-(?<major>\d{1,2})(?:[.-](?<minor>\d{1,2}))?(?:-\d{8})?(?:\[[^\]]*\])?(?:\([^)]*\))?$/
+
+const versionOf = (id: string) => {
+  const match = VERSIONED.exec(id)?.groups
+  return match && { family: match.family, version: Number(match.major) * 100 + Number(match.minor ?? 0) }
 }
 
 /**

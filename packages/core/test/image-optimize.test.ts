@@ -457,6 +457,44 @@ describe("which chats", () => {
     expect(ImageFit.forModel({ model: OpenAIChat.route.model({ id: "claude-opus-5-5" }) })).toBeUndefined()
   })
 
+  // A version without a row of its own takes its family's newest row before it, however its name is written.
+  test.each([
+    "claude-opus-5-6",
+    "claude-opus-5-9",
+    "claude-opus-6",
+    "claude-opus-10-1",
+    "anthropic/claude-opus-5-6",
+    "auto/anthropic/claude-opus-5.6",
+    "claude-opus-5-6-20261001",
+    "claude-opus-6-20270301",
+    "claude-opus-5-6[1m]",
+    "claude-opus-5-6(high)",
+    "anthropic/claude-opus-5-6-20261001[1m](high)",
+    "claude-opus-5-5-20261001",
+  ])("%s has the limits of Claude Opus 5.5 and newer", (id) => {
+    expect(ImageFit.forModel({ model: AnthropicMessages.route.model({ id }) })).toBe(opus)
+    expect(ImageFit.forModel({ model: OpenAIChat.route.model({ id }) })).toBeUndefined()
+  })
+
+  test.each([
+    "claude-opus-5",
+    "claude-opus-5-20260601",
+    "claude-opus-5[1m]",
+    "claude-opus-5-4",
+    "claude-opus-4-8",
+    "claude-opus-4-20250514",
+    "claude-3-opus-20240229",
+    "claude-opus-20270301",
+    "claude-opus-latest",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-fable-5-2",
+    // Bedrock's name: its requests carry less than the Claude API's.
+    "anthropic.claude-opus-5-6",
+  ])("%s has no entry", (id) => {
+    expect(ImageFit.forModel({ model: AnthropicMessages.route.model({ id }) })).toBeUndefined()
+  })
+
   test("deepseek-v4.1-flash on Open Responses, as CLIProxyPacer serves it under Command Code's ID; nothing else", () => {
     const responses = OpenAICompatibleResponses.route.with(cliproxypacer)
     const found = ImageFit.forModel({ model: responses.model({ id: "deepseek/deepseek-v4.1-flash" }) })
@@ -477,6 +515,7 @@ describe("which chats", () => {
     expect(ImageFit.forModel({ model: responses.model({ id: "openai/gpt-6.3-astra" }) })).toBe(astra)
     expect(ImageFit.forModel({ model: responses.model({ id: "gpt-6-astra" }) })).toBeUndefined()
     expect(ImageFit.forModel({ model: responses.model({ id: "gpt-6.3-astra-fast" }) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: responses.model({ id: "gpt-6.4-astra" }) })).toBeUndefined()
     expect(ImageFit.forModel({ model: OpenAIChat.route.model({ id: "gpt-6.3-astra" }) })).toBeUndefined()
   })
 
@@ -491,7 +530,7 @@ describe("which chats", () => {
 
   test("the tool states each model's zoom limits where the catalog shows them, the same text every time", () => {
     expect(ImageTool.ZOOM).toContain(
-      "claude-opus-5-5: long edge 2,576 px and 4,784 visual tokens, ⌈w/28⌉×⌈h/28⌉, about 3.73 MP, e.g. 2576×1449",
+      "claude-opus-5-5 and newer: long edge 2,576 px and 4,784 visual tokens, ⌈w/28⌉×⌈h/28⌉, about 3.73 MP, e.g. 2576×1449",
     )
     expect(ImageTool.ZOOM).toContain(
       "deepseek-v4.1-flash: long edge 4,096 px and 1,024 visual tokens, (⌈w/42⌉+1)×⌈h/42⌉+2, about 1.70 MP, e.g. 1722×969",

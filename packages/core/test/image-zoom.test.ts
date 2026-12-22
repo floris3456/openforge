@@ -34,14 +34,14 @@ import { Tool } from "@opencode/core/tool"
 import { ImageTool } from "@opencode/core/tool/plugin/image"
 import { Document, Info } from "@opencode/schema/config"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, Layer, Option, Stream } from "effect"
 import { it, testEffect } from "./lib/effect"
 import { noToolCalls, registerToolPlugin, toolIdentity } from "./lib/tool"
 
 // Spec image-zoom: for a model whose entry has `zoom`, image.show enlarges the region by the largest whole factor from
 // 4× down that keeps the zoom image, with the ruler's margin when it has one, within the model's box and visual tokens;
 // shows it at its own resolution when none does; never shrinks one; says exactly what it shows; refuses a zoom of a
-// zoom; and describes itself with the chat's model's own numbers. claude-opus-5-5 has the owner's token-grid ruler and
+// zoom; and describes itself with the chat's model's own numbers. Claude Opus 5.5 and newer has the owner's token-grid ruler and
 // the 2576×1449 box; deepseek-v4.1-flash neither. Models without an entry keep today's zoom and text.
 
 const opus = ImageFit.MODELS["claude-opus-5-5"]
@@ -416,6 +416,27 @@ describe("the result", () => {
     }).pipe(Effect.scoped, Effect.provide(registryLayer)),
   )
 
+  it.effect("a chat on a newer Claude Opus: its picture fitted, banked and zoomed with the ruler, as on 5.5", () =>
+    Effect.gen(function* () {
+      const model = yield* ImageBank.applies(Option.some(yield* Config.Service), models.newer)
+      if (!model) return yield* Effect.die("claude-opus-5-6 has no optimized images")
+      const bank = yield* chat("ses_zoom_newer")
+      const [arrived] = yield* bankImage(bank, model, "photo.png", yield* Effect.promise(() => picture(4000, 3000)))
+      expect(arrived).toMatchObject({
+        number: 1,
+        line: "[Image 1: photo.png, 4000×3000, shown at 2212×1659; see it again or zoom with image.show]",
+        shown: { width: 2212, height: 1659 },
+        mime: "image/webp",
+      })
+      expect(yield* ImageBank.list(bank.db, bank.sessionID)).toHaveLength(1)
+      const zoomed = yield* show(bank, model, { id: 1, zoom: { x: 100, y: 200, width: 200, height: 100 } })
+      expect(zoomed.text).toStartWith(
+        "Region 363×182 of image 1 (x=100 y=200 200×100 as shown): x 180–542 and y 361–542 of the original's pixels, enlarged 4× to 1452×728. Rulers in a dark margin",
+      )
+      expect(JSON.stringify(zoomed.arrived)).toContain("1508×756, shown at 1508×756")
+    }).pipe(Effect.scoped, Effect.provide(registryLayer)),
+  )
+
   it.effect("a zoom of a zoom is refused, with the source and what the zoom shows of it", () =>
     Effect.gen(function* () {
       const bank = yield* chat("ses_zoom_of_zoom")
@@ -485,7 +506,7 @@ const ASTRA_ZOOM =
   "The region to show, in pixels of the image as shown. It is enlarged by the largest whole factor, up to 4×, that keeps it within a long edge of 65,535 px and 4,800 visual tokens, and never shrunk: a region too large to show at its own resolution is refused, and the refusal gives the largest region of its shape that fits. Choose the region loosely, with room around what you want to see so that it is surely all in frame; it need not be tight."
 // Today's, for a chat whose model has no entry.
 const TODAY_ZOOM =
-  "The region to show at full detail, in pixels of the image as shown. It is shown at its own resolution up to the model's limits (claude-opus-5-5: long edge 2,576 px and 4,784 visual tokens, ⌈w/28⌉×⌈h/28⌉, about 3.73 MP, e.g. 2576×1449; deepseek-v4.1-flash: long edge 4,096 px and 1,024 visual tokens, (⌈w/42⌉+1)×⌈h/42⌉+2, about 1.70 MP, e.g. 1722×969; gpt-6.3-astra: long edge 65,535 px and 4,800 visual tokens, ⌈1.2×⌈w/32⌉×⌈h/32⌉⌉, about 4.06 MP, e.g. 2675×1504); a larger region is scaled down to fit. Omit it to show the whole image again."
+  "The region to show at full detail, in pixels of the image as shown. It is shown at its own resolution up to the model's limits (claude-opus-5-5 and newer: long edge 2,576 px and 4,784 visual tokens, ⌈w/28⌉×⌈h/28⌉, about 3.73 MP, e.g. 2576×1449; deepseek-v4.1-flash: long edge 4,096 px and 1,024 visual tokens, (⌈w/42⌉+1)×⌈h/42⌉+2, about 1.70 MP, e.g. 1722×969; gpt-6.3-astra: long edge 65,535 px and 4,800 visual tokens, ⌈1.2×⌈w/32⌉×⌈h/32⌉⌉, about 4.06 MP, e.g. 2675×1504); a larger region is scaled down to fit. Omit it to show the whole image again."
 
 /** image.show's line in Code Mode's catalog, and the catalog, as a chat with this variant gets them. */
 const listing = (variant: Tool.Variant | undefined) =>
@@ -586,6 +607,10 @@ const facts = {
 const models = {
   opus: SessionRunnerModel.resolved(
     AnthropicMessages.route.with({ provider: "cliproxypacer" }).model({ id: "claude-opus-5-5" }),
+    facts,
+  ),
+  newer: SessionRunnerModel.resolved(
+    AnthropicMessages.route.with({ provider: "cliproxypacer" }).model({ id: "claude-opus-5-6" }),
     facts,
   ),
   deepseek: SessionRunnerModel.resolved(
@@ -698,11 +723,14 @@ describe("a chat's tools", () => {
       current = models.opus
       yield* context.select(sessionID)
       yield* context.select(sessionID)
+      current = models.newer
+      yield* context.select(sessionID)
       current = models.deepseek
       yield* context.select(sessionID)
       current = models.other
       yield* context.select(sessionID)
       expect(variants).toEqual([
+        ImageTool.variant(opus),
         ImageTool.variant(opus),
         ImageTool.variant(opus),
         ImageTool.variant(deepseek),

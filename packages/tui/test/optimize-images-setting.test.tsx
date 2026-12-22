@@ -16,7 +16,7 @@ test("Session has the row Optimize images: off or on, off by default, kept by th
     labels: ["off", "on"],
     service: true,
   })
-  expect(row?.help).toContain("claude-opus-5-5")
+  expect(row?.help).toContain("Claude Opus 5.5 and newer")
   expect(row?.title + row!.description).not.toMatch(/opus/i)
 })
 

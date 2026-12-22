@@ -32,14 +32,14 @@ import { PictureRemoved } from "@opencode/util/picture-removed"
 const Pixels = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 // A model's limits, from the table, so a description never changes between requests.
-const limitsOf = (id: string, model: ImageFit.Model) => {
+const limitsOf = (model: ImageFit.Model) => {
   const example = ImageFit.fit(16_000, 9_000, model)
   const square = ImageFit.fit(100_000, 100_000, model).width
   const grid = model.grid
   const columns = grid.row === 0 ? `⌈w/${grid.cell}⌉` : `(⌈w/${grid.cell}⌉+${grid.row})`
   const counted = `${columns}×⌈h/${grid.cell}⌉${grid.image === 0 ? "" : `+${grid.image}`}`
   const count = grid.bill === undefined ? counted : `⌈${grid.bill}×${counted}⌉`
-  return `${id}: long edge ${model.edge.toLocaleString("en-US")} px and ${model.tokens.toLocaleString("en-US")} visual tokens, ${count}, about ${((square * square) / 1e6).toFixed(2)} MP, e.g. ${example.width}×${example.height}`
+  return `long edge ${model.edge.toLocaleString("en-US")} px and ${model.tokens.toLocaleString("en-US")} visual tokens, ${count}, about ${((square * square) / 1e6).toFixed(2)} MP, e.g. ${example.width}×${example.height}`
 }
 
 const fitted = (limits: string) =>
@@ -48,14 +48,14 @@ const fitted = (limits: string) =>
 /** The zoom's description for a chat whose model has no entry: every entry's limits, as before spec image-zoom. */
 export const ZOOM = fitted(
   Object.entries(ImageFit.MODELS)
-    .map(([id, model]) => limitsOf(id, model))
+    .map(([id, model]) => `${id}${model.newer ? " and newer" : ""}: ${limitsOf(model)}`)
     .join("; "),
 )
 
-/** The zoom's description for a chat on `model`, the entry `id`: its own numbers only. */
-export const zoomFor = (id: string, model: ImageFit.Model) => {
+/** The zoom's description for a chat whose model has this entry: its own numbers only, no name, as versions share one. */
+export const zoomFor = (model: ImageFit.Model) => {
   const zoom = model.zoom
-  if (!zoom) return fitted(limitsOf(id, model))
+  if (!zoom) return fitted(limitsOf(model))
   const box = zoom.box ? `${zoom.box.long}×${zoom.box.short}` : `a long edge of ${model.edge.toLocaleString("en-US")} px`
   return `The region to show, in pixels of the image as shown. It is enlarged by the largest whole factor, up to ${zoom.enlarge}×, that keeps it within ${box} and ${model.tokens.toLocaleString("en-US")} visual tokens, and never shrunk: a region too large to show at its own resolution is refused, and the refusal gives the largest region of its shape that fits. Choose the region loosely, with room around what you want to see so that it is surely all in frame; it need not be tight.${zoom.ruler ? " It comes with rulers in a margin along its top and left, labelled in the original's pixels." : ""}`
 }
@@ -108,8 +108,8 @@ const ID = `${GROUP}_show`
 // One variant per entry, built once, so a chat on one model is offered the same text at every step.
 const VARIANTS = new Map(
   Object.entries(ImageFit.MODELS).map(([id, model]): [ImageFit.Model, Tool.Variant] => {
-    const shaped = input(zoomFor(id, model))
-    const reviewShaped = reviewInput(zoomFor(id, model))
+    const shaped = input(zoomFor(model))
+    const reviewShaped = reviewInput(zoomFor(model))
     // The registration says whether CLIProxyPacer has review items: its description names them only then.
     return [
       model,

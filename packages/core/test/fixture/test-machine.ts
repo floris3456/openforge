@@ -47,13 +47,17 @@ const mount = async (directory: string) => {
   return ["--mount", `type=volume,src=${volume[1]},dst=${directory},volume-subpath=${subpath},readonly`]
 }
 
+/**
+ * Starts a machine. Its main process reads a pipe that only this process holds, so the container ends, and is removed,
+ * once this process is gone, however it went: a run ended with SIGKILL gets to stop nothing itself.
+ */
 export const start = async (): Promise<TestMachine> => {
   const name = `openforge-test-${crypto.randomUUID().slice(0, 8)}`
-  const run = Bun.spawnSync(
+  const main = Bun.spawn(
     [
       "docker",
       "run",
-      "-d",
+      "-i",
       "--rm",
       "--name",
       name,
@@ -62,12 +66,15 @@ export const start = async (): Promise<TestMachine> => {
       ...(await mount(checkout)),
       ...(await mount(path.dirname(process.execPath))),
       IMAGE,
-      "sleep",
-      "infinity",
+      "sh",
+      "-c",
+      "echo up; exec cat",
     ],
-    { stdout: "pipe", stderr: "pipe" },
+    { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   )
-  if (run.exitCode !== 0) throw new Error(`docker run failed: ${run.stderr.toString()}`)
+  main.unref()
+  const { done } = await main.stdout.getReader().read()
+  if (done) throw new Error(`docker run failed: ${await new Response(main.stderr).text()}`)
   const sh = async (script: string) => {
     const child = Bun.spawn(["docker", "exec", "-i", name, "sh", "-c", script], { stdout: "pipe", stderr: "pipe" })
     const [stdout, stderr, code] = await Promise.all([
@@ -84,6 +91,7 @@ export const start = async (): Promise<TestMachine> => {
     sh,
     stop: async () => {
       Bun.spawnSync(["docker", "rm", "-f", name], { stdout: "ignore", stderr: "ignore" })
+      await main.exited
     },
   }
 }

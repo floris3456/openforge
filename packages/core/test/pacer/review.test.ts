@@ -331,6 +331,27 @@ describe("PacerReview", () => {
     }),
   )
 
+  // CPP folds the waiting items of a task's steps into one entry of the task, which has no round of its own then.
+  it.live("reads the list with an entry whose items are its steps', which has no round", () =>
+    Effect.gen(function* () {
+      const entry = { since: 5_000, items: 4, waiting: 4 }
+      const cpp = yield* serve(() =>
+        Response.json({
+          items: [
+            { ...entry, task: { id: TASK, title: "Draw" }, round: null, steps: 2 },
+            { ...entry, task: { id: "t1", title: "Count" }, round: 3, steps: 0 },
+          ],
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      const { items } = yield* review.waiting(chat)
+      expect(items.map((item) => [item.task.id, item.round, item.waiting])).toEqual([
+        [TASK, undefined, 4],
+        ["t1", 3, 4],
+      ])
+    }),
+  )
+
   it.live("reads a file once, its copy apart, and keeps it", () =>
     Effect.gen(function* () {
       const cpp = yield* serve(

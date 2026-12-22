@@ -4,7 +4,7 @@ import { describeWork, type SwitchWork } from "@opencode/client/promise"
 import { EffectFlock } from "@opencode/util/effect-flock"
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { Deferred, Duration, Effect, Exit, Fiber } from "effect"
+import { Deferred, Duration, Effect, Fiber } from "effect"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { ancestors } from "../../../client/test/fixture/service-fixture"
@@ -22,8 +22,6 @@ import {
   layer,
   migrations,
   root,
-  slowToCopy,
-  staleAfter,
   target,
   writeMigrations,
   type Contender,
@@ -785,52 +783,48 @@ describe("waiting", () => {
       }),
   )
 
-  describe("while the database work outlasts the lock's stale window", () => {
-    // The switch lock counts as stale once its heartbeat is this old, instead of 60 s, in every process of the test.
-    const staleMs = 400
-
-    // `installed`, with a database of mostly free pages, which the switch replaces with a compact copy, and that copy
-    // outlasts the stale window twice over (`slowToCopy`).
-    const slow = Effect.gen(function* () {
+  describe("while a switch is under way", () => {
+    // A switch from 0.1.0 to 0.1.1 that stands in its pause, its lock held, until `finish`: so what another process
+    // does meanwhile comes in the middle of it, however slow this machine is.
+    const midway = Effect.gen(function* () {
       const test = yield* installed("0.1.0", { version: "0.1.1" })
-      slowToCopy(test.switching.database, 2 * staleMs)
-      yield* Effect.sync(() => {
-        using db = new Database(test.switching.database)
-        db.run("CREATE TABLE gone AS SELECT zeroblob(200000000) AS data")
-        db.run("DROP TABLE gone")
-      })
-      const flock = yield* EffectFlock.Service.pipe(test.provide)
-      const others = (mode: Contender["mode"]) =>
-        contender({ directory: test.directory, mode, staleMs, from: "0.1.0", to: "0.1.1" })
-      const run = ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(
-        Effect.provideService(EffectFlock.Service, staleAfter(flock, staleMs)),
-        test.provide,
-        Effect.exit,
-      )
-      return { ...test, others, run }
+      yield* Effect.promise(() => fake(test.url, "/fake/work", [tool("ses_a")]))
+      const pausing = yield* Deferred.make<void>()
+      const running = yield* ReleaseSwitch.run(test.switching, {
+        from: "0.1.0",
+        to: "0.1.1",
+        onWaiting: () => Deferred.doneUnsafe(pausing, Effect.void),
+      }).pipe(test.provide, Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(pausing)
+      return {
+        ...test,
+        others: (mode: Contender["mode"]) =>
+          contender({ directory: test.directory, mode, from: "0.1.0", to: "0.1.1" }),
+        finish: Effect.promise(() => fake(test.url, "/fake/finish?sessionID=ses_a")).pipe(
+          Effect.andThen(Fiber.join(running)),
+        ),
+      }
     })
 
-    it.live("the switch keeps its lock throughout", () =>
+    it.live("it keeps its lock throughout", () =>
       Effect.gen(function* () {
-        const test = yield* slow
+        const test = yield* midway
         const watching = yield* test.others("watch")
-        const result = yield* test.run
-        // Another process sees the lock held from the start of the switch until 0.1.1 is in use, never free between.
+        expect(yield* test.finish).toEqual({ type: "switched", from: "0.1.0", to: "0.1.1" })
+        // Another process sees the lock held until 0.1.1 is in use, never free between.
         expect((yield* watching).lines).toEqual(["held 0.1.0", "free 0.1.1"])
-        expect(result).toEqual(Exit.succeed({ type: "switched", from: "0.1.0", to: "0.1.1" }))
       }),
     )
 
     it.live("a starting service and a second switch wait until it is done", () =>
       Effect.gen(function* () {
-        const test = yield* slow
+        const test = yield* midway
         const starting = yield* test.others("wait")
         const second = yield* test.others("switch")
-        const result = yield* test.run
+        expect(yield* test.finish).toEqual({ type: "switched", from: "0.1.0", to: "0.1.1" })
         // `serve --service` goes on only once 0.1.1 is in use, and the second switch then finds nothing to do.
         expect((yield* starting).lines).toEqual(["0.1.1"])
         expect((yield* second).lines).toEqual([JSON.stringify({ type: "unchanged", version: "0.1.1" })])
-        expect(result).toEqual(Exit.succeed({ type: "switched", from: "0.1.0", to: "0.1.1" }))
         expect(yield* test.happened).toEqual(["0.1.0 paused", "0.1.0 stopped", "0.1.1 started paused", "0.1.1 resumed"])
         expect(migrations(ReleaseSwitch.copyOf(test.switching, "0.1.0"))).toEqual(["m-0.1.0"])
       }),

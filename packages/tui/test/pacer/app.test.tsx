@@ -99,12 +99,8 @@ async function app(input: { state: Parameters<typeof status>[0]; providerID: str
 test("on CPP: the cache item in the toolbar, Usage where Context was, and the Requests tab moving the chat", async () => {
   const { setup, fake } = await app({ state: "on", providerID: "cliproxypacer" })
   await using _ = setup
-  await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply") && frame.includes("Claude Max"), {
-    maxPasses: 200,
-  })
-  const frame = await waitForHighlightedFrame(setup, (frame) => /\$1\.23 · warm \d+:\d\d/.test(frame), {
-    maxPasses: 200,
-  })
+  await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply") && frame.includes("Claude Max"))
+  const frame = await waitForHighlightedFrame(setup, (frame) => /\$1\.23 · warm \d+:\d\d/.test(frame))
   // The section's title with the legend at its end, then the strips with the percent and the time on them.
   expect(frame).toContain("Usage                     ● last used")
   expect(frame).toContain("Claude Max      5h                7d")
@@ -116,14 +112,13 @@ test("on CPP: the cache item in the toolbar, Usage where Context was, and the Re
   const lines = frame.split("\n")
   const row = lines.findIndex((line) => /warm \d+:\d\d/.test(line))
   await setup.mockMouse.click(lines[row]!.search(/warm \d/) + 2, row)
-  await setup.waitForFrame((frame) => frame.includes("Requests") && frame.includes("read/write"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Requests") && frame.includes("read/write"))
   expect(fake.calls.filter((call) => call.path.includes("requests")).length).toBe(2)
   setup.mockInput.pressArrow("down")
   setup.mockInput.pressEnter()
   const moved = await waitForHighlightedFrame(
     setup,
     (frame) => frame.includes("Long reply end") && !frame.includes("Latest reply"),
-    { maxPasses: 200 },
   )
   expect(moved).not.toContain("Long reply start")
 })
@@ -131,9 +126,7 @@ test("on CPP: the cache item in the toolbar, Usage where Context was, and the Re
 test("moved to another provider: the cache item and Usage go, the Requests tab stays", async () => {
   const { setup } = await app({ state: "on", providerID: "cliproxypacer" })
   await using _ = setup
-  await waitForHighlightedFrame(setup, (frame) => /\$1\.23 · warm \d+:\d\d/.test(frame) && frame.includes("Claude Max"), {
-    maxPasses: 200,
-  })
+  await waitForHighlightedFrame(setup, (frame) => /\$1\.23 · warm \d+:\d\d/.test(frame) && frame.includes("Claude Max"))
   setup.events.emit({
     id: "evt_model_other",
     created: NOW,
@@ -141,14 +134,12 @@ test("moved to another provider: the cache item and Usage go, the Requests tab s
     durable: { aggregateID: CHAT, seq: 1, version: 1 },
     data: { sessionID: CHAT, model: OTHER_MODEL },
   })
-  const frame = await waitForHighlightedFrame(setup, (frame) => frame.includes("$1.23") && !frame.includes("warm"), {
-    maxPasses: 200,
-  })
+  const frame = await waitForHighlightedFrame(setup, (frame) => frame.includes("$1.23") && !frame.includes("warm"))
   expect(frame).not.toMatch(/(^| )Usage( {2,}\S.*)? *$/m)
   expect(frame).not.toContain("Claude Max")
   // Its requests went through CPP: they still show.
   setup.mockInput.pressArrow("down")
-  await setup.waitForFrame((frame) => frame.includes("Subagents") && frame.includes("Requests"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Subagents") && frame.includes("Requests"))
 })
 
 test("without CPP: no cache item, no Usage, no Requests tab, and no Context either", async () => {
@@ -157,15 +148,12 @@ test("without CPP: no cache item, no Usage, no Requests tab, and no Context eith
   const frame = await waitForHighlightedFrame(
     setup,
     (frame) => frame.includes("Latest reply") && frame.includes("$1.23"),
-    {
-      maxPasses: 200,
-    },
   )
   expect(frame).not.toContain("warm")
   expect(frame).not.toMatch(/(^| )Usage( {2,}\S.*)? *$/m)
   expect(frame).not.toMatch(/^\s*Context\s*$/m)
   setup.mockInput.pressArrow("down")
-  await setup.waitForFrame((frame) => frame.includes("Subagents"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Subagents"))
   expect(setup.captureCharFrame()).not.toContain("Requests")
   expect(fake.calls.map((call) => call.path)).toEqual(["status"])
 })
@@ -174,16 +162,16 @@ test("the model picker has CPP's models read again each time it opens, without w
   for (const state of ["on", "unset"] as const) {
     const { setup, fake } = await app({ state, providerID: state === "on" ? "cliproxypacer" : "anthropic" })
     await using _ = setup
-    await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply"), { maxPasses: 200 })
+    await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply"))
     const refreshes = () => fake.calls.filter((call) => call.path === "refresh")
     expect(refreshes()).toEqual([])
     for (const opening of [1, 2]) {
       setup.mockInput.pressKey("F8")
-      await setup.waitForFrame((frame) => frame.includes("Select model"), { maxPasses: 100 })
+      await setup.waitForFrame((frame) => frame.includes("Select model"))
       await Bun.sleep(50)
       expect(refreshes().map((call) => call.method)).toEqual(state === "on" ? Array(opening).fill("POST") : [])
       setup.mockInput.pressEscape()
-      await setup.waitForFrame((frame) => !frame.includes("Select model"), { maxPasses: 100 })
+      await setup.waitForFrame((frame) => !frame.includes("Select model"))
     }
   }
 })
@@ -192,31 +180,29 @@ test("a cache notice shows in the corner over the chat, waits behind a dialog, a
   const { setup, fake } = await app({ state: "on", providerID: "cliproxypacer" })
   await using _ = setup
   fake.prompts.req_1 = promptChange(miss(1, { id: "req_1" }))
-  await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply"), { maxPasses: 200 })
+  await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply"))
   setup.events.emit({
     id: "evt_notice",
     created: NOW,
     type: "pacer.notice.added",
     data: { notice: notice(1, { requestID: "req_1", at: NOW - 50_000 }) },
   } as unknown as Parameters<typeof setup.events.emit>[0])
-  const frame = await setup.waitForFrame((frame) => frame.includes("Cache miss · 152K tokens not reused"), {
-    maxPasses: 100,
-  })
+  const frame = await setup.waitForFrame((frame) => frame.includes("Cache miss · 152K tokens not reused"))
   const row = frame.split("\n").find((line) => line.includes("Cache miss"))!
   // The top-right corner: its right edge two columns from the terminal's.
   expect(row.lastIndexOf("┃")).toBe(160 - 3)
   // A dialog over it: the key opens nothing beneath.
   setup.mockInput.pressKey("F8")
-  await setup.waitForFrame((frame) => frame.includes("Select model"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Select model"))
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
   await Bun.sleep(50)
   expect(fake.calls.filter((call) => call.method === "POST" && call.path.startsWith("notices/"))).toEqual([])
   setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => !frame.includes("Select model"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => !frame.includes("Select model"))
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
-  const opened = await setup.waitForFrame((frame) => frame.includes("compared with req_prev"), { maxPasses: 100 })
+  const opened = await setup.waitForFrame((frame) => frame.includes("compared with req_prev"))
   expect(opened).toContain("Cache miss. The system prompt changed since the step before.")
   expect(opened).not.toContain("Cache miss · 152K")
   expect(
@@ -232,16 +218,14 @@ test("a cache notice of another chat, opened by key or by click, opens that chat
     const { setup, fake } = await app({ state: "on", providerID: "cliproxypacer", shown: OTHER })
     await using _ = setup
     fake.prompts.req_1 = promptChange(miss(1, { id: "req_1" }))
-    await waitForHighlightedFrame(setup, (frame) => frame.includes("Other chat's reply"), { maxPasses: 200 })
+    await waitForHighlightedFrame(setup, (frame) => frame.includes("Other chat's reply"))
     setup.events.emit({
       id: `evt_notice_${way}`,
       created: NOW,
       type: "pacer.notice.added",
       data: { notice: notice(1, { requestID: "req_1", at: NOW - 50_000 }) },
     } as unknown as Parameters<typeof setup.events.emit>[0])
-    const frame = await setup.waitForFrame((frame) => frame.includes("Cache miss · 152K tokens not reused"), {
-      maxPasses: 100,
-    })
+    const frame = await setup.waitForFrame((frame) => frame.includes("Cache miss · 152K tokens not reused"))
     if (way === "key") {
       setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressKey("o")
@@ -250,10 +234,13 @@ test("a cache notice of another chat, opened by key or by click, opens that chat
       const row = lines.findIndex((line) => line.includes("Cache miss"))
       await setup.mockMouse.click(lines[row]!.indexOf("Cache miss"), row)
     }
-    // The chat's transcript and, under it, its Requests tab showing what changed in the notice's request.
+    // The chat's transcript and, under it, its Requests tab showing what changed in the notice's request; above it both
+    // chats' tabs, each there once its file is written: the first is gone back to below.
     const opened = await setup.waitForFrame(
-      (frame) => frame.includes("Latest reply") && frame.includes("compared with req_prev"),
-      { maxPasses: 200 },
+      (frame) =>
+        frame.includes("Latest reply") &&
+        frame.includes("compared with req_prev") &&
+        /ses_other +ses_chat/.test(frame.split("\n")[0]!),
     )
     expect(opened).toContain("Cache miss. The system prompt changed since the step before.")
     expect(opened).not.toContain("Other chat's reply")
@@ -264,9 +251,7 @@ test("a cache notice of another chat, opened by key or by click, opens that chat
     // Leaving the chat still closes the composer: back on the first chat's tab, none is open.
     setup.mockInput.pressKey("x", { ctrl: true })
     setup.mockInput.pressKey("1")
-    const back = await waitForHighlightedFrame(setup, (frame) => frame.includes("Other chat's reply"), {
-      maxPasses: 200,
-    })
+    const back = await waitForHighlightedFrame(setup, (frame) => frame.includes("Other chat's reply"))
     expect(back).not.toContain("Requests")
     expect(back).not.toContain("compared with req_prev")
   }

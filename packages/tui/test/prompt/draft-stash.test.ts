@@ -40,3 +40,13 @@ describe("prompt draft stash", () => {
     expect(takeDraft("ses_a")).toBe(second)
   })
 })
+
+describe("between tests (test/preload.ts)", () => {
+  test("a test may leave a chat's draft", () => {
+    saveDraft("ses_left", { prompt: { text: "/ident", pasted: [] }, cursor: 6 })
+  })
+
+  test("the next test finds none", () => {
+    expect(takeDraft("ses_left")).toBeUndefined()
+  })
+})

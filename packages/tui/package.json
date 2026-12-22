@@ -13,6 +13,11 @@
   "exports": {
     ".": "./src/index.tsx",
     "./attention": "./src/attention.ts",
+    "./sound-errors": {
+      "bun": "./src/sound-errors.bun.ts",
+      "node": "./src/sound-errors.node.ts",
+      "default": "./src/sound-errors.bun.ts"
+    },
     "./sound-output": "./src/sound-output.ts",
     "./config": "./src/config/index.tsx",
     "./config/keybind": "./src/config/keybind.ts",
@@ -33,6 +38,11 @@
       "bun": "./src/attention-sounds.bun.ts",
       "node": "./src/attention-sounds.node.ts",
       "default": "./src/attention-sounds.bun.ts"
+    },
+    "#sound-errors": {
+      "bun": "./src/sound-errors.bun.ts",
+      "node": "./src/sound-errors.node.ts",
+      "default": "./src/sound-errors.bun.ts"
     },
     "#string-width": {
       "bun": "./src/util/string-width.bun.ts",

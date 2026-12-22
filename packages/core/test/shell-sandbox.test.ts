@@ -241,7 +241,10 @@ describe("the agent's shell commands in the sandbox", () => {
           const refused = yield* executeTool(registry, call({ command: `touch '${target}'` }))
           expect(refused).toMatchObject({ status: "completed", metadata: { exit: 1 } })
           expect(fs.existsSync(target)).toBe(false)
-          expect(text(refused)).toContain("Permission denied")
+          // The system's own words for it: macOS's sandbox answers EPERM, Linux's EACCES.
+          expect(text(refused)).toContain(
+            process.platform === "darwin" ? "Operation not permitted" : "Permission denied",
+          )
           // Upstream's shell tool states the exit on its own line; the note follows it.
           expect(text(refused)).toContain(`Exit code: 1\n\n${NOTE}`)
           // The chat's folder comes first in the write list, shortened when it is under the home folder.
@@ -284,11 +287,11 @@ describe("the agent's shell commands in the sandbox", () => {
     withChat({}, (registry) =>
       Effect.gen(function* () {
         if (!Bun.which("pgrep")) return
-        const command = `while pgrep -f ${crypto.randomUUID()} >/dev/null; do sleep 0.05; done; echo done`
-        // The limit ends a wait that finds itself.
-        const waited = yield* executeTool(registry, call({ command: `timeout 5 sh -c '${command}'` }))
-        expect(waited).toMatchObject({ status: "completed", metadata: { exit: 0 } })
-        expect(text(waited)).toBe("done\n")
+        // What each turn of such a wait asks: 1 is "none found", and the wait ends.
+        const command = `pgrep -f ${crypto.randomUUID()}; echo "exit $?"`
+        const asked = yield* executeTool(registry, call({ command: `sh -c '${command}'` }))
+        expect(asked).toMatchObject({ status: "completed", metadata: { exit: 0 } })
+        expect(text(asked)).toBe("exit 1\n")
       }),
     ),
   )

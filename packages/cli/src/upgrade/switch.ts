@@ -543,7 +543,7 @@ function failureMessage(exit: Exit.Exit<unknown, unknown>) {
 export const note = (target: Target, input: { readonly from: string; readonly to: string }, message: string) =>
   append(target.log, `${input.from} -> ${input.to}: ${message}`)
 
-const append = Effect.fnUntraced(
+export const append = Effect.fnUntraced(
   function* (file: string, line: string) {
     const fs = yield* FileSystem.FileSystem
     yield* fs.makeDirectory(path.dirname(file), { recursive: true })

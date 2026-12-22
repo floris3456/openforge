@@ -1,6 +1,7 @@
 import { NodeServices } from "@effect/platform-node"
 import { Service } from "@opencode/client/effect/service"
 import { OpenCode } from "@opencode/client/promise"
+import { EffectFlock } from "@opencode/util/effect-flock"
 import { Global } from "@opencode/util/global"
 import { afterEach, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -10,13 +11,19 @@ import { ServerConnection } from "../src/services/server-connection"
 import { ServiceConfig } from "../src/services/service-config"
 import { ReleaseLayout } from "../src/upgrade/layout"
 import { ReleaseSwitch } from "../src/upgrade/switch"
+import { SwitchLock } from "../src/upgrade/switch-lock"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { isolatedEnv, stopLeftovers } from "./fixture/environment"
 import { keep, layer, root, target } from "./upgrade/fixture/fixture"
 
 // What the background service is started with, by each kind of client: never what belongs to that client alone.
 
-const own = { OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_CLIENT: "acp", TMUX: "/tmp/tmux", OPENCODE_SESSION_ID: "ses_x" }
+const own = {
+  OPENCODE_DISABLE_AUTOUPDATE: "1",
+  OPENCODE_CLIENT: "acp",
+  TMUX: "/tmp/tmux",
+  OPENCODE_SESSION_ID: "ses_x",
+}
 const users = { SERVICE_TEST_API_KEY: "key", SSH_AUTH_SOCK: "/run/agent", HTTPS_PROXY: "http://proxy.test:1" }
 const entry = path.join(import.meta.dir, "../src/index.ts")
 const posix = process.platform === "win32" ? test.skip : test
@@ -114,11 +121,31 @@ posix(
 )
 
 posix(
-  "a service started by an older client, which passes on everything, leaves out what is that client's",
+  "a service started by an older release's switch, which passes on everything, leaves out what is that client's",
   async () => {
     await using test = await home()
+    // The switch holds this lock while it starts the service, and says so; waiting for it would fail the upgrade.
+    const locks = path.join(test.path, "data", "openforge", "locks")
+    const held = Promise.withResolvers<void>()
+    const taken = Promise.withResolvers<void>()
+    const holder = Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const flock = yield* EffectFlock.Service
+          yield* flock.acquire(SwitchLock.key, locks, { timeoutMs: 10_000 })
+          taken.resolve()
+          yield* Effect.promise(() => held.promise)
+        }),
+      ).pipe(Effect.provide(layer(test.path))),
+    )
+    await Promise.race([taken.promise, holder])
     const child = Bun.spawn([process.execPath, entry, "serve", "--service"], {
-      env: isolatedEnv(test.path, { ...own, ...users, OPENFORGE_SERVICE_START: "none registered; started by pid 1" }),
+      env: isolatedEnv(test.path, {
+        ...own,
+        ...users,
+        OPENFORGE_SERVICE_START: "release switch; started by pid 1",
+        OPENFORGE_UPGRADE_SWITCH: "1",
+      }),
       stdout: "ignore",
       stderr: "ignore",
     })
@@ -127,6 +154,8 @@ posix(
       expect((await test.updates()).unavailable).toContain("source checkout")
       expect(kept(await test.variables())).toEqual([])
     } finally {
+      held.resolve()
+      await holder
       child.kill()
       await child.exited
     }
@@ -152,9 +181,7 @@ posix("a release switch starts the next service with the running one's environme
     // The process that upgrades has another environment: a bare `docker exec`, a cron job.
     for (const name of Object.keys(users)) delete process.env[name]
     process.env.UPGRADER_ONLY = "1"
-    const result = yield* ReleaseSwitch.run(base, { from: "0.1.0", to: "0.2.0" }).pipe(
-      Effect.provide(layer(directory)),
-    )
+    const result = yield* ReleaseSwitch.run(base, { from: "0.1.0", to: "0.2.0" }).pipe(Effect.provide(layer(directory)))
     expect(result.type).toBe("switched")
     const next = yield* variables()
     expect(next).toMatchObject(users)

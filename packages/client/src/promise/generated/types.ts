@@ -434,6 +434,8 @@ export type ContinuityState = "running" | "pausing" | "paused"
 
 export type ContinuityRunner = { version: string; reachable: boolean; reason?: string }
 
+export type ServiceEnvironment = { variables: { [x: string]: string } }
+
 export type AttentionPlayers = { sound: boolean; desktop: boolean; handled?: true }
 
 export type AttentionKind = "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
@@ -5697,6 +5699,8 @@ export type ExperimentalJobCancelInput = { readonly id: string }
 export type ExperimentalJobCancelOutput = void
 
 export type ExperimentalServiceStatusOutput = { data: ContinuityStatus }["data"]
+
+export type ExperimentalServiceEnvironmentOutput = { data: ServiceEnvironment }["data"]
 
 export type ExperimentalServicePauseInput = {
   readonly timeout?: number | undefined

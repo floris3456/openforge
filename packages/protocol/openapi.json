@@ -14558,6 +14558,55 @@
         "summary": "Get service pause state"
       }
     },
+    "/api/experimental/service/environment": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.service.environment",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ServiceEnvironment"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The environment variables the background service was started with, values included, without those its own configuration sets. A client that replaces the service starts the next one with them. Empty for any other server. Experimental: may change without compatibility guarantees.",
+        "summary": "Get the service's environment"
+      }
+    },
     "/api/experimental/service/pause": {
       "post": {
         "tags": ["experimental"],
@@ -25702,6 +25751,9 @@
           },
           "judges": {
             "type": "boolean"
+          },
+          "leads": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -26372,6 +26424,9 @@
                 "type": "boolean"
               },
               "all_flags": {
+                "type": "boolean"
+              },
+              "free_models": {
                 "type": "boolean"
               },
               "todo": {
@@ -34528,6 +34583,19 @@
           }
         },
         "required": ["version", "pid", "urls", "paths"],
+        "additionalProperties": false
+      },
+      "ServiceEnvironment": {
+        "type": "object",
+        "properties": {
+          "variables": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["variables"],
         "additionalProperties": false
       },
       "ServiceUnavailableErrorEncoded": {

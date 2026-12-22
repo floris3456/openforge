@@ -14,9 +14,9 @@ const stderrLimit = 8 * 1024
 export function spawnServiceContender(
   command: string,
   args: ReadonlyArray<string>,
-  env?: Readonly<Record<string, string | undefined>>,
+  env: Readonly<Record<string, string | undefined>>,
 ): ServiceContender {
-  const service = launchService(command, args, { ...process.env, ...env })
+  const service = launchService(command, args, env)
   const child = service.launcher
   let error: Error | undefined
   let closed = false

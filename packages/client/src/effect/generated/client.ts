@@ -283,6 +283,7 @@ import type {
   ExperimentalJobCancelInput,
   ExperimentalJobCancelOutput,
   ExperimentalServiceStatusOutput,
+  ExperimentalServiceEnvironmentOutput,
   ExperimentalServicePauseInput,
   ExperimentalServicePauseOutput,
   ExperimentalServiceResumeOutput,
@@ -1906,6 +1907,14 @@ const EndpointExperimentalServiceStatus = (raw: RawClient["server.experimental"]
     ),
   )
 
+const EndpointExperimentalServiceEnvironment = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalServiceEnvironmentOutput>()(
+    raw["service.environment"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointExperimentalServicePause =
   (raw: RawClient["server.experimental"]) => (input?: ExperimentalServicePauseInput) =>
     preserveEffect<ExperimentalServicePauseOutput>()(
@@ -2462,6 +2471,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
   job: { list: EndpointExperimentalJobList(raw), cancel: EndpointExperimentalJobCancel(raw) },
   service: {
     status: EndpointExperimentalServiceStatus(raw),
+    environment: EndpointExperimentalServiceEnvironment(raw),
     pause: EndpointExperimentalServicePause(raw),
     resume: EndpointExperimentalServiceResume(raw),
   },

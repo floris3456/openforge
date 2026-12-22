@@ -1,3 +1,5 @@
+import { ServiceEnvironment } from "@opencode/client/service-environment"
+import { ServiceRecord } from "@opencode/client/service-record"
 import { ensurePluginRuntime } from "@opencode/plugin/runtime"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Cause, Effect } from "effect"
@@ -18,6 +20,9 @@ import { Heap } from "./heap"
 import { CpuProfile } from "./cpu-profile"
 import { ShutdownDeadline } from "./shutdown-deadline"
 import { FileLog } from "./file-log"
+
+// Before the layers below read it; only a service that a client starts has a reason.
+ServiceEnvironment.adopt(process.env[ServiceRecord.reason] !== undefined)
 
 // Keep requests to the local service off any proxy. Bun reads lowercase `no_proxy` alone whenever it is set, so both
 // spellings get the same merged list.

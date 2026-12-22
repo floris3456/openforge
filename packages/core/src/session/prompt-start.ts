@@ -226,12 +226,20 @@ export const layer = Layer.effect(
 
     /**
      * The chat's tie to its start, when it keeps it by the rule of tied models; on CPP only with a server that does.
-     * Until CPP's first answer after a start of the service it does: a chat going on then would lose its start.
+     * Until CPP's first answer after a start of the service nothing tells: the start stays, and tools are sent at the
+     * end only in a chat that was served so before, since a server that doesn't would cost the chat its start.
      */
-    const tie = Effect.fnUntraced(function* (input: Chat) {
+    const tie = Effect.fnUntraced(function* (input: Chat, row: Row | undefined) {
       if (input.binding === undefined || input.model.providerID !== PACER) return input.binding
       const catalog = yield* catalogs.get()
-      return !catalog || catalog.pacer?.compactTokens.includes(KEEPS) ? input.binding : undefined
+      if (catalog) return catalog.pacer?.compactTokens.includes(KEEPS) ? input.binding : undefined
+      return row?.shares === true || (row?.marks ?? null) !== null ? input.binding : { ...input.binding, tools: false }
+    })
+
+    /** Whether a start recorded now shares the reasoning of its maker's models: not before it is known to be tied. */
+    const sharing = Effect.fnUntraced(function* (input: Chat) {
+      if (input.model.providerID === PACER && !(yield* catalogs.get())) return false
+      return (yield* tie(input, undefined)) !== undefined
     })
 
     /** Whether the chat's cache went cold since its last request, as far as it can be known. */
@@ -249,7 +257,7 @@ export const layer = Layer.effect(
     const warm = Effect.fnUntraced(function* (input: Chat, row: Row) {
       if (row.agent !== input.agent || row.provider !== input.model.providerID) return false
       if (row.compaction !== row.latest) return false
-      const tied = yield* tie(input)
+      const tied = yield* tie(input, row)
       // Its tools changed at the end, which this step can't send there: it takes them in a start of its own.
       if (row.marks !== null && tied?.tools !== true) return false
       if (tied && StartBinding.maker(row.model ?? "") === tied.maker) return true
@@ -268,7 +276,7 @@ export const layer = Layer.effect(
 
     /** Stores a reminder of what changed since the chat was last told, and what it was told; none when nothing did. */
     const remind = Effect.fnUntraced(function* (db: Db, input: Input, row: Row, recorded: Start) {
-      const tied = yield* tie(input)
+      const tied = yield* tie(input, row)
       const places = tied?.tools === true
       // Told what was recorded, as a chat is until its first reminder, it has the lists already. One that takes tools
       // at the end is told by what it has: a tool an earlier reminder only announced is still to come.
@@ -359,7 +367,7 @@ export const layer = Layer.effect(
         compaction,
         images_cut: null,
         marks: null,
-        shares: true,
+        shares: yield* sharing(input),
         time_created: yield* Clock.currentTimeMillis,
       }
       modern.add(input.sessionID)
@@ -396,7 +404,7 @@ export const layer = Layer.effect(
         if (row.tools !== null && input.kind === "primary") yield* forget(db, input.sessionID)
         return now
       }
-      const keeps = (yield* tie(input)) ? { keeps: true } : {}
+      const keeps = (yield* tie(input, row)) ? { keeps: true } : {}
       const rest = (row: Row, marks: string | null) => ({
         images: row.imagesCut === null ? {} : { cut: row.imagesCut },
         ...(marks === null ? {} : { marks }),
@@ -429,11 +437,11 @@ export const layer = Layer.effect(
       const row = Option.isNone(database) ? undefined : yield* read(database.value.db, input.sessionID)
       if (!row || !(yield* enabled(input.model.providerID))) return { cold: false, returned: false, shares: false }
       const cold = row.tools === null || !(yield* warm(input, row))
-      const tied = (yield* tie(input)) !== undefined
+      const tied = (yield* tie(input, row)) !== undefined
       return {
         cold,
         returned: tied && !cold && (yield* cooled(input, row)),
-        shares: tied && (cold || row.shares === true),
+        shares: tied && (cold ? yield* sharing(input) : row.shares === true),
       }
     })
 

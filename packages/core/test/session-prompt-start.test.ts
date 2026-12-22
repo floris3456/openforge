@@ -1,5 +1,14 @@
 import { describe, expect } from "bun:test"
-import { AIError, HttpContext, LanguageModel, type LLMRequest, Media, Message, SystemPart } from "@opencode/ai/effect"
+import {
+  AIError,
+  HttpContext,
+  LanguageModel,
+  LLMEvent,
+  type LLMRequest,
+  Media,
+  Message,
+  SystemPart,
+} from "@opencode/ai/effect"
 import { classifyProviderFailure } from "@opencode/ai/route"
 import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
 import { AnthropicCompatible, OpenAICompatibleResponses } from "@opencode/ai/providers"
@@ -1751,6 +1760,42 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       const since = (yield* all(h)).slice(-3)
       appendOnly(since)
       expect(since.flatMap(placed)).toEqual([])
+    }),
+  )
+
+  it.live("a server that keeps no starts yet costs no chat its start, nor does its first one that does", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: ref("claude-opus-5-6", "cliproxypacer") })
+      yield* SubscriptionRef.set(catalogRef, catalogOf(true))
+      const key = modelOf("claude-opus-5-6", "cliproxypacer").route.providerMetadataKey ?? "anthropic"
+      yield* h.llm.push(
+        TestLLM.stop(
+          LLMEvent.reasoningStart({ id: "r" }),
+          LLMEvent.reasoningDelta({ id: "r", text: "Hm." }),
+          LLMEvent.reasoningEnd({ id: "r", providerMetadata: { [key]: { signature: "proof" } } }),
+          LLMEvent.textStart({ id: "t" }),
+          LLMEvent.textDelta({ id: "t", text: "Yes." }),
+          LLMEvent.textEnd({ id: "t" }),
+        ),
+      )
+      yield* h.prompt("one")
+      yield* h.session.switchModel({ sessionID: h.sessionID, model: ref("claude-fable-5-1", "cliproxypacer") })
+      yield* ask(h, "two")
+      // openforge is upgraded to a release with a reworded tool, and the chat goes on before the server's first answer.
+      yield* SubscriptionRef.set(catalogRef, undefined)
+      yield* h.tools((editor) => editor.add(extra()))
+      yield* ask(h, "three")
+      yield* SubscriptionRef.set(catalogRef, catalogOf(true))
+      yield* ask(h, "four")
+      appendOnly((yield* all(h)).slice(1))
+      expect((yield* all(h)).flatMap(placed)).toEqual([])
+      // The server keeps starts from now on: the messages stay as they were sent, the first model's reasoning left out.
+      yield* SubscriptionRef.set(catalogRef, catalogOf(true, ["auto", "cold", "before-cold", "start"]))
+      yield* ask(h, "five")
+      const requests = (yield* all(h)).slice(1)
+      appendOnly(requests)
+      expect(placed(requests.at(-1)!)).toEqual(["+extra: An extra tool"])
+      expect(JSON.stringify(requests)).not.toContain("proof")
     }),
   )
 

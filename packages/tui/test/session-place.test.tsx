@@ -155,7 +155,7 @@ async function window(input: {
           ],
         })
       if (/^\/api\/experimental\/session\/ses_place\/(enter|leave)$/.test(url.pathname)) {
-        input.posted?.push({ path: url.pathname, body: await request.text() })
+        input.posted?.push({ path: url.pathname + url.search, body: await request.text() })
         return url.pathname.endsWith("/leave")
           ? new Response(null, { status: 204 })
           : json({ data: { inside: INSIDE, place: "devbox:/root/projects/app", content: "Entered" } })
@@ -261,7 +261,7 @@ describe("the person's /enter and /leave", () => {
     )
     expect(posted[0]).toEqual({
       path: "/api/experimental/session/ses_place/enter",
-      body: JSON.stringify({ folder: "devbox:/root/other" }),
+      body: JSON.stringify({ folder: "devbox:/root/other", sender: "person" }),
     })
     setup.mockInput.typeText("/leave")
     await setup.waitForVisualIdle({ quietFrames: 2 })
@@ -271,7 +271,7 @@ describe("the person's /enter and /leave", () => {
       10_000,
       () => `no leave was sent:\n${setup.captureCharFrame()}`,
     )
-    expect(posted[1]!.path).toBe("/api/experimental/session/ses_place/leave")
+    expect(posted[1]!.path).toBe("/api/experimental/session/ses_place/leave?sender=person")
   })
 
   test("inside, the slash list offers the folder's commands and runs them; at home the home's", async () => {

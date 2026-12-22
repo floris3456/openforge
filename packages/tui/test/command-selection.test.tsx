@@ -114,6 +114,7 @@ test("custom commands commit the captured agent, model and variant before execut
         files: [],
         agents: [],
         delivery: "steer",
+        sender: "person",
       },
     })
   } finally {

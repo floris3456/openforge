@@ -13,6 +13,24 @@ export function endWaits() {
   for (const end of waits) end()
 }
 
+const open = new Set<TestRendererSetup>()
+
+/**
+ * Closes the renderers the test before left open. An app whose test failed before it held it lived on in the process: it
+ * drew itself again at each change of the theme's shared store, and took the theme errors and the project of the tests
+ * after it.
+ */
+export async function closeLeft() {
+  const left = [...open]
+  open.clear()
+  await Promise.all(left.filter((setup) => !setup.renderer.isDestroyed).map((setup) => setup.dispose().catch(() => {})))
+}
+
+/** Before a test: a renderer made outside one, which a file's tests share, stays theirs to close. */
+export function keepShared() {
+  open.clear()
+}
+
 export function patient(setup: TestRendererSetup): TestRendererSetup {
   const wait = async <T>(run: (over: () => void) => Promise<T>) => {
     const ended = Promise.withResolvers<never>()
@@ -42,6 +60,7 @@ export function patient(setup: TestRendererSetup): TestRendererSetup {
       waits.delete(end)
     }
   }
+  open.add(setup)
   return {
     ...setup,
     waitFor: (predicate) => wait((over) => setup.waitFor(() => (over(), predicate()), { maxPasses: ENDLESS })),

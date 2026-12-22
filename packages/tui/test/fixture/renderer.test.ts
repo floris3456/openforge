@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { afterAll, expect, test } from "bun:test"
 import path from "node:path"
 import { TextRenderable } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
@@ -62,6 +62,13 @@ test("a test may end with its renderer open, as one that fails before it holds w
 
 test("it is closed before the next test", () => {
   expect(left.open?.isDestroyed).toBe(true)
+})
+
+const shared = await createTestRenderer({ width: 40, height: 4 })
+afterAll(() => shared.renderer.destroy())
+
+test.each([1, 2])("a renderer made outside a test stays open for each of them (%i)", () => {
+  expect(shared.renderer.isDestroyed).toBe(false)
 })
 
 test("a wait still going at its test's time limit ends there and shows the last frame", async () => {

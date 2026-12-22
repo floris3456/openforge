@@ -93,7 +93,7 @@ describe("worktree creation", () => {
         async (input: RequestInfo | URL, init?: RequestInit) => {
           requests.push(new Request(input, init))
 
-          return Response.json({ message: "unavailable" }, { status: 503 })
+          return Response.json({ message: "unavailable" }, { status: 502 })
         },
         { preconnect() {} },
       ),
@@ -109,7 +109,7 @@ describe("worktree creation", () => {
       try {
         await expect(createWorktree({ api, data, directory: "/copies/repo" })).rejects.toMatchObject({
           reason: "UnexpectedStatus",
-          cause: { status: 503 },
+          cause: { status: 502 },
         })
         expect(requests.map((request) => request.method)).toEqual(["GET"])
       } finally {

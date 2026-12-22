@@ -540,18 +540,22 @@ export const make = (
     unwatch(message.id)
     let pending: WatchEvent[] = []
     let timer: ReturnType<typeof setTimeout> | undefined
+    const flush = () => {
+      if (timer) clearTimeout(timer)
+      timer = undefined
+      const events = pending
+      pending = []
+      if (events.length > 0 && watches.has(message.id)) emit({ type: "watched", id: message.id, events })
+    }
     const publish = (event: WatchEvent) => {
       pending.push({ type: event.type, path: event.path })
-      timer ??= setTimeout(() => {
-        timer = undefined
-        const events = pending
-        pending = []
-        if (watches.has(message.id)) emit({ type: "watched", id: message.id, events })
-      }, WATCH_BATCH)
+      timer ??= setTimeout(flush, WATCH_BATCH)
     }
     // openforge: it ends here, whatever ended it, and the service is told, which asks for it again.
     const lost = (reason: string) => {
       if (watches.get(message.id) !== subscription) return
+      // What it last saw goes first: the folder going away is a change too.
+      flush()
       unwatch(message.id)
       const missing = !fs.existsSync(message.kind === "file" ? path.dirname(message.target) : message.target)
       emit({
@@ -864,7 +868,10 @@ const subscribe = async (
     const watcher = attempt(() =>
       fs.watch(directory, { recursive: false }, (_event, file) => {
         // The folder itself deleted or moved is told by its own name; what stands at its path now isn't watched.
-        if ((!file || file === path.basename(directory)) && folderID(directory) !== watched) return lost(WENT)
+        if ((!file || file === path.basename(directory)) && folderID(directory) !== watched) {
+          for (const name of names) publish({ path: path.join(directory, name), type: "update" })
+          return lost(WENT)
+        }
         if (file && !names.has(file)) return
         for (const name of file ? [file] : names) publish({ path: path.join(directory, name), type: "update" })
       }),

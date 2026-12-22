@@ -555,11 +555,23 @@ describe("worker", () => {
         await fs.mkdir(folder)
         served.receive(watch)
         await live()
+        // The last write's own events are over, so what follows is of the folder going.
+        await Bun.sleep(200)
+        const from = wire.messages.length
         // In one go, so the worker looks at the folder once this is done.
         if (how === "moved") fsSync.renameSync(folder, `${folder} away`)
         else fsSync.rmSync(folder, { recursive: true })
         if (how === "made again") fsSync.mkdirSync(folder)
         const failed = await wire.until(is("watch-failed", (message) => message.id === watch.id))
+        // Its reader hears that what it watched is gone, also while the folder stays away.
+        const gone = wire.messages
+          .slice(from)
+          .flatMap((message) => (message.type === "watched" && message.id === watch.id ? message.events : []))
+          .map((event) => event.path)
+        expect({ watch: watch.id, gone }).toEqual({
+          watch: watch.id,
+          gone: expect.arrayContaining([kind === "directory" ? folder : path.join(folder, "a.txt")]),
+        })
         expect({ watch: watch.id, missing: failed.missing === true }).toEqual({
           watch: watch.id,
           missing: how !== "made again",

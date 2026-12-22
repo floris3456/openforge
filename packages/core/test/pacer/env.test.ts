@@ -117,7 +117,7 @@ describe("PacerEnv.values", () => {
             "BACKTICK=`backtick-0123456789`",
             'HASHED="quoted#hash-0123456" # a comment',
             // The header in two parts, so the secret scan's private-key rule doesn't take this made-up key for one.
-            'PEM="-----BEGIN PRIVATE' + ' KEY-----',
+            'PEM="-----BEGIN PRIVATE' + " KEY-----",
             "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
             "abcdefghijklmnopqrstuvwxyz012345",
             '-----END PRIVATE KEY-----"',
@@ -344,7 +344,7 @@ describe("PacerEnv's sets", () => {
 describe("the first read of a repository", () => {
   it.live("stats only the folders it will look at again, so a large repository doesn't hold up the service", () =>
     Effect.gen(function* () {
-      const root = yield* tmpdirScoped()
+      const root = (yield* tmpdirScoped()).path
       yield* write(root, {
         ".env": "KEY=abcdefghijklmnop\n",
         "nested/.git/HEAD": "ref: refs/heads/main\n",
@@ -368,7 +368,7 @@ describe("the first read of a repository", () => {
 
   it.live("misses no .env file made in a folder while that folder is read", () =>
     Effect.gen(function* () {
-      const root = yield* tmpdirScoped()
+      const root = (yield* tmpdirScoped()).path
       yield* write(root, { "app/.env": "KEY=abcdefghijklmnop\n" })
       const app = path.join(root, "app")
       const found = yield* Effect.promise(() =>

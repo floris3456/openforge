@@ -11,7 +11,10 @@ export const claudeVersion = (id: string) => {
   return { family: match.family, major: Number(match.major), minor: Number(match.minor ?? 0) }
 }
 
-export const supportsThinkingBlockBinding = (model: LLMRequest["model"]) => {
+export const supportsThinkingBlockBinding = (model: {
+  readonly id: string
+  readonly compatibility?: LLMRequest["model"]["compatibility"]
+}) => {
   const override = model.compatibility?.supportsThinkingBlockBinding
   if (override !== undefined) return override
   const version = claudeVersion(model.id)

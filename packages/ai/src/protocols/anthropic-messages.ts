@@ -995,6 +995,13 @@ const toolUpdates = {
       .findLast((next) => next.role !== "system")?.role
     return role === "user" || role === "tool"
   },
+  // openforge: every model from 5.1 on, on Anthropic's own protocol only: a cloud's or a gateway's may lack the beta.
+  defaults: (model) =>
+    model.route.protocol === ADAPTER &&
+    model.capabilities?.systemUpdates !== false &&
+    supportsThinkingBlockBinding(model)
+      ? ["add", "remove", "replace"]
+      : [],
 } satisfies ToolUpdateEncoding
 
 const applyThinkingBindingDefault = (model: LLMRequest["model"], thinking: AnthropicThinking | undefined) => {

@@ -15,6 +15,8 @@ export interface ToolUpdateEncoding {
   readonly placeable?: (request: LLMRequest, index: number) => boolean
   /** Whether a tool can be added or removed in place. Defaults to every tool. */
   readonly declarable?: (tool: ToolEntry) => boolean
+  /** openforge: what a model takes that leaves its `tools.updates` unset, by its ID. Defaults to nothing. */
+  readonly defaults?: (model: LLMRequest["model"]) => ReadonlyArray<ToolUpdate>
 }
 
 export const toolsUpdate = (message: Message): ToolChanges | undefined =>
@@ -25,9 +27,10 @@ export const addsTools = (request: LLMRequest) =>
   request.messages.some((message) => (toolsUpdate(message)?.add.length ?? 0) > 0)
 
 /** The changes this route sends in place: the model's `tools.updates` that the protocol's encoding covers. */
-export const toolUpdateKinds = (request: LLMRequest) => {
+export const toolUpdateKinds = (request: Pick<LLMRequest, "model">) => {
   const encoding = request.model.route.toolUpdates
-  return (request.model.capabilities?.tools?.updates ?? []).filter((kind) => encoding?.kinds.includes(kind))
+  const updates = request.model.capabilities?.tools?.updates ?? encoding?.defaults?.(request.model) ?? []
+  return updates.filter((kind) => encoding?.kinds.includes(kind))
 }
 
 /** Apply one change: removals first, then additions replace a same-named tool in place or append. */
@@ -50,6 +53,10 @@ export const foldTools = <Item extends { readonly name: string }>(
  * before (even if removed since), `remove` a current tool. Removing a name that matches no current tool does nothing.
  */
 export const planToolUpdates = (request: LLMRequest): LLMRequest => plan(request, toolUpdateKinds(request))
+
+/** openforge: keep every marker the route's encoding can place, whatever the model takes itself. */
+export const placeToolUpdates = (request: LLMRequest): LLMRequest =>
+  plan(request, request.model.route.toolUpdates?.kinds ?? [])
 
 /** Fold every marker into the top-level tools, as a route without in-place tool changes sends them. */
 export const foldToolUpdates = (request: LLMRequest): LLMRequest => plan(request, [])

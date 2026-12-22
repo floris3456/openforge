@@ -19,6 +19,7 @@ import { ResponsesCompaction } from "./utils/responses-compaction.js"
 import { ResponsesCheckpoint } from "./utils/responses-checkpoint.js"
 import * as Cache from "./utils/cache.js"
 import { OpenAIFreeform } from "./openai-freeform.js"
+import { StartBinding } from "./start-binding.js"
 
 const ADAPTER = "openai-responses"
 const NAME = "OpenAI Responses"
@@ -180,10 +181,16 @@ const supportsEffortUpdates = (request: LLMRequest) => {
 // redefinitions ("replace") are later items. The API can't withdraw a tool, so a removal ("remove") is announced in
 // a developer message and the tool stays declared. Hosted tools stay in `tools`, since the model doesn't use one
 // declared in `additional_tools`, and changing one folds.
+//
+// openforge: a model that takes them by its version (`defaults`) keeps the tools it began with in `tools`, so a chat's
+// start stays the bytes it was; GPT-6.2 redefines one of those by an `additional_tools` item too (measured 2026-12-22
+// on a Codex login, the workspace's run/evidence/7mx3ta7pghe0/redefine).
 const toolUpdates = {
   kinds: ["add", "remove", "replace"],
-  placeable: (request) => declaresInPlace(request),
+  placeable: (request) =>
+    request.providerOptions?.contextManagement === undefined && toolUpdateKinds(request).includes("add"),
   declarable: (tool) => !isHostedTool(tool),
+  defaults: (model) => (StartBinding.maker(model.id) === "openai" ? ["add", "remove", "replace"] : []),
 } satisfies ToolUpdateEncoding
 
 const isHostedTool = (tool: ToolEntry) => tool.type === "tool" && tool.native !== undefined
@@ -191,7 +198,9 @@ const isHostedTool = (tool: ToolEntry) => tool.type === "tool" && tool.native !=
 // Automatic `context_management` compaction drops developer messages, removal notices included, while the tools stay
 // declared, so tool changes fold alongside it.
 const declaresInPlace = (request: LLMRequest) =>
-  request.providerOptions?.contextManagement === undefined && toolUpdateKinds(request).includes("add")
+  request.providerOptions?.contextManagement === undefined &&
+  request.model.capabilities?.tools?.updates !== undefined &&
+  toolUpdateKinds(request).includes("add")
 
 const nativeImageToolInput = (tool: ToolDefinition) => {
   const native = tool.native?.openai
@@ -239,7 +248,7 @@ const lowerToolEntry = Effect.fnUntraced(function* (
 // Lowers one request's tool updates, in message order. Every `additional_tools` item after the first is preceded by
 // a hint that it adds to the tools declared before it, naming tools removed and not declared again since. Without
 // it, models can read the latest item as the whole set.
-const toolChangeLowering = (declaredInPlace: boolean, custom: ReadonlyMap<string, OpenAIFreeform.Custom>) => {
+export const toolChangeLowering = (declaredInPlace: boolean, custom: ReadonlyMap<string, OpenAIFreeform.Custom>) => {
   let declared = declaredInPlace
   const unavailable = new Set<string>()
   return Effect.fnUntraced(function* (changes: ToolChanges) {
@@ -316,7 +325,10 @@ const fromRequest = Effect.fn("OpenAIResponses.fromRequest")(function* (request:
   const layout = yield* lowerToolLayout(request, custom)
   const conversation = yield* OpenResponses.lowerConversation(updates.request, {
     ...adapter,
-    lowerToolChanges: toolChangeLowering(layout.head.length > 0, custom),
+    lowerToolChanges: toolChangeLowering(
+      layout.head.length > 0 || (!declaresInPlace(request) && layout.tools !== undefined),
+      custom,
+    ),
   })
   return {
     model: conversation.model,

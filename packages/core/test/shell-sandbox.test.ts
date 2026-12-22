@@ -241,7 +241,10 @@ describe("the agent's shell commands in the sandbox", () => {
           const refused = yield* executeTool(registry, call({ command: `touch '${target}'` }))
           expect(refused).toMatchObject({ status: "completed", metadata: { exit: 1 } })
           expect(fs.existsSync(target)).toBe(false)
-          expect(text(refused)).toContain("Permission denied")
+          // The system's own words for it: macOS's sandbox answers EPERM, Linux's EACCES.
+          expect(text(refused)).toContain(
+            process.platform === "darwin" ? "Operation not permitted" : "Permission denied",
+          )
           // Upstream's shell tool states the exit on its own line; the note follows it.
           expect(text(refused)).toContain(`Exit code: 1\n\n${NOTE}`)
           // The chat's folder comes first in the write list, shortened when it is under the home folder.

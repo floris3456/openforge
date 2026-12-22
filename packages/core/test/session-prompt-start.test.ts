@@ -1731,6 +1731,12 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       appendOnly(requests)
       expect(placed(requests[3]!)).toEqual(["+extra: An extra tool"])
       expect(h.requests()[3]?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold, start")
+      // openforge was started again and goes on before CLIProxyPacer's first answer.
+      yield* SubscriptionRef.set(catalogRef, undefined)
+      yield* cools
+      yield* ask(h, "four and a half")
+      appendOnly(yield* all(h))
+      expect((yield* all(h)).at(-1)!.tools).toEqual(["echo", "execute"])
       // An older one again: the start is recorded with the tool in it.
       yield* SubscriptionRef.set(catalogRef, catalogOf(true))
       yield* ask(h, "five")

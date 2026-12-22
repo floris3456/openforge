@@ -224,10 +224,14 @@ export const layer = Layer.effect(
       return Config.latest(yield* config.value.entries(), "freeze_prompt") !== false
     })
 
-    /** The chat's tie to its start, when it keeps it by the rule of tied models; on CPP only with a server that does. */
+    /**
+     * The chat's tie to its start, when it keeps it by the rule of tied models; on CPP only with a server that does.
+     * Until CPP's first answer after a start of the service it does: a chat going on then would lose its start.
+     */
     const tie = Effect.fnUntraced(function* (input: Chat) {
       if (input.binding === undefined || input.model.providerID !== PACER) return input.binding
-      return (yield* catalogs.get())?.pacer?.compactTokens.includes(KEEPS) === true ? input.binding : undefined
+      const catalog = yield* catalogs.get()
+      return !catalog || catalog.pacer?.compactTokens.includes(KEEPS) ? input.binding : undefined
     })
 
     /** Whether the chat's cache went cold since its last request, as far as it can be known. */

@@ -2,6 +2,7 @@ export * as Speaker from "./speaker"
 
 import { Audio, type AudioSound } from "@opentui/core"
 import { Attention } from "@opencode/schema/attention"
+import { collect } from "@opencode/tui/sound-errors"
 import { SoundOutput } from "@opencode/tui/sound-output"
 import { errorMessage } from "../util/error"
 
@@ -55,8 +56,11 @@ export function openTui(
       if (sound === null) throw new Error(`the sound could not be decoded (${why("unknown format")})`)
       sounds.set(key, sound)
       // The device opens with a sound and closes once none has played for a while; after a failure the next sound tries
-      // again.
-      if (!current.isStarted() && !current.start()) throw new Error(`no sound device could be opened (${why("none")})`)
+      // again. What its library says as it opens is part of why, not lines of its own on the terminal.
+      if (!current.isStarted()) {
+        const { value: started, said } = collect(() => current.start())
+        if (!started) throw new Error(`no sound device could be opened (${why("none")})${said && `\n${said}`}`)
+      }
       if (current.play(sound, { volume }) === null)
         throw new Error(`the sound could not be played (${why("no voice")})`)
       state.rest?.played()

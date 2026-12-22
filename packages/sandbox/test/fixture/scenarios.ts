@@ -231,10 +231,18 @@ export const scenarios: Scenario[] = [
         waited: `while [ ! -e ${q(copied)} ]; do sleep 0.01; done`,
         copy: `cat ${q(copy)}`,
         partial: `cat ${q(`${copy}.partial`)}`,
+        partialWal: `cat ${q(`${copy}.partial-wal`)}`,
+        replaced: `cat ${q(path.join(data, "opencode.db.replaced"))}`,
         restore: `cat ${q(path.join(data, "opencode.db.restore"))}`,
         releaseBinary: `cat ${q(path.join(data, "releases/0.2.0/openforge"))}`,
       })
-      const made = [copy, `${copy}.partial`, path.join(data, "opencode.db.restore")]
+      const made = [
+        copy,
+        `${copy}.partial`,
+        `${copy}.partial-wal`,
+        path.join(data, "opencode.db.replaced"),
+        path.join(data, "opencode.db.restore"),
+      ]
       try {
         // No event says the sandboxed shell has started; it leaves a file.
         const deadline = Date.now() + 10_000
@@ -246,6 +254,8 @@ export const scenarios: Scenario[] = [
           waited: "ok",
           copy: "refused",
           partial: "refused",
+          partialWal: "refused",
+          replaced: "refused",
           restore: "refused",
           releaseBinary: "ok",
         })

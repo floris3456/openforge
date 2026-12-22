@@ -225,6 +225,8 @@ export function layer(ref: Location.Ref, options: Options = {}): Layer.Layer<Ser
         directory: ref.directory,
         workspaceID: ref.workspaceID,
         durationMs: Math.round(performance.now() - startedAt),
+        // openforge: how long after the process's start, so a release switch's log shows when each folder served again.
+        sinceStartMs: Math.round(performance.now()),
       }),
     ),
   )

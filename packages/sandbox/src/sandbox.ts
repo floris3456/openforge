@@ -259,8 +259,7 @@ function temporary(home: string, env: Env) {
  */
 function secrets(context: Context) {
   const database = context.database ?? path.join(context.data, "opencode.db")
-  const files = (base: string) =>
-    ["", "-wal", "-shm", "-journal", ".partial", ".restore"].map((suffix) => base + suffix)
+  const files = (base: string) => databaseSuffixes.map((suffix) => base + suffix)
   return [
     ...files(database),
     path.join(context.data, "auth.json"),
@@ -280,7 +279,20 @@ function secrets(context: Context) {
   ].map(real)
 }
 
-const databaseFile = /\.db(-wal|-shm|-journal|\.partial|\.restore)?$/
+// What the database and a release switch write beside its name (packages/cli/src/upgrade/database.ts).
+const databaseSuffixes = [
+  "",
+  "-wal",
+  "-shm",
+  "-journal",
+  ".partial",
+  ".partial-wal",
+  ".partial-shm",
+  ".partial-journal",
+  ".restore",
+  ".replaced",
+]
+const databaseFile = /\.db(-wal|-shm|-journal|\.partial(-wal|-shm|-journal)?|\.restore|\.replaced)?$/
 const serviceFile = /^service.*\.json/
 
 function git(directory: string) {

@@ -21,10 +21,13 @@
 // With FAKE_TERMINALS=1 it holds persistent terminals: asked for their handoff it answers with the ticket
 // `ticket-<version>` and records `handoff ticket-<version>`; started with a ticket (OPENCODE_PTY_HANDOFF), it records
 // `adopts <ticket>` first thing, before it can crash.
+// With FAKE_WRITES=1 it writes to its database as the real service does, in WAL mode on a connection it keeps open: a row
+// in `written` when it starts, when it has paused and when it is stopped, as a chat's last step does. On its stop it
+// also records how many bytes of a copy in the making it sees beside its release, `sees <bytes>`.
 import { Database } from "bun:sqlite"
 import { ServiceSwitch } from "@opencode/protocol/service-switch"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, existsSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 type Work = { sessionID?: string; kind: "step" | "tool" | "model"; name: string }
@@ -66,6 +69,12 @@ if (process.env.FAKE_SERVE === "crash") {
   console.error(`fake openforge ${version} crashed on start`)
   process.exit(3)
 }
+
+const connection = database && process.env.FAKE_WRITES === "1" ? new Database(database) : undefined
+connection?.run("PRAGMA journal_mode = WAL")
+connection?.run("CREATE TABLE IF NOT EXISTS written (text TEXT)")
+const persist = (when: string) => connection?.run("INSERT INTO written VALUES (?)", [`${version} ${when}`])
+persist("started")
 
 const reported = process.env.FAKE_SERVE === "wrong-version" ? "9.9.9" : version
 const switching = process.env.OPENFORGE_UPGRADE_SWITCH
@@ -122,6 +131,7 @@ const pause = async (timeout: number) => {
   if (work.length === 0) {
     state = "paused"
     record("paused")
+    persist("paused")
     publish("service.paused", { rested: ["ses_fake"] })
     return { paused: true, rested: ["ses_fake"] }
   }
@@ -273,6 +283,11 @@ const server = Bun.serve({
 // Before it registers: a switch that finds it may stop it at once, and a SIGTERM before the handler ends it unrecorded
 // (20 Dec 2026, the busy 5090).
 process.on("SIGTERM", () => {
+  if (connection && database) {
+    const partial = path.join(path.dirname(database), "releases", version, `${path.basename(database)}.partial`)
+    record(`sees ${statSync(partial, { throwIfNoEntry: false })?.size ?? 0}`)
+    persist("stopped")
+  }
   record("stopped")
   process.exit(0)
 })

@@ -368,6 +368,28 @@ describe("the agent's shell commands in the sandbox", () => {
     }),
   )
 
+  // The workspace's spec `docs/specs/command-path.md`: the chat at such a home can write its config and the folder.
+  sandboxed("a project's own tools come first in the sandbox, not where it can't read them, nor at such a home", () =>
+    Effect.gen(function* () {
+      const found = (config: Record<string, unknown>, install?: (chat: string) => Record<string, unknown>) =>
+        withChat(
+          { command_path: ["bin"], ...config },
+          (registry, chat) =>
+            Effect.gen(function* () {
+              fs.mkdirSync(path.join(chat, "bin"), { recursive: true })
+              fs.writeFileSync(path.join(chat, "bin", "own-tool"), "#!/bin/sh\necho own\n", { mode: 0o755 })
+              const command = `case :$PATH: in *:"$PWD/bin":*) echo named;; *) echo not;; esac`
+              return text(yield* executeTool(registry, call({ command }))).split("\n")[0]
+            }),
+          install,
+        )
+      expect(yield* found({})).toBe("named")
+      expect(yield* found({ sandbox: { deny_read: ["bin"] } })).toBe("not")
+      const homes = (chat: string) => ({ machines: { homes: { [fs.realpathSync(chat)]: "devbox:/root/app" } } })
+      expect(yield* found({}, homes)).toBe("not")
+    }),
+  )
+
   sandboxed(
     "`sandbox: false` asks for the unsandboxed permission with the command, and runs outside once allowed",
     () =>

@@ -612,6 +612,11 @@ test("compaction update prompt rewrites legacy checkpoints only when asked", () 
   expect(SessionCompaction.buildPrompt(false, true)).not.toContain(rewrite)
 })
 
+test("compaction prompts ask which facts were checked and which assumed", () => {
+  for (const prompt of [SessionCompaction.buildPrompt(false), SessionCompaction.buildPrompt(true)])
+    expect(prompt).toContain("- Say of each fact whether it was checked, and how, or assumed.")
+})
+
 test("compaction prompts prohibit task execution", () => {
   for (const update of [false, true])
     expect(SessionCompaction.buildPrompt(update)).toContain("Do not continue the task or call tools")
@@ -1157,9 +1162,12 @@ it.effect("summary updates include the retained tail in compaction hooks and the
     expect(requests[0].messages.slice(0, -1)).toEqual(expected.map((message) => Message.make({ ...message })))
     expect(requests[0].messages.at(-1)?.content).toEqual([{ type: "text", text: SessionCompaction.buildPrompt(true) }])
     const store = yield* SessionStore.Service
-    expect(yield* store.context(session.id)).toMatchObject([
-      { type: "compaction", metadata: { keepID: messages[1].id } },
-    ])
+    const stored = yield* store.context(session.id)
+    expect(stored).toMatchObject([{ type: "compaction", metadata: { keepID: messages[1].id } }])
+    // The checkpoint before it, written by an earlier release, is sent as it was; the new one says to check it.
+    const check = "The summary is unverified: check what matters in it before you rely on it."
+    expect(JSON.stringify(requests[0].messages)).not.toContain(check)
+    expect(JSON.stringify(toLLMMessages(stored, context.model.ref))).toContain(check)
   }),
 )
 

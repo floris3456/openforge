@@ -16,6 +16,7 @@ import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
+import { SessionHomeRefresh } from "@opencode/core/session/home-refresh"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
@@ -30,7 +31,11 @@ import { permissionLayer } from "./lib/permission"
 
 const llm = TestLLM.testLayer({ fallback: TestLLM.text("Done", "done") })
 
-const services = (watch: boolean) =>
+/**
+ * A start waits long enough here for a refresh on a busy computer, which the real 3 seconds may not be. A test of a slow
+ * start asks for the `real` wait, the service as openforge runs it.
+ */
+const services = (watch: boolean, wait: "patient" | "real" = "patient") =>
   Layer.merge(
     llm,
     AppNodeBuilder.build(
@@ -39,6 +44,9 @@ const services = (watch: boolean) =>
         Global.node.replace(tempGlobalLayer),
         offlineModels,
         Watcher.node.replace(Watcher.configured({ enabled: watch })),
+        ...(wait === "patient"
+          ? [SessionHomeRefresh.node.replace(SessionHomeRefresh.configured({ wait: "15 seconds" }))]
+          : []),
         LayerNodePlatform.llmClient.replace(llm),
         Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
         SessionRunnerModel.node.replace(
@@ -187,8 +195,12 @@ describe("a chat that starts at the home of a machine's folder", () => {
       yield* home.land("second")
       yield* home.hold
       const chat = yield* home.start()
-      // Waits out the real 3 seconds. The remote still answers nothing, and the chat has its reply.
+      // Waits out the real 3 seconds, not the other tests' 15. The remote still answers nothing, and the chat has its reply.
+      const began = Date.now()
       yield* home.say(chat.id, "hi")
+      const waited = Date.now() - began
+      expect(waited).toBeGreaterThanOrEqual(3_000)
+      expect(waited).toBeLessThan(15_000)
       expect((yield* home.sent)[0]!.start).toContain("lead-first")
       expect(yield* home.told(chat.id)).toEqual([])
       yield* home.release
@@ -201,7 +213,7 @@ describe("a chat that starts at the home of a machine's folder", () => {
       expect(next!.start).toBe(first!.start)
       expect(next!.messages).toContain("lead-second")
       expect(next!.messages).toContain("rules-second")
-    }).pipe(Effect.provide(services(false))),
+    }).pipe(Effect.provide(services(false, "real"))),
   )
 
   it.live("starts with its files as they are when the remote can't be reached, and says so in one line, once", () =>
@@ -250,7 +262,7 @@ describe("a chat that starts at the home of a machine's folder", () => {
       expect(next!.messages).toContain("This home's own files couldn't be fetched again")
       expect(next!.start).toBe(first!.start)
       expect(last!.start).toBe(first!.start)
-    }).pipe(Effect.provide(services(false))),
+    }).pipe(Effect.provide(services(false, "real"))),
   )
 
   it.live("keeps a commit of the home's own, and names what stopped the checkout", () =>

@@ -1,6 +1,6 @@
 export * as SessionEnter from "./enter.js"
 
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { Environments } from "../environment/environments.js"
 import { Environment } from "../environment/index.js"
 import { EnvironmentPath } from "../environment/path.js"
@@ -39,9 +39,7 @@ export const check = Effect.fn("SessionEnter.check")(function* (input: {
   readonly folder: string
   readonly home: AbsolutePath
   readonly where: SessionPlace.Inside | undefined
-  readonly authorize?: (
-    target: FileAccess.Target,
-  ) => Effect.Effect<void, Permission.Error | NotFoundError>
+  readonly authorize?: (target: FileAccess.Target) => Effect.Effect<void, Permission.Error | NotFoundError>
 }) {
   const access = yield* FileAccess.Service
   const environments = yield* Environments.Service
@@ -58,7 +56,13 @@ export const check = Effect.fn("SessionEnter.check")(function* (input: {
   if (!(yield* environments.has(machine)))
     return yield* refuse(`${machine} isn't a machine of this service: add it with \`openforge machine add\`.`)
   const system = yield* reach(machine).pipe(
-    Effect.mapError((error) => refuse(`${machine} can't be reached (${reason(error)}). Nothing changed; ${still}.`)),
+    Effect.mapError((error) =>
+      refuse(
+        error instanceof Unanswered
+          ? `${machine} hasn't answered yet (${REACH}). Nothing changed; ${still}. Try again in a moment.`
+          : `${machine} can't be reached (${reason(error)}). Nothing changed; ${still}.`,
+      ),
+    ),
   )
 
   const target = yield* access.resolve({ path: text, kind: "directory" })
@@ -113,6 +117,9 @@ interface System {
   readonly shell?: string
 }
 
+/** The machine neither answered nor refused in time: its first try still runs, and goes on behind the refusal. */
+class Unanswered extends Schema.TaggedError<Unanswered>()("SessionEnter.Unanswered", {}) {}
+
 // The machine's system, chip and shell, from the hello of its link: a machine that doesn't answer is refused.
 const reach = Effect.fnUntraced(function* (machine: Environment.ID) {
   const machines = yield* Machines.Service
@@ -128,7 +135,10 @@ const reach = Effect.fnUntraced(function* (machine: Environment.ID) {
   }).pipe(
     Effect.timeoutOrElse({
       duration: REACH,
-      orElse: () => Effect.fail(new Error(`no answer in ${REACH}`)),
+      orElse: (): Effect.Effect<never, unknown> => {
+        const state = commands.state(machine)
+        return Effect.fail(state?._tag === "Reconnecting" ? new Error(state.reason) : new Unanswered())
+      },
     }),
   )
 })
@@ -140,6 +150,8 @@ const reason = (error: unknown) => {
 }
 
 const systemName = (os: string | undefined) =>
-  os === undefined ? undefined : (({ linux: "Linux", darwin: "macOS", win32: "Windows" }) as Record<string, string>)[os] ?? os
+  os === undefined
+    ? undefined
+    : (({ linux: "Linux", darwin: "macOS", win32: "Windows" } as Record<string, string>)[os] ?? os)
 
 const archName = (arch: string) => (({ x64: "x86_64", ia32: "x86" }) as Record<string, string>)[arch] ?? arch

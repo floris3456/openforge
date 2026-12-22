@@ -203,6 +203,47 @@ describe("enter and leave", () => {
     }),
   )
 
+  it.live("says a machine still on its first try hasn't answered yet, and one that refused can't be reached", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const home = AbsolutePath.make(tmp.path)
+      const sessionID = SessionSchema.ID.make("ses_place_slow")
+      yield* Effect.gen(function* () {
+        yield* seed(home, sessionID)
+        const { enter } = yield* tools
+        const sessions = yield* Session.Service
+        const machines = yield* Machines.Service
+        const commands = yield* MachineCommand.Service
+        const slow = yield* machines.add("slow")
+        const refused = yield* machines.add("refused")
+        yield* commands.set(slow, ["sh", "-c", "exec sleep 300"])
+        // It refuses the first try and answers nothing to the next, which still runs when the enter gives up.
+        yield* commands.set(refused, [
+          "sh",
+          "-c",
+          `[ -e '${home}/tried' ] && exec sleep 300; touch '${home}/tried'; echo 'ssh: connection refused' >&2; exit 255`,
+        ])
+        const refusal = (folder: string) =>
+          execute(enter!, { folder }, context(sessionID)).pipe(
+            Effect.flip,
+            Effect.map((error) => error.message),
+          )
+
+        // Waits out the real 10 seconds, for both at once.
+        const [first, second] = yield* Effect.all([refusal("slow:/root"), refusal("refused:/root")], {
+          concurrency: "unbounded",
+        })
+        expect(first).toBe(
+          "slow hasn't answered yet (10 seconds). Nothing changed; you are still home. Try again in a moment.",
+        )
+        expect(second).toBe("refused can't be reached (ssh: connection refused). Nothing changed; you are still home.")
+        // The try goes on behind the refusal, so the next enter can find the machine there.
+        expect(commands.state(slow)?._tag).toBe("Connecting")
+        expect(yield* sessions.place(sessionID)).toBeUndefined()
+      }).pipe(Effect.provide(layer(home)))
+    }),
+  )
+
   it.live("enter names the folder's CLIProxyPacer project, or says that it keeps the home's", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()

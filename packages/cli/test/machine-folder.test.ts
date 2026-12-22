@@ -22,6 +22,8 @@ const source = [
 const machineTest = process.platform === "win32" ? test.skip : test
 const FOREIGN = "aaaaaaaaaaaa"
 const OWN = "bbbbbbbbbbbb"
+/** The folder a service answers with when none is named: where its chats have their place. */
+const HOME = "/service/home"
 
 let root = ""
 let folder = ""
@@ -60,6 +62,7 @@ function service(options: {
   readonly opens?: boolean
 }) {
   const folders: string[] = []
+  const entered: string[] = []
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -92,18 +95,22 @@ function service(options: {
         at.searchParams.get("directory") ??
         body?.location?.directory ??
         body?.directory
-      if (typeof sent === "string") folders.push(sent)
-      if (typeof sent === "string" && sent.startsWith("/") && !options.opens)
+      if (body?.folder) entered.push(body.folder)
+      if (typeof sent === "string" && sent !== HOME) folders.push(sent)
+      if (typeof sent === "string" && sent.startsWith("/") && sent !== HOME && !options.opens)
         return new Response("EACCES", { status: 500 })
       if (at.pathname === "/api/location")
-        return Response.json({ directory: sent, project: { id: "project", directory: sent, canonical: sent } })
+        return Response.json({
+          directory: sent ?? HOME,
+          project: { id: "project", directory: sent ?? HOME, canonical: sent ?? HOME },
+        })
       if (at.pathname.startsWith("/api/experimental/pacer/inspect/")) return new Response("answer\n")
       if (at.pathname === "/api/session") return Response.json({ data: [], cursor: {} })
       return Response.json({ data: [{ id: "one", name: "one", source: { type: "builtin" } }], cursor: {} })
     },
   })
   servers.push(server)
-  return { url: `http://127.0.0.1:${server.port}`, folders }
+  return { url: `http://127.0.0.1:${server.port}`, folders, entered }
 }
 
 async function home(name: string) {
@@ -169,10 +176,17 @@ machineTest(
       commands.map(async (command) => {
         const own = service({ machines: { box: `${OWN}-box` } })
         const result = await cli([...command, "--server", own.url], { home: box })
-        return { command: command.join(" "), folders: [...new Set(own.folders)], stderr: result.stderr }
+        return {
+          command: command.join(" "),
+          folders: [...new Set(own.folders)],
+          entered: own.entered,
+          stderr: result.stderr,
+        }
       }),
     )
     for (const one of sent) expect(one).toMatchObject({ command: one.command, folders: [`box:${folder}`] })
+    // A chat's place is the service's home, from which it enters the folder.
+    expect(sent.find((one) => one.command.startsWith("run"))?.entered).toEqual([`box:${folder}`])
   },
   120_000,
 )

@@ -23,6 +23,9 @@ export const MACHINE_VARIABLE = "OPENFORGE_MACHINE"
 const NAME = /^[a-z][a-z0-9-]{1,62}$/
 const ON_MACHINE = /^[a-z][a-z0-9-]{1,62}:\//
 
+/** Whether `directory` is named on a machine (`devbox:/root/x`). */
+export const onMachine = (directory: string) => ON_MACHINE.test(directory) && !directory.startsWith("local:")
+
 type Server = Pick<ServerConnection.Resolved, "endpoint" | "service" | "standalone" | "hostname">
 
 /** The machine OPENFORGE_MACHINE names; undefined for none or a name no machine can have. */
@@ -33,7 +36,7 @@ export function variable(env: NodeJS.ProcessEnv = process.env) {
 
 /** `directory` on the machine `name`; as it is without one, or when it is already named on a machine. */
 export function on(name: string | undefined, directory: string = process.cwd()) {
-  if (!name || ON_MACHINE.test(directory) || !directory.startsWith("/")) return directory
+  if (!name || onMachine(directory) || !directory.startsWith("/")) return directory
   return `${name}:${directory}`
 }
 

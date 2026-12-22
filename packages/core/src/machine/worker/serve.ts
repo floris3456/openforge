@@ -28,6 +28,12 @@ import { WorkerRecord } from "./record.js"
 export const RETAIN = 8 * 1024 * 1024
 /** How long the daemon stays with no link and nothing running. */
 export const IDLE_EXIT = 60_000
+/**
+ * openforge: how long an ended process no service has released is kept once no link is up. Only the service run that
+ * started it can want it, after a dropped link; a shell command, which a later service asks for, stays as long as the
+ * copy of its output (`OUTPUT_KEPT`). Kept for good, one would hold the daemon of an earlier release there for good.
+ */
+export const ENDED_KEPT = 60 * 60 * 1000
 /** How long a process whose leader exited may still hold its pipes before they are closed, as in the tool runner. */
 const DRAIN = 1_000
 /** openforge: how long a group a killed leader left gets between SIGTERM and SIGKILL, as in the tool runner. */
@@ -61,11 +67,15 @@ interface Process {
   /** Bytes sent on the current link while attached; absent when not attached. */
   sent?: number
   ended?: Ended
+  /** openforge: when it ended. */
+  endedAt?: number
   released: boolean
   /** openforge: the exit code an admission service that stopped it gave (`x-admission`); it ends with this code. */
   stopped?: number
   /** openforge: the copy of its output on this machine (`x-output`), until it has ended. */
   copy?: RunnerOutput.Writer
+  /** openforge: it was started with a copy (`x-output`), so a later service may still ask how it ended. */
+  readonly copied?: boolean
   /** openforge: the daemon has signalled its group, so a leader that dies of it needs no signal passed on. */
   signalled?: boolean
 }
@@ -109,6 +119,8 @@ export const make = (
     readonly machine?: string
     /** openforge: where it keeps the process tools its commands get (`ShellTools`). */
     readonly tools?: string
+    /** openforge: how long an ended process is kept with no link; `ENDED_KEPT` by default. */
+    readonly kept?: number
   } = {},
 ): Interface => {
   const withTools = ShellTools.make(
@@ -133,6 +145,8 @@ export const make = (
   })
   let pruned = 0
   let link: Link | undefined
+  let unlinked = 0
+  let forgetting: ReturnType<typeof setTimeout> | undefined
 
   const emit = (message: FromWorkerAny) => link?.send(message)
   // openforge: what an earlier release's daemon still runs for this service, taken up when the service asks.
@@ -204,10 +218,33 @@ export const make = (
   const end = (process: Process, ended: Ended) => {
     if (process.ended) return
     process.ended = ended
+    process.endedAt = Date.now()
     closeCopy(process, true)
     if (process.released) processes.delete(process.id)
     flush(process)
+    forget()
     changed()
+  }
+
+  // Lets go of the ended processes whose time without a link is over, and looks again when the next one's is.
+  const forget = () => {
+    if (forgetting) clearTimeout(forgetting)
+    forgetting = undefined
+    if (link) return
+    const now = Date.now()
+    const left = [...processes.values()].flatMap((process) => {
+      if (process.endedAt === undefined) return []
+      const until = Math.max(process.endedAt, unlinked) + (process.copied ? OUTPUT_KEPT : (options.kept ?? ENDED_KEPT))
+      if (until > now) return [until - now]
+      processes.delete(process.id)
+      return []
+    })
+    if (left.length === 0) return
+    forgetting = setTimeout(() => {
+      forget()
+      changed()
+    }, Math.min(...left))
+    forgetting.unref()
   }
 
   const signal = (entry: Process, name: string) => {
@@ -313,7 +350,7 @@ export const make = (
       bytes: 0,
       sent: 0,
       released: false,
-      ...(copy === undefined ? {} : { copy: openCopy(copy) }),
+      ...(copy === undefined ? {} : { copy: openCopy(copy), copied: true }),
     }
     processes.set(message.id, entry)
     changed()
@@ -509,13 +546,25 @@ export const make = (
         if (watches.has(message.id)) emit({ type: "watched", id: message.id, events })
       }, WATCH_BATCH)
     }
-    const subscription = subscribe(message, publish).then(
+    // openforge: it ends here, whatever ended it, and the service is told, which asks for it again.
+    const lost = (reason: string) => {
+      if (watches.get(message.id) !== subscription) return
+      unwatch(message.id)
+      const missing = !fs.existsSync(message.kind === "file" ? path.dirname(message.target) : message.target)
+      emit({
+        type: "watch-failed",
+        id: message.id,
+        message: missing ? "the folder isn't there" : reason,
+        ...(missing ? { missing } : {}),
+      })
+    }
+    const subscription = subscribe(message, publish, lost).then(
       (unsubscribe) => {
-        if (!unsubscribe) emit({ type: "watch-failed", id: message.id, message: `cannot watch ${message.target}` })
+        if (watches.get(message.id) === subscription) emit({ type: "watch-started", id: message.id })
         return unsubscribe
       },
       (error) => {
-        emit({ type: "watch-failed", id: message.id, message: messageOf(error) })
+        lost(messageOf(error))
         return undefined
       },
     )
@@ -530,6 +579,9 @@ export const make = (
     void subscription.then((unsubscribe) => unsubscribe?.()).catch(() => undefined)
     changed()
   }
+
+  // openforge: a link's watches are its own: the service asks for each again on the next one.
+  const unwatchAll = () => [...watches.keys()].forEach(unwatch)
 
   const openSocket = (message: Extract<ToWorkerAny, { type: "x-socket" }>) => {
     if (message.path !== pty.socket())
@@ -653,6 +705,7 @@ export const make = (
       previous?.close()
       for (const process of processes.values()) process.sent = undefined
       earlier.linked()
+      unwatchAll()
       closeSockets()
       pty.linked(true)
       next.send(hello())
@@ -664,10 +717,13 @@ export const make = (
         closed: () => {
           if (link !== next) return
           link = undefined
+          unlinked = Date.now()
           for (const process of processes.values()) process.sent = undefined
           earlier.linked()
+          unwatchAll()
           closeSockets()
           pty.linked(false)
+          forget()
           changed()
         },
       }
@@ -678,7 +734,7 @@ export const make = (
       earlier.stop()
       closeSockets()
       pty.stop()
-      for (const id of [...watches.keys()]) unwatch(id)
+      unwatchAll()
       const running = [...processes.values()].filter((process) => !process.ended)
       running.forEach((process) => signal(process, "SIGTERM"))
       const deadline = Date.now() + 3_000
@@ -699,7 +755,10 @@ export const main = async (input: {
   readonly version: string
   readonly service: string
   readonly machine?: string
+  /** openforge: how long it stays with no link and nothing running; `IDLE_EXIT` by default. */
+  readonly idle?: number
 }) => {
+  const idle = input.idle ?? IDLE_EXIT
   const paths = WorkerPaths.files(input.version, input.service, input.machine)
   fs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: 0o700 })
   fs.chmodSync(path.dirname(paths.socket), 0o700)
@@ -716,7 +775,7 @@ export const main = async (input: {
     changed: () => {
       if (timer) clearTimeout(timer)
       timer = undefined
-      if (worker.idle()) timer = setTimeout(() => finish(0), IDLE_EXIT)
+      if (worker.idle()) timer = setTimeout(() => finish(0), idle)
     },
   })
   // openforge: before the first link, so a CLI the service has told of this daemon finds its record.
@@ -739,7 +798,7 @@ export const main = async (input: {
   })
   fs.chmodSync(paths.socket, 0o600)
   fs.writeFileSync(paths.pid, String(process.pid))
-  timer = setTimeout(() => finish(0), IDLE_EXIT)
+  timer = setTimeout(() => finish(0), idle)
   for (const name of ["SIGTERM", "SIGINT"] as const) process.on(name, () => finish(0))
   const code = await finished
   // The socket goes first, so a link that races the exit starts a new daemon instead of reaching this one.
@@ -786,22 +845,29 @@ export const decode = (frame: Uint8Array): ToWorkerAny => {
   return message
 }
 
-/** A watch as the watcher's native subscriptions make it: fs.watch for a file or entries, Parcel for a directory. */
+/**
+ * A watch as the watcher's native subscriptions make it: fs.watch for a file or entries, Parcel for a directory. Fails
+ * when it can't start; `lost` is told when it stops seeing changes later.
+ */
 const subscribe = async (
   message: Extract<ToWorkerAny, { type: "watch" }>,
   publish: (event: WatchEvent) => void,
-): Promise<(() => Promise<void> | void) | undefined> => {
+  lost: (reason: string) => void,
+): Promise<() => Promise<void> | void> => {
   if (message.kind === "file" || message.kind === "entries") {
     const directory = message.kind === "file" ? path.dirname(message.target) : message.target
     const names = new Set(message.kind === "file" ? [path.basename(message.target)] : message.names)
+    const watched = folderID(directory)
     const watcher = attempt(() =>
       fs.watch(directory, { recursive: false }, (_event, file) => {
+        // The folder itself deleted or moved is told by its own name; what stands at its path now isn't watched.
+        if ((!file || file === path.basename(directory)) && folderID(directory) !== watched) return lost(WENT)
         if (file && !names.has(file)) return
         for (const name of file ? [file] : names) publish({ path: path.join(directory, name), type: "update" })
       }),
     )
-    if (watcher instanceof Error) return undefined
-    watcher.on("error", () => undefined)
+    if (watcher instanceof Error) throw watcher
+    watcher.on("error", (error) => lost(messageOf(error)))
     return () => watcher.close()
   }
   const backend =
@@ -812,7 +878,7 @@ const subscribe = async (
         : process.platform === "win32"
           ? "windows"
           : undefined
-  if (!backend) return undefined
+  if (!backend) throw new Error(`folders can't be watched on ${process.platform}`)
   // @ts-ignore: the wrapper has no types of its own
   const { createWrapper } = await import("@parcel/watcher/wrapper.js")
   const { default: loadBinding } = await import("../../filesystem/watcher-binding.js")
@@ -821,13 +887,23 @@ const subscribe = async (
     native.subscribe(
       message.target,
       (error, events) => {
-        if (error) return
+        // Parcel calls a subscription no more after an error, nor once its folder is deleted or moved.
+        if (error) return lost(messageOf(error))
         for (const event of events) publish({ type: event.type, path: event.path })
+        if (events.some((event) => event.type === "delete" && event.path === message.target)) lost(WENT)
       },
       { ignore: [...message.ignore], backend },
     ),
   )
   return () => parcel(() => subscription.unsubscribe())
+}
+
+const WENT = "the folder was deleted or moved"
+
+/** Which folder stands at `directory` now; undefined when none does. */
+const folderID = (directory: string) => {
+  const info = fs.statSync(directory, { throwIfNoEntry: false })
+  return info && `${info.dev}:${info.ino}`
 }
 
 // Parcel's calls, one at a time. Parcel lets its shared backend go once its last subscription ends, even while a

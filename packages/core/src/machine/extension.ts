@@ -128,8 +128,18 @@ export type ToWorkerExtension = typeof ToWorkerExtension.Type
 export const FromWorkerExtension = Schema.Union([
   Reply,
   Schema.Struct({ type: Schema.Literal("watched"), id: Schema.String, events: Schema.Array(WatchEvent) }),
-  /** A watch that could not start or stopped working, with the reason. */
-  Schema.Struct({ type: Schema.Literal("watch-failed"), id: Schema.String, message: Schema.String }),
+  /** The watch `id` sees changes from now on. */
+  Schema.Struct({ type: Schema.Literal("watch-started"), id: Schema.String }),
+  /**
+   * A watch that could not start or stopped working, with the reason; `missing` when its folder isn't there. It has
+   * ended: the home asks for it again.
+   */
+  Schema.Struct({
+    type: Schema.Literal("watch-failed"),
+    id: Schema.String,
+    message: Schema.String,
+    missing: Schema.optionalKey(Schema.Boolean),
+  }),
   Schema.Struct({ type: Schema.Literal("pong"), n: Schema.Number }),
   Schema.Struct({ type: Schema.Literal("x-socket-open"), sid: Schema.String }),
   Schema.Struct({ type: Schema.Literal("x-socket-data"), sid: Schema.String, data: Schema.Uint8ArrayFromBase64 }),
@@ -181,6 +191,7 @@ export const encodeFromWorker = (message: FromWorkerAny | Hello) =>
 export const isExtension = (message: FromWorkerAny): message is FromWorkerExtension =>
   message.type === "x-reply" ||
   message.type === "watched" ||
+  message.type === "watch-started" ||
   message.type === "watch-failed" ||
   message.type === "pong" ||
   message.type === "x-socket-open" ||

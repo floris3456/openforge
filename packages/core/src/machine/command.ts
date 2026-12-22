@@ -56,6 +56,10 @@ const STDERR_TAIL = 4096
 /** How long a link waits for its worker to take up an earlier release's processes (`x-adopt`). */
 const ADOPT_WAIT = Duration.seconds(20)
 const UPLOAD_CHUNK = 256 * 1024
+/** How long a watch must have held for its next failure to count as a new one, tried again soon. */
+const WATCH_HELD = 60_000
+/** The longest wait before a watch the machine couldn't start, or lost, is asked for again. */
+const WATCH_RETRY = 60_000
 
 export interface Options {
   /** The worker this service brings to a machine of its own system: its own binary, and the release it is. */
@@ -282,9 +286,16 @@ interface Entry {
     {
       readonly message: Extract<MachineExtension.ToWorkerExtension, { type: "watch" }>
       readonly listener: (events: ReadonlyArray<MachineExtension.WatchEvent>) => void
+      /** How often it was asked for: from the second start on, changes may have been missed. */
+      asked: number
+      /** Failures in a row on this link. */
+      failed: number
+      /** Since when it sees changes on this link. */
+      since?: number
     }
   >
 }
+type Watch = Entry["watches"] extends Map<string, infer W> ? W : never
 
 const layer = (options: Options) =>
   Layer.effect(
@@ -411,6 +422,7 @@ const layer = (options: Options) =>
       const attempt = (id: Environment.ID, current: Entry) =>
         Effect.scoped(
           Effect.gen(function* () {
+            const linked = yield* Effect.scope
             const argv = current.argv
             const version = options.worker?.version ?? "local"
             const facts = parseFacts(
@@ -549,7 +561,38 @@ const layer = (options: Options) =>
                   current.watches.get(message.id)?.listener(message.events)
                   return
                 }
-                if (message.type === "watch-failed" || message.type === "pong") return
+                if (message.type === "watch-started") {
+                  const watch = current.watches.get(message.id)
+                  if (!watch) return
+                  watch.since = heard
+                  if (watch.failed > 0)
+                    yield* Effect.logInfo("machine watch back", { machine: id, path: watch.message.target })
+                  // What changed while nothing watched is unknown: its reader looks again.
+                  if (watch.asked > 1) watch.listener(everything(watch.message))
+                  return
+                }
+                if (message.type === "watch-failed") {
+                  const watch = current.watches.get(message.id)
+                  if (!watch) return
+                  const since = watch.since
+                  watch.since = undefined
+                  if (since !== undefined && heard - since > WATCH_HELD) watch.failed = 0
+                  // A folder that was never there is no fault: its reader watches for it from above, too.
+                  const log = since === undefined && message.missing ? Effect.logInfo : Effect.logWarning
+                  // Once per loss, not per try.
+                  if (since !== undefined || watch.failed === 0)
+                    yield* log(since === undefined ? "machine watch can't start" : "machine watch lost", {
+                      machine: id,
+                      path: watch.message.target,
+                      reason: message.message,
+                    })
+                  yield* Effect.sleep(Duration.millis(Math.min(WATCH_RETRY, 1000 * 2 ** watch.failed++))).pipe(
+                    Effect.andThen(Effect.sync(() => current.watches.get(message.id) === watch && ask(watch, send))),
+                    Effect.forkIn(linked),
+                  )
+                  return
+                }
+                if (message.type === "pong") return
                 if (message.type === "x-socket-open") return current.sockets.get(message.sid)?.opened()
                 if (message.type === "x-socket-data") return void current.sockets.get(message.sid)?.push(message.data)
                 if (message.type === "x-socket-closed") return current.sockets.get(message.sid)?.ended(message.message)
@@ -611,7 +654,10 @@ const layer = (options: Options) =>
               Effect.ensuring(Deferred.done(batch, Exit.void)),
               Effect.forkScoped,
             )
-            for (const watch of current.watches.values()) send(watch.message)
+            for (const watch of current.watches.values()) {
+              watch.failed = 0
+              ask(watch, send)
+            }
             // Replaced before it is settled: a waiter it wakes at once and that waits again (this link went meanwhile)
             // waits for the next link, not for this one again.
             const waited = current.next
@@ -928,8 +974,9 @@ const layer = (options: Options) =>
               const current = entries.get(id)
               if (!current) return undefined
               const message = { type: "watch" as const, id: crypto.randomUUID(), ...target }
-              current.watches.set(message.id, { message, listener })
-              current.up?.send(message)
+              const watch: Watch = { message, listener, asked: 0, failed: 0 }
+              current.watches.set(message.id, watch)
+              if (current.up) ask(watch, current.up.send)
               return message.id
             }),
             (watch) =>
@@ -952,6 +999,18 @@ export const configured = (options: Options = {}) =>
   })
 
 export const node = configured()
+
+const ask = (watch: Watch, send: Up["send"]) => {
+  watch.asked++
+  watch.since = undefined
+  send(watch.message)
+}
+
+/** Everything a watch is for, as changed. */
+const everything = (watch: Watch["message"]): ReadonlyArray<MachineExtension.WatchEvent> =>
+  watch.kind === "entries"
+    ? watch.names.map((name) => ({ type: "update", path: posix.join(watch.target, name) }))
+    : [{ type: "update", path: watch.target }]
 
 interface Facts {
   readonly os: string

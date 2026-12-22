@@ -555,9 +555,10 @@ describe("worker", () => {
         await fs.mkdir(folder)
         served.receive(watch)
         await live()
-        if (how === "moved") await fs.rename(folder, `${folder} away`)
-        else await fs.rm(folder, { recursive: true })
-        if (how === "made again") await fs.mkdir(folder)
+        // In one go, so the worker looks at the folder once this is done.
+        if (how === "moved") fsSync.renameSync(folder, `${folder} away`)
+        else fsSync.rmSync(folder, { recursive: true })
+        if (how === "made again") fsSync.mkdirSync(folder)
         const failed = await wire.until(is("watch-failed", (message) => message.id === watch.id))
         expect({ watch: watch.id, missing: failed.missing === true }).toEqual({
           watch: watch.id,

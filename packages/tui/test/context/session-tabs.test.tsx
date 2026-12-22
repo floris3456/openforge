@@ -709,10 +709,7 @@ test("closing a tab is not undone by another TUI viewing the same session", asyn
     first.tabs.close()
     await wait(() => first.route.data.type === "home", "first client to navigate home")
     await first.flush()
-    await wait(
-      () => !second.tabs.tabs().some((tab) => tab.sessionID === "shared"),
-      "second client to observe close",
-    )
+    await wait(() => !second.tabs.tabs().some((tab) => tab.sessionID === "shared"), "second client to observe close")
     await second.flush()
 
     const stored = await Bun.file(path.join(temporary.path, "test", "tui", "tabs.json")).json()
@@ -723,10 +720,7 @@ test("closing a tab is not undone by another TUI viewing the same session", asyn
     second.route.navigate({ type: "session", sessionID: "shared" })
     await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), "second client to reopen tab")
     await second.flush()
-    await wait(
-      () => first.tabs.tabs().some((tab) => tab.sessionID === "shared"),
-      "first client to observe reopen",
-    )
+    await wait(() => first.tabs.tabs().some((tab) => tab.sessionID === "shared"), "first client to observe reopen")
   } finally {
     await Promise.allSettled(clients.map((client) => client.destroy()))
   }
@@ -748,10 +742,7 @@ test("closing a session whose tab another TUI closed selects its former neighbou
 
     first.tabs.close("three")
     await first.flush()
-    await wait(
-      () => !second.tabs.tabs().some((tab) => tab.sessionID === "three"),
-      "second client to observe close",
-    )
+    await wait(() => !second.tabs.tabs().some((tab) => tab.sessionID === "three"), "second client to observe close")
     // The other client's close leaves this view in place rather than switching sessions under the user.
     expect(second.route.data).toEqual({ type: "session", sessionID: "three" })
 

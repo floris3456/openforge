@@ -69,20 +69,25 @@ export function createStorage(root: string, channel: string) {
       const [store, setStore] = createStore(load())
       const merge = (next: Value) => reconcile(next, { key: options.key })
       const reload = () => batch(() => setStore(merge(load())))
+      // openforge: this process's writes line up here, in order. The lock, there for other processes, is polled with
+      // growing pauses: writes that met at it came out of order and up to 2 s late.
+      let last: Promise<unknown> = Promise.resolve()
       const update = (mutation: (draft: Value) => void) => {
-        const operation = Flock.withLock(
-          file,
-          async () => {
-            const draft = load()
-            mutation(draft)
-            const next = clone(draft)
-            await writeJsonAtomic(file, next)
-            batch(() => setStore(merge(next)))
-          },
-          { dir: locks },
+        const operation = last.then(() =>
+          Flock.withLock(
+            file,
+            async () => {
+              const draft = load()
+              mutation(draft)
+              const next = clone(draft)
+              await writeJsonAtomic(file, next)
+              batch(() => setStore(merge(next)))
+            },
+            { dir: locks },
+          ),
         )
         pending.add(operation)
-        operation.then(
+        last = operation.then(
           () => pending.delete(operation),
           () => pending.delete(operation),
         )

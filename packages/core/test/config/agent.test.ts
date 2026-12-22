@@ -1091,6 +1091,22 @@ function sourceCases() {
         }),
     },
     {
+      // openforge: a watch that lost its folder can only say so of the whole folder once it is back.
+      name: "changed while its config folder went unwatched",
+      source: "agents",
+      prepare: (directory: string) =>
+        Effect.promise(() => fs.writeFile(path.join(directory, "reviewer.md"), "Review first")),
+      mutate: (directory: string) =>
+        Effect.promise(async () => {
+          await fs.writeFile(path.join(directory, "reviewer.md"), "Review updated")
+          return [{ type: "update" as const, path: path.dirname(directory) }]
+        }),
+      verify: (agents: Agent.Interface) =>
+        Effect.gen(function* () {
+          expect(yield* agents.get(Agent.ID.make("reviewer"))).toMatchObject({ system: "Review updated" })
+        }),
+    },
+    {
       name: "renamed",
       source: "agents",
       prepare: (directory: string) =>

@@ -223,6 +223,36 @@ describe("a chat that starts at the home of a machine's folder", () => {
     }).pipe(Effect.provide(services(false))),
   )
 
+  it.live("says a failure that comes after the wait once, at the chat's next step, its start unchanged", () =>
+    Effect.gen(function* () {
+      const home = yield* atHome
+      yield* home.hold
+      const chat = yield* home.start()
+      // Waits out the real 3 seconds: the chat has its reply while the refresh still runs.
+      yield* home.say(chat.id, "hi")
+      expect(yield* home.told(chat.id)).toEqual([])
+      yield* Effect.promise(() => fs.rename(home.origin, `${home.origin}.gone`))
+      yield* home.release
+      // Another start joins the refresh, or takes its result: once it has its reply, the refresh has failed.
+      const other = yield* home.start()
+      yield* home.say(other.id, "hi")
+      expect(yield* home.told(other.id)).toHaveLength(1)
+      expect(yield* home.told(chat.id)).toEqual([])
+
+      yield* home.say(chat.id, "again")
+      yield* home.say(chat.id, "once more")
+      const told = yield* home.told(chat.id)
+      expect(told).toHaveLength(1)
+      expect(told[0]).toMatch(/^This home's own files couldn't be fetched again \([^\n]+\); they stay as they were\.$/)
+      expect(yield* home.asked).toBe(1)
+      const [first, , next, last] = yield* home.sent
+      expect(first!.messages).not.toContain("This home's own files")
+      expect(next!.messages).toContain("This home's own files couldn't be fetched again")
+      expect(next!.start).toBe(first!.start)
+      expect(last!.start).toBe(first!.start)
+    }).pipe(Effect.provide(services(false))),
+  )
+
   it.live("keeps a commit of the home's own, and names what stopped the checkout", () =>
     Effect.gen(function* () {
       const home = yield* atHome

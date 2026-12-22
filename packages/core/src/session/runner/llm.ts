@@ -20,6 +20,7 @@ import { SessionInbox } from "../inbox.js"
 import { SessionBackground } from "../background.js"
 import { Job } from "../../job.js"
 import { SessionHistory } from "../history.js"
+import { SessionHomeRefresh } from "../home-refresh.js"
 import { SessionModelRequest } from "../model-request.js"
 import { SessionModelTransport } from "../model-transport.js"
 import { SessionMessage } from "../message.js"
@@ -78,6 +79,7 @@ const layer = Layer.effect(
     const memory = yield* MemoryStart.Service
     const endpoints = yield* PacerEndpoint.Service
     const news = yield* PacerNews.Service
+    const homes = yield* SessionHomeRefresh.Service
     const steps = yield* SessionStep.make
     const cwd = yield* SessionPlace.make
     // Title generation starts once input is visible and must not delay model execution.
@@ -307,6 +309,8 @@ const layer = Layer.effect(
     })
 
     const prepareContext = Effect.fn("SessionRunner.prepareContext")(function* (sessionID: SessionSchema.ID) {
+      // openforge: a chat's first step at the home of a machine's folder brings the home's files up to date.
+      yield* homes.start(sessionID)
       // Plugins can reload mid-turn; each step and retry must read the settled agents, models and skills.
       yield* plugins.awaitActivation
       const selected = yield* context.select(sessionID)
@@ -319,7 +323,8 @@ const layer = Layer.effect(
 
     // openforge: memory's start block goes in once the prompt is in and before the request is built, so the first
     // call holds it; after an automatic compaction too, which reloads here without a boundary. Then the board's news
-    // CLIProxyPacer named the working chat with (`PacerNews`), at the chat's end.
+    // CLIProxyPacer named the working chat with (`PacerNews`), and what kept its home from being refreshed, at the
+    // chat's end.
     const load = (selected: SessionContext.Selection) => {
       // A chat has a tool when it is a direct definition or a top-level tool of Code Mode's catalog (`task` is one
       // when CLIProxyPacer's list puts it in Code Mode); a namespaced tool (`foo.task`) is not the tool itself.
@@ -334,7 +339,11 @@ const layer = Layer.effect(
           remember: holds("remember"),
           task: holds("task"),
         })
-        .pipe(Effect.andThen(news.between(selected.session.id)), Effect.andThen(context.load(selected)))
+        .pipe(
+          Effect.andThen(news.between(selected.session.id)),
+          Effect.andThen(homes.tell(selected.session.id)),
+          Effect.andThen(context.load(selected)),
+        )
     }
 
     /**
@@ -716,5 +725,6 @@ export const node = makeLocationNode({
     MemoryStart.node,
     PacerEndpoint.node,
     PacerNews.node,
+    SessionHomeRefresh.node,
   ],
 })

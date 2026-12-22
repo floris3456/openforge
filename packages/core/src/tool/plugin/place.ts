@@ -2,11 +2,8 @@ export * as PlaceTools from "./place.js"
 
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
-import { Global } from "@opencode/util/global"
-import { Config } from "../../config.js"
 import { Context as Services, Effect, Option, Schema } from "effect"
 import { Environments } from "../../environment/environments.js"
-import { Git } from "../../git.js"
 import { FileAccess } from "../../file-access.js"
 import { Flag } from "../../flag.js"
 import { MachineCommand } from "../../machine/command.js"
@@ -16,6 +13,7 @@ import { PacerEndpoint } from "../../pacer/endpoint.js"
 import { Session } from "../../session.js"
 import { SessionEnter } from "../../session/enter.js"
 import { EnterRefusedError } from "../../session/error.js"
+import { SessionHomeRefresh } from "../../session/home-refresh.js"
 
 // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 2): `enter` takes the chat into a folder on a
 // machine, where every tool works from its next step; `leave` takes it home.
@@ -37,9 +35,7 @@ export const Plugin = {
     const machines = yield* Machines.Service
     const commands = yield* MachineCommand.Service
     const sessions = yield* Session.Service
-    const config = yield* Config.Service
-    const global = yield* Global.Service
-    const git = yield* Git.Service
+    const homes = yield* SessionHomeRefresh.Service
     const places = yield* Effect.serviceOption(MachinePlace.Service)
     const endpoint = yield* Effect.serviceOption(PacerEndpoint.Service)
     const home = ctx.location.directory
@@ -68,6 +64,7 @@ export const Plugin = {
           execute: (input, context) =>
             Effect.gen(function* () {
               const entered = yield* SessionEnter.check({
+                sessionID: context.sessionID,
                 folder: input.folder,
                 home,
                 where: yield* sessions.place(context.sessionID),
@@ -80,9 +77,7 @@ export const Plugin = {
               Effect.provideService(Environments.Service, environments),
               Effect.provideService(Machines.Service, machines),
               Effect.provideService(MachineCommand.Service, commands),
-              Effect.provideService(Config.Service, config),
-              Effect.provideService(Global.Service, global),
-              Effect.provideService(Git.Service, git),
+              Effect.provideService(SessionHomeRefresh.Service, homes),
               Effect.provide(optional),
               Effect.mapError((error) =>
                 error instanceof ToolFailure

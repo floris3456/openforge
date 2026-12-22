@@ -1,10 +1,6 @@
 export * as SessionEnter from "./enter.js"
 
-import { Global } from "@opencode/util/global"
-import { Config } from "../config.js"
-import { Git } from "../git.js"
-import { MachineServerAccess } from "../machine/server-access.js"
-import { Effect, Option, Ref } from "effect"
+import { Effect, Option } from "effect"
 import { Environments } from "../environment/environments.js"
 import { Environment } from "../environment/index.js"
 import { EnvironmentPath } from "../environment/path.js"
@@ -15,8 +11,10 @@ import { PacerEndpoint } from "../pacer/endpoint.js"
 import type { Permission } from "../permission.js"
 import type { AbsolutePath } from "../schema.js"
 import { EnterRefusedError, type NotFoundError } from "./error.js"
+import { SessionHomeRefresh } from "./home-refresh.js"
 import type { SessionPlace } from "./place.js"
 import { SessionPlaceProject } from "./place-project.js"
+import type { SessionSchema } from "./schema.js"
 
 // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 2): what `enter` and `leave` check and say,
 // for the agent's tools and the person's /enter and /leave alike. Nothing changes before the machine and the folder
@@ -24,9 +22,6 @@ import { SessionPlaceProject } from "./place-project.js"
 
 /** How long `enter` waits for a machine that isn't connected to answer. */
 const REACH = "10 seconds"
-
-/** How long `enter` waits for the home's own files to be fetched and checked out. */
-const REFRESH = "30 seconds"
 
 export interface Entered {
   readonly inside: SessionPlace.Inside
@@ -40,6 +35,7 @@ export interface Entered {
  * `authorize` approves the folder before it is probed, as the agent's tools do.
  */
 export const check = Effect.fn("SessionEnter.check")(function* (input: {
+  readonly sessionID: SessionSchema.ID
   readonly folder: string
   readonly home: AbsolutePath
   readonly where: SessionPlace.Inside | undefined
@@ -74,7 +70,8 @@ export const check = Effect.fn("SessionEnter.check")(function* (input: {
   if (type !== "directory") return yield* missing
 
   const place = EnvironmentPath.format(machine, target.absolute)
-  const refreshed = yield* refresh(input.home, machine)
+  const homes = yield* SessionHomeRefresh.Service
+  const refreshed = yield* homes.enter(machine, input.sessionID)
   // Section 5: the folder's CLIProxyPacer project, said in the result only where the service talks to CLIProxyPacer.
   const project = yield* SessionPlaceProject.resolve(machine, target.absolute)
   const endpoint = Option.getOrUndefined(yield* Effect.serviceOption(PacerEndpoint.Service))
@@ -109,47 +106,6 @@ export const left = (home: AbsolutePath, where: SessionPlace.Inside | undefined)
         "Background commands started there keep running; their output still reaches you.",
       ].join(" ")
     : `You are already home in ${home}.`
-
-/**
- * Spec section 9: entering the machine a home's folder is on, whichever folder there (the home's, one in it, another
- * worktree of it), brings the home's own files (its instructions and agents) to its remote's newest commit, when the
- * home is a git checkout. Whatever stops that leaves them, and the home's own changes and commits, as they were, and is
- * said; undefined when there was nothing to fetch or it went well.
- */
-const refresh = Effect.fnUntraced(function* (home: AbsolutePath, machine: Environment.ID) {
-  const config = yield* Config.Service
-  const global = yield* Global.Service
-  const git = yield* Git.Service
-  if (MachineServerAccess.home(yield* config.entries(), global, home)?.machine !== machine) return undefined
-  const repository = yield* git.repo.discover(home)
-  if (!repository) return undefined
-  const failed = (step: string) => (why: string) => `Its home's own files ${step} (${why}); they stay as they were.`
-  const unfetched = failed("couldn't be fetched again")
-  const branch = yield* git.history.branch(repository)
-  if (!branch) return unfetched("it is on no branch")
-  const said = yield* Ref.make(unfetched)
-  return yield* git.sync.fetchBranch(repository, { branch }).pipe(
-    Effect.andThen(Ref.set(said, failed("were fetched again but couldn't be checked out"))),
-    Effect.andThen(git.sync.fastForward(repository, { branch })),
-    Effect.as(undefined),
-    Effect.mapError((error) => gitReason(error.message)),
-    Effect.timeoutOrElse({ duration: REFRESH, orElse: () => Effect.fail(`not done within ${REFRESH}`) }),
-    Effect.catch((why) => Ref.get(said).pipe(Effect.map((say) => say(why)))),
-  )
-})
-
-/** Git's own reason, on one line: its first error, with the files listed under it, and without its hints. */
-const gitReason = (message: string) => {
-  const lines = message.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("hint:"))
-  const start = Math.max(
-    lines.findIndex((line) => /^(fatal|error):/.test(line)),
-    0,
-  )
-  const rest = lines.slice(start + 1)
-  const end = rest.findIndex((line) => !line.startsWith("\t"))
-  const files = end === -1 ? rest : rest.slice(0, end)
-  return [lines[start] ?? "failed", files.map((line) => line.trim()).join(", ")].filter(Boolean).join(" ")
-}
 
 interface System {
   readonly os?: string

@@ -672,7 +672,9 @@ export const layer = Layer.effect(
 
     const writeTree = Effect.fn("Git.tree.write")(function* (repository: Repository, index?: string) {
       const tree = (yield* retryConcurrentObjectWrite(
-        repositoryOperation("write_tree", repository, ["write-tree"], { index }),
+        // openforge: the store shares the objects of its source, which in a sparse, blobless clone lacks the contents of
+        // the files left out. With a promisor remote named, git takes such an entry without its contents, and no other.
+        repositoryOperation("write_tree", repository, ["-c", "remote.source.promisor=true", "write-tree"], { index }),
       )).text.trim()
       if (/^[0-9a-f]{40,64}$/.test(tree)) return TreeID.make(tree)
       return yield* new OperationError({

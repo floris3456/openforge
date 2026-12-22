@@ -71,6 +71,7 @@ export const observeSources = Effect.fnUntraced(function* <A>(input: {
     Effect.forkScoped({ startImmediately: true }),
   )
   loaded.documents = yield* input.load()
+  if (config.onRescan) yield* config.onRescan(reload)
   return loaded
 })
 

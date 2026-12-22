@@ -17,9 +17,9 @@ export interface Item {
 }
 
 export const inspect = Effect.fn("cli.plugin.inspect")(function* (selected?: string) {
-  const { endpoint } = yield* ServerConnection.resolve()
-  const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-  const location = { directory: here() }
+  const connection = yield* ServerConnection.resolve()
+  const client = OpenCode.make({ baseUrl: connection.endpoint.url, headers: Service.headers(connection.endpoint) })
+  const location = { directory: yield* here(connection) }
   const listed = yield* Effect.promise(() => client.plugin.list({ location }))
   const serverTargets = new Set(
     listed.data.flatMap((plugin) => (plugin.source.type === "package" ? [plugin.source.target] : [])),

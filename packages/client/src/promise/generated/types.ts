@@ -559,6 +559,8 @@ export type MachineRefusal = { type: "protocol-mismatch"; worker: number; server
 
 export type MachineReach = { type: "url"; url: string }
 
+export type MachineWorker = { instance: string }
+
 export type PushSettings = { paused: boolean; until?: number }
 
 export type PushDeviceID = string
@@ -5970,6 +5972,10 @@ export type ExperimentalMachineAddOutput = { data: MachineInvite }["data"]
 export type ExperimentalMachineCommandInput = { readonly name: string; readonly command: string }
 
 export type ExperimentalMachineCommandOutput = { data: MachineInfo }["data"]
+
+export type ExperimentalMachineWorkerInput = { readonly name: string; readonly service: string }
+
+export type ExperimentalMachineWorkerOutput = { data: MachineWorker }["data"]
 
 export type ExperimentalMachineRemoveInput = { readonly name: string }
 

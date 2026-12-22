@@ -21,10 +21,11 @@ const handler = Effect.fn("cli.stats")(function* (input: Runtime.Input<typeof Co
   const server = yield* ServerConnection.resolve()
   const client = OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) })
   const range = statsRange({ days, year, all: input.all })
+  const directory = project === "." ? yield* here(server) : undefined
   const projectID =
-    project === "."
+    directory !== undefined
       ? yield* request(server.endpoint.url, (signal) =>
-          client.location.get({ location: { directory: here() } }, { signal }).then((location) => location.project.id),
+          client.location.get({ location: { directory } }, { signal }).then((location) => location.project.id),
         )
       : project
   const details = input.models || input.tools || input.cost || input.full

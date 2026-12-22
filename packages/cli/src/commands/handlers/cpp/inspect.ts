@@ -4,7 +4,7 @@ import { Service } from "@opencode/client/effect/service"
 import { Product } from "@opencode/schema/product"
 import { ServerConnection } from "../../../services/server-connection"
 import { errorMessage } from "../../../util/error"
-import { here } from "../../../util/here"
+import { machine, on, variable } from "../../../util/here"
 
 // `openforge cpp` (workspace spec docs/specs/cpp-inspect-cli.md): one read of another project on CLIProxyPacer, through
 // the service, which adds the install's client key; `openforge cpp rule`'s posts (workspace spec standing-rules.md,
@@ -64,14 +64,20 @@ export const write = Effect.fn("cli.cpp.write")(function* (
   body: Readonly<Record<string, unknown>>,
   json: boolean,
 ) {
-  yield* ask(path, {}, json, {}, { method, body: { ...body, ...from() } })
+  yield* ask(path, {}, json, {}, { method, body })
 })
 
-/** Where a command comes from: the chat it runs in (`OPENCODE_SESSION_ID`), else the folder it runs in. */
-export function from() {
+/**
+ * Where a command comes from: the chat it runs in (`OPENCODE_SESSION_ID`), else the folder it runs in. A folder on a
+ * machine whose name isn't known goes as it is, and the service refuses one it can't open in a line that names it.
+ */
+export const from = Effect.fnUntraced(function* (way: Way) {
   const session = process.env.OPENCODE_SESSION_ID
-  return session ? { session } : { directory: here() }
-}
+  if (session) return { session }
+  // The token opens the inspection routes alone, and only a shell of its own service has it.
+  if (!way.server) return { directory: on(variable()) }
+  return { directory: on(yield* machine(way.server).pipe(Effect.orElseSucceed(() => undefined))) }
+})
 
 const ask = Effect.fnUntraced(function* (
   path: string,
@@ -81,20 +87,21 @@ const ask = Effect.fnUntraced(function* (
   send?: { readonly method: "POST" | "PATCH"; readonly body: Readonly<Record<string, unknown>> },
 ) {
   const format = json || plain.text === false ? undefined : "text"
+  const way = yield* connect()
+  if (typeof way === "string") return fail(way, json)
+  const origin = yield* from(way)
   // A write names where it comes from in its body.
   const query = new URLSearchParams(
-    Object.entries<string | number | boolean | undefined>({ ...fields, format, ...(send ? {} : from()) }).flatMap(
+    Object.entries<string | number | boolean | undefined>({ ...fields, format, ...(send ? {} : origin) }).flatMap(
       ([name, value]) => (value === undefined || value === false ? [] : [[name, value === true ? "1" : String(value)]]),
     ),
   ).toString()
-  const way = yield* connect()
-  if (typeof way === "string") return fail(way, json)
   const answer = yield* Effect.tryPromise({
     try: async () => {
       const response = await fetch(new URL(`${PREFIX}${path}${query ? `?${query}` : ""}`, way.url), {
         headers: send ? { ...way.headers, "content-type": "application/json" } : way.headers,
         redirect: "manual",
-        ...(send ? { method: send.method, body: JSON.stringify(send.body) } : {}),
+        ...(send ? { method: send.method, body: JSON.stringify({ ...send.body, ...origin }) } : {}),
       })
       return { response, body: await response.text() }
     },
@@ -125,8 +132,20 @@ const ask = Effect.fnUntraced(function* (
   process.exitCode = 1
 })
 
+/** How a command reaches the service: `server` for one found or named by hand, none for the shell tool's token. */
+export interface Way {
+  readonly url: string
+  readonly headers: Readonly<Record<string, string>> | undefined
+  readonly token: boolean
+  readonly server?: ServerConnection.Resolved
+}
+
 /** The service's address and the headers that open its inspection routes, or why there is none. */
-export function connect() {
+export function connect(): Effect.Effect<
+  Way | string,
+  never,
+  Effect.Services<ReturnType<typeof ServerConnection.resolve>>
+> {
   const url = process.env[URL_VARIABLE]
   const token = process.env[TOKEN_VARIABLE]
   if (url && token) return Effect.succeed({ url, headers: { authorization: `Bearer ${token}` }, token: true })
@@ -134,7 +153,12 @@ export function connect() {
   // service's password, and must not start a service of its own.
   if (process.env.OPENCODE_SESSION_ID) return Effect.succeed(NO_WAY)
   return ServerConnection.resolve({ mismatch: "ignore" }).pipe(
-    Effect.map((server) => ({ url: server.endpoint.url, headers: Service.headers(server.endpoint), token: false })),
+    Effect.map((server) => ({
+      url: server.endpoint.url,
+      headers: Service.headers(server.endpoint),
+      token: false,
+      server,
+    })),
     Effect.catch((error) => Effect.succeed(`openforge's service can't be reached: ${errorMessage(error)}`)),
   )
 }

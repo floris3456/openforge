@@ -5,6 +5,7 @@ import { noTimeoutFetch } from "@opencode/util/no-timeout-fetch"
 import { constants } from "node:fs"
 import { open } from "node:fs/promises"
 import path from "node:path"
+import { Effect } from "effect"
 import { readStdin, readStdinIfReady } from "../util/io"
 import { ServerConnection } from "../services/server-connection"
 import { createWorktreeLocation, parseSessionTargetModel, resolveSessionTarget } from "../session-target"
@@ -84,7 +85,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
     fetch: noTimeoutFetch,
   })
   const explicit = parseRunModel(input.model)
-  const location = { directory: here(prepared.directory) }
+  const location = { directory: await Effect.runPromise(here(input.server, prepared.directory)) }
   const worktree =
     input.worktree === undefined
       ? undefined

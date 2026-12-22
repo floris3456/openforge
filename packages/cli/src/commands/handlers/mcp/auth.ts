@@ -12,8 +12,6 @@ import { oauthLogin } from "../auth/login"
 import { loadIntegrations, request } from "../auth/shared"
 import { here } from "../../../util/here"
 
-const location = { directory: here() }
-
 export default Runtime.handler(
   Commands.commands.mcp.commands.auth,
   Effect.fn("cli.mcp.auth")((input) => authenticate(Option.getOrUndefined(input.name)).pipe(handlePromptErrors)),
@@ -22,9 +20,10 @@ export default Runtime.handler(
 const authenticate = Effect.fn("cli.mcp.auth.run")(function* (name?: string) {
   if (!name) yield* requireInteractive("Pass an MCP server name when running without an interactive terminal")
   intro("Authenticate an MCP server")
-  const { endpoint } = yield* ServerConnection.resolve()
-  const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-  const integrations = yield* loadIntegrations(client)
+  const connection = yield* ServerConnection.resolve()
+  const client = OpenCode.make({ baseUrl: connection.endpoint.url, headers: Service.headers(connection.endpoint) })
+  const location = { directory: yield* here(connection) }
+  const integrations = yield* loadIntegrations(client, location)
   const servers = yield* request((signal) => client.mcp.list({ location }, { signal }))
   const choices = mcpAuthChoices(servers.data, integrations)
   if (!name && choices.length === 0) {
@@ -66,7 +65,7 @@ const authenticate = Effect.fn("cli.mcp.auth.run")(function* (name?: string) {
   // keeps the active one's label, and the old ones are only removed once it is stored, so a failed
   // attempt keeps them.
   const previous = integration.connections.filter((connection) => connection.type === "credential")
-  yield* oauthLogin(client, integration, method, yield* answerForm(method.form), previous[0]?.label)
+  yield* oauthLogin(client, location, integration, method, yield* answerForm(method.form), previous[0]?.label)
   yield* Effect.forEach(
     previous,
     (connection) => request((signal) => client.credential.remove({ credentialID: connection.id }, { signal })),

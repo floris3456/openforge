@@ -21951,6 +21951,103 @@
         }
       }
     },
+    "/api/experimental/machine/{name}/worker": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.machine.worker",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The key of the server the worker was started for."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Machine.Worker"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MachineNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Which worker daemon serves a machine reached by a command, bringing its link up first. A client on that machine compares it with the record the daemon left there, to know that the machine is the computer it runs on. A worker started for another server is not found. Behind the machines flag. Experimental: may change without compatibility guarantees.",
+        "summary": "Get a machine's worker"
+      }
+    },
     "/api/experimental/machine/{name}": {
       "delete": {
         "tags": ["experimental"],
@@ -31753,6 +31850,16 @@
             "additionalProperties": false
           }
         ]
+      },
+      "Machine.Worker": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "type": "string"
+          }
+        },
+        "required": ["instance"],
+        "additionalProperties": false
       },
       "MachineNotFoundErrorEncoded": {
         "type": "object",

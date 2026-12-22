@@ -3194,6 +3194,12 @@ export type ExperimentalMachineCommandOperation<E = never> = (
   input: ExperimentalMachineCommandInput,
 ) => Effect.Effect<ExperimentalMachineCommandOutput, E>
 
+export type ExperimentalMachineWorkerInput = { readonly name: string; readonly service: string }
+export type ExperimentalMachineWorkerOutput = { readonly instance: string }
+export type ExperimentalMachineWorkerOperation<E = never> = (
+  input: ExperimentalMachineWorkerInput,
+) => Effect.Effect<ExperimentalMachineWorkerOutput, E>
+
 export type ExperimentalMachineRemoveInput = { readonly name: string }
 export type ExperimentalMachineRemoveOutput = void
 export type ExperimentalMachineRemoveOperation<E = never> = (
@@ -3418,6 +3424,7 @@ export interface ExperimentalApi<E = never> {
     readonly list: ExperimentalMachineListOperation<E>
     readonly add: ExperimentalMachineAddOperation<E>
     readonly command: ExperimentalMachineCommandOperation<E>
+    readonly worker: ExperimentalMachineWorkerOperation<E>
     readonly remove: ExperimentalMachineRemoveOperation<E>
   }
   readonly push: {

@@ -7,7 +7,8 @@ import path from "node:path"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { ServerConnection } from "../../../services/server-connection"
-import { here } from "../../../util/here"
+import { enterFolder } from "../../../session-target"
+import { here, onMachine } from "../../../util/here"
 
 export default Runtime.handler(
   Commands.commands.session.commands.import,
@@ -32,11 +33,11 @@ export default Runtime.handler(
       baseUrl: server.endpoint.url,
       headers: Service.headers(server.endpoint),
     })
-    const location = yield* Effect.promise(() =>
-      client.location.get({
-        location: { directory: here(path.resolve(Option.getOrElse(input.directory, () => process.cwd()))) },
-      }),
-    )
+    const directory = yield* here(server, path.resolve(Option.getOrElse(input.directory, () => process.cwd())))
+    const folder = yield* Effect.promise(() => client.location.get({ location: { directory } }))
+    const enter = onMachine(folder.directory)
+    // A chat is placed at the service's home and enters a folder on a machine from there (`enterFolder`).
+    const location = enter ? yield* Effect.promise(() => client.location.get()) : folder
     const response = yield* Effect.promise(() =>
       fetch(new URL("/api/experimental/session/import", server.endpoint.url), {
         method: "POST",
@@ -55,6 +56,7 @@ export default Runtime.handler(
     const imported = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ data: Session.Info })))(
       yield* Effect.promise(() => response.text()),
     )
+    if (enter) yield* Effect.tryPromise(() => enterFolder(client, imported.data.id, folder.directory))
     process.stdout.write(`Imported session: ${imported.data.id}${EOL}`)
   }),
 )

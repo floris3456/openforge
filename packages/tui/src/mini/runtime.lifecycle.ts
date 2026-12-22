@@ -124,6 +124,8 @@ function splashTitle(title: string | undefined, history: RunPrompt[]) {
 }
 
 function directoryLabel(directory: string, home: string) {
+  // openforge: a folder on a machine (`devbox:/root/x`) is no path here.
+  if (!path.isAbsolute(directory)) return directory
   const resolved = path.resolve(directory)
   const display =
     resolved === home ? "~" : resolved.startsWith(`${home}${path.sep}`) ? resolved.replace(home, "~") : resolved

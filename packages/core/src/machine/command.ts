@@ -107,6 +107,8 @@ export interface Owner {
 }
 
 export interface Interface {
+  /** openforge: this service's key, which every worker it starts is for (`worker serve --for`). */
+  readonly service: string
   /** Makes `id` a machine reached by `argv`, kept across restarts. */
   readonly set: (id: Environment.ID, argv: ReadonlyArray<string>) => Effect.Effect<void>
   readonly get: (id: Environment.ID) => ReadonlyArray<string> | undefined
@@ -854,6 +856,7 @@ const layer = (options: Options) =>
         })
 
       return Service.of({
+        service,
         set: Effect.fn("MachineCommand.set")(function* (id, argv) {
           yield* kv.set(`${KEY_PREFIX}${id}`, { argv: [...argv] })
           const previous = entries.get(id)

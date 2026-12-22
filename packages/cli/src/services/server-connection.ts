@@ -22,6 +22,8 @@ export type Args = {
 export type Resolved = {
   readonly endpoint: Endpoint
   readonly service?: ReturnType<typeof managedService>
+  /** The computer an explicit server says it runs on; undefined for one found or started here. */
+  readonly hostname?: string
   /** A private server started for this command alone. */
   readonly standalone?: boolean
 }
@@ -49,7 +51,7 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
       process.stderr.write(
         `Warning: Server at ${endpoint.url} has version ${health.version}; this client is ${OPENCODE_VERSION}. Continuing anyway.\n`,
       )
-    return { endpoint } satisfies Resolved
+    return { endpoint, hostname: health.hostname } satisfies Resolved
   }
   if (standalone || (yield* ServiceConfig.read()).disabled === true) {
     return { endpoint: yield* start(), standalone: true } satisfies Resolved

@@ -2,7 +2,7 @@ import { EOL } from "node:os"
 import { Effect } from "effect"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
-import { createClient, loadIntegrations } from "./shared"
+import { connect, loadIntegrations } from "./shared"
 import { errorMessage } from "../../../util/error"
 
 export default Runtime.handler(Commands.commands.auth.commands.list, (input) =>
@@ -17,8 +17,10 @@ export default Runtime.handler(Commands.commands.auth.commands.list, (input) =>
 )
 
 const list = Effect.fn("cli.auth.list")(function* (input) {
-  const client = yield* createClient()
-  const integrations = (yield* loadIntegrations(client)).filter((integration) => integration.connections.length > 0)
+  const { client, location } = yield* connect()
+  const integrations = (yield* loadIntegrations(client, location)).filter(
+    (integration) => integration.connections.length > 0,
+  )
   if (input.format === "json") {
     process.stdout.write(
       JSON.stringify(

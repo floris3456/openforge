@@ -2,6 +2,7 @@ import type { LocationGetOutput, ModelRef, OpenCodeClient, SessionInfo } from "@
 import { Model } from "@opencode/schema/model"
 import path from "node:path"
 import { errorMessage } from "./util/error"
+import { onMachine } from "./util/here"
 
 const SESSION_PAGE_LIMIT = 50
 
@@ -44,13 +45,15 @@ export async function resolveSessionTarget(input: {
 }): Promise<SessionTarget> {
   const selection = await selectSession(input)
   const selected = selection.session
-  const location =
+  const folder =
     selection.location ??
     (await resolveLocation(
       input.client,
       selected ? { directory: selected.location.directory } : input.location,
       input.signal,
     ))
+  const enter = !selected && onMachine(folder.directory) ? folder.directory : undefined
+  const location = enter ? await resolveLocation(input.client, undefined, input.signal) : folder
   const prepared = await input.prepare({
     client: input.client,
     location,
@@ -74,6 +77,7 @@ export async function resolveSessionTarget(input: {
       .catch((error) => {
         throw new SessionTargetMutationError(error)
       }))
+  if (enter) await enterFolder(input.client, session.id, enter, input.signal)
   if (input.environment !== undefined)
     await input.client.session
       .environment({ sessionID: session.id, variables: input.environment }, ...requestOptions(input.signal))
@@ -87,6 +91,19 @@ export async function resolveSessionTarget(input: {
     agent: prepared.agent ?? session.agent,
     resume: selected !== undefined,
   }
+}
+
+/**
+ * openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 10): a chat's place is a home on the service's
+ * computer, never a folder on a machine: one started in such a folder starts at the service's home and enters it. It
+ * reads the enter with its first prompt.
+ */
+export function enterFolder(client: OpenCodeClient, sessionID: string, folder: string, signal?: AbortSignal) {
+  return client.experimental.session
+    .enter({ sessionID, folder, resume: false }, ...requestOptions(signal))
+    .catch((error) => {
+      throw new SessionTargetMutationError(error)
+    })
 }
 
 export function parseSessionTargetModel(value?: string): ModelRef | undefined {
@@ -121,7 +138,8 @@ async function selectSession(input: {
   if (!input.continue) return { session: undefined }
 
   const location = await resolveLocation(input.client, input.location, input.signal)
-  const selected = await latestSession(input.client, location, undefined, input.signal)
+  const home = onMachine(location.directory) ? await resolveLocation(input.client, undefined, input.signal) : location
+  const selected = await latestSession(input.client, home, location.directory, undefined, input.signal)
   if (!selected) return { session: undefined, location }
   return {
     session: input.fork
@@ -167,13 +185,14 @@ export function findSession(client: OpenCodeClient, sessionID: string, signal?: 
 
 async function latestSession(
   client: OpenCodeClient,
-  location: LocationGetOutput,
+  home: LocationGetOutput,
+  folder: string,
   cursor?: string,
   signal?: AbortSignal,
 ): Promise<SessionInfo | undefined> {
   const page = await client.session.list(
     {
-      directory: location.directory,
+      directory: home.directory,
       parentID: null,
       archived: false,
       limit: SESSION_PAGE_LIMIT,
@@ -182,10 +201,14 @@ async function latestSession(
     },
     ...requestOptions(signal),
   )
-  const selected = page.data.find((session) => session.location.directory === location.directory)
+  const selected = page.data.find((session) => {
+    if (session.location.directory !== home.directory) return false
+    if (folder === home.directory) return true
+    return session.inside !== undefined && `${session.inside.machine}:${session.inside.folder}` === folder
+  })
   if (selected) return selected
   if (!page.cursor.next || page.data.length === 0) return
-  return latestSession(client, location, page.cursor.next, signal)
+  return latestSession(client, home, folder, page.cursor.next, signal)
 }
 
 function resolveLocation(client: OpenCodeClient, location?: { directory?: string }, signal?: AbortSignal) {

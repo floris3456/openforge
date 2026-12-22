@@ -132,6 +132,50 @@ describe("session target resolver", () => {
     expect(target.agent).toBe("review")
   })
 
+  test("starts a chat for a folder on a machine at the service's home, and enters the folder", async () => {
+    const client = OpenCode.make({ baseUrl: "https://opencode.test" })
+    spyOn(client.location, "get").mockImplementation(async (input) =>
+      location(input?.location?.directory ?? "/service/home"),
+    )
+    const create = spyOn(client.session, "create").mockResolvedValue(session("ses_fresh", "/service/home"))
+    const enter = spyOn(client.experimental.session, "enter").mockResolvedValue({
+      inside: { machine: "box", folder: "/project" },
+      place: "box:/project",
+      content: "Entered box:/project.",
+    })
+
+    const target = await resolveSessionTarget({ client, location: { directory: "box:/project" }, prepare })
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ location: { directory: "/service/home" } }))
+    expect(enter).toHaveBeenCalledWith({ sessionID: "ses_fresh", folder: "box:/project", resume: false })
+    expect(target.location.directory).toBe("/service/home")
+  })
+
+  test("continues the latest chat inside a folder on a machine", async () => {
+    const client = OpenCode.make({ baseUrl: "https://opencode.test" })
+    spyOn(client.location, "get").mockImplementation(async (input) =>
+      location(input?.location?.directory ?? "/service/home"),
+    )
+    const list = spyOn(client.session, "list").mockResolvedValue({
+      data: [
+        session("ses_home", "/service/home"),
+        { ...session("ses_other", "/service/home"), inside: { machine: "box", folder: "/other" } },
+        { ...session("ses_inside", "/service/home"), inside: { machine: "box", folder: "/project" } },
+      ],
+      cursor: {},
+    })
+    const enter = spyOn(client.experimental.session, "enter")
+
+    const target = await resolveSessionTarget({
+      client,
+      location: { directory: "box:/project" },
+      continue: true,
+      prepare,
+    })
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ directory: "/service/home" }))
+    expect(target).toMatchObject({ session: { id: "ses_inside" }, resume: true })
+    expect(enter).not.toHaveBeenCalled()
+  })
+
   test("does not retry an ambiguous Session creation", async () => {
     const client = OpenCode.make({ baseUrl: "https://opencode.test" })
     spyOn(client.location, "get").mockResolvedValue(location("/project"))

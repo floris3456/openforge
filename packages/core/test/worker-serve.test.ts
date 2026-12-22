@@ -789,7 +789,11 @@ describe("a worker taking up an earlier release's commands", () => {
   // every machine of it shared.
   test("looks through the same machine's daemon and the service's shared one, never another machine's", async () => {
     await inFolder(async () => {
-      const mine = await earlier(WorkerPaths.files("1.0.0", SERVICE, "box").socket, ["sh", "-c", "printf mine; sleep 30"])
+      const mine = await earlier(WorkerPaths.files("1.0.0", SERVICE, "box").socket, [
+        "sh",
+        "-c",
+        "printf mine; sleep 30",
+      ])
       const shared = await earlier(WorkerPaths.files("0.9.0", SERVICE).socket, ["sh", "-c", "printf shared; sleep 30"])
       const alias = await earlier(WorkerPaths.files("1.0.0", SERVICE, "alias").socket, [
         "sh",

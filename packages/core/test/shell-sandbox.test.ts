@@ -287,11 +287,11 @@ describe("the agent's shell commands in the sandbox", () => {
     withChat({}, (registry) =>
       Effect.gen(function* () {
         if (!Bun.which("pgrep")) return
-        const command = `while pgrep -f ${crypto.randomUUID()} >/dev/null; do sleep 0.05; done; echo done`
-        // A wait that finds itself is still running at the tool's own limit: macOS has no `timeout` command.
-        const waited = yield* executeTool(registry, call({ command: `sh -c '${command}'`, timeout: 5_000 }))
-        expect(waited).toMatchObject({ status: "completed", metadata: { exit: 0 } })
-        expect(text(waited)).toBe("done\n")
+        // What each turn of such a wait asks: 1 is "none found", and the wait ends.
+        const command = `pgrep -f ${crypto.randomUUID()}; echo "exit $?"`
+        const asked = yield* executeTool(registry, call({ command: `sh -c '${command}'` }))
+        expect(asked).toMatchObject({ status: "completed", metadata: { exit: 0 } })
+        expect(text(asked)).toBe("exit 1\n")
       }),
     ),
   )

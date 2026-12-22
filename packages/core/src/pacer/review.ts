@@ -172,7 +172,8 @@ const WireWaiting = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({
       task: Schema.Struct({ id: Schema.String, title: Schema.String, parent: Parent }),
-      round: Schema.Finite,
+      // None on a task that waits for its steps' items alone.
+      round: Schema.optional(Schema.NullOr(Schema.Finite)),
       since: Schema.Finite,
       items: Schema.Finite,
       waiting: Schema.Finite,
@@ -313,7 +314,7 @@ export const layer = Layer.effect(
               title: item.task.title,
               ...(item.task.parent ? { parent: item.task.parent } : {}),
             },
-            round: item.round,
+            ...(item.round == null ? {} : { round: item.round }),
             since: item.since - skew,
             items: Math.max(0, Math.floor(item.items)),
             waiting: Math.max(0, Math.floor(item.waiting)),

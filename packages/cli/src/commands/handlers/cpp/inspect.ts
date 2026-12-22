@@ -68,8 +68,8 @@ export const write = Effect.fn("cli.cpp.write")(function* (
 })
 
 /**
- * Where a command comes from: the chat it runs in (`OPENCODE_SESSION_ID`), else the folder it runs in. A folder no name
- * is known for goes as it is: the service then answers with its rights outside any project.
+ * Where a command comes from: the chat it runs in (`OPENCODE_SESSION_ID`), else the folder it runs in. A folder on a
+ * machine whose name isn't known goes as it is, and the service refuses one it can't open in a line that names it.
  */
 export const from = Effect.fnUntraced(function* (way: Way) {
   const session = process.env.OPENCODE_SESSION_ID

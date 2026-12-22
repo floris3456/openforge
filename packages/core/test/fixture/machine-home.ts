@@ -48,7 +48,7 @@ export const sparseHome = Effect.gen(function* () {
   git(origin, "config", "uploadpack.allowFilter", "true")
   git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
   git(tmp.path, "clone", "-q", origin, writer)
-  yield* push({ "AGENTS.md": "# first\n", ".opencode/agent/lead.md": "first\n", "src/main.ts": "first\n" })
+  yield* push({ "AGENTS.md": "# first\n", ".opencode/agent/lead.md": "first\n", "main.ts": "code\n", "src/main.ts": "first\n" })
   git(tmp.path, "clone", "-q", "--filter=blob:none", "--no-checkout", "-b", "main", `file://${origin}`, home)
   git(home, "sparse-checkout", "set", "--no-cone", "/AGENTS.md", "/.opencode/")
   git(home, "checkout", "-q")

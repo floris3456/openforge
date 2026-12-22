@@ -8,6 +8,7 @@ import { Git } from "@opencode/core/git"
 import { AbsolutePath, RelativePath } from "@opencode/core/schema"
 import { VcsPatch } from "@opencode/core/vcs/patch"
 import { branch, commit, initGit, initRepo, read, withRemote } from "./fixture/git"
+import { sparseHome } from "./fixture/machine-home"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { withEnv } from "./fixture/env"
 import { testEffect } from "./lib/effect"
@@ -71,6 +72,35 @@ describe("Git", () => {
         expect(yield* read(path.join(target, "README.md"))).toBe("feature\n")
       }),
     ),
+  )
+})
+
+describe("Git trees of a sparse, blobless checkout", () => {
+  it.live("captures a change though the contents of the files left out were never downloaded", () =>
+    Effect.gen(function* () {
+      const checkout = yield* sparseHome
+      const store = yield* tmpdirScoped()
+      const git = yield* Git.Service
+      const source = yield* git.repo.discover(checkout.home)
+      if (!source) throw new Error("Repository not found")
+      const repository = yield* git.repo.create({
+        worktree: source.worktree,
+        gitDirectory: AbsolutePath.make(path.join(store.path, "snapshot")),
+        seed: source,
+      })
+      const capture = git.tree.capture({ repository, scopes: [RelativePath.make(".")], ignores: source })
+      const before = yield* capture
+      yield* Effect.promise(() => fs.writeFile(path.join(checkout.home, "AGENTS.md"), "# mine\n"))
+      const after = yield* capture
+      expect(yield* git.tree.files({ repository, from: before, to: after })).toEqual([RelativePath.make("AGENTS.md")])
+
+      yield* checkout.push({ ".opencode/agent/lead.md": "second\n", "src/main.ts": "second\n" })
+      yield* git.sync.fetchBranch(source, { branch: "main" })
+      yield* git.sync.fastForward(source, { branch: "main" })
+      expect(yield* git.tree.files({ repository, from: after, to: yield* capture })).toEqual([
+        RelativePath.make(".opencode/agent/lead.md"),
+      ])
+    }),
   )
 })
 

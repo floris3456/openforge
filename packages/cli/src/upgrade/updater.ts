@@ -276,6 +276,10 @@ export const make = Effect.fn("upgrade.updater.make")(function* (options: Option
       Effect.repeat({ until: (result) => result.type !== "busy" }),
       Effect.mapError((error) => failed(error.message)),
     )
+    if (result.type === "stopped")
+      return yield* new UpgradeError({
+        reason: `upgrade to ${to} failed: ${result.reason}. No service runs now. ${result.next}. Log: ${switching.log}`,
+      })
     if (result.type === "rolled-back")
       return yield* failed(
         result.restored ? result.reason : `${result.reason} (${Product.name} ${from} did not start again either)`,

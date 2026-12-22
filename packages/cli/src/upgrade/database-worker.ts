@@ -63,7 +63,7 @@ const step = 64 * 1024 * 1024
 const buffered = 8 * 1024 * 1024
 // Between two steps, for what the running service has to write.
 const pause = 20
-// Kept free beside the copy, for what the service writes until the switch is done.
+// Kept free beside the copy, for what the service writes until the switch is done, three times as with the log in `copy`.
 const margin = 256 * 1024 * 1024
 
 // The write-ahead log's file format (sqlite.org/fileformat2.html#walformat): a header, then frames, each with a header
@@ -153,7 +153,9 @@ async function copy(
     live.run("BEGIN")
     // The transaction starts with its first read.
     one(live, "SELECT count(*) FROM sqlite_master")
-    const copied = await duplicate(source, request, on.dropped)
+    // The log needs room three times: for its copy, and for its pages where they are folded in, in the copy and in the
+    // live database, whose blocks a clone keeps in use.
+    const copied = await duplicate(source, { ...request, beside: 3 * size(`${request.from}-wal`) }, on.dropped)
     log = openLog(`${request.from}-wal`, `${request.to}-wal`)
     // It also folds in what the log held when the transaction began. No commit can fold in more until that ends.
     log.ahead(() => frames(writer))
@@ -267,6 +269,44 @@ function wholeLog(file: string) {
   return { frames: mark.readUInt32BE(wholeMark.length), pages: mark.readUInt32BE(wholeMark.length + 4) }
 }
 
+/** Requires that the first `frames` frames of the log are as SQLite wrote them, by the checksums it keeps in it. */
+function checkLog(log: string, frames: number) {
+  if (frames === 0) return
+  const source = fs.openSync(log, "r")
+  try {
+    const head = Buffer.alloc(logHeader)
+    fs.readSync(source, head, 0, logHeader, 0)
+    // Its first number says in which byte order the sums were taken.
+    const little = head.readUInt32BE(0) === 0x377f0682
+    const size = frameHeader + head.readUInt32BE(8)
+    let first = 0
+    let second = 0
+    const add = (part: Buffer) => {
+      const view = new DataView(part.buffer, part.byteOffset, part.length)
+      for (let at = 0; at < part.length; at += 8) {
+        first = (first + view.getUint32(at, little) + second) >>> 0
+        second = (second + view.getUint32(at + 4, little) + first) >>> 0
+      }
+    }
+    const matches = (part: Buffer, at: number) =>
+      part.readUInt32BE(at) === first && part.readUInt32BE(at + 4) === second
+    add(head.subarray(0, 24))
+    let whole = matches(head, 24) ? 0 : -1
+    const frame = Buffer.alloc(size)
+    while (whole >= 0 && whole < frames) {
+      if (fs.readSync(source, frame, 0, size, logHeader + whole * size) !== size) break
+      add(frame.subarray(0, 8))
+      add(frame.subarray(frameHeader))
+      if (!matches(frame, 16) || frame.compare(head, 16, 24, 8, 16) !== 0) break
+      whole++
+    }
+    if (whole < frames)
+      throw new Error(`its last changes are damaged: ${Math.max(0, whole)} of ${frames} in ${log} can be read`)
+  } finally {
+    fs.closeSync(source)
+  }
+}
+
 /**
  * Folds the log beside the copy `file` into it, on the disk; false when there is no whole copy. Cut off at any point, it
  * can be done again: SQLite deletes the log once it is folded in, so a file beside it says from before that until the
@@ -277,6 +317,8 @@ function foldLeft(file: string) {
   const whole = `${file}-whole`
   const state = wholeLog(file)
   if (!state) return fs.existsSync(whole) && settle(file) !== undefined
+  // Before SQLite opens it, which folds in what it can read of a damaged log and deletes the rest.
+  checkLog(`${file}-wal`, state.frames)
   const mark = fs.openSync(whole, "w", 0o600)
   try {
     fs.fsyncSync(mark)
@@ -353,7 +395,11 @@ function size(file: string) {
 }
 
 /** Copies the open file `source`, named `from`, to the new file `to`, on the disk once it returns. */
-async function duplicate(source: number, request: { from: string; to: string } & Options, dropped: () => void) {
+async function duplicate(
+  source: number,
+  request: { from: string; to: string; beside?: number } & Options,
+  dropped: () => void,
+) {
   const bytes = fs.fstatSync(source).size
   const clones = request.clone !== false && bytes > 0
   if (clones && process.platform === "darwin" && cloneWhole(request.from, request.to)) {
@@ -394,8 +440,9 @@ function write(target: number, buffer: Buffer, length: number, position: number)
   for (let done = 0; done < length; ) done += fs.writeSync(target, buffer, done, length - done, position + done)
 }
 
-/** Requires room for `bytes` beside the copy, and the margin. */
-function room(request: { to: string } & Options, bytes: number) {
+/** Requires room for `bytes`, for what comes `beside` the copy, and the margin. */
+function room(request: { to: string; beside?: number } & Options, copied: number) {
+  const bytes = copied + (request.beside ?? 0)
   const folder = path.dirname(request.to)
   const disk = fs.statfsSync(folder)
   const free = request.free ?? disk.bavail * disk.bsize

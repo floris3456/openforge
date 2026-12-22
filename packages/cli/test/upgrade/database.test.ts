@@ -286,16 +286,22 @@ describe("the rollback copy", () => {
       yield* service.write()
       yield* service.end("close")
       yield* prepared!.finish
-      yield* Effect.promise(async () => {
-        const log = await fs.open(`${test.copy}.partial-wal`, "r+")
-        const size = (await log.stat()).size
-        await log.write(Buffer.alloc(2000, 0xff), 0, 2000, size - 2100)
-        await log.close()
-      })
+      const partial = `${test.copy}.partial`
+      const whole = readFileSync(`${partial}-wal`)
+      const damaged = Buffer.from(whole)
+      damaged.fill(0xff, whole.length - 2100, whole.length - 100)
+      yield* Effect.promise(() => fs.writeFile(`${partial}-wal`, damaged))
+      const file = readFileSync(partial)
       const error = yield* prepared!.fold.pipe(test.provide, Effect.flip)
-      expect(error.message).toMatch(/the copy took in \d+ of \d+ changes of the write-ahead log/)
+      expect(error.message).toMatch(/its last changes are damaged: \d+ of \d+ in .+ can be read/)
       expect(yield* Effect.promise(() => fs.exists(test.copy))).toBe(false)
       expect(rows(test.database)).toHaveLength(101)
+      // Nothing of it was touched, so what can still be saved is.
+      expect(readFileSync(partial).equals(file)).toBe(true)
+      expect(readFileSync(`${partial}-wal`).equals(damaged)).toBe(true)
+      yield* Effect.promise(() => fs.writeFile(`${partial}-wal`, whole))
+      yield* ReleaseDatabase.foldLeft(test.copy).pipe(test.provide)
+      expect(rows(test.copy)).toEqual(rows(test.database))
     }),
   )
 
@@ -313,6 +319,21 @@ describe("the rollback copy", () => {
       )
       expect(yield* Effect.promise(() => fs.readdir(path.dirname(test.copy)))).toEqual([])
       expect(yield* service.write()).toBe(101)
+    }),
+  )
+
+  it.live("counts the room its log needs, for the log's copy and for folding it into both files", () =>
+    Effect.gen(function* () {
+      const test = yield* files
+      yield* writer(test.database, 900)
+      const size = (file: string) => Effect.promise(async () => (await fs.stat(file)).size)
+      const log = yield* size(`${test.database}-wal`)
+      const margin = 256 * 1024 * 1024
+      const prepare = (free: number) =>
+        ReleaseDatabase.prepare(test.database, test.copy, { free, clone: false }).pipe(Effect.scoped, test.provide)
+      const file = yield* size(test.database)
+      expect((yield* prepare(margin + file + 3 * log - 1).pipe(Effect.flip)).message).toContain("not enough free")
+      expect(yield* prepare(margin + file + 3 * log)).toBeDefined()
     }),
   )
 

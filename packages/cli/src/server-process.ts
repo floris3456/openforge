@@ -21,6 +21,9 @@ import { ServiceRecorder } from "./service-recorder"
 import { RemoteTunnel } from "./services/remote-tunnel"
 import { WebUi } from "./services/web-ui"
 import { databasePath } from "./database-path"
+import { ReleaseLayout } from "./upgrade/layout"
+import { UpgradeError } from "./upgrade/release"
+import { ReleaseSwitch } from "./upgrade/switch"
 import { SwitchLock } from "./upgrade/switch-lock"
 import { AutoUpdateDriver } from "./upgrade/auto-update"
 import { Updater } from "./upgrade/updater"
@@ -76,6 +79,12 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
     Effect.gen(function* () {
       const foreground = options.mode === "default"
       if (options.mode === "service") yield* SwitchLock.wait(SwitchLock.directory(global.data))
+      // A screen still open on this release starts this release's service, whichever is in use.
+      const left = yield* ReleaseSwitch.left(
+        { layout: ReleaseLayout.at(global.data), database: databasePath(global.data) },
+        OPENCODE_VERSION,
+      )
+      if (left) return yield* new UpgradeError({ reason: left })
       const registrationFile = options.mode === "service" ? yield* ServiceConfig.registrationFile() : undefined
       const config = options.mode === "service" ? yield* ServiceConfig.read() : {}
       const hostname = options.hostname ?? config.hostname ?? "127.0.0.1"

@@ -12,8 +12,9 @@
 //   5. Check within 10 s that it answers with the new version, reads its database and reaches the tool runners.
 //   6. Resume it: every chat continues where it rested.
 //   7. Make the copy one file, which takes the disk several times longer than step 4.
-// If anything fails after the stop it points `current` back, restores the copy, and starts and resumes the old
-// release, so the chats continue there. A service from before 0.0.2 cannot pause; the switch then waits until no chat
+// If anything fails after the stop it restores the copy, points `current` back, and starts and resumes the old
+// release, so the chats continue there. When the copy can't be restored, nothing starts and `current` stays: the old
+// release must not run on a database the new one has changed (see `left`), and the new one failed. A service from before 0.0.2 cannot pause; the switch then waits until no chat
 // is running, as those releases did.
 
 import { Service, type Endpoint, type ServiceContender } from "@opencode/client/effect/service"
@@ -92,9 +93,17 @@ export type Result =
       /** Whether the old release answered again after the rollback. */
       readonly restored: boolean
     }
+  /** Rolled back not even: the database `from` left could not be put back, so no service runs. `next` says how to go on. */
+  | {
+      readonly type: "stopped"
+      readonly from: string
+      readonly to: string
+      readonly reason: string
+      readonly next: string
+    }
 
 /** The database copy made in `version`'s folder when openforge last switched away from it. */
-export function copyOf(target: Target, version: string) {
+export function copyOf(target: Pick<Target, "layout" | "database">, version: string) {
   return path.join(ReleaseLayout.folder(target.layout, version), path.basename(target.database))
 }
 
@@ -105,6 +114,33 @@ export const foldLeft = Effect.fn("upgrade.switch.fold-left")(function* (target:
   if (!(yield* fs.exists(`${copy}.partial`))) return
   yield* Effect.scoped(locked(target).pipe(Effect.andThen(ReleaseDatabase.foldLeft(copy))))
 })
+
+/**
+ * How to go on when `version` was left and may not start: its copy of the database is whole but not in place, and the
+ * live database may have been changed by the release `current` names since. Undefined when it may start. True after a
+ * switch that could not put the copy back, and after one that was cut off once the next release had started.
+ */
+export const left = Effect.fn("upgrade.switch.left")(function* (
+  target: Pick<Target, "layout" | "database">,
+  version: string,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const current = yield* ReleaseLayout.current(target.layout)
+  if (current === undefined || current === version) return undefined
+  const partial = `${copyOf(target, version)}.partial`
+  if (!(yield* fs.exists(partial))) return undefined
+  return next(target, { from: version, to: current, copy: partial })
+})
+
+// The command names the old release's own binary: `openforge` is the new one, which may not run at all.
+const next = (
+  target: Pick<Target, "layout" | "database">,
+  input: { readonly from: string; readonly to: string; readonly copy: string },
+) =>
+  `${Product.name} ${input.from} does not start on ${target.database}, which ${input.to} may have changed. ` +
+  `What ${input.from} left is in ${input.copy}. To go back to it: ` +
+  `"${ReleaseLayout.binary(target.layout, input.from)} upgrade ${input.from} --restore-database". ` +
+  `To go on with ${input.to} instead: "${Product.binary} service start"`
 
 /** Holds the switch lock until the scope closes. */
 const locked = Effect.fnUntraced(function* (target: Target) {
@@ -248,15 +284,6 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
           // over, so the old release takes them back with that ticket.
           if (yield* fs.exists(target.service.file).pipe(Effect.orElseSucceed(() => true)))
             yield* Service.stop(target.service).pipe(Effect.ignore)
-          yield* ReleaseLayout.point(target.layout, input.from)
-          // Before the new service started, only a database that took another's place changed, and its copy is folded.
-          if (progress.starting || progress.folded) {
-            yield* fold
-            if (progress.copied) yield* ReleaseDatabase.putBack(copyOf(target, input.from), target.database)
-          }
-          // Without a database before the switch, whatever the new release created goes. A database whose copy
-          // failed was not touched yet.
-          if (!existed) yield* ReleaseDatabase.remove(target.database)
           // Only a release whose own service failed is remembered as bad; a full disk is not its fault. An automatic
           // update that failed is remembered either way, before the old release starts again: that service tells
           // the TUIs that reconnect to it.
@@ -266,6 +293,33 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
               log: target.log,
               ...(input.automatic ? { automatic: true } : {}),
             })
+          const copy = copyOf(target, input.from)
+          // Before the new service started, only a database that took another's place changed, and its copy is folded.
+          if (progress.copied && (progress.starting || progress.folded)) {
+            const back = yield* fold.pipe(Effect.andThen(ReleaseDatabase.putBack(copy, target.database)), Effect.exit)
+            if (Exit.isFailure(back)) {
+              // Not tried again here: what a fold fails on, a full or a failing disk, needs the person first, and the
+              // chats rest in the copy meanwhile.
+              const failure = `the database could not be put back: ${failureMessage(back)}`
+              const steps = next(target, {
+                from: input.from,
+                to: input.to,
+                copy: (yield* fs.exists(copy)) ? copy : `${copy}.partial`,
+              })
+              yield* log(`not rolled back, no service runs: ${failure}. ${steps}`)
+              return {
+                type: "stopped" as const,
+                from: input.from,
+                to: input.to,
+                reason: `${reason}; ${failure}`,
+                next: steps,
+              }
+            }
+          } else yield* ReleaseDatabase.remove(`${copy}.partial`).pipe(Effect.ignore)
+          // Without a database before the switch, whatever the new release created goes. A database whose copy
+          // failed was not touched yet.
+          if (!existed) yield* ReleaseDatabase.remove(target.database)
+          yield* ReleaseLayout.point(target.layout, input.from)
           // The chats that rested on the old release continue there.
           const restarted = yield* start(target, input.from).pipe(Effect.flatMap(resume), Effect.exit)
           if (Exit.isSuccess(restarted)) ServiceEnvironment.forget(target.service.file)

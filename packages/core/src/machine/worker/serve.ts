@@ -565,6 +565,8 @@ export const make = (
       if (marking) return
       marking = true
       for (let wait = MARK_QUIET; watches.get(message.id) === subscription; wait = Math.min(MARK_MOST, wait * 2)) {
+        // A file being written is told of at its first change alone: the look waits until that write is over.
+        await new Promise((resolve) => setTimeout(resolve, WATCH_BATCH).unref())
         const before = seen
         const found = await WorkerMarks.take(message)
         await new Promise((resolve) => setTimeout(resolve, wait).unref())

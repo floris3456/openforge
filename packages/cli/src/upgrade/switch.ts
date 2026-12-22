@@ -127,7 +127,13 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
     Effect.gen(function* () {
       yield* flock
         .acquire(SwitchLock.key, target.layout.locks, { timeoutMs: Duration.toMillis(SwitchLock.timeout) })
-        .pipe(Effect.catch(() => fail(`another ${Product.name} process is still switching releases`)))
+        .pipe(
+          Effect.catch((error) =>
+            fail(
+              `another ${Product.name} process is still switching releases${"holder" in error && error.holder ? ` (${error.holder})` : ""}`,
+            ),
+          ),
+        )
       const current = yield* ReleaseLayout.current(target.layout)
       if (current === input.to) return { type: "unchanged" as const, version: input.to }
       if (current !== input.from)

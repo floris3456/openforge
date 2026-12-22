@@ -5,8 +5,10 @@ import path from "path"
 import { Effect } from "effect"
 import { EffectFlock } from "../src/effect-flock.js"
 import { LayerNode } from "../src/effect/layer-node.js"
+import { Flock } from "../src/flock.js"
 import { Global } from "../src/global.js"
 import { Hash } from "../src/hash.js"
+import { LockOwner } from "../src/lock-owner.js"
 
 // Runs `body` with the lock service over a fresh folder, which it gets and which is removed afterwards.
 async function withLocks(
@@ -79,4 +81,102 @@ describe("EffectFlock.held", () => {
         expect(yield* Effect.promise(() => listing(lockDir))).toEqual(["heartbeat"])
       }),
     ))
+})
+
+// openforge: a lock whose heartbeat is two minutes old, twice the time after which it counts as abandoned, by who holds it.
+describe("a lock whose holder gives no sign", () => {
+  const key = "owner:key"
+
+  // Another process, alive until the scope ends.
+  const other = Effect.acquireRelease(
+    Effect.sync(() => Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"])),
+    (child) => Effect.promise(() => (child.kill(), child.exited)),
+  )
+
+  const silent = (root: string, meta: Record<string, unknown>) =>
+    Effect.promise(async () => {
+      const dir = path.join(root, "locks")
+      const lockDir = path.join(dir, Hash.fast(key) + ".lock")
+      await fs.mkdir(lockDir, { recursive: true })
+      const old = new Date(Date.now() - 120_000)
+      const written = { token: "other", hostname: os.hostname(), createdAt: old.toISOString(), ...meta }
+      await fs.writeFile(path.join(lockDir, "meta.json"), JSON.stringify(written))
+      await fs.writeFile(path.join(lockDir, "heartbeat"), "")
+      for (const file of ["heartbeat", "meta.json", ""]) await fs.utimes(path.join(lockDir, file), old, old)
+      return dir
+    })
+
+  // Whether each of the two lock modules lets somebody else in, asked in turn: a lock that lets one in is written anew.
+  const taken = (flock: EffectFlock.Interface, root: string, meta: Record<string, unknown>) =>
+    Effect.gen(function* () {
+      const dir = yield* silent(root, meta)
+      const held = yield* flock.held(key, dir)
+      const effect = yield* Effect.scoped(flock.acquire(key, dir, { timeoutMs: 250 })).pipe(
+        Effect.match({ onSuccess: () => "taken", onFailure: (error) => error.message }),
+      )
+      yield* silent(root, meta)
+      const promise = yield* Effect.promise(() =>
+        Flock.withLock(key, async () => "taken", { dir, timeoutMs: 250 }).catch((error: Error) => error.message),
+      )
+      return { held, effect, promise }
+    })
+  const free = { held: false, effect: "taken", promise: "taken" }
+
+  // Only where the system tells when a process started.
+  test.skipIf(process.platform === "win32")("stays its holder's while that process lives, and says who that is", () =>
+    withLocks((flock, root) =>
+      Effect.gen(function* () {
+        const { pid } = yield* other
+        const started = yield* Effect.promise(() => LockOwner.startOf(pid))
+        expect(started).toBeString()
+        const result = yield* taken(flock, root, { pid, started })
+        expect(result.held).toBe(true)
+        const message = `Timed out waiting for lock: ${key} (held by process ${pid}, since `
+        expect(result.effect).toStartWith(message)
+        expect(result.promise).toStartWith(message)
+      }).pipe(Effect.scoped),
+    ),
+  )
+
+  test("goes to the next one when its holder can't be told to live", () =>
+    withLocks((flock, root) =>
+      Effect.gen(function* () {
+        const { pid } = yield* other
+        const started = yield* Effect.promise(() => LockOwner.startOf(pid))
+        const ended = Bun.spawn([process.execPath, "-e", "0"])
+        yield* Effect.promise(() => ended.exited)
+        const own = yield* Effect.promise(() => LockOwner.self())
+        // A release before this one wrote no start.
+        expect(yield* taken(flock, root, { pid })).toEqual(free)
+        // Its number went to a later process.
+        expect(yield* taken(flock, root, { pid, started: `${started} earlier` })).toEqual(free)
+        // Another computer or container, where the number means another process.
+        expect(yield* taken(flock, root, { pid, started, hostname: "elsewhere" })).toEqual(free)
+        expect(yield* taken(flock, root, { pid: ended.pid, started })).toEqual(free)
+        // This process gave the lock up, and its folder stayed.
+        expect(yield* taken(flock, root, { ...own })).toEqual(free)
+      }).pipe(Effect.scoped),
+    ))
+
+  test.skipIf(process.platform === "win32")("stays with a holder in the same process until it lets go", () =>
+    withLocks((flock, root) =>
+      Effect.gen(function* () {
+        const dir = path.join(root, "locks")
+        const meta = path.join(dir, Hash.fast(key) + ".lock", "meta.json")
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* flock.acquire(key, dir)
+            expect(yield* Effect.promise(() => LockOwner.alive(meta))).toBe(true)
+          }),
+        )
+        const lease = yield* Effect.promise(() => Flock.acquire(key, { dir }))
+        const written = yield* Effect.promise(() => fs.readFile(meta, "utf8"))
+        expect(yield* Effect.promise(() => LockOwner.alive(meta))).toBe(true)
+        yield* Effect.promise(() => lease.release())
+        const left = path.join(root, "left.json")
+        yield* Effect.promise(() => fs.writeFile(left, written))
+        expect(yield* Effect.promise(() => LockOwner.alive(left))).toBe(false)
+      }),
+    ),
+  )
 })

@@ -80,6 +80,10 @@ export const description = [
   "A follow-up to a running child joins its run.",
 ].join("\n")
 
+/** openforge: ends a message to a child at work, which might otherwise answer it and stop there. */
+const WHILE_WORKING =
+  "This came while you were working. Answer what it asks, then go on with your task, unless it tells you to stop."
+
 /**
  * openforge: what the description says while the connected CLIProxyPacer says what a lead owes its helper's rounds
  * (`review_owed`; `MemoryHeld`, the workspace's task khtzd8a7qje3), to a chat at any depth whose agent judges its
@@ -335,7 +339,9 @@ export const Plugin = {
                   text:
                     existing === undefined
                       ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
-                      : input.prompt,
+                      : running
+                        ? `${input.prompt}\n\n${WHILE_WORKING}`
+                        : input.prompt,
                   ...(running ? {} : { resume: false }),
                   sender: "agent",
                 })

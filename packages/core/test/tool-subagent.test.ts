@@ -1126,7 +1126,7 @@ describe("SubagentTool", () => {
             metadata: { sessionID: child.id, status: "running" },
           })
           expect((yield* sessions.inbox(child.id)).find((message) => message.type === "user")?.payload.text).toBe(
-            "continue while running",
+            "continue while running\n\nThis came while you were working. Answer what it asks, then go on with your task, unless it tells you to stop.",
           )
           expect((yield* jobs.get(child.id))?.status).toBe("running")
           yield* jobs.cancel(child.id)

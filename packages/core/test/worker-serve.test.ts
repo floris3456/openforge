@@ -487,6 +487,120 @@ describe("worker", () => {
     // rounds take about 30 s alone and longer beside other tests (0.0.137's gate: over the 30 s default every time).
   }, 240_000)
 
+  // openforge: a daemon that kept its watches after its link closed never went idle, so the workers of releases long
+  // gone ran on (workspace task vctsfyhv37qh).
+  test("lets its watches go with the link that asked for them, closed or replaced", async () => {
+    await using tmp = await tmpdir()
+    const worker = WorkerServe.make()
+    const watch = async (wire: ReturnType<typeof link>, served: ReturnType<typeof worker.connect>) => {
+      for (const kind of ["directory", "file", "entries"] as const)
+        served.receive({
+          type: "watch",
+          id: `${kind}-${crypto.randomUUID()}`,
+          target: kind === "file" ? path.join(tmp.path, "seen.txt") : tmp.path,
+          kind,
+          names: kind === "entries" ? ["seen.txt"] : [],
+          ignore: [],
+        })
+      const kinds = () =>
+        new Set(wire.messages.flatMap((message) => (message.type === "watched" ? [message.id.split("-")[0]] : [])))
+      const deadline = Date.now() + 10_000
+      while (kinds().size < 3 && Date.now() < deadline) {
+        await fs.writeFile(path.join(tmp.path, "seen.txt"), String(Date.now()))
+        await Bun.sleep(50)
+      }
+      expect(kinds().size).toBe(3)
+    }
+    const first = link()
+    await watch(first, worker.connect(first.end))
+    // A service that started again asks for watches of its own on the link that replaces the old one.
+    const second = link()
+    const served = worker.connect(second.end)
+    await fs.writeFile(path.join(tmp.path, "seen.txt"), "after the first link")
+    await Bun.sleep(300)
+    expect(second.messages.filter(is("watched"))).toEqual([])
+    await watch(second, served)
+    expect(worker.idle()).toBe(false)
+    served.closed()
+    expect(worker.idle()).toBe(true)
+    await worker.stop()
+  })
+
+  test("says when a watched folder went away, and starts again once asked", async () => {
+    await using tmp = await tmpdir()
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    for (const kind of ["directory", "file", "entries"] as const)
+      for (const how of ["deleted", "moved", "made again"] as const) {
+        const folder = path.join(tmp.path, `${kind} ${how}`)
+        const watch = {
+          type: "watch" as const,
+          id: `${kind} ${how}`,
+          target: kind === "file" ? path.join(folder, "a.txt") : folder,
+          kind,
+          names: kind === "entries" ? ["a.txt"] : [],
+          ignore: [],
+        }
+        const live = async () => {
+          const from = wire.messages.length
+          const seen = () => wire.messages.slice(from).some(is("watched", (message) => message.id === watch.id))
+          const deadline = Date.now() + 5_000
+          while (!seen() && Date.now() < deadline) {
+            await fs.writeFile(path.join(folder, "a.txt"), String(Date.now()))
+            await Bun.sleep(20)
+          }
+          expect({ watch: watch.id, seen: seen() }).toEqual({ watch: watch.id, seen: true })
+        }
+        await fs.mkdir(folder)
+        served.receive(watch)
+        await live()
+        if (how === "moved") await fs.rename(folder, `${folder} away`)
+        else await fs.rm(folder, { recursive: true })
+        if (how === "made again") await fs.mkdir(folder)
+        const failed = await wire.until(is("watch-failed", (message) => message.id === watch.id))
+        expect({ watch: watch.id, missing: failed.missing === true }).toEqual({
+          watch: watch.id,
+          missing: how !== "made again",
+        })
+        if (how !== "made again") await fs.mkdir(folder)
+        served.receive(watch)
+        await live()
+      }
+    await worker.stop()
+  }, 60_000)
+
+  test("lets an ended command no service releases go some time after its link closed, never a running one", async () => {
+    await using tmp = await tmpdir()
+    const worker = WorkerServe.make({ kept: 100 })
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const start = (process: ProcessID, script: string) =>
+      served.receive({ type: "start", id: process, argv: ["sh", "-c", script], cwd: tmp.path, env: {}, stdin: false })
+    const [ended, running, copied] = [id(), id(), id()]
+    start(ended, "exit 3")
+    start(running, "while [ ! -e go ]; do sleep 0.02; done")
+    served.receive({ type: "x-output", id: copied, path: path.join(tmp.path, "shell", "copied.out") })
+    start(copied, "echo kept")
+    for (const process of [ended, copied]) await wire.until(is("exit", (message) => message.id === process))
+    served.closed()
+    await Bun.sleep(500)
+    const again = link()
+    const back = worker.connect(again.end)
+    // A shell command's end stays as long as its copy: a later service asks for it.
+    expect((again.messages[0] as Hello).processes.map((process) => process.id).toSorted()).toEqual(
+      [running, copied].toSorted(),
+    )
+    back.receive({ type: "release", id: copied })
+    back.closed()
+    expect(worker.idle()).toBe(false)
+    await fs.writeFile(path.join(tmp.path, "go"), "")
+    const deadline = Date.now() + 10_000
+    while (!worker.idle() && Date.now() < deadline) await Bun.sleep(20)
+    expect(worker.idle()).toBe(true)
+    await worker.stop()
+  })
+
   test("runs the terminal program for the TUI's terminals, carries connections to it and keeps it through a lost link", async () => {
     await using tmp = await tmpdir()
     const before = process.env.OPENFORGE_WORKER_DIR
@@ -655,6 +769,60 @@ describe("worker over its socket", () => {
       expect(await fs.exists(socket)).toBe(false)
     }
   })
+
+  test("its daemon exits once its link has closed, watches or not, and lives on with a command running", async () => {
+    await using tmp = await tmpdir()
+    const env = { ...process.env, HOME: tmp.path, OPENFORGE_WORKER_DIR: path.join(tmp.path, "w") }
+    const serve = path.resolve(import.meta.dir, "../src/machine/worker/serve.ts")
+    const daemon = async (service: string, message: (id: ProcessID) => MachineExtension.ToWorkerAny) => {
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "-e",
+          `const { WorkerServe } = await import(${JSON.stringify(serve)}); process.exit(await WorkerServe.main({ version: "test", service: ${JSON.stringify(service)}, idle: 300 }))`,
+        ],
+        { env, stdin: "ignore", stdout: "inherit", stderr: "inherit" },
+      )
+      const file = path.join(env.OPENFORGE_WORKER_DIR, path.basename(WorkerPaths.files("test", service).socket))
+      const deadline = Date.now() + 20_000
+      while (Date.now() < deadline && !(await fs.exists(file))) await Bun.sleep(10)
+      const socket = net.connect(file)
+      await new Promise((resolve, reject) => socket.once("data", resolve).once("error", reject))
+      const answered = new Promise((resolve) => socket.once("data", resolve))
+      const frame = encodeStdioFrame(new TextEncoder().encode(JSON.stringify(message(id()))))
+      if (Result.isFailure(frame)) throw new Error("frame")
+      const writing = setInterval(() => void fs.writeFile(path.join(tmp.path, "seen.txt"), String(Date.now())), 50)
+      socket.write(frame.success)
+      await answered
+      clearInterval(writing)
+      socket.destroy()
+      return child
+    }
+    const watching = await daemon("watching", (id) => ({
+      type: "watch",
+      id,
+      target: tmp.path,
+      kind: "directory",
+      names: [],
+      ignore: ["w"],
+    }))
+    const busy = await daemon("busy", (id) => ({
+      type: "start",
+      id,
+      argv: ["sleep", "60"],
+      cwd: tmp.path,
+      env: {},
+      stdin: false,
+    }))
+    const code = await Promise.race([watching.exited, Bun.sleep(10_000).then(() => "still running")])
+    // The other had at least as long since its link closed as the first took, and more than the idle time.
+    await Bun.sleep(1_000)
+    const lives = busy.exitCode === null
+    watching.kill()
+    busy.kill()
+    await busy.exited
+    expect({ code, lives }).toEqual({ code: 0, lives: true })
+  }, 60_000)
 })
 
 // openforge: an upgraded service links to its own release's daemon; the commands the earlier release's daemon still runs

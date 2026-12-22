@@ -10,7 +10,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import fs from "node:fs/promises"
 import { existsSync } from "node:fs"
 import path from "node:path"
-import { Context, Effect, Exit, Fiber, Layer } from "effect"
+import { Context, Effect, Exit, Fiber, Layer, Logger } from "effect"
 import { ChildProcess } from "effect/process"
 import * as TestMachine from "./fixture/test-machine"
 import { tmpdirScoped } from "./fixture/tmpdir"
@@ -467,4 +467,94 @@ describe("machine command", () => {
       }),
     60_000,
   )
+
+  // openforge: a watch that failed on the machine was dropped without a word, so a folder went unwatched and nobody
+  // knew (workspace task vctsfyhv37qh).
+  const logged = () => {
+    const lines: string[] = []
+    const layer = Logger.layer([
+      Logger.make(({ logLevel, message }) => void lines.push(`${logLevel} ${JSON.stringify(message)}`)),
+    ])
+    return { of: (text: string) => lines.filter((line) => line.includes(text)), layer }
+  }
+  const folder = (target: string) => ({ target, kind: "directory" as const, names: [], ignore: [] })
+
+  it.live("a watch lost on the machine is logged, comes back and has its reader look again", () => {
+    const log = logged()
+    return Effect.gen(function* () {
+      const machine = yield* setup()
+      yield* machine.command.set(machine.id, standIn(machine.root))
+      const target = path.join(machine.home, "watched")
+      yield* Effect.promise(() => fs.mkdir(target))
+      yield* machine.command.ready(machine.id)
+      const seen: string[] = []
+      yield* machine.command.watch(machine.id, folder(target), (events) => void seen.push(...events.map((e) => e.path)))
+      const live = (name: string) =>
+        Effect.gen(function* () {
+          const file = path.join(target, name)
+          const deadline = Date.now() + 10_000
+          while (!seen.includes(file) && Date.now() < deadline) {
+            yield* Effect.promise(() => fs.writeFile(file, String(Date.now())))
+            yield* Effect.sleep("50 millis")
+          }
+          expect(seen).toContain(file)
+        })
+      yield* live("before.txt")
+      expect(log.of("machine watch")).toEqual([])
+      yield* Effect.promise(async () => {
+        await fs.rm(target, { recursive: true })
+        await fs.mkdir(target)
+        await fs.writeFile(path.join(target, "meanwhile.txt"), "")
+      })
+      yield* until(() => log.of("machine watch lost").length > 0)
+      expect(log.of("machine watch lost")).toHaveLength(1)
+      expect(log.of("machine watch lost")[0]).toContain(target)
+      expect(log.of("machine watch lost")[0]).toContain("Warn")
+      seen.length = 0
+      // What changed while nothing watched can't be told one by one: the reader is told the folder itself changed.
+      yield* until(() => seen.includes(target))
+      expect(log.of("machine watch back")).toHaveLength(1)
+      yield* live("after.txt")
+    }).pipe(Effect.provide(log.layer))
+  }, 60_000)
+
+  it.live("a folder that isn't on the machine yet is watched once it is, without a warning", () => {
+    const log = logged()
+    return Effect.gen(function* () {
+      const machine = yield* setup()
+      yield* machine.command.set(machine.id, standIn(machine.root))
+      yield* machine.command.ready(machine.id)
+      const target = path.join(machine.home, "later")
+      const seen: string[] = []
+      yield* machine.command.watch(machine.id, folder(target), (events) => void seen.push(...events.map((e) => e.path)))
+      yield* Effect.sleep("300 millis")
+      yield* Effect.promise(() => fs.mkdir(target))
+      yield* until(() => seen.includes(target))
+      expect(log.of("machine watch").filter((line) => line.includes("Warn"))).toEqual([])
+    }).pipe(Effect.provide(log.layer))
+  }, 60_000)
+
+  it.live("a change made while the link was down has the reader look again once it is back", () =>
+    Effect.gen(function* () {
+      const machine = yield* setup()
+      const up = path.join(machine.root, "up")
+      const target = path.join(machine.home, "away")
+      yield* Effect.promise(() => fs.mkdir(target))
+      yield* Effect.promise(() => fs.writeFile(up, ""))
+      yield* machine.command.set(machine.id, toggled(up, machine.root))
+      yield* machine.command.ready(machine.id)
+      const seen: string[] = []
+      const entries = { target: machine.home, kind: "entries" as const, names: ["a.txt", "b.txt"], ignore: [] }
+      yield* machine.command.watch(machine.id, folder(target), (events) => void seen.push(...events.map((e) => e.path)))
+      yield* machine.command.watch(machine.id, entries, (events) => void seen.push(...events.map((e) => e.path)))
+      yield* Effect.sleep("500 millis")
+      expect(seen).toEqual([])
+      yield* Effect.promise(() => fs.rm(up))
+      yield* machine.command.drop(machine.id)
+      yield* until(() => machine.command.state(machine.id)?._tag === "Reconnecting")
+      yield* Effect.promise(() => fs.writeFile(path.join(target, "changed.txt"), ""))
+      yield* Effect.promise(() => fs.writeFile(up, ""))
+      yield* until(() => seen.length >= 3)
+      expect(seen.toSorted()).toEqual([target, path.join(machine.home, "a.txt"), path.join(machine.home, "b.txt")].toSorted())
+    }), 60_000)
 })

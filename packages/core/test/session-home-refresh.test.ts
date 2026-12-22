@@ -16,6 +16,7 @@ import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
+import { SessionHomeRefresh } from "@opencode/core/session/home-refresh"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
@@ -30,7 +31,11 @@ import { permissionLayer } from "./lib/permission"
 
 const llm = TestLLM.testLayer({ fallback: TestLLM.text("Done", "done") })
 
-const services = (watch: boolean) =>
+/**
+ * A start waits long enough here for a refresh on a busy computer, which the real 3 seconds may not be; a test of a slow
+ * start takes the real ones, with no options.
+ */
+const services = (watch: boolean, options: SessionHomeRefresh.Options = { wait: "15 seconds" }) =>
   Layer.merge(
     llm,
     AppNodeBuilder.build(
@@ -39,6 +44,7 @@ const services = (watch: boolean) =>
         Global.node.replace(tempGlobalLayer),
         offlineModels,
         Watcher.node.replace(Watcher.configured({ enabled: watch })),
+        SessionHomeRefresh.node.replace(SessionHomeRefresh.configured(options)),
         LayerNodePlatform.llmClient.replace(llm),
         Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
         SessionRunnerModel.node.replace(
@@ -201,7 +207,7 @@ describe("a chat that starts at the home of a machine's folder", () => {
       expect(next!.start).toBe(first!.start)
       expect(next!.messages).toContain("lead-second")
       expect(next!.messages).toContain("rules-second")
-    }).pipe(Effect.provide(services(false))),
+    }).pipe(Effect.provide(services(false, {}))),
   )
 
   it.live("starts with its files as they are when the remote can't be reached, and says so in one line, once", () =>
@@ -250,7 +256,7 @@ describe("a chat that starts at the home of a machine's folder", () => {
       expect(next!.messages).toContain("This home's own files couldn't be fetched again")
       expect(next!.start).toBe(first!.start)
       expect(last!.start).toBe(first!.start)
-    }).pipe(Effect.provide(services(false))),
+    }).pipe(Effect.provide(services(false, {}))),
   )
 
   it.live("keeps a commit of the home's own, and names what stopped the checkout", () =>

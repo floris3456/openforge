@@ -55,121 +55,130 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionHomeRefresh") {}
 
-const layer = Layer.effect(
-  Service,
-  Effect.gen(function* () {
-    const bus = yield* Bus.Service
-    const config = yield* Config.Service
-    const db = (yield* Database.Service).db
-    const git = yield* Git.Service
-    const global = yield* Global.Service
-    const location = yield* Location.Service
-    const store = yield* SessionStore.Service
-    const scope = yield* Effect.scope
-    const state: { running?: Deferred.Deferred<Failure | undefined>; last?: { at: number; failure?: Failure } } = {}
-    const started = new Set<SessionSchema.ID>()
-    const failures = new Map<SessionSchema.ID, Failure>()
+export interface Options {
+  /** How long a chat's first request waits for a refresh; 3 seconds. */
+  readonly wait?: Duration.Input
+}
 
-    const home = Effect.gen(function* () {
-      if (location.machine !== undefined) return undefined
-      return MachineServerAccess.home(yield* config.entries(), global, location.directory)
-    })
+const layer = (options: Options) =>
+  Layer.effect(
+    Service,
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const config = yield* Config.Service
+      const db = (yield* Database.Service).db
+      const git = yield* Git.Service
+      const global = yield* Global.Service
+      const location = yield* Location.Service
+      const store = yield* SessionStore.Service
+      const scope = yield* Effect.scope
+      const state: { running?: Deferred.Deferred<Failure | undefined>; last?: { at: number; failure?: Failure } } = {}
+      const started = new Set<SessionSchema.ID>()
+      const failures = new Map<SessionSchema.ID, Failure>()
 
-    const update = Effect.gen(function* (): Effect.fn.Return<Failure | undefined> {
-      const repository = yield* git.repo.discover(location.directory)
-      if (!repository) return undefined
-      const unfetched = "couldn't be fetched again"
-      const branch = yield* git.history.branch(repository)
-      if (!branch) return { step: unfetched, why: "it is on no branch" }
-      const step = yield* Ref.make(unfetched)
-      const before = yield* git.history.head(repository)
-      const failure = yield* git.sync.fetchBranch(repository, { branch }).pipe(
-        Effect.andThen(Ref.set(step, "were fetched again but couldn't be checked out")),
-        Effect.andThen(git.sync.fastForward(repository, { branch })),
-        Effect.as(undefined),
-        Effect.mapError((error) => gitReason(error.message)),
-        Effect.timeoutOrElse({ duration: REFRESH, orElse: () => Effect.fail(`not done within ${REFRESH}`) }),
-        Effect.catch((why) => Ref.get(step).pipe(Effect.map((step) => ({ step, why })))),
-      )
-      if (failure) return failure
-      // Read again here, so that who waits for the refresh has the new files, not the ones before the watcher's report.
-      if ((yield* git.history.head(repository)) !== before) yield* config.rescan?.() ?? Effect.void
-      return undefined
-    })
+      const home = Effect.gen(function* () {
+        if (location.machine !== undefined) return undefined
+        return MachineServerAccess.home(yield* config.entries(), global, location.directory)
+      })
 
-    /** The refresh under way, or a new one: it runs in the Location, whoever stops waiting for it. */
-    const refresh = Effect.uninterruptibleMask((restore) =>
-      Effect.suspend(() => {
-        if (state.running) return restore(Deferred.await(state.running))
-        const running = Deferred.makeUnsafe<Failure | undefined>()
-        state.running = running
-        return Effect.interruptible(update).pipe(
-          Effect.onExit((exit) =>
-            Clock.currentTimeMillis.pipe(
-              Effect.tap((at) =>
-                Effect.sync(() => {
-                  state.running = undefined
-                  if (exit._tag === "Success") state.last = { at, ...(exit.value ? { failure: exit.value } : {}) }
-                }),
+      const update = Effect.gen(function* (): Effect.fn.Return<Failure | undefined> {
+        const repository = yield* git.repo.discover(location.directory)
+        if (!repository) return undefined
+        const unfetched = "couldn't be fetched again"
+        const branch = yield* git.history.branch(repository)
+        if (!branch) return { step: unfetched, why: "it is on no branch" }
+        const step = yield* Ref.make(unfetched)
+        const before = yield* git.history.head(repository)
+        const failure = yield* git.sync.fetchBranch(repository, { branch }).pipe(
+          Effect.andThen(Ref.set(step, "were fetched again but couldn't be checked out")),
+          Effect.andThen(git.sync.fastForward(repository, { branch })),
+          Effect.as(undefined),
+          Effect.mapError((error) => gitReason(error.message)),
+          Effect.timeoutOrElse({ duration: REFRESH, orElse: () => Effect.fail(`not done within ${REFRESH}`) }),
+          Effect.catch((why) => Ref.get(step).pipe(Effect.map((step) => ({ step, why })))),
+        )
+        if (failure) return failure
+        // Read again here, so that who waits for the refresh has the new files, not the ones before the watcher's report.
+        if ((yield* git.history.head(repository)) !== before) yield* config.rescan?.() ?? Effect.void
+        return undefined
+      })
+
+      /** The refresh under way, or a new one: it runs in the Location, whoever stops waiting for it. */
+      const refresh = Effect.uninterruptibleMask((restore) =>
+        Effect.suspend(() => {
+          if (state.running) return restore(Deferred.await(state.running))
+          const running = Deferred.makeUnsafe<Failure | undefined>()
+          state.running = running
+          return Effect.interruptible(update).pipe(
+            Effect.onExit((exit) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.tap((at) =>
+                  Effect.sync(() => {
+                    state.running = undefined
+                    if (exit._tag === "Success") state.last = { at, ...(exit.value ? { failure: exit.value } : {}) }
+                  }),
+                ),
+                Effect.andThen(Deferred.done(running, exit)),
               ),
-              Effect.andThen(Deferred.done(running, exit)),
             ),
-          ),
-          Effect.forkIn(scope),
-          Effect.andThen(restore(Deferred.await(running))),
-        )
-      }),
-    )
+            Effect.forkIn(scope),
+            Effect.andThen(restore(Deferred.await(running))),
+          )
+        }),
+      )
 
-    return Service.of({
-      enter: Effect.fn("SessionHomeRefresh.enter")(function* (machine, sessionID) {
-        if ((yield* home)?.machine !== machine) return undefined
-        started.add(sessionID)
-        const failure = yield* refresh
-        return failure && said("Its home's", failure)
-      }),
-      start: Effect.fn("SessionHomeRefresh.start")(function* (sessionID) {
-        if (started.has(sessionID)) return
-        started.add(sessionID)
-        if (!(yield* home) || (yield* SessionHistory.answered(db, sessionID))) return
-        const session = yield* store.get(sessionID)
-        if (!session) return
-        // Chats that start together get to their first steps one after another: one refresh is all of theirs.
-        const now = yield* Clock.currentTimeMillis
-        const last = state.last
-        const shared = last && last.at >= DateTime.toEpochMillis(session.time.created) && now - last.at < RECENT
-        const waiting = yield* (shared ? Effect.succeed(last.failure) : refresh).pipe(
-          Effect.tap((failure) =>
-            Effect.sync(() => {
-              if (failure) failures.set(sessionID, failure)
-            }),
-          ),
-          Effect.forkIn(scope),
-        )
-        // Awaited, not joined: whatever becomes of it, the chat starts.
-        yield* Fiber.await(waiting).pipe(Effect.timeoutOption(WAIT))
-      }),
-      tell: Effect.fn("SessionHomeRefresh.tell")(function* (sessionID) {
-        const failure = failures.get(sessionID)
-        if (!failure) return
-        failures.delete(sessionID)
-        const text = said("This home's", failure)
-        yield* bus.publish(SessionEvent.Synthetic, {
-          sessionID,
-          text,
-          description: text,
-          metadata: { source: "home" },
-        })
-      }),
-    })
-  }),
-)
+      return Service.of({
+        enter: Effect.fn("SessionHomeRefresh.enter")(function* (machine, sessionID) {
+          if ((yield* home)?.machine !== machine) return undefined
+          started.add(sessionID)
+          const failure = yield* refresh
+          return failure && said("Its home's", failure)
+        }),
+        start: Effect.fn("SessionHomeRefresh.start")(function* (sessionID) {
+          if (started.has(sessionID)) return
+          started.add(sessionID)
+          if (!(yield* home) || (yield* SessionHistory.answered(db, sessionID))) return
+          const session = yield* store.get(sessionID)
+          if (!session) return
+          // Chats that start together get to their first steps one after another: one refresh is all of theirs.
+          const now = yield* Clock.currentTimeMillis
+          const last = state.last
+          const shared = last && last.at >= DateTime.toEpochMillis(session.time.created) && now - last.at < RECENT
+          const waiting = yield* (shared ? Effect.succeed(last.failure) : refresh).pipe(
+            Effect.tap((failure) =>
+              Effect.sync(() => {
+                if (failure) failures.set(sessionID, failure)
+              }),
+            ),
+            Effect.forkIn(scope),
+          )
+          // Awaited, not joined: whatever becomes of it, the chat starts.
+          yield* Fiber.await(waiting).pipe(Effect.timeoutOption(options.wait ?? WAIT))
+        }),
+        tell: Effect.fn("SessionHomeRefresh.tell")(function* (sessionID) {
+          const failure = failures.get(sessionID)
+          if (!failure) return
+          failures.delete(sessionID)
+          const text = said("This home's", failure)
+          yield* bus.publish(SessionEvent.Synthetic, {
+            sessionID,
+            text,
+            description: text,
+            metadata: { source: "home" },
+          })
+        }),
+      })
+    }),
+  )
 
-export const node = makeLocationNode({
-  service: Service,
-  layer,
-  deps: [Bus.node, Config.node, Database.node, Git.node, Global.node, Location.node, SessionStore.node],
-})
+export const configured = (options: Options = {}) =>
+  makeLocationNode({
+    service: Service,
+    layer: layer(options),
+    deps: [Bus.node, Config.node, Database.node, Git.node, Global.node, Location.node, SessionStore.node],
+  })
+
+export const node = configured()
 
 /** Git's own reason, on one line: its first error, with the files listed under it, and without its hints. */
 const gitReason = (message: string) => {

@@ -4,7 +4,7 @@ import path from "node:path"
 import { ClientApi } from "@opencode/protocol/client"
 import { Effect } from "effect"
 import { OpenApi } from "effect/http-api"
-import { MachineCommand } from "@opencode/core/machine/command"
+import type { LayerNode } from "@opencode/util/effect/layer-node"
 import * as TestMachine from "../../core/test/fixture/test-machine"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
@@ -28,22 +28,11 @@ const routes = Object.entries(OpenApi.fromApi(ClientApi).paths).flatMap(([route,
   return takesFolder && required.length === 0 && !route.includes("{") ? [route] : []
 })
 
-const setup = Effect.fnUntraced(function* (worker?: string) {
+const setup = Effect.fnUntraced(function* (overrides?: LayerNode.Replacements) {
   const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-unavailable-")))
   const config = path.join(tmp.path, "config")
   yield* Effect.promise(() => fs.mkdir(config))
-  const handler = yield* ServerFetch.make(
-    { ...options, config: { directory: config } },
-    worker
-      ? {
-          overrides: [
-            MachineCommand.node.replace(
-              MachineCommand.configured({ worker: { file: worker, version: "test-1" }, downWait: "1 second" }),
-            ),
-          ],
-        }
-      : undefined,
-  )
+  const handler = yield* ServerFetch.make({ ...options, config: { directory: config } }, { overrides })
   const call = (method: string, route: string, body?: unknown) =>
     Effect.promise(async () => {
       const response = await handler(
@@ -105,14 +94,13 @@ describe("a folder that can't be opened", () => {
       Effect.gen(function* () {
         const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-machine-gone-")))
         const [home, app, sockets, up] = ["home", "app", "sockets", "up"].map((name) => path.join(tmp.path, name))
-        const worker = yield* Effect.promise(async () => {
+        yield* Effect.promise(async () => {
           await fs.mkdir(home!)
           await fs.mkdir(app!)
           await fs.writeFile(path.join(app!, "a.txt"), "a")
           await fs.writeFile(up!, "")
-          return TestMachine.workerScript(tmp.path)
         })
-        const server = yield* setup(worker)
+        const server = yield* setup(TestMachine.service(tmp.path, { downWait: "1 second" }))
         // A stand-in on this computer, reached while `up` is there; its link ends when `up` goes.
         const reach = path.join(tmp.path, "reach")
         yield* Effect.promise(() =>

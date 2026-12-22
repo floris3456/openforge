@@ -18,7 +18,6 @@ import { MachinePlace } from "@opencode/core/machine/place"
 import { MachineShell } from "@opencode/core/machine/shell"
 import { Permission } from "@opencode/core/permission"
 import { Project } from "@opencode/core/project"
-import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
@@ -38,9 +37,7 @@ import { executeTool, toolIdentity, waitForTool } from "./lib/tool"
 // the folder's skill by its name; leave takes them back.
 
 let box: TestMachine.TestMachine | undefined
-let worker = ""
 let scratch: Awaited<ReturnType<typeof tmpdir>> | undefined
-let rg: string | undefined
 const flags = process.env.OPENCODE_FLAGS
 
 beforeAll(async () => {
@@ -48,7 +45,6 @@ beforeAll(async () => {
   if (!TestMachine.available) return
   box = await TestMachine.start()
   scratch = await tmpdir()
-  worker = await TestMachine.workerScript(scratch.path)
   await box.sh(
     [
       "set -e",
@@ -65,7 +61,6 @@ beforeAll(async () => {
       "git -c user.email=t@example.com -c user.name=t commit -qm init",
     ].join("\n"),
   )
-  rg = await TestMachine.ripgrep()
 }, 120_000)
 
 afterAll(async () => {
@@ -118,16 +113,7 @@ const services = () =>
       SessionExecution.node.replace(
         Layer.mock(SessionExecution.Service, { wake: () => Effect.void, isActive: () => Effect.succeed(false) }),
       ),
-      MachineCommand.node.replace(
-        MachineCommand.configured({ worker: { file: worker, version: "test-1" }, wait: "40 seconds" }),
-      ),
-      ...(rg
-        ? [
-            RipgrepBinary.node.replace(
-              Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(rg) })),
-            ),
-          ]
-        : []),
+      ...TestMachine.service(scratch!.path, { wait: "40 seconds" }),
     ],
   )
 
@@ -206,9 +192,7 @@ describe.skipIf(!TestMachine.available)("inside a folder on a machine", () => {
 
           expect(yield* tool("leave", {}, session.id)).toMatchObject({ status: "completed" })
           // At home the folder's command is not the chat's.
-          const failed = yield* sessions
-            .command({ sessionID: session.id, command: "ship", text: "" })
-            .pipe(Effect.flip)
+          const failed = yield* sessions.command({ sessionID: session.id, command: "ship", text: "" }).pipe(Effect.flip)
           expect(failed).toMatchObject({ _tag: "Command.NotFoundError", command: "ship" })
           const left = yield* readUpdate(yield* folder.load(yield* sessions.place(session.id), session.id), there)
           expect(left.values["core/place-instructions"]).toBeUndefined()

@@ -24,7 +24,6 @@ import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Provider } from "@opencode/core/provider"
-import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Project } from "@opencode/core/project"
 import { Session } from "@opencode/core/session"
@@ -41,16 +40,12 @@ import { permissionLayer } from "./lib/permission"
 // the model's tool calls act on the machine, its answer arrives, and the Location's event feed (the TUI's) carries it.
 
 let machine: TestMachine.TestMachine | undefined
-let worker = ""
-let rg: string | undefined
 let scratch: Awaited<ReturnType<typeof tmpdir>> | undefined
 
 beforeAll(async () => {
   if (!TestMachine.available) return
   machine = await TestMachine.start()
   scratch = await tmpdir()
-  worker = await TestMachine.workerScript(scratch.path)
-  rg = await TestMachine.ripgrep()
   await machine.sh(
     [
       "set -e",
@@ -112,16 +107,7 @@ const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, databas
               ),
           }),
         ),
-        MachineCommand.node.replace(
-          MachineCommand.configured({ worker: { file: worker, version: "test-1" }, wait: "40 seconds" }),
-        ),
-        ...(rg
-          ? [
-              RipgrepBinary.node.replace(
-                Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(rg) })),
-              ),
-            ]
-          : []),
+        ...TestMachine.service(scratch!.path, { wait: "40 seconds" }),
       ],
     ),
   )

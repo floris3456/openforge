@@ -1,6 +1,10 @@
+import { existsSync, writeFileSync } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Effect } from "effect"
+import { MachineCommand } from "@opencode/core/machine/command"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
+import type { LayerNode } from "@opencode/util/effect/layer-node"
+import { Effect, Layer } from "effect"
 
 // A machine for tests: a container this test starts, reached by `docker exec`, as the spec's tests ask. It runs
 // openforge's worker from this checkout (mounted read-only, with the Bun running the tests), which the service brings
@@ -84,15 +88,6 @@ export const start = async (): Promise<TestMachine> => {
   }
 }
 
-/** The worker a test service brings: this checkout's CLI, run by the Bun that runs the tests. */
-export const workerScript = async (directory: string, version?: string) => {
-  const file = path.join(directory, version ? `openforge-worker-${version}` : "openforge-worker")
-  const env = version ? `env OPENFORGE_WORKER_VERSION=${JSON.stringify(version)} ` : ""
-  await fs.writeFile(file, `#!/bin/sh\nexec ${env}${JSON.stringify(process.execPath)} ${JSON.stringify(entry)} "$@"\n`)
-  await fs.chmod(file, 0o755)
-  return file
-}
-
 /**
  * A ripgrep binary the service can bring to the machine, which has none: the one on PATH, or the binary a wrapper
  * script on PATH runs (this workspace's `bin/rg`).
@@ -103,6 +98,40 @@ export const ripgrep = async () => {
   const head = await fs.readFile(found, "utf8").catch(() => "")
   if (!head.startsWith("#!")) return found
   return /(\/\S+\/rg)\b/.exec(head)?.[1]
+}
+
+const found = await ripgrep()
+
+/**
+ * What a service under test brings to the machine, as replacements for its nodes: this checkout's CLI as the worker, run
+ * by the Bun that runs the tests, and this computer's ripgrep, as the machine has none. Always both: a service left to
+ * find a ripgrep itself downloads one into its fresh home, which no test may. Without one here the machine gets none.
+ *
+ * The worker's script goes in `directory`; `version` makes it a release of its own, else it is `test-1`.
+ */
+export const service = (
+  directory: string,
+  options: { readonly version?: string; readonly rg?: string } & Pick<MachineCommand.Options, "wait" | "downWait"> = {},
+): LayerNode.Replacements => {
+  const { version, rg = found, ...rest } = options
+  const file = path.join(directory, version ? `openforge-worker-${version}` : "openforge-worker")
+  const env = version ? `env OPENFORGE_WORKER_VERSION=${JSON.stringify(version)} ` : ""
+  // Once: another service of the same test may be reading it.
+  if (!existsSync(file))
+    writeFileSync(file, `#!/bin/sh\nexec ${env}${JSON.stringify(process.execPath)} ${JSON.stringify(entry)} "$@"\n`, {
+      mode: 0o755,
+    })
+  return [
+    MachineCommand.node.replace(MachineCommand.configured({ ...rest, worker: { file, version: version ?? "test-1" } })),
+    RipgrepBinary.node.replace(
+      Layer.succeed(
+        RipgrepBinary.Service,
+        RipgrepBinary.Service.of({
+          filepath: rg ? Effect.succeed(rg) : Effect.fail(new Error("no ripgrep on this computer's PATH")),
+        }),
+      ),
+    ),
+  ]
 }
 
 /** Stops the workers a stand-in machine keeps in `sockets`, as a machine that stops would. */

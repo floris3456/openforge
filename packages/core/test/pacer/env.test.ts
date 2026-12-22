@@ -1,3 +1,4 @@
+import { writeFileSync } from "fs"
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
@@ -116,7 +117,7 @@ describe("PacerEnv.values", () => {
             "BACKTICK=`backtick-0123456789`",
             'HASHED="quoted#hash-0123456" # a comment',
             // The header in two parts, so the secret scan's private-key rule doesn't take this made-up key for one.
-            'PEM="-----BEGIN PRIVATE' + ' KEY-----',
+            'PEM="-----BEGIN PRIVATE' + " KEY-----",
             "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
             "abcdefghijklmnopqrstuvwxyz012345",
             '-----END PRIVATE KEY-----"',
@@ -336,6 +337,48 @@ describe("PacerEnv's sets", () => {
       yield* env.named(place, { filePath: path.join(root, "packages/fresh/.env") }, root)
       yield* env.named(place, { command: "printf 'OTHER=…' > services/other/.env.local && cat it" }, root)
       expect(yield* env.current(place)).toEqual(["fresh-value-0123456", "other-value-0123456", "root-value-0123456"])
+    }),
+  )
+})
+
+describe("the first read of a repository", () => {
+  it.live("stats only the folders it will look at again, so a large repository doesn't hold up the service", () =>
+    Effect.gen(function* () {
+      const root = (yield* tmpdirScoped()).path
+      yield* write(root, {
+        ".env": "KEY=abcdefghijklmnop\n",
+        "nested/.git/HEAD": "ref: refs/heads/main\n",
+        "examples/.env.example": "KEY=\n",
+        ...Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`src/${index}/deep/file.ts`, ""])),
+      })
+      const marked: string[] = []
+      const found = yield* Effect.promise(() =>
+        PacerEnv.walk(root, true, (folder) => {
+          marked.push(path.relative(root, folder))
+          return PacerEnv.markOf(folder)
+        }),
+      )
+      expect(marked.toSorted()).toEqual(["", "examples", "nested"])
+      expect([...found.folders.keys()].map((folder) => path.relative(root, folder)).toSorted()).toEqual(
+        marked.toSorted(),
+      )
+      expect(found.files).toEqual([path.join(root, ".env")])
+    }),
+  )
+
+  it.live("misses no .env file made in a folder while that folder is read", () =>
+    Effect.gen(function* () {
+      const root = (yield* tmpdirScoped()).path
+      yield* write(root, { "app/.env": "KEY=abcdefghijklmnop\n" })
+      const app = path.join(root, "app")
+      const found = yield* Effect.promise(() =>
+        PacerEnv.walk(root, true, (folder) => {
+          // Made just before the folder's time is taken: no later look would see that time change.
+          if (folder === app) writeFileSync(path.join(app, ".env.local"), "OTHER=abcdefghijklmnop\n")
+          return PacerEnv.markOf(folder)
+        }),
+      )
+      expect(found.files.toSorted()).toEqual([path.join(app, ".env"), path.join(app, ".env.local")])
     }),
   )
 })

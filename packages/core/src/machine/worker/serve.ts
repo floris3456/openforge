@@ -17,6 +17,7 @@ import type { FileCall, Hello, Instance, ProcessID } from "../wire.js"
 import { WorkerAdopt } from "./adopt.js"
 import { WorkerFiles } from "./files.js"
 import { WorkerFrames } from "./frames.js"
+import { WorkerMarks } from "./marks.js"
 import { WorkerPaths } from "./paths.js"
 import { WorkerPty } from "./pty.js"
 import { WorkerRecord } from "./record.js"
@@ -40,6 +41,10 @@ const DRAIN = 1_000
 const KILL_AFTER = 3_000
 /** How long a watch gathers changes before sending them. */
 const WATCH_BATCH = 50
+/** openforge: how long a watch must see no change before its mark holds: longer than Parcel takes to tell of one. */
+const MARK_QUIET = 1_000
+/** openforge: the longest wait between two looks at a folder that keeps changing. */
+const MARK_MOST = 30_000
 /** Quiet time after work before the heap is collected and given back, so an idle daemon stays small. */
 const SETTLE = 3_000
 /** How long a copy of a command's output (`x-output`) stays on the machine once it is no longer written. */
@@ -540,6 +545,8 @@ export const make = (
     unwatch(message.id)
     let pending: WatchEvent[] = []
     let timer: ReturnType<typeof setTimeout> | undefined
+    let seen = 0
+    let marking = false
     const flush = () => {
       if (timer) clearTimeout(timer)
       timer = undefined
@@ -550,6 +557,23 @@ export const make = (
     const publish = (event: WatchEvent) => {
       pending.push({ type: event.type, path: event.path })
       timer ??= setTimeout(flush, WATCH_BATCH)
+      seen++
+      void mark()
+    }
+    // openforge: tells the service what stands there now, once it has been told every change up to it.
+    const mark = async () => {
+      if (marking) return
+      marking = true
+      for (let wait = MARK_QUIET; watches.get(message.id) === subscription; wait = Math.min(MARK_MOST, wait * 2)) {
+        const before = seen
+        const found = await WorkerMarks.take(message)
+        await new Promise((resolve) => setTimeout(resolve, wait).unref())
+        if (seen !== before) continue
+        if (found !== undefined && watches.get(message.id) === subscription)
+          emit({ type: "watch-marked", id: message.id, mark: found })
+        break
+      }
+      marking = false
     }
     // openforge: it ends here, whatever ended it, and the service is told, which asks for it again.
     const lost = (reason: string) => {
@@ -567,7 +591,7 @@ export const make = (
     }
     const subscription = subscribe(message, publish, lost).then(
       (unsubscribe) => {
-        if (watches.get(message.id) === subscription) emit({ type: "watch-started", id: message.id })
+        void started()
         return unsubscribe
       },
       (error) => {
@@ -575,6 +599,13 @@ export const make = (
         return undefined
       },
     )
+    // Compared once it sees changes: one made after the comparison is told as any other.
+    const started = async () => {
+      const same = message.mark !== undefined && (await WorkerMarks.take(message)) === message.mark
+      if (watches.get(message.id) !== subscription) return
+      emit({ type: "watch-started", id: message.id, ...(same ? { same } : {}) })
+      if (!same) void mark()
+    }
     watches.set(message.id, subscription)
     changed()
   }

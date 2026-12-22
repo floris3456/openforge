@@ -554,7 +554,7 @@ describe("machine command", () => {
     "a change made while the link was down has the reader look again once it is back",
     () =>
       Effect.gen(function* () {
-        const machine = yield* setup()
+        const machine = yield* setup({ reads: "1 second" })
         const up = path.join(machine.root, "up")
         const target = path.join(machine.home, "away")
         yield* Effect.promise(() => fs.mkdir(target))
@@ -589,6 +589,30 @@ describe("machine command", () => {
         yield* TestMachine.stopDaemons(path.join(machine.root, "sockets"))
         yield* connectedAfter(machine.command, machine.id, again.since)
         yield* Effect.sleep("1 second")
+        expect(seen).toEqual([target])
+      }),
+    60_000,
+  )
+
+  it.live(
+    "a reader that may still have been reading as the link went looks again, changed or not",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        const target = path.join(machine.home, "read")
+        yield* Effect.promise(() => fs.mkdir(target))
+        yield* machine.command.set(machine.id, standIn(machine.root))
+        yield* machine.command.ready(machine.id)
+        const seen: string[] = []
+        yield* machine.command.watch(
+          machine.id,
+          folder(target),
+          (events) => void seen.push(...events.map((e) => e.path)),
+        )
+        yield* Effect.sleep("3 seconds")
+        expect(seen).toEqual([])
+        yield* machine.command.drop(machine.id)
+        yield* until(() => seen.length > 0)
         expect(seen).toEqual([target])
       }),
     60_000,

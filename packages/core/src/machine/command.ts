@@ -60,6 +60,12 @@ const UPLOAD_CHUNK = 256 * 1024
 const WATCH_HELD = 60_000
 /** The longest wait before a watch the machine couldn't start, or lost, is asked for again. */
 const WATCH_RETRY = 60_000
+/** How far apart the readers of lost watches look again: what one reads keeps the event loop busy about as long. */
+const LOOK_EVERY = Duration.millis(50)
+/** How long a reader waits for the rest of its watches to be back, to look once for them all. */
+const LOOK_GATHER = 2_000
+/** How long after a change its reader may still be reading: a link lost by then has it look again. */
+const LOOK_READS = Duration.seconds(15)
 
 export interface Options {
   /** The worker this service brings to a machine of its own system: its own binary, and the release it is. */
@@ -70,6 +76,8 @@ export interface Options {
   readonly downWait?: Duration.Input
   /** How often the link is pinged, and how long it may go unanswered; 15 and 45 seconds. */
   readonly ping?: { readonly interval: Duration.Input; readonly timeout: Duration.Input }
+  /** How long a reader told of a change may still be reading; 15 seconds. */
+  readonly reads?: Duration.Input
 }
 
 /** A machine's link as the TUI and the API show it. */
@@ -151,11 +159,16 @@ export interface Interface {
    * when none is, and ends with that link.
    */
   readonly socket: (id: Environment.ID, path: string) => Duplex
-  /** Watches on the machine until the scope closes, on every link that comes up, telling `listener` what changed. */
+  /**
+   * Watches on the machine until the scope closes, on every link that comes up, telling `listener` what changed. After a
+   * time nothing watched, it is told everything changed, unless the machine says nothing did: those with the same
+   * `reader` together, one reader after another.
+   */
   readonly watch: (
     id: Environment.ID,
-    target: Omit<Extract<MachineExtension.ToWorkerExtension, { type: "watch" }>, "type" | "id">,
+    target: Omit<Extract<MachineExtension.ToWorkerExtension, { type: "watch" }>, "type" | "id" | "mark">,
     listener: (events: ReadonlyArray<MachineExtension.WatchEvent>) => void,
+    reader?: string,
   ) => Effect.Effect<void, never, Scope.Scope>
 }
 
@@ -286,12 +299,19 @@ interface Entry {
     {
       readonly message: Extract<MachineExtension.ToWorkerExtension, { type: "watch" }>
       readonly listener: (events: ReadonlyArray<MachineExtension.WatchEvent>) => void
+      readonly reader: string
       /** How often it was asked for: from the second start on, changes may have been missed. */
       asked: number
       /** Failures in a row on this link. */
       failed: number
       /** Since when it sees changes on this link. */
       since?: number
+      /** Asked for on this link and not answered yet. */
+      asking: boolean
+      /** What stood there when its reader was last up to date, as the worker marks it. */
+      mark?: string
+      /** When its reader last had something to read. */
+      told: number
     }
   >
 }
@@ -320,6 +340,7 @@ const layer = (options: Options) =>
         interval: Duration.fromInputUnsafe(options.ping?.interval ?? PING.interval),
         timeout: Duration.fromInputUnsafe(options.ping?.timeout ?? PING.timeout),
       }
+      const reads = Duration.toMillis(Duration.fromInputUnsafe(options.reads ?? LOOK_READS))
       const entries = new Map<Environment.ID, Entry>()
       let req = 0
       let pings = 0
@@ -543,6 +564,38 @@ const layer = (options: Options) =>
             const up: Up = { hello, send, lost: yield* Deferred.make<void>(), rg: rg || undefined, locate }
             const core = yield* Queue.unbounded<Exclude<Machine.FromWorker, Machine.Hello>, Cause.Done>()
             let heard = yield* Clock.currentTimeMillis
+            // Readers that have to look again, with the watches they look for.
+            const looks = new Map<string, { readonly since: number; readonly watches: Set<Watch> }>()
+            const looking = Latch.makeUnsafe(false)
+            yield* Effect.addFinalizer(() =>
+              Effect.gen(function* () {
+                const now = yield* Clock.currentTimeMillis
+                // A reader that hasn't looked yet, or may have been reading as the link went, looks on the next one.
+                for (const look of looks.values()) for (const watch of look.watches) watch.mark = undefined
+                for (const watch of current.watches.values()) if (now - watch.told < reads) watch.mark = undefined
+              }),
+            )
+            const looker = Effect.gen(function* () {
+              while (true) {
+                yield* looking.await
+                const now = yield* Clock.currentTimeMillis
+                const asking = new Set(
+                  [...current.watches.values()].flatMap((watch) => (watch.asking ? [watch.reader] : [])),
+                )
+                const next = [...looks].find(([reader, look]) => !asking.has(reader) || now - look.since > LOOK_GATHER)
+                if (next) {
+                  looks.delete(next[0])
+                  for (const watch of next[1].watches) {
+                    if (current.watches.get(watch.message.id) !== watch) continue
+                    watch.told = now
+                    watch.listener(everything(watch.message))
+                  }
+                }
+                if (looks.size === 0) looking.closeUnsafe()
+                yield* Effect.sleep(LOOK_EVERY)
+              }
+            })
+            yield* looker.pipe(Effect.forkScoped)
             const route = (message: MachineExtension.FromWorkerAny) =>
               Effect.gen(function* () {
                 heard = yield* Clock.currentTimeMillis
@@ -558,17 +611,30 @@ const layer = (options: Options) =>
                   return
                 }
                 if (message.type === "watched") {
-                  current.watches.get(message.id)?.listener(message.events)
+                  const watch = current.watches.get(message.id)
+                  if (!watch) return
+                  watch.told = heard
+                  watch.listener(message.events)
                   return
                 }
                 if (message.type === "watch-started") {
                   const watch = current.watches.get(message.id)
                   if (!watch) return
                   watch.since = heard
+                  watch.asking = false
                   if (watch.failed > 0)
                     yield* Effect.logInfo("machine watch back", { machine: id, path: watch.message.target })
-                  // What changed while nothing watched is unknown: its reader looks again.
-                  if (watch.asked > 1) watch.listener(everything(watch.message))
+                  // What changed while nothing watched is unknown: its reader looks again, unless nothing did.
+                  if (watch.asked === 1 || message.same) return
+                  const look = looks.get(watch.reader) ?? { since: heard, watches: new Set() }
+                  looks.set(watch.reader, look)
+                  look.watches.add(watch)
+                  looking.openUnsafe()
+                  return
+                }
+                if (message.type === "watch-marked") {
+                  const watch = current.watches.get(message.id)
+                  if (watch) watch.mark = message.mark
                   return
                 }
                 if (message.type === "watch-failed") {
@@ -576,6 +642,8 @@ const layer = (options: Options) =>
                   if (!watch) return
                   const since = watch.since
                   watch.since = undefined
+                  watch.asking = false
+                  watch.mark = undefined
                   if (since !== undefined && heard - since > WATCH_HELD) watch.failed = 0
                   // A folder that was never there is no fault: its reader watches for it from above, too.
                   const log = since === undefined && message.missing ? Effect.logInfo : Effect.logWarning
@@ -968,13 +1036,21 @@ const layer = (options: Options) =>
           current.up.send({ type: "x-socket", sid, path })
           return tunnel
         },
-        watch: (id, target, listener) =>
+        watch: (id, target, listener, reader) =>
           Effect.acquireRelease(
-            Effect.sync(() => {
+            Effect.gen(function* () {
               const current = entries.get(id)
               if (!current) return undefined
               const message = { type: "watch" as const, id: crypto.randomUUID(), ...target }
-              const watch: Watch = { message, listener, asked: 0, failed: 0 }
+              const watch: Watch = {
+                message,
+                listener,
+                reader: reader ?? message.id,
+                asked: 0,
+                failed: 0,
+                asking: false,
+                told: yield* Clock.currentTimeMillis,
+              }
               current.watches.set(message.id, watch)
               if (current.up) ask(watch, current.up.send)
               return message.id
@@ -1003,7 +1079,8 @@ export const node = configured()
 const ask = (watch: Watch, send: Up["send"]) => {
   watch.asked++
   watch.since = undefined
-  send(watch.message)
+  watch.asking = true
+  send(watch.mark === undefined ? watch.message : { ...watch.message, mark: watch.mark })
 }
 
 /** Everything a watch is for, as changed. */

@@ -1,6 +1,7 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { afterEach, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { rm } from "node:fs/promises"
 import { Service as EffectService } from "../src/effect/service"
 import { Service as PromiseService } from "../src/promise/service"
 import { serviceFixture } from "./fixture/service-fixture"
@@ -14,6 +15,9 @@ const own = {
   OPENCODE_CLIENT: "acp",
   OPENCODE_SESSION_ID: "ses_client",
   OPENFORGE_CPP_TOKEN: "token",
+  AGENT: "1",
+  OPENCODE: "1",
+  AI_AGENT: "opencode",
   TMUX: "/tmp/tmux-1/default,1,0",
   TMUX_PANE: "%7",
   TERM_PROGRAM: "tmux",
@@ -78,5 +82,21 @@ for (const client of clients)
       const started = await Bun.file(fixture.registration + ".variables").json()
       expect(started.SERVICE_KEY).toBe("the service's")
       expect(["CLIENT_ONLY", ...Object.keys(own)].filter((name) => name in started)).toEqual([])
+    })
+
+    test("uses a replaced service's environment for the next service only", async () => {
+      await using fixture = await serviceFixture()
+      fixture.spawn("handoff")
+      await fixture.waitForFile()
+      process.env.SERVICE_KEY = "the client's"
+      const options = { file: fixture.registration, version: "test", command: fixture.command("environment") }
+      await client.ensure(options)
+      // That one dies much later, when what it was started with may be long out of date.
+      const { pid } = await Bun.file(fixture.registration).json()
+      process.kill(pid, "SIGKILL")
+      await rm(fixture.registration)
+      await client.ensure(options)
+      const started = await Bun.file(fixture.registration + ".variables").json()
+      expect(started.SERVICE_KEY).toBe("the client's")
     })
   })

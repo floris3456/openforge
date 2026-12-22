@@ -69,3 +69,17 @@ test("each of the product's own variables is a client's or the service's, never 
   expect(undecided.toSorted()).toEqual([])
   expect(service.filter(ServiceEnvironment.clients)).toEqual([])
 })
+
+// An agent's command may start the service (`openforge service restart`), which people's own terminals then come from.
+test("what marks an agent's command is a client's", async () => {
+  const shell = await Bun.file(path.join(import.meta.dir, "../../core/src/tool/plugin/shell.ts")).text()
+  const marks = [...shell.matchAll(/\binvocation\.env(?:\.|\[["'])(\w+)(?:["']\])?\s*(?:\|\||\?\?)?=(?!=)/g)].map(
+    (match) => match[1],
+  )
+  expect(marks).toContain("OPENCODE_SESSION_ID")
+  // Each is set by its name, so that the line above finds it; the token to CLIProxyPacer is the one group.
+  expect(shell.match(/Object\.assign\(invocation\.env, .*/g)).toEqual([
+    "Object.assign(invocation.env, inspect.value.env())",
+  ])
+  expect(marks.filter((name) => !ServiceEnvironment.clients(name))).toEqual([])
+})

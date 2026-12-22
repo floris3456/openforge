@@ -9,6 +9,7 @@
 //   FAKE_SERVE=held           answers with its version, but its status, which a switch checks, waits for
 //                             POST /fake/check; with `?runner=lost` it then can't reach the tool runner of 0.1.0
 //   FAKE_SERVE=unresumable    answers with its version, but stays paused when asked to resume
+//   FAKE_SERVE=mute           registers, as version 9.9.9, and never answers anything
 //   FAKE_PRINT                what --version prints instead of the version
 // The service records `m-<version>` in the database's migration journal, as a release migrating it would, and appends
 // what happens to it to FAKE_LOG: `<version> started [paused]`, `paused`, `resumed`, `stopped`, `prompt <id>`.
@@ -67,7 +68,8 @@ if (process.env.FAKE_SERVE === "crash") {
   process.exit(3)
 }
 
-const reported = process.env.FAKE_SERVE === "wrong-version" ? "9.9.9" : version
+const mute = process.env.FAKE_SERVE === "mute"
+const reported = mute || process.env.FAKE_SERVE === "wrong-version" ? "9.9.9" : version
 const switching = process.env.OPENFORGE_UPGRADE_SWITCH
 let busy = process.env.FAKE_BUSY === "1"
 let state: "running" | "pausing" | "paused" = paused ? "paused" : "running"
@@ -149,6 +151,7 @@ const server = Bun.serve({
   port: 0,
   idleTimeout: 0,
   async fetch(request) {
+    if (mute) return new Promise<Response>(() => {})
     const url = new URL(request.url)
     if (url.pathname === "/api/info")
       return Response.json({ version: reported, pid: process.pid, urls: [], paths: { tmp: "/tmp" }, switching })

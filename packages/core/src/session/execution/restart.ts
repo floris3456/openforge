@@ -244,7 +244,10 @@ export const layer = (options?: Options) =>
             ]).pipe(
               Effect.map((found) => Option.all(found)),
               instances.provide(session),
-              Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(Option.none())),
+              Effect.catchTags({
+                "FileSystem.DirectoryNotFoundError": () => Effect.succeed(Option.none()),
+                "Location.UnavailableError": () => Effect.succeed(Option.none()),
+              }),
             )
           : Option.none()
         if (Option.isNone(services)) return yield* recoverToolJob(background, recovery)
@@ -271,8 +274,11 @@ export const layer = (options?: Options) =>
         return yield* Effect.serviceOption(Shell.Service).pipe(
           instances.provide(session),
           Effect.map(Option.getOrUndefined),
-          // The session's directory is gone: its commands are reported like any lost background work.
-          Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(undefined)),
+          // The session's directory is gone or can't be opened: its commands are reported like any lost background work.
+          Effect.catchTags({
+            "FileSystem.DirectoryNotFoundError": () => Effect.succeed(undefined),
+            "Location.UnavailableError": () => Effect.succeed(undefined),
+          }),
         )
       })
 

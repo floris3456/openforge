@@ -6,6 +6,7 @@ import {
   VideoNotFoundError,
   InvalidRequestError,
   LocationNotFoundError,
+  LocationUnavailableError,
   ModelNotFoundError,
   ProviderNotFoundError,
   ProviderRequestError,
@@ -21,6 +22,7 @@ const errors = [
   ProviderRequestError,
   ServiceUnavailableError,
   LocationNotFoundError,
+  LocationUnavailableError,
 ]
 
 const textContract = {
@@ -88,7 +90,7 @@ export const GenerateGroup = HttpApiGroup.make("server.generate")
     HttpApiEndpoint.get("generate.video.get", "/api/experimental/generate/video/:id", {
       params: { id: Generate.VideoID },
       success: Schema.Struct({ data: Generate.VideoJob }).annotate({ identifier: "GenerateVideoGetResponse" }),
-      error: [VideoNotFoundError, LocationNotFoundError],
+      error: [VideoNotFoundError, LocationNotFoundError, LocationUnavailableError],
     }).annotateMerge(
       OpenApi.annotations({
         identifier: "experimental.generate.video.get",

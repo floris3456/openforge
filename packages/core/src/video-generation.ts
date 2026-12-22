@@ -165,9 +165,12 @@ const layer = Layer.effect(
       Generate.Service.pipe(
         Effect.flatMap(run),
         Effect.provide(locations.get(location)),
-        Effect.catchTag("FileSystem.DirectoryNotFoundError", (error) =>
-          Effect.fail(new Generate.UnavailableError({ message: `Location not found: ${error.directory}` })),
-        ),
+        Effect.catchTags({
+          "FileSystem.DirectoryNotFoundError": (error) =>
+            Effect.fail(new Generate.UnavailableError({ message: `Location not found: ${error.directory}` })),
+          "Location.UnavailableError": (error) =>
+            Effect.fail(new Generate.UnavailableError({ message: error.message })),
+        }),
       )
 
     // All or nothing: a job never reports only some of its videos.

@@ -26,9 +26,13 @@ export const { use: useArgs, provider: ArgsProvider } = createSimpleContext({
     let prompt = props.prompt
     // The folder the next new chat enters: the command line's, or one the person names with /enter before the chat starts.
     const [entering, setEntering] = createSignal(props.enter)
+    // The chat that is entering its folder with its first message, until it has or couldn't.
+    const [joining, setJoining] = createSignal<{ readonly sessionID: string; readonly folder: string }>()
     return mergeProps(props, {
       entering,
       setEntering,
+      joining,
+      setJoining,
       takeEnter() {
         const folder = entering()
         setEntering(undefined)

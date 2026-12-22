@@ -118,7 +118,9 @@ export interface Interface {
   readonly resume: (id: ID) => Effect.Effect<Info, NotFoundError | DisabledError>
   readonly remove: (id: ID) => Effect.Effect<void, NotFoundError | DisabledError>
   /** Whether automations are enabled in the config of `directory`. */
-  readonly enabled: (directory: string) => Effect.Effect<boolean, FileSystem.DirectoryNotFoundError>
+  readonly enabled: (
+    directory: string,
+  ) => Effect.Effect<boolean, FileSystem.DirectoryNotFoundError | Location.UnavailableError>
   /** Runs every automation that is due now, at most once each. */
   readonly tick: Effect.Effect<void>
   /**
@@ -345,11 +347,14 @@ const layer = Layer.effect(
         }
       }).pipe(inDirectory(directory))
 
-    // An automation whose folder is gone stays manageable, so it can be inspected and deleted.
+    // An automation whose folder is gone or can't be opened stays manageable, so it can be inspected and deleted.
     const visible = (directory: string) =>
       settings(directory).pipe(
         Effect.map((value) => value.enabled),
-        Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(true)),
+        Effect.catchTags({
+          "FileSystem.DirectoryNotFoundError": () => Effect.succeed(true),
+          "Location.UnavailableError": () => Effect.succeed(true),
+        }),
       )
 
     /**
@@ -494,7 +499,7 @@ const layer = Layer.effect(
       const missingDirectory = () => pauseWith(row, now, `Directory no longer exists: ${row.directory}`)
       if (!(yield* isDirectory(row.directory))) return yield* missingDirectory()
 
-      const admitted = yield* Deferred.make<void, FileSystem.DirectoryNotFoundError>()
+      const admitted = yield* Deferred.make<void, FileSystem.DirectoryNotFoundError | Location.UnavailableError>()
       yield* Effect.gen(function* () {
         const started = yield* AutomationShell.start(owner, action).pipe(Effect.result)
 
@@ -992,10 +997,13 @@ const layer = Layer.effect(
         // An open watch whose directory turned automations off closes now, not on its next event. Its directory is
         // already loaded, so reading its config is cheap.
         if (yield* FiberMap.has(watches, row.id)) {
-          // A missing directory is left to the watch, which pauses on it.
+          // A directory that is missing or can't be opened is left to the watch.
           const enabled = yield* settings(row.directory).pipe(
             Effect.map((config) => config.enabled),
-            Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(true)),
+            Effect.catchTags({
+              "FileSystem.DirectoryNotFoundError": () => Effect.succeed(true),
+              "Location.UnavailableError": () => Effect.succeed(true),
+            }),
           )
           if (enabled) continue
           yield* FiberMap.remove(watches, row.id)
@@ -1148,11 +1156,13 @@ const layer = Layer.effect(
         const directory = owner?.location.directory ?? input.directory ?? os.homedir()
         if (!usable(directory))
           return yield* new InvalidError({ reason: `Directory must be an absolute path: ${directory}` })
-        const missingDirectory = () =>
-          Effect.fail(new InvalidError({ reason: `Directory does not exist: ${directory}` }))
-        const config = yield* settings(directory).pipe(
-          Effect.catchTag("FileSystem.DirectoryNotFoundError", missingDirectory),
-        )
+        const unusable = {
+          "FileSystem.DirectoryNotFoundError": () =>
+            Effect.fail(new InvalidError({ reason: `Directory does not exist: ${directory}` })),
+          "Location.UnavailableError": (error: Location.UnavailableError) =>
+            Effect.fail(new InvalidError({ reason: error.message })),
+        }
+        const config = yield* settings(directory).pipe(Effect.catchTags(unusable))
         if (!config.enabled) return yield* new DisabledError()
         if (input.trigger.type === "event") {
           const trigger = input.trigger
@@ -1177,7 +1187,7 @@ const layer = Layer.effect(
             yield* AutomationEvent.check(trigger).pipe(
               Effect.mapError((error) => new InvalidError({ reason: error.message })),
             )
-          }).pipe(inDirectory(directory), Effect.catchTag("FileSystem.DirectoryNotFoundError", missingDirectory))
+          }).pipe(inDirectory(directory), Effect.catchTags(unusable))
         }
         const zone = yield* resolveZone(
           (input.trigger.type === "event" ? undefined : input.trigger.tz) ?? config.timezone,
@@ -1195,11 +1205,9 @@ const layer = Layer.effect(
           return yield* new InvalidError({
             reason: "The automation expires before it first runs",
           })
-        const projectID =
-          owner?.projectID ??
-          (yield* projectOf(directory).pipe(Effect.catchTag("FileSystem.DirectoryNotFoundError", missingDirectory)))
+        const projectID = owner?.projectID ?? (yield* projectOf(directory).pipe(Effect.catchTags(unusable)))
         const action = yield* resolveAction(input, owner, first.trigger, directory, projectID, invocation).pipe(
-          Effect.catchTag("FileSystem.DirectoryNotFoundError", missingDirectory),
+          Effect.catchTags(unusable),
         )
 
         const row = yield* db
@@ -1239,7 +1247,10 @@ const layer = Layer.effect(
           directory === undefined
             ? undefined
             : yield* projectOf(directory, { persist: false }).pipe(
-                Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.undefined),
+                Effect.catchTags({
+                  "FileSystem.DirectoryNotFoundError": () => Effect.undefined,
+                  "Location.UnavailableError": () => Effect.undefined,
+                }),
               )
         const rows = yield* db
           .select()

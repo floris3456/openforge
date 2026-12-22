@@ -1,6 +1,7 @@
 export * as SessionGenerate from "./generate.js"
 
 import type { FileSystem } from "../filesystem.js"
+import type { Location } from "../location.js"
 import { AIError, LLMClient, Message, SystemPart, ToolChoice } from "@opencode/ai/effect"
 import { Effect, type JsonSchema } from "effect"
 import { Agent } from "../agent.js"
@@ -28,6 +29,7 @@ export type Error =
   | SessionRunnerModel.Error
   | AIError
   | FileSystem.DirectoryNotFoundError
+  | Location.UnavailableError
 
 export type Result = SessionUsage.Recorded & {
   readonly text: string

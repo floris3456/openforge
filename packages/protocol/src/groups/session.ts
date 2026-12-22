@@ -15,6 +15,7 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenAp
 import {
   ConflictError,
   LocationNotFoundError,
+  LocationUnavailableError,
   CommandExecutionError,
   CommandNotFoundError,
   FormAlreadySettledError,
@@ -217,7 +218,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         }),
         success: Schema.Struct({ data: PublicSessionInfo }),
         // openforge: a folder on a machine that isn't there (404), or whose machine can't be reached (503).
-        error: [SessionNotFoundError, LocationNotFoundError, ServiceUnavailableError],
+        error: [SessionNotFoundError, LocationNotFoundError, LocationUnavailableError, ServiceUnavailableError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.create",
@@ -235,7 +236,13 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           location: Location.PublicRef.pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: PublicSessionInfo }),
-        error: [ConflictError, SessionNotFoundError, LocationNotFoundError, ServiceUnavailableError],
+        error: [
+          ConflictError,
+          SessionNotFoundError,
+          LocationNotFoundError,
+          LocationUnavailableError,
+          ServiceUnavailableError,
+        ],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "experimental.session.import",
@@ -357,7 +364,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, LocationNotFoundError],
+        error: [SessionNotFoundError, LocationNotFoundError, LocationUnavailableError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.update",
@@ -675,7 +682,14 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: Schema.Struct({ data: Schema.Array(FileDiff.Info) }),
-        error: [InvalidRequestError, MessageNotFoundError, SessionNotFoundError, UnknownError, LocationNotFoundError],
+        error: [
+          InvalidRequestError,
+          MessageNotFoundError,
+          SessionNotFoundError,
+          UnknownError,
+          LocationNotFoundError,
+          LocationUnavailableError,
+        ],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.diff",

@@ -16,6 +16,8 @@ export interface Place {
   readonly project?: { readonly id: string; readonly name: string }
   /** When the machine's link went down, while it is down. */
   readonly down?: number
+  /** Why it is down. */
+  readonly reason?: string
 }
 
 export function usePlace(sessionID: () => string | undefined) {
@@ -26,7 +28,9 @@ export function usePlace(sessionID: () => string | undefined) {
     return id ? data.session.get(id)?.inside : undefined
   })
   const machine = createMemo(() => inside()?.machine)
-  const [down, setDown] = createSignal<number>()
+  const [down, setDown] = createSignal<{ readonly down: number; readonly reason: string } | undefined>(undefined, {
+    equals: (a, b) => a?.down === b?.down && a?.reason === b?.reason,
+  })
   createEffect(() => {
     const name = machine()
     setDown(undefined)
@@ -38,7 +42,7 @@ export function usePlace(sessionID: () => string | undefined) {
         .then(
           (machines) => {
             const status = machines.find((item) => item.id === name)?.status
-            setDown(status?.type === "reconnecting" ? status.since : undefined)
+            setDown(status?.type === "reconnecting" ? { down: status.since, reason: status.reason } : undefined)
           },
           () => undefined,
         )
@@ -54,8 +58,7 @@ export function usePlace(sessionID: () => string | undefined) {
   return createMemo((): Place | undefined => {
     const value = inside()
     if (!value) return undefined
-    const since = down()
-    return { ...value, ...(since === undefined ? {} : { down: since }) }
+    return { ...value, ...down() }
   })
 }
 

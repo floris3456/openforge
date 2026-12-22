@@ -3,7 +3,13 @@ import { PtyTicket } from "@opencode/schema/pty-ticket"
 import { Location } from "@opencode/schema/location"
 import { Context, Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
-import { ForbiddenError, LocationNotFoundError, PtyNotFoundError, ServiceUnavailableError } from "../errors.js"
+import {
+  ForbiddenError,
+  LocationNotFoundError,
+  LocationUnavailableError,
+  PtyNotFoundError,
+  ServiceUnavailableError,
+} from "../errors.js"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
 export const PTY_CONNECT_TICKET_QUERY = "ticket"
@@ -127,7 +133,7 @@ export const makePtyGroup = <LocationId extends HttpApiMiddleware.AnyId, Locatio
       HttpApiEndpoint.get("pty.connect", PTY_CONNECT_PATH, {
         params: { ptyID: Pty.ID },
         success: Schema.Boolean,
-        error: [ForbiddenError, PtyNotFoundError, LocationNotFoundError],
+        error: [ForbiddenError, PtyNotFoundError, LocationNotFoundError, LocationUnavailableError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "pty.connect",

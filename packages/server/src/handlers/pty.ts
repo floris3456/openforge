@@ -15,7 +15,7 @@ import {
   PTY_CONNECT_TOKEN_HEADER,
   PTY_CONNECT_TOKEN_HEADER_VALUE,
 } from "@opencode/protocol/groups/pty"
-import { locationErrors, requestRef, response } from "../location"
+import { locationErrors, machineLost, requestRef, response } from "../location"
 import { holdLocation, type Outbound, runPtySocket } from "./pty-socket"
 
 const notFound = (ptyID: Pty.ID) => new PtyNotFoundError({ ptyID, message: `PTY session not found: ${ptyID}` })
@@ -178,7 +178,7 @@ export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>
               detach: () => attachment?.detach(),
             })
             return HttpServerResponse.empty()
-          }).pipe(Effect.scoped, Effect.provide(locations.get(ref)), locationErrors)
+          }).pipe(Effect.scoped, Effect.provide(locations.get(ref)), locationErrors, machineLost(ref))
         }),
       )
   }),

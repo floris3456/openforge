@@ -108,7 +108,7 @@ export const mark =
         // What the model would read, marked; a refusal of another kind (a person's no) keeps its kind unmarked.
         const visible = toSessionError(error)
         if (visible.type !== "tool.execution") return error
-        const down = unreachable(error)
+        const down = MachineCommand.unreachable(error)
         const message = down ? `${down.message} Nothing ran. Leave to keep working at home.` : visible.message
         return new ToolSchema.Error({
           ...error,
@@ -119,11 +119,3 @@ ${message}`,
       }),
     )
   }
-
-/** The machine's link being down, anywhere in the chain of causes a tool's failure carries. */
-const unreachable = (error: unknown, depth = 0): MachineCommand.Unreachable | undefined => {
-  if (error instanceof MachineCommand.Unreachable) return error
-  if (depth > 8 || typeof error !== "object" || error === null) return undefined
-  const next = "error" in error && error.error !== undefined ? error.error : "cause" in error ? error.cause : undefined
-  return next === undefined ? undefined : unreachable(next, depth + 1)
-}

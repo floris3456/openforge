@@ -10,7 +10,7 @@ import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { Socket } from "effect/socket"
 import { Api } from "../api"
 import { CorsConfig, isAllowedRequestOrigin } from "../cors"
-import { locationErrors, requestRef, response } from "../location"
+import { locationErrors, machineLost, requestRef, response } from "../location"
 import { holdLocation, type Outbound, runPtySocket } from "./pty-socket"
 
 const notFound = <A, R>(effect: Effect.Effect<A, Mcp.NotFoundError, R>) =>
@@ -153,7 +153,7 @@ export const McpHandler = HttpApiBuilder.group(Api, "server.mcp", (handlers) =>
               },
             })
             return HttpServerResponse.empty()
-          }).pipe(Effect.scoped, Effect.provide(locations.get(ref)), locationErrors)
+          }).pipe(Effect.scoped, Effect.provide(locations.get(ref)), locationErrors, machineLost(ref))
         }),
       )
   }),

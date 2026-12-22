@@ -1,6 +1,7 @@
 export * as SessionRunner from "./index.js"
 
 import type { FileSystem } from "../../filesystem.js"
+import type { Location } from "../../location.js"
 import type { AIError } from "@opencode/ai/effect"
 import { Context, Data, Effect } from "effect"
 import { SessionSchema } from "../schema.js"
@@ -17,6 +18,7 @@ export type RunError =
   | StepFailedError
   | Instructions.InitializationBlocked
   | FileSystem.DirectoryNotFoundError
+  | Location.UnavailableError
 
 /**
  * Where a drain picks up: fresh work, which a forced drain runs a step for even with no input;

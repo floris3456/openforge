@@ -199,8 +199,13 @@ const ancestorsLayer = Layer.effect(
             ? yield* here.chat(parent.projectID)
             : yield* instances
                 .provide(parent)(Service.use((projects) => projects.chat(parent.projectID)))
-                // An ancestor whose folder is gone gives none.
-                .pipe(Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(undefined)))
+                // An ancestor whose folder is gone or can't be opened gives none.
+                .pipe(
+                  Effect.catchTags({
+                    "FileSystem.DirectoryNotFoundError": () => Effect.succeed(undefined),
+                    "Location.UnavailableError": () => Effect.succeed(undefined),
+                  }),
+                )
         if (chat?.project !== undefined) return chat
         return yield* up(parent.parentID, here, steps - 1)
       })

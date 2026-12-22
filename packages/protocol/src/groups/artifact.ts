@@ -9,6 +9,7 @@ import {
   ForbiddenError,
   InvalidRequestError,
   LocationNotFoundError,
+  LocationUnavailableError,
   ProviderNotFoundError,
   ServiceUnavailableError,
   SessionNotFoundError,
@@ -34,7 +35,7 @@ const annotations = (identifier: string, summary: string, description: string) =
     transform: (operation) => ({ ...operation, tags: ["experimental"] }),
   })
 
-const commonErrors = [ForbiddenError, LocationNotFoundError, ServiceUnavailableError] as const
+const commonErrors = [ForbiddenError, LocationNotFoundError, LocationUnavailableError, ServiceUnavailableError] as const
 const itemErrors = [ArtifactNotFoundError, ...commonErrors] as const
 
 /** Lives in the `server.experimental` group (see `groups/experimental.ts`). */
@@ -45,7 +46,9 @@ export const ArtifactEndpoints = [
     error: commonErrors,
   })
     .annotateMerge(locationQueryOpenApi)
-    .annotateMerge(annotations("providers", "List artifact providers", "Return active artifact providers and default.")),
+    .annotateMerge(
+      annotations("providers", "List artifact providers", "Return active artifact providers and default."),
+    ),
   HttpApiEndpoint.get("artifacts.list", "/api/experimental/artifacts", {
     query: ListQuery,
     success: Location.response(Schema.Array(Artifact.Info)),

@@ -1,5 +1,6 @@
 import fs from "node:fs/promises"
 import path from "node:path"
+import { Effect } from "effect"
 
 // A machine for tests: a container this test starts, reached by `docker exec`, as the spec's tests ask. It runs
 // openforge's worker from this checkout (mounted read-only, with the Bun running the tests), which the service brings
@@ -103,3 +104,14 @@ export const ripgrep = async () => {
   if (!head.startsWith("#!")) return found
   return /(\/\S+\/rg)\b/.exec(head)?.[1]
 }
+
+/** Stops the workers a stand-in machine keeps in `sockets`, as a machine that stops would. */
+export const stopDaemons = (sockets: string) =>
+  Effect.promise(async () => {
+    const names = await fs.readdir(sockets).catch(() => [])
+    for (const name of names.filter((name) => name.endsWith(".pid"))) {
+      try {
+        process.kill(Number(await fs.readFile(path.join(sockets, name), "utf8")), "SIGTERM")
+      } catch {}
+    }
+  })

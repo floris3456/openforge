@@ -70,7 +70,11 @@ describe("Core test environment", () => {
       expect(output).toContain(" 0 fail")
       expect(exitCode).toBe(0)
     } else {
-      expect(output.trim()).toBe("This test run's HOME isn't a test home: run `bun run test` in packages/core instead.")
+      // After Bun's own header, and before any test.
+      expect(output.trim()).toEndWith(
+        "This test run's HOME isn't a test home: run `bun run test` in packages/core instead.",
+      )
+      expect(output).not.toMatch(/\d+ (pass|fail)/)
       expect(exitCode).not.toBe(0)
     }
     expect(await fs.readdir(real.path)).toEqual([])

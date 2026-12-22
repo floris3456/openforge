@@ -475,7 +475,8 @@ describe("worker", () => {
       const file = path.join(tmp.path, `round-${round}.txt`)
       const seen = () =>
         wire.messages.some(is("watched", (message) => message.events.some((event) => event.path === file)))
-      const deadline = Date.now() + 3_000
+      // A lost watch never sees it. A slow one does: 10 s at most in 180 rounds on a host that gave the test almost no CPU.
+      const deadline = Date.now() + 30_000
       while (!seen() && Date.now() < deadline) {
         await fs.writeFile(file, String(Date.now()))
         await Bun.sleep(20)

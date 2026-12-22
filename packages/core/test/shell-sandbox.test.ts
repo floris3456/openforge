@@ -288,8 +288,8 @@ describe("the agent's shell commands in the sandbox", () => {
       Effect.gen(function* () {
         if (!Bun.which("pgrep")) return
         const command = `while pgrep -f ${crypto.randomUUID()} >/dev/null; do sleep 0.05; done; echo done`
-        // The limit ends a wait that finds itself.
-        const waited = yield* executeTool(registry, call({ command: `timeout 5 sh -c '${command}'` }))
+        // A wait that finds itself is still running at the tool's own limit: macOS has no `timeout` command.
+        const waited = yield* executeTool(registry, call({ command: `sh -c '${command}'`, timeout: 5_000 }))
         expect(waited).toMatchObject({ status: "completed", metadata: { exit: 0 } })
         expect(text(waited)).toBe("done\n")
       }),

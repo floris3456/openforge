@@ -123,6 +123,7 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
       const decision = decide(service, options)
       if (decision._tag === "fail") return yield* Effect.fail(decision.error)
       if (decision._tag === "reuse") {
+        ServiceEnvironment.forget(options.file ?? fallback())
         yield* Effect.tryPromise(() => PtyHandoff.complete(options.file ?? fallback(), service.info))
         return Option.some(service)
       }

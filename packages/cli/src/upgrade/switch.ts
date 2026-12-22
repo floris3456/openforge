@@ -14,6 +14,7 @@
 // is running, as those releases did.
 
 import { Service, type Endpoint, type ServiceContender } from "@opencode/client/effect/service"
+import { ServiceEnvironment } from "@opencode/client/service-environment"
 import { ServiceRecord } from "@opencode/client/service-record"
 import {
   ClientError,
@@ -172,6 +173,7 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
             yield* resume(yield* start(target, input.to))
           }).pipe(Effect.exit)
           if (Exit.isSuccess(switched)) {
+            ServiceEnvironment.forget(target.service.file)
             yield* log(`switched; the service reports ${input.to}`)
             yield* ReleaseLayout.clearBad(target.layout, input.to)
             const removed = yield* ReleaseLayout.prune(target.layout, [input.to, input.from])
@@ -203,6 +205,7 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
             })
           // The chats that rested on the old release continue there.
           const restarted = yield* start(target, input.from).pipe(Effect.flatMap(resume), Effect.exit)
+          if (Exit.isSuccess(restarted)) ServiceEnvironment.forget(target.service.file)
           yield* log(
             Exit.isSuccess(restarted)
               ? `rolled back; the service reports ${input.from}`

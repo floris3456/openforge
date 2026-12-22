@@ -95,6 +95,7 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
         const decision = decide(service, options)
         if (decision._tag === "fail") throw decision.error
         if (decision._tag === "reuse") {
+          ServiceEnvironment.forget(options.file ?? fallback())
           await PtyHandoff.complete(options.file ?? fallback(), service.info)
           return service.endpoint
         }

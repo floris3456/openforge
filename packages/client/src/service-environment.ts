@@ -21,6 +21,9 @@ const start: ReadonlySet<string> = new Set([
 
 /** Settings a client acts on itself, and what marks one client or one chat's command. */
 const client: ReadonlySet<string> = new Set([
+  "AGENT",
+  "AI_AGENT",
+  "OPENCODE",
   "OPENCODE_CLIENT",
   "OPENCODE_CLI_CONFIG_CONTENT",
   "OPENCODE_DIRECT_TRACE",
@@ -77,19 +80,20 @@ export function clean(variables: Variables) {
   )
 }
 
-// The environment of the service this process last stopped to replace it, by registration file.
+// The environment of the service this process last stopped to replace it, by registration file, until the next one runs.
 const replaced = new Map<string, Variables>()
 
 /**
  * Before a service is replaced: keeps its environment for the next one, so a replacement runs as the service before it
- * did, whoever replaces it. One that can't say it (an older release, or one that does not answer) leaves none.
+ * did, whoever replaces it. One that can't say it (an older release, or one that does not answer) changes nothing: a
+ * release switch that rolls back stops such a service, and the old release still gets the environment it had.
  */
 export async function keep(file: string, info: Info, timeout: number) {
   const variables = await read(info, timeout).catch(() => undefined)
-  if (variables === undefined) return forget(file)
-  replaced.set(file, variables)
+  if (variables !== undefined) replaced.set(file, variables)
 }
 
+/** Once the next service runs, or when a service is stopped for good. */
 export function forget(file: string) {
   replaced.delete(file)
 }

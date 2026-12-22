@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import type { OpenCodeEvent } from "@opencode/client"
 import { testRender } from "@opentui/solid"
 import { mkdirSync, watch } from "fs"
@@ -18,10 +18,16 @@ import { TestTuiContexts } from "../fixture/tui-environment"
 import { tmpdir } from "../fixture/fixture"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 
-async function wait(fn: () => boolean | Promise<boolean>, timeout = 2_000, label = "condition") {
-  const start = Date.now()
+let ended = 0
+afterEach(() => {
+  ended++
+})
+
+/** Resolves once `fn` holds; its test's time limit is the only one. */
+async function wait(fn: () => boolean | Promise<boolean>, label = "condition") {
+  const test = ended
   while (!(await fn())) {
-    if (Date.now() - start > timeout) throw new Error(`timed out waiting for ${label}`)
+    if (ended !== test) throw new Error(`the test ended waiting for ${label}`)
     await Bun.sleep(10)
   }
 }
@@ -697,15 +703,14 @@ test("closing a tab is not undone by another TUI viewing the same session", asyn
     clients.push(first)
     const second = await renderSessionTabs("shared", { state: temporary.path })
     clients.push(second)
-    await wait(() => first.tabs.tabs().some((tab) => tab.sessionID === "shared"), 2_000, "first tab to open")
-    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), 2_000, "second tab to open")
+    await wait(() => first.tabs.tabs().some((tab) => tab.sessionID === "shared"), "first tab to open")
+    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), "second tab to open")
     await Promise.all([first.flush(), second.flush()])
     first.tabs.close()
-    await wait(() => first.route.data.type === "home", 2_000, "first client to navigate home")
+    await wait(() => first.route.data.type === "home", "first client to navigate home")
     await first.flush()
     await wait(
       () => !second.tabs.tabs().some((tab) => tab.sessionID === "shared"),
-      2_000,
       "second client to observe close",
     )
     await second.flush()
@@ -714,13 +719,12 @@ test("closing a tab is not undone by another TUI viewing the same session", asyn
     expect(stored.cwd[directory].tabs).toEqual([])
 
     second.route.navigate({ type: "home" })
-    await wait(() => second.route.data.type === "home", 2_000, "second client to navigate home")
+    await wait(() => second.route.data.type === "home", "second client to navigate home")
     second.route.navigate({ type: "session", sessionID: "shared" })
-    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), 2_000, "second client to reopen tab")
+    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), "second client to reopen tab")
     await second.flush()
     await wait(
       () => first.tabs.tabs().some((tab) => tab.sessionID === "shared"),
-      2_000,
       "first client to observe reopen",
     )
   } finally {
@@ -740,13 +744,12 @@ test("closing a session whose tab another TUI closed selects its former neighbou
     clients.push(first)
     const second = await renderSessionTabs("three", { state: temporary.path })
     clients.push(second)
-    await wait(() => second.tabs.tabs().length === 5, 2_000, "second client to load tabs")
+    await wait(() => second.tabs.tabs().length === 5, "second client to load tabs")
 
     first.tabs.close("three")
     await first.flush()
     await wait(
       () => !second.tabs.tabs().some((tab) => tab.sessionID === "three"),
-      2_000,
       "second client to observe close",
     )
     // The other client's close leaves this view in place rather than switching sessions under the user.

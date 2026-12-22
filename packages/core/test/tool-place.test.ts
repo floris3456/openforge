@@ -216,7 +216,7 @@ describe("enter and leave", () => {
         const commands = yield* MachineCommand.Service
         const slow = yield* machines.add("slow")
         const refused = yield* machines.add("refused")
-        yield* commands.set(slow, ["sleep", "300"])
+        yield* commands.set(slow, ["sh", "-c", "exec sleep 300"])
         // It refuses the first try and answers nothing to the next, which still runs when the enter gives up.
         yield* commands.set(refused, [
           "sh",

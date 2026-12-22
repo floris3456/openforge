@@ -39,9 +39,7 @@ export const check = Effect.fn("SessionEnter.check")(function* (input: {
   readonly folder: string
   readonly home: AbsolutePath
   readonly where: SessionPlace.Inside | undefined
-  readonly authorize?: (
-    target: FileAccess.Target,
-  ) => Effect.Effect<void, Permission.Error | NotFoundError>
+  readonly authorize?: (target: FileAccess.Target) => Effect.Effect<void, Permission.Error | NotFoundError>
 }) {
   const access = yield* FileAccess.Service
   const environments = yield* Environments.Service
@@ -152,6 +150,8 @@ const reason = (error: unknown) => {
 }
 
 const systemName = (os: string | undefined) =>
-  os === undefined ? undefined : (({ linux: "Linux", darwin: "macOS", win32: "Windows" }) as Record<string, string>)[os] ?? os
+  os === undefined
+    ? undefined
+    : (({ linux: "Linux", darwin: "macOS", win32: "Windows" } as Record<string, string>)[os] ?? os)
 
 const archName = (arch: string) => (({ x64: "x86_64", ia32: "x86" }) as Record<string, string>)[arch] ?? arch

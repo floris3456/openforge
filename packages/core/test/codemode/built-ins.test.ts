@@ -1,4 +1,6 @@
 import { describe, expect } from "bun:test"
+import fs from "node:fs/promises"
+import path from "node:path"
 import { Effect } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
@@ -20,6 +22,7 @@ import { tempGlobalLayer } from "../fixture/global"
 import { offlineModels } from "../fixture/models"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
+import { toolIdentity } from "../lib/tool"
 
 // openforge's own Code Mode tools, through its real plugins: automation, cd, image, machine, openforge and the rest.
 const it = testEffect(
@@ -37,13 +40,16 @@ const it = testEffect(
   ),
 )
 
+const registryIn = Effect.fnUntraced(function* (location: Location.Ref) {
+  const locations = yield* LocationServiceMap.Service
+  yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(Effect.provide(locations.get(location)))
+  return yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+})
+
 const builtIns = tmpdirScoped().pipe(
   Effect.flatMap((dir) =>
     Effect.gen(function* () {
-      const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
-      const locations = yield* LocationServiceMap.Service
-      yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(Effect.provide(locations.get(location)))
-      const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+      const registry = yield* registryIn(Location.Ref.make({ directory: AbsolutePath.make(dir.path) }))
       return (yield* registry.snapshot()).codeModeCatalog!
     }),
   ),
@@ -78,6 +84,58 @@ describe("openforge's built-in Code Mode catalog", () => {
       expect(text).not.toContain("tools.automation.create(")
       expect(text).not.toContain("tools.openforge.worktree_create(")
       expect(CodeModeCatalog.cost(text)).toBeLessThanOrEqual(1_000)
+    }),
+  )
+})
+
+// The workspace's task bdcekjsbeavj: 0.0.160 refused an unknown field in a registry without plugins, as the tests built
+// it, and dropped it live: the built-in plugin that repairs inputs took it out first. So these run with every plugin.
+describe("a program's call with a field its tool doesn't have", () => {
+  it.live("is refused by the built-in tools, in one line that names their fields", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      yield* Effect.promise(() =>
+        fs.writeFile(
+          path.join(dir.path, "opencode.json"),
+          JSON.stringify({ media: { image: { optimize: true } }, experimental: { machines: true } }),
+        ),
+      )
+      const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+      const registry = yield* registryIn(location)
+      const session = yield* (yield* Session.Service).create({ location, agent: toolIdentity.agent })
+      const snapshot = yield* registry.snapshot()
+      const said = (call: string) =>
+        snapshot
+          .execute({
+            ...toolIdentity,
+            sessionID: session.id,
+            call: {
+              type: "tool-call",
+              id: "call-built-in",
+              name: "execute",
+              input: {
+                code: `try { return JSON.stringify(await tools.${call}) } catch (error) { return error.message }`,
+              },
+            },
+          })
+          .pipe(Effect.map((result) => (result.content[0]?.type === "text" ? result.content[0].text : "")))
+
+      const noPath = "image_show did not run: it has no field `path`. Its fields are `id` and `zoom`."
+      expect(yield* said('image.show({ path: "/tmp/x.png" })')).toBe(noPath)
+      expect(yield* said('image.show({ id: 1, path: "/tmp/x.png" })')).toBe(noPath)
+      // Its id needs a repair too, which doesn't hide the field.
+      expect(yield* said('image.show({ id: "1", path: "/tmp/x.png" })')).toBe(noPath)
+      expect(yield* said("machine.list({ nonsense: true })")).toBe(
+        "machine_list did not run: it takes no fields, not `nonsense`.",
+      )
+      const nested = yield* said("image.show({ id: 1, zoom: { x: 0, y: 0, width: 9, height: 9, scale: 2 } })")
+      expect(nested).toContain("- zoom.scale: Unknown field")
+      expect(nested).toContain("Call it as tools.image.show(")
+      // What a call names and can't use there is told by the tool itself.
+      expect(yield* said("image.show({ zoom: { x: 0, y: 0, width: 9, height: 9 } })")).toBe(
+        "A zoom needs the image's number: image.show({ id, zoom }). image.show({}) lists the images.",
+      )
+      expect(yield* said("machine.list({})")).toBe('{"machines":[]}')
     }),
   )
 })

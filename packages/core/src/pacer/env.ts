@@ -449,7 +449,7 @@ function reasonOf(error: PacerHttp.Error) {
 }
 
 /** A path's size, modification time and inode; undefined when it is gone or cannot be read. */
-function markOf(file: string): Mark | undefined {
+export function markOf(file: string): Mark | undefined {
   const stats = statOrUndefined(file)
   return stats && { size: stats.size, mtime: stats.mtimeMs, ino: stats.ino }
 }
@@ -468,24 +468,40 @@ const same = (a: Mark, b: Mark) => a.size === b.size && a.mtime === b.mtime && a
 async function read(place: Place, state: State) {
   const root = await realpath(place.root).catch(() => place.root)
   state.root = root
-  const walk = async (folder: string, top: boolean): Promise<void> => {
-    const mark = markOf(folder)
-    const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
-    const below: string[] = []
-    const reads: Array<Promise<void>> = []
-    const looked = top || entries.some((entry) => entry.name === ".git" || envName(entry.name))
-    if (looked && mark) state.folders.set(folder, mark)
-    for (const entry of entries) {
-      if (SKIPPED.has(entry.name)) continue
-      const file = path.join(folder, entry.name)
-      if (entry.isDirectory()) below.push(file)
-      else if ((entry.isFile() || entry.isSymbolicLink()) && valueFile(entry.name)) reads.push(take(root, file, state))
-    }
-    await Promise.all([...reads, ...(place.deep ? below.map((next) => walk(next, false)) : [])])
-  }
-  await walk(place.root, true)
+  const found = await walk(place.root, place.deep)
+  for (const [folder, mark] of found.folders) state.folders.set(folder, mark)
+  await Promise.all(found.files.map((file) => take(root, file, state)))
   state.set = sorted([...state.files.values()].flatMap((file) => file.values))
   return state.set
+}
+
+/**
+ * The .env files under `root` (`deep`: in every folder below it too), and the folders to look at again with what was
+ * seen of them. Only those get `mark`, which holds up the service while it reads the disk: with one for every folder, a
+ * restarted service stood still for 5 to 57 s on a workspace of 97,661 folders.
+ */
+export async function walk(root: string, deep: boolean, mark: (folder: string) => Mark | undefined = markOf) {
+  const files: string[] = []
+  const folders = new Map<string, Mark>()
+  const list = (folder: string) => readdir(folder, { withFileTypes: true }).catch(() => [])
+  const visit = async (folder: string): Promise<void> => {
+    const first = await list(folder)
+    const looked = folder === root || first.some((entry) => entry.name === ".git" || envName(entry.name))
+    const seen = looked ? mark(folder) : undefined
+    if (seen) folders.set(folder, seen)
+    // Listed again after its mark: a file made between the first list and the mark would never show as a change.
+    const entries = seen ? await list(folder) : first
+    const below: string[] = []
+    for (const entry of entries) {
+      if (SKIPPED.has(entry.name)) continue
+      if (entry.isDirectory()) below.push(path.join(folder, entry.name))
+      else if ((entry.isFile() || entry.isSymbolicLink()) && valueFile(entry.name))
+        files.push(path.join(folder, entry.name))
+    }
+    if (deep) await Promise.all(below.map(visit))
+  }
+  await visit(root)
+  return { files, folders }
 }
 
 /** Reads one .env file into the place's files, when it lies within the place (a link out of it is not followed). */

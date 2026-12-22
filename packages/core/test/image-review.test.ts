@@ -181,20 +181,21 @@ const offered = Effect.gen(function* () {
 
 /**
  * image.show's definitions on 3331bf5d6c, before review items: the tool without them is these, byte for byte. `plain`,
- * which lists every entry's limits, since gpt-6.3-astra's entry (task gv671485jnrp).
+ * which lists every entry's limits, since Claude Opus's entry names newer versions too (task vsramprqkv1k).
  */
 const BEFORE = {
-  plain: "906c591243844059593b96f228269c396e1bffdfe7ac3e7564bdebca0e41ca4c",
+  plain: "2f1179c7e4b1863beefcb20505b085ab84b9fc82a11c10bc9b3b4a2beb136e7b",
   opus: "da32a3bd836b5c4f7b019668f92309f61d1fbb9e51071f1bc984cf21ceb21d45",
   deepseek: "c3521d80111211785ce377ae92f76242e4749483602200d681a8a87edee768c9",
 }
 
 /**
  * image.show's definitions with review items, as main has them before the task tool reads an item (a822ee1f7a):
- * against a server without `item_read` the tool is these, byte for byte; `plain` since gpt-6.3-astra's entry.
+ * against a server without `item_read` the tool is these, byte for byte; `plain` since Claude Opus's entry names newer
+ * versions too.
  */
 const REVIEW = {
-  plain: "f69a83bc4701c5c3a1449362e93317fff2380c3ffb4fea55d37af7aa12fbf3af",
+  plain: "e07a4c142f3f91d4292167adb1eca37c7cf613ef0422f302278583c24c60864a",
   opus: "ec8e61e1dc3f01009830d8f670f83c6d41fff1a006bdc82f126cb211055442fd",
   deepseek: "6c70fc00a6f987784fd9d908a45ee88d08228442026279c77c02bee6e73dbe1b",
 }

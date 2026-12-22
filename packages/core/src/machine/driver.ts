@@ -1,4 +1,5 @@
 import { Refusal, type Transport } from "@opencode/schema/machine"
+import { Product } from "@opencode/schema/product"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { posix, win32 } from "node:path"
 import { Cause, Deferred, Effect, PlatformError, Queue, Redacted, Schema, Sink, Stream } from "effect"
@@ -38,6 +39,8 @@ export const describeRefusal = (refusal: Refusal) => {
 /** Why a machine has no connection to send on. */
 export const Offline = Schema.Union([
   Schema.TaggedStruct("Disconnected", {}),
+  /** openforge: the machine was added, and no worker has joined it yet. */
+  Schema.TaggedStruct("Unpaired", {}),
   /** The worker's last connection was refused, and it has not connected since. */
   Schema.TaggedStruct("Refused", { reason: Refusal }),
 ])
@@ -50,6 +53,8 @@ export class NotSent extends Schema.TaggedError<NotSent>()("Machine.NotSent", {
   offline: Offline,
 }) {
   override get message() {
+    if (this.offline._tag === "Unpaired")
+      return `${this.machine} is not paired, command not sent: its worker has not joined yet. Someone pairs it with \`${Product.binary} machine add ${this.machine}\`.`
     const message = `${this.machine} is offline, command not sent`
     return this.offline._tag === "Refused" ? `${message}: ${describeRefusal(this.offline.reason)}` : message
   }
@@ -193,8 +198,11 @@ interface Process {
 /** A file call as the files ask for it, before it is given a `req`. */
 type Call<M = FileCall> = M extends unknown ? Omit<M, "type" | "req"> : never
 
-/** A machine reached through a worker that dials in: its environment, and where the worker's connections arrive. */
-export const make = (id: Environment.ID): Interface => {
+/**
+ * A machine reached through a worker that dials in: its environment, and where the worker's connections arrive. `paired`
+ * says whether a worker has joined it.
+ */
+export const make = (id: Environment.ID, paired: () => boolean = () => true): Interface => {
   // Each change to this state, with the messages it sends, is one synchronous step: nothing else runs and nothing is
   // interrupted half-way through one, so a command is never reported unsent after it was sent. Hence the plain
   // variables and the `Unsafe` calls.
@@ -221,7 +229,12 @@ export const make = (id: Environment.ID): Interface => {
   /** The newest hello, which says what kind of machine this is, kept while it is offline. */
   let reported: Hello | undefined
   let req = 0
-  const notSent = () => new NotSent({ machine: id, offline: state._tag === "Connected" ? disconnected : state })
+  const notSent = () => {
+    const offline = state._tag === "Connected" ? disconnected : state
+    // One that has connected without joining is reached by a command, and offline.
+    const unpaired = offline._tag === "Disconnected" && reported === undefined && !paired()
+    return new NotSent({ machine: id, offline: unpaired ? { _tag: "Unpaired" } : offline })
+  }
   const online = Effect.suspend(() => {
     const current = link()
     return current ? Effect.succeed(current) : Deferred.await(next)

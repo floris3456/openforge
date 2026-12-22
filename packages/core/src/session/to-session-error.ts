@@ -5,6 +5,7 @@ import { PlatformError } from "effect"
 import { AppProcess } from "@opencode/util/process"
 import { Environment } from "../environment/index.js"
 import { EnvironmentPath } from "../environment/path.js"
+import { MachineCommand } from "../machine/command.js"
 import { Machine } from "../machine/index.js"
 import { Machines } from "../machine/machines.js"
 import { Permission } from "../permission.js"
@@ -18,8 +19,7 @@ import { SessionRunnerModel } from "./runner/model.js"
 const tokenSharingMessages = {
   subscription_sharing_user_not_eligible:
     "ChatGPT token sharing isn't available for this account. Connect with an API key or choose another provider.",
-  subscription_sharing_usage_limit_exceeded:
-    "ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details.",
+  subscription_sharing_usage_limit_exceeded: "ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details.",
   subscription_sharing_workplace_individual_usage_limit_exceeded:
     "You've reached the usage limit your ChatGPT workspace admin set for you. Ask them to raise it in the OpenAI Admin Console.",
   subscription_sharing_usage_unavailable: "ChatGPT usage can't be checked right now. Try again later.",
@@ -165,6 +165,7 @@ const machineMessage = (error: unknown): string | undefined => {
   if (error instanceof Machine.NotSent || error instanceof Machine.Unknown || error instanceof Machine.ProcessLost)
     return error.message
   if (
+    error instanceof MachineCommand.Unreachable ||
     error instanceof Machines.NotFound ||
     error instanceof Workspace.NotFound ||
     error instanceof EnvironmentPath.NotAbsolute ||

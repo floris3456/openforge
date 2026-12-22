@@ -111,7 +111,10 @@ export const Plugin = {
           input: Schema.Struct({}),
           output: ListOutput,
           options: { namespace: "machine", codemode: true },
-          execute: () => Effect.map(machines.list(), (list) => ({ output: { machines: list } })),
+          execute: () =>
+            Effect.map(machines.list(), (list) => ({
+              output: { machines: list.map((info) => ({ ...info, status: MachineCommand.status(commands, info) })) },
+            })),
         })
         editor.add({
           name: "copy",

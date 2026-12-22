@@ -25702,6 +25702,9 @@
           },
           "judges": {
             "type": "boolean"
+          },
+          "leads": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -26350,6 +26353,52 @@
             "required": ["socket"],
             "additionalProperties": false
           },
+          "command_limits": {
+            "type": "object",
+            "properties": {
+              "cpus": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The CPUs commands may run on, as Linux numbers them, for example \"0-3,8\". openforge itself keeps all of them. Linux only."
+              },
+              "priority": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["idle"]
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 19
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The commands' CPU priority: a nice value from 0 to 19, or \"idle\" for only the CPU time nothing else wants (nice 19 where the system has no such class)."
+              },
+              "disk": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["low", "idle"]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The commands' disk priority: low, or idle for only when nothing else uses the disk. Linux only, and only on a disk whose scheduler has priorities (bfq, mq-deadline)."
+              }
+            },
+            "additionalProperties": false
+          },
           "freeze_prompt": {
             "type": "boolean"
           },
@@ -26372,6 +26421,9 @@
                 "type": "boolean"
               },
               "all_flags": {
+                "type": "boolean"
+              },
+              "free_models": {
                 "type": "boolean"
               },
               "todo": {

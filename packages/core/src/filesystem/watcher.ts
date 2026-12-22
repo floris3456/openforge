@@ -6,13 +6,15 @@ import type ParcelWatcher from "@parcel/watcher"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { isRecord } from "@opencode/util/record"
-import { Cause, Context, Effect, FiberSet, Layer, PubSub, RcMap, Stream } from "effect"
+import { Cause, Context, Effect, FiberSet, Layer, PubSub, Queue, RcMap, Stream } from "effect"
 import { lazy } from "../util/lazy.js"
-import { watch } from "node:fs"
+import { existsSync, realpathSync, statSync, watch } from "node:fs"
 import path from "path"
 import loadBinding from "./watcher-binding.js"
 
 const SUBSCRIBE_TIMEOUT_MS = 10_000
+/** openforge: the first and the longest wait before a watch that was lost is tried again. */
+const LOST_RETRY = { first: 250, most: 10_000 }
 
 const watcher = lazy((): typeof ParcelWatcher | undefined => {
   try {
@@ -52,7 +54,11 @@ type Target = {
 
 export interface NativeInterface {
   readonly subscribe: (
-    input: Target & { readonly publish: (update: Update) => void },
+    input: Target & {
+      readonly publish: (update: Update) => void
+      /** openforge: told once when the subscription stops seeing changes. */
+      readonly lost?: (reason: string) => void
+    },
   ) => Effect.Effect<Subscription | undefined>
 }
 
@@ -93,14 +99,17 @@ export const layer = (options?: Options) =>
         lookup: (key: Target) =>
           Effect.gen(function* () {
             const pubsub = yield* Effect.acquireRelease(PubSub.unbounded<Update>(), (pubsub) => PubSub.shutdown(pubsub))
+            const publish = (update: Update) => PubSub.publishUnsafe(pubsub, update)
+            const losses = yield* Queue.unbounded<string>()
+            const start = Effect.suspend(() =>
+              native.subscribe({ ...key, publish, lost: (reason) => Queue.offerUnsafe(losses, reason) }),
+            )
+            const held: { subscription?: Subscription } = {}
             const subscription = yield* Effect.acquireRelease(
-              native.subscribe({
-                ...key,
-                publish: (update) => PubSub.publishUnsafe(pubsub, update),
-              }),
-              (subscription) =>
-                subscription
-                  ? Effect.promise(() => subscription.unsubscribe()).pipe(
+              start.pipe(Effect.tap((subscription) => Effect.sync(() => (held.subscription = subscription)))),
+              () =>
+                held.subscription
+                  ? Effect.promise(async () => held.subscription?.unsubscribe()).pipe(
                       Effect.ignoreCause,
                       Effect.andThen(Effect.logInfo("watcher stopped", { path: key.target, type: key.type })),
                     )
@@ -120,6 +129,31 @@ export const layer = (options?: Options) =>
               backend: subscription.backend,
               ignores: key.ignore.length,
             })
+            // openforge: a folder deleted or moved takes its watch along: what comes to stand there is watched anew.
+            yield* Queue.take(losses).pipe(
+              Effect.flatMap((reason) =>
+                Effect.gen(function* () {
+                  yield* Effect.logWarning("watcher lost", { path: key.target, type: key.type, reason })
+                  const ended = held.subscription
+                  held.subscription = undefined
+                  yield* Effect.promise(async () => ended?.unsubscribe()).pipe(Effect.ignoreCause)
+                  for (let tries = 0; !held.subscription; tries++) {
+                    yield* Effect.sleep(Math.min(LOST_RETRY.most, LOST_RETRY.first * 2 ** tries))
+                    if (!existsSync(key.type === "file" ? path.dirname(key.target) : key.target)) continue
+                    yield* Effect.uninterruptibleMask((restore) =>
+                      restore(start).pipe(Effect.tap((next) => Effect.sync(() => (held.subscription = next)))),
+                    )
+                  }
+                  yield* Effect.logInfo("watcher back", { path: key.target, type: key.type })
+                  // What changed meanwhile is unknown: its readers look again.
+                  const changed =
+                    key.type === "entries" ? key.names.map((name) => path.join(key.target, name)) : [key.target]
+                  for (const file of changed) publish({ path: file, type: "update" })
+                }),
+              ),
+              Effect.forever,
+              Effect.forkScoped,
+            )
             return pubsub
           }),
       })
@@ -210,13 +244,24 @@ export const nativeLayer = Layer.effect(
           const directory = input.type === "file" ? path.dirname(input.target) : input.target
           const names = new Set(input.type === "file" ? [path.basename(input.target)] : input.names)
           return Effect.try({
-            try: () =>
-              watch(directory, { recursive: false }, (_event, file) => {
+            try: () => {
+              const watched = folderID(directory)
+              const lost = once(input.lost)
+              const subscription = watch(directory, { recursive: false }, (_event, file) => {
+                // openforge: the folder itself deleted or moved is told by its own name; what stands there now isn't
+                // watched.
+                if ((!file || file === path.basename(directory)) && folderID(directory) !== watched) {
+                  for (const name of names) input.publish({ path: path.join(directory, name), type: "update" })
+                  return lost(WENT)
+                }
                 if (file && !names.has(file)) return
                 for (const name of file ? [file] : names) {
                   input.publish({ path: path.join(directory, name), type: "update" })
                 }
-              }),
+              })
+              subscription.on("error", (error) => lost(String(error)))
+              return subscription
+            },
             catch: (error) => error,
           }).pipe(
             Effect.map((subscription): Subscription => {
@@ -233,7 +278,15 @@ export const nativeLayer = Layer.effect(
             ),
           )
         }
-        return subscribeDirectory(watcher(), getBackend(), input.target, input.ignore, input.publish, runFork)
+        return subscribeDirectory(
+          watcher(),
+          getBackend(),
+          input.target,
+          input.ignore,
+          input.publish,
+          runFork,
+          once(input.lost),
+        )
       },
     })
   }),
@@ -254,15 +307,22 @@ function subscribeDirectory(
   ignore: readonly string[],
   publish: (update: Update) => void,
   runFork: (effect: Effect.Effect<void>) => unknown,
+  lost: (reason: string) => void,
 ): Effect.Effect<Subscription | undefined> {
   if (!native || !backend) {
     return Effect.logError("watcher backend not supported", { directory, platform: process.platform }).pipe(
       Effect.as(undefined),
     )
   }
+  // openforge: the backend may name the folder by its canonical path, which can't be looked up once it is gone.
+  const real = existsSync(directory) ? realpathSync(directory) : directory
   const callback: ParcelWatcher.SubscribeCallback = (error, updates) => {
     if (error) runFork(Effect.logError("watcher callback failed", { error }))
     for (const update of updates) publish(update)
+    // openforge: Parcel calls a subscription no more after an error, nor once its folder is deleted or moved.
+    if (error) return lost(String(error))
+    if (updates.some((update) => update.type === "delete" && (update.path === directory || update.path === real)))
+      lost(WENT)
   }
   // Copy `ignore`: it aliases the RcMap key, whose structural hash is cached,
   // so the array handed to native code must never be the mutable original.
@@ -284,4 +344,21 @@ function subscribeDirectory(
       }).pipe(Effect.as(undefined)),
     ),
   )
+}
+
+const WENT = "the folder was deleted or moved"
+
+/** Which folder stands at `directory` now; undefined when none does. */
+const folderID = (directory: string) => {
+  const info = statSync(directory, { throwIfNoEntry: false })
+  return info && `${info.dev}:${info.ino}`
+}
+
+const once = (tell: ((reason: string) => void) | undefined) => {
+  let told = false
+  return (reason: string) => {
+    if (told) return
+    told = true
+    tell?.(reason)
+  }
 }

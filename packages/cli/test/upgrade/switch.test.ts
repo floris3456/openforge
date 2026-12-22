@@ -33,12 +33,12 @@ import {
 const it = testEffect(NodeServices.layer)
 
 // An install with `from` in use and its service running, plus `to` kept beside it. What happened to the fake
-// services before the test starts is left out of `happened`. With `terminals` the services hold persistent terminals
-// (see fake-openforge.ts).
+// services before the test starts is left out of `happened`. With `terminals` the services hold persistent terminals,
+// with `writes` they write to their database until they end (see fake-openforge.ts).
 const installed = (
   from: string,
   to?: { readonly version: string; readonly serve?: Serve },
-  options: { readonly pause?: Duration.Duration; readonly terminals?: boolean } = {},
+  options: { readonly pause?: Duration.Duration; readonly terminals?: boolean; readonly writes?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const directory = yield* root
@@ -46,9 +46,14 @@ const installed = (
     const switching = {
       ...base,
       pause: options.pause,
-      service: options.terminals
-        ? { ...base.service, env: { ...base.service.env, FAKE_TERMINALS: "1" } }
-        : base.service,
+      service: {
+        ...base.service,
+        env: {
+          ...base.service.env,
+          ...(options.terminals ? { FAKE_TERMINALS: "1" } : {}),
+          ...(options.writes ? { FAKE_WRITES: "1" } : {}),
+        },
+      },
     }
     yield* Effect.promise(() => keep(switching.layout, from))
     if (to) yield* Effect.promise(() => keep(switching.layout, to.version, { serve: to.serve }))
@@ -87,6 +92,15 @@ const paused = (switching: ReleaseSwitch.Target) =>
     return (body as { data: { state: string; startedPaused: boolean } }).data
   })
 
+// What the services wrote to a database with `writes`.
+const written = (file: string) => {
+  using db = new Database(file, { readonly: true })
+  return db
+    .query<{ text: string }, []>("SELECT text FROM written ORDER BY rowid")
+    .all()
+    .map((row) => row.text)
+}
+
 const tool = (sessionID: string, name = "webfetch") => ({ sessionID, kind: "tool" as const, name })
 
 describe("pausable", () => {
@@ -104,7 +118,7 @@ describe("pausable", () => {
 })
 
 describe("switch steps", () => {
-  it.live("copies the database consistently with VACUUM INTO and restores the copy", () =>
+  it.live("restores a copy and keeps it", () =>
     Effect.gen(function* () {
       const directory = yield* root
       const database = path.join(directory, "opencode.db")
@@ -121,39 +135,15 @@ describe("switch steps", () => {
       using restored = new Database(database, { readonly: true })
       expect(restored.query("SELECT text FROM note").all()).toEqual([{ text: "before" }])
       expect(yield* Effect.promise(() => fs.exists(`${database}-wal`))).toBe(false)
-      expect(yield* Effect.promise(() => fs.exists(`${copy}-wal`))).toBe(false)
+      expect(yield* Effect.promise(() => fs.readdir(path.dirname(copy)))).toEqual(["opencode.db"])
       expect(
         yield* ReleaseDatabase.copy(path.join(directory, "missing.db"), copy).pipe(Effect.provide(layer(directory))),
       ).toBe(false)
     }),
   )
 
-  it.live("leaves nothing of a copy that failed", () =>
-    Effect.gen(function* () {
-      const directory = yield* root
-      const database = path.join(directory, "opencode.db")
-      const copy = path.join(directory, "releases", "0.1.0", "opencode.db")
-      yield* Effect.sync(() => {
-        using db = new Database(database)
-        db.run("CREATE TABLE note (text BLOB)")
-        db.run(
-          "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) INSERT INTO note SELECT randomblob(3000) FROM n",
-        )
-      })
-      // A damaged last page: VACUUM INTO has created the copy before it reads that page and fails.
-      yield* Effect.promise(async () => {
-        const file = await fs.open(database, "r+")
-        await file.write(Buffer.alloc(4096, 0xff), 0, 4096, (await file.stat()).size - 4096)
-        await file.close()
-      })
-      const error = yield* ReleaseDatabase.copy(database, copy).pipe(Effect.provide(layer(directory)), Effect.flip)
-      expect(error.message).toBe(`could not use the database ${database}: database disk image is malformed`)
-      expect(yield* Effect.promise(() => fs.readdir(path.dirname(copy)))).toEqual([])
-    }),
-  )
-
   // openforge (spec pictures-files): rows that let go of their pictures leave their pages free in the live file.
-  it.live("puts the copy in place of a database that is mostly free space, and leaves any other", () =>
+  it.live("replaces a database that is mostly free space with a compact one, and leaves any other", () =>
     Effect.gen(function* () {
       const directory = yield* root
       const database = path.join(directory, "opencode.db")
@@ -163,15 +153,16 @@ describe("switch steps", () => {
         db.run("PRAGMA journal_mode = WAL")
         db.run("CREATE TABLE picture (id INTEGER PRIMARY KEY, data BLOB NOT NULL)")
         db.run(
-          "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) INSERT INTO picture (data) SELECT randomblob(8000) FROM n",
+          "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100) INSERT INTO picture (data) SELECT randomblob(40000) FROM n",
         )
       })
       const shrink = () =>
         Effect.gen(function* () {
-          yield* ReleaseDatabase.copy(database, copy)
-          return yield* ReleaseDatabase.shrink(copy, database)
-        }).pipe(Effect.provide(layer(directory)))
-      // Full: the copy is about as large, so the database stays.
+          const prepared = yield* ReleaseDatabase.prepare(database, copy)
+          const finished = yield* prepared!.finish
+          return finished.mostlyFree ? yield* ReleaseDatabase.shrink(database) : undefined
+        }).pipe(Effect.scoped, Effect.provide(layer(directory)))
+      // Full: it stays.
       expect(yield* shrink()).toBeUndefined()
 
       yield* Effect.sync(() => {
@@ -180,13 +171,15 @@ describe("switch steps", () => {
       })
       const before = (yield* Effect.promise(() => fs.stat(database))).size
       const shrunk = yield* shrink()
-      expect(shrunk).toEqual({ from: before, to: (yield* Effect.promise(() => fs.stat(copy))).size })
+      expect(shrunk?.from).toBe(before)
+      // The rollback copy stays as the service left the database, free pages included.
+      expect((yield* Effect.promise(() => fs.stat(copy))).size).toBe(before)
       expect(shrunk!.to * 4).toBeLessThan(shrunk!.from)
       expect((yield* Effect.promise(() => fs.stat(database))).size).toBe(shrunk!.to)
       using shrunkDatabase = new Database(database, { readonly: true })
       expect(shrunkDatabase.query("SELECT count(*) AS rows, sum(length(data)) AS bytes FROM picture").get()).toEqual({
-        rows: 400,
-        bytes: 8000,
+        rows: 100,
+        bytes: 40000,
       })
     }),
   )
@@ -275,14 +268,14 @@ describe("switch", () => {
     }),
   )
 
-  it.live("replaces a database that is mostly free space with its copy, which keeps every row", () =>
+  it.live("replaces a database that is mostly free space with a compact one, which keeps every row", () =>
     Effect.gen(function* () {
       const test = yield* installed("0.1.0", { version: "0.1.1" })
       yield* Effect.sync(() => {
         using db = new Database(test.switching.database)
         db.run("CREATE TABLE picture (id INTEGER PRIMARY KEY, data BLOB NOT NULL)")
         db.run(
-          "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) INSERT INTO picture (data) SELECT randomblob(8000) FROM n",
+          "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100) INSERT INTO picture (data) SELECT randomblob(40000) FROM n",
         )
         db.run("UPDATE picture SET data = x''")
       })
@@ -294,9 +287,9 @@ describe("switch", () => {
       expect((yield* Effect.promise(() => fs.stat(test.switching.database))).size * 4).toBeLessThan(before)
       expect(migrations(test.switching.database)).toEqual(["m-0.1.0", "m-0.1.1"])
       using live = new Database(test.switching.database, { readonly: true })
-      expect(live.query("SELECT count(*) AS rows FROM picture").get()).toEqual({ rows: 400 })
+      expect(live.query("SELECT count(*) AS rows FROM picture").get()).toEqual({ rows: 100 })
       const log = yield* Effect.promise(() => fs.readFile(test.switching.log, "utf8"))
-      expect(log).toContain("0.1.0 -> 0.1.1: the database had mostly free space; its copy replaced it")
+      expect(log).toContain("0.1.0 -> 0.1.1: the database had mostly free space; a compact copy replaced it in ")
     }),
   )
 
@@ -571,25 +564,142 @@ describe("switch", () => {
     15_000,
   )
 
-  it.live("restarts the old release, keeps its database and marks nothing bad when the copy fails", () =>
+  it.live("copies the database while the old service runs, and adds what it wrote since once it has stopped", () =>
+    Effect.gen(function* () {
+      const test = yield* installed("0.1.0", { version: "0.1.1" }, { writes: true })
+      yield* Effect.sync(() => {
+        using db = new Database(test.switching.database)
+        db.run("CREATE TABLE filler (data BLOB)")
+        db.run("INSERT INTO filler VALUES (randomblob(3000000))")
+        db.run("PRAGMA wal_checkpoint(TRUNCATE)")
+      })
+      const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+      expect(result).toEqual({ type: "switched", from: "0.1.0", to: "0.1.1" })
+      // The service saw the copy already there when it was stopped: no chat waited for it.
+      const [paused, sees, ...rest] = yield* test.happened
+      expect(paused).toBe("0.1.0 paused")
+      expect(sees).toStartWith("0.1.0 sees ")
+      expect(Number(sees?.split(" ").at(-1))).toBeGreaterThan(3_000_000)
+      expect(rest).toEqual(["0.1.0 stopped", "0.1.1 started paused", "0.1.1 resumed"])
+      const copy = ReleaseSwitch.copyOf(test.switching, "0.1.0")
+      expect(written(copy)).toEqual(["0.1.0 started", "0.1.0 paused", "0.1.0 stopped"])
+      expect((yield* Effect.promise(() => fs.readdir(path.dirname(copy)))).toSorted()).toEqual([
+        "opencode.db",
+        "openforge",
+      ])
+      expect(written(test.switching.database)).toEqual([
+        "0.1.0 started",
+        "0.1.0 paused",
+        "0.1.0 stopped",
+        "0.1.1 started",
+      ])
+    }),
+  )
+
+  it.live("puts back exactly what the old service left when the new one fails, its last writes included", () =>
+    Effect.gen(function* () {
+      const test = yield* installed("0.1.0", { version: "0.1.1", serve: "unresumable" }, { writes: true })
+      const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+      expect(result).toMatchObject({ type: "rolled-back", restored: true })
+      // Nothing of 0.1.1, which had written and migrated; everything of 0.1.0, which then started again.
+      expect(written(test.switching.database)).toEqual([
+        "0.1.0 started",
+        "0.1.0 paused",
+        "0.1.0 stopped",
+        "0.1.0 started",
+      ])
+      expect(migrations(test.switching.database)).toEqual(["m-0.1.0"])
+      const data = path.dirname(test.switching.database)
+      expect((yield* Effect.promise(() => fs.readdir(data))).filter((name) => /replaced|restore/.test(name))).toEqual(
+        [],
+      )
+    }),
+  )
+
+  it.live("says how long each part of the switch took", () =>
+    Effect.gen(function* () {
+      const test = yield* installed("0.1.0", { version: "0.1.1" }, { writes: true })
+      yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+      const log = yield* Effect.promise(() => fs.readFile(test.switching.log, "utf8"))
+      const steps = log
+        .trim()
+        .split("\n")
+        .map((line) => line.replace(/^\S+ 0\.1\.0 -> 0\.1\.1: /, "").replace(/\d+\.\d\d s/, "N s"))
+      expect(steps).toEqual([
+        expect.stringMatching(/^(cloned|copied) the database beside the running service: \d+ MB in N s$/),
+        "pausing the background service (at most 2m)",
+        "paused; 1 chat(s) rest",
+        "stopping the background service",
+        "the background service stopped in N s",
+        expect.stringMatching(/^the database copy took in the last changes in N s \(\d+ MB of write-ahead log\)$/),
+        "current now points at 0.1.1; starting its service",
+        "the service of 0.1.1 passed its checks in N s",
+        "switched; the service reports 0.1.1",
+        "no service answered for N s",
+      ])
+    }),
+  )
+
+  it.live("leaves the service running when the disk has no room for the copy, and says so", () =>
+    Effect.gen(function* () {
+      const test = yield* installed("0.1.0", { version: "0.1.1" })
+      const error = yield* ReleaseSwitch.run(
+        { ...test.switching, free: 1_000_000 },
+        { from: "0.1.0", to: "0.1.1" },
+      ).pipe(test.provide, Effect.flip)
+      expect(error.message).toStartWith("not enough free disk space for the copy of the database: it needs ")
+      // Never paused, never stopped.
+      expect(yield* test.happened).toEqual([])
+      expect((yield* reported(test.switching))?.version).toBe("0.1.0")
+      expect(yield* paused(test.switching)).toMatchObject({ state: "running", startedPaused: false })
+    }),
+  )
+
+  it.live("leaves the service running and marks nothing bad when the copy fails", () =>
     Effect.gen(function* () {
       const test = yield* installed("0.1.0", { version: "0.1.1" })
       const folder = ReleaseLayout.folder(test.switching.layout, "0.1.0")
-      // Only the original database holds this row; a recreated one would not.
-      writeMigrations(test.switching.database, ["user-data"])
-      // The copy goes beside 0.1.0's binary; a read-only folder makes VACUUM INTO fail.
+      // The copy goes beside 0.1.0's binary; a read-only folder makes it fail.
       yield* Effect.acquireRelease(
         Effect.promise(() => fs.chmod(folder, 0o555)),
         () => Effect.promise(() => fs.chmod(folder, 0o755)),
       )
-      const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+      const error = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(
+        test.provide,
+        Effect.flip,
+      )
+      expect(error.message).toStartWith("could not use the database")
+      expect(yield* test.happened).toEqual([])
+      expect((yield* reported(test.switching))?.version).toBe("0.1.0")
+      expect(yield* ReleaseLayout.bad(test.switching.layout).pipe(test.provide)).toEqual({})
+    }),
+  )
+
+  it.live("restarts the old release, keeps its database and marks nothing bad when the copy can't be finished", () =>
+    Effect.gen(function* () {
+      const test = yield* installed("0.1.0", { version: "0.1.1" }, { writes: true })
+      // Only the original database holds this row; a recreated one would not.
+      writeMigrations(test.switching.database, ["user-data"])
+      const partial = `${ReleaseSwitch.copyOf(test.switching, "0.1.0")}.partial`
+      yield* Effect.promise(() => fake(test.url, "/fake/work", [tool("ses_a")]))
+      const reports = yield* Deferred.make<void>()
+      const switching = yield* ReleaseSwitch.run(test.switching, {
+        from: "0.1.0",
+        to: "0.1.1",
+        onWaiting: () => Deferred.doneUnsafe(reports, Effect.void),
+      }).pipe(test.provide, Effect.forkChild({ startImmediately: true }))
+      // While the switch waits for the tool, the copy loses its end.
+      yield* Deferred.await(reports)
+      yield* Effect.promise(async () => fs.truncate(partial, (await fs.stat(partial)).size - 4096))
+      yield* Effect.promise(() => fake(test.url, "/fake/finish?sessionID=ses_a"))
+      const result = yield* Fiber.join(switching)
       expect(result).toMatchObject({ type: "rolled-back", restored: true })
       if (result.type !== "rolled-back") return
-      expect(result.reason).toStartWith("could not use the database")
-      expect(yield* test.happened).toEqual(["0.1.0 paused", "0.1.0 stopped", "0.1.0 started paused", "0.1.0 resumed"])
+      expect(result.reason).toContain("the copy is cut off")
       expect(yield* ReleaseLayout.current(test.switching.layout).pipe(test.provide)).toBe("0.1.0")
       expect((yield* reported(test.switching))?.version).toBe("0.1.0")
       expect(migrations(test.switching.database)).toEqual(["m-0.1.0", "user-data"])
+      expect(yield* Effect.promise(() => fs.readdir(path.dirname(partial)))).toEqual(["openforge"])
       expect(yield* ReleaseLayout.bad(test.switching.layout).pipe(test.provide)).toEqual({})
     }),
   )
@@ -673,14 +783,20 @@ describe("waiting", () => {
       }),
   )
 
-  describe("while the database copy outlasts the lock's stale window", () => {
+  describe("while the database work outlasts the lock's stale window", () => {
     // The switch lock counts as stale once its heartbeat is this old, instead of 60 s, in every process of the test.
     const staleMs = 400
 
-    // `installed`, with a database whose copy outlasts the stale window twice over (`slowToCopy`).
+    // `installed`, with a database of mostly free pages, which the switch replaces with a compact copy, and that copy
+    // outlasts the stale window twice over (`slowToCopy`).
     const slow = Effect.gen(function* () {
       const test = yield* installed("0.1.0", { version: "0.1.1" })
       slowToCopy(test.switching.database, 2 * staleMs)
+      yield* Effect.sync(() => {
+        using db = new Database(test.switching.database)
+        db.run("CREATE TABLE gone AS SELECT zeroblob(200000000) AS data")
+        db.run("DROP TABLE gone")
+      })
       const flock = yield* EffectFlock.Service.pipe(test.provide)
       const others = (mode: Contender["mode"]) =>
         contender({ directory: test.directory, mode, staleMs, from: "0.1.0", to: "0.1.1" })

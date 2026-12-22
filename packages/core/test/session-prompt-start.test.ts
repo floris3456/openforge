@@ -1744,6 +1744,13 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       expect(last.tools).toEqual(["echo", "extra", "execute"])
       expect(placed(last)).toEqual([])
       expect(h.requests().at(-1)?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
+      // Once: the steps after it go on from that start, also with a tool changed since.
+      yield* h.tools((editor) => editor.add(extra("An extra tool, reworded")))
+      yield* ask(h, "six")
+      yield* ask(h, "seven")
+      const since = (yield* all(h)).slice(-3)
+      appendOnly(since)
+      expect(since.flatMap(placed)).toEqual([])
     }),
   )
 

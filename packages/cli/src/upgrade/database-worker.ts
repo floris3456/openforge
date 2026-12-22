@@ -111,8 +111,8 @@ async function copy(
 ) {
   const live = open(request.from)
   // Closing any descriptor of the database file drops every lock this process holds on it (POSIX locks belong to the
-  // process). The service would then close as its last user and delete a log that isn't folded in yet. So this one
-  // stays open until the connections are closed.
+  // process), and by those locks SQLite knows who else uses the database. So this one stays open until the connections
+  // are closed.
   const source = fs.openSync(request.from, "r")
   try {
     const mode = one<{ journal_mode: string }>(live, "PRAGMA journal_mode = WAL").journal_mode
@@ -161,6 +161,8 @@ function settle(file: string) {
     return { frames: taken, pages: one<{ page_count: number }>(db, "PRAGMA page_count").page_count }
   } finally {
     db.close(true)
+    // Apple's SQLite leaves its index of the log.
+    fs.rmSync(`${file}-shm`, { force: true })
   }
 }
 

@@ -296,8 +296,11 @@ async function cloneRange() {
 }
 
 async function discard(file: string) {
-  const left = size(file)
-  if (left > step) {
+  const info = fs.statSync(file, { throwIfNoEntry: false })
+  const left = info?.size ?? 0
+  // A file with a second name is still in use under it: a switch that ended between linking the live database to its
+  // `.replaced` name and renaming the new one over it leaves both. Only the name goes then.
+  if (info?.nlink === 1 && left > step) {
     const target = fs.openSync(file, "r+")
     try {
       for (let at = left - step; at > 0; at -= step) {

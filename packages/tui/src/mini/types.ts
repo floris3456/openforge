@@ -83,6 +83,8 @@ export type RunPrompt = {
   text: string
   parts: RunPromptPart[]
   delivery?: RunDelivery
+  /** openforge: typed at this prompt; the input given on the command line isn't. */
+  typed?: boolean
   mode?: "shell"
   command?: {
     name: string

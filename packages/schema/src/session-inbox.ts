@@ -17,6 +17,14 @@ export const Delivery = Schema.Literals(["steer", "queue"]).annotate({
 })
 export type Delivery = typeof Delivery.Type
 
+/** openforge: who sent a message, as the client that took it says (the workspace's spec `docs/specs/ping-patterns.md`). */
+export const Sender = Schema.Literals(["person", "script", "agent"]).annotate({
+  identifier: "Session.Inbox.Sender",
+  description:
+    "Who sent it. person: typed or spoken by a person in an interactive interface. script: a non-interactive run, an API or SDK call, a schedule. agent: another agent or a loop. Leave it out when you can't tell.",
+})
+export type Sender = typeof Sender.Type
+
 export interface UserPayload extends Schema.Schema.Type<typeof UserPayload> {}
 export const UserPayload = Schema.Struct({
   ...Prompt.fields,

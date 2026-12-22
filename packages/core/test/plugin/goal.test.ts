@@ -67,7 +67,12 @@ describe("goal plugin", () => {
       )
       yield* serve(verdicts.respond)
 
-      yield* sessions.command({ sessionID: session.id, command: "goal", text: "  Make the test suite pass  " })
+      yield* sessions.command({
+        sessionID: session.id,
+        command: "goal",
+        text: "  Make the test suite pass  ",
+        sender: "person",
+      })
       yield* sessions.wait(session.id)
 
       expect(verdicts.asked()).toBe(2)
@@ -82,9 +87,11 @@ describe("goal plugin", () => {
       expect(messages.filter((message) => message.type === "user")).toEqual([])
       const notices = messages.filter((message) => message.type === "synthetic")
       expect(notices).toMatchObject([
-        { metadata: { source: "goal", goalID: expect.any(String) } },
+        { metadata: { source: "goal", goalID: expect.any(String), openforge_sender: "person" } },
         { metadata: { source: "goal", goalID: expect.any(String) } },
       ])
+      // The person typed the goal; the loop's own rounds are no person's.
+      expect(notices[1]?.metadata).not.toHaveProperty("openforge_sender")
       // Only the kickoff has a description, so timelines show it and hide the continuation.
       expect(notices.map((message) => message.type === "synthetic" && message.description)).toEqual([
         "Goal: Make the test suite pass",

@@ -875,6 +875,7 @@ function sendCommand(
           agents: request.agents,
           skills: request.skills,
           delivery: value.delivery,
+          sender: "person",
         }),
       // What the request waits for is not part of its place in the chain's order. A send cancelled while it waits on
       // the gate stops there, before the composer's selection is committed: nothing of it reaches the server.
@@ -985,6 +986,7 @@ async function admitPrompt(
     id: value.id,
     sessionID: session.id,
     delivery: value.delivery,
+    sender: "person" as const,
     text: request.text,
     files: request.files.map((file) => ({
       uri: file.uri,

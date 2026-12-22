@@ -28,6 +28,7 @@ import type {
   SessionTitle,
 } from "@opencode/plugin/effect/session"
 import type { Agent } from "@opencode/schema/agent"
+import type { SessionInbox } from "@opencode/schema/session-inbox"
 import type { Model } from "@opencode/schema/model"
 import type { Content } from "@opencode/schema/tool"
 import { Cause, Context, Effect, Layer, Option, Result, Stream } from "effect"
@@ -145,6 +146,8 @@ export interface Input {
    * thinking budget that no longer fits is fitted to.
    */
   readonly threshold?: number
+  /** openforge: who sent the message that started the turn (`SessionSender`), which a step tells CPP. */
+  readonly sender?: SessionInbox.Sender
   /** Whether the chat compacts automatically, which a step tells a proxy that asks for compactions. */
   readonly autoCompaction?: boolean
   /** openforge: the model's entry when the chat gets optimized images (`ImageBank`). */
@@ -586,6 +589,7 @@ export const layer = Layer.effect(
             install: Option.isSome(install) ? install.value.id : undefined,
             agent: input.agent,
             judges: input.judges,
+            sender: input.sender,
           }),
         },
         // TODO: Persist cache lineage so nested forks reuse the root session's cache key.

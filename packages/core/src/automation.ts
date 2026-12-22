@@ -595,6 +595,7 @@ const layer = Layer.effect(
               text,
               delivery: "steer",
               metadata: { automation: { id: row.id, name: row.name, run, dueAt, late } },
+              sender: "script",
             },
             complete({ ...values, last_message_id: messageID }, done),
           )

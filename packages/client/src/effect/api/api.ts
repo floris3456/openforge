@@ -221,6 +221,7 @@ export type SessionPromptInput = {
   readonly metadata?: { readonly [x: string]: unknown } | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
   readonly resume?: boolean | undefined
+  readonly sender?: SessionInbox.Sender | undefined
 }
 export type SessionPromptOutput = SessionInbox.User
 export type SessionPromptOperation<E = never> = (input: SessionPromptInput) => Effect.Effect<SessionPromptOutput, E>
@@ -235,6 +236,7 @@ export type SessionCommandInput = {
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
   readonly pastes?: ReadonlyArray<{ readonly start: number; readonly end: number }> | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
+  readonly sender?: SessionInbox.Sender | undefined
 }
 export type SessionCommandOutput = void
 export type SessionCommandOperation<E = never> = (input: SessionCommandInput) => Effect.Effect<SessionCommandOutput, E>
@@ -600,6 +602,7 @@ export type ExperimentalSessionEnterInput = {
   readonly sessionID: Session.ID
   readonly folder: string
   readonly resume?: boolean | undefined
+  readonly sender?: SessionInbox.Sender | undefined
 }
 export type ExperimentalSessionEnterOutput = {
   readonly inside: {
@@ -614,7 +617,10 @@ export type ExperimentalSessionEnterOperation<E = never> = (
   input: ExperimentalSessionEnterInput,
 ) => Effect.Effect<ExperimentalSessionEnterOutput, E>
 
-export type ExperimentalSessionLeaveInput = { readonly sessionID: Session.ID }
+export type ExperimentalSessionLeaveInput = {
+  readonly sessionID: Session.ID
+  readonly sender?: SessionInbox.Sender | undefined
+}
 export type ExperimentalSessionLeaveOutput = void
 export type ExperimentalSessionLeaveOperation<E = never> = (
   input: ExperimentalSessionLeaveInput,

@@ -406,6 +406,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             description:
               "false adds the message to the inbox without starting the agent; it is delivered the next time the session runs.",
           }),
+          sender: SessionInbox.Sender.pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: SessionInbox.User }),
         error: [ConflictError, InvalidRequestError, SessionNotFoundError, SkillLoadError],
@@ -433,6 +434,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             description: "The command's arguments.",
           }),
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
+          sender: SessionInbox.Sender.pipe(Schema.optional),
         }),
         success: HttpApiSchema.NoContent,
         error: [SessionNotFoundError, CommandNotFoundError, CommandExecutionError],
@@ -574,6 +576,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             description:
               "false: the chat reads the enter with the person's next message and answers both at once, as a chat started on a folder does. Default true: it answers the enter at its next step.",
           }),
+          sender: SessionInbox.Sender.pipe(Schema.optional),
         }),
         success: Schema.Struct({
           data: Schema.Struct({
@@ -597,6 +600,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
     .add(
       HttpApiEndpoint.post("session.leave", "/api/experimental/session/:sessionID/leave", {
         params: { sessionID: Session.ID },
+        query: { sender: SessionInbox.Sender.pipe(Schema.optional) },
         success: HttpApiSchema.NoContent,
         error: SessionNotFoundError,
       }).annotateMerge(

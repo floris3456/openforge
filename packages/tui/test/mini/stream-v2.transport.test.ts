@@ -1188,7 +1188,7 @@ describe("V2 mini transport", () => {
         agent: "review",
         model: { providerID: "test", modelID: "next" },
         variant: "high",
-        prompt: { messageID: "msg_next", text: "another", parts: [] },
+        prompt: { messageID: "msg_next", text: "another", parts: [], typed: true },
         files: [],
         includeFiles: false,
       },
@@ -1199,7 +1199,7 @@ describe("V2 mini transport", () => {
       { sessionID: "ses_1", model: { providerID: "test", id: "next", variant: "high" } },
       expect.anything(),
     )
-    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ delivery }), expect.anything())
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ delivery, sender: "person" }), expect.anything())
     expect(pending()).toEqual([["msg_next", delivery]])
     expect(ui.commits.some((commit) => commit.messageID === "msg_next")).toBe(false)
     events.push({

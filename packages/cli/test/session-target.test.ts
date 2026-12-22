@@ -146,7 +146,13 @@ describe("session target resolver", () => {
 
     const target = await resolveSessionTarget({ client, location: { directory: "box:/project" }, prepare })
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ location: { directory: "/service/home" } }))
-    expect(enter).toHaveBeenCalledWith({ sessionID: "ses_fresh", folder: "box:/project", resume: false })
+    // Its first prompt says whose turn it is; the enter itself is the command's.
+    expect(enter).toHaveBeenCalledWith({
+      sessionID: "ses_fresh",
+      folder: "box:/project",
+      resume: false,
+      sender: "script",
+    })
     expect(target.location.directory).toBe("/service/home")
   })
 

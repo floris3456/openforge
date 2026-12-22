@@ -20,13 +20,14 @@ function sessionInfo(record: SessionInput) {
   }
 }
 
-async function launch(options: { failCreates?: number } = {}) {
+async function launch(options: { failCreates?: number; prompt?: string } = {}) {
   const attempts: (string | undefined)[] = []
   const created: SessionInput[] = []
   const prompts: string[] = []
+  const senders: (string | undefined)[] = []
   let failures = options.failCreates ?? 0
   const setup = await createAppFixture({
-    args: { newSessionID: "ses_chosen" },
+    args: { newSessionID: "ses_chosen", prompt: options.prompt },
     config: { animations: false, keybinds: { "session.new": "f6" } },
     fetch: async (url, request) => {
       if (url.pathname === "/api/agent")
@@ -46,6 +47,8 @@ async function launch(options: { failCreates?: number } = {}) {
       }
       if (/^\/api\/session\/[^/]+\/prompt$/.test(url.pathname)) {
         prompts.push(url.pathname.split("/")[3] ?? "")
+        const sent: { sender?: string } = await request.json()
+        senders.push(sent.sender)
         return json({ data: {} })
       }
       if (/^\/api\/session\/[^/]+\/(message|inbox|permission)$/.test(url.pathname))
@@ -59,7 +62,7 @@ async function launch(options: { failCreates?: number } = {}) {
       return undefined
     },
   })
-  return { setup, attempts, created, prompts }
+  return { setup, attempts, created, prompts, senders }
 }
 
 test("the first new session uses the launch session ID and later ones mint their own", async () => {
@@ -72,6 +75,7 @@ test("the first new session uses the launch session ID and later ones mint their
   setup.mockInput.pressEnter()
   await setup.waitForFrame(() => run.prompts.length === 1)
   expect(run.prompts[0]).toBe("ses_chosen")
+  expect(run.senders).toEqual(["person"])
   expect(run.created.map((item) => item.id)).toEqual(["ses_chosen"])
 
   setup.mockInput.pressKey("F6")
@@ -81,6 +85,15 @@ test("the first new session uses the launch session ID and later ones mint their
   await setup.waitForFrame(() => run.created.length === 2)
   expect(run.created[1]?.id).toMatch(/^ses/)
   expect(run.created[1]?.id).not.toBe("ses_chosen")
+})
+
+test("a prompt given on the command line, which a script may have started, says nothing of its sender", async () => {
+  const run = await launch({ prompt: "from the command line" })
+  await using setup = run.setup
+
+  await setup.ready
+  await setup.waitForFrame(() => run.prompts.length === 1)
+  expect(run.senders).toEqual([undefined])
 })
 
 test("a failed first create keeps the launch session ID for the retry", async () => {

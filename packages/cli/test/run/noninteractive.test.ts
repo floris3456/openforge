@@ -324,6 +324,8 @@ async function run(input: {
   )
   spyOn(sdk.session, "prompt").mockImplementation((request) => {
     const messageID = request.id ?? "msg_prompt"
+    // A run nobody types in: its turn is never a person's.
+    expect(request.sender).toBe("script")
     promptID = messageID
     values.push(...input.turn(messageID))
     wake?.()

@@ -1776,6 +1776,7 @@ describe("Composer submission", () => {
         agents: [],
         skills: [],
         delivery: "steer",
+        sender: "person",
       },
     ])
   })

@@ -18,11 +18,16 @@ describe("run runtime queue", () => {
     const task = runPromptQueue({
       footer: ui.api,
       initialInput: "from the command line",
-      run: async (input) => {
+      run: async (input, _signal, admitted) => {
         typed.push(input.typed)
-        if (typed.length === 1) return void ui.submit("typed")
-        ui.api.close()
+        admitted()
+        ui.submit("typed")
       },
+      // Typed while the first one runs.
+      admit: async (input) => {
+        typed.push(input.typed)
+      },
+      settle: async () => ui.api.close(),
     })
     await task
     expect(typed).toEqual([undefined, true])
@@ -191,7 +196,7 @@ describe("run runtime queue", () => {
     ui.submit("/exit", "shell")
     await task
 
-    expect(seen).toEqual([{ text: "/exit", parts: [], mode: "shell" }])
+    expect(seen).toEqual([{ text: "/exit", parts: [], mode: "shell", typed: true }])
     expect(ui.commits).toEqual([])
   })
 
@@ -215,7 +220,7 @@ describe("run runtime queue", () => {
     await task
 
     expect(created).toBe(0)
-    expect(seen).toEqual([{ text: "/new", parts: [], mode: "shell" }])
+    expect(seen).toEqual([{ text: "/new", parts: [], mode: "shell", typed: true }])
     expect(ui.commits).toEqual([])
   })
 

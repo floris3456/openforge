@@ -1,6 +1,7 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
+import { Automation } from "@opencode/core/automation"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { Context, Effect, Exit, Scope } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
@@ -197,7 +198,8 @@ const boot = Effect.fnUntraced(function* (test: Effect.Success<typeof setup>) {
         if (line.includes('"session.text.')) streaming.add(line.match(/"sessionID":"([^"]+)"/)?.[1] ?? "")
   })()
   yield* Effect.addFinalizer(() => Effect.promise(() => feed.cancel().then(() => reading.catch(() => {}))))
-  // As the service does once it serves: the turns the one before left are resumed.
+  // As the service does once it serves: schedules run, and the turns the one before left are resumed.
+  yield* Effect.forkScoped(Context.get(server.context, Automation.Service).run)
   yield* Context.get(server.context, SessionRestart.Service).resumeSuspendedSessions
   const send = async (method: string, route: string, body?: unknown) => {
     const response = await server.fetch(`http://opencode.local${route}`, {

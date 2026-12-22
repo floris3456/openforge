@@ -37,6 +37,8 @@ import { Lifecycle } from "./utils/lifecycle.js"
 import { ToolStream } from "./utils/tool-stream.js"
 
 const ADAPTER = "anthropic-messages"
+/** openforge: the route of `AnthropicCompatible`, for an endpoint the config names. */
+export const COMPATIBLE = "anthropic-compatible-messages"
 export const DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 export const PATH = "/messages"
 export const DEFAULT_MAX_TOKENS = 32_000
@@ -995,9 +997,10 @@ const toolUpdates = {
       .findLast((next) => next.role !== "system")?.role
     return role === "user" || role === "tool"
   },
-  // openforge: every model from 5.1 on, on Anthropic's own protocol only: a cloud's or a gateway's may lack the beta.
+  // openforge: every model from 5.1 on, on Anthropic's own route or one configured as compatible only: a cloud's or a
+  // gateway's speaks this protocol too and may lack the beta.
   defaults: (model) =>
-    model.route.protocol === ADAPTER &&
+    (model.route.id === ADAPTER || model.route.id === COMPATIBLE) &&
     model.capabilities?.systemUpdates !== false &&
     supportsThinkingBlockBinding(model)
       ? ["add", "remove", "replace"]

@@ -55,8 +55,7 @@ const route = Route.make({
     },
     stream: AnthropicMessages.protocol.stream,
     supportsEffortUpdates: AnthropicMessages.protocol.supportsEffortUpdates,
-    // openforge: Google's platform has no tools in a message, so none by default.
-    toolUpdates: { ...AnthropicMessages.protocol.toolUpdates!, defaults: () => [] },
+    toolUpdates: AnthropicMessages.protocol.toolUpdates,
   }),
   endpoint: Endpoint.path(({ request }) => `/${request.model.id}:streamRawPredict`),
   auth: Auth.none,

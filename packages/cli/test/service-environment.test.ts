@@ -82,6 +82,9 @@ async function home() {
   }
 }
 
+// Only the variables a test gave: a failure prints what it compares, and an environment holds real keys.
+const given = (variables: Readonly<Record<string, string>>) =>
+  Object.fromEntries(Object.entries(variables).filter(([name]) => name in users))
 const kept = (variables: Readonly<Record<string, string>>) => Object.keys(own).filter((name) => name in variables)
 
 for (const command of ["start", "restart"])
@@ -96,7 +99,7 @@ for (const command of ["start", "restart"])
       expect(status.enabled).toBe(true)
       expect(status.unavailable).toContain("source checkout")
       const variables = await test.variables()
-      expect(variables).toMatchObject(users)
+      expect(given(variables)).toEqual(users)
       expect(kept(variables)).toEqual([])
     },
     120_000,
@@ -174,7 +177,7 @@ posix("a release switch starts the next service with the running one's environme
     const variables = () => Effect.promise(() => Bun.file(base.service.file + ".variables").json())
     Object.assign(process.env, users, own)
     const started = yield* ReleaseSwitch.start(base, "0.1.0").pipe(Effect.provide(layer(directory)))
-    expect(yield* variables()).toMatchObject(users)
+    expect(given(yield* variables())).toEqual(users)
     expect(kept(yield* variables())).toEqual([])
     yield* Effect.promise(() =>
       fetch(new URL("/api/experimental/service/resume", started.endpoint.url), { method: "POST" }),
@@ -185,10 +188,10 @@ posix("a release switch starts the next service with the running one's environme
     const result = yield* ReleaseSwitch.run(base, { from: "0.1.0", to: "0.2.0" }).pipe(Effect.provide(layer(directory)))
     expect(result.type).toBe("switched")
     const next = yield* variables()
-    expect(next).toMatchObject(users)
+    expect(given(next)).toEqual(users)
     expect(["UPGRADER_ONLY", ...kept(next)].filter((name) => name in next)).toEqual([])
     // A TUI that switched may start another service days later: not with what this one was started with.
-    expect(ServiceEnvironment.variables(base.service.file, {})).not.toHaveProperty("SERVICE_TEST_API_KEY")
+    expect("SERVICE_TEST_API_KEY" in ServiceEnvironment.variables(base.service.file, {})).toBe(false)
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise),
 )
 
@@ -212,9 +215,9 @@ posix("a rollback starts the old release with the environment its service had", 
     expect(result).toMatchObject({ type: "rolled-back", restored: true })
     const restored = yield* variables()
     expect(restored.FAKE_VERSION).toBe("0.1.0")
-    expect(restored).toMatchObject(users)
+    expect(given(restored)).toEqual(users)
     expect(["UPGRADER_ONLY", ...kept(restored)].filter((name) => name in restored)).toEqual([])
-    expect(ServiceEnvironment.variables(base.service.file, {})).not.toHaveProperty("SERVICE_TEST_API_KEY")
+    expect("SERVICE_TEST_API_KEY" in ServiceEnvironment.variables(base.service.file, {})).toBe(false)
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise),
 )
 

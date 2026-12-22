@@ -55,7 +55,8 @@ for (const client of clients)
       Object.assign(process.env, own, users)
       await client.ensure({ file: fixture.registration, version: "test", command: fixture.command("environment") })
       const started = await Bun.file(fixture.registration + ".variables").json()
-      expect(started).toMatchObject(users)
+      // Only the variables given here: a failure prints what it compares, and an environment holds real keys.
+      expect(Object.fromEntries(Object.keys(users).map((name) => [name, started[name]]))).toEqual(users)
       expect(Object.keys(own).filter((name) => name in started)).toEqual([])
     })
 
@@ -68,9 +69,8 @@ for (const client of clients)
         command: fixture.command("environment"),
         env: { OPENCODE_DISABLE_AUTOUPDATE: "1" },
       })
-      expect(await Bun.file(fixture.registration + ".variables").json()).toMatchObject({
-        OPENCODE_DISABLE_AUTOUPDATE: "1",
-      })
+      const started = await Bun.file(fixture.registration + ".variables").json()
+      expect(started.OPENCODE_DISABLE_AUTOUPDATE).toBe("1")
     })
 
     test("replaces a running service with that service's environment, not its own", async () => {

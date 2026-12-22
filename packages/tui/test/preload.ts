@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, mock } from "bun:test"
 import { NativeError, NativeStatus, OptimizedBuffer } from "@opentui/core"
 import { stashedDrafts, takeDraft } from "../src/component/prompt/draft-stash"
-import { endWaits, patient } from "./fixture/renderer"
+import { closeLeft, endWaits, keepShared, patient } from "./fixture/renderer"
 
 // openforge: every test gets its renderer from here, by OpenTUI's own `createTestRenderer` and `testRender`, with waits that
 // last as long as they need (`patient`). OpenTUI has no setting for it.
@@ -11,7 +11,12 @@ mock.module("@opentui/core/testing", () => ({
   ...testing,
   createTestRenderer: async (options: Parameters<typeof create>[0]) => patient(await create(options)),
 }))
-afterEach(endWaits)
+afterEach(async () => {
+  endWaits()
+  await closeLeft()
+})
+
+beforeEach(keepShared)
 
 // openforge: the process keeps each chat's unsent draft (draft-stash), and the next app with that chat's ID, in another
 // test or file, had it typed in its composer.

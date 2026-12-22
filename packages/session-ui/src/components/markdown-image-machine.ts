@@ -12,7 +12,8 @@ export const IMAGE_MAX_RETRIES = 3
  * - `waiting`: a read failed or timed out and the next one is backing off.
  * - `loaded`: resolved to an image `src`; `revoke` marks a `blob:` URL the machine must release (an SVG `data:` URL
  *   needs no release).
- * - `failed`: the reader has nothing to show (`undefined`) or every retry failed; the image keeps its alt text.
+ * - `failed`: the reader has nothing to show (`undefined`) or every retry failed; the image says it is not shown, with
+ *   its path (`createMarkdownImages`).
  */
 export type MarkdownImageEntry =
   | { readonly status: "loading"; readonly attempt: number; readonly failures: number }
@@ -111,6 +112,15 @@ export function transitionMarkdownImages(
     state: withEntry(state, event.path, { status: "waiting", attempt, failures }, attempt),
     effects: [cancel, { type: "wait", path: event.path, attempt, delayMs: IMAGE_RETRY_BASE_MS * 2 ** entry.failures }],
   }
+}
+
+/** Where a path's read stands: `loading` until it shows or fails for good (a backoff between retries included). */
+export function selectMarkdownImageStatus(state: MarkdownImagesState, path: string) {
+  if (state.status === "disposed") return
+  const entry = state.entries.get(path)
+
+  if (!entry) return
+  return entry.status === "loaded" || entry.status === "failed" ? entry.status : "loading"
 }
 
 export function selectMarkdownImageUrl(state: MarkdownImagesState, path: string) {

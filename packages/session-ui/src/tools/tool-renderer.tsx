@@ -1832,13 +1832,14 @@ ToolRegistry.register({
 
 function ReadImage(props: { path: string; onContentRendered?: () => void }) {
   const markdown = useMarkdown()
+  const i18n = useI18n()
   const previewImages = createImagePreview()
   let root!: HTMLDivElement
   createEffect(() => {
     previewImages(root)
 
     if (!markdown?.readImage) return
-    const images = createMarkdownImages(markdown.readImage)
+    const images = createMarkdownImages(markdown.readImage, (path) => i18n.t("ui.markdown.image.notShown", { path }))
     images.update(root)
     onCleanup(() => images.dispose())
   })

@@ -46,6 +46,7 @@ const source = {
   "ui.fileMedia.kind.image": "image",
   "ui.fileMedia.kind.audio": "audio",
   "ui.fileMedia.state.removed": "Removed {{kind}} file.",
+  "ui.markdown.image.notShown": "Picture not shown: {{path}}",
   "ui.fileMedia.state.loading": "Loading {{kind}}…",
   "ui.fileMedia.state.error": "Unable to load {{kind}}.",
   "ui.fileMedia.state.unavailable": "{{kind}} preview unavailable.",

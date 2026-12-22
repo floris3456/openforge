@@ -1,7 +1,8 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
-import { Effect, Exit, Scope } from "effect"
+import { SessionRestart } from "@opencode/core/session/execution/restart"
+import { Context, Effect, Exit, Scope } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { serveRoutes } from "./fixture/routes"
@@ -196,6 +197,8 @@ const boot = Effect.fnUntraced(function* (test: Effect.Success<typeof setup>) {
         if (line.includes('"session.text.')) streaming.add(line.match(/"sessionID":"([^"]+)"/)?.[1] ?? "")
   })()
   yield* Effect.addFinalizer(() => Effect.promise(() => feed.cancel().then(() => reading.catch(() => {}))))
+  // As the service does once it serves: the turns the one before left are resumed.
+  yield* Context.get(server.context, SessionRestart.Service).resumeSuspendedSessions
   const send = async (method: string, route: string, body?: unknown) => {
     const response = await server.fetch(`http://opencode.local${route}`, {
       method,
@@ -409,7 +412,7 @@ live("a scheduled prompt is a script's", async (_, s) => {
   await s.send("POST", "/api/experimental/automation", {
     name: "nightly",
     directory,
-    when: { type: "at", at: "in 1 second" },
+    trigger: { type: "at", at: "in 1 second" },
     action: { type: "prompt", prompt: "[plain] check", to: { session } },
   })
   await s.reached(session, 1)

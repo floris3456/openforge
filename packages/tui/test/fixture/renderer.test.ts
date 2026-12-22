@@ -53,6 +53,17 @@ test("a wait that nothing can end any more fails at once and shows the last fram
   await expect(wait).rejects.toThrow(/^Nothing can end the wait for frame predicate any more[^]*the last words/)
 })
 
+const left = { open: undefined as Awaited<ReturnType<typeof createTestRenderer>>["renderer"] | undefined }
+
+test("a test may end with its renderer open, as one that fails before it holds what it has to close", async () => {
+  left.open = (await createTestRenderer({ width: 40, height: 4 })).renderer
+  expect(left.open.isDestroyed).toBe(false)
+})
+
+test("it is closed before the next test", () => {
+  expect(left.open?.isDestroyed).toBe(true)
+})
+
 test("a wait still going at its test's time limit ends there and shows the last frame", async () => {
   const child = Bun.spawn([process.execPath, "test", "./test/fixture/endless-wait.ts"], {
     cwd: path.join(import.meta.dir, "../.."),

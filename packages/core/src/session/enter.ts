@@ -4,7 +4,7 @@ import { Global } from "@opencode/util/global"
 import { Config } from "../config.js"
 import { Git } from "../git.js"
 import { MachineServerAccess } from "../machine/server-access.js"
-import { Effect, Option } from "effect"
+import { Effect, Option, Ref } from "effect"
 import { Environments } from "../environment/environments.js"
 import { Environment } from "../environment/index.js"
 import { EnvironmentPath } from "../environment/path.js"
@@ -24,6 +24,9 @@ import { SessionPlaceProject } from "./place-project.js"
 
 /** How long `enter` waits for a machine that isn't connected to answer. */
 const REACH = "10 seconds"
+
+/** How long `enter` waits for the home's own files to be fetched and checked out. */
+const REFRESH = "30 seconds"
 
 export interface Entered {
   readonly inside: SessionPlace.Inside
@@ -71,7 +74,7 @@ export const check = Effect.fn("SessionEnter.check")(function* (input: {
   if (type !== "directory") return yield* missing
 
   const place = EnvironmentPath.format(machine, target.absolute)
-  const refreshed = yield* refresh(input.home, place)
+  const refreshed = yield* refresh(input.home, machine)
   // Section 5: the folder's CLIProxyPacer project, said in the result only where the service talks to CLIProxyPacer.
   const project = yield* SessionPlaceProject.resolve(machine, target.absolute)
   const endpoint = Option.getOrUndefined(yield* Effect.serviceOption(PacerEndpoint.Service))
@@ -108,33 +111,45 @@ export const left = (home: AbsolutePath, where: SessionPlace.Inside | undefined)
     : `You are already home in ${home}.`
 
 /**
- * Spec section 9: entering the folder a home stands for fetches the home's own files (its instructions and agents)
- * again, when the home is a git checkout of that folder's repository. A fetch that fails leaves them as they were, and
- * says so; undefined when there was nothing to fetch or it went well.
+ * Spec section 9: entering the machine a home's folder is on, whichever folder there (the home's, one in it, another
+ * worktree of it), brings the home's own files (its instructions and agents) to its remote's newest commit, when the
+ * home is a git checkout. Whatever stops that leaves them, and the home's own changes and commits, as they were, and is
+ * said; undefined when there was nothing to fetch or it went well.
  */
-const refresh = Effect.fnUntraced(function* (home: AbsolutePath, place: string) {
+const refresh = Effect.fnUntraced(function* (home: AbsolutePath, machine: Environment.ID) {
   const config = yield* Config.Service
   const global = yield* Global.Service
   const git = yield* Git.Service
-  if (MachineServerAccess.home(yield* config.entries(), global, home)?.place !== place) return undefined
+  if (MachineServerAccess.home(yield* config.entries(), global, home)?.machine !== machine) return undefined
   const repository = yield* git.repo.discover(home)
   if (!repository) return undefined
+  const failed = (step: string) => (why: string) => `Its home's own files ${step} (${why}); they stay as they were.`
+  const unfetched = failed("couldn't be fetched again")
   const branch = yield* git.history.branch(repository)
-  if (!branch) return undefined
+  if (!branch) return unfetched("it is on no branch")
+  const said = yield* Ref.make(unfetched)
   return yield* git.sync.fetchBranch(repository, { branch }).pipe(
-    Effect.andThen(git.sync.checkoutRemoteBranch(repository, { branch })),
+    Effect.andThen(Ref.set(said, failed("were fetched again but couldn't be checked out"))),
+    Effect.andThen(git.sync.fastForward(repository, { branch })),
     Effect.as(undefined),
-    Effect.timeout("30 seconds"),
-    Effect.catch((error) =>
-      Effect.succeed(
-        `Its home's own files couldn't be fetched again (${firstLine(error)}); they stay as they were.`,
-      ),
-    ),
+    Effect.mapError((error) => gitReason(error.message)),
+    Effect.timeoutOrElse({ duration: REFRESH, orElse: () => Effect.fail(`not done within ${REFRESH}`) }),
+    Effect.catch((why) => Ref.get(said).pipe(Effect.map((say) => say(why)))),
   )
 })
 
-const firstLine = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).split("\n").find((line) => line.trim() !== "") ?? "failed"
+/** Git's own reason, on one line: its first error, with the files listed under it, and without its hints. */
+const gitReason = (message: string) => {
+  const lines = message.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("hint:"))
+  const start = Math.max(
+    lines.findIndex((line) => /^(fatal|error):/.test(line)),
+    0,
+  )
+  const rest = lines.slice(start + 1)
+  const end = rest.findIndex((line) => !line.startsWith("\t"))
+  const files = end === -1 ? rest : rest.slice(0, end)
+  return [lines[start] ?? "failed", files.map((line) => line.trim()).join(", ")].filter(Boolean).join(" ")
+}
 
 interface System {
   readonly os?: string

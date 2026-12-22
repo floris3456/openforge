@@ -715,10 +715,22 @@ describe("ShellTool conditional process substitution", () => {
             const location = yield* Location.Service
             yield* saved.add({ projectID: location.project.id, action: "shell", resources: ["wait *"] })
             const marker = path.join(directory.active, "marker")
-            const command = '[[ -n <(printf reached > marker) ]]; wait "$!"'
+            // Bash before 4.4, macOS's own, can't wait for a process substitution by its ID: there the marker may come
+            // just after the command's end.
+            const command = '[[ -n <(printf reached > marker) ]]; wait "$!" || wait'
+            const written = Effect.promise(async () => {
+              const deadline = Date.now() + 5_000
+              const read = () => fs.readFile(marker, "utf8").catch(() => "")
+              while ((await read()) === "" && Date.now() < deadline) await Bun.sleep(10)
+              return read()
+            })
             const result = yield* runPermissionCommand(registry, command, marker, [reply])
             expect(result.requests).toMatchObject([
-              { action: "shell", resources: ["printf reached > marker", 'wait "$!"'], save: ["printf *", "wait *"] },
+              {
+                action: "shell",
+                resources: ["printf reached > marker", 'wait "$!"', "wait"],
+                save: ["printf *", "wait *", "wait *"],
+              },
             ])
             if (reply === "reject") {
               expect(Exit.isFailure(result.exit)).toBe(true)
@@ -729,11 +741,11 @@ describe("ShellTool conditional process substitution", () => {
               _tag: "Success",
               value: { status: "completed", metadata: { exit: 0 } },
             })
-            expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("reached")
+            expect(yield* written).toBe("reached")
             yield* Effect.promise(() => fs.unlink(marker))
             const repeat = yield* runPermissionCommand(registry, command, marker, reply === "always" ? [] : ["reject"])
             expect(repeat.requests).toHaveLength(reply === "always" ? 0 : 1)
-            expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(reply === "always")
+            expect(yield* written).toBe(reply === "always" ? "reached" : "")
           }),
         "bash",
       ))

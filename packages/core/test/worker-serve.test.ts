@@ -475,7 +475,8 @@ describe("worker", () => {
       const file = path.join(tmp.path, `round-${round}.txt`)
       const seen = () =>
         wire.messages.some(is("watched", (message) => message.events.some((event) => event.path === file)))
-      const deadline = Date.now() + 3_000
+      // A lost watch never sees it. A slow one does: 10 s at most in 180 rounds on a host that gave the test almost no CPU.
+      const deadline = Date.now() + 30_000
       while (!seen() && Date.now() < deadline) {
         await fs.writeFile(file, String(Date.now()))
         await Bun.sleep(20)
@@ -788,7 +789,11 @@ describe("a worker taking up an earlier release's commands", () => {
   // every machine of it shared.
   test("looks through the same machine's daemon and the service's shared one, never another machine's", async () => {
     await inFolder(async () => {
-      const mine = await earlier(WorkerPaths.files("1.0.0", SERVICE, "box").socket, ["sh", "-c", "printf mine; sleep 30"])
+      const mine = await earlier(WorkerPaths.files("1.0.0", SERVICE, "box").socket, [
+        "sh",
+        "-c",
+        "printf mine; sleep 30",
+      ])
       const shared = await earlier(WorkerPaths.files("0.9.0", SERVICE).socket, ["sh", "-c", "printf shared; sleep 30"])
       const alias = await earlier(WorkerPaths.files("1.0.0", SERVICE, "alias").socket, [
         "sh",

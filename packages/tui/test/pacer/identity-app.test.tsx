@@ -70,7 +70,7 @@ async function app(identities: boolean) {
     },
   })
   await setup.ready
-  await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply"), { maxPasses: 200 })
+  await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply"))
   // The features are read once CPP's status says it is set up.
   await until(() => fake.calls.some((call) => call.path === "features"), 5_000)
   /** Types `keys` into the composer as a terminal hands them over, in one piece. */
@@ -83,24 +83,20 @@ test("/identity <session id> and /identity new link the chat, and /identity alon
   const { setup, read, links } = await app(true)
   await using _ = setup
   read("/ident")
-  await setup.waitForFrame((frame) => frame.includes("Link agent identity"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Link agent identity"))
   read("ity ses_other\r")
   await until(() => links().length === 1, 5_000)
   expect(links()).toEqual([{ session: "ses_other" }])
-  await setup.waitForFrame((frame) => frame.includes("This chat is now floris's lead (Agent badges plan)"), {
-    maxPasses: 100,
-  })
+  await setup.waitForFrame((frame) => frame.includes("This chat is now floris's lead (Agent badges plan)"))
   read("/identity new\r")
   await until(() => links().length === 2, 5_000)
   expect(links()[1]).toEqual({ new: true })
   // As /rename: Enter on the popup's /identity puts it in the composer for an argument, and Enter again runs it.
   read("/identity\r")
-  await setup.waitForFrame((frame) => frame.includes("/identity "), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("/identity "))
   read("\r")
-  await setup.waitForFrame((frame) => frame.includes("Link this chat to an agent's identity"), { maxPasses: 100 })
-  await setup.waitForFrame((frame) => frame.includes("floris's lead") && frame.includes("active 3 min ago"), {
-    maxPasses: 100,
-  })
+  await setup.waitForFrame((frame) => frame.includes("Link this chat to an agent's identity"))
+  await setup.waitForFrame((frame) => frame.includes("floris's lead") && frame.includes("active 3 min ago"))
 })
 
 test("against a CLIProxyPacer without identities there is no /identity", async () => {
@@ -108,12 +104,10 @@ test("against a CLIProxyPacer without identities there is no /identity", async (
   await using _ = setup
   // The popup lists /rename, beside which /identity would be.
   read("/rena")
-  await setup.waitForFrame((frame) => frame.includes("Rename session"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Rename session"))
   for (let i = 0; i < 4; i++) setup.mockInput.pressBackspace()
   read("ident")
-  await setup.waitForFrame((frame) => frame.includes("/ident") && !frame.includes("Rename session"), {
-    maxPasses: 100,
-  })
+  await setup.waitForFrame((frame) => frame.includes("/ident") && !frame.includes("Rename session"))
   expect(setup.captureCharFrame()).not.toContain("Link agent identity")
   expect(links()).toEqual([])
   expect(fake.calls.some((call) => call.path.endsWith("/identities"))).toBe(false)

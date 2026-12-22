@@ -2,52 +2,130 @@
 // the database's own `migration` journal with SQLite directly instead of asking Core for its migrations.
 
 import type { Database } from "bun:sqlite"
-import { Effect, FileSystem, Option } from "effect"
+import { Deferred, Effect, Exit, FileSystem, Option, Queue, type Scope } from "effect"
 import path from "node:path"
 import { errorMessage } from "../util/error"
-import type { Reply, Request } from "./database-worker"
+import type { Copied, Finished, Go, Options, Reply, Request } from "./database-worker"
 import { UpgradeError } from "./release"
 
-/** Writes a consistent copy of `database` to `target` with SQLite's `VACUUM INTO`. False when there is no database. */
-export const copy = Effect.fn("upgrade.database.copy")(function* (database: string, target: string) {
-  const fs = yield* FileSystem.FileSystem
-  if (!(yield* fs.exists(database))) return false
-  const temporary = `${target}.partial`
-  yield* fs.makeDirectory(path.dirname(target), { recursive: true })
-  yield* remove(temporary)
-  // A failed copy is removed too: it can be nearly as large as the database.
-  yield* Effect.gen(function* () {
-    yield* inWorker(database, "VACUUM INTO ?", [temporary])
-    // A copy in rollback-journal mode can be read later without creating -wal and -shm files beside it.
-    yield* inWorker(temporary, "PRAGMA journal_mode = DELETE")
-  }).pipe(Effect.tapError(() => remove(temporary).pipe(Effect.ignore)))
-  yield* fs.rename(temporary, target)
-  return true
-})
+const sidecars = ["-wal", "-shm", "-journal"]
+
+/** The first part of a copy (see `prepare`), and `finish`, its second. */
+export type Prepared = Copied & {
+  readonly finish: Effect.Effect<Finished, UpgradeError, FileSystem.FileSystem | Scope.Scope>
+}
 
 /**
- * openforge (spec pictures-files): puts the `copy` just made in place of `database` when it is less than half its size,
- * so the pages rows let go of, such as the pictures that moved to files, go back to the disk. Every process using the
- * database must have stopped. The sizes before and after, or undefined when the database stays as it is.
+ * Copies `database` to `target` while the service still runs and writes to it; undefined when there is no database.
+ * `finish`, once the service has stopped, adds what was written meanwhile and puts the copy at `target`: it then holds
+ * exactly what the service left. Its time follows what was written meanwhile, not the database's size
+ * (see database-worker.ts). The scope's end drops a copy that was not finished.
  */
-export const shrink = Effect.fn("upgrade.database.shrink")(function* (copy: string, database: string) {
+export const prepare = Effect.fn("upgrade.database.prepare")(function* (
+  database: string,
+  target: string,
+  options: Options = {},
+) {
   const fs = yield* FileSystem.FileSystem
-  const from = Number((yield* fs.stat(database)).size)
-  const to = Number((yield* fs.stat(copy)).size)
-  if (to * 2 >= from) return undefined
-  yield* restore(copy, database)
-  return { from, to }
+  if (!(yield* fs.exists(database))) return undefined
+  const partial = `${target}.partial`
+  yield* fs.makeDirectory(path.dirname(target), { recursive: true })
+  yield* remove(partial)
+  // What a switch that was cut off left, removed here, while no chat waits for it.
+  yield* Effect.forEach([target, database], (file) => discard(`${file}.replaced`))
+  // A copy can be as large as the database, so one that isn't finished never stays.
+  yield* Effect.addFinalizer(() => remove(partial).pipe(Effect.ignore))
+  const job = yield* start({ type: "copy", from: database, to: partial, ...options })
+  const copied = yield* job.reply("copied")
+  return {
+    cloned: copied.cloned,
+    bytes: copied.bytes,
+    finish: Effect.gen(function* () {
+      job.post("finish")
+      const finished = yield* job.reply("finished")
+      yield* job.reply("done")
+      yield* replace(partial, target).pipe(
+        Effect.mapError((cause) => new UpgradeError({ reason: `could not keep the copy ${target}: ${cause.message}` })),
+      )
+      return { log: finished.log, mostlyFree: finished.mostlyFree }
+    }),
+  } satisfies Prepared
 })
 
-/** Puts `source` in place of `database`. Every process using the database must have stopped. */
-export const restore = Effect.fn("upgrade.database.restore")(function* (source: string, database: string) {
+/** `prepare` and its `finish` at once, for a database no service uses. False when there is no database. */
+export const copy = (database: string, target: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const prepared = yield* prepare(database, target)
+      if (prepared) yield* prepared.finish
+      return prepared !== undefined
+    }),
+  )
+
+/**
+ * openforge (spec pictures-files): replaces a database whose pages are mostly free with a compact one, so the pages rows
+ * let go of, such as the pictures that moved to files, go back to the disk. Every process using the database must have
+ * stopped. The sizes before and after.
+ */
+export const shrink = Effect.fn("upgrade.database.shrink")(function* (database: string) {
   const fs = yield* FileSystem.FileSystem
-  const temporary = `${database}.restore`
-  yield* fs.copyFile(source, temporary)
-  // The sidecars belong to the database being replaced; SQLite would replay its WAL onto the restored file.
-  yield* Effect.forEach(["-wal", "-shm", "-journal"], (suffix) => fs.remove(database + suffix, { force: true }))
-  yield* fs.rename(temporary, database)
+  const compact = `${database}.restore`
+  const from = Number((yield* fs.stat(database)).size)
+  yield* remove(compact)
+  yield* run({ type: "statement", file: database, sql: "VACUUM INTO ?", params: [compact] }).pipe(
+    Effect.tapError(() => remove(compact).pipe(Effect.ignore)),
+  )
+  yield* use(compact, database)
+  return { from, to: Number((yield* fs.stat(database)).size) }
 })
+
+/** Copies `source`, a finished copy, next to `database`, for `use`. */
+export const stage = Effect.fn("upgrade.database.stage")(function* (
+  source: string,
+  database: string,
+  options: Options = {},
+) {
+  const staged = `${database}.restore`
+  yield* remove(staged)
+  yield* Effect.addFinalizer(() => remove(staged).pipe(Effect.ignore))
+  yield* run({ type: "file", from: source, to: staged, ...options })
+  return staged
+})
+
+/** Puts the finished copy `source` in place of `database`. Every process using the database must have stopped. */
+export const use = Effect.fn("upgrade.database.use")(function* (source: string, database: string) {
+  const fs = yield* FileSystem.FileSystem
+  // The sidecars belong to the database being replaced; SQLite would replay its WAL onto the new file.
+  yield* Effect.forEach(sidecars, (suffix) => fs.remove(database + suffix, { force: true }))
+  yield* replace(source, database)
+})
+
+/** Puts the copy `source` in place of `database` and keeps the copy: `stage` and `use` at once. */
+export const restore = (source: string, database: string) =>
+  Effect.scoped(stage(source, database).pipe(Effect.flatMap((staged) => use(staged, database))))
+
+/**
+ * Puts the copy `source` itself in place of `database`, at once and without needing space: for a rollback, whose release
+ * makes a new copy when it is left again.
+ */
+export const putBack = (source: string, database: string) =>
+  // Only a database on another file system than the releases can't take the file itself.
+  use(source, database).pipe(Effect.catch(() => Effect.scoped(restore(source, database))))
+
+// The file that was at `target` goes at the end of the scope, in steps: removing gigabytes at once would hold up both
+// this step and, later, the running service.
+const replace = Effect.fnUntraced(function* (source: string, target: string) {
+  const fs = yield* FileSystem.FileSystem
+  const old = `${target}.replaced`
+  yield* fs.remove(old, { force: true })
+  // A file system without hard links just drops it.
+  yield* fs.link(target, old).pipe(Effect.ignore)
+  yield* Effect.addFinalizer(() => discard(old))
+  yield* fs.rename(source, target)
+})
+
+/** Removes `file`, a copy or a database that is no longer needed, in steps that don't hold up the running service. */
+export const discard = (file: string) => run({ type: "discard", file }).pipe(Effect.ignore)
 
 /**
  * Deletes `database` and its sidecars: for a rollback to a release that ran before any database existed, and for what a
@@ -55,7 +133,7 @@ export const restore = Effect.fn("upgrade.database.restore")(function* (source: 
  */
 export const remove = Effect.fn("upgrade.database.remove")(function* (database: string) {
   const fs = yield* FileSystem.FileSystem
-  yield* Effect.forEach(["", "-wal", "-shm", "-journal"], (suffix) => fs.remove(database + suffix, { force: true }))
+  yield* Effect.forEach(["", ...sidecars], (suffix) => fs.remove(database + suffix, { force: true }))
 })
 
 /** The ids recorded in the database's `migration` journal; undefined when the file does not exist. */
@@ -71,6 +149,12 @@ export const migrations = Effect.fn("upgrade.database.migrations")(function* (da
       .map((row) => row.id)
   })
 })
+
+/** A size in words, for the upgrade log and messages. */
+export function amount(bytes: number) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
+  return `${Math.round(bytes / 1e6)} MB`
+}
 
 /** When the copy at `file` was made, or undefined when there is none. */
 export const madeAt = Effect.fn("upgrade.database.made-at")(function* (file: string) {
@@ -91,25 +175,49 @@ function sqlite<A>(file: string, use: (db: Database) => A) {
   })
 }
 
-// A copy's statements run on a thread of their own: VACUUM INTO takes about 6 s per GB, and on this thread it would
-// stop the switch lock's heartbeat, so that other processes took the lock as stale and switched in the middle.
-function inWorker(file: string, sql: string, params: ReadonlyArray<string> = []) {
-  return Effect.tryPromise({
-    try: async () => {
-      const { Worker } = await import("node:worker_threads")
-      const worker = new Worker(new URL("./database-worker.js", import.meta.url), {
-        workerData: { file, sql, params } satisfies Request,
-      })
-      await new Promise<void>((resolve, reject) => {
-        worker.once("message", (reply: Reply) =>
-          reply.error === undefined ? resolve() : reject(new Error(reply.error)),
-        )
-        worker.once("error", reject)
-        worker.once("exit", (code) => reject(new Error(`its worker exited with code ${code}`)))
-      }).finally(() => worker.terminate())
-    },
-    catch: (cause) => new UpgradeError({ reason: `could not use the database ${file}: ${errorMessage(cause)}` }),
-  })
+/** Runs `request` on a thread of its own (database-worker.ts) until it is done. */
+function run(request: Request) {
+  return Effect.scoped(start(request).pipe(Effect.flatMap((job) => job.reply("done"))))
 }
+
+// Starts `request` on its thread. The scope's end drops what still runs and waits until the thread has closed its
+// connections: SQLite would keep the locks of one that was cut off.
+const start = Effect.fnUntraced(function* (request: Request) {
+  const file = request.type === "copy" || request.type === "file" ? request.from : request.file
+  const failed = (cause: unknown) =>
+    new UpgradeError({ reason: `could not use the database ${file}: ${errorMessage(cause)}` })
+  const { Worker } = yield* Effect.promise(() => import("node:worker_threads"))
+  const replies = yield* Queue.unbounded<Reply>()
+  const ended = yield* Deferred.make<void>()
+  const worker = yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        const worker = new Worker(new URL("./database-worker.js", import.meta.url), { workerData: request })
+        const over = (error: string) => {
+          Queue.offerUnsafe(replies, { type: "failed", error })
+          Deferred.doneUnsafe(ended, Exit.void)
+        }
+        worker.on("message", (reply: Reply) => Queue.offerUnsafe(replies, reply))
+        worker.once("error", (error) => over(errorMessage(error)))
+        worker.once("exit", (code) => over(`its worker exited with code ${code}`))
+        return worker
+      },
+      catch: failed,
+    }),
+    (worker) => Effect.sync(() => worker.postMessage("drop" satisfies Go)).pipe(Effect.andThen(Deferred.await(ended))),
+  )
+  return {
+    post: (go: Go) => worker.postMessage(go),
+    /** Its next reply, which must be `type`. */
+    reply: <Type extends Reply["type"]>(type: Type) =>
+      Queue.take(replies).pipe(
+        Effect.flatMap((reply) => {
+          if (reply.type === type) return Effect.succeed(reply as Extract<Reply, { type: Type }>)
+          if (reply.type !== "failed") return Effect.fail(failed(`its worker replied ${reply.type}`))
+          return Effect.fail(reply.full ? new UpgradeError({ reason: reply.error }) : failed(reply.error))
+        }),
+      ),
+  }
+})
 
 export * as ReleaseDatabase from "./database"

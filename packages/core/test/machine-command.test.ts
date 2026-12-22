@@ -518,6 +518,7 @@ describe("machine command", () => {
         expect(log.of("machine watch lost")[0]).toContain("Warn")
         seen.length = 0
         // What changed while nothing watched can't be told one by one: the reader is told the folder itself changed.
+        yield* until(() => log.of("machine watch back").length > 0)
         yield* until(() => seen.includes(target))
         expect(log.of("machine watch back")).toHaveLength(1)
         yield* live("after.txt")
@@ -541,7 +542,7 @@ describe("machine command", () => {
           folder(target),
           (events) => void seen.push(...events.map((e) => e.path)),
         )
-        yield* Effect.sleep("300 millis")
+        yield* until(() => log.of("machine watch can't start").length > 0)
         yield* Effect.promise(() => fs.mkdir(target))
         yield* until(() => seen.includes(target))
         expect(log.of("machine watch").filter((line) => line.includes("Warn"))).toEqual([])
@@ -638,7 +639,11 @@ describe("machine command", () => {
             yield* machine.command.watch(
               machine.id,
               folder(target),
-              () => void told.push({ reader, at: performance.now() }),
+              // The look itself: macOS also tells of single changes from just before a watch began.
+              (events) => {
+                if (events.some((event) => event.type === "update" && event.path === target))
+                  told.push({ reader, at: performance.now() })
+              },
               `reader ${reader}`,
             )
           }

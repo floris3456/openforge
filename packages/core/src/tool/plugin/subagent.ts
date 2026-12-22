@@ -7,6 +7,7 @@ import { Effect, Option, Predicate, Schema } from "effect"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
 import { SessionContinuity } from "../../continuity.js"
+import { SessionArrivals } from "../../session/arrivals.js"
 import { Job } from "../../job.js"
 import { MemoryHeld } from "../../memory/held.js"
 import { MemoryTask } from "../../memory/task.js"
@@ -27,10 +28,16 @@ import { ToolRefusal } from "../refusal.js"
 
 export const name = "subagent"
 
-const backgroundResult = (sessionID: SessionSchema.ID) => ({
+const backgroundResult = (sessionID: SessionSchema.ID, moved = false, busy?: string) => ({
   sessionID,
   status: "running" as const,
   output: [
+    ...(moved
+      ? [
+          `This call moved to the background. ${SessionArrivals.MOVED} The subagent goes on: don't start it again. Its answer to this call will reach you as a message, marked for you or not.`,
+        ]
+      : []),
+    ...(busy === undefined ? [] : [busy]),
     `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it fails, is stopped by the person, or sends you a reply marked for you (done, blocked, a decision or a question); its other replies stay in its own chat.`,
     "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
     "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
@@ -102,6 +109,7 @@ export const Plugin = {
     const tasks = yield* MemoryTask.Service
     const ended = yield* SubagentEnded.Service
     const continuity = yield* SessionContinuity.Service
+    const arrivals = yield* SessionArrivals.Service
     const held = yield* MemoryHeld.Service
     const catalogs = yield* PacerModels.Service
     const caps = yield* SubagentCaps.Service
@@ -116,8 +124,14 @@ export const Plugin = {
     ) {
       const child = recovery.childSessionID
       yield* subagents.start(recovery, { background: false, rerun })
-      const result = yield* continuity
-        .wait(callID, jobs.block({ id: child, sessionID }), { childSessionID: child, agent: recovery.agent })
+      const result = yield* arrivals
+        .during(
+          sessionID,
+          continuity.wait(callID, jobs.block({ id: child, sessionID }), {
+            childSessionID: child,
+            agent: recovery.agent,
+          }),
+        )
         .pipe(
           Effect.onInterrupt(() =>
             continuity.stopping()
@@ -126,7 +140,7 @@ export const Plugin = {
           ),
         )
       // Backgrounded while it waited (or already running in the background): its report arrives as a message.
-      if (result?.type === "backgrounded") return backgroundResult(child)
+      if (result?.type === "backgrounded") return backgroundResult(child, result.info.movedBy === "message")
       // The stop interrupted the child first; the next process waits for it again.
       if (result?.info.status === "running") return yield* Effect.interrupt
       // Failure surfaces keep the sessionID visible so the model can continue the child.
@@ -353,7 +367,7 @@ export const Plugin = {
               }
               if (input.background !== true) return yield* follow(recovery, context.sessionID, context.id)
               yield* subagents.start(recovery)
-              return backgroundResult(child.id)
+              return backgroundResult(child.id, false, running ? yield* arrivals.holding(child.id) : undefined)
             }).pipe(
               Effect.ensuring(Effect.suspend(() => caps.release(place.slot))),
               Effect.map((output) => ({

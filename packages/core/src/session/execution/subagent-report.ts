@@ -194,8 +194,10 @@ export const make = (deps: Deps) => {
         : undefined
     const reply = last ? SubagentReply.parse(SubagentCompletion.raw(last)).kind : undefined
     const gated = deps.inProject?.(sessionID) ?? true
+    const awaited = jobState.mode === "background" && jobState.recovery.awaited === true
     const withheld =
       gated &&
+      !awaited &&
       !SubagentReply.delivered({
         outcome: outcome.type,
         stopped: outcome.type === "interrupted" && outcome.parent === true,

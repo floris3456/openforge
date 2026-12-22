@@ -3376,6 +3376,7 @@ export type ConfigEntry =
           compaction_jobs?: boolean
           sqlite_fts?: boolean
           session_move?: boolean
+          message_moves?: boolean
           browser_stream_tunnel?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean

@@ -30,6 +30,7 @@ import { Agent } from "@opencode/core/agent"
 import { Automation } from "@opencode/schema/automation"
 import { Job } from "@opencode/core/job"
 import { Session } from "@opencode/core/session"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
@@ -151,6 +152,7 @@ const shellPluginSupervisor = makeLocationNode({
     Permission.node,
     Session.node,
     Job.node,
+    SessionArrivals.node,
     Location.node,
     Shell.node,
     ShellSelect.node,
@@ -1394,6 +1396,7 @@ describe("ShellTool", () => {
             Permission.node,
             Session.node,
             Job.node,
+            SessionArrivals.node,
             Location.node,
             Shell.node,
             ShellSelect.node,

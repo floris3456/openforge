@@ -27649,6 +27649,9 @@
               "session_move": {
                 "type": "boolean"
               },
+              "message_moves": {
+                "type": "boolean"
+              },
               "browser_stream_tunnel": {
                 "type": "boolean"
               },

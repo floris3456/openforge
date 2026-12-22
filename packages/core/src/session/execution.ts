@@ -12,6 +12,7 @@ import { Job } from "../job.js"
 import { Instance } from "../instance/service.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionEvent } from "./event.js"
+import { SessionArrivals } from "./arrivals.js"
 import { SessionInbox } from "./inbox.js"
 import { SubagentReport } from "./execution/subagent-report.js"
 import { SubagentProject } from "./execution/subagent-project.js"
@@ -81,6 +82,8 @@ export const layer = Layer.effect(
     const scope = yield* Effect.scope
     const db = (yield* Database.Service).db
     const continuity = yield* SessionContinuity.Service
+    // openforge: optional, so a host without it keeps a script's wait until the script ends or its limit comes.
+    const arrivals = Option.getOrUndefined(yield* Effect.serviceOption(SessionArrivals.Service))
     // openforge: optional, so a host without it reports a child's answer as it is.
     const subagentEnded = yield* Effect.serviceOption(SubagentEnded.Service)
     // openforge: optional, so a host without it takes every chat as in a project (`SubagentReport.Deps.inProject`).
@@ -111,7 +114,7 @@ export const layer = Layer.effect(
     } = {}
     const wake = (sessionID: SessionSchema.ID) =>
       Effect.suspend(() => (holder.coordinator ? holder.coordinator.wake(sessionID) : Effect.void))
-    const background = CodeModeJob.make(jobs, SessionSynthetic.make(store, inbox, wake), scope)
+    const background = CodeModeJob.make(jobs, SessionSynthetic.make(store, inbox, wake), scope, arrivals)
     const draining = Effect.suspend<ReadonlySet<SessionSchema.ID>, never, never>(() =>
       holder.coordinator ? holder.coordinator.draining : Effect.succeed(new Set<SessionSchema.ID>()),
     )
@@ -270,6 +273,7 @@ export const node = makeGlobalNode({
     Database.node,
     Job.node,
     SessionInbox.node,
+    SessionArrivals.node,
     SessionContinuity.node,
     SubagentEnded.node,
     SubagentProject.node,

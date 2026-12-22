@@ -128,6 +128,13 @@ export const variant = (entry: ImageFit.Model | undefined) => (entry === undefin
 const NOT_HERE =
   "image.show works only in chats whose model has optimized images (Settings › Session › Optimize images); this chat's model has none."
 
+// What a call names is used or refused, never left out.
+const ONE_PICTURE = "Name one picture: an image of this chat by id, or a review item by task and item."
+const ITEM_ZOOM =
+  "A review item is shown whole: image.show({ task, item }) first, then zoom into it by the number on its line, image.show({ id, zoom })."
+const NO_TASK = "item and compare name a review item with its task: image.show({ task, item })."
+const NO_IMAGE = "A zoom needs the image's number: image.show({ id, zoom }). image.show({}) lists the images."
+
 // A zoom's name, which its line shows and a zoom of it is refused by; before spec image-zoom, `region W×H of image N`.
 const ZOOMED = /^zoom of image (\d+), x (\d+)–(\d+) y (\d+)–(\d+)$/
 const ZOOMED_BEFORE = /^region \d+×\d+ of image (\d+)$/
@@ -252,8 +259,14 @@ export const Plugin = {
             Effect.gen(function* () {
               const chat = yield* ImageBank.Current
               if (!chat) return yield* failure(NOT_HERE)
-              if (review && "task" in input && input.task !== undefined)
-                return yield* reviewItem(chat, context.sessionID, { ...input, task: input.task })
+              const named: typeof ReviewInput.Type = input
+              if (review && named.task !== undefined) {
+                if (named.id !== undefined) return yield* failure(ONE_PICTURE)
+                if (named.zoom !== undefined) return yield* failure(ITEM_ZOOM)
+                return yield* reviewItem(chat, context.sessionID, { ...named, task: named.task })
+              }
+              if (review && (named.item !== undefined || named.compare === true)) return yield* failure(NO_TASK)
+              if (input.id === undefined && input.zoom !== undefined) return yield* failure(NO_IMAGE)
               if (input.id === undefined) {
                 const images = yield* ImageBank.list(chat.db, chat.sessionID)
                 return {

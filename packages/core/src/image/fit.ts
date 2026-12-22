@@ -1,5 +1,6 @@
 export * as ImageFit from "./fit.js"
 
+import { claudeVersion } from "@opencode/ai/protocols/claude-model"
 import type { SessionRunnerModel } from "../session/runner/model.js"
 import { ImageRuler } from "./ruler.js"
 
@@ -136,14 +137,14 @@ const newest = (id: string) => {
     .at(-1)?.entry
 }
 
-// `claude-opus-5-6` or `claude-opus-5.6`, then what a name may carry after it: a date (`-20261001`, never read as a
-// version), `[1m]`, `(high)`. Any other ending (`-fast`, Vertex's `@…`) or a Bedrock name (`anthropic.claude-…`), whose
-// requests carry less, is no version of the family.
-const VERSIONED = /^(?<family>.+?)-(?<major>\d{1,2})(?:[.-](?<minor>\d{1,2}))?(?:-\d{8})?(?:\[[^\]]*\])?(?:\([^)]*\))?$/
+// What may follow the version: a date (`-20261001`), `[1m]`, `(high)`. Any other ending (`-fast`, Vertex's `@…`) or a
+// Bedrock name (`anthropic.claude-…`), whose requests carry less, is no version of the family; nor is a date alone.
+const ENDING = /^(?:-\d{8})?(?:\[[^\]]*\])?(?:\([^)]*\))?$/
 
 const versionOf = (id: string) => {
-  const match = VERSIONED.exec(id)?.groups
-  return match && { family: match.family, version: Number(match.major) * 100 + Number(match.minor ?? 0) }
+  const version = id.startsWith("claude-") ? claudeVersion(id) : undefined
+  if (!version || version.major > 99 || !ENDING.test(version.ending)) return undefined
+  return { family: version.family, version: version.major * 100 + version.minor }
 }
 
 /**

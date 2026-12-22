@@ -8,6 +8,20 @@ export class LocationNotFoundError extends Schema.TaggedError<LocationNotFoundEr
   { httpApiStatus: 404 },
 ) {}
 
+/** openforge: the folder may be there, but can't be opened now: its machine can't be reached, or it can't be read. */
+export class LocationUnavailableError extends Schema.TaggedError<LocationUnavailableError>()(
+  "LocationUnavailableError",
+  {
+    location: Location.PublicRef,
+    message: Schema.String,
+    /** Why, in plain words. */
+    reason: Schema.String,
+    /** The machine that can't be reached, when that is why. */
+    machine: Schema.optional(Schema.String),
+  },
+  { httpApiStatus: 503 },
+) {}
+
 export class InvalidRequestError extends Schema.TaggedError<InvalidRequestError>()(
   "InvalidRequestError",
   {

@@ -61,9 +61,13 @@ export const Plugin = {
     const caller = (sessionID: SessionSchema.ID) =>
       Effect.gen(function* () {
         const session = yield* sessions.get(sessionID)
-        const on = yield* automations
-          .enabled(session.location.directory)
-          .pipe(Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(false)))
+        const on = yield* automations.enabled(session.location.directory).pipe(
+          Effect.catchTags({
+            "FileSystem.DirectoryNotFoundError": () => Effect.succeed(false),
+            // Automations aren't off in a folder that can't be opened now.
+            "Location.UnavailableError": () => Effect.succeed(true),
+          }),
+        )
         if (!on) return yield* new Automation.DisabledError()
         return session
       })

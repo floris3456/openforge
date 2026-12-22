@@ -171,12 +171,13 @@ const layer = Layer.effect(
       .from(MachineTable)
       .all()
       .pipe(Effect.orDie)
-    // One instance per known id for the life of the process: its running processes must survive reconnects.
-    const instances = new Map<Environment.ID, Machine.Interface>(rows.map((row) => [row.id, Machine.make(row.id)]))
     // Keys are the one durable part of pairing, read here and written by `join`, so `identify` answers from memory.
     const keys = new Map<Environment.ID, string>(
       rows.flatMap((row) => (row.key === null ? [] : [[row.id, row.key] as const])),
     )
+    const make = (id: Environment.ID) => Machine.make(id, () => keys.has(id))
+    // One instance per known id for the life of the process: its running processes must survive reconnects.
+    const instances = new Map<Environment.ID, Machine.Interface>(rows.map((row) => [row.id, make(row.id)]))
     // Pending invitations live in KV, not memory: a Durable Object evicted or a server restarted between printing a
     // join string and receiving its worker must still honour it. One entry per name, holding only the secret's hash.
     // This lock serializes inviting, redeeming, and removing one name's entry; `locks` still serializes the pairing
@@ -296,7 +297,7 @@ const layer = Layer.effect(
               .get()
               .pipe(Effect.orDie)
             // A row another process wrote is still a known machine, so it is taken into memory either way.
-            instances.set(id, Machine.make(id))
+            instances.set(id, make(id))
             if (!inserted) return yield* new AlreadyExists({ machine: id })
           }).pipe(Effect.uninterruptible),
         )

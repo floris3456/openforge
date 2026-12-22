@@ -20,7 +20,9 @@ import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
 import { useClient } from "../../context/client"
-import { parsePlacePath, useCommandLocation, usePlace } from "../place"
+import { parsePlacePath, placePath, useCommandLocation, usePlace } from "../place"
+import { useReach } from "../reach"
+import { ReachNotice } from "../reach-notice"
 import { useRoute } from "../../context/route"
 import { usePromptRef } from "../../context/prompt"
 import { useSessionTabs } from "../../context/session-tabs"
@@ -303,6 +305,16 @@ export function Prompt(props: PromptProps) {
     const pending = args.entering()
     return pending ? parsePlacePath(pending) : undefined
   }
+  // The folder on a machine this composer is for: the one the chat is inside or enters with its first message, or the
+  // one the next chat will enter.
+  const remote = createMemo(() => {
+    if (!props.sessionID) return args.entering()
+    const value = entered()
+    if (value) return placePath(value)
+    const joining = args.joining()
+    return joining?.sessionID === props.sessionID ? joining.folder : undefined
+  })
+  const reached = useReach(remote, () => entered()?.reason)
   const commandLocation = useCommandLocation(
     () => props.sessionID,
     () => currentLocation.ref,
@@ -1247,6 +1259,7 @@ export function Prompt(props: PromptProps) {
       return false
     }
     const trimmed = store.prompt.text.trim()
+    if (!trimmed && store.mode !== "shell" && delivery === "steer" && reached.retry() && !props.sessionID) return true
     if (!trimmed && (!props.sessionID || store.mode === "shell" || delivery === "queue"))
       return delivery === "steer" ? (await props.onEmptySubmit?.()) === true : false
     const exitWord = trimmed === "exit" || trimmed === "quit" || trimmed === ":q"
@@ -1393,12 +1406,24 @@ export function Prompt(props: PromptProps) {
           // A folder named before the chat started (`openforge devbox:/path`, or /enter at the home view): the chat
           // enters it with the first message, which is read inside, and answers both at once.
           if (entering !== undefined) {
-            await client.api.experimental.session
-              .enter({ sessionID: created.id, folder: entering, resume: false, sender })
+            args.setJoining({ sessionID: created.id, folder: entering })
+            // The folder is asked for first: that waits for a machine slow to connect, which `enter` gives 10 seconds,
+            // and one that is down answers at once.
+            await client.api.location
+              .get({ location: { directory: entering } })
+              .then(() =>
+                client.api.experimental.session.enter({
+                  sessionID: created.id,
+                  folder: entering,
+                  resume: false,
+                  sender,
+                }),
+              )
               .catch((error) => {
                 args.restoreEnter(entering)
                 throw new Error(`Couldn't enter ${entering}: ${errorMessage(error)}`, { cause: error })
               })
+              .finally(() => args.setJoining((value) => (value?.sessionID === created.id ? undefined : value)))
           }
         }),
         recover: (error) => {
@@ -1835,6 +1860,7 @@ export function Prompt(props: PromptProps) {
   return (
     <>
       <box ref={(r: BoxRenderable) => (anchor = r)} visible={props.visible !== false} width="100%">
+        <ReachNotice folder={remote()} reach={reached.reach()} trying={reached.trying()} />
         <box
           width="100%"
           border={["left"]}

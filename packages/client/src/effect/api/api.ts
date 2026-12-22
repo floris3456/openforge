@@ -2699,6 +2699,12 @@ export type ExperimentalServiceStatusOutput = {
 }
 export type ExperimentalServiceStatusOperation<E = never> = () => Effect.Effect<ExperimentalServiceStatusOutput, E>
 
+export type ExperimentalServiceEnvironmentOutput = { readonly variables: { readonly [x: string]: string } }
+export type ExperimentalServiceEnvironmentOperation<E = never> = () => Effect.Effect<
+  ExperimentalServiceEnvironmentOutput,
+  E
+>
+
 export type ExperimentalServicePauseInput = {
   readonly timeout?: number | undefined
   readonly version?: string | undefined
@@ -3200,6 +3206,12 @@ export type ExperimentalMachineCommandOperation<E = never> = (
   input: ExperimentalMachineCommandInput,
 ) => Effect.Effect<ExperimentalMachineCommandOutput, E>
 
+export type ExperimentalMachineWorkerInput = { readonly name: string; readonly service: string }
+export type ExperimentalMachineWorkerOutput = { readonly instance: string }
+export type ExperimentalMachineWorkerOperation<E = never> = (
+  input: ExperimentalMachineWorkerInput,
+) => Effect.Effect<ExperimentalMachineWorkerOutput, E>
+
 export type ExperimentalMachineRemoveInput = { readonly name: string }
 export type ExperimentalMachineRemoveOutput = void
 export type ExperimentalMachineRemoveOperation<E = never> = (
@@ -3372,6 +3384,7 @@ export interface ExperimentalApi<E = never> {
   readonly job: { readonly list: ExperimentalJobListOperation<E>; readonly cancel: ExperimentalJobCancelOperation<E> }
   readonly service: {
     readonly status: ExperimentalServiceStatusOperation<E>
+    readonly environment: ExperimentalServiceEnvironmentOperation<E>
     readonly pause: ExperimentalServicePauseOperation<E>
     readonly resume: ExperimentalServiceResumeOperation<E>
   }
@@ -3424,6 +3437,7 @@ export interface ExperimentalApi<E = never> {
     readonly list: ExperimentalMachineListOperation<E>
     readonly add: ExperimentalMachineAddOperation<E>
     readonly command: ExperimentalMachineCommandOperation<E>
+    readonly worker: ExperimentalMachineWorkerOperation<E>
     readonly remove: ExperimentalMachineRemoveOperation<E>
   }
   readonly push: {

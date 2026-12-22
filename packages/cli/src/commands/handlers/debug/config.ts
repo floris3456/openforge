@@ -11,9 +11,10 @@ import { here } from "../../../util/here"
 export default Runtime.handler(
   Commands.commands.debug.commands.config,
   Effect.fn("cli.debug.config")(function* () {
-    const { endpoint } = yield* ServerConnection.resolve()
-    const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-    const entries = yield* Effect.promise(() => client.config.get({ location: { directory: here() } }))
+    const server = yield* ServerConnection.resolve()
+    const client = OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) })
+    const directory = yield* here(server)
+    const entries = yield* Effect.promise(() => client.config.get({ location: { directory } }))
     process.stdout.write(JSON.stringify(redactConfig(entries), null, 2) + EOL)
   }),
 )

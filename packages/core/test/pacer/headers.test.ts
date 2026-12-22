@@ -22,6 +22,14 @@ describe("PacerHeaders", () => {
       "X-Pacer-Session": chat,
       "X-Pacer-Compact": "before-cold",
     })
+    // A chat that keeps its start until a compaction asks CPP to keep its own parts of it too.
+    for (const [auto, compact] of [
+      [true, "auto, cold, before-cold, start"],
+      [false, "before-cold, start"],
+    ] as const)
+      expect(
+        PacerHeaders.make({ providerID: PacerEndpoint.id, kind: "primary", sessionID, auto, start: true }),
+      ).toMatchObject({ "X-Pacer-Compact": compact })
   })
 
   test("marks titles and one-off generations as title, summaries as compaction", () => {

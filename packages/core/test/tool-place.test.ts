@@ -3,10 +3,8 @@ import { describe, expect } from "bun:test"
 import { Clock, Duration, Effect, Layer } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
-import { Document, type Entry, Info } from "@opencode/schema/config"
-import { ConfigMachines } from "@opencode/schema/config/machines"
+import type { Entry } from "@opencode/schema/config"
 import { Database } from "@opencode/core/database/database"
-import { Git } from "@opencode/core/git"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Environments } from "@opencode/core/environment/environments"
 import { Environment } from "@opencode/core/environment/index"
@@ -24,6 +22,7 @@ import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionHomeRefresh } from "@opencode/core/session/home-refresh"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionTable } from "@opencode/core/session/sql"
 import { Tool } from "@opencode/core/tool"
@@ -35,7 +34,7 @@ import { Tool as ToolSchema } from "@opencode/schema/tool"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { location } from "./fixture/location"
-import { makeWorker } from "./fixture/machine-worker"
+import { connected, git, sparseHome } from "./fixture/machine-home"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { noToolCalls } from "./lib/tool"
@@ -63,9 +62,6 @@ const layer = (
 ) =>
   AppNodeBuilder.build(
     LayerNode.group([
-      Config.node,
-      Git.node,
-      Global.node,
       Database.node,
       Environment.node,
       Environments.node,
@@ -77,6 +73,7 @@ const layer = (
       Plugin.node,
       PluginHost.requirements,
       Session.node,
+      SessionHomeRefresh.node,
       Tool.node,
       Workspace.node,
     ]),
@@ -116,19 +113,6 @@ const tools = Effect.gen(function* () {
   const list = yield* registry.list()
   return { enter: list.find((tool) => tool.name === "enter"), leave: list.find((tool) => tool.name === "leave") }
 })
-
-const connected = (name: string) =>
-  Effect.gen(function* () {
-    const machines = yield* Machines.Service
-    const id = yield* machines.add(name)
-    const worker = yield* makeWorker({ connect: (connection) => machines.connect(id, connection) }, undefined, {
-      os: "linux",
-      home: "/home/worker",
-      shell: "bash",
-    })
-    yield* worker.restore
-    return { id, worker, files: (yield* machines.get(id)).files }
-  })
 
 describe("enter and leave", () => {
   it.live("are ordinary tools, offered only with the machines flag", () =>
@@ -219,6 +203,47 @@ describe("enter and leave", () => {
     }),
   )
 
+  it.live("says a machine still on its first try hasn't answered yet, and one that refused can't be reached", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const home = AbsolutePath.make(tmp.path)
+      const sessionID = SessionSchema.ID.make("ses_place_slow")
+      yield* Effect.gen(function* () {
+        yield* seed(home, sessionID)
+        const { enter } = yield* tools
+        const sessions = yield* Session.Service
+        const machines = yield* Machines.Service
+        const commands = yield* MachineCommand.Service
+        const slow = yield* machines.add("slow")
+        const refused = yield* machines.add("refused")
+        yield* commands.set(slow, ["sh", "-c", "exec sleep 300"])
+        // It refuses the first try and answers nothing to the next, which still runs when the enter gives up.
+        yield* commands.set(refused, [
+          "sh",
+          "-c",
+          `[ -e '${home}/tried' ] && exec sleep 300; touch '${home}/tried'; echo 'ssh: connection refused' >&2; exit 255`,
+        ])
+        const refusal = (folder: string) =>
+          execute(enter!, { folder }, context(sessionID)).pipe(
+            Effect.flip,
+            Effect.map((error) => error.message),
+          )
+
+        // Waits out the real 10 seconds, for both at once.
+        const [first, second] = yield* Effect.all([refusal("slow:/root"), refusal("refused:/root")], {
+          concurrency: "unbounded",
+        })
+        expect(first).toBe(
+          "slow hasn't answered yet (10 seconds). Nothing changed; you are still home. Try again in a moment.",
+        )
+        expect(second).toBe("refused can't be reached (ssh: connection refused). Nothing changed; you are still home.")
+        // The try goes on behind the refusal, so the next enter can find the machine there.
+        expect(commands.state(slow)?._tag).toBe("Connecting")
+        expect(yield* sessions.place(sessionID)).toBeUndefined()
+      }).pipe(Effect.provide(layer(home)))
+    }),
+  )
+
   it.live("enter names the folder's CLIProxyPacer project, or says that it keeps the home's", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
@@ -274,77 +299,6 @@ describe("enter and leave", () => {
       }).pipe(Effect.provide(Layer.mergeAll(places, endpoint)), Effect.provide(layer(home)))
     }),
   )
-})
-
-const git = (cwd: string, ...args: string[]) => {
-  const run = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd })
-  if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`)
-  return run.stdout.toString().trim()
-}
-
-/**
- * A home as a service has one: a sparse, blobless clone of the repository of `devbox:/root/app`, with only `AGENTS.md`
- * and `.opencode/` checked out. `push` commits files to the remote. `remote` says how the remote answers a request
- * after the next one (the fetch of the branch), which is the checkout's download of the files' contents.
- */
-const sparseHome = Effect.gen(function* () {
-  const tmp = yield* tmpdirScoped()
-  const origin = `${tmp.path}/origin.git`
-  const writer = `${tmp.path}/writer`
-  const home = AbsolutePath.make(`${tmp.path}/home`)
-  const push = (files: Record<string, string>) =>
-    Effect.promise(async () => {
-      for (const [file, content] of Object.entries(files)) await Bun.write(`${writer}/${file}`, content)
-      git(writer, "add", "-A")
-      git(writer, "commit", "-qm", "change")
-      git(writer, "push", "-q", "origin", "HEAD:main")
-    })
-  git(tmp.path, "init", "-q", "--bare", "-b", "main", origin)
-  git(origin, "config", "uploadpack.allowFilter", "true")
-  git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
-  git(tmp.path, "clone", "-q", origin, writer)
-  yield* push({ "AGENTS.md": "# first\n", ".opencode/agent/lead.md": "first\n", "src/main.ts": "first\n" })
-  git(tmp.path, "clone", "-q", "--filter=blob:none", "--no-checkout", "-b", "main", `file://${origin}`, home)
-  git(home, "sparse-checkout", "set", "--no-cone", "/AGENTS.md", "/.opencode/")
-  git(home, "checkout", "-q")
-  yield* Effect.promise(() =>
-    Bun.write(
-      `${tmp.path}/upload-pack`,
-      `#!/bin/sh
-cd '${tmp.path}'
-if [ -e answer ]; then
-  if [ -e asked ]; then
-    touch downloading
-    . ./answer
-  fi
-  touch asked
-fi
-exec git-upload-pack "$@"
-`,
-    ),
-  )
-  yield* Effect.promise(() => fs.chmod(`${tmp.path}/upload-pack`, 0o755))
-  git(home, "config", "remote.origin.uploadpack", `${tmp.path}/upload-pack`)
-  const remote = (answer: "ends" | "hangs" | "serves") =>
-    Effect.promise(async () => {
-      for (const file of ["answer", "asked", "downloading"]) await fs.rm(`${tmp.path}/${file}`, { force: true })
-      if (answer !== "serves") await Bun.write(`${tmp.path}/answer`, answer === "hangs" ? "exec sleep 300\n" : "exit 1\n")
-    })
-  return {
-    home,
-    origin,
-    push,
-    remote,
-    downloading: `${tmp.path}/downloading`,
-    file: (name: string) =>
-      Effect.promise(async () => ((await Bun.file(`${home}/${name}`).exists()) ? Bun.file(`${home}/${name}`).text() : undefined)),
-    entries: [
-      new Document({
-        type: "document",
-        info: new Info({ machines: new ConfigMachines.Info({ homes: { [home]: "devbox:/root/app" } }) }),
-      }),
-    ],
-  }
 })
 
 /** Runs `body` with a chat at the home, and what `enter` of a folder says to it after the usual words. */

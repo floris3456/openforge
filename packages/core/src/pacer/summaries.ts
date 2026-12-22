@@ -1,7 +1,7 @@
 export * as PacerSummaries from "./summaries.js"
 
 import { ai, AIError, AssistantMessage, LanguageModel, type LLMRequest, type Message } from "@opencode/ai/effect"
-import { AnthropicMessages, OpenAICompatibleResponses } from "@opencode/ai/protocols"
+import { AnthropicMessages, OpenAICompatibleResponses, StartBinding } from "@opencode/ai/protocols"
 import type { CompactionRequest, HttpMiddleware } from "@opencode/ai/route"
 import type { SessionID } from "@opencode/schema/session-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -52,7 +52,13 @@ export function responses(request: LLMRequest): LLMRequest & Pick<CompactionRequ
             auth: route.auth,
             compact: { endpoint: OpenAICompatibleResponses.compactSystemParts },
           })
-          .model({ id: request.model.id })
+          .model({
+            id: request.model.id,
+            // CPP turns them back into the step's own messages, whatever the Responses protocol gives this model.
+            capabilities: {
+              tools: { updates: StartBinding.of(request.model)?.tools ? ["add", "replace", "remove"] : [] },
+            },
+          })
   const key = model.route.providerMetadataKey ?? model.provider
   const messages =
     route.protocol === AnthropicMessages.protocol.id

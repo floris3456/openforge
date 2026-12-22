@@ -23,7 +23,6 @@ import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Provider } from "@opencode/core/provider"
-import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
@@ -40,16 +39,12 @@ import { permissionLayer } from "./lib/permission"
 // seconds and the chat goes on at home.
 
 let machine: TestMachine.TestMachine | undefined
-let worker = ""
-let rg: string | undefined
 let scratch: Awaited<ReturnType<typeof tmpdir>> | undefined
 
 beforeAll(async () => {
   if (!TestMachine.available) return
   machine = await TestMachine.start()
   scratch = await tmpdir()
-  worker = await TestMachine.workerScript(scratch.path)
-  rg = await TestMachine.ripgrep()
   await machine.sh(
     ["set -e", "mkdir -p /tmp/chat/src", "printf 'print(\"hello\")\\n' > /tmp/chat/src/greet.py"].join("\n"),
   )
@@ -99,14 +94,7 @@ const services = () =>
               ),
           }),
         ),
-        MachineCommand.node.replace(MachineCommand.configured({ worker: { file: worker, version: "test-1" } })),
-        ...(rg
-          ? [
-              RipgrepBinary.node.replace(
-                Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(rg) })),
-              ),
-            ]
-          : []),
+        ...TestMachine.service(scratch!.path),
       ],
     ),
   )

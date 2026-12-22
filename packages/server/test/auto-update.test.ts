@@ -18,6 +18,7 @@ function fake(input: { policy: AutoUpdate.Policy; newer?: string; unavailable?: 
     unavailable: input.unavailable,
     checks: 0,
     switches: [] as string[],
+    notes: [] as string[],
     failure: undefined as AutoUpdateSchema.Failure | undefined,
     // What the switch to a version leaves behind: a failure kept in upgrade.json.
     fails: new Set<string>(),
@@ -39,6 +40,7 @@ function fake(input: { policy: AutoUpdate.Policy; newer?: string; unavailable?: 
         }),
       failure: Effect.sync(() => state.failure),
       changes: Stream.fromQueue(changes),
+      note: (message) => Effect.sync(() => void state.notes.push(message)),
     }
     const service = yield* AutoUpdate.make(driver)
     return { state, service, edited: Queue.offer(changes, undefined) }
@@ -77,6 +79,23 @@ describe("automatic updates", () => {
         expect(state.checks).toBe(0)
         expect((yield* service.status()).enabled).toBe(false)
       }
+    }).pipe(Effect.provide(bus)),
+  )
+
+  it.effect("notes that they are off and why, once at the start and once at each change", () =>
+    Effect.gen(function* () {
+      const { state, service, edited } = yield* fake({ policy: "auto", unavailable: "a source checkout" })
+      yield* start(service)
+      yield* edited.pipe(Effect.andThen(settle))
+      expect(state.notes).toEqual(["automatic updates are off: a source checkout"])
+      state.unavailable = undefined
+      yield* edited.pipe(Effect.andThen(settle))
+      state.policy = "notify"
+      yield* edited.pipe(Effect.andThen(settle))
+      expect(state.notes.slice(1)).toEqual([
+        "automatic updates are on",
+        'automatic updates are off: "update" in the global config is "notify", not "auto"',
+      ])
     }).pipe(Effect.provide(bus)),
   )
 

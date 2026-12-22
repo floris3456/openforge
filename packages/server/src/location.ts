@@ -1,9 +1,11 @@
 import { FileSystem } from "@opencode/core/filesystem"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-services"
+import { MachineCommand } from "@opencode/core/machine/command"
+import { MachinePlace } from "@opencode/core/machine/place"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
-import { LocationNotFoundError, InvalidRequestError } from "@opencode/protocol/errors"
+import { LocationNotFoundError, LocationUnavailableError, InvalidRequestError } from "@opencode/protocol/errors"
 import { Effect, Layer, Schema } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { HttpApiMiddleware } from "effect/http-api"
@@ -13,23 +15,46 @@ export type LocationServices = Layer.Success<ReturnType<(typeof LocationServiceM
 
 export class LocationMiddleware extends HttpApiMiddleware.Service<LocationMiddleware, { provides: LocationServices }>()(
   "@opencode/HttpApiLocation",
-  { error: [LocationNotFoundError] },
+  { error: [LocationNotFoundError, LocationUnavailableError] },
 ) {}
 
+/** Every route that opens a folder answers one that is missing, can't be read or can't be reached through this. */
 export function locationErrors<A, E, R>(effect: Effect.Effect<A, E, R>) {
   return effect.pipe(
     Effect.catchIf(
-      (error): error is Extract<E, FileSystem.DirectoryNotFoundError> =>
-        error instanceof FileSystem.DirectoryNotFoundError,
-      (error) =>
-        Effect.fail(
-          new LocationNotFoundError({
-            location: { directory: error.directory },
-            message: `Location not found: ${error.directory}`,
-          }),
-        ),
+      (error): error is Extract<E, FileSystem.DirectoryNotFoundError | Location.UnavailableError> =>
+        error instanceof FileSystem.DirectoryNotFoundError || error instanceof Location.UnavailableError,
+      (error) => Effect.fail(locationError(error)),
     ),
   )
+}
+
+/**
+ * openforge: an open folder outlives its machine's link, so a route may still find the machine gone under it: answered
+ * as a folder that can't be opened is.
+ */
+export const machineLost =
+  (ref: Location.Ref) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.catchDefect((defect) => {
+        const lost = MachineCommand.unreachable(defect)
+        return lost ? Effect.fail(locationError(MachinePlace.unreached(ref)(lost))) : Effect.die(defect)
+      }),
+    )
+
+function locationError(error: FileSystem.DirectoryNotFoundError | Location.UnavailableError) {
+  if (error instanceof Location.UnavailableError)
+    return new LocationUnavailableError({
+      location: { directory: error.directory },
+      message: error.message,
+      reason: error.reason,
+      ...(error.machine ? { machine: error.machine } : {}),
+    })
+  return new LocationNotFoundError({
+    location: { directory: error.directory },
+    message: `Location not found: ${error.directory}`,
+  })
 }
 
 export function response<A, E, R>(data: Effect.Effect<A, E, R>) {
@@ -77,7 +102,8 @@ export const layer = Layer.effect(
     return LocationMiddleware.of((effect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
-        return yield* effect.pipe(Effect.provide(locations.get(requestRef(request))), locationErrors)
+        const ref = requestRef(request)
+        return yield* effect.pipe(Effect.provide(locations.get(ref)), locationErrors, machineLost(ref))
       }),
     )
   }),

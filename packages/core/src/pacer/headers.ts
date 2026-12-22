@@ -21,6 +21,8 @@ export interface Input {
    * client acts on.
    */
   readonly auto: boolean
+  /** Whether the chat keeps its start until it is compacted (`SessionPromptStart`), CPP's own parts of it with it. */
+  readonly start?: boolean
   /** The chat's project headers ({@link project}); none for a chat outside any project. */
   readonly project?: Readonly<Record<string, string>>
   /** Where the chat works (`PacerWhere`). */
@@ -52,7 +54,7 @@ export function make(input: Input): Readonly<Record<string, string>> {
     ...install(input.install),
     ...(kind === "primary"
       ? {
-          "X-Pacer-Compact": input.auto ? "auto, cold, before-cold" : "before-cold",
+          "X-Pacer-Compact": `${input.auto ? "auto, cold, before-cold" : "before-cold"}${input.start ? ", start" : ""}`,
           ...(input.judges === false ? { "X-Pacer-Judges": "false" } : {}),
           ...(input.sender === undefined ? {} : { "X-Pacer-Sender": input.sender }),
         }

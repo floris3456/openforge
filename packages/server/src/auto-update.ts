@@ -33,6 +33,8 @@ export interface Driver {
   readonly failure: Effect.Effect<Failure | undefined>
   /** Each change of the global config's files, which may have changed `update`. */
   readonly changes: Stream.Stream<void>
+  /** Records that automatic updates are off and why, or on again: once when the service runs and at each change. */
+  readonly note?: (message: string) => Effect.Effect<void>
   /** Between two checks; {@link INTERVAL} unless a test shortens it. */
   readonly interval?: Duration.Duration
 }
@@ -61,7 +63,7 @@ export const make = Effect.fnUntraced(function* (driver: Driver) {
   const interval = driver.interval ?? INTERVAL
   // A release is switched to once per service: after a switch this service is gone, and a failed one is kept as bad.
   const tried = new Set<string>()
-  const state: { started: boolean; ticker?: Fiber.Fiber<never>; told?: number } = {
+  const state: { started: boolean; ticker?: Fiber.Fiber<never>; told?: number; off?: string } = {
     started: false,
     told: (yield* driver.failure)?.at,
   }
@@ -92,7 +94,13 @@ export const make = Effect.fnUntraced(function* (driver: Driver) {
   const apply = lock.withPermits(1)(
     Effect.gen(function* () {
       if (!state.started) return
-      const on = (yield* driver.policy) === "auto" && (yield* driver.unavailable) === undefined
+      const policy = yield* driver.policy
+      const off =
+        policy === "auto" ? yield* driver.unavailable : `"update" in the global config is "${policy}", not "auto"`
+      const on = off === undefined
+      if (driver.note && off !== state.off)
+        yield* driver.note(on ? "automatic updates are on" : `automatic updates are off: ${off}`)
+      state.off = off
       if (on && !state.ticker) state.ticker = yield* Effect.forkIn(ticker, scope)
       if (on || !state.ticker) return
       yield* Fiber.interrupt(state.ticker)

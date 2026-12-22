@@ -213,6 +213,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Resolve the requested location or the server default location.",
@@ -349,6 +359,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve currently registered agents.",
@@ -452,6 +472,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve a single currently registered agent.",
@@ -540,6 +570,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -646,6 +686,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Read an active plugin's prebuilt CommonJS `./gui-experimental` bundle. Desktop app windows run its default export; the desktop app's main process runs its `main` export. Fails with not found when no active plugin has the id or the plugin exports no `./gui-experimental`.",
@@ -734,6 +784,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -833,11 +893,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -1075,11 +1142,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "LocationUnavailableError | ServiceUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -1354,11 +1428,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "LocationUnavailableError | ServiceUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -1711,6 +1792,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -2184,6 +2275,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Send a user message and start the agent unless resume is false. Returns once the message is queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or the session.execution.* events, then read the reply with GET /api/session/:sessionID/message. An archived session is unarchived.",
@@ -2345,6 +2446,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Run a named command in the session. Most commands send a prompt, so like session.prompt this returns before the agent finishes. An archived session is unarchived.",
@@ -2492,6 +2603,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SkillLoadErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -2727,11 +2848,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -3304,6 +3432,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Stage or move a reversible session boundary and optionally apply its file changes.",
@@ -3409,6 +3547,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UnknownErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -3682,6 +3830,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UnknownErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -4193,11 +4351,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -4665,6 +4830,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve pending forms for a session.",
@@ -4745,6 +4920,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -4844,6 +5029,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve a form and its current state for a session.",
@@ -4933,6 +5128,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Cancel a pending form, optionally telling the asker why it was not answered.",
@@ -5019,6 +5224,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FormAlreadySettledErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -5429,11 +5644,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -5534,11 +5756,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -5626,11 +5855,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -5745,11 +5981,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -5865,11 +6108,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -5967,11 +6217,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -6050,6 +6307,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -6137,11 +6404,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -6209,11 +6483,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -6271,11 +6552,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -6402,11 +6690,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -6515,11 +6810,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -6611,6 +6913,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -6717,6 +7029,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve one integration and its authentication methods.",
@@ -6785,6 +7107,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -6888,6 +7220,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -7011,6 +7353,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -7144,6 +7496,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -7298,6 +7660,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Poll the current status of an OAuth attempt.",
@@ -7380,6 +7752,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -7477,6 +7859,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -7606,6 +7998,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -7750,6 +8152,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Poll the current status and output of a command authentication attempt.",
@@ -7832,6 +8244,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -7926,6 +8348,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve configured MCP servers and their connection status.",
@@ -8002,6 +8434,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -8113,6 +8555,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Stop an MCP server and remove it from the runtime set until restart.",
@@ -8196,6 +8648,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -8285,6 +8747,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Disconnect an MCP server at runtime, removing its tools until reconnected.",
@@ -8370,6 +8842,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -8489,6 +8971,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Create a short-lived single-use ticket for opening a client MCP WebSocket connection from a browser.",
@@ -8590,6 +9082,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -9093,6 +9595,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve pending forms for a location.",
@@ -9184,6 +9696,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve pending permission requests for a location.",
@@ -9253,6 +9775,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -9494,6 +10026,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Evaluate and, when approval is required, create a permission request for a session.",
@@ -9625,6 +10167,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve pending permission requests owned by a session.",
@@ -9711,6 +10263,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve a pending permission request owned by a session.",
@@ -9780,6 +10342,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -9898,11 +10470,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -10019,11 +10598,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -10145,11 +10731,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -10252,11 +10845,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -10351,11 +10951,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -10443,6 +11050,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -10555,6 +11172,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve currently registered commands.",
@@ -10643,6 +11270,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -10748,6 +11385,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SkillLoadErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -10859,6 +11506,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RpcInternalErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -11356,6 +12013,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "List PTY sessions for a location, including exited sessions retained until removal.",
@@ -11444,11 +12111,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -11589,6 +12263,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Get one PTY session, including its exit code once exited.",
@@ -11687,6 +12371,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -11804,6 +12498,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -11929,6 +12633,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Create a short-lived single-use ticket for opening a PTY WebSocket connection.",
@@ -12028,6 +12742,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -13647,11 +14371,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "LocationUnavailableError | ServiceUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -13779,11 +14510,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "LocationUnavailableError | ServiceUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -13893,11 +14631,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "LocationUnavailableError | ServiceUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -14024,11 +14769,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "LocationUnavailableError | ServiceUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -14146,11 +14898,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "LocationUnavailableError | ServiceUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -14258,11 +15017,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "LocationUnavailableError | ServiceUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -14373,11 +15139,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "LocationUnavailableError | ServiceUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -14594,6 +15367,55 @@
         },
         "description": "Whether the service is running, pausing or paused, what a pause still waits for, and which executions rest. Experimental: may change without compatibility guarantees.",
         "summary": "Get service pause state"
+      }
+    },
+    "/api/experimental/service/environment": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.service.environment",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ServiceEnvironment"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The environment variables the background service was started with, values included, without those its own configuration sets. A client that replaces the service starts the next one with them. Empty for any other server. Experimental: may change without compatibility guarantees.",
+        "summary": "Get the service's environment"
       }
     },
     "/api/experimental/service/pause": {
@@ -15843,11 +16665,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -15928,11 +16757,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -16023,11 +16859,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -16118,11 +16961,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -16211,11 +17061,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -16312,11 +17169,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -16423,11 +17287,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -16532,11 +17403,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -16625,11 +17503,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -16735,11 +17620,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -16838,11 +17730,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -21139,6 +22038,103 @@
         }
       }
     },
+    "/api/experimental/machine/{name}/worker": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.machine.worker",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The key of the server the worker was started for."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Machine.Worker"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MachineNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Which worker daemon serves a machine reached by a command, bringing its link up first. A client on that machine compares it with the record the daemon left there, to know that the machine is the computer it runs on. A worker started for another server is not found. Behind the machines flag. Experimental: may change without compatibility guarantees.",
+        "summary": "Get a machine's worker"
+      }
+    },
     "/api/experimental/machine/{name}": {
       "delete": {
         "tags": ["experimental"],
@@ -22176,6 +23172,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "List currently running shell commands for a location. Exited commands are not included.",
@@ -22259,6 +23265,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -22393,6 +23409,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Get one shell command, including its status and exit code once exited.",
@@ -22467,6 +23493,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -22610,6 +23646,16 @@
                       "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -22796,6 +23842,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Stream combined output from an absolute byte cursor as it arrives, then the final command info once it has ended. A reader that falls behind skips ahead and is told so (truncated). Experimental: may change without compatibility guarantees.",
@@ -22884,6 +23940,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -23246,11 +24312,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -23339,6 +24412,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -23439,11 +24522,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -23535,6 +24625,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -23639,6 +24739,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -23767,11 +24877,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -24226,11 +25343,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -24324,11 +25448,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -24449,11 +25580,18 @@
             }
           },
           "503": {
-            "description": "ServiceUnavailableError",
+            "description": "ServiceUnavailableError | LocationUnavailableError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -24548,6 +25686,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Experimental. Return the resolved feature flags the location's clients may act on, keyed by flag name. Flags not listed are off.",
@@ -24629,6 +25777,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Return configuration documents and discovery sources for the requested location, from lowest to highest priority.",
@@ -24684,6 +25842,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Return shells available to terminal and agent execution.",
@@ -24726,6 +25894,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
                 }
               }
             }
@@ -26391,6 +27569,52 @@
             "required": ["socket"],
             "additionalProperties": false
           },
+          "command_limits": {
+            "type": "object",
+            "properties": {
+              "cpus": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The CPUs commands may run on, as Linux numbers them, for example \"0-3,8\". openforge itself keeps all of them. Linux only."
+              },
+              "priority": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["idle"]
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 19
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The commands' CPU priority: a nice value from 0 to 19, or \"idle\" for only the CPU time nothing else wants (nice 19 where the system has no such class)."
+              },
+              "disk": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["low", "idle"]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The commands' disk priority: low, or idle for only when nothing else uses the disk. Linux only, and only on a disk whose scheduler has priorities (bfq, mq-deadline)."
+              }
+            },
+            "additionalProperties": false
+          },
           "freeze_prompt": {
             "type": "boolean"
           },
@@ -26458,6 +27682,9 @@
                 "type": "boolean"
               },
               "sqlite_fts": {
+                "type": "boolean"
+              },
+              "session_move": {
                 "type": "boolean"
               },
               "browser_stream_tunnel": {
@@ -30417,6 +31644,36 @@
         "required": ["_tag", "location", "message"],
         "additionalProperties": false
       },
+      "LocationUnavailableErrorEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["LocationUnavailableError"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.PublicRef"
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "machine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["_tag", "location", "message", "reason"],
+        "additionalProperties": false
+      },
       "Machine.AddPayload": {
         "type": "object",
         "properties": {
@@ -30726,6 +31983,16 @@
             "additionalProperties": false
           }
         ]
+      },
+      "Machine.Worker": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "type": "string"
+          }
+        },
+        "required": ["instance"],
+        "additionalProperties": false
       },
       "MachineNotFoundErrorEncoded": {
         "type": "object",
@@ -34572,6 +35839,19 @@
           }
         },
         "required": ["version", "pid", "urls", "paths"],
+        "additionalProperties": false
+      },
+      "ServiceEnvironment": {
+        "type": "object",
+        "properties": {
+          "variables": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["variables"],
         "additionalProperties": false
       },
       "ServiceUnavailableErrorEncoded": {

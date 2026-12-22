@@ -161,7 +161,13 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
             type: "system",
             text: event.data.text,
             description: `Instructions updated: ${Object.keys(event.data.delta).join(", ")}`,
-            metadata: { ...event.metadata, notice: "instructions", instructionSources: Object.keys(event.data.delta) },
+            metadata: {
+              ...event.metadata,
+              notice: "instructions",
+              instructionSources: Object.keys(event.data.delta),
+              // openforge: what it changed, by which a revert or fork past later ones finds the values (`InstructionState`).
+              instructionDelta: event.data.delta,
+            },
             time: { created },
           }),
         )

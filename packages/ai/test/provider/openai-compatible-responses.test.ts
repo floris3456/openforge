@@ -15,7 +15,8 @@ import { sseEvents } from "../lib/sse.js"
 describe("Open Responses-compatible route", () => {
   it.effect("uses the Open Responses baseline for a configured deployment", () =>
     Effect.gen(function* () {
-      expect(OpenAICompatibleResponses.route.body).toBe(OpenResponses.protocol.body)
+      // openforge: its own `from`, which lowers tool changes at the end; the body is the baseline's.
+      expect(OpenAICompatibleResponses.route.body.schema).toBe(OpenResponses.protocol.body.schema)
       expect(OpenAICompatibleResponses.route.transport).toBe(OpenResponses.httpTransport)
       expect(OpenAICompatibleResponses.route.body).not.toBe(OpenAIResponses.protocol.body)
 

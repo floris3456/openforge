@@ -4,11 +4,13 @@ import { Service } from "@opencode/client/effect/service"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { ServiceConfig } from "../../../services/service-config"
+import { ServiceNotes } from "../../../services/service-notes"
 
 export default Runtime.handler(
   Commands.commands.service.commands.status,
   Effect.fn("cli.service.status")(function* () {
     const found = yield* Service.discover({ file: yield* ServiceConfig.registrationFile() })
     process.stdout.write((found?.url ?? "stopped") + EOL)
+    if (found) yield* ServiceNotes.updates(found)
   }),
 )

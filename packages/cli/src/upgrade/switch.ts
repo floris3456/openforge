@@ -1,12 +1,14 @@
 // Switching the release in use, one switch at a time across every openforge process, through a lock in the data
 // folder:
+//   0. Copy the database next to the release it leaves, while the service runs on: a copy takes as long as the database is
+//      large, and no chat should wait for that.
 //   1. Pause the running service (0.0.2 and later): it stops starting model calls and tools, and every chat rests at
 //      a step boundary recorded in the database.
 //   2. If that takes longer than 2 minutes the service opens again by itself, and the switch tries again once the work
 //      it reported has finished.
 //   3. Stop the service.
-//   4. Copy the database next to the release it leaves (the copy replaces it too when it is mostly free space), point
-//      `current` at the new release and start it paused.
+//   4. Add to the copy what the service wrote since: it then holds exactly what the service left. Point `current` at the
+//      new release and start it paused.
 //   5. Check within 10 s that it answers with the new version, reads its database and reaches the tool runners.
 //   6. Resume it: every chat continues where it rested.
 // If anything fails after the stop it points `current` back, restores the copy, and starts and resumes the old
@@ -14,6 +16,7 @@
 // is running, as those releases did.
 
 import { Service, type Endpoint, type ServiceContender } from "@opencode/client/effect/service"
+import { ServiceEnvironment } from "@opencode/client/service-environment"
 import { ServiceRecord } from "@opencode/client/service-record"
 import {
   ClientError,
@@ -28,7 +31,7 @@ import {
 import { Product } from "@opencode/schema/product"
 import { EffectFlock } from "@opencode/util/effect-flock"
 import { Logging } from "@opencode/util/observability/logging"
-import { Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, Schedule } from "effect"
+import { Clock, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, Schedule } from "effect"
 import path from "node:path"
 import { errorMessage } from "../util/error"
 import { UpgradeError } from "./release"
@@ -68,6 +71,8 @@ export type Target = {
   readonly timeout?: Duration.Duration
   /** How long the running service gets to pause; 2 minutes unless a test shortens it. */
   readonly pause?: Duration.Duration
+  /** The free bytes a copy of the database may count on; the disk's own unless a test sets it. */
+  readonly free?: number
 }
 
 /** A pause that gave up after `limit` milliseconds while `waiting` still ran. */
@@ -134,10 +139,24 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
       // asked while it pauses, the service opens again.
       return yield* Effect.uninterruptibleMask((interruptible) =>
         Effect.gen(function* () {
+          // Before anything pauses: a copy that can't be made, on a full disk above all, leaves the service running.
+          const copying = yield* time
+          const prepared = yield* interruptible(
+            ReleaseDatabase.prepare(target.database, copyOf(target, input.from), { free: target.free }),
+          )
+          const staged = input.restore
+            ? yield* interruptible(ReleaseDatabase.stage(input.restore, target.database, { free: target.free }))
+            : undefined
+          if (prepared)
+            yield* log(
+              `${prepared.cloned ? "cloned" : "copied"} the database beside the running service: ${ReleaseDatabase.amount(prepared.bytes)} in ${yield* copying}`,
+            )
           const held = yield* interruptible(hold(target, input.to, input.onWaiting ?? (() => {}), log))
           if (held.type === "busy") return held
           const old = held.type === "paused" ? held.endpoint : undefined
           yield* log("stopping the background service")
+          const waited = yield* time
+          const stopping = yield* time
           const stopped = yield* Service.stop(
             Service.withChanges(target.service, { reason: `release switch to ${input.to}` }),
           ).pipe(Effect.exit)
@@ -148,31 +167,41 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
             if (old) yield* reopen(old)
             return yield* fail(`the background service did not stop: ${failureMessage(stopped)}`)
           }
+          yield* log(`the background service stopped in ${yield* stopping}`)
           const existed = yield* fs.exists(target.database)
           const progress = { copied: false, starting: false }
           const switched = yield* Effect.gen(function* () {
-            progress.copied = yield* ReleaseDatabase.copy(target.database, copyOf(target, input.from))
-            const shrunk =
-              progress.copied && !input.restore
-                ? yield* ReleaseDatabase.shrink(copyOf(target, input.from), target.database)
-                : undefined
-            if (shrunk)
+            const finishing = yield* time
+            const finished = prepared ? yield* prepared.finish : undefined
+            progress.copied = finished !== undefined
+            if (finished)
               yield* log(
-                `the database had mostly free space; its copy replaced it (${shrunk.from} -> ${shrunk.to} bytes)`,
+                `the database copy took in the last changes in ${yield* finishing} (${ReleaseDatabase.amount(finished.log)} of write-ahead log)`,
               )
-            if (input.restore) {
-              yield* ReleaseDatabase.restore(input.restore, target.database)
+            if (staged) {
+              yield* ReleaseDatabase.use(staged, target.database)
               yield* log(
                 `restored the database copy ${input.restore}; the database used until now is kept at ${copyOf(target, input.from)}`,
+              )
+            } else if (finished?.mostlyFree) {
+              const shrinking = yield* time
+              const shrunk = yield* ReleaseDatabase.shrink(target.database)
+              yield* log(
+                `the database had mostly free space; a compact copy replaced it in ${yield* shrinking} (${shrunk.from} -> ${shrunk.to} bytes)`,
               )
             }
             yield* ReleaseLayout.point(target.layout, input.to)
             yield* log(`current now points at ${input.to}; starting its service`)
             progress.starting = true
-            yield* resume(yield* start(target, input.to))
+            const starting = yield* time
+            const started = yield* start(target, input.to)
+            yield* log(`the service of ${input.to} passed its checks in ${yield* starting}`)
+            yield* resume(started)
           }).pipe(Effect.exit)
           if (Exit.isSuccess(switched)) {
+            ServiceEnvironment.forget(target.service.file)
             yield* log(`switched; the service reports ${input.to}`)
+            yield* log(`no service answered for ${yield* waited}`)
             yield* ReleaseLayout.clearBad(target.layout, input.to)
             const removed = yield* ReleaseLayout.prune(target.layout, [input.to, input.from])
             if (removed.length) yield* log(`removed old releases ${removed.join(", ")}`)
@@ -188,7 +217,7 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
           if (yield* fs.exists(target.service.file).pipe(Effect.orElseSucceed(() => true)))
             yield* Service.stop(target.service).pipe(Effect.ignore)
           yield* ReleaseLayout.point(target.layout, input.from)
-          if (progress.copied) yield* ReleaseDatabase.restore(copyOf(target, input.from), target.database)
+          if (progress.copied) yield* ReleaseDatabase.putBack(copyOf(target, input.from), target.database)
           // Without a database before the switch, whatever the new release created goes. A database whose copy
           // failed was not touched yet.
           if (!existed) yield* ReleaseDatabase.remove(target.database)
@@ -203,6 +232,7 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
             })
           // The chats that rested on the old release continue there.
           const restarted = yield* start(target, input.from).pipe(Effect.flatMap(resume), Effect.exit)
+          if (Exit.isSuccess(restarted)) ServiceEnvironment.forget(target.service.file)
           yield* log(
             Exit.isSuccess(restarted)
               ? `rolled back; the service reports ${input.from}`
@@ -304,6 +334,11 @@ function titles(api: OpenCodeClient) {
       }),
     )
 }
+
+/** Starts a watch: the effect it gives says how long ago that was, for the upgrade log. */
+const time = Effect.map(Clock.currentTimeMillis, (from) =>
+  Effect.map(Clock.currentTimeMillis, (to) => `${((to - from) / 1000).toFixed(2)} s`),
+)
 
 /** Lifts a pause; a service that is gone or never paused is left alone. */
 const reopen = (endpoint: Endpoint) =>
@@ -543,7 +578,7 @@ function failureMessage(exit: Exit.Exit<unknown, unknown>) {
 export const note = (target: Target, input: { readonly from: string; readonly to: string }, message: string) =>
   append(target.log, `${input.from} -> ${input.to}: ${message}`)
 
-const append = Effect.fnUntraced(
+export const append = Effect.fnUntraced(
   function* (file: string, line: string) {
     const fs = yield* FileSystem.FileSystem
     yield* fs.makeDirectory(path.dirname(file), { recursive: true })

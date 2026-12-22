@@ -195,9 +195,28 @@ describe("ChangeNotice.parse", () => {
       notice.changes.map((change) => [ChangeNotice.heading(change), change.state, ChangeNotice.stateLabel(change)]),
     ).toEqual([
       ["Tool question", "removed", "gone"],
-      ["Tool subagent", "coming", "comes with the next cold point"],
+      ["Tool subagent", "coming", "comes with the next compaction"],
     ])
     expect(ChangeNotice.summary(notice)).toBe("Prompt changed: tool question (gone), tool subagent (new)")
+  })
+
+  test("a chat that keeps its start until a compaction: a tool that can be called at once, and one that waits", () => {
+    const notice = ChangeNotice.parse(
+      [
+        "This chat's system prompt and tool list stay as they were sent until it is compacted; these changes apply from now on:",
+        "A new tool, track, can be called from now on.",
+        "A new tool, subagent, comes with this chat's next compaction; until then it is in no list you have.",
+      ].join("\n\n"),
+    )!
+    expect(notice.kind).toBe("prompt")
+    expect(notice.other).toEqual([])
+    expect(
+      notice.changes.map((change) => [ChangeNotice.heading(change), change.state, ChangeNotice.stateLabel(change)]),
+    ).toEqual([
+      ["Tool track", "added", "new"],
+      ["Tool subagent", "coming", "comes with the next compaction"],
+    ])
+    expect(ChangeNotice.summary(notice)).toBe("Prompt changed: tool track (new), tool subagent (new)")
   })
 
   test("an added part as added lines, a removed part as removed lines, a part given whole as its new lines", () => {

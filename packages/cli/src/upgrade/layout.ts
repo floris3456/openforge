@@ -11,6 +11,7 @@ import { AppProcess } from "@opencode/util/process"
 import { Effect, FileSystem, Option, Schema } from "effect"
 import { ChildProcess } from "effect/process"
 import path from "node:path"
+import { ReleaseDatabase } from "./database"
 import { Release, UpgradeError } from "./release"
 import { SwitchLock } from "./switch-lock"
 import { ReleaseVersion } from "./version"
@@ -99,7 +100,15 @@ export const prune = Effect.fn("upgrade.layout.prune")(function* (layout: Layout
   const fs = yield* FileSystem.FileSystem
   const kept = [...protect, ...(yield* running(layout))]
   const removed = (yield* installed(layout)).slice(keep).filter((version) => !kept.includes(version))
-  yield* Effect.forEach(removed, (version) => fs.remove(folder(layout, version), { recursive: true, force: true }))
+  yield* Effect.forEach(
+    removed,
+    Effect.fnUntraced(function* (version) {
+      const release = folder(layout, version)
+      const copies = (yield* fs.readDirectory(release)).filter((name) => name.endsWith(".db"))
+      yield* Effect.forEach(copies, (name) => ReleaseDatabase.discard(path.join(release, name)))
+      yield* fs.remove(release, { recursive: true, force: true })
+    }),
+  )
   return removed
 })
 

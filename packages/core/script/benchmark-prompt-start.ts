@@ -7,6 +7,7 @@ import os from "os"
 import path from "path"
 import { Context, Effect, Layer, Logger } from "effect"
 import { SystemPart } from "@opencode/ai/effect"
+import type { StartBinding } from "@opencode/ai/protocols"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Agent } from "../src/agent"
@@ -103,12 +104,15 @@ const program = Effect.gen(function* () {
       { ...SystemPart.make([instructions].join("")), metadata: { experimental: { instructions: [] } } },
       SystemPart.make(["When you create a worktree,", "call `tools.openforge.session_move`."].join(" ")),
     ]
-    const input = (definitions: Tool.Snapshot["definitions"]) => ({
+    // A model whose start is recorded at each cold point, and one tied to it that takes tools at the end.
+    type Arm = { readonly id: string; readonly binding?: StartBinding.Binding }
+    const input = (definitions: Tool.Snapshot["definitions"], arm: Arm) => ({
       kind: "primary" as const,
       sessionID,
       agent: Agent.ID.make("build"),
       // A cache time long enough that the chat stays warm through the run.
-      model: { providerID: "bench", id: "bench-model" },
+      model: { providerID: "bench", id: arm.id },
+      ...(arm.binding ? { binding: arm.binding } : {}),
       ttl: "1d",
       system: system(),
       definitions,
@@ -117,36 +121,45 @@ const program = Effect.gen(function* () {
     const bytes = JSON.stringify(first.definitions).length
     const again = yield* registry.snapshot()
     const shared = again.definitions.every((definition, index) => definition === first.definitions[index])
-    // The cold point that records the start.
-    yield* starts.resolve(input(first.definitions))
-    const round = Effect.gen(function* () {
-      const snapshot = yield* registry.snapshot()
-      const given = input(snapshot.definitions)
-      const begun = performance.now()
-      const start = yield* starts.resolve(given)
-      const spent = performance.now() - begun
-      if ("reminder" in start && start.reminder) return yield* Effect.die(new Error("a reminder on an unchanged step"))
-      return spent
-    })
-    for (let index = 0; index < 500; index++) yield* round
-    const samples: number[] = []
-    for (let index = 0; index < rounds; index++) samples.push(yield* round)
-    const sorted = samples.toSorted((left, right) => left - right)
-    const mean = (samples.reduce((total, sample) => total + sample, 0) / samples.length) * 1_000
-    const p50 = (sorted[Math.floor(sorted.length / 2)] ?? 0) * 1_000
-    const p95 = (sorted[Math.floor(sorted.length * 0.95)] ?? 0) * 1_000
     console.log(
       `tools: ${first.definitions.length} (${first.definitions.map((tool) => tool.name).join(", ")}), ${bytes} bytes of JSON; ${shared ? "the same objects" : "new objects"} in each step's snapshot`,
     )
-    console.log(
-      `resolve, warm step, nothing changed: mean ${mean.toFixed(1)} µs  p50 ${p50.toFixed(1)} µs  p95 ${p95.toFixed(1)} µs  (${rounds} rounds)`,
-    )
-    const { db } = yield* Database.Service
-    const begun = performance.now()
-    for (let index = 0; index < rounds; index++) yield* SessionPromptStart.read(db, sessionID)
-    console.log(`  of which reading the record: ${(((performance.now() - begun) / rounds) * 1_000).toFixed(1)} µs`)
-    console.log(`${mean <= budget ? "PASS" : "FAIL"}: budget ${budget} µs per step`)
-    return mean <= budget
+    const measure = Effect.fnUntraced(function* (arm: Arm) {
+      // The cold point that records the start; the tied chat then gets a tool by a tool message.
+      yield* starts.resolve(input(arm.binding ? first.definitions.slice(1) : first.definitions, arm))
+      if (arm.binding) yield* starts.resolve(input(first.definitions, arm))
+      const round = Effect.gen(function* () {
+        const snapshot = yield* registry.snapshot()
+        const given = input(snapshot.definitions, arm)
+        const begun = performance.now()
+        const start = yield* starts.resolve(given)
+        const spent = performance.now() - begun
+        if ("reminder" in start && start.reminder)
+          return yield* Effect.die(new Error("a reminder on an unchanged step"))
+        return spent
+      })
+      for (let index = 0; index < 500; index++) yield* round
+      const samples: number[] = []
+      for (let index = 0; index < rounds; index++) samples.push(yield* round)
+      const sorted = samples.toSorted((left, right) => left - right)
+      const mean = (samples.reduce((total, sample) => total + sample, 0) / samples.length) * 1_000
+      const p50 = (sorted[Math.floor(sorted.length / 2)] ?? 0) * 1_000
+      const p95 = (sorted[Math.floor(sorted.length * 0.95)] ?? 0) * 1_000
+      console.log(
+        `${arm.id}: resolve, warm step, nothing changed: mean ${mean.toFixed(1)} µs  p50 ${p50.toFixed(1)} µs  p95 ${p95.toFixed(1)} µs  (${rounds} rounds)`,
+      )
+      const { db } = yield* Database.Service
+      const begun = performance.now()
+      for (let index = 0; index < rounds; index++) yield* SessionPromptStart.read(db, sessionID)
+      console.log(`  of which reading the record: ${(((performance.now() - begun) / rounds) * 1_000).toFixed(1)} µs`)
+      console.log(`${mean <= budget ? "PASS" : "FAIL"}: budget ${budget} µs per step`)
+      return mean <= budget
+    })
+    const arms = [
+      yield* measure({ id: "bench-model" }),
+      yield* measure({ id: "claude-opus-5-6", binding: { maker: "anthropic", tools: true } }),
+    ]
+    return arms.every((passed) => passed)
   }).pipe(
     Effect.scoped,
     Effect.provide(LocationServiceMap.Service.get(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),

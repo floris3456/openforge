@@ -22,6 +22,8 @@ export async function createAppFixture(
     setup?: TestRendererSetup
     /** Custom themes in the global themes folder, by name, there before the app reads it. */
     themes?: Record<string, unknown>
+    /** Runs on the global config folder before the app starts. */
+    prepare?: (configDirectory: string) => Promise<void>
     clipboard?: TuiInput["clipboard"]
     /** What the server answers a WebSocket upgrade with, such as a docked terminal's connection. */
     websocket?: Bun.WebSocketHandler<undefined>
@@ -31,6 +33,7 @@ export async function createAppFixture(
   const root = await tmpdir()
   for (const [name, theme] of Object.entries(input.themes ?? {}))
     await Bun.write(path.join(root.path, "config", "themes", `${name}.json`), JSON.stringify(theme))
+  await input.prepare?.(path.join(root.path, "config"))
   const setup =
     input.setup ??
     (await createTestRenderer({

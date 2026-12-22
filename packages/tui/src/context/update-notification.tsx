@@ -151,14 +151,14 @@ export const { use: useUpdateNotification, provider: UpdateNotificationProvider 
       })
     }
     onCleanup(event.on("installation.update-failed", (event) => failed(event.data.failure)))
-    onCleanup(
-      event.on("server.connected", () => {
-        void client.api.experimental.update.get().then(
-          (status) => failed(status.failure),
-          () => undefined,
-        )
-      }),
-    )
+    const read = () =>
+      void client.api.experimental.update.get().then(
+        (status) => failed(status.failure),
+        () => undefined,
+      )
+    onCleanup(event.on("server.connected", read))
+    // This starts once the theme files are read, which the first connection may not have waited for.
+    if (client.connection.status() === "connected") read()
 
     const open = () => {
       const updater = props.updater

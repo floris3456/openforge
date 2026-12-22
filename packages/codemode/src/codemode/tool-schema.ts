@@ -340,7 +340,7 @@ export const outputTypeScript = <R>(tool: Tool<R>, pretty = false): string =>
       : jsonSchemaToTypeScript(tool.output, pretty)
 
 export const decodeInput = <R>(tool: Tool<R>, value: unknown): unknown =>
-  isEffectSchema(tool.input) ? Schema.decodeUnknownSync(tool.input)(value) : value
+  isEffectSchema(tool.input) ? Schema.decodeUnknownSync(tool.input)(value, { onExcessProperty: "error" }) : value
 
 export const decodeOutput = <R>(tool: Tool<R>, value: unknown): unknown =>
   tool.output === undefined

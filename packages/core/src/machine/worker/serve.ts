@@ -10,13 +10,16 @@ import type { Writable } from "node:stream"
 import { RunnerAdmission } from "@opencode/runner/admission"
 import { RunnerLock } from "@opencode/runner/lock"
 import { RunnerOutput } from "@opencode/runner/output"
+import { ShellTools } from "../../shell/tools.js"
 import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
+import { MachinePlacePath } from "../place-path.js"
 import type { FileCall, Hello, Instance, ProcessID } from "../wire.js"
 import { WorkerAdopt } from "./adopt.js"
 import { WorkerFiles } from "./files.js"
 import { WorkerFrames } from "./frames.js"
 import { WorkerPaths } from "./paths.js"
 import { WorkerPty } from "./pty.js"
+import { WorkerRecord } from "./record.js"
 
 // The daemon a machine runs for a service elsewhere. It stays small, as the tool runner does: plain Node, no Effect and
 // no schemas, with what only some links need (terminals, recursive watches, globs) loaded the first time one asks.
@@ -74,6 +77,8 @@ export interface Link {
 }
 
 export interface Interface {
+  /** openforge: which daemon this is, as its hello says. */
+  readonly instance: Instance
   /** Serves a new link, replacing the current one, and says hello on it. */
   readonly connect: (link: Link) => {
     readonly receive: (message: ToWorkerAny) => void
@@ -102,8 +107,13 @@ export const make = (
     readonly admission?: Partial<RunnerAdmission.Timeouts>
     /** openforge: the machine's name in the service, which every process it starts gets in OPENFORGE_MACHINE. */
     readonly machine?: string
+    /** openforge: where it keeps the process tools its commands get (`ShellTools`). */
+    readonly tools?: string
   } = {},
 ): Interface => {
+  const withTools = ShellTools.make(
+    options.tools ?? path.join(MachinePlacePath.workerData(os.homedir()), "process-tools"),
+  )
   const named: Record<string, string> = options.machine ? { OPENFORGE_MACHINE: options.machine } : {}
   const instance = crypto.randomUUID() as Instance
   const processes = new Map<ProcessID, Process>()
@@ -284,7 +294,7 @@ export const make = (
     const spawned = attempt(() =>
       spawn(argv[0] ?? "", argv.slice(1), {
         cwd: message.cwd,
-        env: { ...process.env, ...named, ...message.env },
+        env: withTools({ ...process.env, ...named, ...message.env }),
         detached: process.platform !== "win32",
         stdio: [message.stdin ? "pipe" : "ignore", "pipe", "pipe", ...(asked ? ["pipe" as const] : [])],
       }),
@@ -636,6 +646,7 @@ export const make = (
   }
 
   return {
+    instance,
     connect: (next) => {
       const previous = link
       link = next
@@ -708,6 +719,18 @@ export const main = async (input: {
       if (worker.idle()) timer = setTimeout(() => finish(0), IDLE_EXIT)
     },
   })
+  // openforge: before the first link, so a CLI the service has told of this daemon finds its record.
+  const left = input.machine
+    ? attempt(() =>
+        WorkerRecord.write(input.version, {
+          service: input.service,
+          machine: input.machine!,
+          instance: worker.instance,
+        }),
+      )
+    : undefined
+  if (left instanceof Error)
+    process.stderr.write(`${new Date().toISOString()} no record of this machine's name was left: ${left.message}\n`)
   fs.rmSync(paths.socket, { force: true })
   const server = net.createServer((socket) => serveSocket(worker, socket))
   await new Promise<void>((resolve, reject) => {

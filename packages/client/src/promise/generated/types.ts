@@ -434,6 +434,8 @@ export type ContinuityState = "running" | "pausing" | "paused"
 
 export type ContinuityRunner = { version: string; reachable: boolean; reason?: string }
 
+export type ServiceEnvironment = { variables: { [x: string]: string } }
+
 export type AttentionPlayers = { sound: boolean; desktop: boolean; handled?: true }
 
 export type AttentionKind = "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
@@ -558,6 +560,8 @@ export type MachineTransport =
 export type MachineRefusal = { type: "protocol-mismatch"; worker: number; server: number } | { type: "protocol-error" }
 
 export type MachineReach = { type: "url"; url: string }
+
+export type MachineWorker = { instance: string }
 
 export type PushSettings = { paused: boolean; until?: number }
 
@@ -3301,6 +3305,7 @@ export type ConfigEntry =
         worktree?: ConfigWorktree
         warming?: boolean | { prompt?: string; interval?: "auto" | (string & {}); duration?: string }
         admission?: { socket: string; track?: string | null }
+        command_limits?: { cpus?: string | null; priority?: "idle" | number | null; disk?: "low" | "idle" | null }
         freeze_prompt?: boolean
         providers?: {
           [x: string]: {
@@ -3370,6 +3375,7 @@ export type ConfigEntry =
           mcp_skills?: boolean
           compaction_jobs?: boolean
           sqlite_fts?: boolean
+          session_move?: boolean
           browser_stream_tunnel?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean
@@ -3867,6 +3873,16 @@ export type LocationNotFoundError = {
 }
 export const isLocationNotFoundError = (value: unknown): value is LocationNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "LocationNotFoundError"
+
+export type LocationUnavailableError = {
+  readonly _tag: "LocationUnavailableError"
+  readonly location: { readonly directory: string }
+  readonly message: string
+  readonly reason: string
+  readonly machine?: string | undefined
+}
+export const isLocationUnavailableError = (value: unknown): value is LocationUnavailableError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "LocationUnavailableError"
 
 export type ServiceUnavailableError = {
   readonly _tag: "ServiceUnavailableError"
@@ -5704,6 +5720,8 @@ export type ExperimentalJobCancelOutput = void
 
 export type ExperimentalServiceStatusOutput = { data: ContinuityStatus }["data"]
 
+export type ExperimentalServiceEnvironmentOutput = { data: ServiceEnvironment }["data"]
+
 export type ExperimentalServicePauseInput = {
   readonly timeout?: number | undefined
   readonly version?: string | undefined
@@ -5965,6 +5983,10 @@ export type ExperimentalMachineAddOutput = { data: MachineInvite }["data"]
 export type ExperimentalMachineCommandInput = { readonly name: string; readonly command: string }
 
 export type ExperimentalMachineCommandOutput = { data: MachineInfo }["data"]
+
+export type ExperimentalMachineWorkerInput = { readonly name: string; readonly service: string }
+
+export type ExperimentalMachineWorkerOutput = { data: MachineWorker }["data"]
 
 export type ExperimentalMachineRemoveInput = { readonly name: string }
 

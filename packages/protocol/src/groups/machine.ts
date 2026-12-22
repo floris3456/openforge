@@ -1,7 +1,13 @@
 import { Machine } from "@opencode/schema/machine"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiSchema, OpenApi } from "effect/http-api"
-import { ConflictError, ForbiddenError, InvalidRequestError, MachineNotFoundError } from "../errors.js"
+import {
+  ConflictError,
+  ForbiddenError,
+  InvalidRequestError,
+  MachineNotFoundError,
+  ServiceUnavailableError,
+} from "../errors.js"
 
 export const MACHINE_LINK_PATH = "/api/experimental/machine/link"
 
@@ -82,6 +88,20 @@ export const MachineEndpoints = [
       "command",
       "Add a machine reached by a command",
       "Add a machine, or change one, reached by a command that runs without a password prompt, such as `ssh host` or `docker exec -i box`. The server brings its own worker there over that command and keeps a link up while the machine is in use.",
+    ),
+  ),
+  HttpApiEndpoint.get("machine.worker", "/api/experimental/machine/:name/worker", {
+    params: { name: Schema.String },
+    query: {
+      service: Schema.String.annotate({ description: "The key of the server the worker was started for." }),
+    },
+    success: Schema.Struct({ data: Machine.Worker }),
+    error: [ForbiddenError, MachineNotFoundError, ServiceUnavailableError],
+  }).annotateMerge(
+    annotations(
+      "worker",
+      "Get a machine's worker",
+      "Which worker daemon serves a machine reached by a command, bringing its link up first. A client on that machine compares it with the record the daemon left there, to know that the machine is the computer it runs on. A worker started for another server is not found.",
     ),
   ),
   HttpApiEndpoint.delete("machine.remove", "/api/experimental/machine/:name", {

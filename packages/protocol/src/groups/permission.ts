@@ -9,6 +9,7 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenAp
 import {
   ConflictError,
   LocationNotFoundError,
+  LocationUnavailableError,
   PermissionNotFoundError,
   PermissionSavedNotFoundError,
   SessionNotFoundError,
@@ -118,7 +119,7 @@ export const makePermissionGroup = <
       HttpApiEndpoint.get("session.permission.list", "/api/session/:sessionID/permission", {
         params: { sessionID: Session.ID },
         success: Schema.Struct({ data: Schema.Array(Permission.Request) }),
-        error: [SessionNotFoundError, LocationNotFoundError],
+        error: [SessionNotFoundError, LocationNotFoundError, LocationUnavailableError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.permission.list",

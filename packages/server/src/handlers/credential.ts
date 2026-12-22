@@ -32,7 +32,11 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
           yield* requireConnectable(ctx.payload.integrationID).pipe(
             Effect.provide(services),
             // The global config directory always exists.
-            Effect.catchIf((error) => error instanceof FileSystem.DirectoryNotFoundError, Effect.die),
+            Effect.catchIf(
+              (error) =>
+                error instanceof FileSystem.DirectoryNotFoundError || error instanceof Location.UnavailableError,
+              Effect.die,
+            ),
           )
           const credential = yield* Credential.Service
           if (ctx.payload.id && (yield* credential.get(ctx.payload.id)))

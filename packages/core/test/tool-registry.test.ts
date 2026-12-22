@@ -903,13 +903,13 @@ describe("Tool", () => {
             type: "tool-call",
             id: "call-cm-shell",
             name: "execute",
-            input: { code: 'return await tools.shell({ command: "ls", background: true })' },
+            input: { code: 'return await tools.shell({ command: "ls" })' },
           },
         })
         expect(executed.output).toMatchObject({ output: JSON.stringify({ summary: "ls:omitted:true" }) })
         expect(
           yield* service.check({
-            code: 'return await tools.shell({ command: "build", background: true })',
+            code: 'return await tools.shell({ command: "build" })',
             tools: ["shell"],
             bindings: {},
             policy: Permission.Policy.empty,
@@ -993,6 +993,21 @@ describe("Tool", () => {
           { phase: "before", tool: "shell", codemode: false, override: true },
           { phase: "after", tool: "shell", codemode: false, override: true },
         ])
+
+        // openforge: a field only the direct tool takes is refused in a program, not left out.
+        const refused = yield* defaultSnap.execute({
+          ...call("execute"),
+          call: {
+            type: "tool-call",
+            id: "call-cm-shell-background",
+            name: "execute",
+            input: { code: 'return await tools.shell({ command: "ls", background: true })' },
+          },
+        })
+        expect(refused.output).toMatchObject({
+          error: true,
+          output: "shell did not run: it has no field `background`. Its only field is `command`.",
+        })
       }),
   )
 

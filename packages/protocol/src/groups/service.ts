@@ -29,6 +29,19 @@ export const ServiceEndpoints = [
       "Whether the service is running, pausing or paused, what a pause still waits for, and which executions rest.",
     ),
   ),
+  HttpApiEndpoint.get("service.environment", "/api/experimental/service/environment", {
+    success: Schema.Struct({
+      data: Schema.Struct({ variables: Schema.Record(Schema.String, Schema.String) }).annotate({
+        identifier: "ServiceEnvironment",
+      }),
+    }),
+  }).annotateMerge(
+    annotations(
+      "environment",
+      "Get the service's environment",
+      "The environment variables the background service was started with, values included, without those its own configuration sets. A client that replaces the service starts the next one with them. Empty for any other server.",
+    ),
+  ),
   HttpApiEndpoint.post("service.pause", "/api/experimental/service/pause", {
     payload: PausePayload,
     success: Schema.Struct({ data: Continuity.PauseResult }),

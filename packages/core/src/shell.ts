@@ -25,7 +25,9 @@ import { ShellInProcess } from "./shell/in-process.js"
 import { ShellResult } from "./shell/result.js"
 import { ShellRunner } from "./shell/runner.js"
 import { MachineShell } from "./machine/shell.js"
+import { MachinePlacePath } from "./machine/place-path.js"
 import { ShellAdmission } from "./shell/admission.js"
+import { ShellTools } from "./shell/tools.js"
 import { ShellWrap } from "./shell/wrap.js"
 
 export { NotFoundError, RunnerStoppedError } from "./shell/runner.js"
@@ -146,6 +148,8 @@ const layer = () =>
 
       const outputDir = path.join(global.data, DIRECTORY, location.project.id)
       yield* Effect.promise(() => mkdir(outputDir, { recursive: true }))
+      const toolsDir = path.join(global.state, "process-tools")
+      const withTools = ShellTools.make(toolsDir)
 
       // Where the output's last line starts, found by reading back from the end; only needed to size a single cut-off
       // line. A start further back than LINE_START_SCAN_LIMIT is unknown.
@@ -287,16 +291,20 @@ const layer = () =>
         if (before) yield* before(invocation)
         if (target.local) invocation.cwd = path.resolve(workingDirectory.absolute, invocation.cwd)
 
+        const env: Record<string, string> = Object.fromEntries(
+          Object.entries(invocation.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])),
+        )
         const unwrapped: ShellWrap.Wrapped = {
           argv: [invocation.shell, ...ShellSelect.args(invocation.shell, invocation.command)],
           cwd: invocation.cwd,
-          env: Object.fromEntries(
-            Object.entries(invocation.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])),
-          ),
+          // openforge: a machine's worker does this for the commands it starts.
+          env: here ? withTools(env) : env,
         }
-        const command = target.local
+        const wrapped = target.local
           ? yield* wrap.wrap(unwrapped, { agent: input.agent, unsandboxed: input.unsandboxed })
           : unwrapped
+        // A shell still picks a tool it can't read or run, so a sandbox that hides them gets the system's own alone.
+        const command = MachinePlacePath.inside(wrapped.denyRead ?? [], toolsDir) ? { ...wrapped, env } : wrapped
         const id = Shell.ID.ascending()
         // Wall-clock time: the runner holds the deadline as a point in time, outside this service's clock.
         const started = Date.now()
@@ -346,6 +354,7 @@ const layer = () =>
           env: command.env,
           deadline,
           admission,
+          limits: Config.latest(yield* config.entries(), "command_limits"),
         })
       })
 

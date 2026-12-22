@@ -2,7 +2,7 @@ export * as ConfigDiscovery from "./discovery.js"
 
 import os from "os"
 import path from "path"
-import { Effect } from "effect"
+import { Effect, PlatformError } from "effect"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Product } from "@opencode/schema/product"
@@ -98,7 +98,15 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
   const directories =
     globalRoots.slice(0, configDirectories.length).includes(current) || options?.project === false
       ? []
-      : yield* fs.up({ targets: ["."], start: location.directory }).pipe(Effect.orDie)
+      : yield* fs.up({ targets: ["."], start: location.directory }).pipe(
+          // Typed again where the Location is built (`Instance.layer`).
+          Effect.mapError((cause) =>
+            cause instanceof PlatformError.PlatformError && FSUtil.isAccessDenied(cause)
+              ? Location.unreadable(Location.ref(location).directory, cause)
+              : cause,
+          ),
+          Effect.orDie,
+        )
   const candidates = [".claude", ".agents", ".opencode", ...names.toReversed()]
   const discovered = yield* Effect.forEach(
     directories,

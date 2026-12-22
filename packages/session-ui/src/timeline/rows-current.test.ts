@@ -575,7 +575,7 @@ describe("current session timeline rows", () => {
         id: "msg_reminder",
         type: "synthetic",
         text: "The agent's prompt changed; the new passages apply from now on. Here's the diff:\n```diff\n@@ -1,1 +1,1 @@\n-short\n+brief\n```",
-        description: "What changed in the chat's prompt, from its next cold point",
+        description: "What changed in the chat's prompt",
         metadata: { promptStart: true },
         time: { created: 3 },
       },

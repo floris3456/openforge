@@ -42,8 +42,9 @@ const command = container
 const worker = option("--worker")
   ? { file: option("--worker")!, version: option("--version") ?? fail("--version is required") }
   : container
-    ? { file: await TestMachine.workerScript(root), version: "budget-test" }
+    ? undefined
     : fail("--worker is required")
+const version = worker?.version ?? "budget-test"
 const grepDirectory = option("--grep")
 // The ripgrep brought to a machine that has none, when it is of this computer's system.
 const ripgrep = option("--rg") ?? (await TestMachine.ripgrep())
@@ -68,14 +69,18 @@ const layer = AppNodeBuilder.build(LayerNode.group([Machines.node, MachineComman
     }),
   ),
   Database.node.replace(Database.configured({ path: path.join(root, "openforge.db") })),
-  MachineCommand.node.replace(MachineCommand.configured({ worker })),
-  ...(ripgrep
+  ...(worker
     ? [
-        RipgrepBinary.node.replace(
-          Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(ripgrep) })),
-        ),
+        MachineCommand.node.replace(MachineCommand.configured({ worker })),
+        ...(ripgrep
+          ? [
+              RipgrepBinary.node.replace(
+                Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(ripgrep) })),
+              ),
+            ]
+          : []),
       ]
-    : []),
+    : TestMachine.service(root, { version, rg: ripgrep })),
 ])
 
 const median = (values: number[]) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)]!
@@ -263,7 +268,7 @@ const program = Effect.gen(function* () {
       : []),
   ]
   const idle = { pss, rss, cpu, processes, pass: pss <= 60 && cpu < 0.1 }
-  return { connectMs: connected.ms, budgets, idle, rounds, idleSeconds, command, worker: worker.version }
+  return { connectMs: connected.ms, budgets, idle, rounds, idleSeconds, command, worker: version }
 })
 
 const result = await Effect.runPromise(

@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "65e5484e-2be4-4203-be14-ed3fc2cefbe7",
-  "prevIds": ["33ce2603-9412-42cc-9e10-ff407b298300"],
+  "id": "bd83b76c-ea7b-4daa-a818-446921131060",
+  "prevIds": ["65e5484e-2be4-4203-be14-ed3fc2cefbe7"],
   "ddl": [
     {
       "name": "memory_held",
@@ -357,6 +357,26 @@
       "default": null,
       "generated": null,
       "name": "images_cut",
+      "entityType": "columns",
+      "table": "session_prompt_start"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "marks",
+      "entityType": "columns",
+      "table": "session_prompt_start"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "shares",
       "entityType": "columns",
       "table": "session_prompt_start"
     },

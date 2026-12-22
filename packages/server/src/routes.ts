@@ -58,6 +58,7 @@ import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerNotices } from "@opencode/core/pacer/notices"
 import { PacerAttention } from "@opencode/core/pacer/attention"
 import { AutoUpdate } from "./auto-update"
+import { ServiceEnvironment } from "./service-environment"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { Automation } from "@opencode/core/automation"
 import { MediaKeeper } from "@opencode/core/media/keeper"
@@ -157,6 +158,7 @@ const applicationServiceNodes = [
   PacerBadges.node,
   PacerReview.node,
   AutoUpdate.node,
+  ServiceEnvironment.node,
   // openforge: its work on the media files runs in the server process (spec pictures-files).
   MediaKeeper.node,
   PushList.node,

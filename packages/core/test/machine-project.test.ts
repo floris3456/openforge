@@ -17,7 +17,6 @@ import { MachinePlace } from "@opencode/core/machine/place"
 import { MachineShell } from "@opencode/core/machine/shell"
 import { Permission } from "@opencode/core/permission"
 import { Project } from "@opencode/core/project"
-import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath, RelativePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionEvent } from "@opencode/core/session/event"
@@ -39,16 +38,12 @@ import { permissionLayer } from "./lib/permission"
 const ORIGIN = "https://github.com/example/machine-project.git"
 
 let machine: TestMachine.TestMachine | undefined
-let worker = ""
-let rg: string | undefined
 let scratch: Awaited<ReturnType<typeof tmpdir>> | undefined
 
 beforeAll(async () => {
   if (!TestMachine.available) return
   machine = await TestMachine.start()
   scratch = await tmpdir()
-  worker = await TestMachine.workerScript(scratch.path)
-  rg = await TestMachine.ripgrep()
   await machine.sh(
     [
       "set -e",
@@ -86,16 +81,7 @@ const replacements = (global: Layer.Layer<Global.Service>, database?: string): L
   ...(database ? [Database.node.replace(Database.configured({ path: database }))] : []),
   offlineModels,
   Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
-  MachineCommand.node.replace(
-    MachineCommand.configured({ worker: { file: worker, version: "test-1" }, wait: "40 seconds" }),
-  ),
-  ...(rg
-    ? [
-        RipgrepBinary.node.replace(
-          Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(rg) })),
-        ),
-      ]
-    : []),
+  ...TestMachine.service(scratch!.path, { wait: "40 seconds" }),
 ]
 
 /** A service on its own folders and database, or a fresh one's. */
@@ -142,7 +128,9 @@ describe.skipIf(!TestMachine.available)("the project of a chat an earlier releas
         const sessions = yield* Session.Service
         const chat = yield* legacyMachineChat("box:/work/repo/src")
         const child = yield* sessions.create({ parentID: chat.id })
-        expect([chat, child].map((session) => [session.location.directory, session.projectID, session.subpath])).toEqual([
+        expect(
+          [chat, child].map((session) => [session.location.directory, session.projectID, session.subpath]),
+        ).toEqual([
           [AbsolutePath.make("box:/work/repo/src"), location.project.id, RelativePath.make("src")],
           [AbsolutePath.make("box:/work/repo/src"), location.project.id, RelativePath.make("src")],
         ])

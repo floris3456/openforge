@@ -19,7 +19,7 @@ story(
     await expect(prompt.locator('[data-slot="change-notice-heading"]')).toHaveText([
       "The agent's prompt",
       "Tool read",
-      "Tool subagent · comes with the next cold point",
+      "Tool subagent · comes with the next compaction",
     ])
 
     const removed = prompt.locator('[data-slot="change-notice-line"][data-type="removed"]')

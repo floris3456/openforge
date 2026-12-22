@@ -423,7 +423,7 @@ const source = {
   "ui.sessionTimeline.changeNotice.heading.part": "Part {{part}} of the system prompt",
   "ui.sessionTimeline.changeNotice.heading.tool": "Tool {{tool}}",
   "ui.sessionTimeline.changeNotice.state.new": "new",
-  "ui.sessionTimeline.changeNotice.state.coming": "comes with the next cold point",
+  "ui.sessionTimeline.changeNotice.state.coming": "comes with the next compaction",
   "ui.sessionTimeline.changeNotice.state.rewritten": "its whole new text",
   "ui.sessionTimeline.changeNotice.state.gone": "gone",
   "ui.sessionTimeline.changeNotice.state.noLongerApplies": "no longer applies",

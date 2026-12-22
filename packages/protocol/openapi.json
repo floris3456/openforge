@@ -25702,6 +25702,9 @@
           },
           "judges": {
             "type": "boolean"
+          },
+          "leads": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -26372,6 +26375,9 @@
                 "type": "boolean"
               },
               "all_flags": {
+                "type": "boolean"
+              },
+              "free_models": {
                 "type": "boolean"
               },
               "todo": {

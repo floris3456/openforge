@@ -143,7 +143,7 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   freeze_prompt: Schema.Boolean.pipe(optional).annotate({
     description:
-      "Keep a warm session's system prompt and tool definitions unchanged until its next cold point, such as a compaction (default: true). For sessions on CLIProxyPacer, its own setting decides.",
+      "Keep a session's system prompt and tool definitions unchanged until it is compacted; on a model that doesn't tie its reasoning to them, until its cache goes cold (default: true). For sessions on CLIProxyPacer, its own setting decides.",
   }),
   providers: Schema.Record(Schema.String, ConfigProvider.Info).pipe(optional),
   experimental: ConfigExperimental.Info.pipe(optional),

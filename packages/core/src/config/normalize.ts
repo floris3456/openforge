@@ -157,7 +157,7 @@ export function normalize(input: unknown): Result {
     isRecord(input.agents)
       ? mapValues(input.agents, (agent) =>
           isRecord(agent) && agent.permissions !== undefined
-            ? { ...agent, permissions: renameTools(agent.permissions) }
+            ? { ...agent, permissions: textMessages(renameTools(agent.permissions)) }
             : agent,
         )
       : input.agents,
@@ -191,7 +191,7 @@ export function normalize(input: unknown): Result {
   const toolRules = migrateTools(input.tools, diagnostics)
   const permissionRules = migratePermissions(input.permission, diagnostics)
   const nativePermissions = decodeList(
-    renameTools(input.permissions),
+    textMessages(renameTools(input.permissions)),
     Permission.Rule,
     ["permissions"],
     diagnostics,
@@ -587,6 +587,16 @@ function renameTools(rules: unknown) {
       ? { ...rule, action: ConfigMigrateV1.renamedTool(rule.action) }
       : rule,
   )
+}
+
+/** openforge: native rules without a message that isn't text, which must not cost the rule it is on. */
+export function textMessages(rules: unknown) {
+  if (!Array.isArray(rules)) return rules
+  return rules.map((rule) => {
+    if (!isRecord(rule) || typeof rule.message === "string") return rule
+    const { message: _, ...rest } = rule
+    return rest
+  })
 }
 
 function migratePermissions(value: unknown, diagnostics: Diagnostic[]) {

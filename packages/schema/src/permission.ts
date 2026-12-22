@@ -1,6 +1,6 @@
 export * as Permission from "./permission.js"
 
-import { Effect as Fx, Schema } from "effect"
+import { Schema } from "effect"
 import { optional } from "./schema.js"
 import { ephemeral, inventory } from "./event.js"
 import { ascending } from "./identifier.js"
@@ -61,13 +61,11 @@ export const Rule = Schema.Struct({
   action: Schema.String,
   resource: Schema.String,
   effect: Effect,
-  // openforge (workspace spec `docs/specs/rule-messages.md`): one that isn't text never costs the rule it is on.
+  // openforge (workspace spec `docs/specs/rule-messages.md`). `optional` would turn every API payload with rules into a
+  // transformed one, whose other fields' types then change.
   message: Schema.String.annotate({
     description: "What to do instead, shown at the end of the refusal when this rule denies a call",
-  }).pipe(
-    Schema.catchDecoding(() => Fx.succeedNone),
-    optional,
-  ),
+  }).pipe(Schema.optionalKey),
 }).annotate({ identifier: "Permission.Rule" })
 
 export const Ruleset = Schema.Array(Rule).annotate({ identifier: "Permission.Ruleset" })

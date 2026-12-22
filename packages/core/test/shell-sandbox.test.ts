@@ -280,6 +280,19 @@ describe("the agent's shell commands in the sandbox", () => {
     ),
   )
 
+  sandboxed("a wait on a pattern only its own command line holds ends in the sandbox", () =>
+    withChat({}, (registry) =>
+      Effect.gen(function* () {
+        if (!Bun.which("pgrep")) return
+        const command = `while pgrep -f ${crypto.randomUUID()} >/dev/null; do sleep 0.05; done; echo done`
+        // The limit ends a wait that finds itself.
+        const waited = yield* executeTool(registry, call({ command: `timeout 5 sh -c '${command}'` }))
+        expect(waited).toMatchObject({ status: "completed", metadata: { exit: 0 } })
+        expect(text(waited)).toBe("done\n")
+      }),
+    ),
+  )
+
   sandboxed("the config's write list and the agent's add up", () =>
     Effect.gen(function* () {
       const [config, agent, neither] = [outside(), outside(), outside()]
@@ -332,6 +345,13 @@ describe("the agent's shell commands in the sandbox", () => {
             expect(fs.existsSync(target)).toBe(false)
             const inside = yield* executeTool(registry, call({ command: "touch inside" }))
             expect(inside).toMatchObject({ status: "completed", metadata: { exit: 0 } })
+            // openforge's process tools are in its folders, so there a command has the system's own. Bash, unlike sh,
+            // looks no further than the first tool on its PATH, even one it can't run.
+            const found = yield* executeTool(
+              registry,
+              call({ command: `bash -c 'pgrep -f "[n]othing-${crypto.randomUUID()}"; echo "exit $?"'` }),
+            )
+            if (Bun.which("pgrep") && Bun.which("bash")) expect(text(found)).toBe("exit 1\n")
           }),
         homes,
       )

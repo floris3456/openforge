@@ -294,13 +294,19 @@ machineTest(
   "a real worker's machine: from any shell, through a wrapper, for two services, and after its worker ended",
   async () => {
     const box = await home("machine")
-    const sockets = path.join(root, "sockets")
+    // Straight under /tmp: a socket's path may hold about 100 characters, and a temp folder's own is often long.
+    const sockets = await fs.mkdtemp("/tmp/openforge-sockets-")
     const release = path.join(box, ".local", "share", "openforge-worker", "local", "openforge")
     const run = `exec ${source.map((word) => JSON.stringify(word)).join(" ")}`
     await Bun.write(release, `#!/bin/sh\n${run} "$@"\n`)
     await fs.chmod(release, 0o755)
     // Ended last, once no service is left to start another.
-    await using _ = { [Symbol.asyncDispose]: async () => void (await endWorkers(sockets)) }
+    await using _ = {
+      async [Symbol.asyncDispose]() {
+        await endWorkers(sockets)
+        await fs.rm(sockets, { recursive: true, force: true })
+      },
+    }
     await using first = await serve("service-1")
     await using second = await serve("service-2")
     // Each service has its own name for this machine, and works there once, which brings its worker.

@@ -68,8 +68,6 @@ import { MachinePlace } from "./machine/place.js"
 import { MachineCommand } from "./machine/command.js"
 import { Machines } from "./machine/machines.js"
 import { MachinePlacePath } from "./machine/place-path.js"
-import { Git } from "./git.js"
-import { Global } from "@opencode/util/global"
 import { SessionEnter } from "./session/enter.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { EventLog } from "@opencode/schema/event-log"
@@ -337,8 +335,6 @@ const layer = Layer.effect(
     const places = yield* MachinePlace.Service
     const machines = yield* Machines.Service
     const commands = yield* MachineCommand.Service
-    const global = yield* Global.Service
-    const git = yield* Git.Service
     const kv = yield* KV.Service
     const sessions = yield* Session.make()
     const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
@@ -584,14 +580,13 @@ const layer = Layer.effect(
       enter: Effect.fn("Session.enter")(function* (input) {
         const session = yield* result.get(input.sessionID)
         const entered = yield* SessionEnter.check({
+          sessionID: input.sessionID,
           folder: input.folder,
           home: session.location.directory,
           where: session.inside,
         }).pipe(
           Effect.provideService(Machines.Service, machines),
           Effect.provideService(MachineCommand.Service, commands),
-          Effect.provideService(Global.Service, global),
-          Effect.provideService(Git.Service, git),
           Effect.provideService(MachinePlace.Service, places),
           instances.provide(session),
           Effect.catch((error) => (error instanceof EnterRefusedError ? Effect.fail(error) : Effect.die(error))),
@@ -680,8 +675,6 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     MachinePlace.node,
     Machines.node,
     MachineCommand.node,
-    Git.node,
-    Global.node,
     FSUtil.node,
     App.node,
   ],

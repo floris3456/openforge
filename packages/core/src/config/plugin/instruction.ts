@@ -233,6 +233,7 @@ export const Plugin = define({
       )
       yield* reconfigure()
       yield* refresh()
+      if (config.onRescan) yield* config.onRescan(refresh().pipe(Effect.andThen(discovery.reload())))
       yield* discovery.transform((editor) => {
         if (loaded.current.type === "unavailable") {
           editor.unavailable()

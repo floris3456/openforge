@@ -5,7 +5,6 @@ import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
 import type { Entry } from "@opencode/schema/config"
 import { Database } from "@opencode/core/database/database"
-import { Git } from "@opencode/core/git"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Environments } from "@opencode/core/environment/environments"
 import { Environment } from "@opencode/core/environment/index"
@@ -23,6 +22,7 @@ import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionHomeRefresh } from "@opencode/core/session/home-refresh"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionTable } from "@opencode/core/session/sql"
 import { Tool } from "@opencode/core/tool"
@@ -62,9 +62,6 @@ const layer = (
 ) =>
   AppNodeBuilder.build(
     LayerNode.group([
-      Config.node,
-      Git.node,
-      Global.node,
       Database.node,
       Environment.node,
       Environments.node,
@@ -76,6 +73,7 @@ const layer = (
       Plugin.node,
       PluginHost.requirements,
       Session.node,
+      SessionHomeRefresh.node,
       Tool.node,
       Workspace.node,
     ]),

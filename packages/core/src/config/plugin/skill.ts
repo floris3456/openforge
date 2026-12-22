@@ -195,6 +195,10 @@ export const Plugin = define({
       Effect.forkScoped({ startImmediately: true }),
     )
     yield* refresh()
+    if (config.onRescan)
+      yield* config.onRescan(
+        refresh(location.directory).pipe(Effect.andThen(ctx.skill.reload()), Effect.provideService(FSUtil.Service, fs)),
+      )
     yield* ctx.skill.transform((editor) => {
       for (const skill of loaded.skills) editor.add(skill)
     })

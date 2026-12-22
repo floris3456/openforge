@@ -4,7 +4,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import path from "path"
 import { isDeepStrictEqual } from "node:util"
 import { applyEdits, type JSONPath, modify, type ParseError, parse } from "jsonc-parser"
-import { Context, Effect, FiberHandle, FiberMap, Layer, Option, PubSub, Ref, Schema, Semaphore, Stream } from "effect"
+import { Context, Effect, FiberHandle, FiberMap, Layer, Option, PubSub, Ref, Schema, Scope, Semaphore, Stream } from "effect"
 import { Directory, Document, Info, type Patch, type Entry, Event } from "@opencode/schema/config"
 import { App } from "./app.js"
 import { Credential } from "./credential.js"
@@ -56,6 +56,13 @@ export interface Interface {
    * source files they parse and rebuild their own state.
    */
   readonly changes: () => Stream.Stream<Watcher.Update>
+  /**
+   * openforge: reads the config again, then the files its sources gave the domains that registered with `onRescan`,
+   * and returns once they are in force: for a change just made to them, which the watcher reports later or not at all.
+   */
+  readonly rescan?: () => Effect.Effect<void>
+  /** openforge: what `rescan` reads again after the config, for as long as the scope lasts. */
+  readonly onRescan?: (read: Effect.Effect<void>) => Effect.Effect<void, never, Scope.Scope>
   /** Updates supported global config fields while preserving unrelated JSONC content. */
   readonly update?: (patch: Patch) => Effect.Effect<void, FSUtil.Error>
   /**
@@ -619,10 +626,21 @@ export const layer = (options?: Options) =>
         (effect) => updateLock.withPermit(effect),
       )
 
+      const reads = new Set<Effect.Effect<void>>()
       return Service.of({
         entries: Effect.fnUntraced(function* () {
           return configs
         }),
+        rescan: Effect.fn("Config.rescan")(function* () {
+          yield* Effect.forEach([reload().pipe(Effect.provide(context), Effect.orDie), ...reads], (read) =>
+            read.pipe(Effect.catchCause((cause) => Effect.logError("failed to rescan config", { cause }))),
+          )
+        }),
+        onRescan: (read) =>
+          Effect.acquireRelease(
+            Effect.sync(() => reads.add(read)),
+            () => Effect.sync(() => reads.delete(read)),
+          ).pipe(Effect.asVoid),
         machineSkipped: () => Effect.sync(() => skipped),
         compatibility: () =>
           Effect.all({

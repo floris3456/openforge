@@ -85,6 +85,7 @@ import { Ripgrep } from "../ripgrep.js"
 import { Automation } from "../automation.js"
 import { Session } from "../session.js"
 import { SessionCompaction } from "../session/compaction.js"
+import { SessionHomeRefresh } from "../session/home-refresh.js"
 import { SessionPlaceInstructions } from "../session/place-instructions.js"
 import { SessionInstructions } from "../session/instructions.js"
 import { SessionOpenQuestions } from "../session/open-questions.js"
@@ -220,6 +221,7 @@ const nodes = [
   Automation.node,
   Session.node,
   SessionCompaction.node,
+  SessionHomeRefresh.node,
   SessionInstructions.node,
   SessionPlaceInstructions.node,
   SessionContinuity.node,

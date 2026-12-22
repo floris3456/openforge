@@ -17,7 +17,7 @@ const NUMBERS: Record<string, { readonly affinity: number; readonly scheduler: n
   arm64: { affinity: 122, scheduler: 119, ioprio: 30 },
 }
 
-type Syscall = (number: number, a: number, b: number, c: Uint8Array | number) => number
+export type Syscall = (number: number, a: number, b: number, c: Uint8Array | number) => number
 
 let syscall: Promise<Syscall | undefined> | undefined
 
@@ -53,8 +53,8 @@ function mask(list: string) {
  * Gives a parked command its limits. A limit this machine can't apply is left out and said once per runner: the
  * command runs without it.
  */
-export async function make(options: { readonly warn: (line: string) => void }) {
-  const call = await load()
+export async function make(options: { readonly warn: (line: string) => void; readonly syscall?: Syscall }) {
+  const call = options.syscall ?? (await load())
   const numbers = NUMBERS[process.arch]
   const said = new Set<string>()
   const refused = (what: string) => {
@@ -77,7 +77,8 @@ export async function make(options: { readonly warn: (line: string) => void }) {
       if (!call || !numbers || call(numbers.affinity, pid, bits.length, bits) < 0) refused(`cpus ${limits.cpus}`)
     }
     if (typeof limits.priority === "number") nice(pid, limits.priority)
-    // The idle class is the scheduler's own, so a daemon that sets processes' nice by their names doesn't undo it.
+    // The idle class is the scheduler's own, so a daemon that only sets processes' nice, as one may by their names,
+    // doesn't undo it. One that sets their class does, and then the command runs at the priority it gives.
     if (
       limits.priority === "idle" &&
       (!call || !numbers || call(numbers.scheduler, pid, SCHED_IDLE, new Uint8Array(4)) < 0)

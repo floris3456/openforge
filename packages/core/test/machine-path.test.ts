@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect, test } from "bun:test"
@@ -18,7 +19,9 @@ import { Image } from "@opencode/core/image"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { Job } from "@opencode/core/job"
 import { Location } from "@opencode/core/location"
+import { MachineCommand } from "@opencode/core/machine/command"
 import { Machine } from "@opencode/core/machine/index"
+import { Join } from "@opencode/core/machine/join"
 import { EnvironmentPath } from "@opencode/core/environment/path"
 import { Machines } from "@opencode/core/machine/machines"
 import { Permission } from "@opencode/core/permission"
@@ -46,7 +49,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option } from "effect"
 import { TestClock } from "effect/testing"
 import type { ChildProcess } from "effect/process"
 import { makeWorker } from "./fixture/machine-worker"
@@ -132,6 +135,7 @@ const graph = (fixture: Fixture, realPermissions = false) =>
       Flag.node,
       Formatter.node,
       Location.node,
+      MachineCommand.node,
       Machines.node,
       PluginHooks.node,
       ShellSelect.node,
@@ -194,6 +198,10 @@ const call = (name: string, input: unknown, id = `call-${name}`) => ({
 const text = (value: Uint8Array) => new TextDecoder().decode(value)
 const bytes = (value: string) => new TextEncoder().encode(value)
 const slash = (value: string) => value.replaceAll("\\", "/")
+
+/** What a call on a machine that was added and never joined says. */
+const UNPAIRED =
+  "gpu is not paired, command not sent: its worker has not joined yet. Someone pairs it with `openforge machine add gpu`."
 
 const on = testEffect(Layer.succeed(Flag.Overrides, "machines"))
 const off = testEffect(Layer.succeed(Flag.Overrides, "-machines"))
@@ -997,9 +1005,9 @@ on.effect("fails an offline machine with the driver's message and writes nothing
         call("write", { path: "gpu:/work/new.txt", content: "created\n" }),
       )
       expect(result.status).toBe("error")
-      expect(result.error?.message).toContain("gpu is offline, command not sent")
+      expect(result.error?.message).toContain(UNPAIRED)
       const read = yield* executeTool(yield* Tool.Service, call("read", { path: "gpu:/work/new.txt" }))
-      expect(read.error?.message).toBe("gpu is offline, command not sent")
+      expect(read.error?.message).toBe(UNPAIRED)
       expect(tools.assertions).toEqual([])
       expect(yield* Effect.promise(() => fs.readdir(tmp.path))).toEqual([])
     }).pipe(Effect.provide(graph(tools)))
@@ -1020,7 +1028,7 @@ on.effect("fails a home path on an offline machine with the driver's message and
         call("write", { path: "gpu:~/new.txt", content: "created\n" }),
       )
       expect(result.status).toBe("error")
-      expect(result.error?.message).toBe("gpu is offline, command not sent")
+      expect(result.error?.message).toBe(UNPAIRED)
       expect(tools.assertions).toEqual([])
       expect(yield* Effect.promise(() => fs.readdir(tmp.path))).toEqual([])
     }).pipe(Effect.provide(graph(tools)))
@@ -1130,7 +1138,58 @@ on.effect("names the machine when its working directory does not exist", () =>
   }),
 )
 
-on.effect("fails a shell on an offline machine with the driver's message", () =>
+on.effect("says a machine that was paired is offline, not that it isn't paired", () =>
+  withTempDir((tmp) => {
+    const tools = fixture(tmp.path)
+    return Effect.gen(function* () {
+      const machines = yield* Machines.Service
+      const id = yield* machines.add("gpu")
+      const invite = yield* machines.invite(id, { reach: [{ type: "url", url: "https://home.example" }] })
+      yield* machines.join({ secret: Option.getOrThrow(Join.decode(invite)).secret, key: randomBytes(32) })
+      const read = yield* executeTool(yield* Tool.Service, call("read", { path: "gpu:/work/a.txt" }))
+      expect(read.error?.message).toBe("gpu is offline, command not sent")
+    }).pipe(Effect.provide(graph(tools)))
+  }),
+)
+
+// 7 Dec 2026: every call on TheorySnap's devbox, reached by a command, said only "Unable to execute command", "Unable to
+// read" or "Unable to grep" while its link was down.
+on.live("says which machine a command can't reach, since when and why, for every tool", () =>
+  withTempDir((tmp) => {
+    const tools = fixture(tmp.path)
+    return Effect.gen(function* () {
+      const machines = yield* Machines.Service
+      const commands = yield* MachineCommand.Service
+      yield* commands.set(yield* machines.add("box"), [
+        "sh",
+        "-c",
+        'echo "ssh: connect to host box port 22: Connection refused" >&2; exit 255',
+      ])
+      const registry = yield* Tool.Service
+      const calls = [
+        call("shell", { command: "echo ok", workdir: "box:/root" }),
+        call("read", { path: "box:/root/a.txt" }),
+        call("write", { path: "box:/root/a.txt", content: "a" }),
+        call("edit", { path: "box:/root/a.txt", oldString: "a", newString: "b" }),
+        call("patch", { patchText: "*** Begin Patch\n*** Add File: box:/root/a.txt\n+a\n*** End Patch" }),
+        call("grep", { pattern: "a", path: "box:/root" }),
+        call("glob", { pattern: "*", path: "box:/root" }),
+      ]
+      for (const one of calls) {
+        const result = yield* executeTool(registry, one)
+        expect([one.call.name, result.error?.message]).toEqual([
+          one.call.name,
+          expect.stringMatching(
+            /^box can't be reached since \d\d:\d\d \S+ \(ssh: box refused the connection on port 22\)\.$/,
+          ),
+        ])
+      }
+      yield* commands.remove(Environment.ID.make("box"))
+    }).pipe(Effect.provide(graph(tools)))
+  }),
+)
+
+on.effect("fails a shell on an unpaired machine with the driver's message", () =>
   withTempDir((tmp) => {
     const tools = fixture(tmp.path)
     return Effect.gen(function* () {
@@ -1141,7 +1200,7 @@ on.effect("fails a shell on an offline machine with the driver's message", () =>
         call("shell", { command: "nvidia-smi", workdir: "gpu:/work" }),
       )
       expect(result.status).toBe("error")
-      expect(result.error?.message).toContain("gpu is offline, command not sent")
+      expect(result.error?.message).toContain(UNPAIRED)
     }).pipe(Effect.provide(graph(tools)))
   }),
 )

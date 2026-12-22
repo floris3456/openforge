@@ -368,6 +368,23 @@ describe("image.show of a review item", () => {
       )
       const refused = (input: Record<string, unknown>) => show(bank, opus, input).pipe(Effect.map((r) => r.error))
       expect(yield* refused({ task: TASK })).toBe("A review item needs its place too: image.show({ task, item }).")
+      // What a call names and one kind of picture can't use is refused, never left out (TheorySnap, 10 Dec 2026).
+      const zoom = { x: 0, y: 0, width: 10, height: 10 }
+      expect(yield* refused({ task: TASK, item: 3, zoom })).toBe(
+        "A review item is shown whole: image.show({ task, item }) first, then zoom into it by the number on its line, image.show({ id, zoom }).",
+      )
+      expect(yield* refused({ task: TASK, item: 3, id: 1 })).toBe(
+        "Name one picture: an image of this chat by id, or a review item by task and item.",
+      )
+      expect(yield* refused({ item: 3 })).toBe(
+        "item and compare name a review item with its task: image.show({ task, item }).",
+      )
+      expect(yield* refused({ id: 1, compare: true })).toBe(
+        "item and compare name a review item with its task: image.show({ task, item }).",
+      )
+      expect(yield* refused({ zoom })).toBe(
+        "A zoom needs the image's number: image.show({ id, zoom }). image.show({}) lists the images.",
+      )
       expect(yield* refused({ task: TASK, item: 1 })).toBe(`Item 1 of task ${TASK} is a decision: it has no picture.`)
       expect(yield* refused({ task: TASK, item: 2 })).toBe(
         `Item 2 of task ${TASK} is a text of 42 lines: mark it by its lines.`,

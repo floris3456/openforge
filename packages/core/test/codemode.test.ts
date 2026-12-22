@@ -358,6 +358,75 @@ describe("CodeMode: a tool the catalog does not list", () => {
     }).pipe(Effect.scoped, Effect.provide(toolNode())),
   )
 
+  // 7 to 10 Dec 2026: `image.show({ path })` dropped the path and listed the chat's images, whose first line was read as
+  // the picture asked for.
+  it.effect("refuses a field the tool doesn't have in one line, and runs nothing", () =>
+    Effect.gen(function* () {
+      const tools = yield* Tool.Service
+      const ran: unknown[] = []
+      const raw = { type: "object" as const, properties: { q: { type: "string" as const } }, required: ["q"] }
+      yield* tools.transform((editor) => {
+        editor.add({
+          name: "effect",
+          description: "An Effect schema",
+          input: Schema.Struct({
+            q: Schema.optionalKey(Schema.String),
+            box: Schema.optionalKey(Schema.Struct({ x: Schema.Int })),
+          }),
+          options: { namespace: "fields" },
+          execute: (input) => Effect.sync(() => ({ content: `ran ${ran.push(input)}` })),
+        })
+        for (const [name, input] of Object.entries({ closed: { ...raw, additionalProperties: false }, open: raw }))
+          editor.add({
+            name,
+            description: "A JSON Schema, as an MCP server's",
+            input,
+            options: { namespace: "fields" },
+            execute: (input) => Effect.sync(() => ({ content: `ran ${ran.push(input)}` })),
+          })
+        editor.add({
+          name: "none",
+          description: "Takes nothing",
+          input: Schema.Struct({}),
+          options: { namespace: "fields" },
+          execute: (input) => Effect.sync(() => ({ content: `ran ${ran.push(input)}` })),
+        })
+      })
+      const snapshot = yield* tools.snapshot()
+      const said = (call: string) =>
+        run(snapshot, `try { return await tools.fields.${call} } catch (error) { return error.message }`)
+      expect(yield* said('effect({ q: "a", path: "/x.png" })')).toBe(
+        "fields_effect did not run: it has no field `path`. Its fields are `q` and `box`.",
+      )
+      expect(yield* said('closed({ q: "a", path: "/x.png", zoom: 1 })')).toBe(
+        "fields_closed did not run: it has no fields `path` and `zoom`. Its only field is `q`.",
+      )
+      expect(yield* said('none({ path: "/x.png" })')).toBe("fields_none did not run: it takes no fields, not `path`.")
+      // A field of a field, and one beside another fault, are told with the signature.
+      const nested = yield* said("effect({ box: { x: 1, scale: 2 } })")
+      expect(nested).toContain("- box.scale: Unknown field")
+      expect(nested).toContain("Call it as tools.fields.effect(")
+      expect(ran).toEqual([])
+      // A schema that takes any field gets them all, and a field left undefined is no field.
+      expect(yield* said('open({ q: "a", path: "/x.png" })')).toBe("ran 1")
+      expect(yield* said('effect({ q: "a", path: undefined })')).toBe("ran 2")
+      expect(ran).toEqual([{ q: "a", path: "/x.png" }, { q: "a" }])
+    }).pipe(Effect.scoped, Effect.provide(toolNode())),
+  )
+
+  it.effect("refuses a field search doesn't have", () =>
+    Effect.gen(function* () {
+      const tools = yield* Tool.Service
+      yield* register(tools)
+      const answer = yield* run(
+        yield* tools.snapshot(),
+        'try { return (await search({ q: "worktree" })).items.length } catch (error) { return error.message }',
+      )
+      expect(answer).toContain("q")
+      expect(answer).toMatch(/excess|unknown/i)
+    }).pipe(Effect.scoped, Effect.provide(toolNode())),
+  )
+
   it.effect("keeps the catalog's bytes once the tool is found and called", () =>
     Effect.gen(function* () {
       const tools = yield* Tool.Service

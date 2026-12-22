@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
+import { takeDraft } from "../src/component/prompt/draft-stash"
 import { createAppFixture } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
 import { shows, until, words } from "./fixture/wait"
@@ -6,6 +7,9 @@ import { shows, until, words } from "./fixture/wait"
 // The owner opened openforge on a folder of a stopped machine (18 Dec 2026): it looked as if it loaded without end. The
 // screen now says over the prompt that the machine can't be reached and why, tries again by itself and on Enter, and
 // goes on once it is back; one that only takes long is said to be connecting, and is not cut off.
+
+// Drafts outlive a screen within the process: Enter would send one another test left.
+beforeEach(() => takeDraft(undefined))
 
 const FOLDER = "devbox:/root/app"
 const place = { directory: FOLDER, project: { id: "project", directory: FOLDER, canonical: FOLDER } }

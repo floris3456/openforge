@@ -53,7 +53,7 @@ import { SessionRunner } from "@opencode/core/session/runner/index"
 import { SessionRunnerLLM } from "@opencode/core/session/runner/llm"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStore } from "@opencode/core/session/store"
-import { SessionTable } from "@opencode/core/session/sql"
+import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { Snapshot } from "@opencode/core/snapshot"
 import { Tool } from "@opencode/core/tool"
@@ -62,7 +62,7 @@ import { Provider } from "@opencode/schema/provider"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { eq } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -1488,6 +1488,12 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
           expect(reminders).toHaveLength(6)
           for (const reminder of reminders) expect(reminder).toStartWith(until)
           expect(reminders[1]).toBe(`${until}\n\nA new tool, extra, can be called from now on.`)
+          // A changed tool's definition is said once, by the tool message after its reminder.
+          expect(reminders[2]).toBe(
+            `${until}\n\nThe tool extra changed; its calls follow its new definition from now on. Its description is new.`,
+          )
+          expect(text.split("An extra tool, louder").length - 1).toBe(1)
+          expect(text.split("Echo text, loudly").length - 1).toBe(1)
           expect(text).not.toContain("cold point")
         }),
       ),
@@ -1570,6 +1576,46 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
         expect(placed(back)).toEqual([])
       }),
     )
+
+  it.effect("a chat told of a changed tool in full, as before this release, sends that message as it was", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: opus })
+      const { db } = yield* Database.Service
+      yield* ask(h, "one")
+      yield* h.tools((editor) => editor.update("echo", (tool) => (tool.description = "Echo text, loudly")))
+      yield* ask(h, "two")
+      const schema = schemaOf(h.requests()[0], "echo")
+      const old = `${until}\n\nThe tool echo changed; its calls follow this from now on:\nDescription: Echo text, loudly\nInput: ${schema}`
+      // The release before this one stored the reminder so; the message after it is the same.
+      yield* db
+        .update(SessionMessageTable)
+        .set({ data: sql`json_set(${SessionMessageTable.data}, '$.text', ${old})` })
+        .where(
+          and(
+            eq(SessionMessageTable.session_id, h.sessionID),
+            sql`json_extract(${SessionMessageTable.data}, '$.metadata.promptStart') = 1`,
+          ),
+        )
+        .run()
+        .pipe(Effect.orDie)
+      expect(yield* h.reminders()).toEqual([old])
+      yield* ask(h, "three")
+      yield* cold
+      yield* h.tools((editor) => editor.update("echo", (tool) => (tool.description = "Echo text, softly")))
+      yield* ask(h, "four")
+      yield* ask(h, "five")
+      const requests = (yield* all(h)).slice(2)
+      appendOnly(requests)
+      for (const request of requests) {
+        const texts = request.sent
+          .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
+          .map((block: any) => block.text)
+        expect(texts).toContain(`<system-reminder>\n${old}\n</system-reminder>`)
+      }
+      expect(placed(requests.at(-1)!)).toEqual(["+echo: Echo text, loudly", "+echo: Echo text, softly"])
+      expect((yield* h.reminders())[1]).not.toContain("Input: {")
+    }),
+  )
 
   it.effect("gives any number of changes in one message, none when they cancel out", () =>
     Effect.gen(function* () {
@@ -1673,6 +1719,44 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       expect(requests[2]!.tools).toEqual(["echo", "extra", "execute"])
       expect(placed(requests[2]!)).toEqual([])
       appendOnly(requests.slice(2))
+    }),
+  )
+
+  it.effect("has a changed tool's definition in its start when the provider refuses the tool message", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: opus })
+      yield* ask(h, "one")
+      yield* h.tools((editor) => editor.update("echo", (tool) => (tool.description = "Echo text, loudly")))
+      yield* h.llm.push(
+        Stream.fail(refusal({ error: { type: "invalid_request_error", message: "messages.2: unexpected role" } })),
+        TestLLM.text("Two.", "two"),
+      )
+      yield* h.prompt("two")
+      yield* ask(h, "three")
+      const requests = yield* all(h)
+      expect(requests).toHaveLength(4)
+      expect(placed(requests[1]!)).toEqual(["+echo: Echo text, loudly"])
+      expect(requests[1]!.start).not.toContain("Echo text, loudly")
+      for (const request of requests.slice(2)) {
+        expect(placed(request)).toEqual([])
+        expect(request.start).toContain("Echo text, loudly")
+      }
+      appendOnly(requests.slice(2))
+    }),
+  )
+
+  it.effect("on Gemini a changed tool's definition is in words, as no tool message brings it", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ model: neon })
+      yield* ask(h, "one")
+      yield* h.tools((editor) => editor.update("echo", (tool) => (tool.description = "Echo text, loudly")))
+      yield* ask(h, "two")
+      const requests = yield* all(h)
+      appendOnly(requests)
+      expect(placed(requests[1]!)).toEqual([])
+      expect(yield* h.reminders()).toEqual([
+        `${until}\n\nThe tool echo changed; its calls follow this from now on:\nDescription: Echo text, loudly\nInput: ${schemaOf(h.requests()[0], "echo")}`,
+      ])
     }),
   )
 

@@ -164,6 +164,82 @@ describe("change notices", () => {
     }),
   )
 
+  it.effect("a tool that goes along as a message is named with what changed, its definition not said again", () =>
+    Effect.sync(() => {
+      const tool = (name: string, description: string, inputSchema: Record<string, unknown>) =>
+        ToolDefinition.make({ name, description, inputSchema })
+      const query = { type: "string", description: "What to look for, in words." }
+      const long = "Search the web and get the results as text with their links. Say what you need with the parameters."
+      const before = [
+        tool("search", long, { type: "object", properties: { query }, required: ["query"] }),
+        tool("read", "Reads a file.\nPaths are absolute.", {
+          type: "object",
+          properties: { path: { type: "string" }, limit: { type: "number" }, offset: { type: "number" } },
+        }),
+        tool("write", "Writes a file.", { type: "object", properties: { path: { type: "string" } } }),
+        tool("list", "Lists a folder.", { type: "object", properties: { path: { type: "string" } } }),
+      ]
+      const after = [
+        tool("search", `${long} Begin every query with the year.`, {
+          type: "object",
+          properties: { query },
+          required: ["query"],
+        }),
+        tool("read", "Reads a file.\nPaths are absolute.", {
+          type: "object",
+          properties: { path: { type: "string" }, offset: { type: "integer" }, whole: { type: "boolean" } },
+        }),
+        tool("write", "Puts text into a file.", { type: "object", properties: { path: { type: "string" } } }),
+        tool("list", "Lists a folder.", {
+          type: "object",
+          properties: { path: { type: "string" } },
+          required: ["path"],
+        }),
+      ]
+      const text = SessionPromptStart.reminder({
+        before: [],
+        after: [],
+        prompt: false,
+        told: before,
+        now: after,
+        tied: { tools: true },
+      })!
+      expect(text).toBe(`This chat's system prompt and tool list stay as they were sent until it is compacted; these changes apply from now on:
+
+The tool search changed; its calls follow its new definition from now on. In its description:
+\`\`\`diff
++Begin every query with the year.
+\`\`\`
+
+The tool read changed; its calls follow its new definition from now on. Its input fields: new \`whole\`; gone \`limit\`; changed \`offset\`.
+
+The tool write changed; its calls follow its new definition from now on. Its description is new.
+
+The tool list changed; its calls follow its new definition from now on. Its input changed; its fields are the same.`)
+
+      // The person's view shows it as it did: the whole description's diff, and the fields that came or went.
+      const metadata = { promptStart: true, tools: SessionPromptStart.earlier(before, after, true) }
+      const words = SessionPromptStart.reminder({
+        before: [],
+        after: [],
+        prompt: false,
+        told: before,
+        now: after,
+        tied: { tools: false },
+      })!
+      const whole = { promptStart: true, tools: SessionPromptStart.earlier(before, after) }
+      expect(words).toContain(`Description: ${long} Begin every query with the year.\nInput: {`)
+      expect(ChangeNotice.parse(text, { metadata })).toEqual(ChangeNotice.parse(words, { metadata: whole }))
+
+      // Without that metadata it shows what the text says.
+      const notice = ChangeNotice.parse(text)!
+      expect(ChangeNotice.summary(notice)).toBe(
+        "Prompt changed: tool search +1, tool read +1 −1, tool write, tool list",
+      )
+      expect(notice.other).toEqual([])
+    }),
+  )
+
   it.effect("an instruction file's update is the same text, which the shared parser reads back", () =>
     Effect.gen(function* () {
       const discovery = yield* InstructionDiscovery.Service

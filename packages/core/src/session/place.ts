@@ -107,13 +107,13 @@ export const mark =
         if (!(error instanceof ToolSchema.Error)) return error
         // What the model would read, marked; a refusal of another kind (a person's no) keeps its kind unmarked.
         const visible = toSessionError(error)
-        if (visible.type !== "tool.execution") return error
+        if (visible.type !== "tool.execution" && visible.type !== "unknown") return error
         const down = MachineCommand.unreachable(error)
         const message = down ? `${down.message} Nothing ran. Leave to keep working at home.` : visible.message
+        // Without its cause, which `toSessionError` would read again in place of this text. Nothing needs it from here:
+        // Code Mode and the tools' hooks saw the failure before the mark, and the runner reads its text and metadata.
         return new ToolSchema.Error({
-          ...error,
-          message: `${label}
-${message}`,
+          message: `${label}\n${message}`,
           metadata: { ...error.metadata, place: place.inside.machine },
         }) as E
       }),

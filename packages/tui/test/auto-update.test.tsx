@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { mkdir, open as openFile, rename, symlink, writeFile } from "node:fs/promises"
+import { closeSync, openSync, renameSync, writeFileSync } from "node:fs"
+import { mkdir, symlink } from "node:fs/promises"
 import path from "node:path"
 import type { AutoUpdateFailure, AutoUpdateStatus } from "@opencode/client"
 import { settings } from "../src/component/dialog-config"
@@ -117,10 +118,11 @@ test("a failure is said where the theme files are read only after the client con
   await setup.events.connected
   // Well past the connection's 10 ms until its event is passed on.
   await Bun.sleep(300)
-  // Later reads find a plain file, and the ones that wait end.
-  await writeFile(`${held}.plain`, "{}")
-  await rename(`${held}.plain`, held)
-  await (await openFile(`${held}.pipe`, "r+")).close()
+  // Later reads find a plain file, and the ones that wait end. Synchronous: each read that waits holds one of Bun's file
+  // threads, and on two cores the two that read the themes at once hold them all, so an async call here never ran.
+  writeFileSync(`${held}.plain`, "{}")
+  renameSync(`${held}.plain`, held)
+  closeSync(openSync(`${held}.pipe`, "r+"))
   await setup.ready
   await shows(setup, (frame) => frame.includes("Automatic update to v0.0.2 failed: exited"))
 })

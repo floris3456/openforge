@@ -10,7 +10,9 @@ import type { Writable } from "node:stream"
 import { RunnerAdmission } from "@opencode/runner/admission"
 import { RunnerLock } from "@opencode/runner/lock"
 import { RunnerOutput } from "@opencode/runner/output"
+import { ShellTools } from "../../shell/tools.js"
 import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
+import { MachinePlacePath } from "../place-path.js"
 import type { FileCall, Hello, Instance, ProcessID } from "../wire.js"
 import { WorkerAdopt } from "./adopt.js"
 import { WorkerFiles } from "./files.js"
@@ -98,8 +100,13 @@ export const make = (
     readonly admission?: Partial<RunnerAdmission.Timeouts>
     /** openforge: the machine's name in the service, which every process it starts gets in OPENFORGE_MACHINE. */
     readonly machine?: string
+    /** openforge: where it keeps the process tools its commands get (`ShellTools`). */
+    readonly tools?: string
   } = {},
 ): Interface => {
+  const withTools = ShellTools.make(
+    options.tools ?? path.join(MachinePlacePath.workerData(os.homedir()), "process-tools"),
+  )
   const named: Record<string, string> = options.machine ? { OPENFORGE_MACHINE: options.machine } : {}
   const instance = crypto.randomUUID() as Instance
   const processes = new Map<ProcessID, Process>()
@@ -279,7 +286,7 @@ export const make = (
     const spawned = attempt(() =>
       spawn(argv[0] ?? "", argv.slice(1), {
         cwd: message.cwd,
-        env: { ...process.env, ...named, ...message.env },
+        env: withTools({ ...process.env, ...named, ...message.env }),
         detached: process.platform !== "win32",
         stdio: [message.stdin ? "pipe" : "ignore", "pipe", "pipe", ...(asked ? ["pipe" as const] : [])],
       }),

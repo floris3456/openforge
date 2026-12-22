@@ -26,6 +26,8 @@ export type Command = {
 export type Wrapped = Command & {
   /** Set when the command runs in the sandbox: what the result of a failed command says about it. */
   readonly sandboxNote?: string
+  /** What the sandbox keeps the command from reading, when it runs in one. */
+  readonly denyRead?: readonly string[]
 }
 
 /** How an agent's commands run here; the shell tool tells the model. A workspace's commands are never confined. */
@@ -167,7 +169,7 @@ const sandboxed = (options: Options) =>
           }
           if (!wrapped.sandboxed) return command
           const sandboxNote = Sandbox.note(policy)
-          return { ...command, argv: wrapped.argv, ...(sandboxNote ? { sandboxNote } : {}) }
+          return { ...command, argv: wrapped.argv, denyRead: policy.denyRead, ...(sandboxNote ? { sandboxNote } : {}) }
         }),
       })
     }),

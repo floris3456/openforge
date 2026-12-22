@@ -56,6 +56,7 @@ const description = (shell?: string, codeMode = false, confinement: ShellWrap.Co
     "When output is large, the full result is saved to a file and a truncated preview is returned.",
     "Rely on automatic truncation unless filtering the output is more useful.",
     "Commands still running after their timeout move to the background.",
+    "To stop a background command, kill the PID its result reports: that ends every process the command started.",
     // Code Mode has no background parameter.
     ...(codeMode ? [] : ["Background commands return immediately, and you will be notified when they complete."]),
     "The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
@@ -190,7 +191,9 @@ const wallTimeSeconds = (time: ShellSchema.Time, end: number) => Math.max(0, end
 const backgroundText = (info: ShellSchema.Info, file: string, timeout?: number) =>
   [
     `Command moved to the background (shell ID: ${info.id}).`,
-    ...(info.pid === undefined ? [] : [`PID: ${info.pid}`]),
+    ...(info.pid === undefined
+      ? []
+      : [`PID: ${info.pid} (\`kill ${info.pid}\` stops it and every process it started)`]),
     `Output is streaming to: ${file}`,
     ...(timeout === undefined
       ? []

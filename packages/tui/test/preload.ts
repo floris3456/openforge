@@ -1,5 +1,6 @@
-import { afterEach, mock } from "bun:test"
+import { afterEach, beforeEach, mock } from "bun:test"
 import { NativeError, NativeStatus, OptimizedBuffer } from "@opentui/core"
+import { stashedDrafts, takeDraft } from "../src/component/prompt/draft-stash"
 import { endWaits, patient } from "./fixture/renderer"
 
 // openforge: every test gets its renderer from here, by OpenTUI's own `createTestRenderer` and `testRender`, with waits that
@@ -11,6 +12,12 @@ mock.module("@opentui/core/testing", () => ({
   createTestRenderer: async (options: Parameters<typeof create>[0]) => patient(await create(options)),
 }))
 afterEach(endWaits)
+
+// openforge: the process keeps each chat's unsent draft (draft-stash), and the next app with that chat's ID, in another
+// test or file, had it typed in its composer.
+beforeEach(() => {
+  for (const draft of stashedDrafts()) takeDraft(draft.sessionID)
+})
 
 // Workaround: OpenTUI's test renderer can read a frame while the native writer is still flushing
 // output, which throws OutputBusy until the event loop runs. Frame reads poll, so fall back to the

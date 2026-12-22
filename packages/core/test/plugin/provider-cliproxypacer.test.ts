@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { AIError, ai, ImageClient } from "@opencode/ai/effect"
+import { AIError, ai, ImageClient, Message } from "@opencode/ai/effect"
 import * as CompatibleImages from "@opencode/ai/providers/openai-compatible/images"
 import { LLMClient, RequestExecutor } from "@opencode/ai/route"
 import { Cause, Clock, Effect, Layer, Schedule, Schema, Stream, SubscriptionRef } from "effect"
@@ -1134,6 +1134,49 @@ describe("CLIProxyPacer's unpriced models", () => {
         // A step records its answer's usage with the model's cost (step.ts), which the runner takes from the catalog.
         expect(SessionUsage.record(response.usage, info.cost)).toEqual({ tokens, cost: Money.USD.zero })
       }
+    }),
+  )
+})
+
+describe("CLIProxyPacer's Claude models whose name has an ending", () => {
+  it.effect("drop thinking bound to a changed start and take system updates in mid-chat, as the plain name does", () =>
+    Effect.gen(function* () {
+      const listing = ["claude-opus-5-6", "claude-opus-5-6[1m]", "anthropic/claude-opus-5-6-20261101", "claude-opus-5[1m]"]
+      yield* addPlugin(
+        yield* fakeCPP(configKey, { ...catalog, models: listing.map((id) => ({ id, ownedBy: "anthropic" })) }),
+      )
+      // Config names a model with an effort, which CLIProxyPacer takes off the name.
+      yield* addConfig({
+        cliproxypacer: { models: { "opus-high": { modelID: "claude-opus-5-6(high)", package: MESSAGES } } },
+      })
+      const sent: { model?: string; thinking?: unknown; messages?: { role: string }[] }[] = []
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          if (request.body._tag === "Uint8Array") sent.push(JSON.parse(new TextDecoder().decode(request.body.body)))
+          return HttpClientResponse.fromWeb(request, new Response("{}", { status: 400 }))
+        }),
+      )
+      for (const info of yield* listed) {
+        const model = yield* ModelResolver.fromCatalogModel(info)
+        const messages = [Message.user("Before."), Message.system("Update."), Message.assistant("After.")]
+        yield* LLMClient.stream(ai.request({ model, messages })).pipe(
+          Stream.runDrain,
+          Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.fresh)),
+          Effect.provideService(HttpClient.HttpClient, http),
+          Effect.flip,
+        )
+      }
+      const drop = { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } }
+      expect(
+        sent.map((body) => [body.model, body.thinking, body.messages?.map((message) => message.role).join()]),
+      ).toEqual([
+        ["claude-opus-5-6", drop, "user,system,assistant"],
+        ["claude-opus-5-6[1m]", drop, "user,system,assistant"],
+        ["anthropic/claude-opus-5-6-20261101", drop, "user,system,assistant"],
+        // Opus 5.0 doesn't bind its thinking.
+        ["claude-opus-5[1m]", undefined, "user,system,assistant"],
+        ["claude-opus-5-6(high)", drop, "user,system,assistant"],
+      ])
     }),
   )
 })

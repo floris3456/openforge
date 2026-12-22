@@ -135,6 +135,29 @@ permissions:
     }),
   )
 
+  it.live("loads a Markdown agent's rule messages, and the agent when one isn't text", () =>
+    Effect.gen(function* () {
+      const agent = yield* loadMarkdownAgent(`permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+    message: Hand the change to the caller.
+  - action: read
+    resource: "*.key"
+    effect: deny
+    message:
+  - action: read
+    resource: "*.pem"
+    effect: deny
+    message: 5`)
+      expect(agent.permissions.slice(defaultPermissions.length)).toEqual([
+        { action: "edit", resource: "*", effect: "deny", message: "Hand the change to the caller." },
+        { action: "read", resource: "*.key", effect: "deny" },
+        { action: "read", resource: "*.pem", effect: "deny" },
+      ])
+    }),
+  )
+
   it.live("loads Markdown agents with flow collections alongside unquoted-colon descriptions", () =>
     Effect.gen(function* () {
       const agent = yield* loadMarkdownAgent(

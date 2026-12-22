@@ -150,6 +150,21 @@ describe("plan plugin mutations", () => {
     }),
   )
 
+  it.effect("keeps the refusal of a rule that has a message of its own", () =>
+    Effect.gen(function* () {
+      const { toolHook } = yield* run()
+      const refused = new Permission.BlockedError({
+        rules: [{ action: "edit", resource: "*", effect: "deny", message: "Plan it instead." }],
+        permission: "edit",
+        resources: ["source.ts"],
+      })
+      const event = toolError("edit", new ToolFailure({ message: "Unable to modify file", error: refused }))
+      yield* toolHook(event)
+      expect(event.error.error).toBe(refused)
+      expect(refused.message).toEndWith(" Plan it instead.")
+    }),
+  )
+
   it.effect("preserves mutation failures unrelated to permissions", () =>
     Effect.gen(function* () {
       const { toolHook } = yield* run()

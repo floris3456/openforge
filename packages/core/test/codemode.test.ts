@@ -193,6 +193,19 @@ describe("CodeMode", () => {
       expect(refused.message).toBe(
         "Permission denied: task. The rule `task *: deny` refuses it. This agent may not use task at all: don't retry it.",
       )
+      const told = yield* tools.snapshot(
+        Permission.Policy.fromRules([{ action: "task", resource: "*", effect: "deny", message: "Ask the lead." }]),
+      )
+      expect(
+        yield* told
+          .execute({
+            sessionID: Session.ID.make("ses_codemode_direct"),
+            ...toolIdentity,
+            call: { type: "tool-call", id: "call-denied-told", name: "task", input: {} },
+            definitions: new Map(),
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ message: `${refused.message} Ask the lead.` })
     }).pipe(Effect.scoped, Effect.provide(toolNode())),
   )
 })

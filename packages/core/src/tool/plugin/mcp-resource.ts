@@ -2,7 +2,7 @@ export * as McpResourceTools from "./mcp-resource.js"
 
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { Mcp } from "../../mcp/index.js"
 import { Permission } from "../../permission.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
@@ -41,8 +41,21 @@ export const Plugin = {
                 metadata: {},
                 ...Permission.invocation(context),
               })
-              if (input.server === undefined) return { output: yield* mcp.resourceCatalog() }
-              return { output: yield* mcp.resources({ server: input.server }) }
+              if (input.server !== undefined) return { output: yield* mcp.resources({ server: input.server }) }
+              // openforge: each server is read as when it is named, which waits for one still starting: the agent isn't
+              // told when that server's resources come. `Mcp.resourceCatalog` would leave it out without a word.
+              const catalogs = yield* Effect.forEach(
+                servers,
+                (server) => mcp.resources({ server }).pipe(Effect.option),
+                { concurrency: "unbounded" },
+              )
+              const listed = catalogs.flatMap(Option.toArray)
+              return {
+                output: {
+                  resources: listed.flatMap((catalog) => catalog.resources),
+                  templates: listed.flatMap((catalog) => catalog.templates),
+                },
+              }
             }).pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error }))),
         })
         editor.add({

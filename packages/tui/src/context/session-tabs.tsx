@@ -468,13 +468,14 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
       },
       reopen(sessionID?: string) {
         if (!enabled()) return
-        const result = reopenSessionTab(closedTabs(), state().tabs, sessionID)
+        const closed = closedTabs()
+        const result = reopenSessionTab(closed, state().tabs, sessionID)
         setClosedTabs(result.stack)
-        const tabs = result.tabs
-        if (!tabs || !result.sessionID) return
+        if (!result.sessionID) return
         cancelledTabs.delete(result.sessionID)
+        // openforge: put into the stored tabs, which an earlier reopen or another TUI may have changed since.
         update((draft) => {
-          draft.tabs = tabs
+          draft.tabs = reopenSessionTab(closed, draft.tabs, result.sessionID).tabs ?? draft.tabs
         })
         route.navigate({ type: "session", sessionID: result.sessionID })
       },

@@ -951,6 +951,25 @@ export function Session(props: {
       dialog.clear()
     })
 
+  /** Where the view starts when the message's last part ends at its bottom. */
+  const topForEnd = (messageID: string) => {
+    const last = anchors
+      .list()
+      .findLast((anchor) => anchor.target.type === "part" && anchor.target.ref.messageID === messageID)
+    if (!last) return 0
+    return scroll.scrollTop + last.node.y + last.node.height - scroll.viewport.y - scroll.viewport.height
+  }
+  let shownEnd: { messageID: string; top: number } | undefined
+  /** A view that shrinks after a jump to a message's end (a longer prompt, the tab strip) keeps it, until a scroll. */
+  const keepShownEnd = () =>
+    afterLayout(() => {
+      if (!shownEnd || navigationMessage() !== shownEnd.messageID || scroll.scrollTop !== shownEnd.top) return
+      const top = topForEnd(shownEnd.messageID)
+      if (top <= shownEnd.top) return
+      shownEnd.top = top
+      scroll.scrollTo(top)
+    })
+
   const jumpToMessage = (messageID: string, end = false) =>
     ensureAllRows(() => {
       const child = anchors.forMessage(messageID)
@@ -958,13 +977,9 @@ export function Session(props: {
       const y = scroll.scrollTop + child.node.y - scroll.viewport.y
       const message = data.session.message.get(route.sessionID, messageID)
       // `end`: a message taller than the view shows its last part's end, where its step ended.
-      const last = end
-        ? anchors
-            .list()
-            .findLast((anchor) => anchor.target.type === "part" && anchor.target.ref.messageID === messageID)
-        : undefined
-      const bottom = last ? scroll.scrollTop + last.node.y + last.node.height - scroll.viewport.y : 0
-      alignMessage(messageID, Math.max(0, y - (message?.type === "assistant" ? 1 : 0), bottom - scroll.viewport.height))
+      const top = Math.max(0, y - (message?.type === "assistant" ? 1 : 0), end ? topForEnd(messageID) : 0)
+      shownEnd = end ? { messageID, top } : undefined
+      alignMessage(messageID, top)
     })
   usePacerSession({
     sessionID: route.sessionID,
@@ -1795,6 +1810,7 @@ export function Session(props: {
                   props.scrollRef?.(r)
                   scroll.verticalScrollBar.on("change", updateAwayFromBottom)
                   scroll.content.on("resize", contentResized)
+                  scroll.viewport.on("resize", keepShownEnd)
                 }}
                 viewportOptions={{
                   paddingRight: showScrollbar() ? 1 : 0,

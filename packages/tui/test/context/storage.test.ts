@@ -3,10 +3,12 @@ import * as fs from "fs"
 import { mkdtempSync, rmSync } from "fs"
 import { tmpdir } from "os"
 import path from "path"
+import { Flock } from "@opencode/util/flock"
 import { createStorage } from "../../src/context/storage"
 
 afterEach(() => {
   spyOn(fs, "watch").mockRestore()
+  spyOn(Flock, "withLock").mockRestore()
 })
 
 test("createStorage degrades gracefully when fs.watch throws (e.g. ENOSPC)", async () => {
@@ -32,6 +34,35 @@ test("createStorage degrades gracefully when fs.watch throws (e.g. ENOSPC)", asy
     expect(store.count).toBe(1)
     expect(() => result!.close()).not.toThrow()
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a store's writes in one process land in the order they were asked for, without waiting on their own lock", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "storage-test-"))
+  const waits: string[] = []
+  const withLock = Flock.withLock
+  spyOn(Flock, "withLock").mockImplementation((key, fn, input) =>
+    withLock(key, fn, { ...input, onWait: (event) => void waits.push(event.key) }),
+  )
+  const created = createStorage(dir, "next")
+
+  try {
+    const [store, update] = created.storage.store("kv", { initial: { order: [] as number[] } })
+    const failed = update(() => {
+      throw new Error("this one fails")
+    })
+    const writes = Array.from({ length: 8 }, (_, index) =>
+      update((draft) => {
+        draft.order.push(index)
+      }),
+    )
+    await expect(failed).rejects.toThrow("this one fails")
+    await Promise.all(writes)
+    expect(store.order).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+    expect(waits).toEqual([])
+  } finally {
+    created.close()
     rmSync(dir, { recursive: true, force: true })
   }
 })

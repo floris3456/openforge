@@ -1,5 +1,14 @@
+import { createHash } from "node:crypto"
 import { describe, expect, test } from "bun:test"
+import { Media, Message } from "@opencode/ai/effect"
 import { SessionSender } from "@opencode/core/session/sender"
+import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
+import { FileAttachment } from "@opencode/schema/prompt"
+import { Model } from "@opencode/schema/model"
+import { Base64 } from "@opencode/schema/prompt"
+import { SessionMessage } from "@opencode/schema/session-message"
+import { Provider } from "@opencode/schema/provider"
+import { DateTime } from "effect"
 
 // What the messages since a chat was last idle say about its turn; `turn-sender.test.ts` in the server package runs
 // each way a turn starts through the routes.
@@ -49,5 +58,107 @@ describe("SessionSender.fold", () => {
     expect(SessionSender.fold([note(null, 3)])).toBeUndefined()
     expect(SessionSender.fold([note(null, 3), user("person", 6)])).toBe("person")
     expect(SessionSender.fold([note(null, 3), user("agent", 6, true)])).toBe("agent")
+  })
+})
+
+describe("SessionSender.list", () => {
+  const time = { created: DateTime.makeUnsafe(0) }
+  const id = (name: string) => SessionMessage.ID.make(`msg_${name}`)
+  const sent = (name: string, text: string, sender?: string, more: object = {}) =>
+    SessionMessage.User.make({
+      id: id(name),
+      type: "user",
+      text,
+      time,
+      ...(sender === undefined ? {} : { metadata: { openforge_sender: sender } }),
+      ...more,
+    })
+  const injected = (name: string, text: string, metadata?: Record<string, unknown>) =>
+    SessionMessage.Synthetic.make({ id: id(name), type: "synthetic", text, reminder: true, time, metadata })
+  const model = Model.Ref.make({ id: Model.ID.make("claude-opus-5-6"), providerID: Provider.ID.make("cliproxypacer") })
+  const request = (stored: ReadonlyArray<SessionMessage.Info>) => toLLMMessages(stored, model)
+  const list = (stored: ReadonlyArray<SessionMessage.Info>, messages = request(stored)) =>
+    SessionSender.list(messages, stored)
+  // As a server finds an entry: by the text's own bytes, wherever it stands.
+  const print = (text: string) => createHash("sha256").update(text, "utf8").digest("hex").slice(0, 16)
+
+  test("names each text of the request by the first 16 digits of its SHA-256", () => {
+    expect(
+      list([sent("1", "go on", "person"), sent("2", "a report", "agent"), sent("3", "nightly", "script")]),
+    ).toEqual(["person:b5013eb1c1b2db1f", `agent:${print("a report")}`, `script:${print("nightly")}`])
+    expect(list([sent("1", "Größe 👍", "person")])).toEqual([`person:${print("Größe 👍")}`])
+  })
+
+  test("a message without a mark, or with one nobody knows, is unknown; openforge's own is an agent's", () => {
+    expect(list([sent("1", "older client"), sent("2", "newer client", "robot"), injected("3", "a job ended")])).toEqual(
+      [
+        `unknown:${print("older client")}`,
+        `unknown:${print("newer client")}`,
+        `agent:${print("<system-reminder>\na job ended\n</system-reminder>")}`,
+      ],
+    )
+  })
+
+  test("a person's are only the words he sent: no text made for him, nor what came with it", () => {
+    const paste = "log line"
+    const skill = { id: "s", name: "S", text: "the skill's text" }
+    const file = FileAttachment.make({
+      data: Base64.make(Buffer.from("a file's text").toString("base64")),
+      mime: "text/plain",
+      name: "a.txt",
+      source: { type: "inline" },
+    })
+    const stored = [
+      injected("1", "A goal is now active", { openforge_sender: "person" }),
+      sent("2", "Please analyze this codebase", undefined, {
+        metadata: { ...SessionSender.mark("person"), ...SessionSender.MADE },
+      }),
+      sent("3", `see ${paste}`, "person", {
+        pastes: [{ start: 4, end: 4 + paste.length }],
+        skills: [skill],
+        files: [file],
+      }),
+    ]
+    const texts = request(stored).flatMap((message) =>
+      message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])),
+    )
+    expect(texts).toHaveLength(5)
+    expect(texts[3]).toBe("see <paste>log line</paste>")
+    expect(list(stored)).toEqual(texts.map((text, index) => `${index === 3 ? "person" : "unknown"}:${print(text)}`))
+  })
+
+  test("a text of two senders is unknown, wherever the two stand; one sent twice by one sender is his once", () => {
+    const go = print("go on")
+    expect(list([sent("1", "go on", "agent"), sent("2", "go on", "person")])).toEqual([`unknown:${go}`])
+    expect(list([sent("1", "go on", "person"), sent("2", "go on")])).toEqual([`unknown:${go}`])
+    expect(list([sent("1", "go on", "person"), sent("2", "go on", "agent"), sent("3", "go on", "person")])).toEqual([
+      `unknown:${go}`,
+    ])
+    expect(list([sent("1", "go on", "person"), sent("2", "yes", "person"), sent("3", "go on", "person")])).toEqual([
+      `person:${print("yes")}`,
+      `person:${go}`,
+    ])
+    // Also where the other one is older than the list reaches.
+    const between = Array.from({ length: 80 }, (_, index) => sent(`b${index}`, `note ${index}`, "agent"))
+    expect(list([sent("1", "go on", "agent"), ...between, sent("2", "go on", "person")]).at(-1)).toBe(`unknown:${go}`)
+  })
+
+  test("what a hook changed or added is unknown, and so is a message of no stored one", () => {
+    const stored = [sent("1", "deploy it", "person")]
+    const changed = [
+      Message.make({ id: "msg_1", role: "user", content: "deploy it all" }),
+      Message.make({ role: "user", content: "deploy it" }),
+      Message.make({ role: "assistant", content: "deploy it, then" }),
+    ]
+    expect(list(stored, changed)).toEqual([`unknown:${print("deploy it all")}`, `unknown:${print("deploy it")}`])
+  })
+
+  test("the newest 64 texts are listed, in less than 2 KB however long the chat; blank ones and pictures aren't", () => {
+    const many = Array.from({ length: 500 }, (_, index) => sent(`${index}`, `message ${index}`, "unknown"))
+    const listed = list(many)
+    expect(listed).toEqual(many.slice(-64).map((message) => `unknown:${print(message.text)}`))
+    expect(listed.join(", ").length).toBeLessThan(2_000)
+    const picture = { type: "media" as const, media: Media.base64("AAAA", "image/png") }
+    expect(list([], [Message.make({ role: "user", content: [Message.text(" \n"), picture] })])).toEqual([])
   })
 })

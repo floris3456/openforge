@@ -1,9 +1,13 @@
 export * as SessionSender from "./sender.js"
 
+import type { LLMRequest } from "@opencode/ai/effect"
 import { sql } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import { SessionInbox } from "@opencode/schema/session-inbox"
+import { Hash } from "@opencode/util/hash"
 import type { Database } from "../database/database.js"
+import type { SessionMessage } from "./message.js"
+import { systemReminder, withPastes } from "./runner/to-llm-message.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionMessageTable, SessionPartTable } from "./sql.js"
 
@@ -11,7 +15,8 @@ import { SessionMessageTable, SessionPartTable } from "./sql.js"
 // where you typed"), which every step of the turn tells CPP (`PacerHeaders`, `X-Pacer-Sender`). Only the client that
 // took a message knows whether a person typed it, so the client says so when it sends it and the message keeps it in
 // its metadata, through the inbox, a restart and a fork. The turn's sender is read from the stored messages at each
-// step, so a resumed turn has the one it started with.
+// step, so a resumed turn has the one it started with. A turn can hold messages of several senders, so a request also
+// lists who sent each of its texts (`list`, `X-Pacer-Senders`).
 
 /** The metadata key a message keeps its sender under. */
 export const KEY = "openforge_sender"
@@ -22,6 +27,14 @@ export type Mark = SessionInbox.Sender | "unknown"
 /** The metadata that marks a message; none for a sender nobody named, which leaves a user message's unknown. */
 export const mark = (sender: Mark | undefined): Readonly<Record<string, Mark>> =>
   sender === undefined ? {} : { [KEY]: sender }
+
+/**
+ * On a message whose text openforge or a plugin made for its sender (a command's, a folder's instructions after
+ * `/enter`): its turn is the sender's, its words aren't.
+ */
+export const MADE = { openforge_made: true } as const
+
+export const made = (metadata: Readonly<Record<string, unknown>> | undefined) => metadata?.openforge_made === true
 
 /** A message a turn may have started with or received, in the chat's order. */
 export interface Received {
@@ -36,7 +49,7 @@ export interface Received {
 const known = Schema.decodeUnknownOption(SessionInbox.Sender)
 
 /** Only openforge writes synthetic messages itself, so one without a mark is an agent's. */
-const senderOf = (message: Received): Mark =>
+const senderOf = (message: Pick<Received, "type" | "sender">): Mark =>
   Option.getOrElse(known(message.sender), () =>
     message.type === "synthetic" && message.sender === null ? "agent" : "unknown",
   )
@@ -99,3 +112,53 @@ export const current = Effect.fn("SessionSender.current")(function* (
     .pipe(Effect.orDie)
   return fold(rows.map((row) => ({ ...row, ended: row.ended === 1 })))
 })
+
+/** How many texts a request lists: under 2 KB of header. Each step lists them anew, so what is new in it is there. */
+const LISTED = 64
+
+/**
+ * Who sent each text of a request's user messages, `<sender>:<print>`, the newest `LISTED`. `print` is the first 16 hex
+ * digits of the SHA-256 of the text as the body holds it (UTF-8), by which a reader finds it: a place in the messages
+ * would slip where a compaction, a hook or a protocol joins, drops or adds one. So a text that two senders sent is
+ * unknown for both, also when one of them is older than the list reaches. `person` is only what a person sent, word for
+ * word: a text made for him, a skill or a file that came with his message, and what a hook changed are unknown.
+ */
+export const list = (
+  messages: LLMRequest["messages"],
+  stored: ReadonlyArray<SessionMessage.Info>,
+): ReadonlyArray<string> => {
+  const byID = new Map(stored.map((message) => [String(message.id), message]))
+  const senders = new Map<string, Mark>()
+  for (const message of messages) {
+    if (message.role !== "user") continue
+    const own = message.id === undefined ? undefined : sent(byID.get(message.id))
+    for (const part of message.content) {
+      if (part.type !== "text" || part.text.trim() === "") continue
+      const sender = own?.text === part.text ? own.sender : "unknown"
+      const before = senders.get(part.text) ?? sender
+      // Set anew, so that a repeated text counts as its latest.
+      senders.delete(part.text)
+      senders.set(part.text, before === sender ? sender : "unknown")
+    }
+  }
+  return Array.from(senders)
+    .slice(-LISTED)
+    .map(([text, sender]) => `${sender}:${Hash.sha256(text.toWellFormed()).slice(0, 16)}`)
+}
+
+/** What a stored message's sender sent, as a request holds it; none for one nobody sent, such as a checkpoint. */
+const sent = (
+  message: SessionMessage.Info | undefined,
+): { readonly text: string; readonly sender: Mark } | undefined => {
+  if (message?.type !== "user" && message?.type !== "synthetic") return undefined
+  const sender = senderOf({ type: message.type, sender: message.metadata?.[KEY] ?? null })
+  if (message.type === "synthetic")
+    return {
+      text: message.reminder ? systemReminder(message.text) : message.text,
+      sender: sender === "person" ? "unknown" : sender,
+    }
+  return {
+    text: withPastes(message),
+    sender: sender === "person" && made(message.metadata) ? "unknown" : sender,
+  }
+}

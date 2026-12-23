@@ -69,6 +69,7 @@ import { MachineCommand } from "./machine/command.js"
 import { Machines } from "./machine/machines.js"
 import { MachinePlacePath } from "./machine/place-path.js"
 import { SessionEnter } from "./session/enter.js"
+import { SessionSender } from "./session/sender.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { EventLog } from "@opencode/schema/event-log"
 import type { FileDiff } from "@opencode/schema/file-diff"
@@ -636,7 +637,7 @@ const layer = Layer.effect(
           .prompt({
             sessionID: input.sessionID,
             text: `/enter ${entered.place}\n\n${entered.content}`,
-            metadata: { [SessionInbox.PLACE]: { inside: entered.inside } },
+            metadata: { [SessionInbox.PLACE]: { inside: entered.inside }, ...SessionSender.MADE },
             ...(input.resume === false ? { resume: false } : {}),
             sender: input.sender,
           })
@@ -649,7 +650,7 @@ const layer = Layer.effect(
           .prompt({
             sessionID,
             text: `/leave\n\n${SessionEnter.left(session.location.directory, session.inside)}`,
-            ...(session.inside ? { metadata: { [SessionInbox.PLACE]: {} } } : {}),
+            metadata: { ...(session.inside ? { [SessionInbox.PLACE]: {} } : {}), ...SessionSender.MADE },
             sender,
           })
           .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))

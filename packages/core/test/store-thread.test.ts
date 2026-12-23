@@ -68,8 +68,11 @@ const withSwitchOff = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       }),
   )
 
+// Synced as the service syncs its store (Database.layer): SQLite's default syncs the disk at each commit, and on a busy
+// disk 800 commits then took over 30 s.
 const createProbe = Effect.gen(function* () {
   const client = yield* SqlClient.SqlClient
+  yield* client`PRAGMA synchronous = NORMAL`
   yield* client`CREATE TABLE IF NOT EXISTS probe (id INTEGER PRIMARY KEY, chat TEXT, seq INTEGER, value TEXT)`
   return client
 })
@@ -360,6 +363,7 @@ it.live("when the store thread dies, every statement fails within a second and t
     const file = yield* storeFile
     const stopped: SqlError[] = []
     const client = yield* StoreThread.make({ filename: file }, { onStop: (error) => stopped.push(error) })
+    yield* client`PRAGMA synchronous = NORMAL`
     yield* client`CREATE TABLE probe (value TEXT)`
     // Statements on their way to the thread and waiting behind each other when it dies.
     const sent = yield* Effect.forEach(

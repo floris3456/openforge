@@ -4,6 +4,7 @@ import type { PacerReview } from "@opencode/client"
 import { useToast, type ToastContext } from "../../src/ui/toast"
 import { openReview } from "../../src/review/open"
 import { ReviewKeys, SidebarReview } from "../../src/review/sidebar"
+import { AFTER_STEP_MS, AHEAD_AGAIN_MS } from "../../src/review/store"
 import { until } from "../fixture/wait"
 import { CHAT, NOW, pacerFake, renderPacer, status } from "../pacer/fixture"
 import { diffImageFixture } from "../fixture/diff-image"
@@ -274,6 +275,32 @@ describe("the review screen", () => {
     await setup.frame((frame) => frame.includes("Comment on the whole review") && frame.includes("Kept words."))
   })
 
+  test("ended and gone on to the next review, Ctrl+Z takes the end back and shows it again", async () => {
+    const { setup, fake, toast } = await screen()
+    await using _ = setup
+    fake.review.reviews[OTHER] = review({ task: { id: OTHER, title: "Spec for approval", state: "review" } })
+    await setup.frame((frame) => frame.includes("Review 2 waiting"))
+    setup.dispatch("pacer.review.open")
+    await setup.frame((frame) => frame.includes("Review 1 of 2") && frame.includes("0 answered"))
+    for (const [key, next] of [
+      ["p", "Which size should the counter be?"],
+      ["2", "The counter is drawn."],
+      ["p", "Comment on the whole review"],
+    ] as const) {
+      setup.app.mockInput.pressKey(key)
+      await setup.frame((frame) => frame.includes(next))
+    }
+    setup.app.mockInput.pressEnter()
+    // Said over the strip, not as a toast: that would cover the next review's answer buttons.
+    const next = await setup.frame((frame) => frame.includes("Review 2 of 2") && frame.includes("Ctrl+Z takes it back"))
+    expect(next).toContain("Passed: Draw the counter on")
+    expect(next).toContain("Pass P")
+    expect(toast()).toBeNull()
+    setup.app.mockInput.pressKey("z", { ctrl: true })
+    await until(() => writes(fake).at(-1)?.[1] === `${TASK}/undo`, 5_000, "the end taken back")
+    await setup.frame((frame) => frame.includes("Review 1 of 2"))
+  })
+
   test("a decision is answered by its options: Send back, Dismiss and Take option 1, then the option taken lit", async () => {
     const { setup } = await opened()
     await using _ = setup
@@ -393,6 +420,32 @@ describe("the review screen", () => {
     setup.dispatch("pacer.review.open")
     const frame = await setup.frame((frame) => frame.includes("Review 1 of 2"))
     expect(frame).toContain("Draw the counter on the badge card")
+  })
+
+  test("a review that can't be read ahead is not asked for again after every step, only once a while has passed", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Review 2 waiting"))
+    const asked = (path: string) => fake.calls.filter((call) => call.path.endsWith(path)).length
+    // CPP knows no review of OTHER.
+    await until(() => asked(`/review/task/${OTHER}`) === 1, 5_000, "the first read ahead")
+    const step = async (wait: number) => {
+      const lists = asked("/review/waiting")
+      setup.emit({ type: "session.step.ended", data: { sessionID: CHAT } })
+      await until(
+        () => {
+          setup.clock.advance(wait)
+          return asked("/review/waiting") > lists
+        },
+        5_000,
+        "the list read again",
+      )
+      await setup.app.renderOnce()
+    }
+    for (let n = 0; n < 5; n++) await step(AFTER_STEP_MS)
+    expect(asked(`/review/task/${OTHER}`)).toBe(1)
+    await step(AHEAD_AGAIN_MS)
+    await until(() => asked(`/review/task/${OTHER}`) === 2, 5_000, "the read ahead tried again")
   })
 
   test("opened again, a review shows what CLIProxyPacer keeps now: a note made elsewhere and a round handed in since", async () => {
@@ -675,6 +728,288 @@ describe("notes on a picture", () => {
     const at = (y * 610 + x) * 4
     const lit = setup.theme.surface("dialog").text.base.toInts()
     expect(Array.from(last.rgba.subarray(at, at + 3))).toEqual(lit.slice(0, 3))
+  })
+})
+
+// A task's items may wait on its steps' rounds, and a round may end without a verdict (its items went on elsewhere, its
+// task ended, its lead took it back). The person clicked because something waits: he lands on exactly that.
+describe("a task whose steps' items wait, and closed rounds", () => {
+  const FIRST = "s1rst0000001"
+  const SECOND = "sec0nd000002"
+  const parent = { id: TASK, title: "Draw the counter on the badge card" }
+  const text = (n: number, name: string) => ({
+    n,
+    kind: "text" as const,
+    name,
+    file: { sha256: "c".repeat(64), mime: "text/markdown", lines: 3 },
+  })
+  const round = (number: number, items: PacerReview["rounds"][number]["items"], extra = {}) => ({
+    round: number,
+    opened: NOW - 3_600_000,
+    by: "floris's lead",
+    items,
+    notes: [],
+    ...extra,
+  })
+  const step = (id: string, title: string, rounds: PacerReview["rounds"]) =>
+    review({ task: { id, title, state: "review", parent }, rounds })
+  const replaced = round(1, [text(1, "old-one.md"), text(2, "old-two.md")], {
+    closed: { why: "replaced", task: FIRST, round: 2 },
+  })
+  const parts = [
+    { task: FIRST, title: "Street cards", round: 2, items: [1, 2] },
+    { task: SECOND, title: "Loose cards", round: 1, items: [4] },
+  ]
+
+  async function stepped(extra: Partial<PacerReview> = {}, size: { width?: number; height?: number } = {}) {
+    const made = await screen(size)
+    const { reviews, waiting } = made.fake.review
+    reviews[TASK] = review({ rounds: [replaced], waiting: parts, ...extra })
+    reviews[FIRST] = step(FIRST, "Street cards", [
+      round(1, [text(1, "first-try.md")], { verdict: "deny" }),
+      round(2, [text(1, "street-one.md"), text(2, "street-two.md"), text(3, "settled-before.md")]),
+    ])
+    reviews[SECOND] = step(SECOND, "Loose cards", [round(1, [text(4, "loose-four.md")])])
+    waiting[CHAT] = [
+      { task: { id: TASK, title: parent.title }, since: NOW - 3_600_000, items: 3, waiting: 3 },
+      { task: { id: OTHER, title: "Spec for approval" }, round: 2, since: NOW - 60_000, items: 1, waiting: 1 },
+    ]
+    reviews[OTHER] = review({
+      task: { id: OTHER, title: "Spec for approval", state: "review" },
+      rounds: [round(2, [text(1, "spec.md")])],
+    })
+    if (size.width === undefined) await made.setup.frame((frame) => frame.includes("Review 2 waiting"))
+    return made
+  }
+  /** The words in the comment box, the frame's last box on the right, over its rows. */
+  const boxed = (frame: string) =>
+    frame
+      .split("\n")
+      .flatMap((row) => row.match(/│([^│]*)│\s*$/)?.[1]?.trim() || [])
+      .join(" ")
+  const look = async (made: Awaited<ReturnType<typeof stepped>>, asked: { task: string; round?: number }) => {
+    openReview(made.setup.dialog, { sessionID: CHAT, ...asked })
+  }
+
+  test("the list's first opens on the first part that waits, with only what waits, as many as the list says", async () => {
+    const { setup, fake } = await stepped()
+    await using _ = setup
+    setup.dispatch("pacer.review.open")
+    const first = await setup.frame((frame) => frame.includes("street-one.md") && frame.includes("to go"))
+    expect(first).toContain("Review 1 of 2 · part 1 of 2")
+    expect(first).toContain("Street cards")
+    expect(first).toContain("in Draw the counter")
+    expect(first).toContain("0 answered · 2 to go")
+    expect(first).not.toContain("settled-before")
+    expect(first).not.toContain("old-one")
+    setup.app.mockInput.pressArrow("down")
+    const second = await setup.frame((frame) => frame.includes("loose-four.md") && frame.includes("to go"))
+    expect(second).toContain("Review 1 of 2 · part 2 of 2")
+    expect(second).toContain("0 answered · 1 to go")
+    // Both parts together: what the list counted.
+    expect(fake.review.waiting[CHAT]![0]!.waiting).toBe(2 + 1)
+    setup.app.mockInput.pressArrow("down")
+    await setup.frame((frame) => frame.includes("Review 2 of 2") && frame.includes("spec.md"))
+  })
+
+  test("answers go to the part's step; its end goes on to the next part, and Ctrl+Z there takes the end back", async () => {
+    const made = await stepped()
+    const { setup, fake, toast } = made
+    await using _ = setup
+    setup.dispatch("pacer.review.open")
+    await setup.frame((frame) => frame.includes("street-one.md") && frame.includes("to go"))
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("1 answered") && frame.includes("street-two.md"))
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Comment on the whole review"))
+    fake.review.reviews[TASK] = review({ rounds: [replaced], waiting: parts.slice(1) })
+    setup.app.mockInput.pressEnter()
+    const next = await setup.frame((frame) => frame.includes("loose-four.md") && frame.includes("to go"))
+    expect(next).toContain("Review 1 of 2")
+    // Over the strip, where the answer buttons and the captions stay free.
+    expect(next).toContain("Passed: Street cards. Ctrl+Z takes it back.")
+    for (const button of ["Deny D", "Dismiss X", "Pass P"]) expect(next).toContain(button)
+    expect(toast()).toBeNull()
+    expect(writes(fake)).toEqual([
+      ["PUT", `${FIRST}/items/1`, { verdict: "pass" }],
+      ["PUT", `${FIRST}/items/2`, { verdict: "pass" }],
+      ["POST", `${FIRST}/verdict`, { verdict: "pass", comment: "" }],
+    ])
+    setup.app.mockInput.pressKey("z", { ctrl: true })
+    await until(() => writes(fake).length === 4, 5_000, "the end taken back")
+    expect(writes(fake).at(-1)).toEqual(["POST", `${FIRST}/undo`, { round: 2 }])
+    const back = await setup.frame((frame) => frame.includes("street-one.md"))
+    // What offered it is gone with it: it would still say the part passed.
+    expect(back).not.toContain("takes it back")
+  })
+
+  test("what was ended is said until the next answer, and in a narrow window with its way back whole", async () => {
+    const made = await stepped({}, { width: 80, height: 24 })
+    const { setup, fake } = made
+    await using _ = setup
+    await look(made, { task: TASK })
+    for (const answered of ["1 answered", "Comment on the whole"]) {
+      await setup.frame((frame) => frame.includes("street-") && !frame.includes(answered))
+      setup.app.mockInput.pressKey("p")
+      await setup.frame((frame) => frame.includes(answered))
+    }
+    fake.review.reviews[TASK] = review({ rounds: [replaced], waiting: parts.slice(1) })
+    setup.app.mockInput.pressEnter()
+    const next = await setup.frame((frame) => frame.includes("Ctrl+Z") && frame.includes("to go"))
+    expect(next).toContain("Passed. Ctrl+Z undoes it.")
+    setup.app.mockInput.pressKey("p")
+    const after = await setup.frame((frame) => frame.includes("Comment on the whole"))
+    expect(after).not.toContain("undoes it")
+  })
+
+  // As Ctrl+Z leaves it, or a screen closed before its end: nothing is left to answer, so one Enter asks for the end.
+  test("a part all answered but not ended: Enter opens its end, said in the line of keys, and Enter ends it", async () => {
+    const made = await stepped()
+    const { setup, fake } = made
+    await using _ = setup
+    const passed = [text(1, "street-one.md"), text(2, "street-two.md")].map((one) => ({ ...one, verdict: "pass" as const }))
+    fake.review.reviews[FIRST] = step(FIRST, "Street cards", [round(2, passed)])
+    await look(made, { task: TASK })
+    const frame = await setup.frame((frame) => frame.includes("2 answered · 0 to go"))
+    expect(frame).toContain("end the review")
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Comment on the whole review") && frame.includes("passes it"))
+    expect(writes(fake)).toEqual([])
+    setup.app.mockInput.pressEnter()
+    await until(() => writes(fake).length === 1, 5_000, "the end")
+    expect(writes(fake)).toEqual([["POST", `${FIRST}/verdict`, { verdict: "pass", comment: "" }]])
+  })
+
+  test("the last part ended goes on to the next review", async () => {
+    const { setup, fake } = await stepped({ waiting: parts.slice(1) })
+    await using _ = setup
+    setup.dispatch("pacer.review.open")
+    await setup.frame((frame) => frame.includes("loose-four.md") && frame.includes("to go"))
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Comment on the whole review"))
+    fake.review.reviews[TASK] = review({ rounds: [replaced] })
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Review 2 of 2") && frame.includes("spec.md"))
+  })
+
+  test("a task's own round that waits beside its steps' is a part too", async () => {
+    const own = { task: TASK, title: parent.title, round: 2, items: [7] }
+    const { setup } = await stepped({
+      rounds: [replaced, round(2, [text(7, "own-seven.md")])],
+      waiting: [own, parts[1]!],
+    })
+    await using _ = setup
+    setup.dispatch("pacer.review.open")
+    await setup.frame((frame) => frame.includes("part 1 of 2") && frame.includes("own-seven.md"))
+    setup.app.mockInput.pressArrow("down")
+    await setup.frame((frame) => frame.includes("part 2 of 2") && frame.includes("loose-four.md"))
+    setup.app.mockInput.pressArrow("up")
+    await setup.frame((frame) => frame.includes("part 1 of 2") && frame.includes("own-seven.md"))
+  })
+
+  test("with nothing waiting, a task whose round was replaced opens the step and round that have its items", async () => {
+    const made = await stepped({ waiting: undefined })
+    await using _ = made.setup
+    await look(made, { task: TASK })
+    const frame = await made.setup.frame((frame) => frame.includes("street-one.md"))
+    expect(frame).toContain("Street cards")
+    expect(frame).not.toContain("old-one")
+  })
+
+  test("rounds that replaced each other in a circle still show one", async () => {
+    const made = await stepped({ waiting: undefined })
+    await using _ = made.setup
+    made.fake.review.reviews[FIRST] = step(FIRST, "Street cards", [
+      round(2, [text(1, "circle.md")], { closed: { why: "replaced", task: TASK, round: 1 } }),
+    ])
+    await look(made, { task: TASK })
+    await made.setup.frame((frame) => frame.includes("Closed round"))
+  })
+
+  test("the open round shows, not a later closed one nor an earlier one", async () => {
+    const made = await stepped({
+      waiting: undefined,
+      rounds: [
+        round(1, [text(1, "decided.md")], { verdict: "deny" }),
+        round(2, [text(2, "still-open.md")]),
+        round(3, [text(3, "taken-back.md")], { closed: { why: "taken" } }),
+      ],
+    })
+    await using _ = made.setup
+    await look(made, { task: TASK })
+    await made.setup.frame((frame) => frame.includes("still-open.md") && frame.includes("1 to go"))
+  })
+
+  test("a closed round asked for is looked at: it says why, takes no answer, and Enter goes where its items went", async () => {
+    const made = await stepped()
+    const { setup, fake } = made
+    await using _ = setup
+    fake.review.known[FIRST] = { id: FIRST, title: "Street cards", state: "review", parent, waiting: 2 }
+    await look(made, { task: TASK, round: 1 })
+    const frame = await setup.frame(
+      (frame) => frame.includes("old-one.md") && frame.includes("Closed round") && frame.includes("Street cards"),
+    )
+    // CPP names one round for them all: said so that it is true of each.
+    expect(boxed(frame)).toContain("A newer round replaced it: round 2 of Street cards.")
+    expect(frame).toContain("1 of 2")
+    // The header says it first: this is no review that waits, though its task has one.
+    expect(frame.split("\n").find((row) => row.includes(parent.title))).toContain("Round 1, closed")
+    for (const word of ["Review 1 of 2", "Pass P", "Deny D", "Dismiss X", "to go"]) expect(frame).not.toContain(word)
+    for (const key of ["p", "d", "x", "c", "n"]) setup.app.mockInput.pressKey(key)
+    await setup.app.mockMouse.drag(...cell(4, 4), ...cell(20, 6))
+    setup.app.mockInput.pressArrow("right")
+    await setup.frame((frame) => frame.includes("old-two.md") && frame.includes("2 of 2"))
+    expect(writes(fake)).toEqual([])
+    setup.app.mockInput.pressEnter()
+    // The round it leads to is a part that waits: he goes on from there to the task's next one, as from the sidebar.
+    await setup.frame((frame) => frame.includes("street-one.md") && frame.includes("Pass P") && frame.includes("part 1 of 2"))
+  })
+
+  test("each item of a replaced round says where its own newer version waits, and Enter opens that one", async () => {
+    const newer = (task: string, title: string, round: number, n: number) => ({ newer: { task, title, round, n } })
+    const items = [
+      { ...text(1, "old-one.md"), ...newer(FIRST, "Street cards", 2, 2) },
+      { ...text(2, "old-two.md"), ...newer(SECOND, "Loose cards", 1, 5) },
+    ]
+    const made = await stepped({ rounds: [round(1, items, { closed: { why: "replaced", task: FIRST, round: 2 } })], waiting: [parts[0]!, { ...parts[1]!, items: [4, 5] }] })
+    const { setup, fake } = made
+    await using _ = setup
+    fake.review.reviews[SECOND] = step(SECOND, "Loose cards", [
+      round(1, [text(4, "loose-four.md"), text(5, "loose-five.md")]),
+    ])
+    await look(made, { task: TASK, round: 1 })
+    const first = await setup.frame((frame) => frame.includes("old-one.md") && frame.includes("Closed round"))
+    expect(boxed(first)).toContain("This text's newer version is in round 2 of Street cards.")
+    setup.app.mockInput.pressArrow("right")
+    const second = await setup.frame((frame) => frame.includes("2 of 2") && frame.includes("Closed round"))
+    expect(boxed(second)).toContain("This text's newer version is in round 1 of Loose cards.")
+    setup.app.mockInput.pressEnter()
+    const open = await setup.frame((frame) => frame.includes("part 2 of 2") && frame.includes("item 5"))
+    expect(open).toContain("loose-five.md")
+    expect(open).toContain("Pass P")
+  })
+
+  test.each([
+    ["task", "Its task ended before you judged it."],
+    ["taken", "Its lead took it back before you judged it."],
+    [undefined, "It ended without a verdict."],
+  ])("a round closed by %s says so", async (why, words) => {
+    const made = await stepped({
+      waiting: undefined,
+      rounds: [round(1, [text(1, "gone.md")], { closed: why ? { why } : {} })],
+    })
+    await using _ = made.setup
+    await look(made, { task: TASK })
+    const frame = await made.setup.frame((frame) => frame.includes("Closed round") && frame.includes("gone.md"))
+    expect(boxed(frame)).toContain(words)
+    expect(frame).not.toContain("Pass P")
+  })
+
+  test("at 80 × 24 a closed round still says it is closed and why", async () => {
+    const made = await stepped({}, { width: 80, height: 24 })
+    await using _ = made.setup
+    await look(made, { task: TASK, round: 1 })
+    await made.setup.frame((frame) => frame.includes("Closed round") && frame.includes("A newer round"))
   })
 })
 

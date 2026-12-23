@@ -358,6 +358,13 @@ export const ReviewItem = Schema.Struct({
   compareComment: Schema.String.pipe(optional),
   question: Schema.String.pipe(optional),
   options: Schema.Array(Schema.String).pipe(optional),
+  /** On an item of a replaced round: the one that waits for the person in its place, item `n` of `task`'s `round`. */
+  newer: Schema.Struct({
+    task: Schema.String,
+    title: Schema.String,
+    round: Schema.Finite,
+    n: Schema.Finite,
+  }).pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewItem" })
 
 /**
@@ -398,6 +405,15 @@ export const ReviewRound = Schema.Struct({
   by: Schema.String.pipe(optional),
   comment: Schema.String.pipe(optional),
   verdict: Schema.Literals(["pass", "deny"]).pipe(optional),
+  /**
+   * Set on a round that ended without a verdict, which takes no answers: `why` as CPP says it (`task`: its task ended,
+   * `taken`: its lead took it back, `replaced`: round `round` of `task` has its items), nothing when CPP doesn't.
+   */
+  closed: Schema.Struct({
+    why: Schema.String.pipe(optional),
+    task: Schema.String.pipe(optional),
+    round: Schema.Finite.pipe(optional),
+  }).pipe(optional),
   decided: Instant.pipe(optional),
   items: Schema.Array(ReviewItem),
   notes: Schema.Array(ReviewNote),
@@ -410,6 +426,18 @@ export const Review = Schema.Struct({
   project: Schema.Struct({ id: Schema.String, name: Schema.String }),
   goal: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
   rounds: Schema.Array(ReviewRound),
+  /**
+   * A top-level task whose steps have items waiting for the person: each part that waits, a step's round or the task's
+   * own, with its waiting items' numbers.
+   */
+  waiting: Schema.Array(
+    Schema.Struct({
+      task: Schema.String,
+      title: Schema.String,
+      round: Schema.Finite,
+      items: Schema.Array(Schema.Finite),
+    }),
+  ).pipe(optional),
   /** The summary for the person of a round without items. */
   summary: Schema.String.pipe(optional),
 }).annotate({ identifier: "Pacer.Review" })

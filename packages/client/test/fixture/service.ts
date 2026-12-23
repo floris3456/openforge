@@ -12,7 +12,10 @@ const runner = Number(
     .text()
     .catch(() => ""),
 )
-if (runner) setInterval(() => alive(runner) || process.exit(0), 500).unref()
+const endWithRunner = () => {
+  if (runner && !alive(runner)) process.exit(0)
+}
+setInterval(endWithRunner, 500).unref()
 if (mode === "failed") process.exit(1)
 if (mode === "stderr-failed") {
   process.stderr.write("x".repeat(16_384) + "\nactionable startup failure\n")
@@ -53,10 +56,12 @@ if (mode === "delayed" || mode === "delayed-failed" || mode === "coordinated" ||
   const owner = await writeFile(registration + ".owner", String(process.pid), { flag: "wx" })
     .then(() => true)
     .catch(() => false)
+  // The loser of "coordinated" stays until the winner has registered: had it gone, a third start would be due in time.
+  if (!owner && mode === "coordinated") while (!existsSync(registration)) await Bun.sleep(5)
   if (!owner) process.exit(mode === "coordinated-failed-loser" ? 1 : 0)
   if (mode === "coordinated" || mode === "coordinated-failed-loser") {
     while ((await Bun.file(registration + ".starts").text()).trim().split("\n").length < 2) await Bun.sleep(10)
-    if (mode === "coordinated-failed-loser") await Bun.sleep(Number(delay ?? 1_500))
+    await Bun.sleep(Number(delay ?? 0))
   } else await Bun.sleep(Number(delay))
   if (mode === "delayed-failed") process.exit(1)
 }
@@ -146,19 +151,25 @@ await writeFile(
 await rename(registration + ".tmp", registration)
 
 // A service that registered and then stalls, as a fresh one under memory pressure does: its event loop does not run,
-// so it accepts no connection, for `delay` ms.
+// so it accepts no connection, until a test writes `.resume`.
 if (mode === "stalled") {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(delay))
+  while (!existsSync(registration + ".resume")) {
+    endWithRunner()
+    Bun.sleepSync(10)
+  }
   // Written before the event loop runs again: written asynchronously, a check could be answered first, and on a busy
   // machine the client went on before the file was there.
   writeFileSync(registration + ".resumed", "")
 }
-// A running service that answers until a test writes `.freeze`, then stalls for `delay` ms.
+// A running service that answers until a test writes `.freeze`, then stalls until it is killed or its test run is gone.
 if (mode === "freezes") {
   const freeze = setInterval(() => {
     if (!existsSync(registration + ".freeze")) return
-    clearInterval(freeze)
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(delay))
+    writeFileSync(registration + ".frozen", "")
+    while (true) {
+      endWithRunner()
+      Bun.sleepSync(100)
+    }
   }, 10)
 }
 

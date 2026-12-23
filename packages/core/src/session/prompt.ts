@@ -102,7 +102,13 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       files,
       skills: selected?.length ? selected : undefined,
       pastes: pastes(request.input, input.text),
-      metadata: request.input.sender ? { ...metadata, ...SessionSender.mark(request.input.sender) } : metadata,
+      metadata: request.input.sender
+        ? {
+            ...metadata,
+            ...SessionSender.mark(request.input.sender),
+            ...(input.text === request.input.text ? {} : SessionSender.MADE),
+          }
+        : metadata,
     }),
     delivery: event.delivery,
   } satisfies SessionInbox.Item

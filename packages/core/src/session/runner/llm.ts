@@ -432,6 +432,7 @@ const layer = Layer.effect(
               String(loaded.model.ref.providerID) === PacerEndpoint.id
                 ? yield* SessionSender.current(db, sessionID)
                 : undefined,
+            stored: loaded.messages,
             model: loaded.model,
             tools: loaded.tools,
             system: transcript.system,

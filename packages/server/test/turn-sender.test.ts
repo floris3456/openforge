@@ -109,7 +109,13 @@ const recordingModel = Effect.acquireRelease(
               }),
               chunk({}, "tool_calls"),
             ]
-          : [chunk({ role: "assistant", content: "[parent: done] ok" }), chunk({}, "stop")]
+          : [
+              chunk({
+                role: "assistant",
+                content: kind === "compaction" ? "## Objective\n- summary" : "[parent: done] ok",
+              }),
+              chunk({}, "stop"),
+            ]
         return new Response([...body, "data: [DONE]\n\n"].join(""), {
           headers: { "content-type": "text/event-stream" },
         })

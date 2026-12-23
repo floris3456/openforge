@@ -395,7 +395,7 @@ export const systemReminder = (text: string) => {
 }
 
 /** The person's text with each span they pasted inside `<paste>` tags (spec checkpoint, section 2). */
-const withPastes = (message: SessionMessage.User) =>
+export const withPastes = (message: SessionMessage.User) =>
   message.pastes?.length
     ? message.pastes.reduceRight(
         (text, paste) =>

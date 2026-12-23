@@ -1903,8 +1903,8 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       // Nor does who sent each text (`X-Pacer-Senders`), which each step lists anew.
       const listed = (h: Harness) =>
         of(h).map((request) => request.headers?.["X-Pacer-Senders"]?.replaceAll(/:[0-9a-f]{16}/g, ""))
-      expect(listed(marked)[3]).toBe("v1, unknown, person, unknown, script, agent")
-      expect(listed(plain)[3]).toBe("v1, unknown, unknown, unknown, unknown, unknown")
+      expect(listed(marked)[3]).toBe("v1, unknown, person, script, agent, agent")
+      expect(listed(plain)[3]).toBe("v1, unknown, unknown, unknown, agent, unknown")
       appendOnly(sent)
       expect(sent).toEqual(yield* Effect.forEach(of(plain), wire))
       expect(placed(sent.at(-1)!)).toEqual(["+extra: An extra tool"])

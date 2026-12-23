@@ -1348,6 +1348,7 @@ export const layer = Layer.effect(
         system: base.system,
         start: base.start,
         messages: base.messages,
+        stored: messages,
         webSocket,
         inputTokens: { measured: budget, estimated: 0 },
         // The summary's model gets the chat's optimized images only when they fit it too.

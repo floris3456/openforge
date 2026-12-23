@@ -10,6 +10,7 @@ import { Environment } from "../../environment/index.js"
 import { Instance } from "../../instance/service.js"
 import { SessionContinuity } from "../../continuity.js"
 import { Job } from "../../job.js"
+import { PushSender } from "../../push/sender.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { CodeModeJob } from "../../codemode/job.js"
 import { Session } from "../../session.js"
@@ -93,6 +94,8 @@ export const layer = (options?: Options) =>
       const continuity = yield* SessionContinuity.Service
       // Optional for embedders that build the sweep without the question tool's service.
       const openQuestions = yield* Effect.serviceOption(SessionOpenQuestions.Service)
+      // openforge: likewise for embedders that notify no phones.
+      const phones = yield* Effect.serviceOption(PushSender.Service)
       const scope = yield* Effect.scope
       const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
       const release = SessionExecution.release(store, continuity)
@@ -392,6 +395,7 @@ export const layer = (options?: Options) =>
 
       return Service.of({
         resumeSuspendedSessions: Effect.gen(function* () {
+          if (Option.isSome(phones)) yield* phones.value.clearLeft
           const rested = yield* continuity.rested
           const active = yield* execution.active
           const pending = yield* jobs.pendingBackground
@@ -528,5 +532,6 @@ export const node = makeGlobalNode({
     Instance.node,
     SessionContinuity.node,
     SessionOpenQuestions.node,
+    PushSender.node,
   ],
 })

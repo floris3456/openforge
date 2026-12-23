@@ -169,7 +169,7 @@ A finished turn sends nothing while one of the session's own subagents is still 
 
 Sent silently, only to the phones that got the notifications. It removes the notifications sent under `ids`. `time` is when the event that caused it happened. `ids` is a list so that one clear can name several; today the server sends one clear for each.
 
-A permission clears when it is answered on any client or its turn ends, a form when it is answered or cancelled, and a finished turn on a new prompt or a later view of the session. Archiving or deleting a session clears all of its notifications.
+A permission clears when it is answered on any client or ends unanswered, as with its turn, and a form when it is answered or cancelled. One that a restart of the server cut off stays until the server goes on with its sessions; then it clears, and what still waits is sent again. A finished turn clears on a new prompt or a later view of the session. Archiving or deleting a session clears all of its notifications.
 
 ## Order
 

@@ -1,6 +1,6 @@
 export * as PushSender from "./sender.js"
 
-import { Context, Effect, Layer, Option, Schema, Scope, Semaphore } from "effect"
+import { Clock, Context, Effect, Layer, Option, Schema, Scope, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import type { Push } from "@opencode/schema/push"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -87,6 +87,11 @@ export interface Interface {
   readonly clear: (ids: ReadonlyArray<string>, time: number) => Effect.Effect<void>
   /** Removes every notification sent for this top-level session, for when the session is deleted. */
   readonly clearSession: (sessionID: string, time: number) => Effect.Effect<void>
+  /**
+   * Removes the permissions and forms an earlier service sent and this one didn't. For when that service's turns go on:
+   * they ask again what still waits, and nothing would ever clear what they don't.
+   */
+  readonly clearLeft: Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PushSender") {}
@@ -236,6 +241,9 @@ const layer = Layer.effect(
     // follows a send still being tried again and a slow relay holds up nothing else.
     const turn = Semaphore.makeUnsafe(1)
     const turns = KeyedMutex.makeUnsafe<string>()
+    const started = yield* Clock.currentTimeMillis
+    // What this service sent and hasn't cleared.
+    const own = new Set<string>()
     const inTurn = (work: Effect.Effect<void>) =>
       turn.withPermit(work).pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.asVoid)
     const queue = (device: PushList.Stored, id: string, text: string, silent: boolean) =>
@@ -277,6 +285,7 @@ const layer = Layer.effect(
       })
       if (devices.length === 0) return
       const previous = yield* getSent(notification.id)
+      own.add(notification.id)
       // Recorded before pushing, so a clear that comes while the pushes are in flight still reaches these phones.
       yield* kv.set(sentKey(notification.id), {
         sessionID: notification.sessionID,
@@ -290,6 +299,7 @@ const layer = Layer.effect(
     const clear = Effect.fn("PushSender.clear")(function* (ids: ReadonlyArray<string>, time: number) {
       const cleared: (typeof Sent.Type & { id: string })[] = []
       for (const id of ids) {
+        own.delete(id)
         const sent = Option.getOrUndefined(decodeSent(yield* kv.take(sentKey(id))))
         if (sent) cleared.push({ id, ...sent })
       }
@@ -308,25 +318,30 @@ const layer = Layer.effect(
       )
     })
 
-    const clearSession = Effect.fn("PushSender.clearSession")(function* (sessionID: string, time: number) {
+    const sentIDs = Effect.fn("PushSender.sentIDs")(function* (of: (id: string, sessionID: string) => boolean) {
       const ids: string[] = []
       let after: string | undefined
       while (true) {
         const page = yield* kv.scan({ prefix: sentPrefix, after, limit: 1000 })
         for (const entry of page.entries) {
+          const id = entry.key.slice(sentPrefix.length)
           const sent = decodeSent(entry.value)
-          if (Option.isSome(sent) && sent.value.sessionID === sessionID) ids.push(entry.key.slice(sentPrefix.length))
+          if (Option.isSome(sent) && of(id, sent.value.sessionID)) ids.push(id)
         }
-        if (!page.next) break
+        if (!page.next) return ids
         after = page.next
       }
-      yield* clear(ids, time)
     })
 
     return Service.of({
       send: (notification) => inTurn(deliver(notification)),
       clear: (ids, time) => inTurn(clear(ids, time)),
-      clearSession: (sessionID, time) => inTurn(clearSession(sessionID, time)),
+      clearSession: (sessionID, time) =>
+        inTurn(sentIDs((_, sent) => sent === sessionID).pipe(Effect.flatMap((ids) => clear(ids, time)))),
+      // A finished turn's id is its session's. The time is from before anything this service asks again.
+      clearLeft: inTurn(
+        sentIDs((id, sessionID) => id !== sessionID && !own.has(id)).pipe(Effect.flatMap((ids) => clear(ids, started))),
+      ),
     })
   }),
 )

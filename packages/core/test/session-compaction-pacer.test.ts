@@ -7,6 +7,7 @@ import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { EventTable } from "@opencode/core/event/sql"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
@@ -21,6 +22,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionCompaction } from "@opencode/core/session/compaction"
 import type { SessionContext } from "@opencode/core/session/context"
+import { SessionEvent } from "@opencode/core/session/event"
 import { SessionHistory } from "@opencode/core/session/history"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionModelRequest } from "@opencode/core/session/model-request"
@@ -34,6 +36,7 @@ import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
 import { Provider } from "@opencode/schema/provider"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { and, asc, eq } from "drizzle-orm"
 import { DateTime, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -65,6 +68,8 @@ const fake = {
    * summary, numbered, as CLIProxyPacer does (`compaction_users.rs`).
    */
   users: false,
+  /** The model whose own requests (openforge's summaries) CLIProxyPacer refuses. */
+  refused: undefined as string | undefined,
   /** Resolves when a `/responses/compact` request arrives. */
   arrived: Promise.withResolvers<void>(),
   /**
@@ -180,6 +185,8 @@ const server = Bun.serve({
         { headers: fake.header ? { "x-pacer-compaction": fake.header } : {} },
       )
     }
+    if (url.pathname === "/v1/responses" && body.model === fake.refused)
+      return Response.json({ error: { message: "synthetic refusal", type: "invalid_request_error" } }, { status: 400 })
     if (url.pathname === "/v1/responses")
       return sse([
         ["response.output_item.added", { type: "response.output_item.added", item: { type: "message", id: "msg_1" } }],
@@ -239,7 +246,10 @@ const pacerRef = (id: string) =>
   Model.Ref.make({ id: Model.ID.make(id), providerID: Provider.ID.make("cliproxypacer") })
 
 const plans: PacerSummaries.PlanInput[] = []
-const decision: { current: PacerSummaries.Decision | undefined } = { current: { by: "cliproxypacer" } }
+const decision: { current: PacerSummaries.Decision | undefined; hold: Promise<void> | undefined } = {
+  current: { by: "cliproxypacer" },
+  hold: undefined,
+}
 
 const nodes = [
   Database.node,
@@ -281,8 +291,9 @@ const it = testEffect(
         PacerSummaries.Service,
         PacerSummaries.Service.of({
           plan: (input) =>
-            Effect.sync(() => {
+            Effect.promise(async () => {
               plans.push(input)
+              await decision.hold
               return decision.current
             }),
         }),
@@ -334,10 +345,12 @@ const reset = (next: PacerSummaries.Decision = { by: "cliproxypacer" }) => {
   fake.compact = "readable"
   fake.header = "warm; model=kimi-e2e; writer=server"
   fake.users = false
+  fake.refused = undefined
   fake.arrived = Promise.withResolvers<void>()
   fake.views.clear()
   plans.length = 0
   decision.current = next
+  decision.hold = undefined
 }
 
 const insertSession = (id: Session.ID, parentID?: Session.ID) =>
@@ -490,6 +503,32 @@ const record = Effect.fnUntraced(function* (sessionID: Session.ID) {
   const [first] = yield* (yield* SessionStore.Service).context(sessionID)
   if (first?.type !== "compaction" || first.status !== "completed") return yield* Effect.die("no completed compaction")
   return first
+})
+
+/** The chat's running compaction, as stored: what a screen opened now is given. */
+const running = Effect.fnUntraced(function* (sessionID: Session.ID) {
+  const rows = yield* (yield* Database.Service).db
+    .select()
+    .from(SessionMessageTable)
+    .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "compaction")))
+    .all()
+    .pipe(Effect.orDie)
+  const message = rows.map(SessionHistory.decodeMessageRowSync).at(-1)
+  return message?.type === "compaction" && message.status === "running" ? message : undefined
+})
+
+/** Who each try's event said is writing. */
+const writings = Effect.fnUntraced(function* (sessionID: Session.ID) {
+  const rows = yield* (yield* Database.Service).db
+    .select()
+    .from(EventTable)
+    .where(eq(EventTable.aggregate_id, sessionID))
+    .orderBy(asc(EventTable.seq))
+    .all()
+    .pipe(Effect.orDie)
+  return rows
+    .filter((row) => row.type === Bus.versionedType(SessionEvent.Compaction.Writing.type, 1))
+    .map((row) => row.data)
 })
 
 const compactions = () => fake.seen.filter((item) => item.path === "/v1/responses/compact")
@@ -1340,6 +1379,87 @@ it.effect("a move and a cold ask: CLIProxyPacer's first usable pick writes it; a
     const bare = yield* chat("cold-ask-bare", claude)
     yield* compaction.compact({ reason: "cold", context: bare.context, models: [ref("kimi-e2e-mini")] })
     expect((yield* record(bare.session.id)).writer).toEqual({ by: "cliproxypacer", cold: true })
+  }),
+)
+
+// Workspace task g68n6rva4atw: the running message says who writes, on which model, before the request goes out; a
+// screen opened midway reads it from there.
+it.effect(
+  "a compaction shows as running before CLIProxyPacer is asked who writes it, then names writer and model",
+  () =>
+    Effect.gen(function* () {
+      reset()
+      fake.compact = "hang"
+      const asked = Promise.withResolvers<void>()
+      decision.hold = asked.promise
+      const { session, context } = yield* chat("shown", kimi)
+      const compaction = yield* SessionCompaction.Service
+      const started = yield* (yield* Bus.Service)
+        .subscribe(SessionEvent.Compaction.Started)
+        .pipe(Stream.take(1), Stream.runCollect, Effect.forkChild({ startImmediately: true }))
+      const fiber = yield* compaction
+        .compact({ reason: "auto", context, estimate: { measured: 190_000, estimated: 0 } })
+        .pipe(Effect.forkChild({ startImmediately: true }))
+      expect(yield* Fiber.join(started)).toHaveLength(1)
+      expect(yield* running(session.id)).toMatchObject({ status: "running", summary: "" })
+      expect((yield* running(session.id))?.model).toBeUndefined()
+
+      asked.resolve()
+      yield* Effect.promise(() => fake.arrived.promise)
+      expect(yield* running(session.id)).toMatchObject({
+        model: kimi.ref,
+        writer: { by: "cliproxypacer" },
+      })
+      yield* Fiber.interrupt(fiber)
+    }),
+)
+
+it.effect(
+  "each try names its writer and model: openforge after CLIProxyPacer couldn't, the next pick after the last",
+  () =>
+    Effect.gen(function* () {
+      reset()
+      fake.compact = "500"
+      fake.refused = "kimi-e2e-mini"
+      const { session, context } = yield* chat("tries", claude)
+      const mini = pacerRef("kimi-e2e-mini")
+      expect(
+        yield* (yield* SessionCompaction.Service).compact({
+          reason: "cold",
+          context,
+          models: [mini, pacerRef("kimi-e2e")],
+        }),
+      ).toEqual({ status: "completed" })
+      const fallback = "it answered 500"
+      const after = { model: mini, reason: "synthetic refusal" }
+      expect((yield* writings(session.id)).map(({ sessionID: _, ...said }) => said)).toEqual([
+        { model: mini, writer: { by: "cliproxypacer", cold: true } },
+        { model: mini, writer: { by: "openforge", fallback } },
+        { model: pacerRef("kimi-e2e"), writer: { by: "cliproxypacer", cold: true }, after },
+        { model: pacerRef("kimi-e2e"), writer: { by: "openforge", fallback }, after },
+      ])
+      expect(yield* record(session.id)).not.toHaveProperty("after")
+    }),
+)
+
+it.effect("the record holds the output of its request, the summary's size and what CLIProxyPacer added", () =>
+  Effect.gen(function* () {
+    reset()
+    fake.users = true
+    const server = yield* chat("size-server", kimi)
+    const estimate = { measured: 190_000, estimated: 0 }
+    const compaction = yield* SessionCompaction.Service
+    yield* compaction.compact({ reason: "auto", context: server.context, estimate })
+    const stored = yield* record(server.session.id)
+    // 90 out, 30 of them thinking; the list is sized at what a token held in the summary.
+    const added = (stored.summary.length - cppSummary.length) / (cppSummary.length / 60)
+    expect(stored.size).toEqual({ output: 90, summary: 60, added: Math.round(added), estimated: ["added"] })
+    expect(stored.time.completed).toBeDefined()
+
+    reset({ by: "openforge" })
+    const local = yield* chat("size-openforge", kimi)
+    yield* compaction.compact({ reason: "auto", context: local.context, estimate })
+    expect((yield* record(local.session.id)).size).toEqual({ output: 20, summary: 20, added: 0, estimated: [] })
   }),
 )
 

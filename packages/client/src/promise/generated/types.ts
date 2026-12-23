@@ -141,7 +141,7 @@ export type SessionStructuredError = {
 }
 
 export type SessionMessageCompactionWriter = {
-  by: "cliproxypacer" | "openforge"
+  by: "cliproxypacer" | "openforge" | "provider"
   cold?: boolean
   userMessages?: number
   fallback?: string

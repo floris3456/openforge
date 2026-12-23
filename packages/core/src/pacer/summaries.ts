@@ -1,11 +1,22 @@
 export * as PacerSummaries from "./summaries.js"
 
-import { ai, AIError, AssistantMessage, LanguageModel, type LLMRequest, type Message } from "@opencode/ai/effect"
+import {
+  ai,
+  AIError,
+  AssistantMessage,
+  LanguageModel,
+  type LLMRequest,
+  type Message,
+  type Usage,
+} from "@opencode/ai/effect"
 import { AnthropicMessages, OpenAICompatibleResponses, StartBinding } from "@opencode/ai/protocols"
 import type { CompactionRequest, HttpMiddleware } from "@opencode/ai/route"
 import type { SessionID } from "@opencode/schema/session-id"
+import type { SessionMessage } from "@opencode/schema/session-message"
+import { EarlierMessages } from "@opencode/util/earlier-messages"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Option, Result, Schema } from "effect"
+import { Token } from "../util/token.js"
 import { PacerEndpoint } from "./endpoint.js"
 import { PacerHttp } from "./http.js"
 import { PacerModels } from "./models.js"
@@ -155,6 +166,32 @@ export function summaryOf(replacement: ReadonlyArray<Message>): string | undefin
     if (summary.trim()) return summary
   }
   return undefined
+}
+
+/**
+ * How large a summary is, from the `usage` of the request that wrote it; undefined without its output. Beside the text
+ * the model wrote, `summary` can hold the list of earlier user messages CPP adds, which no provider counts: sized at
+ * the bytes a token had in the model's own text, as CPP does. `thought`: the model thought. Where the provider doesn't
+ * say how much of the output that was, the text is estimated too.
+ */
+export function sizeOf(
+  summary: string,
+  usage: Usage | undefined,
+  thought = usage?.reasoningTokens === undefined,
+): SessionMessage.CompactionSize | undefined {
+  const output = usage?.outputTokens
+  if (usage === undefined || !output) return undefined
+  const bytes = (text: string) => new TextEncoder().encode(text).byteLength
+  const written = EarlierMessages.split(summary)?.summary ?? summary
+  const estimated = usage.reasoningTokens === undefined && thought
+  const tokens = estimated ? Math.min(output, Token.estimate(written)) : usage.visibleOutputTokens
+  const added = tokens > 0 ? Math.round((bytes(summary) - bytes(written)) / (bytes(written) / tokens)) : 0
+  return {
+    output,
+    summary: tokens,
+    added,
+    estimated: [...(estimated ? ["summary" as const] : []), ...(added > 0 ? ["added" as const] : [])],
+  }
 }
 
 /** What went wrong with CPP's summary: its request's failure, or a `timeout` or `unreadable` answer. */

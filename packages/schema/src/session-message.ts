@@ -273,7 +273,7 @@ const CompactionUsage = {
 /** Who wrote the summary of a chat on CLIProxyPacer: CLIProxyPacer (`POST /v1/responses/compact`), or openforge. */
 export interface CompactionWriter extends Schema.Schema.Type<typeof CompactionWriter> {}
 export const CompactionWriter = Schema.Struct({
-  by: Schema.Literals(["cliproxypacer", "openforge"]),
+  by: Schema.Literals(["cliproxypacer", "openforge", "provider"]),
   /** CLIProxyPacer wrote it for a cold chat (`X-Pacer-Compaction`, or openforge's own cold ask). */
   cold: Schema.Boolean.pipe(optional),
   /** How many of the user's own earlier messages CLIProxyPacer kept after it (`X-Pacer-Compaction`). */

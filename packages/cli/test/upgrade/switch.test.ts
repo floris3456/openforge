@@ -386,6 +386,123 @@ describe("switch", () => {
     }),
   )
 
+  // The main thread of a service at work stood still for 5.3 s as a switch asked for it: it was taken for no service,
+  // and three chats were cut short.
+  describe("a service whose main thread is held up", () => {
+    const stall = (url: string, at: string, late = 0) =>
+      Effect.promise(() => fake(url, `/fake/stall?at=${at}&ms=5000&late=${late}`))
+    const logged = (switching: ReleaseSwitch.Target) =>
+      Effect.promise(() => fs.readFile(switching.log, "utf8")).pipe(
+        Effect.map(
+          (text) => text.split("\n").filter((line) => line.includes("does not answer; asking it again")).length,
+        ),
+      )
+
+    for (const at of ["info", "status", "pause"])
+      it.live(`is asked again and pauses: ${at}`, () =>
+        Effect.gen(function* () {
+          const test = yield* installed("0.1.0", { version: "0.1.1" })
+          yield* stall(test.url, at)
+          const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+          expect(result).toEqual({ type: "switched", from: "0.1.0", to: "0.1.1" })
+          expect(yield* test.happened).toEqual([
+            "0.1.0 stalls",
+            "0.1.0 paused",
+            "0.1.0 stopped",
+            "0.1.1 started paused",
+            "0.1.1 resumed",
+          ])
+          // The pause may take its time, so only the questions before it say that an answer stays out.
+          expect(yield* logged(test.switching)).toBe(at === "pause" ? 0 : 1)
+        }),
+      )
+
+    it.live("hands its persistent terminals on", () =>
+      Effect.gen(function* () {
+        const test = yield* installed("0.1.0", { version: "0.1.1" }, { terminals: true })
+        yield* stall(test.url, "handoff")
+        yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+        expect((yield* test.happened).slice(0, 5)).toEqual([
+          "0.1.0 paused",
+          "0.1.0 stalls",
+          "0.1.0 handoff ticket-0.1.0",
+          "0.1.0 stopped",
+          "0.1.1 adopts ticket-0.1.0",
+        ])
+      }),
+    )
+
+    it.live("is open again when the switch was dropped before it read the pause", () =>
+      Effect.gen(function* () {
+        const test = yield* installed("0.1.0", { version: "0.1.1" })
+        yield* Effect.promise(() => fake(test.url, "/fake/work", [tool("ses_a")]))
+        yield* stall(test.url, "pause", 500)
+        const running = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(
+          test.provide,
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* Effect.promise(async () => {
+          while (!(await happened(test.directory)).includes("0.1.0 stalls")) await Bun.sleep(20)
+        }).pipe(Effect.timeout("10 seconds"))
+        yield* Fiber.interrupt(running)
+        // Longer than the service takes to read the pause it was asked for before.
+        yield* Effect.promise(() => Bun.sleep(1_000))
+        yield* Effect.promise(() => fake(test.url, "/fake/finish?sessionID=ses_a"))
+        expect(yield* paused(test.switching)).toMatchObject({ state: "running" })
+        expect(yield* test.happened).toEqual(["0.1.0 stalls", "0.1.0 resumed"])
+      }),
+    )
+
+    it.live("is still waited for while a chat runs on it that it can't pause", () =>
+      Effect.gen(function* () {
+        const test = yield* installed("0.0.1", { version: "0.1.0" })
+        yield* Effect.promise(() => fake(test.url, "/fake/busy"))
+        const before = Number(yield* Effect.promise(() => fake(test.url, "/fake/reads?of=active")))
+        yield* stall(test.url, "info")
+        const idle = yield* ReleaseSwitch.idle(test.switching).pipe(
+          test.provide,
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* Effect.promise(() => fake(test.url, `/fake/reads?of=active&count=${before + 1}`)).pipe(
+          Effect.timeout("12 seconds"),
+        )
+        yield* Effect.promise(() => fake(test.url, "/fake/idle"))
+        yield* Fiber.join(idle).pipe(Effect.timeout("5 seconds"))
+      }),
+    )
+
+    it.live(
+      "is replaced without a pause when it never answers, and the log says what that costs",
+      () =>
+        Effect.gen(function* () {
+          const test = yield* installed("0.1.0", { version: "0.1.1" }, { pause: Duration.seconds(1) })
+          yield* Effect.promise(() => fake(test.url, "/fake/hang"))
+          const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+          expect(result).toEqual({ type: "switched", from: "0.1.0", to: "0.1.1" })
+          expect(yield* test.happened).toEqual(["0.1.0 stopped", "0.1.1 started paused", "0.1.1 resumed"])
+          const log = yield* Effect.promise(() => fs.readFile(test.switching.log, "utf8"))
+          expect(log).toContain(
+            "the running service gave no answer for 1s; switching without a pause, which cuts its running chats short",
+          )
+        }),
+      40_000,
+    )
+  })
+
+  it.live("switches at once when the registered service's process is gone", () =>
+    Effect.gen(function* () {
+      const test = yield* installed("0.1.0", { version: "0.1.1" })
+      const { pid } = JSON.parse(yield* Effect.promise(() => fs.readFile(test.switching.service.file, "utf8"))) as {
+        pid: number
+      }
+      process.kill(pid, "SIGKILL")
+      const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+      expect(result).toEqual({ type: "switched", from: "0.1.0", to: "0.1.1" })
+      const log = yield* Effect.promise(() => fs.readFile(test.switching.log, "utf8"))
+      expect(log).not.toContain("does not answer")
+    }),
+  )
+
   it.live("switches a service from before 0.1.0 once no chat runs on it, as those releases did", () =>
     Effect.gen(function* () {
       const test = yield* installed("0.0.1", { version: "0.1.0" })

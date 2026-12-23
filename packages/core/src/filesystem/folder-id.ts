@@ -10,5 +10,9 @@ export const at = (directory: string) => {
   return info && of(info)
 }
 
-/** A folder by its number. */
-export const of = (info: Pick<BigIntStats, "dev" | "ino" | "birthtimeNs">) => `${info.dev}:${info.ino}`
+/**
+ * A folder by its number and its creation time: some file systems, ext4 among them, give a new folder the number of the
+ * one just deleted. The creation time is 0 where the system doesn't know it.
+ */
+export const of = (info: Pick<BigIntStats, "dev" | "ino" | "birthtimeNs">) =>
+  `${info.dev}:${info.ino}:${info.birthtimeNs}`

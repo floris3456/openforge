@@ -48,8 +48,8 @@ const OS =
         ? "Linux"
         : process.platform
 // The same for every request until the settings change, so the prompt cache holds.
-// What a command in the background needs (its PID, that nobody polls it, what wakes the chat) its result says when there
-// is one.
+// What a command in the background needs (that nobody polls it, what wakes the chat) its result says when there is one.
+// That it can be stopped by its PID stands with the parameter: without it chats detach a server themselves.
 const description = (shell?: string, confinement: ShellWrap.Confinement = { type: "none" }) =>
   [
     "Execute a shell command and return its output.",
@@ -98,7 +98,7 @@ export const Input = Schema.Struct({
   timeout: timeoutInput(DEFAULT_TIMEOUT_MS),
   background: Schema.optionalKey(Schema.Boolean).annotate({
     description:
-      "Run the command in the background, for dev servers and long builds: the call returns at once, and you are notified when the command completes. Needs no '&' at its end.",
+      "Run the command in the background, for dev servers and long builds: the call returns at once, and you are notified when the command completes. Needs no '&' at its end. The result names its PID: killing that ends all it started.",
   }),
   sandbox: Schema.optionalKey(Schema.Boolean).annotate({
     description:

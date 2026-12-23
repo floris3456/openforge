@@ -55,7 +55,8 @@ const layer = Layer.effect(
       })
       if (claimed.length === 0) return
       yield* Effect.gen(function* () {
-        const alreadyInjected = yield* previouslyInjected(db, input.sessionID)
+        const injected = yield* previouslyInjected(db, input.sessionID)
+        const alreadyInjected = new Set(injected.flatMap((message) => message.paths))
         const toInject = claimed.filter((path) => !alreadyInjected.has(path))
         if (toInject.length === 0) return
         const files = yield* Effect.forEach(
@@ -74,7 +75,15 @@ const layer = Layer.effect(
         // ledger atomically, so releasing the claim afterwards cannot readmit the paths.
         yield* bus.publish(SessionEvent.Synthetic, {
           sessionID: input.sessionID,
-          text: readable.map((file) => `Instructions from: ${file.path}\n${file.content}`).join("\n\n"),
+          text: readable
+            .map((file) => {
+              // openforge: another worktree of a repository has the same files, whose text the chat then has already.
+              const same = injected
+                .flatMap((message) => message.paths.map((path) => ({ path, text: message.text })))
+                .find((given) => `${given.text}${NEXT}`.includes(`${block(given.path, file.content)}${NEXT}`))
+              return block(file.path, same ? `The same text as ${same.path}.` : file.content)
+            })
+            .join("\n\n"),
           description: `Loaded ${readable.map((file) => describePath(root, file.path)).join(", ")}`,
           metadata: { instruction: { paths: readable.map((file) => file.path) } },
         })
@@ -100,16 +109,22 @@ const layer = Layer.effect(
 function previouslyInjected(db: Database.Interface["db"], sessionID: SessionSchema.ID) {
   return Effect.gen(function* () {
     const history = yield* SessionHistory.synthetics(db, sessionID)
-    return new Set(
-      history
-        .filter((message): message is SessionMessage.Synthetic => message.type === "synthetic")
-        .flatMap(
-          (message) =>
-            Option.getOrUndefined(Schema.decodeUnknownOption(InjectedMetadata)(message.metadata))?.instruction.paths ??
-            [],
-        ),
-    )
+    return history
+      .filter((message): message is SessionMessage.Synthetic => message.type === "synthetic")
+      .flatMap((message) => {
+        const paths = Option.getOrUndefined(Schema.decodeUnknownOption(InjectedMetadata)(message.metadata))?.instruction
+          .paths
+        return paths ? [{ paths, text: message.text }] : []
+      })
   })
+}
+
+const HEADER = "Instructions from: "
+/** What follows a file's text when another file follows it in the same message. */
+const NEXT = `\n\n${HEADER}`
+
+function block(path: string, content: string) {
+  return `${HEADER}${path}\n${content}`
 }
 
 // Paths are normally discovered under the project root, so the description shows them

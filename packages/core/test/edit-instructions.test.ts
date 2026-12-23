@@ -26,6 +26,7 @@ import { EditTool } from "@opencode/core/tool/plugin/edit"
 import { PatchTool } from "@opencode/core/tool/plugin/patch"
 import { WriteTool } from "@opencode/core/tool/plugin/write"
 import { ReadTool } from "@opencode/core/tool/plugin/read"
+import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionHistory } from "@opencode/core/session/history"
 import { SessionInstructions } from "@opencode/core/session/instructions"
@@ -165,6 +166,36 @@ describe("EditInstructionsPlugin", () => {
       yield* call(sessionID, "read", { path: "c/src/file.txt" })
       yield* call(sessionID, "write", { path: "c/src/file.txt", content: "y\n" })
       expect(yield* given).toHaveLength(3)
+    }),
+  )
+
+  it.live("the same text in another folder, as in a second worktree, is told in one line, and once", () =>
+    Effect.gen(function* () {
+      const { dir, sessionID, given, rules } = yield* chat
+      yield* Effect.promise(() => fs.writeFile(path.join(dir, "b", "AGENTS.md"), "a rules"))
+      yield* call(sessionID, "write", { path: "a/src/file.txt", content: "x\n" })
+      yield* call(sessionID, "write", { path: "b/src/file.txt", content: "x\n" })
+      yield* call(sessionID, "write", { path: "b/src/file.txt", content: "y\n" })
+      const same = `Instructions from: ${path.join(dir, "b", "AGENTS.md")}\nThe same text as ${path.join(dir, "a", "AGENTS.md")}.`
+      expect(yield* given).toEqual([rules("a"), same])
+      // A text that only begins like one already given is another text.
+      yield* Effect.promise(() => fs.writeFile(path.join(dir, "c", "AGENTS.md"), "a"))
+      yield* call(sessionID, "write", { path: "c/src/file.txt", content: "x\n" })
+      expect((yield* given).at(-1)).toBe(`Instructions from: ${path.join(dir, "c", "AGENTS.md")}\na`)
+    }),
+  )
+
+  it.live("after a compaction that dropped them, the next edit brings them again, whole", () =>
+    Effect.gen(function* () {
+      const { sessionID, given, rules } = yield* chat
+      const bus = yield* Bus.Service
+      yield* call(sessionID, "write", { path: "a/src/file.txt", content: "x\n" })
+      yield* bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "manual" })
+      yield* bus.publish(SessionEvent.Compaction.Ended, { sessionID, reason: "manual", text: "summary" })
+      expect(yield* given).toEqual([])
+      yield* call(sessionID, "write", { path: "a/src/file.txt", content: "y\n" })
+      yield* call(sessionID, "write", { path: "a/src/file.txt", content: "z\n" })
+      expect(yield* given).toEqual([rules("a")])
     }),
   )
 

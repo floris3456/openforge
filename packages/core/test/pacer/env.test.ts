@@ -2,7 +2,7 @@ import { writeFileSync } from "fs"
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { Context, Effect, Layer, SubscriptionRef } from "effect"
+import { Context, Effect, Fiber, Layer, SubscriptionRef } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerEnv } from "@opencode/core/pacer/env"
@@ -337,6 +337,56 @@ describe("PacerEnv's sets", () => {
       yield* env.named(place, { filePath: path.join(root, "packages/fresh/.env") }, root)
       yield* env.named(place, { command: "printf 'OTHER=…' > services/other/.env.local && cat it" }, root)
       expect(yield* env.current(place)).toEqual(["fresh-value-0123456", "other-value-0123456", "root-value-0123456"])
+    }),
+  )
+})
+
+describe("many chats of one project at once", () => {
+  // Each took its turn at the look, and the next one's began a turn of the event loop later: on a busy service 200 chats'
+  // requests left one by one, each a whole turn after the last (workspace task 7vj4w2mryg37).
+  it.live("get the set together: the looks of 200 chats don't take a turn of the event loop each", () =>
+    Effect.gen(function* () {
+      const root = (yield* tmpdirScoped()).path
+      yield* write(root, { ".env": "ROOT=root-value-0123456\n" })
+      const env = yield* start
+      const place = { root, deep: true }
+      yield* env.current(place)
+
+      let turns = 0
+      let waiting = true
+      const turn = () => {
+        turns++
+        if (waiting) setImmediate(turn)
+      }
+      setImmediate(turn)
+      const sets = yield* Effect.forEach(Array.from({ length: 200 }), () => env.current(place), {
+        concurrency: "unbounded",
+      }).pipe(Effect.ensuring(Effect.sync(() => (waiting = false))))
+      expect(sets.every((set) => set.length === 1 && set[0] === "root-value-0123456")).toBe(true)
+      // 199 when each took its turn.
+      expect(turns).toBeLessThanOrEqual(3)
+    }),
+  )
+
+  it.live("never get a look that began before they asked", () =>
+    Effect.gen(function* () {
+      const root = (yield* tmpdirScoped()).path
+      yield* write(root, { ".env": "ROOT=root-value-0123456\n", "apps/web/.env": "WEB=web-value-0123456\n" })
+      const env = yield* start
+      const place = { root, deep: true }
+      yield* env.current(place)
+
+      // The look has stat'ed both files and now reads the changed one, when the other changes too.
+      writeFileSync(path.join(root, ".env"), "ROOT=second-value-0123456\n")
+      const early = yield* env.current(place).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Effect.promise(async () => {
+        for (let i = 0; i < 5; i++) await Promise.resolve()
+      })
+      writeFileSync(path.join(root, "apps/web/.env"), "WEB=later-web-value-0123456\n")
+      const late = yield* Effect.all([env.current(place), env.current(place)], { concurrency: "unbounded" })
+      const now = ["later-web-value-0123456", "second-value-0123456"]
+      expect(late).toEqual([now, now])
+      yield* Fiber.join(early)
     }),
   )
 })

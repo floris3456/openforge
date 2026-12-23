@@ -227,7 +227,7 @@ export function fallback(failure: Failure | unknown) {
   const reason = failure.reason
   if (reason._tag === "InvalidProviderOutput") return "no readable summary"
   if (reason.http?.status !== undefined && (reason.http.status < 200 || reason.http.status >= 300))
-    return `it answered ${reason.http.status}`
+    return `it answered ${PacerSummaryStream.status(reason.http.status)}`
   if (reason._tag === "Transport") return "it could not be reached"
   return "it failed"
 }

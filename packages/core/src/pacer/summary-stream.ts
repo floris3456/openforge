@@ -60,10 +60,27 @@ export class Cut extends Error {
   }
 }
 
+const MEANINGS: Record<string, string> = {
+  401: "not signed in",
+  403: "not allowed",
+  404: "not found",
+  408: "timed out",
+  413: "too large",
+  429: "too many requests",
+  500: "server error",
+  502: "bad gateway",
+  503: "unavailable",
+  504: "timed out",
+  529: "overloaded",
+}
+
+/** An HTTP error's code, a common one with its meaning: `529 (overloaded)`. */
+export const status = (code: number | string) => (MEANINGS[code] ? `${code} (${MEANINGS[code]})` : `${code}`)
+
 /** Why a try failed (`after.reason`), in words; a provider's own error code as it is. */
 export function reason(word: string | undefined) {
   if (word === undefined || word === "") return "it failed"
-  if (/^\d+$/.test(word)) return `error ${word}`
+  if (/^\d+$/.test(word)) return `error ${status(word)}`
   return (
     {
       silent: "no answer in time",

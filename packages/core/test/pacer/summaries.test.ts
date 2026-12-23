@@ -19,6 +19,7 @@ import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { PacerStatus } from "@opencode/core/pacer/status"
 import { PacerSummaries } from "@opencode/core/pacer/summaries"
+import { PacerSummaryStream } from "@opencode/core/pacer/summary-stream"
 import { testEffect } from "../lib/effect"
 
 // Spec cliproxypacer-server-summaries, sections 2 and 3: who writes a summary of a chat on CLIProxyPacer, and how its
@@ -28,6 +29,15 @@ import { testEffect } from "../lib/effect"
 const it = testEffect(Layer.empty)
 
 describe("PacerSummaries, read", () => {
+  test("why a try failed: a common error code with its meaning, another as it is, the server's words in ours", () => {
+    expect(PacerSummaryStream.reason("529")).toBe("error 529 (overloaded)")
+    expect(PacerSummaryStream.reason("429")).toBe("error 429 (too many requests)")
+    expect(PacerSummaryStream.reason("418")).toBe("error 418")
+    expect(PacerSummaryStream.reason("silent")).toBe("no answer in time")
+    expect(PacerSummaryStream.reason("overloaded_error")).toBe("overloaded_error")
+    expect(PacerSummaryStream.reason(undefined)).toBe("it failed")
+  })
+
   test("X-Pacer-Compaction: warm or cold, the model that wrote it, the user messages kept", () => {
     expect(PacerSummaries.header("warm; model=gpt-6-luna; writer=server")).toEqual({
       cold: false,
@@ -79,7 +89,8 @@ describe("PacerSummaries, read", () => {
         }),
       })
     expect(PacerSummaries.fallback(http(501))).toBe("it answered 501")
-    expect(PacerSummaries.fallback(http(404))).toBe("it answered 404")
+    expect(PacerSummaries.fallback(http(404))).toBe("it answered 404 (not found)")
+    expect(PacerSummaries.fallback(http(529))).toBe("it answered 529 (overloaded)")
     expect(
       PacerSummaries.fallback(
         new AIError({

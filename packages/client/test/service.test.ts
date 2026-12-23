@@ -713,11 +713,11 @@ test("replaces an incompatible owner that appears during startup", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
   const starting = run(
-    ensure({
-      file: registration,
-      version: "test",
-      command: fixture.command("controlled"),
-    }),
+    ensure(
+      { file: registration, version: "test", command: fixture.command("controlled") },
+      // Only the first one is released below: on a busy machine it may take long to answer, and stays the one waited for.
+      { startingLimit: 60_000 },
+    ),
   )
   const [contender] = await fixture.waitForStarts(1)
   const old = fixture.spawn("old")

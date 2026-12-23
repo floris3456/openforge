@@ -829,7 +829,7 @@ export type SessionMessageCompactionFailed = {
   type: "compaction"
   id: SessionMessageID
   metadata?: { [x: string]: JsonValue }
-  time: { created: number; completed?: number }
+  time: { created: number; thinking?: number; writing?: number; completed?: number }
   status: "failed"
   reason: "auto" | "manual"
   error: SessionStructuredError
@@ -1459,7 +1459,7 @@ export type SessionMessageCompactionCompleted = {
   type: "compaction"
   id: SessionMessageID
   metadata?: { [x: string]: JsonValue }
-  time: { created: number; completed?: number }
+  time: { created: number; thinking?: number; writing?: number; completed?: number }
   status: "completed"
   reason: "auto" | "manual"
   model?: ModelRef
@@ -3057,7 +3057,7 @@ export type SessionMessageCompactionRunning = {
   type: "compaction"
   id: SessionMessageID
   metadata?: { [x: string]: JsonValue }
-  time: { created: number }
+  time: { created: number; thinking?: number; writing?: number }
   status: "running"
   reason: "auto" | "manual"
   model?: ModelRef
@@ -3078,6 +3078,8 @@ export type SessionCompactionWriting = {
     model?: ModelRef
     writer?: SessionMessageCompactionWriter
     after?: SessionMessageCompactionAfter
+    thinking?: number
+    writing?: number
   }
 }
 

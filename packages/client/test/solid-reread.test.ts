@@ -162,9 +162,9 @@ const prompts = (inboxID: string, text: string): Said[] => [
   },
   { type: "session.inbox.delivered", data: { sessionID, inboxID } },
 ]
-const writes = (by: "cliproxypacer" | "openforge"): Said => ({
+const writes = (by: "cliproxypacer" | "openforge", phases?: { thinking: number; writing?: number }): Said => ({
   type: "session.compaction.writing",
-  data: { sessionID, model, writer: { by } },
+  data: { sessionID, model, writer: { by }, ...phases },
 })
 const summary = (text: string): Said => ({ type: "session.compaction.delta", data: { sessionID, text } })
 const shell = {
@@ -208,9 +208,12 @@ const chats = {
     ends("msg_000a"),
     { type: "session.compaction.started", data: { sessionID, reason: "auto" } },
     writes("cliproxypacer"),
+    writes("cliproxypacer", { thinking: 1_101 }),
+    writes("cliproxypacer", { thinking: 1_101, writing: 1_105 }),
     summary("Half a "),
     summary("summary"),
     writes("openforge"),
+    writes("openforge", { thinking: 1_201, writing: 1_209 }),
     summary("A whole "),
     summary("one"),
     { type: "session.compaction.ended", data: { sessionID, reason: "auto", text: "A whole one", model } },

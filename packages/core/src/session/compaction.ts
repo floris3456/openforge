@@ -425,15 +425,40 @@ export const layer = Layer.effect(
     })
     type Selected = Effect.Success<ReturnType<typeof selectModel>>
 
-    /** Each running compaction's try, and whether text of it went out, which the next request makes void. */
-    const writing = new Map<SessionContext.Loaded["session"]["id"], { said: Writing; text: boolean }>()
+    /** Each running compaction's try, and since when its model thinks, where its text comes as it is written. */
+    const writing = new Map<
+      SessionContext.Loaded["session"]["id"],
+      { readonly said: Writing; readonly thinking?: number; wrote?: true }
+    >()
 
     /** openforge: says who writes the summary now, on which model, before its request goes out. */
     const announce = (sessionID: SessionContext.Loaded["session"]["id"], said: Writing) =>
       Effect.suspend(() => {
-        writing.set(sessionID, { said, text: false })
+        writing.set(sessionID, { said })
         return bus.publish(SessionEvent.Compaction.Writing, { sessionID, ...said })
       })
+
+    /** openforge: its model thinks from now until the summary's first word. Only where that word comes as it is written. */
+    const thinks = Effect.fnUntraced(function* (sessionID: SessionContext.Loaded["session"]["id"], said: Writing) {
+      const thinking = yield* Clock.currentTimeMillis
+      writing.set(sessionID, { said, thinking })
+      yield* bus.publish(SessionEvent.Compaction.Writing, { sessionID, ...said, thinking })
+    })
+
+    /** openforge: a piece of the running summary's text; the first one ends the thinking. */
+    const streams = Effect.fnUntraced(function* (sessionID: SessionContext.Loaded["session"]["id"], text: string) {
+      const current = writing.get(sessionID)
+      if (current && !current.wrote && text) {
+        current.wrote = true
+        yield* bus.publish(SessionEvent.Compaction.Writing, {
+          sessionID,
+          ...current.said,
+          thinking: current.thinking,
+          writing: yield* Clock.currentTimeMillis,
+        })
+      }
+      yield* bus.publish(SessionEvent.Compaction.Delta, { sessionID, text })
+    })
 
     const compact = Effect.fn("SessionCompaction.compact")(function* (trigger: Trigger): Effect.fn.Return<Outcome> {
       const settings = state.get()
@@ -629,32 +654,20 @@ export const layer = Layer.effect(
         (header) => (seen.header = header),
         (event) =>
           Effect.suspend(() => {
-            const current = writing.get(sessionID)
-            if (event.type === "compaction.delta") {
-              if (current) current.text = true
-              return bus.publish(SessionEvent.Compaction.Delta, { sessionID, text: event.text })
-            }
+            if (event.type === "compaction.delta") return streams(sessionID, event.text)
             const provider = event.writer === "provider"
             const cold = trigger.reason === "cold" || event.cold === true
             const model = sameRef(refOf(event.model), context.model.ref) ? context.model.ref : refOf(event.model)
             const after = event.after
               ? { model: refOf(event.after.model), reason: PacerSummaryStream.reason(event.after.reason) }
               : said.after
-            // The first try is mostly the one already said, when the request went out.
-            if (
-              !event.after &&
-              current?.said.writer?.by === "cliproxypacer" &&
-              (current.said.writer.provider === true) === provider &&
-              (current.said.writer.cold === true) === cold &&
-              current.said.model &&
-              sameRef(current.said.model, model)
-            )
-              return Effect.void
-            return announce(sessionID, {
+            const next: Writing = {
               model,
               writer: { by: "cliproxypacer", ...(provider ? { provider } : {}), ...(cold ? { cold } : {}) },
               after,
-            })
+            }
+            // The provider's own compaction comes whole.
+            return provider ? announce(sessionID, next) : thinks(sessionID, next)
           }),
       )
       const answer = yield* llm
@@ -1262,9 +1275,7 @@ export const layer = Layer.effect(
             if (LLMEvent.is.textDelta(event)) {
               const next = { ...streamed, text: streamed.text + event.text }
               if (background) return Effect.succeed(next)
-              const current = writing.get(sessionID)
-              if (current) current.text = true
-              return bus.publish(SessionEvent.Compaction.Delta, { sessionID, text: event.text }).pipe(Effect.as(next))
+              return streams(sessionID, event.text).pipe(Effect.as(next))
             }
 
             if (LLMEvent.is.stepFinish(event)) {
@@ -1301,11 +1312,11 @@ export const layer = Layer.effect(
             }
           },
         ),
-        // A request after one that streamed text (a retry, a reminder of the template) starts the summary anew.
+        // Each request, also one after another that streamed text (a retry, a reminder of the template), starts anew.
         (sent) =>
           Effect.suspend(() => {
             const current = background ? undefined : writing.get(sessionID)
-            return current?.text ? announce(sessionID, current.said).pipe(Effect.andThen(sent)) : sent
+            return current ? thinks(sessionID, current.said).pipe(Effect.andThen(sent)) : sent
           }),
         Effect.map((streamed): Streamed => {
           const size = PacerSummaries.sizeOf(streamed.text, usage, thought)

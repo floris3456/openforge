@@ -1421,6 +1421,8 @@ export type ExperimentalSessionLogOutput =
             readonly model?: Model.Ref | undefined
             readonly writer?: SessionMessage.CompactionWriter | undefined
             readonly after?: SessionMessage.CompactionAfter | undefined
+            readonly thinking?: number | undefined
+            readonly writing?: number | undefined
           }
         }
       | {

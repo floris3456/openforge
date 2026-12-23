@@ -3,7 +3,7 @@ import { createAppFixture } from "../fixture/app"
 import { waitForHighlightedFrame } from "../fixture/frame"
 import { tmpdir } from "../fixture/fixture"
 import { directory, json } from "../fixture/tui-client"
-import { compactionDone, compactionNumbers, compactionRunning } from "../../src/pacer/compaction"
+import { compactionDone, compactionNumbers, compactionPhase, compactionRunning } from "../../src/pacer/compaction"
 
 // Workspace task g68n6rva4atw: while a compaction runs, one line says how long, who writes the summary, on which model
 // and after what; at the summary's end, where the screen stands, a line says that again and the next ones give the
@@ -61,9 +61,40 @@ describe("the running line, after its time", () => {
     )
     expect(compactionRunning(message, 60)).toBe(" · by CLIProxyPacer on claude-opus-5-6 · cold")
     expect(compactionRunning(message, 40)).toBe(" · by CLIProxyPacer on claude-opus-5-6")
-    expect(compactionRunning(message, 30)).toBe(" · on claude-opus-5-6")
+    expect(compactionRunning(message, 30)).toBe(" · on claude-opus-5-6 · cold")
+    // Too long a writer leaves room for what is short.
+    expect(compactionRunning(message, 25)).toBe(" · on claude-opus-5-6")
     expect(compactionRunning(message, 12)).toBe(" · on claud…")
     expect(compactionRunning(message, 0)).toBe("")
+  })
+})
+
+// Workspace task nhht5qdzq0p1: a glance says which of the two it does, and since when.
+describe("what its model does", () => {
+  const time = { created: 1_000 }
+  const writes = { writer: { by: "cliproxypacer" as const }, model: opus }
+
+  test("it thinks, then it writes; neither where nobody can tell", () => {
+    expect(compactionPhase({ time })).toEqual({ label: "Compacting", since: 1_000 })
+    expect(compactionPhase({ time: { ...time, thinking: 2_000 } })).toEqual({
+      label: "Compacting · thinking",
+      since: 2_000,
+    })
+    expect(compactionPhase({ time: { ...time, thinking: 2_000, writing: 10_200 } })).toEqual({
+      label: "Compacting · writing",
+      since: 10_200,
+    })
+  })
+
+  test("how long it thought shows once it writes, and goes before who writes it does", () => {
+    expect(compactionRunning({ ...writes, time: { ...time, thinking: 2_000 } }, 200, known)).toBe(
+      " · by CLIProxyPacer on Claude Opus 5.6",
+    )
+    const writing = { ...writes, time: { ...time, thinking: 2_000, writing: 10_200 } }
+    expect(compactionRunning(writing, 200, known)).toBe(" · thought 8.2s · by CLIProxyPacer on Claude Opus 5.6")
+    expect(compactionRunning(writing, 45, known)).toBe(" · by CLIProxyPacer on Claude Opus 5.6")
+    expect(compactionRunning(writing, 37, known)).toBe(" · thought 8.2s · on Claude Opus 5.6")
+    expect(compactionRunning({ time: writing.time }, 200)).toBe(" · thought 8.2s")
   })
 })
 
@@ -106,7 +137,7 @@ describe("the finished lines", () => {
     )
     expect(compactionDone({}, undefined, 200)).toBe("Compacted")
     expect(compactionDone({ writer: { by: "cliproxypacer", cold: true }, model: opus }, "46.2s", 45)).toBe(
-      "Compacted in 46.2s on claude-opus-5-6",
+      "Compacted in 46.2s on claude-opus-5-6 · cold",
     )
   })
 

@@ -1083,6 +1083,9 @@ it.effect("manual compaction summarizes short context instead of no-op", () =>
         .pipe(Effect.orDie),
     ).toEqual([
       { type: Bus.versionedType(SessionEvent.Compaction.Started.type, 1) },
+      // Its request, its model's thinking, and the summary's first word.
+      { type: Bus.versionedType(SessionEvent.Compaction.Writing.type, 1) },
+      { type: Bus.versionedType(SessionEvent.Compaction.Writing.type, 1) },
       { type: Bus.versionedType(SessionEvent.Compaction.Writing.type, 1) },
       { type: Bus.versionedType(SessionEvent.UsageRecorded.type, 1) },
       { type: Bus.versionedType(SessionEvent.Compaction.Ended.type, 1) },
@@ -1097,8 +1100,12 @@ it.effect("a reply without the template makes way for the next one: the running 
     const bus = yield* Bus.Service
     const session = yield* insertSession(Session.ID.make("ses_summary_again"))
     const said = yield* bus.subscribe([SessionEvent.Compaction.Writing, SessionEvent.Compaction.Delta]).pipe(
-      Stream.map((event) => ("text" in event.data ? event.data.text : "writing")),
-      Stream.take(4),
+      // openforge (workspace task nhht5qdzq0p1): each reply's model thinks, then writes.
+      Stream.map(({ data }) => {
+        if ("text" in data) return data.text
+        return data.writing !== undefined ? "writes" : data.thinking !== undefined ? "thinks" : "begins"
+      }),
+      Stream.take(7),
       Stream.runCollect,
       Effect.forkChild({ startImmediately: true }),
     )
@@ -1107,9 +1114,12 @@ it.effect("a reply without the template makes way for the next one: the running 
     ).toEqual({ status: "completed" })
     expect(requests).toHaveLength(2)
     expect(yield* Fiber.join(said)).toEqual([
-      "writing",
+      "begins",
+      "thinks",
+      "writes",
       "Here is what we did.",
-      "writing",
+      "thinks",
+      "writes",
       "## Objective\n- manual summary",
     ])
   }),

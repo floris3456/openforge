@@ -543,7 +543,23 @@ const running = Effect.fnUntraced(function* (sessionID: Session.ID) {
   return message?.type === "compaction" && message.status === "running" ? message : undefined
 })
 
-/** Who each try's event said is writing. */
+/** Each try's writer, model and what went before, as its events said, those of its phases left out. */
+const tried = (rows: ReadonlyArray<unknown>) =>
+  rows
+    .map((row) => {
+      const { sessionID: _, thinking: _thinking, writing: _writing, ...said } = row as Record<string, unknown>
+      return said
+    })
+    .filter((said, index, all) => !Bun.deepEquals(said, all[index - 1]))
+
+/** What each event said the model does. */
+const phases = (rows: ReadonlyArray<unknown>) =>
+  rows.map((row) => {
+    const said = row as { thinking?: number; writing?: number }
+    return said.writing !== undefined ? "writing" : said.thinking !== undefined ? "thinking" : "asked"
+  })
+
+/** Who each event said is writing. */
 const writings = Effect.fnUntraced(function* (sessionID: Session.ID) {
   const rows = yield* (yield* Database.Service).db
     .select()
@@ -1459,7 +1475,7 @@ it.effect(
       ).toEqual({ status: "completed" })
       const fallback = "it answered 500 (server error)"
       const after = { model: mini, reason: "synthetic refusal" }
-      expect((yield* writings(session.id)).map(({ sessionID: _, ...said }) => said)).toEqual([
+      expect(tried(yield* writings(session.id))).toEqual([
         { model: mini, writer: { by: "cliproxypacer", cold: true } },
         { model: mini, writer: { by: "openforge", fallback } },
         { model: pacerRef("kimi-e2e"), writer: { by: "cliproxypacer", cold: true }, after },
@@ -1510,7 +1526,7 @@ const streamed = Effect.fnUntraced(function* (name: string, events: typeof fake.
     Stream.runForEach((event) =>
       Effect.sync(() => {
         if ("text" in event.data) texts.push((texts.pop() ?? "") + event.data.text)
-        else texts.push("")
+        else if (texts.at(-1) !== "") texts.push("")
       }),
     ),
     Effect.forkChild({ startImmediately: true }),
@@ -1526,8 +1542,8 @@ const streamed = Effect.fnUntraced(function* (name: string, events: typeof fake.
       expect(yield* Fiber.join(compacted)).toEqual({ status: "completed" })
       yield* Effect.yieldNow
       yield* Fiber.interrupt(tells)
-      const tries = (yield* writings(session.id)).map(({ sessionID: _, ...said }) => said)
-      return { tries, texts, record: yield* record(session.id) }
+      const said = yield* writings(session.id)
+      return { tries: tried(said), phases: phases(said), texts, record: yield* record(session.id) }
     }),
   }
 })
@@ -1544,7 +1560,8 @@ it.effect("a summary CLIProxyPacer streams shows as it is written; its whole ans
       piece("ective"),
       whole("## Objective, whole", { model: "kimi-e2e", cold: false, writer: "server", user_messages: 2, tokens }),
     ])
-    const { tries, texts, record } = yield* run.told
+    const { tries, phases, texts, record } = yield* run.told
+    expect(phases).toEqual(["asked", "thinking", "writing"])
     // Said once, when the request went out: the server's first try names the same writer and model.
     expect(tries).toEqual([{ model: kimi.ref, writer: { by: "cliproxypacer" } }])
     expect(texts).toEqual(["## Objective"])
@@ -1585,7 +1602,9 @@ it.effect("a try that fails on the server drops its text, and says which one goe
       piece("The text."),
       whole("The text.", { model: "kimi-e2e", cold: false, writer: "server" }),
     ])
-    const { tries, texts, record } = yield* run.told
+    const { tries, phases, texts, record } = yield* run.told
+    // A next try thinks anew.
+    expect(phases).toEqual(["asked", "thinking", "writing", "thinking", "thinking", "writing"])
     expect(tries).toEqual([
       { model: kimi.ref, writer: { by: "cliproxypacer" } },
       { model: mini, writer: { by: "cliproxypacer", cold: true } },
@@ -1596,7 +1615,7 @@ it.effect("a try that fails on the server drops its text, and says which one goe
       },
       { model: kimi.ref, writer: { by: "cliproxypacer" }, after: { model: mini, reason: "no answer in time" } },
     ])
-    expect(texts).toEqual(["", "half a te", "", "The text."])
+    expect(texts).toEqual(["half a te", "The text."])
     expect(record.model).toEqual(kimi.ref)
     // Without its sizes, they come from the usage.
     expect(record.size).toMatchObject({ output: 90, summary: 60 })
@@ -1609,7 +1628,9 @@ it.effect("the route's own compaction at the end names the provider and has no s
       begins("kimi-e2e", { writer: "provider" }),
       whole("The provider's.", { model: "kimi-e2e", cold: false, writer: "provider" }),
     ])
-    const { tries, record } = yield* run.told
+    const { tries, phases, record } = yield* run.told
+    // It comes whole, so nobody can tell when its thinking ends.
+    expect(phases).not.toContain("thinking")
     expect(tries.at(-1)).toEqual({ model: kimi.ref, writer: { by: "cliproxypacer", provider: true } })
     expect(record.writer).toMatchObject({ by: "cliproxypacer", provider: true })
     expect(record.size).toBeUndefined()

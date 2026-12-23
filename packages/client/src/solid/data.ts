@@ -1687,6 +1687,11 @@ export function createData(config: CreateDataInput) {
           current.writer = event.data.writer
           current.after = event.data.after
           current.summary = ""
+          current.time = {
+            created: current.time.created,
+            ...(event.data.thinking === undefined ? {} : { thinking: event.data.thinking }),
+            ...(event.data.writing === undefined ? {} : { writing: event.data.writing }),
+          }
         })
         return
       case "session.compaction.delta":

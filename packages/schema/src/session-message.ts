@@ -310,6 +310,15 @@ export const CompactionSize = Schema.Struct({
   estimated: Schema.Array(Schema.Literals(["summary", "added"])),
 }).annotate({ identifier: "Session.Message.Compaction.Size" })
 
+/**
+ * When the model now writing began to think, and when the first word of its summary came. Neither where the text doesn't
+ * come as it is written: nobody can tell then what the model does.
+ */
+const CompactionPhases = {
+  thinking: DateTimeUtcFromMillis.pipe(optional),
+  writing: DateTimeUtcFromMillis.pipe(optional),
+}
+
 export interface CompactionRunning extends Schema.Schema.Type<typeof CompactionRunning> {}
 export const CompactionRunning = Schema.Struct({
   ...CompactionBase,
@@ -321,10 +330,12 @@ export const CompactionRunning = Schema.Struct({
   writer: CompactionWriter.pipe(optional),
   after: CompactionAfter.pipe(optional),
   summary: Schema.String,
+  time: Schema.Struct({ created: DateTimeUtcFromMillis, ...CompactionPhases }),
 }).annotate({ identifier: "Session.Message.Compaction.Running" })
 
 const CompactionTime = Schema.Struct({
   created: DateTimeUtcFromMillis,
+  ...CompactionPhases,
   /** When it ended; undefined on one stored before openforge kept it. */
   completed: DateTimeUtcFromMillis.pipe(optional),
 })

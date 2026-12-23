@@ -460,13 +460,14 @@ test.skipIf(!catchesSigterm)(
   async () => {
     await using fixture = await serviceFixture()
     const registration = fixture.registration
-    const existing = fixture.spawn("lingering", "15000")
+    const existing = fixture.spawn("lingering", "60000")
     await fixture.waitForFile()
     const original = await Bun.file(registration).json()
     // Boot the successor before stopping so registering it does not race the accelerated grace window.
     const successor = fixture.spawn("controlled")
     await fixture.waitForStarts(1)
-    const stopping = run(stop({ file: registration }, { stopPollAttempts: 50 }))
+    // Its end is this test's to give: `stop` would kill it after its limit, on a busy machine before it unregistered.
+    const stopping = run(stop({ file: registration }, { stopTimeout: 60_000 }))
 
     try {
       await fixture.waitForFile(registration + ".unregistered")
@@ -475,7 +476,9 @@ test.skipIf(!catchesSigterm)(
       const replacement = await Bun.file(registration).json()
       expect(existing.exitCode).toBe(null)
       expect(replacement.pid).toBe(successor.pid)
+      expect(await Promise.race([stopping.then(() => "stopped"), Bun.sleep(100).then(() => "waiting")])).toBe("waiting")
 
+      existing.kill("SIGKILL")
       await stopping
 
       expect(() => process.kill(original.pid, 0)).toThrow()

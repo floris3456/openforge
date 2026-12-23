@@ -54,9 +54,11 @@ export function changeLine(value: unknown) {
     .join("  ")
 }
 
-/** Whether the chat holds admin, and until when. */
+/** Whether the chat holds admin, and until when; a lead that was replaced hears who leads now and has the switch. */
 export function statusLine(answer: unknown) {
   const a = record(answer)
+  if (a.leads_now)
+    return `Admin is off for this chat: ${text(a.leads_now)} leads its work now, and the switch went with it. Ask that lead.`
   if (a.on !== true) return "Admin is off for this chat: only the owner turns it on, in CLIProxyPacer's settings."
   return typeof a.until === "number"
     ? `Admin is on for this chat until ${when(a.until)}.`

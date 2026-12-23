@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { statusLine } from "../src/commands/handlers/cpp/admin/lines"
 import { OPENCODE_VERSION } from "../src/version"
 import { isolatedEnv, stopLeftovers } from "./fixture/environment"
 
@@ -952,6 +953,16 @@ describe("openforge cpp", () => {
     },
     { timeout: 60_000 },
   )
+
+  test("says whether the chat holds admin, and to a replaced lead who leads now", () => {
+    expect(statusLine({ on: true })).toBe("Admin is on for this chat until the owner turns it off.")
+    expect(statusLine({ on: false })).toBe(
+      "Admin is off for this chat: only the owner turns it on, in CLIProxyPacer's settings.",
+    )
+    expect(statusLine({ on: false, leads_now: "Lead · Accounts" })).toBe(
+      "Admin is off for this chat: Lead · Accounts leads its work now, and the switch went with it. Ask that lead.",
+    )
+  })
 
   // `openforge cpp admin` (workspace spec docs/specs/admin-switch.md): whether the chat holds admin, and a change with
   // its reason, the value read as JSON, each change one line in this machine's time zone, who and where by name.

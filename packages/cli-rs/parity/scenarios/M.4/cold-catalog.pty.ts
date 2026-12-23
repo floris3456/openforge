@@ -1,4 +1,4 @@
-// A cold Location (AGENTS.md "Plugin Loading"): the catalogs answer empty until the plugins load, here once a
+// A cold Location (packages/server/AGENTS.md "Plugin Loading"): the catalogs answer empty until the plugins load, here once a
 // prompt was sent. The `*.updated` events that follow fill in the status row's model and provider names and the
 // server's `/` commands, without a restart.
 import type { Logged, Route } from "../../lib/fake-server"

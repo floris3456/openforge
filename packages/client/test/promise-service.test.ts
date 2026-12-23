@@ -9,7 +9,7 @@ import {
   stopSignal,
   stoppedExitCode,
 } from "./fixture/service-fixture"
-import { accelerate, serviceTestLimit, waitForExit } from "./fixture/service-timing"
+import { accelerate, longRunning, serviceTestLimit, setStartingLimit, waitForExit } from "./fixture/service-timing"
 import { defaultEnsureTiming, withEnsureTiming } from "../src/service-timing"
 
 setDefaultTimeout(serviceTestLimit)
@@ -199,16 +199,15 @@ test("accepts a surviving contender after a failure without recruiting replaceme
 
 test("recovers when an unresponsive contender is evicted after a prior failure", async () => {
   await using fixture = await serviceFixture()
-  const pending = ensure(
-    { file: fixture.registration, version: "test", command: fixture.command("controlled") },
-    { spawnDelay: 50 },
-  )
+  const options = { file: fixture.registration, version: "test", command: fixture.command("controlled") }
+  const pending = ensure(options, { spawnDelay: 50 })
   const [first, second] = await fixture.waitForStarts(2)
   await fixture.release(second, "hang")
   await fixture.waitForFile()
-  await fixture.age()
+  setStartingLimit(options, 0)
   await fixture.release(first, "fail")
   const [, , third] = await fixture.waitForStarts(3)
+  setStartingLimit(options, defaultEnsureTiming.startingLimit)
   await fixture.release(third, "ready")
   const endpoint = await pending
   fixture.track(third)
@@ -237,14 +236,15 @@ test("evicts an unresponsive registered service before starting its replacement"
   const registration = fixture.registration
   const existing = fixture.spawn("hanging")
   await fixture.waitForFile()
-  await fixture.age()
   const original = await Bun.file(registration).json()
 
-  const endpoint = await ensure({
-    file: registration,
-    version: "test",
-    command: fixture.command("delayed", "10"),
-  })
+  const endpoint = await ensure(
+    ...longRunning({
+      file: registration,
+      version: "test",
+      command: fixture.command("delayed", "10"),
+    }),
+  )
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
 
@@ -262,19 +262,20 @@ test("replaces a running service that stops answering after three checks, with n
   const original = await Bun.file(registration).json()
   expect((await ensure({ file: registration, version: "test", command: [] })).url).toBe(original.url)
   // It has long been running, and freezes for good: it can't end by itself, however long it gets.
-  await fixture.age()
   await Bun.write(registration + ".freeze", "")
   await fixture.waitForFile(registration + ".frozen")
 
   const waits: number[] = []
   const endpoint = await ensure(
-    {
-      file: registration,
-      version: "test",
-      command: fixture.command("environment"),
-      onWait: (pid) => waits.push(pid),
-    },
-    { stopTimeout: 500 },
+    ...longRunning(
+      {
+        file: registration,
+        version: "test",
+        command: fixture.command("environment"),
+        onWait: (pid) => waits.push(pid),
+      },
+      { stopTimeout: 500 },
+    ),
   )
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
@@ -377,10 +378,9 @@ test("records why it stops an unresponsive service, and tells its replacement, w
   const registration = fixture.registration
   const existing = fixture.spawn("hanging")
   await fixture.waitForFile()
-  await fixture.age()
   const original = await Bun.file(registration).json()
 
-  await ensure({ file: registration, version: "test", command: fixture.command("environment") })
+  await ensure(...longRunning({ file: registration, version: "test", command: fixture.command("environment") }))
   fixture.track((await Bun.file(registration).json()).pid)
 
   expect(await existing.exited).toBe(stoppedExitCode)

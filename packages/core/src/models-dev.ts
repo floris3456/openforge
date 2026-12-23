@@ -493,7 +493,7 @@ function cost(input: SourceCost | undefined): Model.Info["cost"] {
   const base = {
     input: textInput.price,
     output: textOutput.price,
-    cache: { read: textInput.cache?.read ?? zero, write: cacheWrite(textInput.cache) ?? zero },
+    cache: { read: textInput.cache?.read ?? zero, ...(cacheWrite(textInput.cache) ?? { write: zero }) },
   }
   // An override merges field by field, so a tier keeps every base price it doesn't set.
   const tiers = new Map<number, Model.Info["cost"][number]>()
@@ -512,8 +512,8 @@ function cost(input: SourceCost | undefined): Model.Info["cost"] {
       ...entry,
       input: override.price ?? entry.input,
       cache: {
+        ...(cacheWrite(override.cache) ?? entry.cache),
         read: override.cache?.read ?? entry.cache.read,
-        write: cacheWrite(override.cache) ?? entry.cache.write,
       },
     })
   }
@@ -532,11 +532,18 @@ function perTokenText(source: SourceCost | undefined) {
   return { input: text.input, output: text.output }
 }
 
-// opencode has one cache write price: the first TTL listed, else the explicit cache's.
-function cacheWrite(cache: typeof CachePrices.Type | undefined) {
-  const first = (write: typeof CacheWrite.Type | undefined) =>
-    typeof write === "object" ? Object.values(write)[0] : write
-  return first(cache?.write) ?? first(cache?.explicit?.write)
+// The cache write prices, or else the explicit cache's: an hour's, where one is listed, and for all other writes the
+// five minutes', or else the first listed.
+function cacheWrite(
+  cache: typeof CachePrices.Type | undefined,
+): Omit<Model.Info["cost"][number]["cache"], "read"> | undefined {
+  const prices = (write: typeof CacheWrite.Type | undefined) => {
+    if (typeof write !== "object") return write === undefined ? undefined : { write }
+    const first = write["5m"] ?? Object.values(write)[0]
+    if (first === undefined) return undefined
+    return { write: first, ...(write["1h"] === undefined ? {} : { write1h: write["1h"] }) }
+  }
+  return prices(cache?.write) ?? prices(cache?.explicit?.write)
 }
 
 // A mode (a speed, or a mode listed as its own model) without its own cost takes the base prices scaled by its
@@ -572,6 +579,9 @@ function modeCost(model: SourceModel, base: Model.Info["cost"], name: string, mo
       cache: {
         read: scale(baseDefault.cache.read, ["text", "input", "cache", "read"]),
         write: scale(baseDefault.cache.write, ["text", "input", "cache", "write"]),
+        ...(baseDefault.cache.write1h === undefined
+          ? {}
+          : { write1h: scale(baseDefault.cache.write1h, ["text", "input", "cache", "write"]) }),
       },
     },
     ...baseTiers,
@@ -598,7 +608,7 @@ function tierPrices(source: SourceCost | undefined, base: Model.Info["cost"][num
     ...base,
     input: input?.price ?? base.input,
     output: output?.price ?? base.output,
-    cache: { read: input?.cache?.read ?? base.cache.read, write: cacheWrite(input?.cache) ?? base.cache.write },
+    cache: { ...(cacheWrite(input?.cache) ?? base.cache), read: input?.cache?.read ?? base.cache.read },
   }
 }
 

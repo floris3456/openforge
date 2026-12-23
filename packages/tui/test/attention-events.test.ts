@@ -276,13 +276,19 @@ describe("Question", () => {
     expect(tui.raised[1]).toMatchObject({ title: "Its subagent", message: "Permission needs input" })
   })
 
-  test("a permission answered within its grace raises nothing, nor one that waits when the TUI goes", async () => {
+  test("a permission answered or ended within its grace raises nothing, nor one that waits when the TUI goes", async () => {
     jest.useFakeTimers()
     const tui = setup()
     // Another TUI on the chat, or this one's auto-reply once it knows the subagent, accepts it.
     tui.emit("permission.asked", asked("per_1", "child"))
     jest.advanceTimersByTime(PERMISSION_GRACE - 1)
     tui.emit("permission.replied", { sessionID: "child", requestID: "per_1", reply: "once" })
+    jest.advanceTimersByTime(PERMISSION_GRACE * 5)
+    expect(tui.seen()).toEqual([])
+    // Its turn was interrupted.
+    tui.emit("permission.asked", asked("per_3", "child"))
+    jest.advanceTimersByTime(PERMISSION_GRACE - 1)
+    tui.emit("permission.cancelled", { sessionID: "child", requestID: "per_3" })
     jest.advanceTimersByTime(PERMISSION_GRACE * 5)
     expect(tui.seen()).toEqual([])
     tui.emit("permission.asked", asked("per_2", "chat"))

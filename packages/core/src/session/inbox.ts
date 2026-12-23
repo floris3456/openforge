@@ -295,6 +295,49 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     ),
   )
 
+  /**
+   * openforge: takes the silence off those of `ids` still waiting silently, before the chat is woken for them: from then
+   * on each starts a turn as any message does, also after a restart (`plan`). `metadata` goes on them with it. Gives
+   * whether there was one. A note keeps its ID and goes behind what waits already.
+   */
+  const rouse = Effect.fn("SessionInbox.rouse")(function* (
+    sessionID: SessionSchema.ID,
+    ids: ReadonlyArray<SessionMessage.ID>,
+    metadata: Readonly<Record<string, Schema.Json>>,
+  ) {
+    return yield* serialized(
+      sessionID,
+      Effect.gen(function* () {
+        const events = (yield* list(db, sessionID)).flatMap((item) => {
+          if (item.type !== "synthetic" || item.payload.metadata?.silent !== true || !ids.includes(item.id)) return []
+          const { silent: _, ...rest } = item.payload.metadata
+          return [
+            [SessionEvent.InboxCancelled, { sessionID, inboxID: item.id }] as const,
+            [
+              SessionEvent.InboxEnqueued,
+              {
+                sessionID,
+                inboxID: item.id,
+                item: {
+                  type: item.type,
+                  payload: SyntheticPayload.make({
+                    ...item.payload,
+                    metadata: { ...rest, ...metadata },
+                    reminder: true,
+                  }),
+                  delivery: item.delivery,
+                },
+              },
+            ] as const,
+          ]
+        })
+        if (!Array.isReadonlyArrayNonEmpty(events)) return false
+        yield* bus.publishAll(events)
+        return true
+      }),
+    )
+  })
+
   const steer = Effect.fn("SessionInbox.steer")((input: PendingRef) =>
     publishMutation(
       input,
@@ -342,6 +385,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     admit,
     admitCompaction,
     cancel,
+    rouse,
     steer,
     queue,
   }
@@ -590,7 +634,7 @@ export type Boundary =
  * prompts up to the first steered control. With no steers, the queue head goes alone, if the
  * reach allows its kind.
  *
- * openforge (workspace spec `docs/specs/replies-to-parent.md`): `held`, at a turn's end, keeps silent notes waiting
+ * openforge (workspace spec `docs/specs/replies-to-parent.md`): `held`, where no turn is under way or asked for, keeps silent notes waiting
  * when nothing else would take a step; they go with whatever does, at the chat's next request.
  */
 export function plan(pending: ReadonlyArray<Promotion>, reach: Reach, held = false): Boundary {
@@ -621,7 +665,7 @@ const isSilent = (item: Promotion) => isPrompt(item) && item.silent === true
 
 const isControl = (item: Promotion): item is Control => item.type === "compaction" || item.type === "move"
 
-/** Reads the pending inbox and plans its next boundary; `held` keeps silent notes waiting at a turn's end (`plan`). */
+/** Reads the pending inbox and plans its next boundary; `held` keeps silent notes waiting (`plan`). */
 export const boundary = Effect.fn("SessionInbox.boundary")(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,

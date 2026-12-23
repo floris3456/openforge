@@ -197,6 +197,30 @@ describe("PacerReview", () => {
     }),
   )
 
+  it.live("what CLIProxyPacer says on a round is its notice, apart from the comment; none from one without it", () =>
+    Effect.gen(function* () {
+      const [round] = wireReview.rounds
+      const older = "Blind: a job has judged this round already. Give your verdict first."
+      const rounds = [
+        { ...round, notice: older, comment: "his own" },
+        { ...round, round: 2, notice: null },
+        { ...round, round: 3, notice: " " },
+        // One before the field has the words in front of the comment, where they stay.
+        { ...round, round: 4, comment: older },
+      ]
+      const cpp = yield* serve(() => Response.json({ ...wireReview, rounds }))
+      const review = yield* setup(cpp.origin, true)
+      const read = yield* review.read(chat, TASK)
+      expect(read.rounds.map((one) => ({ notice: one.notice, comment: one.comment }))).toEqual([
+        { notice: older, comment: "his own" },
+        { notice: undefined, comment: undefined },
+        { notice: undefined, comment: undefined },
+        { notice: undefined, comment: older },
+      ])
+      expect(read.rounds.map((one) => "notice" in one)).toEqual([true, false, false, false])
+    }),
+  )
+
   it.live("reads a task's review in openforge's own shape", () =>
     Effect.gen(function* () {
       const cpp = yield* serve(() => Response.json(wireReview))
@@ -207,6 +231,7 @@ describe("PacerReview", () => {
       expect(read.project).toEqual({ id: "proj_1", name: "QuettaForge" })
       expect(read.goal).toEqual({ id: "g1", title: "Badges on every card" })
       expect(read.summary).toBeUndefined()
+      expect(read.waiting).toBeUndefined()
       const round = read.rounds[0]!
       expect(round.by).toBe("Main")
       expect(round.items[0]).toEqual({
@@ -264,6 +289,112 @@ describe("PacerReview", () => {
           w: 2,
           h: 2,
         },
+      ])
+    }),
+  )
+
+  // CPP ends a round without a verdict when its task ended, its lead took it back or another round has its items: one such
+  // round made the whole review unreadable, so a word not known here must not either.
+  it.live("reads a review with a round that closed without a verdict, or with one not known here", () =>
+    Effect.gen(function* () {
+      const [round] = wireReview.rounds
+      const cpp = yield* serve(() =>
+        Response.json({
+          ...wireReview,
+          rounds: [
+            { ...round, verdict: "closed", decided: 2_000, closed: { why: "replaced", task: "t2", round: 1 } },
+            { ...round, round: 2, verdict: "later" },
+            { ...round, round: 3, verdict: "deny" },
+          ],
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      const { rounds } = yield* review.read(chat, TASK)
+      expect(rounds.map((one) => [one.round, one.verdict, one.closed, one.items.length])).toEqual([
+        [1, undefined, { why: "replaced", task: "t2", round: 1 }, 2],
+        [2, undefined, {}, 2],
+        [3, "deny", undefined, 2],
+      ])
+    }),
+  )
+
+  // A top-level task's items may wait on its steps' rounds: CPP adds them as its stream, a part for each.
+  it.live("reads which parts of a task wait for the person, with their items' numbers", () =>
+    Effect.gen(function* () {
+      const part = { title: "Pilots", state: "review", handed: false, notes: [], proposals: [] }
+      const [{ items }] = wireReview.rounds as [(typeof wireReview.rounds)[number]]
+      const cpp = yield* serve(() =>
+        Response.json({
+          ...wireReview,
+          stream: {
+            parts: [
+              { ...part, task: "s1", step: true, round: 2, items },
+              { ...part, task: TASK, title: "Draw the counter", step: false, round: 1, items: [items[1]] },
+            ],
+          },
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      expect((yield* review.read(chat, TASK)).waiting).toEqual([
+        { task: "s1", title: "Pilots", round: 2, items: [1, 2] },
+        { task: TASK, title: "Draw the counter", round: 1, items: [2] },
+      ])
+    }),
+  )
+
+  // CPP names one round for a replaced one, though its items may have gone on in several steps: each item says its own.
+  it.live("names the item that waits in the place of each of a replaced round's, by CPP's own rule", () =>
+    Effect.gen(function* () {
+      const file = (letter: string) => ({ sha256: letter.repeat(64), mime: "image/png", width: 80, height: 60 })
+      const picture = (n: number, name: string, sha: string, more = {}) => ({ n, kind: "picture", name, file: file(sha), ...more })
+      const part = { state: "review", step: true, handed: false, notes: [], proposals: [] }
+      const [round] = wireReview.rounds as [(typeof wireReview.rounds)[number]]
+      const cpp = yield* serve(() =>
+        Response.json({
+          ...wireReview,
+          rounds: [
+            {
+              ...round,
+              verdict: "closed",
+              closed: { why: "replaced", task: "s1", round: 1 },
+              notes: [],
+              items: [
+                picture(1, "corner.png", "a"),
+                picture(2, "inside.png", "b"),
+                picture(3, "old-name.png", "c"),
+                picture(4, "renamed.png", "d", { item: "it4" }),
+                picture(5, "answered-since.png", "e"),
+                { n: 6, kind: "decision", name: "inside.png", question: "Which?", options: ["A", "B"] },
+              ],
+            },
+          ],
+          stream: {
+            parts: [
+              { ...part, task: "s2", title: "Inside", round: 3, items: [picture(8, "inside.png", "f"), picture(9, "corner.png", "0")] },
+              {
+                ...part,
+                task: "s1",
+                title: "Corner",
+                round: 1,
+                items: [
+                  picture(10, "corner.png", "1"),
+                  picture(11, "new-name.png", "2", { compare: file("c") }),
+                  picture(12, "other.png", "3", { item: "it4" }),
+                ],
+              },
+            ],
+          },
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      const corner = { task: "s1", title: "Corner", round: 1 }
+      expect((yield* review.read(chat, TASK)).rounds[0]!.items.map((item) => item.newer)).toEqual([
+        { ...corner, n: 10 },
+        { task: "s2", title: "Inside", round: 3, n: 8 },
+        { ...corner, n: 11 },
+        { ...corner, n: 12 },
+        undefined,
+        undefined,
       ])
     }),
   )

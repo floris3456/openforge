@@ -35,10 +35,10 @@ const MESSAGES = "@opencode/ai/providers/anthropic-compatible"
 const RESPONSES = "@opencode/ai/providers/openai-compatible-responses"
 const IMAGES = "@opencode/ai/providers/openai-compatible/images"
 const usd = Money.USDPerMillionTokens.make
-const rates = (input: number, output: number, read: number, write: number) => ({
+const rates = (input: number, output: number, read: number, write: number, write1h?: number) => ({
   input: usd(input),
   output: usd(output),
-  cache: { read: usd(read), write: usd(write) },
+  cache: { read: usd(read), write: usd(write), ...(write1h === undefined ? {} : { write1h: usd(write1h) }) },
 })
 
 // Synthetic: no real address, key, model or price.
@@ -258,10 +258,12 @@ describe("CLIProxyPacerPlugin", () => {
       expect(required(claude).limit).toEqual({ context: 200_000, output: 64_000 })
       expect(required(claude).capabilities).toEqual({ tools: true, input: ["text", "image"], output: ["text"] })
       expect(required(claude).cost).toEqual([
-        rates(3, 15, 0.3, 3.75),
+        // CPP's list has no price for an hour: Claude's is twice the input price, as CPP counts it.
+        rates(3, 15, 0.3, 3.75, 6),
         // A tier sets what changes; the rest is the base price, as CPP lays it.
-        { tier: { type: "context", size: 200_000 }, ...rates(6, 22.5, 0.3, 3.75) },
+        { tier: { type: "context", size: 200_000 }, ...rates(6, 22.5, 0.3, 3.75, 12) },
       ])
+      expect(required(gpt).cost).toEqual([rates(1, 8, 0, 0)])
       expect(required(claude).variants.map((variant) => String(variant.id))).toEqual(["none", "low", "medium", "high"])
       expect(required(gpt).variants.map((variant) => String(variant.id))).toEqual(["low", "medium", "high", "xhigh"])
       expect(required(gpt).variants[0]?.settings).toMatchObject({ reasoningEffort: "low" })
@@ -270,6 +272,30 @@ describe("CLIProxyPacerPlugin", () => {
       expect(required(plain).capabilities).toEqual(Model.Capabilities.default())
       expect(required(plain).cost).toEqual([])
       expect(required(plain).variants.map((variant) => String(variant.id))).toEqual(["low", "medium", "high"])
+    }),
+  )
+
+  it.effect("takes the price of a cache write for an hour from CPP's list where it has one", () =>
+    Effect.gen(function* () {
+      const base = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 5 }
+      const context = [
+        { above: 100, rates: { input: 6 } },
+        { above: 200, rates: { input: 6, cacheWrite1h: 10 } },
+      ]
+      yield* addPlugin(
+        yield* fakeCPP(configKey, {
+          at: 1,
+          pacer: null,
+          models: [
+            { id: "claude-test-3", ownedBy: "anthropic", price: { rates: base, context } },
+            { id: "other-1", ownedBy: "provc", price: { rates: base, context: [] } },
+          ],
+        }),
+      )
+      expect((yield* listed).map((model) => model.cost.map((row) => row.cache.write1h))).toEqual([
+        [usd(5), usd(5), usd(10)],
+        [usd(5)],
+      ])
     }),
   )
 
@@ -1032,6 +1058,57 @@ describe("the same answer to the same request, sent again (production, 20 Nov an
       decide.changed()
       decisions.push(yield* send, yield* send, yield* send)
       expect(retried(decisions)).toEqual([true, true, true, true, false])
+    }),
+  )
+})
+
+describe("CLIProxyPacer's Claude models", () => {
+  it.effect("a step costs what CPP counts: each part of its cache writes at its own price", () =>
+    Effect.gen(function* () {
+      yield* addPlugin(yield* fakeCPP(configKey, catalog))
+      const info = required((yield* listed).find((model) => String(model.id) === "claude-test-1"))
+      const step = Effect.fnUntraced(function* (five: number, hour: number) {
+        const total = { input_tokens: 2, cache_read_input_tokens: 1_000, cache_creation_input_tokens: five + hour }
+        const reply = sse(
+          [
+            "message_start",
+            {
+              type: "message_start",
+              message: {
+                id: "msg_1",
+                type: "message",
+                role: "assistant",
+                model: "claude-test-1",
+                content: [],
+                usage: {
+                  ...total,
+                  cache_creation: { ephemeral_5m_input_tokens: five, ephemeral_1h_input_tokens: hour },
+                },
+              },
+            },
+          ],
+          ...messagesStart.slice(1),
+          ["content_block_stop", { type: "content_block_stop", index: 0 }],
+          [
+            "message_delta",
+            { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { ...total, output_tokens: 5 } },
+          ],
+          ["message_stop", { type: "message_stop" }],
+        )
+        const http = HttpClient.make((request) => Effect.sync(() => HttpClientResponse.fromWeb(request, reply())))
+        const response = yield* LLMClient.generate(
+          ai.request({ model: yield* ModelResolver.fromCatalogModel(info), prompt: "Hello" }),
+        ).pipe(
+          Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.fresh)),
+          Effect.provideService(HttpClient.HttpClient, http),
+        )
+        return SessionUsage.record(response.usage, info.cost).cost
+      })
+      // 2 in at $3, 1,000 read at $0.30 and 5 out at $15 a million, and the writes at $3.75 and $6.
+      const rest = 2 * 3 + 1_000 * 0.3 + 5 * 15
+      expect(yield* step(1_000, 2_000)).toBeCloseTo((rest + 1_000 * 3.75 + 2_000 * 6) / 1e6, 12)
+      expect(yield* step(0, 3_000)).toBeCloseTo((rest + 3_000 * 6) / 1e6, 12)
+      expect(yield* step(3_000, 0)).toBeCloseTo((rest + 3_000 * 3.75) / 1e6, 12)
     }),
   )
 })

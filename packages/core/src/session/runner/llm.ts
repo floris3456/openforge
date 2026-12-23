@@ -17,6 +17,7 @@ import { SessionCompaction } from "../compaction.js"
 import { SessionContext } from "../context.js"
 import { SessionEvent } from "../event.js"
 import { SessionInbox } from "../inbox.js"
+import { SessionKept } from "../kept-history.js"
 import { SessionBackground } from "../background.js"
 import { Job } from "../../job.js"
 import { SessionHistory } from "../history.js"
@@ -33,7 +34,7 @@ import { SessionThinkingRoute } from "../thinking-route.js"
 import { KV } from "../../kv.js"
 import { SessionTitle } from "../title.js"
 import { toSessionError } from "../to-session-error.js"
-import { DrainResult, reach, Service, type Interface, type Position } from "./index.js"
+import { DrainResult, holdsSilent, reach, Service, type Interface, type Position } from "./index.js"
 import { Snapshot } from "../../snapshot.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { llmClient } from "../../effect/app-node-platform.js"
@@ -99,7 +100,7 @@ const layer = Layer.effect(
       let step = at._tag === "Continue" ? at.step : 1
       let entering = true
       if (at._tag === "Fresh" && !at.forced) {
-        const pending = yield* SessionInbox.boundary(db, sessionID, reach(at, entering, promotable))
+        const pending = yield* SessionInbox.boundary(db, sessionID, reach(at, entering, promotable), holdsSilent(at))
         if (pending._tag === "Empty" || pending._tag === "Parked") return DrainResult.Complete()
       }
       yield* plugins.awaitActivation
@@ -149,12 +150,12 @@ const layer = Layer.effect(
               const pending = yield* inbox.serialized(
                 sessionID,
                 Effect.gen(function* () {
-                  // openforge: at a turn's end silent notes alone never take a step (`SessionInbox.plan`).
+                  // openforge: silent notes alone never start a turn (`holdsSilent`).
                   const next = yield* SessionInbox.boundary(
                     db,
                     sessionID,
                     reach(at, entering, promotable),
-                    at._tag === "BetweenTurns",
+                    holdsSilent(at),
                   )
                   if (next._tag !== "Control") return next
                   const item = next.item
@@ -432,6 +433,7 @@ const layer = Layer.effect(
               String(loaded.model.ref.providerID) === PacerEndpoint.id
                 ? yield* SessionSender.current(db, sessionID)
                 : undefined,
+            stored: loaded.messages,
             model: loaded.model,
             tools: loaded.tools,
             system: transcript.system,
@@ -720,6 +722,8 @@ const layer = Layer.effect(
         drain(input).pipe(
           Effect.catchTag("Session.AgentNotFoundError", escape),
           Effect.annotateSpans("session.id", input.sessionID),
+          // openforge (task 22prhtnc2hy0): the turn's steps read again only what changed since the one before.
+          (turn) => SessionKept.during(db, input.sessionID, turn),
         ),
     })
   }),

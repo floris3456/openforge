@@ -12,7 +12,7 @@ import { reasoningSummary } from "../../context/thinking"
 import { usePlugin } from "../../plugin/context"
 import { SplitBorder } from "../../ui/border"
 import { runTime } from "../../component/run-timer"
-import { reasoningContent, useThoughtRuns } from "./thoughts"
+import { reasoningContent, useThoughtRuns, useThoughtSince } from "./thoughts"
 import { use } from "./render-context"
 import { generateThinkingSyntax } from "./thinking-syntax"
 import { canonicalToolName } from "../../util/tool-display"
@@ -62,6 +62,7 @@ export function ReasoningPart(props: {
   const content = createMemo(() => reasoningContent(props.part))
   const runs = useThoughtRuns(() => ctx.sessionID)
   const isDone = createMemo(() => !runs(props.part, props.message))
+  const since = useThoughtSince(() => ctx.sessionID)
   const inMinimal = createMemo(() => ctx.thinkingMode() === "hide")
   const duration = createMemo(() => {
     const { created, completed } = props.part.time ?? {}
@@ -88,7 +89,7 @@ export function ReasoningPart(props: {
               open={!inMinimal() || expanded()}
               done={isDone()}
               title={inMinimal() && !expanded() ? summary().title : null}
-              since={props.part.time?.created}
+              since={since(props.part, props.message)}
               duration={duration()}
             />
           </box>

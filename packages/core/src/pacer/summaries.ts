@@ -188,8 +188,8 @@ export function sizeFrom(tokens: NonNullable<Header["tokens"]>, usage: Usage | u
 
 /**
  * How large a summary is, from the `usage` of the request that wrote it; undefined without its output. Beside the text
- * the model wrote, `summary` can hold the list of earlier user messages CPP adds, which no provider counts: sized at
- * the bytes a token had in the model's own text, as CPP does. `thought`: the model thought. Where the provider doesn't
+ * the model wrote, `summary` can hold the earlier messages CPP adds, which no provider counts: sized at the bytes a
+ * token had in the model's own text, as CPP does. `thought`: the model thought. Where the provider doesn't
  * say how much of the output that was, the text is estimated too.
  */
 export function sizeOf(

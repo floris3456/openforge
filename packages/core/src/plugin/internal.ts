@@ -139,6 +139,7 @@ import { CommandPlugin } from "./command.js"
 import { IdentityPlugin } from "./identity.js"
 import { ForkNoticePlugin } from "./fork-notice.js"
 import { HomeMemoryPlugin } from "./home-memory.js"
+import { PacerInspectPlugin } from "./pacer-inspect.js"
 import { PlanPlugin } from "./plan.js"
 import { GoalPlugin } from "./goal.js"
 import { ModelsDevPlugin } from "./models-dev.js"
@@ -148,6 +149,7 @@ import { DynamicProviderPlugin } from "./provider/dynamic.js"
 import { OpencodePlugin } from "./provider/opencode.js"
 import { WebSearchPlugins } from "./websearch/index.js"
 import { SkillPlugin } from "./skill.js"
+import { EditInstructionsPlugin } from "./edit-instructions.js"
 import { TaskFilesPlugin } from "./task-files.js"
 import { TaskPlansPlugin } from "./task-plans.js"
 import { McpSkillPlugin } from "./mcp-skill.js"
@@ -300,8 +302,10 @@ const pre = [
   WebFetchTool.Plugin,
   WebSearchTool.Plugin,
   PacerToolsPlugin.Plugin,
+  PacerInspectPlugin.Plugin,
   TaskPlansPlugin.Plugin,
   TaskFilesPlugin.Plugin,
+  EditInstructionsPlugin.Plugin,
   WriteTool.Plugin,
   WarmingPlugin.Plugin,
 ] as const satisfies readonly InternalPlugin[]

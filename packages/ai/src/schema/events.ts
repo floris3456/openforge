@@ -32,6 +32,7 @@ export type FinishReason = Schema.Schema.Type<typeof FinishReason>
  * - `nonCachedInputTokens` — the "fresh" portion of the prompt.
  * - `cacheReadInputTokens` — input tokens served from cache.
  * - `cacheWriteInputTokens` — input tokens written to cache.
+ * - `cacheWrite1hInputTokens` — subset of `cacheWriteInputTokens` kept for an hour, which costs more.
  * - `reasoningTokens` — subset of `outputTokens` spent on hidden reasoning.
  *
  * **Invariant**: `nonCachedInputTokens + cacheReadInputTokens +
@@ -69,6 +70,8 @@ export class Usage extends Schema.Class<Usage>("AI.Usage")({
   nonCachedInputTokens: Schema.optional(Schema.Number),
   cacheReadInputTokens: Schema.optional(Schema.Number),
   cacheWriteInputTokens: Schema.optional(Schema.Number),
+  /** Absent where the provider doesn't say how long it keeps what it wrote. */
+  cacheWrite1hInputTokens: Schema.optional(Schema.Number),
   reasoningTokens: Schema.optional(Schema.Number),
   totalTokens: Schema.optional(Schema.Number),
   /**
@@ -152,6 +155,8 @@ export class CompactionCheckpointResponse extends Schema.Class<CompactionCheckpo
 export const StepStart = Schema.Struct({
   type: Schema.tag("step-start"),
   index: Schema.Number,
+  /** The usage told before the first output, mostly the prompt's. `step-finish` replaces it, unless the step breaks off. */
+  usage: Schema.optional(Usage),
 }).annotate({ identifier: "LLM.Event.StepStart" })
 export type StepStart = Schema.Schema.Type<typeof StepStart>
 
@@ -346,7 +351,11 @@ const toolCallID = (value: ToolCallID | string) => ToolCallID.make(value)
  */
 export const LLMEvent = Object.assign(llmEventTagged, {
   compaction: CompactionPart.make,
-  stepStart: StepStart.make,
+  stepStart: (input: WithUsage<StepStart>) =>
+    StepStart.make({
+      ...input,
+      usage: input.usage === undefined ? undefined : Usage.from(input.usage),
+    }),
   textStart: (input: WithID<TextStart, ContentBlockID>) => TextStart.make({ ...input, id: contentBlockID(input.id) }),
   textDelta: (input: WithID<TextDelta, ContentBlockID>) => TextDelta.make({ ...input, id: contentBlockID(input.id) }),
   textEnd: (input: WithID<TextEnd, ContentBlockID>) => TextEnd.make({ ...input, id: contentBlockID(input.id) }),

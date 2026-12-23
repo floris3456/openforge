@@ -18,19 +18,22 @@ export const tokens = (usage: Usage | undefined): TokenUsage.Info => ({
   },
 })
 
-// Catalog pricing is the fallback for endpoints that don't report what they charged (`Usage.cost`).
-export function calculateCost(costs: Model.Info["cost"], usage: TokenUsage.Info) {
+// Catalog pricing is the fallback for endpoints that don't report what they charged (`Usage.cost`). `write1h` is the
+// part of the cache writes kept for an hour, which has a price of its own.
+export function calculateCost(costs: Model.Info["cost"], usage: TokenUsage.Info, write1h = 0) {
   const context = usage.input + usage.cache.read + usage.cache.write
   const tier = costs
     .filter((cost) => cost.tier?.type === "context" && context > cost.tier.size)
     .toSorted((a, b) => (b.tier?.size ?? 0) - (a.tier?.size ?? 0))[0]
   const cost = tier ?? costs.find((cost) => cost.tier === undefined)
   if (!cost) return Money.USD.zero
+  const hour = Math.min(safe(write1h), usage.cache.write)
   return Money.USD.make(
     (usage.input * finite(cost.input) +
       (usage.output + usage.reasoning) * finite(cost.output) +
       usage.cache.read * finite(cost.cache.read) +
-      usage.cache.write * finite(cost.cache.write)) /
+      (usage.cache.write - hour) * finite(cost.cache.write) +
+      hour * finite(cost.cache.write1h ?? cost.cache.write)) /
       1_000_000,
   )
 }
@@ -46,7 +49,10 @@ export const record = (usage: Usage | undefined, costs: Model.Info["cost"]): Rec
     tokens: normalized,
     // What an endpoint says it charged beats the catalog, which can't see its peak pricing, subscriptions or routing.
     // A reported zero is authoritative.
-    cost: usage?.cost === undefined ? calculateCost(costs, normalized) : Money.USD.make(usage.cost),
+    cost:
+      usage?.cost === undefined
+        ? calculateCost(costs, normalized, usage?.cacheWrite1hInputTokens)
+        : Money.USD.make(usage.cost),
   }
 }
 

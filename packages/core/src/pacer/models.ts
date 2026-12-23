@@ -210,6 +210,8 @@ export interface Rates {
   readonly output?: number
   readonly cacheRead?: number
   readonly cacheWrite?: number
+  /** For writes kept for an hour; CPP's list has none so far (23 Dec 2026), though it counts Claude's at one. */
+  readonly cacheWrite1h?: number
 }
 
 /** The price CPP counts a model's requests at (`/pacer/v1/models`). */
@@ -402,6 +404,7 @@ const RatesAnswer = Schema.Struct({
   output: maybe(Schema.Number),
   cache_read: maybe(Schema.Number),
   cache_write: maybe(Schema.Number),
+  cache_write_1h: maybe(Schema.Number),
 })
 type RatesAnswer = typeof RatesAnswer.Type
 const Priced = Schema.Struct({
@@ -828,6 +831,7 @@ function rates(input: RatesAnswer): Rates {
     output: rate(input.output),
     cacheRead: rate(input.cache_read),
     cacheWrite: rate(input.cache_write),
+    cacheWrite1h: rate(input.cache_write_1h),
   }
   return Object.fromEntries(Object.entries(result).filter((entry) => entry[1] !== undefined))
 }

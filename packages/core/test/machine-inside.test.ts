@@ -236,6 +236,10 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
         yield* sessions.wait(session.id).pipe(Effect.timeout("60 seconds"))
         const messages = yield* sessions.messages({ sessionID: session.id })
         const said = messages.flatMap((message) => (message.type === "user" ? [message.text] : []))
+        // Openforge's words, though his messages (`SessionSender.MADE`).
+        expect(
+          messages.flatMap((message) => (message.type === "user" ? [message.metadata?.openforge_made] : [])),
+        ).toEqual([true, true])
         expect(said.find((text) => text.startsWith("/enter "))).toStartWith(
           "/enter box:/tmp/chat\n\nEntered box:/tmp/chat (Linux ",
         )

@@ -33,6 +33,8 @@ const service = [
   "OPENCODE_MODELS_URL",
   "OPENCODE_REPO_CLONE_GITHUB_BASE_URL",
   "OPENCODE_SIMULATE",
+  "OPENFORGE_KEPT_HISTORY_CHARS",
+  "OPENFORGE_KEPT_HISTORY_CHECK",
   "OPENFORGE_MEDIA_WORKER_BUSY_MS",
   "OPENFORGE_OPENAI_CALLBACK_PORTS",
   "OPENFORGE_STALL_MS",
@@ -78,8 +80,6 @@ test("what marks an agent's command is a client's", async () => {
   )
   expect(marks).toContain("OPENCODE_SESSION_ID")
   // Each is set by its name, so that the line above finds it; the token to CLIProxyPacer is the one group.
-  expect(shell.match(/Object\.assign\(invocation\.env, .*/g)).toEqual([
-    "Object.assign(invocation.env, inspect.value.env())",
-  ])
+  expect(shell.match(/Object\.assign\(invocation\.env, .*/g)).toEqual(["Object.assign(invocation.env, cpp?.env)"])
   expect(marks.filter((name) => !ServiceEnvironment.clients(name))).toEqual([])
 })

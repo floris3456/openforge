@@ -103,14 +103,26 @@ test("a step that thinks before it has a message shows it as its request goes, a
   await using app = await chat({})
   app.emit("session.step.thinking", { since: NOW }, false)
   expect(await app.at(3_100, "Thinking · 3.1s")).toBe(1)
-  // Its request waited 600 ms at the proxy, which is no thinking.
+  // Its request waited 600 ms at the proxy, which is no thinking; the running time never goes back for it.
   app.started(NOW + 600)
-  expect(await app.at(4_000, "Thinking · 3.4s")).toBe(1)
+  expect(await app.at(4_000, "Thinking · 4.0s")).toBe(1)
   app.emit("session.step.first-token", {})
   app.emit("session.reasoning.started", { ordinal: 0, since: NOW + 600 })
-  expect(await app.at(8_000, "Thinking · 7.4s")).toBe(1)
+  expect(await app.at(8_000, "Thinking · 8.0s")).toBe(1)
   app.emit("session.reasoning.ended", { ordinal: 0, text: "**Counting**\n\nNine.", since: NOW + 600 })
   await app.setup.waitForFrame((frame) => frame.includes("Thought: Counting · 7.4s") && !frame.includes("Thinking"))
+  // The step's next thought has a time of its own.
+  app.emit("session.reasoning.started", { ordinal: 1, since: NOW + 8_000 })
+  expect(await app.at(9_100, "Thinking: Counting · 1.1s")).toBe(1)
+})
+
+test("with little detail, a running thought's time never goes back either", async () => {
+  await using app = await chat({ verbosity: "low" })
+  app.emit("session.step.thinking", { since: NOW }, false)
+  expect(await app.at(4_000, "· 4.0s")).toBe(1)
+  app.started()
+  app.emit("session.reasoning.started", { ordinal: 0, since: NOW + 4_000 })
+  expect(await app.at(4_200, "· 4.2s")).toBe(1)
 })
 
 test("thinking that never says a word keeps its row when the step's tokens count it, and has none when they don't", async () => {

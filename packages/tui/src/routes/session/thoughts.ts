@@ -74,6 +74,21 @@ export function useStepMessage(sessionID: () => string) {
   }
 }
 
+/**
+ * Since when a thought that goes on counts. A step's first one may have a row since its request went, and turn out to
+ * have begun later; that time never goes back while it runs, and its end puts it right.
+ */
+export function useThoughtSince(sessionID: () => string) {
+  const data = useData()
+  return (part: SessionMessageAssistantReasoning, message: SessionMessageAssistant) => {
+    const created = part.time?.created
+    const shown = data.session.thought(sessionID())
+    if (created === undefined || shown?.assistantMessageID !== message.id) return created
+    if (message.content.indexOf(part) > 0) return created
+    return Math.min(created, shown.since)
+  }
+}
+
 /** Whether a thought still goes on. */
 export function useThoughtRuns(sessionID: () => string) {
   const data = useData()

@@ -124,6 +124,7 @@ function build(id: Model.ID, remote: RemoteModel, baseURL: string, previous?: Mo
         cache: {
           read: price(remote.pricing?.input_cache_read, cost?.cache.read ?? Money.USDPerMillionTokens.zero),
           write: cost?.cache.write ?? Money.USDPerMillionTokens.zero,
+          ...(cost?.cache.write1h === undefined ? {} : { write1h: cost.cache.write1h }),
         },
       },
     ],

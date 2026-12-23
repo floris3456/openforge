@@ -712,7 +712,10 @@ describe("SubagentTool", () => {
             yield* call("call-new-worker", { agent: "worker", description: "another", prompt: "should fail" }),
           ).toMatchObject({
             status: "error",
-            error: { message: expect.stringMatching(/^Subagent depth limit reached/) },
+            error: {
+              message:
+                "Subagent depth limit reached (1): a subagent can't start its own subagents here, as the top chat's agent build sets no `subagents.depth`, so the default, 1, counts. Do this work yourself, or tell your lead what needs another helper. The subagents you have still take messages: name one by its sessionID.",
+            },
           })
           expect((yield* sessions.list({ parentID: lead.id })).data).toHaveLength(1)
         }),

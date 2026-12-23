@@ -696,8 +696,9 @@ export const settings: Setting[] = [
     category: "CLIProxyPacer",
     path: ["cliproxypacer", "keep_user_messages"],
     pacer: "keepUserMessages",
-    description: "For all chats: whether CLIProxyPacer keeps your earlier messages word for word after its summaries",
-    help: "When CLIProxyPacer writes a chat's summary, it also keeps your own earlier messages word for word after it, so the model still sees exactly what you asked. Makes the summary longer, and has no effect when openforge writes the summary. Kept by CLIProxyPacer for all your chats.",
+    description:
+      "For all chats: whether CLIProxyPacer keeps the earlier messages word for word after its summaries, yours first",
+    help: "When CLIProxyPacer writes a chat's summary, it also keeps the chat's earlier messages word for word after it, so the model still sees exactly what you asked: yours first, then what other agents and scripts sent, as far as there is room. Makes the summary longer, and has no effect when openforge writes the summary. Kept by CLIProxyPacer for all your chats.",
     default: false,
     values: [false, true],
     labels: ["off", "on"],

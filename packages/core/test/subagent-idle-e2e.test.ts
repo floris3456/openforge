@@ -161,6 +161,32 @@ const crashInbox = (crashed: Deferred.Deferred<void>) =>
 
 type InboxNode = ReturnType<typeof crashInbox>
 
+/** Holds an execution of `stop.sessionID` where it starts, before its claim, as if the process died there. */
+const heldStart = (stop: {
+  sessionID?: Session.ID
+  readonly reached: Deferred.Deferred<void>
+  readonly release: Deferred.Deferred<void>
+}) =>
+  Job.node.mapLayer((layer) =>
+    Layer.effect(
+      Job.Service,
+      Effect.map(Job.Service, (jobs) =>
+        Job.Service.of({
+          ...jobs,
+          currentGeneration: (id) =>
+            id === stop.sessionID
+              ? Deferred.succeed(stop.reached, undefined).pipe(
+                  Effect.andThen(Deferred.await(stop.release)),
+                  Effect.andThen(jobs.currentGeneration(id)),
+                )
+              : jobs.currentGeneration(id),
+        }),
+      ),
+    ).pipe(Layer.provide(layer)),
+  )
+
+type JobNode = ReturnType<typeof heldStart>
+
 type Response = ReturnType<typeof TestLLM.text>
 
 const script = (responses: Record<string, ReadonlyArray<Response>>) => {
@@ -179,6 +205,7 @@ const boot = (
     readonly global: Context.Context<Global.Service>
     readonly llm: Context.Context<LLMClientService>
     readonly inbox?: InboxNode
+    readonly jobs?: JobNode
   },
 ) =>
   Effect.gen(function* () {
@@ -193,6 +220,7 @@ const boot = (
         // As in a project, where a reply's header decides what reaches the parent (`SubagentProject`).
         SubagentProject.node.replace(Layer.succeed(SubagentProject.Service, SubagentProject.fixed(true, true))),
         ...(input.inbox ? [SessionInbox.node.replace(input.inbox)] : []),
+        ...(input.jobs ? [Job.node.replace(input.jobs)] : []),
       ]),
       scope,
     )
@@ -647,6 +675,57 @@ describe("subagent idle reports end to end", () => {
     30_000,
   )
 
+  // On 23 Dec 2026 a top chat went from an agent with a depth of 2 to one without, and its leads could no longer write to
+  // the workers they had (workspace task t1ze533rtfta).
+  e2e.live(
+    "a lead's messages reach its worker, idle or at work, whatever agent the top chat is switched to",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* Agent.Service.use((agents) =>
+          agents.transform((editor) =>
+            editor.update(toolIdentity.agent, (agent) => {
+              agent.subagents = { depth: 2 }
+            }),
+          ),
+        ).pipe(Effect.provide(h.locations.get(h.location)))
+        yield* h.llm.serve((request) => TestLLM.text(`${request.model.id} works`, `${request.model.id}-turn`))
+        const asked = (text: string) =>
+          Effect.map(h.llm.requests(), (all) =>
+            all.some((request) => request.model.id === "fallback" && JSON.stringify(request.messages).includes(text)),
+          )
+        const reached = (text: string) =>
+          asked(text).pipe(
+            Effect.repeat({ until: (done) => done, times: 250, schedule: Schedule.spaced(20) }),
+            Effect.tap((done) => Effect.sync(() => expect(done).toBe(true))),
+          )
+        const lead = outputSessionID((yield* h.call("call-lead", { description: "lead" })).metadata)
+        yield* h.sessions.wait(lead)
+        const write = (id: string, prompt: string, sessionID?: Session.ID) =>
+          h.call(id, { agent: "fallback", description: "worker", prompt, ...(sessionID ? { sessionID } : {}) }, lead)
+        const worker = outputSessionID((yield* write("call-worker", "Lay the first stone.")).metadata)
+        yield* reached("Lay the first stone.")
+
+        for (const agent of ["plan", "build"]) {
+          yield* h.sessions.wait(worker)
+          yield* h.jobs.wait({ id: worker })
+          yield* h.sessions.switchAgent({ sessionID: h.parent.id, agent: Agent.ID.make(agent) })
+
+          const gate = yield* h.llm.gate()
+          const idle = yield* write(`call-idle-${agent}`, `Idle under ${agent}.`, worker)
+          expect(idle).toMatchObject({ status: "completed", metadata: { sessionID: worker, status: "running" } })
+          yield* gate.started
+          const working = yield* write(`call-working-${agent}`, `At work under ${agent}.`, worker)
+          expect(working).toMatchObject({ status: "completed", metadata: { sessionID: worker, status: "running" } })
+          yield* gate.release
+          yield* reached(`Idle under ${agent}.`)
+          yield* reached(`At work under ${agent}.`)
+        }
+        expect((yield* h.sessions.list({ parentID: lead })).data).toHaveLength(1)
+      }),
+    30_000,
+  )
+
   e2e.live(
     "replays the report committed before a crash without running the child again",
     () =>
@@ -842,6 +921,221 @@ describe("subagent idle reports end to end", () => {
         expect(errors).toEqual([])
       }).pipe(Effect.provide(Logger.layer([logger])))
     },
+    30_000,
+  )
+})
+
+// A silent note may start a turn only when whoever wakes the chat decided that for it (tasks pjr42pjdptww and
+// vv49m4kxhr7q). On the real runner and execution: a scripted runner takes every wake for a turn.
+describe("silent notes end to end", () => {
+  /** A lead with a finished turn, whose workers and own answers end when the test says so. */
+  const lead = Effect.fnUntraced(function* (jobs?: JobNode) {
+    const base = yield* setup()
+    const input = { database: path.join(base.dir.path, "notes.sqlite"), global: base.global, llm: base.llmContext }
+    const app = yield* boot(yield* Effect.scope, { ...input, jobs })
+    yield* prepareLocation(app, base.location)
+    const registry = yield* Tool.Service.pipe(Effect.provide(app.locations.get(base.location)))
+    const parent = yield* app.sessions.create({
+      location: base.location,
+      model: Model.Ref.make({ id: Model.ID.make("parent"), providerID: Provider.ID.make("test") }),
+    })
+    const workers = new Map<string, Deferred.Deferred<string>>()
+    const next: { held?: Deferred.Deferred<void> } = {}
+    const asked: string[] = []
+    const after = (ready: Effect.Effect<string>, id: string) =>
+      Stream.unwrap(ready.pipe(Effect.map((text) => Stream.fromIterable(TestLLM.text(text, id)))))
+    yield* base.llm.serve((request) => {
+      const said = JSON.stringify(request.messages)
+      const worker = [...workers].find(([name]) => request.model.id === "reviewer" && said.includes(name))
+      if (worker) return after(Deferred.await(worker[1]), worker[0])
+      asked.push(said)
+      const held = next.held
+      next.held = undefined
+      return after(
+        (held ? Deferred.await(held) : Effect.void).pipe(Effect.as("## Objective\n- Wait for the kits")),
+        `lead-${asked.length}`,
+      )
+    })
+    const work = Effect.fnUntraced(function* (name: string) {
+      const done = yield* Deferred.make<string>()
+      workers.set(name, done)
+      const launched = yield* executeTool(registry, {
+        sessionID: parent.id,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: `call-${name}`,
+          name: SubagentTool.name,
+          input: { background: true, agent: "reviewer", description: name, prompt: `Build the ${name}` },
+        },
+      })
+      const id = outputSessionID(launched.metadata)
+      return {
+        id,
+        /** Ends the worker without a header. */
+        end: Deferred.succeed(done, `The ${name} is built.`).pipe(
+          Effect.andThen(app.sessions.wait(id)),
+          Effect.andThen(app.jobs.wait({ id })),
+        ),
+      }
+    })
+    const hold = Effect.gen(function* () {
+      next.held = yield* Deferred.make<void>()
+      return Deferred.succeed(next.held, undefined)
+    })
+    const until = (condition: Effect.Effect<boolean, unknown>) =>
+      condition.pipe(
+        Effect.repeat({ until: (met) => met, times: 500, schedule: Schedule.spaced(20) }),
+        Effect.tap((met) => Effect.sync(() => expect(met).toBe(true))),
+      )
+    /** The notes waiting for the lead's next request. */
+    const waiting = Effect.map(app.sessions.inbox(parent.id), (items) =>
+      items.map((item) => (item.type === "synthetic" ? item.payload.description : item.type)),
+    )
+    /** Nothing more starts by itself. */
+    const settled = Effect.sleep(100).pipe(Effect.andThen(app.sessions.wait(parent.id)))
+    yield* app.sessions.prompt({ sessionID: parent.id, text: "Get two kits built" })
+    yield* app.sessions.wait(parent.id)
+    expect(asked).toHaveLength(1)
+    return { ...base, app, input, parent, asked, work, hold, until, waiting, settled }
+  })
+  const note = (name: string) => `${name} is idle and sent no report`
+  const times = (text: string, part: string) => text.split(part).length - 1
+
+  e2e.live(
+    "a manual compaction of an idle lead starts no turn for the notes it waits with; its next prompt takes them along",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* lead()
+        const doors = yield* h.work("door kit")
+        yield* h.work("window kit")
+        yield* doors.end
+        // The lead gave the work and hasn't heard of it, but its other worker still runs.
+        yield* h.until(Effect.map(h.waiting, (notes) => notes.length === 1))
+        expect(yield* h.app.sessions.inbox(h.parent.id)).toMatchObject([
+          { payload: { metadata: { silent: true, owed: true } } },
+        ])
+
+        yield* h.app.sessions.compact({ sessionID: h.parent.id })
+        yield* h.app.sessions.wait(h.parent.id)
+        yield* h.settled
+        expect((yield* h.app.sessions.context(h.parent.id)).some((message) => message.type === "compaction")).toBe(true)
+        expect(h.asked).toHaveLength(2)
+        expect(yield* h.waiting).toEqual(["door kit · idle"])
+
+        yield* h.app.sessions.prompt({ sessionID: h.parent.id, text: "How is it going?" })
+        yield* h.app.sessions.wait(h.parent.id)
+        yield* h.settled
+        expect(h.asked).toHaveLength(3)
+        expect(h.asked[2]).toContain(note("door kit"))
+        expect(yield* h.waiting).toEqual([])
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a worker that ends in its lead's last step gives the lead one more turn, which reads the note",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* lead()
+        const doors = yield* h.work("door kit")
+        const finish = yield* h.hold
+        yield* h.app.sessions.prompt({ sessionID: h.parent.id, text: "Anything new?" })
+        yield* h.until(Effect.sync(() => h.asked.length === 2))
+        yield* doors.end
+        yield* h.until(Effect.map(h.waiting, (notes) => notes.length === 1))
+        expect(h.asked).toHaveLength(2)
+
+        yield* finish
+        yield* h.until(Effect.sync(() => h.asked.length === 3))
+        yield* h.app.sessions.wait(h.parent.id)
+        yield* h.settled
+        expect(h.asked).toHaveLength(3)
+        expect(times(h.asked[2]!, note("door kit"))).toBe(1)
+        expect(yield* h.waiting).toEqual([])
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a worker that ends while its idle lead is compacted by hand gives the lead one turn after it",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* lead()
+        const doors = yield* h.work("door kit")
+        const finish = yield* h.hold
+        yield* h.app.sessions.compact({ sessionID: h.parent.id })
+        yield* h.until(Effect.sync(() => h.asked.length === 2))
+        yield* doors.end
+        yield* h.until(Effect.map(h.waiting, (notes) => notes.length === 1))
+
+        yield* finish
+        yield* h.until(Effect.sync(() => h.asked.length === 3))
+        yield* h.app.sessions.wait(h.parent.id)
+        yield* h.settled
+        expect(h.asked).toHaveLength(3)
+        expect(times(h.asked[2]!, note("door kit"))).toBe(1)
+        expect(yield* h.waiting).toEqual([])
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a lead the person stops doesn't go on for a silent note",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* lead()
+        const doors = yield* h.work("door kit")
+        yield* h.hold
+        yield* h.app.sessions.prompt({ sessionID: h.parent.id, text: "Anything new?" })
+        yield* h.until(Effect.sync(() => h.asked.length === 2))
+        yield* doors.end
+        yield* h.until(Effect.map(h.waiting, (notes) => notes.length === 1))
+
+        // With `resume`, a stop goes on with what waits for the chat.
+        yield* h.app.sessions.interrupt(h.parent.id, { resume: true })
+        yield* h.app.sessions.wait(h.parent.id)
+        yield* h.settled
+        expect(h.asked).toHaveLength(2)
+        expect(yield* h.waiting).toEqual(["door kit · idle"])
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a stop between the wake and the lead's turn loses nothing: the next start reads the note, once",
+    () =>
+      Effect.gen(function* () {
+        const stop: Parameters<typeof heldStart>[0] = {
+          reached: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+        }
+        const h = yield* lead(heldStart(stop))
+        // The first process ends with the test; its held start must not keep it.
+        yield* Effect.addFinalizer(() => Deferred.succeed(stop.release, undefined))
+        const doors = yield* h.work("door kit")
+        const finish = yield* h.hold
+        yield* h.app.sessions.prompt({ sessionID: h.parent.id, text: "Anything new?" })
+        yield* h.until(Effect.sync(() => h.asked.length === 2))
+        yield* doors.end
+        yield* h.until(Effect.map(h.waiting, (notes) => notes.length === 1))
+        stop.sessionID = h.parent.id
+        yield* finish
+        yield* Deferred.await(stop.reached)
+        expect((yield* claims(h.app))[h.parent.id]).toBe(false)
+
+        const second = yield* boot(yield* Effect.scope, h.input)
+        yield* prepareLocation(second, h.location)
+        yield* second.restart.resumeSuspendedSessions
+        yield* h.until(Effect.sync(() => h.asked.length === 3))
+        yield* second.sessions.wait(h.parent.id)
+        expect(times(h.asked[2]!, note("door kit"))).toBe(1)
+        yield* second.restart.resumeSuspendedSessions
+        yield* Effect.sleep(100)
+        yield* second.sessions.wait(h.parent.id)
+        expect(h.asked).toHaveLength(3)
+        expect(yield* second.sessions.inbox(h.parent.id)).toEqual([])
+      }),
     30_000,
   )
 })

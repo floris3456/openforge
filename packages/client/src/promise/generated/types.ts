@@ -981,7 +981,7 @@ export type ModelCost = {
   tier?: { type: "context"; size: number }
   input: MoneyUSDPerMillionTokens
   output: MoneyUSDPerMillionTokens
-  cache: { read: MoneyUSDPerMillionTokens; write: MoneyUSDPerMillionTokens }
+  cache: { read: MoneyUSDPerMillionTokens; write: MoneyUSDPerMillionTokens; write1h?: MoneyUSDPerMillionTokens }
 }
 
 export type GenerateVideoRunning = { id: GenerateVideoID; status: "running" }
@@ -1374,6 +1374,7 @@ export type PacerReviewItem = {
   compareComment?: string
   question?: string
   options?: Array<string>
+  newer?: { task: string; title: string; round: number; n: number }
 }
 
 export type MachineStatus =
@@ -2351,6 +2352,15 @@ export type PermissionReplied = {
   data: { sessionID: SessionID; requestID: PermissionID; reply: PermissionReply }
 }
 
+export type PermissionCancelled = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "permission.cancelled"
+  location?: LocationRef
+  data: { sessionID: SessionID; requestID: PermissionID }
+}
+
 export type PluginUpdated = {
   id: EventID
   created: number
@@ -3016,8 +3026,10 @@ export type PacerReviewRound = {
   round: number
   opened: number
   by?: string
+  notice?: string
   comment?: string
   verdict?: "pass" | "deny"
+  closed?: { why?: string; task?: string; round?: number }
   decided?: number
   items: Array<PacerReviewItem>
   notes: Array<PacerReviewNote>
@@ -3381,13 +3393,21 @@ export type ConfigEntry =
                       tier?: { type: "context"; size: number }
                       input: MoneyUSDPerMillionTokens
                       output: MoneyUSDPerMillionTokens
-                      cache?: { read?: MoneyUSDPerMillionTokens; write?: MoneyUSDPerMillionTokens }
+                      cache?: {
+                        read?: MoneyUSDPerMillionTokens
+                        write?: MoneyUSDPerMillionTokens
+                        write1h?: MoneyUSDPerMillionTokens
+                      }
                     }
                   | Array<{
                       tier?: { type: "context"; size: number }
                       input: MoneyUSDPerMillionTokens
                       output: MoneyUSDPerMillionTokens
-                      cache?: { read?: MoneyUSDPerMillionTokens; write?: MoneyUSDPerMillionTokens }
+                      cache?: {
+                        read?: MoneyUSDPerMillionTokens
+                        write?: MoneyUSDPerMillionTokens
+                        write1h?: MoneyUSDPerMillionTokens
+                      }
                     }>
                 disabled?: boolean
                 limit?: { context?: number; input?: number; output?: number }
@@ -3545,6 +3565,7 @@ export type PacerReview = {
   project: { id: string; name: string }
   goal?: { id: string; title: string }
   rounds: Array<PacerReviewRound>
+  waiting?: Array<{ task: string; title: string; round: number; items: Array<number> }>
   summary?: string
 }
 
@@ -3843,6 +3864,7 @@ export type V2Event =
   | ReferenceUpdated
   | PermissionAsked
   | PermissionReplied
+  | PermissionCancelled
   | PluginUpdated
   | ProjectUpdated
   | WorktreeUpdated
@@ -5491,6 +5513,7 @@ export type EventSubscribeInput = {
         | "reference.updated"
         | "permission.asked"
         | "permission.replied"
+        | "permission.cancelled"
         | "plugin.updated"
         | "project.updated"
         | "worktree.updated"

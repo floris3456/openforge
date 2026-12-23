@@ -358,6 +358,13 @@ export const ReviewItem = Schema.Struct({
   compareComment: Schema.String.pipe(optional),
   question: Schema.String.pipe(optional),
   options: Schema.Array(Schema.String).pipe(optional),
+  /** On an item of a replaced round: the one that waits for the person in its place, item `n` of `task`'s `round`. */
+  newer: Schema.Struct({
+    task: Schema.String,
+    title: Schema.String,
+    round: Schema.Finite,
+    n: Schema.Finite,
+  }).pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewItem" })
 
 /**
@@ -396,8 +403,19 @@ export const ReviewRound = Schema.Struct({
   opened: Instant,
   /** Who sent it, in words. */
   by: Schema.String.pipe(optional),
+  /** What CPP says to the person before he judges it, as that it is blind; there for as long as it holds. */
+  notice: Schema.String.pipe(optional),
   comment: Schema.String.pipe(optional),
   verdict: Schema.Literals(["pass", "deny"]).pipe(optional),
+  /**
+   * Set on a round that ended without a verdict, which takes no answers: `why` as CPP says it (`task`: its task ended,
+   * `taken`: its lead took it back, `replaced`: round `round` of `task` has its items), nothing when CPP doesn't.
+   */
+  closed: Schema.Struct({
+    why: Schema.String.pipe(optional),
+    task: Schema.String.pipe(optional),
+    round: Schema.Finite.pipe(optional),
+  }).pipe(optional),
   decided: Instant.pipe(optional),
   items: Schema.Array(ReviewItem),
   notes: Schema.Array(ReviewNote),
@@ -410,6 +428,18 @@ export const Review = Schema.Struct({
   project: Schema.Struct({ id: Schema.String, name: Schema.String }),
   goal: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
   rounds: Schema.Array(ReviewRound),
+  /**
+   * A top-level task whose steps have items waiting for the person: each part that waits, a step's round or the task's
+   * own, with its waiting items' numbers.
+   */
+  waiting: Schema.Array(
+    Schema.Struct({
+      task: Schema.String,
+      title: Schema.String,
+      round: Schema.Finite,
+      items: Schema.Array(Schema.Finite),
+    }),
+  ).pipe(optional),
   /** The summary for the person of a round without items. */
   summary: Schema.String.pipe(optional),
 }).annotate({ identifier: "Pacer.Review" })
@@ -661,8 +691,8 @@ export const Request = Schema.Struct({
   /** The first part of the prompt that changed, as the verdict names it: `system[0]`, `tools`, `messages[3]`, … */
   changedPart: Schema.String.pipe(optional),
   /**
-   * Who changed the prompt of a `prefix-changed` miss, when CPP could tell: openforge, or CLIProxyPacer, whose secret
-   * hiding made every change.
+   * Who made the first change in the prompt of a `prefix-changed` miss, when CPP could tell: openforge, or CLIProxyPacer
+   * itself (its hiding of secrets, its short links, a tool of its own).
    */
   changedBy: Schema.Literals(["openforge", "cliproxypacer"]).pipe(optional),
   /**
@@ -746,7 +776,7 @@ const CAUSES = new Map([
 function changeWords(changedPart: string | undefined, by: Request["changedBy"]) {
   const part = partWords(changedPart)
   if (by === "openforge") return { short: part.short, full: `openforge changed ${part.noun}.` }
-  if (by === "cliproxypacer") return { short: part.short, full: `CLIProxyPacer's redaction changed ${part.noun}.` }
+  if (by === "cliproxypacer") return { short: part.short, full: `CLIProxyPacer changed ${part.noun}.` }
   return {
     short: part.short,
     full: `${part.noun[0]!.toUpperCase()}${part.noun.slice(1)} changed since the step before.`,

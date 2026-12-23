@@ -8,6 +8,7 @@ import { Deferred, Effect, Exit, Fiber, Layer, Logger, References, Sink, Stream 
 import { TestClock } from "effect/testing"
 import { ChildProcessSpawner } from "effect/process"
 import { ExitCode, makeHandle, ProcessId } from "effect/process/ChildProcessSpawner"
+import { pidIn } from "../fixture/pid-file"
 import { hostEnvironmentLayer } from "../fixture/environment"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
@@ -158,9 +159,7 @@ testEffect(Layer.empty).effect("closes a process that finishes spawning after cl
     const tmp = yield* tmpdirScoped()
     const pidFile = path.join(tmp.path, "child.pid")
     yield* Effect.addFinalizer(() =>
-      Effect.tryPromise(async () => process.kill(Number(await fs.readFile(pidFile, "utf8")), "SIGKILL")).pipe(
-        Effect.ignore,
-      ),
+      Effect.tryPromise(async () => process.kill(await pidIn(pidFile), "SIGKILL")).pipe(Effect.ignore),
     )
     const ready = yield* Deferred.make<void>()
     const transport = yield* McpStdio.make({

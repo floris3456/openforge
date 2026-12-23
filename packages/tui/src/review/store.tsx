@@ -23,6 +23,8 @@ export const WAITING_MS = 30_000
 export const BATCH = 200
 /** Reviews read ahead per chat. */
 export const AHEAD = 5
+/** How long a review that couldn't be read ahead is left alone; opening it always reads it. */
+export const AHEAD_AGAIN_MS = 10 * 60_000
 /** After a step of a chat's tree ends, what waits is read again this much later, once for steps close together. */
 export const AFTER_STEP_MS = 2_000
 
@@ -37,6 +39,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     Record<string, { list: PacerReviewWaiting; asOf: number; failed: boolean }>
   >({})
   const reads = new Map<string, Promise<PacerReview>>()
+  /** When a review couldn't be read ahead, by the same key as {@link reads}. */
+  const missed = new Map<string, number>()
   const asked = new Map<string, Set<string>>()
   /** Words asked of CPP whose answer hasn't come: a draw meanwhile asks them again no more. */
   const inFlight = new Set<string>()
@@ -76,11 +80,21 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     void client.api.experimental.pacer.review.waiting({ sessionID }).then(
       (list) => {
         setWaiting(sessionID, reconcile({ list, asOf: input.clock.now(), failed: false }))
-        list.items.slice(0, AHEAD).forEach((item) => void read(sessionID, item.task.id).catch(() => undefined))
+        list.items.slice(0, AHEAD).forEach((item) => readAhead(sessionID, item.task.id))
       },
       () => {
         if (waiting[sessionID]) setWaiting(sessionID, "failed", true)
       },
+    )
+  }
+
+  const readAhead = (sessionID: string, task: string) => {
+    const key = `${sessionID}\n${task}`
+    const at = missed.get(key)
+    if (at !== undefined && input.clock.now() - at < AHEAD_AGAIN_MS) return
+    read(sessionID, task).then(
+      () => missed.delete(key),
+      () => missed.set(key, input.clock.now()),
     )
   }
 

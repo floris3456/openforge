@@ -52,6 +52,7 @@ import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { record, succeeded, transcript } from "./fixture/continuity"
 import { testEffect } from "./lib/effect"
+import { waitUntil } from "./lib/eventually"
 import { registerToolPlugin } from "./lib/tool"
 
 // One process generation after another over the same database, with one fake model that counts every request.
@@ -533,6 +534,8 @@ describe("SessionContinuity", () => {
       yield* first.sessions.prompt({ sessionID: session.id, text: "deploy" })
       const before = yield* asked(first, session.id)
       yield* pausedAndStopped(first)
+      // It hasn't ended: the next process asks it again.
+      expect(first.events.of(Permission.Event.Cancelled)).toEqual([])
 
       const second = yield* start({ paused: true })
       yield* second.continuity.resume
@@ -549,6 +552,23 @@ describe("SessionContinuity", () => {
       expect(world.deploys).toBe(1)
       expect(yield* counts(llm)).toEqual({ parent: 2, child: 0 })
       expect(yield* transcript(second.sessions, session.id)).not.toContain(RESTART_NOTICE)
+    }),
+  )
+
+  // The turns that go on ask again what still waits; what no call asks again would stay on the phone.
+  it.effect("the phone's requests of the last service go once its chats go on, not while a start is paused", () =>
+    Effect.gen(function* () {
+      reset()
+      const first = yield* start()
+      yield* first.stop
+      yield* Context.get(first.context, KV.Service).set("push:sent:per_left", { sessionID: "ses_1", devices: [] })
+
+      const second = yield* start({ paused: true })
+      const sent = Context.get(second.context, KV.Service).get("push:sent:per_left")
+      expect((yield* second.continuity.status).startedPaused).toBe(true)
+      expect(yield* sent).toBeDefined()
+      yield* second.continuity.resume
+      yield* waitUntil(sent.pipe(Effect.map((value) => value === undefined)))
     }),
   )
 

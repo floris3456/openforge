@@ -252,3 +252,32 @@ story("holds the lines still under reduced motion", async ({ mount, page }) => {
   await expect.poll(() => line.evaluate((element) => getComputedStyle(element, "::before").opacity)).toBe("1")
   await expect(message.locator('[data-slot="session-compaction-running"]')).toHaveCSS("opacity", "1")
 })
+
+for (const timeline of ["current", "next"])
+  for (const reason of ["manual", "auto"])
+    story(`lists the earlier messages kept after a summary: ${reason}, ${timeline} timeline`, async ({ mount }) => {
+      const shown = async (lists: string) => {
+        const component = await mount("timeline-earlier-messages--after-summary", { args: { lists, reason, timeline } })
+        const message = component.locator('[data-component="session-compaction-message"]')
+
+        if (reason === "auto") await message.locator('[data-slot="session-compaction-divider"]').click()
+
+        await expect(message).toContainText("The Session timeline now consumes current nested assistant content.")
+        await expect(message).not.toContainText("<")
+        await expect(message).not.toContainText("not by the person")
+
+        return message.locator('[data-slot="session-compaction-earlier"]')
+      }
+
+      const person = ["Your earlier messages", "1.Is the map ready for Friday?", "2–4:see the summary"].join("")
+
+      const others = [
+        "Earlier messages from others",
+        "1. agent:Draw the harbour map: the quays first, then the depths.",
+        "2. script:Is a depth older than a week?",
+      ].join("")
+
+      await expect(await shown("both")).toHaveText([person, others])
+      await expect(await shown("person")).toHaveText([person])
+      await expect(await shown("others")).toHaveText([others])
+    })

@@ -2,6 +2,7 @@ export * as OpenCode from "./client.js"
 
 import { Cause, Context, Effect, Stream } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
+import { isOpenCodeEventType } from "@opencode/protocol/groups/event"
 import { SharedEvents } from "../shared-events.js"
 import { ClientError, OpenCode } from "./generated/index.js"
 import type { EventSubscribeInput } from "./api.js"
@@ -27,7 +28,8 @@ export const make = Effect.fn("OpenCode.make")(function* (options?: { readonly b
     ),
   )
   const context = yield* Effect.context()
-  const native = raw.event.subscribe()
+  // openforge: what a newer service invented (`contract.ts`) is not for this client's users.
+  const native = raw.event.subscribe().pipe(Stream.filter((event) => isOpenCodeEventType(event.type)))
   // Async iterators throw a squashed cause; retain the native typed failures and defects intact.
   class EventFailure {
     constructor(readonly cause: Cause.Cause<Stream.Error<typeof native>>) {}

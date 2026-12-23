@@ -278,6 +278,54 @@ describe("the rollback copy", () => {
     }),
   )
 
+  // The service folds the log in every so often, and SQLite then gives another checkpoint no count of the log's pages.
+  it.live("holds exactly what the service left when it folded its log in as the copy was taken", () =>
+    Effect.gen(function* () {
+      const test = yield* files
+      const service = yield* writer(test.database, 300)
+      const reader = yield* Effect.acquireRelease(
+        Effect.sync(() => new Database(test.database)),
+        (db) => Effect.sync(() => db.close()),
+      )
+      reader.run("BEGIN")
+      reader.query("SELECT count(*) FROM note").get()
+      yield* service.write(20)
+      const folder = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.spawn([process.execPath, path.join(import.meta.dir, "fixture/database-folder.ts"), test.database], {
+            stderr: "inherit",
+          }),
+        ),
+        (child) => Effect.sync(() => child.kill("SIGKILL")),
+      )
+      const taken = () => {
+        using db = new Database(test.database)
+        return db.query<{ log: number }, []>("PRAGMA wal_checkpoint(PASSIVE)").get()!.log === -1
+      }
+      yield* Effect.sync(taken).pipe(
+        Effect.filterOrFail(
+          (is) => is,
+          () => new Error("the log isn't taken"),
+        ),
+        Effect.retry(Schedule.max([Schedule.spaced("20 millis"), Schedule.recurs(500)])),
+      )
+
+      const prepared = yield* ReleaseDatabase.prepare(test.database, test.copy).pipe(test.provide)
+      if (!prepared) throw new Error("no copy")
+      expect(taken()).toBe(true)
+      folder.kill("SIGKILL")
+      yield* Effect.promise(() => folder.exited)
+      reader.run("ROLLBACK")
+      expect(yield* service.write(30)).toBe(350)
+      yield* service.end("leave")
+      yield* prepared.finish
+      yield* prepared.fold.pipe(test.provide)
+      expect(rows(test.copy)).toHaveLength(350)
+      expect(rows(test.copy)).toEqual(rows(test.database))
+      expect(pages(test.copy)).toBe(pages(test.database))
+    }),
+  )
+
   it.live("is never taken for a good one when its last changes were damaged", () =>
     Effect.gen(function* () {
       const test = yield* files

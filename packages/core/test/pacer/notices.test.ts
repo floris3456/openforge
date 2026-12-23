@@ -376,7 +376,7 @@ describe("PacerNotices", () => {
         expect((yield* h.list()).map((notice) => [notice.requestID, notice.cause])).toEqual([
           ["req-4", "Nothing sent changed; the provider didn't reuse its cache."],
           ["req-3", "The provider read an older copy of the chat, from 14:02:11."],
-          ["req-2", "CLIProxyPacer's redaction changed the system prompt."],
+          ["req-2", "CLIProxyPacer changed the system prompt."],
           ["req-1", "openforge changed message 4 of the prompt."],
         ])
       }),

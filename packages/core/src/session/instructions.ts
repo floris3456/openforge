@@ -1,21 +1,16 @@
 export * as SessionInstructions from "./instructions.js"
 
 import { relative } from "path"
-import { Context, Effect, Layer, Option, Ref, Schema } from "effect"
+import { Context, Effect, Layer, Ref } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Location } from "../location.js"
 import { SessionEvent } from "./event.js"
+import { GivenInstructions } from "./given-instructions.js"
 import { MessageDecodeError } from "./error.js"
-import { SessionHistory } from "./history.js"
-import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
-
-const InjectedMetadata = Schema.Struct({
-  instruction: Schema.Struct({ paths: Schema.Array(Schema.String) }),
-})
 
 export interface Interface {
   readonly load: (input: {
@@ -55,7 +50,8 @@ const layer = Layer.effect(
       })
       if (claimed.length === 0) return
       yield* Effect.gen(function* () {
-        const alreadyInjected = yield* previouslyInjected(db, input.sessionID)
+        const injected = yield* GivenInstructions.given(db, input.sessionID)
+        const alreadyInjected = new Set(injected.flatMap((message) => message.paths))
         const toInject = claimed.filter((path) => !alreadyInjected.has(path))
         if (toInject.length === 0) return
         const files = yield* Effect.forEach(
@@ -68,13 +64,22 @@ const layer = Layer.effect(
         )
         const readable = files.filter((file): file is { path: string; content: string } => file !== undefined)
         if (readable.length === 0) return
+        const texts = yield* GivenInstructions.texts(db, injected)
         // Publish directly rather than through Session.synthetic: a Location-scoped layer
         // cannot depend on Session (it routes through LocationServiceMap, forming a type
         // cycle with this node). The durable publish commits the synthetic and its metadata
         // ledger atomically, so releasing the claim afterwards cannot readmit the paths.
         yield* bus.publish(SessionEvent.Synthetic, {
           sessionID: input.sessionID,
-          text: readable.map((file) => `Instructions from: ${file.path}\n${file.content}`).join("\n\n"),
+          text: readable
+            .map((file) => {
+              // openforge: another worktree of a repository has the same files, whose text the chat then has already.
+              const same = injected
+                .flatMap((message) => message.paths.map((path) => ({ path, text: texts.get(message.id) ?? "" })))
+                .find((given) => `${given.text}${NEXT}`.includes(`${block(given.path, file.content)}${NEXT}`))
+              return block(file.path, same ? `The same text as ${same.path}.` : file.content)
+            })
+            .join("\n\n"),
           description: `Loaded ${readable.map((file) => describePath(root, file.path)).join(", ")}`,
           metadata: { instruction: { paths: readable.map((file) => file.path) } },
         })
@@ -97,19 +102,12 @@ const layer = Layer.effect(
   }),
 )
 
-function previouslyInjected(db: Database.Interface["db"], sessionID: SessionSchema.ID) {
-  return Effect.gen(function* () {
-    const history = yield* SessionHistory.synthetics(db, sessionID)
-    return new Set(
-      history
-        .filter((message): message is SessionMessage.Synthetic => message.type === "synthetic")
-        .flatMap(
-          (message) =>
-            Option.getOrUndefined(Schema.decodeUnknownOption(InjectedMetadata)(message.metadata))?.instruction.paths ??
-            [],
-        ),
-    )
-  })
+const HEADER = "Instructions from: "
+/** What follows a file's text when another file follows it in the same message. */
+const NEXT = `\n\n${HEADER}`
+
+function block(path: string, content: string) {
+  return `${HEADER}${path}\n${content}`
 }
 
 // Paths are normally discovered under the project root, so the description shows them

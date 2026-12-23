@@ -35,6 +35,8 @@ export interface Input {
   readonly install?: string
   /** Who sent the message that started the turn (`SessionSender`); a step says so when it can be told. */
   readonly sender?: SessionInbox.Sender
+  /** Who sent each text of the request (`SessionSender.list`); a step and a summary say so, also with none to list. */
+  readonly senders?: ReadonlyArray<string>
 }
 
 /**
@@ -43,6 +45,7 @@ export interface Input {
  * `compaction` on summaries; and the compaction asks a step acts on. A step of an agent that doesn't judge its
  * subagents' rounds says so (`X-Pacer-Judges: false`, the workspace's spec `docs/specs/nested-agents.md`, section 9):
  * CPP keeps it from the chat's own steps, so titles and summaries, which may run as another agent, leave it out.
+ * `X-Pacer-Senders: v1, <sender>:<print>, …` lists who sent each text; without it the client is an older openforge.
  * upstream's `x-opencode-*` headers stay.
  */
 export function make(input: Input): Readonly<Record<string, string>> {
@@ -59,6 +62,9 @@ export function make(input: Input): Readonly<Record<string, string>> {
           ...(input.sender === undefined ? {} : { "X-Pacer-Sender": input.sender }),
         }
       : { "X-Pacer-Kind": kind }),
+    ...(kind === "title" || input.senders === undefined
+      ? {}
+      : { "X-Pacer-Senders": ["v1", ...input.senders].join(", ") }),
   }
 }
 

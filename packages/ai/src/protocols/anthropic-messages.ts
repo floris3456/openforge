@@ -1139,6 +1139,7 @@ const mapUsage = (
     nonCachedInputTokens: nonCached,
     cacheReadInputTokens: cacheRead,
     cacheWriteInputTokens: cacheWrite,
+    cacheWrite1hInputTokens: ProviderShared.sumTokens(...iterations.map(ProviderShared.cacheWrite1h)),
     reasoningTokens: ProviderShared.sumTokens(...iterations.map((item) => item.output_tokens_details?.thinking_tokens)),
     totalTokens: ProviderShared.totalTokens(inputTokens, outputTokens, undefined),
     ...ProviderShared.reportedBilling(usage, frame),
@@ -1150,7 +1151,8 @@ const mapUsage = (
 // final delta carries the authoritative totals. Right-biased merge: each
 // field prefers `right` when defined, falls back to `left`. `inputTokens` is
 // recomputed from the merged breakdown so the inclusive total stays
-// consistent with `nonCached + cacheRead + cacheWrite`.
+// consistent with `nonCached + cacheRead + cacheWrite`. Only `message_start`
+// splits the cache writes by lifetime; the delta repeats their total alone.
 const mergeUsage = (left: Usage | undefined, right: Usage | undefined, providerMetadataKey: string) => {
   if (!left) return right
   if (!right) return left
@@ -1167,6 +1169,7 @@ const mergeUsage = (left: Usage | undefined, right: Usage | undefined, providerM
     nonCachedInputTokens,
     cacheReadInputTokens,
     cacheWriteInputTokens,
+    cacheWrite1hInputTokens: right.cacheWrite1hInputTokens ?? left.cacheWrite1hInputTokens,
     reasoningTokens,
     totalTokens: ProviderShared.totalTokens(inputTokens, outputTokens, undefined),
     cost: right.cost ?? left.cost,
@@ -1212,8 +1215,10 @@ type StepResult = readonly [ParserState, ReadonlyArray<LLMEvent>]
 const NO_EVENTS: StepResult["1"] = []
 
 const onMessageStart = (state: ParserState, event: AnthropicEvent): StepResult => {
-  const usage = mapUsage(event.message?.usage, state.providerMetadataKey)
-  return [usage ? { ...state, usage: mergeUsage(state.usage, usage, state.providerMetadataKey) } : state, NO_EVENTS]
+  const told = mapUsage(event.message?.usage, state.providerMetadataKey)
+  if (!told) return [state, NO_EVENTS]
+  const usage = mergeUsage(state.usage, told, state.providerMetadataKey)
+  return [{ ...state, usage, lifecycle: { ...state.lifecycle, usage } }, NO_EVENTS]
 }
 
 const onContentBlockStart = (

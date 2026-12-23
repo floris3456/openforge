@@ -61,6 +61,7 @@ import { SessionPromptStart } from "./prompt-start.js"
 import { SessionProxyRequest } from "./proxy-request.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
+import { SessionSender } from "./sender.js"
 import { SessionSystemPrompt } from "./system-prompt.js"
 import { SessionThinkingBudget } from "./thinking-budget.js"
 import { systemReminder, toLLMMessages } from "./runner/to-llm-message.js"
@@ -150,6 +151,8 @@ export interface Input {
   readonly threshold?: number
   /** openforge: who sent the message that started the turn (`SessionSender`), which a step tells CPP. */
   readonly sender?: SessionInbox.Sender
+  /** openforge: the stored messages `messages` was made from, by which CPP is told who sent each text. */
+  readonly stored?: ReadonlyArray<SessionMessage.Info>
   /** Whether the chat compacts automatically, which a step tells a proxy that asks for compactions. */
   readonly autoCompaction?: boolean
   /** openforge: the model's entry when the chat gets optimized images (`ImageBank`). */
@@ -595,6 +598,10 @@ export const layer = Layer.effect(
             agent: input.agent,
             judges: input.judges,
             sender: input.sender,
+            senders:
+              input.stored && String(model.ref.providerID) === PacerEndpoint.id
+                ? SessionSender.list(supported, input.stored)
+                : undefined,
           }),
         },
         // TODO: Persist cache lineage so nested forks reuse the root session's cache key.

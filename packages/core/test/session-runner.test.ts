@@ -42,7 +42,9 @@ import { Session } from "@opencode/core/session"
 import { Snapshot } from "@opencode/core/snapshot"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionCompaction } from "@opencode/core/session/compaction"
+import { SessionSender } from "@opencode/core/session/sender"
 import { SessionInbox } from "@opencode/core/session/inbox"
+import { SessionKept } from "@opencode/core/session/kept-history"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { Money } from "@opencode/schema/money"
@@ -271,6 +273,8 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
   return {
     currentModel: model,
     compaction,
+    /** What the current model costs; free unless a test sets it. */
+    cost: [] as Model.Info["cost"],
     modelResolveHook: resolvesModel,
     /** Model IDs a session cannot use: resolving one fails as unavailable. */
     unavailableModels: new Set<string>(),
@@ -412,7 +416,7 @@ const layer = Layer.unwrap(
             const selected = session.model?.id === "replacement" ? replacementModel : state.currentModel
             return SessionRunnerModel.resolved(selected, {
               capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
-              cost: [],
+              cost: state.cost,
               limit: modelLimits.get(String(selected.id)) ?? defaultModelLimit,
               variant: session.model?.variant,
               compaction: state.compaction,
@@ -1359,6 +1363,25 @@ describe("SessionRunnerLLM", () => {
     expect(JSON.stringify(compiled.body)).not.toContain('"metadata"')
   })
 
+  scenario("a prompt a hook reworded, or a plugin made, is stored as not its sender's words", function* (s) {
+    const hooks = yield* PluginHooks.Service
+    const session = yield* Session.Service
+    yield* hooks.register("session", "prompt", (event) =>
+      Effect.sync(() => {
+        event.metadata = { hook: "own" }
+        if (event.prompt.text === "reword me") event.prompt.text = "reworded"
+      }),
+    )
+    const stored = Effect.fnUntraced(function* (text: string, metadata?: Record<string, unknown>) {
+      const input = yield* session.prompt({ sessionID, text, metadata, sender: "person", resume: false })
+      return input.payload.metadata
+    })
+    const his = { hook: "own", openforge_sender: "person" }
+    expect(yield* stored("as typed")).toEqual(his)
+    expect(yield* stored("reword me")).toEqual({ ...his, openforge_made: true })
+    expect(yield* stored("a command's text", { ...SessionSender.MADE })).toEqual({ ...his, openforge_made: true })
+  })
+
   scenario("keeps context hook edits to messages without stored metadata", function* (s) {
     const hooks = yield* PluginHooks.Service
     yield* hooks.register("session", "context", (event) =>
@@ -1416,6 +1439,26 @@ describe("SessionRunnerLLM", () => {
       },
     )
   }
+
+  // openforge (workspace task 22prhtnc2hy0): what is kept, and that it is right, is tried in session-kept-history.test.ts.
+  scenario("keeps the chat's history from step to step, and no longer than its turn", function* (s) {
+    yield* s.admit("Use echo twice")
+    const held: number[] = []
+    const hooks = yield* PluginHooks.Service
+    yield* hooks.register("session", "context", () => Effect.sync(() => held.push(SessionKept.held(s.db).chats)))
+    yield* s.llm.push(
+      TestLLM.toolCall("call-first", "echo", { text: "first" }),
+      TestLLM.toolCall("call-second", "echo", { text: "second" }),
+      TestLLM.text("Done", "text-done"),
+    )
+    const windows = SessionKept.checked.windows
+    yield* s.resume
+    expect(held).toEqual([1, 1, 1])
+    // Each step after the first took its history from what is kept, held against a full read (`test/isolation.ts`).
+    expect(SessionKept.checked.windows - windows).toBe(2)
+    expect(JSON.stringify(s.requests.at(-1)?.messages)).toContain("call-second")
+    expect(SessionKept.held(s.db)).toEqual({ chats: 0, chars: 0 })
+  })
 
   scenario("runs the session idle hook only once the session would go idle", function* (s) {
     const hooks = yield* PluginHooks.Service
@@ -1632,6 +1675,30 @@ describe("SessionRunnerLLM", () => {
 
     expect(s.requests).toHaveLength(2)
     expect(idles).toEqual([])
+  })
+
+  scenario("leaves a silent note waiting when a manual compaction of an idle session ends", function* (s) {
+    yield* s.llm.push(TestLLM.text("First answer", "silent-first"))
+    yield* s.runPrompt("First")
+    yield* s.session.synthetic({
+      sessionID,
+      text: "Helper is idle",
+      metadata: { silent: true },
+      resume: false,
+    })
+    yield* s.llm.push(
+      TestLLM.text("## Objective\n- summary", "silent-summary"),
+      TestLLM.text("Nobody asked", "silent-unasked"),
+    )
+
+    yield* s.session.compact({ sessionID })
+    yield* s.session.wait(sessionID)
+    expect(s.requests).toHaveLength(2)
+
+    // The next prompt takes the note along.
+    yield* s.runPrompt("Second")
+    expect(s.requests).toHaveLength(3)
+    expect(userTexts(s.requests[2]).join("\n")).toContain("Helper is idle")
   })
 
   scenario("executes the tool advertised before a registry reload", function* (s) {
@@ -7555,6 +7622,100 @@ describe("SessionRunnerLLM", () => {
       tokens: { input: 8, output: 2, reasoning: 1, cache: { read: 0, write: 0 } },
     })
     expect(yield* recordedEventTypes(sessionID)).not.toContain("session.step.ended.1")
+  })
+
+  // Anthropic tells what the prompt cost before the first output, and an answer that breaks off is billed for it.
+  const promptUsage = {
+    inputTokens: 1_002,
+    outputTokens: 4,
+    nonCachedInputTokens: 2,
+    cacheReadInputTokens: 900,
+    cacheWriteInputTokens: 100,
+  }
+  const promptTokens = { input: 2, output: 4, reasoning: 0, cache: { read: 900, write: 100 } }
+  const promptPrice = {
+    input: Money.USDPerMillionTokens.make(1_000),
+    output: Money.USDPerMillionTokens.make(1_000),
+    cache: { read: Money.USDPerMillionTokens.make(1_000), write: Money.USDPerMillionTokens.make(10_000) },
+  }
+  const promptCost = expect.closeTo(1.906, 9)
+  const cutOff = (id: string, usage: Parameters<typeof LLMEvent.stepStart>[0]["usage"] = promptUsage) => [
+    LLMEvent.stepStart({ index: 0, usage }),
+    LLMEvent.textStart({ id }),
+    LLMEvent.textDelta({ id, text: "Partial" }),
+  ]
+
+  scenario("records what a step used before its answer failed, beside the retry's own", function* (s) {
+    s.cost = [promptPrice]
+    yield* s.admit("Fail after the prompt was read")
+    yield* s.llm.push(
+      TestLLM.failAfter(
+        new AIError({ reason: new UnknownProviderError({ message: "unexpected EOF" }) }),
+        ...cutOff("usage-before-failure"),
+      ),
+      TestLLM.complete(
+        { reason: { normalized: "stop" }, usage: { inputTokens: 100, nonCachedInputTokens: 100 } },
+        LLMEvent.textStart({ id: "usage-after-failure" }),
+        LLMEvent.textDelta({ id: "usage-after-failure", text: "Recovered" }),
+      ),
+    )
+
+    const scheduled = yield* subscribeRetries(s)
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    yield* Queue.take(scheduled)
+    yield* TestClock.adjust("2400 millis")
+    yield* Fiber.join(run)
+
+    expect(yield* s.context).toMatchObject([
+      { type: "user" },
+      { type: "assistant", finish: "error", cost: promptCost, tokens: promptTokens },
+      { type: "assistant", finish: "stop", cost: expect.closeTo(0.1, 9) },
+    ])
+    expect(yield* s.session.get(sessionID)).toMatchObject({
+      cost: expect.closeTo(2.006, 9),
+      tokens: { ...promptTokens, input: 102 },
+    })
+  })
+
+  scenario("counts a failed step's cache writes kept for an hour at their own price", function* (s) {
+    s.cost = [{ ...promptPrice, cache: { ...promptPrice.cache, write1h: Money.USDPerMillionTokens.make(20_000) } }]
+    yield* s.admit("Fail after an hour's cache write")
+    yield* s.llm.push(
+      TestLLM.failAfter(
+        providerRejected({ message: "Rejected midway" }),
+        ...cutOff("hour-before-failure", { ...promptUsage, cacheWrite1hInputTokens: 60 }),
+      ),
+    )
+    yield* s.resume.pipe(Effect.exit)
+
+    // Of the 100 written, 60 cost twice as much: 0.6 above the 1.906 of the same step without the split.
+    expect(yield* s.context).toMatchObject([
+      { type: "user" },
+      { type: "assistant", finish: "error", cost: expect.closeTo(2.506, 9), tokens: promptTokens },
+    ])
+  })
+
+  scenario("records what a step used before it was stopped", function* (s) {
+    s.cost = [promptPrice]
+    const streamed = yield* Deferred.make<void>()
+    yield* s.admit("Stop after the prompt was read")
+    yield* s.llm.push(
+      Stream.concat(
+        Stream.fromIterable(cutOff("usage-before-stop")),
+        Stream.fromEffect(Deferred.succeed(streamed, undefined)).pipe(Stream.flatMap(() => Stream.never)),
+      ),
+    )
+
+    const runner = yield* SessionRunner.Service
+    const fiber = yield* runner.drain({ sessionID, at: { _tag: "Fresh", forced: true } }).pipe(Effect.forkChild)
+    yield* Deferred.await(streamed)
+    yield* Fiber.interrupt(fiber)
+
+    expect(yield* s.context).toMatchObject([
+      { type: "user" },
+      { type: "assistant", finish: "error", error: { type: "aborted" }, cost: promptCost, tokens: promptTokens },
+    ])
+    expect(yield* s.session.get(sessionID)).toMatchObject({ cost: promptCost, tokens: promptTokens })
   })
 
   scenario("settles a local tool before one content-filter step failure", function* (s) {

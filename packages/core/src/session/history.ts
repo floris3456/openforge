@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
+import { isDeepStrictEqual } from "node:util"
+import { and, asc, desc, eq, getTableColumns, gt, gte, inArray, lt, or, sql, type SQL } from "drizzle-orm"
 import { Message } from "@opencode/ai/effect"
 import { EventLoop } from "@opencode/ai/route"
 import { Effect, Option, Schema } from "effect"
@@ -12,6 +13,7 @@ import type { SessionSchema } from "./schema.js"
 import { Instructions } from "../instructions/index.js"
 import { InstructionState } from "./instruction-state.js"
 import { SessionBlob } from "./blob.js"
+import { SessionKept } from "./kept-history.js"
 import { SessionRecentText } from "./recent-text.js"
 import { SessionMessageTable, SessionPartTable } from "./sql.js"
 import { SessionStored } from "./stored.js"
@@ -223,43 +225,194 @@ interface StoredRecent {
   readonly moved: ReadonlyArray<MessageRow>
 }
 
-const readWindow = Effect.fnUntraced(function* (
+/** A message's row as its columns hold it: its own JSON and its parts' as text (`SessionKept` says why). */
+interface TextRow extends Omit<MessageRow, "data"> {
+  readonly data: string
+  readonly parts: ReadonlyArray<string>
+  /** An assistant message that isn't complete, which a later step's start may still settle. */
+  readonly open: boolean
+}
+
+/** A history window's rows as text, and where in them it starts. */
+interface TextWindow {
+  /** From the compaction it starts from when one bounds it, to the newest. */
+  readonly rows: ReadonlyArray<TextRow>
+  /** The compactions passed over, in order, because they cannot replay: where each window of theirs began. */
+  readonly skipped: ReadonlyArray<number>
+  /** What the summary compaction it starts from kept: the rows from its `keepID` up to it. */
+  readonly recent: { readonly rows: ReadonlyArray<TextRow>; readonly unsentID: unknown } | undefined
+}
+
+const textRows = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
-  boundary: Boundary,
-  before?: number,
-): Effect.fn.Return<StoredWindow, MessageDecodeError> {
-  const compaction = yield* latestCompaction(db, sessionID, boundary, before)
+  ...where: ReadonlyArray<SQL | undefined>
+) {
+  const { data, ...columns } = getTableColumns(SessionMessageTable)
   const rows = yield* db
-    .select()
+    .select({ ...columns, data: sql<string>`${data}` })
     .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        compaction ? gte(SessionMessageTable.seq, compaction.seq) : undefined,
-      ),
-    )
+    .where(and(eq(SessionMessageTable.session_id, sessionID), ...where))
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
-  const hydrated = yield* SessionBlob.hydrate(db, yield* withParts(db, rows))
-  // Of the window, only the compaction it starts from decodes here: whether it replays, and what it kept, say what
-  // else to read.
-  const first = hydrated[0]
-  const start = compaction && first ? yield* decodeMessageRow(first) : undefined
-  // A window that cannot replay leaves nothing to start from, so read from the compaction before it.
-  if (compaction && start && !replayable(start, boundary)) {
-    const earlier = yield* readWindow(db, sessionID, boundary, compaction.seq)
-    return { ...earlier, skipped: [hydrated, ...earlier.skipped] }
+  const assistantIDs = rows.flatMap((row) => (row.type === "assistant" ? [row.id] : []))
+  const parts = new Map<SessionMessage.ID, string[]>()
+  // As `withParts` reads them.
+  const turn = EventLoop.turnsFor(assistantIDs.length)
+  for (const ids of DatabaseBatch.batches(assistantIDs, 1)) {
+    const found = yield* db
+      .select({ messageID: SessionPartTable.message_id, data: sql<string>`${SessionPartTable.data}` })
+      .from(SessionPartTable)
+      .where(inArray(SessionPartTable.message_id, ids))
+      .orderBy(asc(SessionPartTable.message_id), asc(SessionPartTable.ordinal))
+      .all()
+      .pipe(Effect.orDie)
+    for (const part of found) {
+      const list = parts.get(part.messageID)
+      if (list) list.push(part.data)
+      else parts.set(part.messageID, [part.data])
+    }
+    yield* turn
   }
+  return rows.map(
+    (row): TextRow => ({
+      ...row,
+      parts: parts.get(row.id) ?? [],
+      open: row.type === "assistant" && !JSON.parse(row.data).time?.completed,
+    }),
+  )
+})
+
+/** The rows from their text, new objects each time, with their parts as `withParts` puts them. */
+const fromText = (rows: ReadonlyArray<TextRow>) =>
+  rows.map(({ parts, open: _, ...row }): MessageRow => {
+    const data = JSON.parse(row.data)
+    if (parts.length === 0) return { ...row, data }
+    const content = parts.map((part) => JSON.parse(part))
+    return { ...row, data: { ...data, content: Array.isArray(data.content) ? [...content, ...data.content] : content } }
+  })
+
+const readText = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  boundary: Boundary,
+): Effect.fn.Return<TextWindow, MessageDecodeError> {
+  const rows: TextRow[] = []
+  const skipped: number[] = []
+  while (true) {
+    const before = skipped.at(-1)
+    const compaction = yield* latestCompaction(db, sessionID, boundary, before)
+    const found = yield* textRows(
+      db,
+      sessionID,
+      compaction ? gte(SessionMessageTable.seq, compaction.seq) : undefined,
+      before === undefined ? undefined : lt(SessionMessageTable.seq, before),
+    )
+    rows.unshift(...found)
+    // Of the window, only the compaction it starts from decodes here: whether it replays, and what it kept, say what
+    // else to read.
+    const first = found[0]
+    if (!compaction || !first) return { rows, skipped, recent: undefined }
+    const [hydrated] = yield* SessionBlob.hydrate(db, fromText([first]))
+    const start = yield* decodeMessageRow(hydrated!)
+    if (replayable(start, boundary))
+      return { rows, skipped, recent: yield* readRecent(db, sessionID, start, first.seq) }
+    // A window that cannot replay leaves nothing to start from, so read from the compaction before it.
+    skipped.push(compaction.seq)
+  }
+})
+
+/** The window kept for this step with the rows changed since read again; undefined when that doesn't make it whole. */
+const readChanged = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  since: SessionKept.Since<TextWindow>,
+) {
+  if (since.messages.size === 0 && since.shells.size === 0 && !since.open) return since.window
+  const kept = new Map([...(since.window.recent?.rows ?? []), ...since.window.rows].map((row) => [row.id, row]))
+  const named = new Set(since.messages)
+  for (const row of kept.values())
+    if (
+      (since.open && row.open) ||
+      (row.type === "shell" && since.shells.values().some((shellID) => row.data.includes(shellID)))
+    )
+      named.add(row.id)
+  const added = yield* textRows(db, sessionID, gt(SessionMessageTable.seq, since.seq))
+  const known = new Set(added.map((row) => row.id))
+  const again = new Map<SessionMessage.ID, TextRow>()
+  for (const ids of DatabaseBatch.batches(
+    [...named].filter((id) => !known.has(id)),
+    1,
+    1,
+  ))
+    for (const row of yield* textRows(db, sessionID, inArray(SessionMessageTable.id, ids))) again.set(row.id, row)
+  // A row that went without the event that says so.
+  if (named.values().some((id) => kept.has(id) && !again.has(id))) return undefined
+  const current = (rows: ReadonlyArray<TextRow>) => rows.map((row) => again.get(row.id) ?? row)
+  const recent = since.window.recent
   return {
-    skipped: [],
-    rows: hydrated,
-    recent: start && first ? yield* readRecent(db, sessionID, start, first.seq) : undefined,
-    ...(yield* InstructionState.row(db, sessionID).pipe(
-      Effect.map((instruction) => ({ epoch: instruction?.epoch_start, instruction })),
-    )),
+    skipped: since.window.skipped,
+    rows: [...current(since.window.rows), ...added],
+    recent: recent && { ...recent, rows: current(recent.rows) },
+  } satisfies TextWindow
+})
+
+const charsOf = (rows: ReadonlyArray<TextRow>) =>
+  rows.reduce((sum, row) => sum + row.data.length + row.parts.reduce((chars, part) => chars + part.length, 0), 0)
+
+/** {@link readText}, which for a chat at work reads only what changed since its last step; `seq` is its latest number. */
+const readTextOnce = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  boundary: Boundary,
+  seq: number,
+) {
+  if (!SessionKept.keeps(db, sessionID)) return yield* readText(db, sessionID, boundary)
+  const key = typeof boundary === "string" ? boundary : JSON.stringify([boundary.providerID, boundary.id])
+  const reading = SessionKept.reading<TextWindow>(db, sessionID, key, seq)
+  const changed = reading?.since && (yield* readChanged(db, sessionID, reading.since))
+  if (changed && SessionKept.checks()) {
+    SessionKept.checked.windows++
+    if (!isDeepStrictEqual(changed, yield* readText(db, sessionID, boundary))) {
+      SessionKept.checked.differed.push(sessionID)
+      return yield* Effect.die(new Error(`the history kept for ${sessionID} isn't the one the database holds`))
+    }
   }
+  const window = changed ?? (yield* readText(db, sessionID, boundary))
+  reading?.keep(window, charsOf(window.rows) + charsOf(window.recent?.rows ?? []))
+  return window
+})
+
+/** The window from its text, with its media and the chat's instruction state, read in the same transaction. */
+const fillWindow = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  text: TextWindow,
+  instruction: InstructionState.Row | undefined,
+) {
+  const rows = yield* SessionBlob.hydrate(db, fromText(text.rows))
+  const kept = text.recent && fromText(text.recent.rows)
+  const unsent = kept ? kept.findIndex((row) => row.id === text.recent?.unsentID) : -1
+  return {
+    skipped: text.skipped.map((seq) => rows.filter((row) => row.seq >= seq)),
+    rows,
+    recent: kept && {
+      // The recent text names attachments by mime and name only, so their bytes are never read.
+      kept,
+      unsent,
+      // Sent as they are, so their files are read whole.
+      moved: yield* SessionBlob.hydrate(
+        db,
+        unsent < 0 ? [] : kept.slice(unsent).filter((row) => SessionRecentText.sendsAsItself(row.type)),
+      ),
+    },
+    epoch: instruction?.epoch_start,
+    instruction,
+  } satisfies StoredWindow
+})
+
+const readWindow = Effect.fnUntraced(function* (db: DatabaseService, sessionID: SessionSchema.ID, boundary: Boundary) {
+  return yield* fillWindow(db, yield* readText(db, sessionID, boundary), yield* InstructionState.row(db, sessionID))
 })
 
 /**
@@ -284,30 +437,10 @@ const readRecent = Effect.fnUntraced(function* (
     .get()
     .pipe(Effect.orDie)
   if (!start) return undefined
-  const rows = yield* db
-    .select()
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        gte(SessionMessageTable.seq, start.seq),
-        lt(SessionMessageTable.seq, seq),
-      ),
-    )
-    .orderBy(asc(SessionMessageTable.seq))
-    .all()
-    .pipe(Effect.orDie)
-  // A decoded message's ID is its row's (`rowInput`), so this is where it is among the decoded messages too.
-  const unsent = rows.findIndex((row) => row.id === compaction.metadata?.[SessionRecentText.UNSENT])
   return {
-    // The recent text names attachments by mime and name only, so their bytes are never read.
-    kept: yield* withParts(db, rows),
-    unsent,
-    // Sent as they are, so their files are read whole.
-    moved: yield* SessionBlob.hydrate(
-      db,
-      unsent < 0 ? [] : rows.slice(unsent).filter((row) => SessionRecentText.sendsAsItself(row.type)),
-    ),
+    rows: yield* textRows(db, sessionID, gte(SessionMessageTable.seq, start.seq), lt(SessionMessageTable.seq, seq)),
+    // A decoded message's ID is its row's (`rowInput`), so this is where it is among the decoded messages too.
+    unsentID: compaction.metadata?.[SessionRecentText.UNSENT],
   }
 })
 
@@ -395,7 +528,8 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
     .transaction(() =>
       Effect.gen(function* () {
         // openforge (task 30sr9bzsn6xm): the window read the instruction state in this transaction already.
-        const window = yield* readWindow(db, sessionID, boundary)
+        const { seq, state } = yield* InstructionState.rowAt(db, sessionID)
+        const window = yield* fillWindow(db, yield* readTextOnce(db, sessionID, boundary, seq), state)
         return {
           window,
           initial: yield* InstructionState.initialOf(db, sessionID, window.instruction, instructions),
@@ -434,33 +568,6 @@ export const preview = Effect.fn("SessionHistory.preview")(function* (
     messages: settled.map((entry) => entry.message),
     instructionUpdate: stored.assembled.update,
   }
-})
-
-/**
- * The synthetic messages `load(db, sessionID, "latest")` would return, read without the rest of the transcript. Under
- * that boundary every row from the latest completed compaction on is kept, with the synthetic rows before it that it
- * sends after it (`unsentFrom`), and synthetic rows carry no media.
- */
-export const synthetics = Effect.fn("SessionHistory.synthetics")(function* (
-  db: DatabaseService,
-  sessionID: SessionSchema.ID,
-) {
-  const compaction = yield* latestCompaction(db, sessionID, "latest")
-  const from = compaction && ((yield* unsentFrom(db, sessionID, compaction.seq)) ?? compaction.seq)
-  const rows = yield* db
-    .select()
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        eq(SessionMessageTable.type, "synthetic"),
-        from === undefined ? undefined : gte(SessionMessageTable.seq, from),
-      ),
-    )
-    .orderBy(asc(SessionMessageTable.seq))
-    .all()
-    .pipe(Effect.orDie)
-  return yield* Effect.forEach(rows, decodeMessageRow, { concurrency: 1 })
 })
 
 /**

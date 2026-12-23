@@ -1263,7 +1263,8 @@ export const layer = Layer.effect(
      * parent's caps are full gets only the news no agent caused, such as the person's verdict, which a CPP with
      * `news_held` answers alone; the rest stays with CPP until a place frees (`SubagentCaps.wake`). A chat at work,
      * from a CPP with `news_steps`, is marked instead: its next step takes its news in (workspace spec
-     * news-busy-chats).
+     * news-busy-chats). So is one named while idle whose news stays with CPP, its wakes spent, no place free or
+     * the claim failed: whatever starts it next, its first step has them, which wakes nobody.
      */
     const wakeNews = Effect.fnUntraced(function* (named: PacerNews.Named) {
       const uuid = named.session.toLowerCase()
@@ -1282,9 +1283,14 @@ export const layer = Layer.effect(
       yield* caps.value.wake(sessionID, admit)
     })
     const claimNews = Effect.fnUntraced(function* (uuid: string, sessionID: SessionID, room: boolean) {
-      if (!room && (yield* models.get())?.pacer?.memory?.newsHeld !== true) return
+      const memory = (yield* models.get())?.pacer?.memory
+      const later = memory?.newsSteps === true ? news.defer(sessionID) : Effect.void
+      if (!room && memory?.newsHeld !== true) return yield* later
       const path = `/pacer/v1/sessions/${encodeURIComponent(uuid)}/news`
-      const claimed = yield* send("post", path, room ? {} : { agents: false }, PacerNews.Claimed)
+      const claimed = yield* send("post", path, room ? {} : { agents: false }, PacerNews.Claimed).pipe(
+        Effect.tapError(() => later),
+      )
+      if (!room || claimed.items.length === 0) yield* later
       // A claim answers again what another took and hasn't acked (a step's, or one whose ack was lost): each item goes
       // in once, and all are acked.
       const known = claimed.items.length === 0 ? new Set<string>() : yield* news.known(sessionID)

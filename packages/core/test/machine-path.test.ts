@@ -18,6 +18,7 @@ import { Formatter } from "@opencode/core/formatter"
 import { Image } from "@opencode/core/image"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { Job } from "@opencode/core/job"
+import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { Location } from "@opencode/core/location"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { Machine } from "@opencode/core/machine/index"
@@ -103,6 +104,7 @@ const toolPlugins = makeLocationNode({
     ShellSelect.node,
     SessionContinuity.node,
     Bus.node,
+    PacerInspect.node,
     Skill.node,
     Tool.node,
   ],
@@ -175,6 +177,7 @@ const graph = (fixture: Fixture, realPermissions = false) =>
       PersistentPty.node.replace(disabledPersistentPtyLayer),
       Session.node.replace(Layer.mock(Session.Service, { revert })),
       Config.node.replace(Config.testLayer()),
+      PacerInspect.node.replace(PacerInspect.configured({ url: () => "http://127.0.0.1:47321" })),
       Global.node.replace(tempGlobalLayer),
     ],
   )
@@ -575,6 +578,8 @@ on.effect("runs a shell command on the machine in its working directory", () =>
       expect(worker.runs[0].argv).toEqual(["sh", "-c", "nvidia-smi"])
       expect(worker.runs[0].cwd).toBe("/work")
       expect(worker.runs[0].env.OPENCODE_SESSION_ID).toBe(sessionID)
+      // The token of `openforge cpp` stays on the service's computer.
+      expect(Object.keys(worker.runs[0].env)).not.toContain(PacerInspect.TOKEN_VARIABLE)
       expect(tools.assertions[0]).toMatchObject({ action: "external_directory", resources: ["gpu:/work/*"] })
     }).pipe(Effect.provide(graph(tools)))
   }),
@@ -590,6 +595,9 @@ on.effect("leaves a local command's result without a connection notice", () =>
       )
       expect(result).toMatchObject({ status: "completed", output: { exitCode: 0 } })
       expect(result.output).not.toHaveProperty("killed")
+      // Here a command has the token of `openforge cpp`, which its result hides.
+      const token = yield* executeTool(yield* Tool.Service, call("shell", { command: 'echo "$OPENFORGE_CPP_TOKEN"' }))
+      expect(token).toMatchObject({ output: { output: `${PacerInspect.HIDDEN}\n` } })
     }).pipe(Effect.provide(graph(tools)))
   }),
 )

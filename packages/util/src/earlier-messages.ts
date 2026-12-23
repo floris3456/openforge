@@ -1,54 +1,85 @@
 export * as EarlierMessages from "./earlier-messages.js"
 
 /**
- * The list of the person's earlier messages that CLIProxyPacer appends to a summary it writes (its compaction
- * phase 4, `compaction_users.rs`), for showing under "Your earlier messages" (spec checkpoint, section 5):
+ * The earlier messages that CLIProxyPacer appends to a summary it writes (its guide for clients, "The earlier messages
+ * after a summary"), for showing below the summary (spec checkpoint, section 5): what the person typed, then what
+ * others sent, each list with numbers of its own and left out when nothing is in it:
  *
  *   <earlier-user-messages>
  *   <message n="1">first text…</message>
  *   <gap from="5" to="23">see the summary</gap>
  *   </earlier-user-messages>
+ *
+ *   <earlier-agent-messages>
+ *   Sent to this chat by other agents and by scripts, not by the person:
+ *   <message n="1" from="agent">first text…</message>
+ *   </earlier-agent-messages>
+ *
+ * A server from before the second list has everything in the first.
  */
 
 export type Entry =
-  | { readonly type: "message"; readonly n: number; readonly text: string }
+  /** `from`: the kind of its sender, as `agent` or `script`, in the others' list. */
+  | { readonly type: "message"; readonly n: number; readonly from?: string; readonly text: string }
   | { readonly type: "gap"; readonly from: number; readonly to: number }
 
-const OPEN = "<earlier-user-messages>"
-const CLOSE = "</earlier-user-messages>"
+const PERSON = "earlier-user-messages"
+const OTHERS = "earlier-agent-messages"
+
+// The tags that CLIProxyPacer writes with `&lt;` in a message of each list; any other `&lt;` was typed.
+const ESCAPED = {
+  [PERSON]: ["</message", `</${PERSON}`],
+  [OTHERS]: ["</message", `</${PERSON}`, `<${PERSON}`, `<${OTHERS}`, `</${OTHERS}`],
+}
 
 /**
- * The summary without its list, and the list's entries, each message's text on one line; `undefined` when it holds no
+ * The summary without its lists, and the entries of each, a message's text on one line; `undefined` when it holds no
  * whole list.
  */
 export function split(summary: string) {
-  const start = summary.lastIndexOf(OPEN)
-  if (start === -1) return undefined
-  const end = summary.indexOf(CLOSE, start + OPEN.length)
-  if (end === -1) return undefined
+  const person = find(summary, PERSON, "last")
+  const others = find(summary, OTHERS, person ? "first" : "last", person?.end)
+  const lists = [person, others].filter((list) => list !== undefined)
+  if (lists.length === 0) return undefined
   return {
-    summary: (summary.slice(0, start).trimEnd() + "\n\n" + summary.slice(end + CLOSE.length).trimStart()).trim(),
-    entries: parse(summary.slice(start + OPEN.length, end)),
+    summary: lists
+      .reduceRight(
+        (text, list) => text.slice(0, list.start).trimEnd() + "\n\n" + text.slice(list.end).trimStart(),
+        summary,
+      )
+      .trim(),
+    person: person?.entries ?? [],
+    others: others?.entries ?? [],
   }
 }
 
-// As CLIProxyPacer's `parse`: the entries in order.
-function parse(inner: string) {
-  const pattern = /<message n="(\d+)">([\s\S]*?)<\/message>|<gap from="(\d+)" to="(\d+)">[\s\S]*?<\/gap>/g
+/** The first or last whole list of `tag` from `after` on. Its opening tag starts a line: one inside a line is quoted. */
+function find(text: string, tag: typeof PERSON | typeof OTHERS, which: "first" | "last", after = 0) {
+  const open = Array.from(text.matchAll(new RegExp(`^<${tag}>`, "gm")))
+    .filter((match) => match.index >= after)
+    .at(which === "first" ? 0 : -1)
+  if (!open) return undefined
+  const inner = open.index + open[0].length
+  const close = text.indexOf(`</${tag}>`, inner)
+  if (close === -1) return undefined
+  return { start: open.index, end: close + `</${tag}>`.length, entries: parse(text.slice(inner, close), ESCAPED[tag]) }
+}
+
+// As CLIProxyPacer's `parse`: the entries in order. A tag may gain attributes after those known here.
+function parse(inner: string, escaped: ReadonlyArray<string>) {
+  const pattern =
+    /<message n="(\d+)"(?: from="([^"]*)")?(?: [\w-]+="[^"]*")*>([\s\S]*?)<\/message>|<gap from="(\d+)" to="(\d+)"(?: [\w-]+="[^"]*")*>[\s\S]*?<\/gap>/g
   return Array.from(
     inner.matchAll(pattern),
-    (match): Entry =>
-      match[1] !== undefined
-        ? { type: "message", n: Number(match[1]), text: oneLine(unescape(match[2] ?? "")) }
-        : { type: "gap", from: Number(match[3]), to: Number(match[4]) },
+    ([, n, from, text, first, last]): Entry =>
+      n !== undefined
+        ? { type: "message", n: Number(n), ...(from ? { from } : {}), text: oneLine(unescape(text ?? "", escaped)) }
+        : { type: "gap", from: Number(first), to: Number(last) },
   )
 }
 
-/** The two literals CLIProxyPacer's `escaped` wrote, back as they were typed; a `&lt;` the person typed stays. */
-function unescape(text: string) {
-  return text
-    .replaceAll("&lt;/message", "</message")
-    .replaceAll("&lt;/earlier-user-messages", "</earlier-user-messages")
+function unescape(text: string, escaped: ReadonlyArray<string>) {
+  return escaped.reduce((result, tag) => result.replaceAll(tag.replace("<", "&lt;"), tag), text)
 }
 
 function oneLine(text: string) {

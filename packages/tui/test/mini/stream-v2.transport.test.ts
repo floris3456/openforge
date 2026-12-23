@@ -1626,6 +1626,18 @@ describe("V2 mini transport", () => {
         },
       },
     })
+    // Its turn was interrupted: nobody answers it any more.
+    events.push({
+      id: "evt_permission_ended",
+      created: 1,
+      type: "permission.cancelled",
+      data: { sessionID: "ses_1", requestID: "per_1" },
+    })
+    await Bun.sleep(0)
+    expect(ui.events.filter((event) => event.type === "stream.view").at(-1)).toEqual({
+      type: "stream.view",
+      view: { type: "prompt" },
+    })
     await transport.close()
   })
 

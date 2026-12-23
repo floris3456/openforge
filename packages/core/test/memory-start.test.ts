@@ -1490,6 +1490,27 @@ describe("Board news between steps through the runner", () => {
     "- Task t1 'Build it' was denied in review by the person: redo the roof.",
   ].join("\n")
 
+  /** CPP with `memory.news_steps`: a step's claim with `news` answers the deny until it is acked. Gives the claims. */
+  const serveDenied = (h: Effect.Success<ReturnType<typeof setup>>) => {
+    const path = `/pacer/v1/sessions/${PacerSessionID.make(h.sessionID)}/news`
+    const told = new Set<string>()
+    server.control.answer = (request) => {
+      if (request.path === `${path}/told`) {
+        for (const id of (request.body as { ids: string[] }).ids) told.add(id)
+        return Response.json({ told: 1 })
+      }
+      if (request.path !== path) return server.pass(request)
+      const body = request.body as { working?: boolean; news?: boolean } | undefined
+      const items = [
+        { id: "news-9", kind: "item", task: "t1", blocked: null, summary: "An item of t1 denied", text: denied },
+      ]
+      return Response.json({
+        items: body?.working === true && body.news === true ? items.filter((item) => !told.has(item.id)) : [],
+      })
+    }
+    return () => server.received.filter((item) => item.path === path).map((item) => item.body)
+  }
+
   it.live("news that wakes, admitted during a long tool call, goes in at the next step, once", () =>
     Effect.gen(function* () {
       const h = yield* setup()
@@ -1519,24 +1540,7 @@ describe("Board news between steps through the runner", () => {
   it.live("a chat at work marked with news claims it at its next step, after the call's result, once", () =>
     Effect.gen(function* () {
       const h = yield* setup()
-      const path = `/pacer/v1/sessions/${PacerSessionID.make(h.sessionID)}/news`
-      const told = new Set<string>()
-      // CPP with `memory.news_steps`: a step's claim with `news` answers the deny with the rule.
-      server.control.answer = (request) => {
-        if (request.path === `${path}/told`) {
-          for (const id of (request.body as { ids: string[] }).ids) told.add(id)
-          return Response.json({ told: 1 })
-        }
-        if (request.path !== path) return server.pass(request)
-        const body = request.body as { working?: boolean; news?: boolean } | undefined
-        const items = [
-          { id: "news-9", kind: "item", task: "t1", blocked: null, summary: "An item of t1 denied", text: denied },
-        ]
-        return Response.json({
-          items: body?.working === true && body.news === true ? items.filter((item) => !told.has(item.id)) : [],
-        })
-      }
-      const claims = () => server.received.filter((item) => item.path === path).map((item) => item.body)
+      const claims = serveDenied(h)
       const news = yield* PacerNews.Service
       const open = Promise.withResolvers<void>()
       gate.open = open.promise
@@ -1564,6 +1568,40 @@ describe("Board news between steps through the runner", () => {
       expect(JSON.stringify(requests[2]?.messages.slice(0, requests[1]?.messages.length))).toBe(
         JSON.stringify(requests[1]?.messages),
       )
+    }),
+  )
+
+  // Workspace tasks vv49m4kxhr7q and syzacq4r6gcz: what an idle chat hears without being woken for it.
+  it.live("an idle chat marked with news that holds a silent note starts no turn, and its next request has both", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      const claims = serveDenied(h)
+      const news = yield* PacerNews.Service
+      yield* h.llm.push(TestLLM.text("Hi.", "hi"))
+      yield* h.prompt("first")
+      yield* h.session.synthetic({
+        sessionID: h.sessionID,
+        text: "The helper is idle",
+        metadata: { silent: true },
+        resume: false,
+      })
+      // As the connection marks it when CPP keeps its news back.
+      yield* news.defer(h.sessionID)
+
+      // A compaction by hand runs the chat without a turn: the summary's request is the only one.
+      yield* h.llm.push(TestLLM.text("## Objective\n- Build it", "summary"), TestLLM.text("Ok.", "ok"))
+      yield* h.session.compact({ sessionID: h.sessionID })
+      yield* h.session.wait(h.sessionID)
+      expect(h.requests()).toHaveLength(2)
+      expect(claims()).toEqual([])
+      expect(yield* h.session.inbox(h.sessionID)).toMatchObject([{ payload: { text: "The helper is idle" } }])
+
+      yield* h.prompt("second")
+      expect(h.requests()).toHaveLength(3)
+      expect(claims()).toEqual([{ working: true, news: true }])
+      const texts = userTexts(h.requests()[2])
+      expect(texts.filter((text) => text === sent("The helper is idle"))).toHaveLength(1)
+      expect(texts.filter((text) => text === sent(denied))).toHaveLength(1)
     }),
   )
 })

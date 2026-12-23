@@ -57,6 +57,20 @@ describe("PacerHeaders", () => {
     expect(make("primary")).not.toHaveProperty("X-Pacer-Sender")
   })
 
+  test("lists who sent each text on steps and summaries, beside the turn's sender, and says so with nothing to list", () => {
+    const make = (kind: PacerHeaders.Input["kind"], senders?: ReadonlyArray<string>, providerID = "cliproxypacer") =>
+      PacerHeaders.make({ providerID, kind, sessionID, auto: true, sender: "person", senders })
+    const listed = ["person:b5013eb1c1b2db1f", "agent:91c4000000000000"]
+    for (const kind of ["primary", "compaction"] as const) {
+      expect(make(kind, listed)["X-Pacer-Senders"]).toBe("v1, person:b5013eb1c1b2db1f, agent:91c4000000000000")
+      expect(make(kind, [])["X-Pacer-Senders"]).toBe("v1")
+      expect(make(kind)).not.toHaveProperty("X-Pacer-Senders")
+    }
+    for (const kind of ["title", "generate"] as const) expect(make(kind, listed)).not.toHaveProperty("X-Pacer-Senders")
+    expect(make("primary", listed)["X-Pacer-Sender"]).toBe("person")
+    expect(make("primary", listed, "anthropic")).toEqual({})
+  })
+
   test("names a subagent's parent on each of its requests", () => {
     for (const kind of ["primary", "title", "generate", "compaction"] as const)
       expect(PacerHeaders.make({ providerID: PacerEndpoint.id, kind, sessionID, parentID, auto: true })).toMatchObject({

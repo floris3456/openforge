@@ -941,6 +941,8 @@ export const mapUsage = (
     nonCachedInputTokens: nonCached,
     cacheReadInputTokens: cached,
     cacheWriteInputTokens: cacheWrite,
+    // openforge: CLIProxyPacer splits a Claude model's cache writes by lifetime here, as Anthropic does.
+    cacheWrite1hInputTokens: ProviderShared.cacheWrite1h(usage.input_tokens_details),
     reasoningTokens: reasoning,
     totalTokens: ProviderShared.totalTokens(usage.input_tokens, usage.output_tokens, usage.total_tokens),
     ...ProviderShared.reportedBilling(usage, ...frames),

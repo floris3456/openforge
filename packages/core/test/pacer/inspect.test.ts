@@ -5,6 +5,7 @@ import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
+import { Session } from "@opencode/core/session"
 import { catalogOf } from "../memory/fixture"
 import { testEffect } from "../lib/effect"
 
@@ -318,6 +319,52 @@ describe("PacerInspect", () => {
     }),
   )
 
+  // `openforge cpp admin` (workspace spec admin-switch.md): CPP's admin switch is under /pacer/v1/admin, not memory's;
+  // a CPP without it answers its own 404, said plainly, while the routes' own refusals pass on unchanged.
+  it.live(
+    "sends the admin switch's calls under /pacer/v1/admin with the chat's headers, and says when CPP has none",
+    () =>
+      Effect.gen(function* () {
+        const cpp = yield* serve((url) =>
+          url.pathname === "/pacer/v1/admin"
+            ? Response.json({ on: true })
+            : url.searchParams.get("key") === "9"
+              ? Response.json({ error: { type: "not_found", message: "no client key 9" } }, { status: 404 })
+              : url.searchParams.get("key") === "8"
+                ? new Response("404 page not found", { status: 404 })
+                : Response.json({ changes: [] }),
+        )
+        const [status, set, unknown, older] = yield* withInspect(inspector(cpp.origin, inspecting), (inspect) =>
+          Effect.all([
+            inspect.admin("admin", undefined, { "X-Pacer-Session": "ses_1" }),
+            inspect.admin(
+              "admin/settings?key=5",
+              { method: "PATCH", body: { why: "testing", changes: { "access.add_to_jobs": true } } },
+              { "X-Pacer-Session": "ses_1" },
+            ),
+            inspect.admin("admin/settings?key=9", { method: "PATCH", body: { why: "x", changes: {} } }),
+            inspect.admin("admin/settings?key=8", { method: "PATCH", body: { why: "x", changes: {} } }),
+          ]),
+        )
+        expect([status.body, set.body]).toEqual(['{"on":true}', '{"changes":[]}'])
+        expect(cpp.seen.slice(0, 2)).toEqual([
+          { path: "/pacer/v1/admin", authorization: "Bearer inspect-test-key" },
+          { path: "/pacer/v1/admin/settings?key=5", authorization: "Bearer inspect-test-key" },
+        ])
+        expect(cpp.writes[0]).toEqual({
+          method: "PATCH",
+          body: JSON.stringify({ why: "testing", changes: { "access.add_to_jobs": true } }),
+          session: "ses_1",
+        })
+        expect([unknown.status, JSON.parse(unknown.body).error.type]).toEqual([404, "not_found"])
+        expect(older).toEqual({
+          status: 404,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { type: "no_admin", message: PacerInspect.NO_ADMIN } }),
+        })
+      }),
+  )
+
   it.live("says when no CPP is set up, and when CPP can't be reached", () =>
     Effect.gen(function* () {
       const none = yield* withInspect(inspector(undefined, inspecting), (inspect) => inspect.relay("projects"))
@@ -342,31 +389,55 @@ describe("PacerInspect", () => {
     }),
   )
 
-  it.live("gives commands the service's address and a token of this start, which it alone accepts", () =>
+  it.live(
+    "gives each command the service's address and a token that names its chat, which this start alone knows",
+    () =>
+      Effect.gen(function* () {
+        const inspect = yield* withInspect(inspector(undefined, inspecting), Effect.succeed)
+        const [lead, worker] = [Session.ID.make("ses_lead"), Session.ID.make("ses_worker")]
+        const given = inspect.command(lead)
+        expect(Object.keys(given.env)).toEqual([PacerInspect.URL_VARIABLE, PacerInspect.TOKEN_VARIABLE])
+        expect(given.env[PacerInspect.URL_VARIABLE]).toBe("http://127.0.0.1:47321")
+        const token = given.env[PacerInspect.TOKEN_VARIABLE] ?? ""
+        expect(inspect.caller(token)).toEqual({ sessionID: lead, running: true })
+        // Another command's is another one, also of the same chat, and no part of one makes another chat's.
+        const other = inspect.command(worker).env[PacerInspect.TOKEN_VARIABLE] ?? ""
+        expect(inspect.command(lead).env[PacerInspect.TOKEN_VARIABLE]).not.toBe(token)
+        expect(inspect.caller(other)).toEqual({ sessionID: worker, running: true })
+        for (const made of [
+          "",
+          `${token}A`,
+          token.slice(1),
+          token.slice(0, -1),
+          other.replace(worker, lead),
+          "A".repeat(43),
+        ])
+          expect(inspect.caller(made)).toBeUndefined()
+        // Once its command has ended it still names the chat, whose processes may go on, but as no running command.
+        given.ended()
+        expect(inspect.caller(token)).toEqual({ sessionID: lead, running: false })
+        // Another start knows none of them.
+        const next = yield* withInspect(inspector(undefined, inspecting), Effect.succeed)
+        expect(next.caller(token)).toBeUndefined()
+        // A service that doesn't listen yet gives none.
+        const silent = yield* withInspect(inspector(undefined, inspecting, false), Effect.succeed)
+        expect(silent.command(lead).env).toEqual({})
+      }),
+  )
+
+  it.live("takes every command's token out of a tool's result, wherever it stands, and leaves the rest", () =>
     Effect.gen(function* () {
-      const [env, accepts] = yield* withInspect(inspector(undefined, inspecting), (inspect) =>
-        Effect.succeed([inspect.env(), inspect.accepts] as const),
-      )
-      expect(Object.keys(env)).toEqual([PacerInspect.URL_VARIABLE, PacerInspect.TOKEN_VARIABLE])
-      expect(env[PacerInspect.URL_VARIABLE]).toBe("http://127.0.0.1:47321")
-      const token = env[PacerInspect.TOKEN_VARIABLE] ?? ""
-      expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
-      expect(accepts(token)).toBe(true)
-      expect([accepts(""), accepts(`${token}A`), accepts(token.slice(1)), accepts(`${token.slice(0, 42)}=`)]).toEqual([
-        false,
-        false,
-        false,
-        false,
-      ])
-      // Another start makes another token, and the one before opens nothing.
-      const next = yield* withInspect(inspector(undefined, inspecting), (inspect) => Effect.succeed(inspect))
-      expect(next.env()[PacerInspect.TOKEN_VARIABLE]).not.toBe(token)
-      expect(next.accepts(token)).toBe(false)
-      // A service that doesn't listen yet gives none.
-      const silent = yield* withInspect(inspector(undefined, inspecting, false), (inspect) =>
-        Effect.succeed(inspect.env()),
-      )
-      expect(silent).toEqual({})
+      const inspect = yield* withInspect(inspector(undefined, inspecting), Effect.succeed)
+      const token = inspect.command(Session.ID.make("ses_lead")).env[PacerInspect.TOKEN_VARIABLE] ?? ""
+      const text = (token: string) => `PATH=/bin\nOPENFORGE_CPP_TOKEN=${token}\nHOME=/root "${token}"`
+      const found = { output: { lines: [text(token), 3, null] }, content: [{ type: "text", text: text(token) }] }
+      expect(PacerInspect.hide(found)).toEqual({
+        output: { lines: [text(PacerInspect.HIDDEN), 3, null] },
+        content: [{ type: "text", text: text(PacerInspect.HIDDEN) }],
+      })
+      expect(PacerInspect.hide(`cut ${token.slice(0, -20)}`)).toBe(`cut ${PacerInspect.HIDDEN}`)
+      const plain = { output: "nothing of the kind", content: [{ type: "text", text: "ses_lead" }] }
+      expect(PacerInspect.hide(plain)).toBe(plain)
     }),
   )
 })

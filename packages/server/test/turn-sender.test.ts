@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
@@ -10,12 +11,27 @@ import { serveRoutes } from "./fixture/routes"
 
 // Who sent the message that started a chat's turn, as CLIProxyPacer is told it (`X-Pacer-Sender`; the workspace's spec
 // `docs/specs/ping-patterns.md`): each way a turn starts, through the server's routes, read from the requests' headers.
+// And who sent each text of a request (`X-Pacer-Senders`), found as the server finds it: by the text in the body.
 
 interface Seen {
   readonly session: string
   readonly kind: string
   readonly sender: string | null
   readonly text: string
+  /** The list as it came, and the request's user texts, each with the sender the list gives it, if any. */
+  readonly list: string | null
+  readonly told: ReadonlyArray<readonly [text: string, sender: string | undefined]>
+}
+
+function told(list: string | null, messages: ReadonlyArray<{ role: string; content?: unknown }>): Seen["told"] {
+  const senders = new Map(
+    (list?.split(", ").slice(1) ?? []).map((entry) => entry.split(":").toReversed() as [string, string]),
+  )
+  return messages.flatMap((message) => {
+    if (message.role !== "user") return []
+    const value = text(message.content)
+    return [[value, senders.get(createHash("sha256").update(value, "utf8").digest("hex").slice(0, 16))] as const]
+  })
 }
 
 const text = (content: unknown): string =>
@@ -53,6 +69,8 @@ const recordingModel = Effect.acquireRelease(
           kind,
           sender: request.headers.get("x-pacer-sender"),
           text: text(sent.messages.findLast((message) => message.role === "user")?.content),
+          list: request.headers.get("x-pacer-senders"),
+          told: told(request.headers.get("x-pacer-senders"), sent.messages),
         })
         if (kind === "primary" && latest.includes("[cut]") && !released.all)
           return new Response(
@@ -91,7 +109,13 @@ const recordingModel = Effect.acquireRelease(
               }),
               chunk({}, "tool_calls"),
             ]
-          : [chunk({ role: "assistant", content: "[parent: done] ok" }), chunk({}, "stop")]
+          : [
+              chunk({
+                role: "assistant",
+                content: kind === "compaction" ? "## Objective\n- summary" : "[parent: done] ok",
+              }),
+              chunk({}, "stop"),
+            ]
         return new Response([...body, "data: [DONE]\n\n"].join(""), {
           headers: { "content-type": "text/event-stream" },
         })
@@ -217,6 +241,7 @@ const boot = Effect.fnUntraced(function* (test: Effect.Success<typeof setup>) {
     steps,
     streamed: (session: string) => streaming.has(session),
     senders: (session: string) => steps(session).map((item) => item.sender),
+    told: (session: string) => steps(session).map((item) => item.told),
     chat: async (): Promise<string> =>
       (
         await send("POST", "/api/session", {
@@ -455,3 +480,87 @@ for (const [name, prompt, sender, steps] of [
       }).pipe(Effect.scoped),
     60_000,
   )
+
+live("each message sent into a person's turn keeps its own sender, on every step of it and after", async (test, s) => {
+  const session = await s.chat()
+  await s.post(session, "prompt", { text: "[hold] [read] mine", sender: "person" })
+  await s.reached(session, 1)
+  await s.post(session, "prompt", { text: "a script's", sender: "script" })
+  await s.post(session, "prompt", { text: "an older client's" })
+  await s.post(session, "prompt", { text: "[read] a report", sender: "agent" })
+  test.release()
+  await s.idle(session)
+  await s.post(session, "prompt", { text: "[plain] thanks", sender: "person" })
+  await s.idle(session)
+  const mine = ["[hold] [read] mine", "person"] as const
+  const turn = [mine, ["a script's", "script"], ["an older client's", "unknown"], ["[read] a report", "agent"]] as const
+  expect(s.told(session)).toEqual([[mine], turn, turn, [...turn, ["[plain] thanks", "person"]]])
+  // The turn's one sender stays as it was.
+  expect(s.senders(session)).toEqual(["person", "person", "person", "person"])
+})
+
+live("the same words from a person and an agent are nobody's", async (_, s) => {
+  const session = await s.chat()
+  await s.post(session, "prompt", { text: "[plain] go on", sender: "person" })
+  await s.idle(session)
+  await s.post(session, "prompt", { text: "[plain] go on", sender: "agent" })
+  await s.idle(session)
+  expect(s.told(session)).toEqual([
+    [["[plain] go on", "person"]],
+    [
+      ["[plain] go on", "unknown"],
+      ["[plain] go on", "unknown"],
+    ],
+  ])
+})
+
+live(
+  "a compaction in the middle: the summary's request and the steps after it list what they hold",
+  async (test, s) => {
+    const session = await s.chat()
+    await s.post(session, "prompt", { text: "[plain] before", sender: "person" })
+    await s.idle(session)
+    await s.post(session, "prompt", { text: "[plain] a report", sender: "agent" })
+    await s.idle(session)
+    await s.post(session, "compact", {})
+    await s.idle(session)
+    const summary = test.seen.find((item) => item.session === session && item.kind === "compaction")
+    expect(summary?.sender).toBeNull()
+    expect(summary?.told.slice(0, 2)).toEqual([
+      ["[plain] before", "person"],
+      ["[plain] a report", "agent"],
+    ])
+    await s.post(session, "prompt", { text: "[plain] after", sender: "person" })
+    await s.idle(session)
+    await s.post(session, "prompt", { text: "[plain] another report", sender: "agent" })
+    await s.idle(session)
+    const last = s.told(session).at(-1)!
+    expect(last[0]?.[0]).toContain("<conversation-checkpoint>")
+    expect(last.map((item) => item[1])).toEqual(["unknown", "person", "agent"])
+    expect(s.senders(session).slice(-2)).toEqual(["person", "agent"])
+  },
+)
+
+live("a person's command starts his turn, but its text is not his words", async (_, s) => {
+  const session = await s.chat()
+  await s.post(session, "command", { name: "init", text: "[plain]", sender: "person" })
+  await s.reached(session, 1)
+  await s.idle(session)
+  await s.send("POST", `/api/experimental/session/${session}/leave?sender=person`)
+  await s.idle(session)
+  expect(s.senders(session)).toEqual(["person", "person"])
+  expect(
+    s
+      .told(session)
+      .at(-1)
+      ?.map((item) => item[1]),
+  ).toEqual(["unknown", "unknown"])
+})
+
+live("titles list nothing", async (test, s) => {
+  const session = await s.chat()
+  await s.post(session, "prompt", { text: "[plain] name this", sender: "person" })
+  await s.idle(session)
+  const title = await eventually(() => test.seen.find((item) => item.kind === "title"), "a title request")
+  expect(title.list).toBeNull()
+})

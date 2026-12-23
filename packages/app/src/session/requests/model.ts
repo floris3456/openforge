@@ -48,10 +48,13 @@ export function createSessionRequestModel() {
   const runs = new Map<string, { controller: AbortController; timer: ReturnType<typeof setTimeout> }>()
   const replyState = (requestID: string) => replies()[requestID] ?? INITIAL_PERMISSION_REPLY_STATE
 
-  const stop = serverSDK.event.on("permission.replied", (event) => dispatch(event.data.requestID, { type: "resolved" }))
+  const stops = [
+    serverSDK.event.on("permission.replied", (event) => dispatch(event.data.requestID, { type: "resolved" })),
+    serverSDK.event.on("permission.cancelled", (event) => dispatch(event.data.requestID, { type: "resolved" })),
+  ]
 
   onCleanup(() => {
-    stop()
+    stops.forEach((stop) => stop())
     Object.keys(untrack(replies)).forEach((id) => dispatch(id, { type: "disposed" }))
   })
 

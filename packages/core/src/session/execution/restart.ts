@@ -9,7 +9,9 @@ import { Bus } from "../../bus.js"
 import { Environment } from "../../environment/index.js"
 import { Instance } from "../../instance/service.js"
 import { SessionContinuity } from "../../continuity.js"
+import { Database } from "../../database/database.js"
 import { Job } from "../../job.js"
+import { PushSender } from "../../push/sender.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { CodeModeJob } from "../../codemode/job.js"
 import { Session } from "../../session.js"
@@ -27,6 +29,7 @@ import { SubagentCompletion } from "../subagent-completion.js"
 import { SubagentJob } from "../subagent-job.js"
 import { SessionOpenQuestions } from "../open-questions.js"
 import { RestartNote } from "./restart-note.js"
+import { SubagentOwed } from "./subagent-owed.js"
 
 const CONTINUE_AFTER_SERVER_RESTART =
   "The server restarted while you were working. Continue from where you left off without repeating completed work."
@@ -91,8 +94,11 @@ export const layer = (options?: Options) =>
       const sessions = yield* Session.Service
       const instances = yield* Instance.Service
       const continuity = yield* SessionContinuity.Service
+      const db = (yield* Database.Service).db
       // Optional for embedders that build the sweep without the question tool's service.
       const openQuestions = yield* Effect.serviceOption(SessionOpenQuestions.Service)
+      // openforge: likewise for embedders that notify no phones.
+      const phones = yield* Effect.serviceOption(PushSender.Service)
       const scope = yield* Effect.scope
       const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
       const release = SessionExecution.release(store, continuity)
@@ -392,6 +398,7 @@ export const layer = (options?: Options) =>
 
       return Service.of({
         resumeSuspendedSessions: Effect.gen(function* () {
+          if (Option.isSome(phones)) yield* phones.value.clearLeft
           const rested = yield* continuity.rested
           const active = yield* execution.active
           const pending = yield* jobs.pendingBackground
@@ -418,6 +425,11 @@ export const layer = (options?: Options) =>
           )
           const state = { defer: true }
           const wakes = new Set<SessionSchema.ID>()
+          // openforge: a stop between the wake for a note and the turn that reads it left the note alone.
+          for (const sessionID of yield* SubagentOwed.woken(db)) {
+            const outcome = (yield* store.get(sessionID))?.outcome
+            if (!suspended.has(sessionID) && outcome !== "interrupted") wakes.add(sessionID)
+          }
           yield* Effect.addFinalizer(() =>
             Effect.gen(function* () {
               state.defer = false
@@ -522,11 +534,13 @@ export const node = makeGlobalNode({
   deps: [
     SessionStore.node,
     SessionExecution.node,
+    Database.node,
     Bus.node,
     Job.node,
     Session.node,
     Instance.node,
     SessionContinuity.node,
     SessionOpenQuestions.node,
+    PushSender.node,
   ],
 })

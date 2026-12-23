@@ -11616,6 +11616,7 @@
                     "reference.updated",
                     "permission.asked",
                     "permission.replied",
+                    "permission.cancelled",
                     "plugin.updated",
                     "project.updated",
                     "worktree.updated",
@@ -11748,6 +11749,7 @@
                           "reference.updated",
                           "permission.asked",
                           "permission.replied",
+                          "permission.cancelled",
                           "plugin.updated",
                           "project.updated",
                           "worktree.updated",
@@ -21460,6 +21462,175 @@
         }
       }
     },
+    "/api/experimental/pacer/inspect/admin": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.admin",
+        "parameters": [
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "`on`, until when, what it may change and what stays the owner's, and the changes its key's chats made as admin. Relayed to CLIProxyPacer's `/pacer/v1/admin` with the install's client key and the project, role and chat the call comes from. A chat holds admin only where the owner turned it on (a project's settings for a role or one of its chats, or a client key), for a day, a week or until he turns it off; no client can give it. Admin itself, money, sign-ins, deleting, Your verdict is final and secret hiding stay his. Every change needs a reason and is logged for him with Undo. Only the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, while that command runs, and the service takes the chat from it; the server's password alone doesn't. Experimental: may change without compatibility guarantees.",
+        "summary": "Whether this chat holds admin"
+      }
+    },
+    "/api/experimental/pacer/inspect/admin/settings": {
+      "patch": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.adminSettings",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "A client key's number: its settings, or with `role` that role's outside any project."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "A project's id: its values for `role`, or for all roles."
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "A role of the key or the project."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Owner-only settings changed, the server's without `key` or `project`; every name is checked before anything is written. Relayed to CLIProxyPacer's `/pacer/v1/admin` with the install's client key and the project, role and chat the call comes from. A chat holds admin only where the owner turned it on (a project's settings for a role or one of its chats, or a client key), for a day, a week or until he turns it off; no client can give it. Admin itself, money, sign-ins, deleting, Your verdict is final and secret hiding stay his. Every change needs a reason and is logged for him with Undo. Only the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, while that command runs, and the service takes the chat from it; the server's password alone doesn't. Experimental: may change without compatibility guarantees.",
+        "summary": "Change the owner's settings as admin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "why": {
+                    "type": "string",
+                    "description": "Why, in a line: logged with the change and shown to the owner."
+                  },
+                  "changes": {
+                    "type": "object",
+                    "description": "The settings by name, each its new value or null to clear it."
+                  },
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["why", "changes"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/pacer/notices": {
       "get": {
         "tags": ["experimental"],
@@ -27926,6 +28097,9 @@
               },
               "write": {
                 "$ref": "#/components/schemas/Money.USDPerMillionTokens"
+              },
+              "write1h": {
+                "$ref": "#/components/schemas/Money.USDPerMillionTokens"
               }
             },
             "additionalProperties": false
@@ -32479,6 +32653,9 @@
               },
               "write": {
                 "$ref": "#/components/schemas/Money.USDPerMillionTokens"
+              },
+              "write1h": {
+                "$ref": "#/components/schemas/Money.USDPerMillionTokens"
               }
             },
             "required": ["read", "write"],
@@ -33472,6 +33649,31 @@
               "$ref": "#/components/schemas/Pacer.ReviewRound"
             }
           },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "round": {
+                  "type": "number"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "required": ["task", "title", "round", "items"],
+              "additionalProperties": false
+            }
+          },
           "summary": {
             "type": "string"
           }
@@ -33563,6 +33765,25 @@
             "items": {
               "type": "string"
             }
+          },
+          "newer": {
+            "type": "object",
+            "properties": {
+              "task": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "round": {
+                "type": "number"
+              },
+              "n": {
+                "type": "number"
+              }
+            },
+            "required": ["task", "title", "round", "n"],
+            "additionalProperties": false
           }
         },
         "required": ["n", "kind", "name"],
@@ -33778,12 +33999,30 @@
           "by": {
             "type": "string"
           },
+          "notice": {
+            "type": "string"
+          },
           "comment": {
             "type": "string"
           },
           "verdict": {
             "type": "string",
             "enum": ["pass", "deny"]
+          },
+          "closed": {
+            "type": "object",
+            "properties": {
+              "why": {
+                "type": "string"
+              },
+              "task": {
+                "type": "string"
+              },
+              "round": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
           },
           "decided": {
             "type": "number",
@@ -36082,7 +36321,7 @@
       "Session.ID_1": {
         "type": "string",
         "pattern": "^ses",
-        "description": "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+        "description": "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as where the call comes from, and passes this field on no further. A chat command's token names its chat by itself: with it, another chat here is refused."
       },
       "Session.Inbox.Compaction": {
         "type": "object",
@@ -39056,6 +39295,9 @@
             "$ref": "#/components/schemas/permission.replied"
           },
           {
+            "$ref": "#/components/schemas/permission.cancelled"
+          },
+          {
             "$ref": "#/components/schemas/plugin.updated"
           },
           {
@@ -41058,6 +41300,42 @@
               }
             },
             "required": ["id", "sessionID", "action", "resources"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "permission.cancelled": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["permission.cancelled"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "requestID": {
+                "$ref": "#/components/schemas/Permission.ID"
+              }
+            },
+            "required": ["sessionID", "requestID"],
             "additionalProperties": false
           }
         },

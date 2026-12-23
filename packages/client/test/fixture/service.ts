@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs"
 import { appendFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { ServiceProcess } from "../../src/service-process"
 
 const [registration, mode, delay] = process.argv.slice(2)
 if (registration === undefined || mode === undefined) throw new Error("Missing service fixture arguments")
@@ -144,6 +145,7 @@ await writeFile(
     version,
     url: server.url.toString(),
     pid: process.pid,
+    started: await ServiceProcess.self(),
     password: "private",
   }),
   { mode: 0o600 },

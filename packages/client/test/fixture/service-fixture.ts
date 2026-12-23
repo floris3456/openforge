@@ -119,10 +119,10 @@ export async function serviceFixture() {
     async waitForFile(file = registration) {
       while (!(await Bun.file(file).exists())) await Bun.sleep(5)
     },
-    /** Dates the registration back, to before its process started, as the clock being set does. */
-    async age() {
-      const past = new Date(Date.now() - 600_000)
-      await utimes(registration, past, past)
+    /** Dates the registration so many minutes from now, as the clock being set since does. */
+    async date(minutes: number) {
+      const time = new Date(Date.now() + minutes * 60_000)
+      await utimes(registration, time, time)
     },
     /** What the clients wrote about the services they stopped. */
     record: () => Bun.file(join(directory, "service-record.log")).text(),

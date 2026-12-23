@@ -55,9 +55,64 @@ async function address(answer?: () => Response | Promise<Response>) {
 const refusal = (pid: number, file: string) =>
   `Process ${pid} is not the openforge server registered in ${file}, so it was not stopped. Remove that file if the server is gone. A server that still runs stops by itself once the file is gone.`
 
-// Only Linux tells when a process started in a way that compares with a file's time; elsewhere the address decides, and
-// a server there that hangs or knows no health check counts as the service.
 const linux = process.platform === "linux"
+/** As a service whose machine has started again since wrote its start. */
+const anotherBoot = (started: string | undefined) => `00000000-0000-4000-8000-000000000000 ${started?.split(" ")[1]}`
+
+/** Rewrites the registration as a service of openforge 0.0.163 or older would have written it: with no start. */
+async function older(file: string) {
+  const { started: _, ...info } = await Bun.file(file).json()
+  await writeFile(file, JSON.stringify(info))
+}
+
+// A service that crashed, or whose machine went down, leaves its registration; its PID is given out again. One on Linux
+// wrote down when its process started.
+describe.skipIf(!linux).each(clients)("a registration that names its process's start ($name client)", ({ stop }) => {
+  test.each([
+    // The other one started after the file was written, or before: in a container that shares the home and counts PIDs of
+    // its own, a process older than the service can have its PID.
+    { by: "a younger process", minutes: -10, wrote: (started?: string) => `${started}0` },
+    { by: "an older process", minutes: 0, wrote: (started?: string) => `${started}0` },
+    { by: "a process with the same start after another boot", minutes: 0, wrote: anotherBoot },
+  ])("gets no signal to $by that has its PID", async ({ minutes, wrote }) => {
+    await using fixture = await serviceFixture()
+    const other = stranger()
+    // Its address even answers with the PID, as a service in another container does.
+    const url = await address(() => Response.json({ version: "test", pid: other.pid }))
+    const started = wrote(await ServiceProcess.startOf(other.pid))
+    const text = JSON.stringify({ id: "ended", version: "test", url, pid: other.pid, started })
+    await writeFile(fixture.registration, text)
+    await fixture.date(minutes)
+
+    await expect(stop({ file: fixture.registration })).rejects.toThrow(refusal(other.pid, fixture.registration))
+
+    expect(end(other)).toEqual(untouched)
+    expect(await Bun.file(fixture.registration).text()).toBe(text)
+  })
+
+  test.each([
+    { clock: "forward", minutes: -10 },
+    { clock: "back", minutes: 10 },
+  ])("stops its service though the clock was set $clock since", async ({ minutes }) => {
+    await using fixture = await serviceFixture()
+    // Hung, so that nothing but its start tells whose it is.
+    const service = fixture.spawn("hanging")
+    await fixture.waitForFile()
+    expect(await Bun.file(fixture.registration).json()).toMatchObject({
+      started: await ServiceProcess.startOf(service.pid),
+    })
+    await fixture.date(minutes)
+
+    await stop({ file: fixture.registration })
+
+    await service.exited
+    expect(await fixture.signal()).toBe(stopSignal)
+    expect(await Bun.file(fixture.registration).exists()).toBe(false)
+  })
+})
+
+// Without a start the times decide on Linux, or an answer with the PID; elsewhere the address does, and a server there
+// that hangs or knows no health check counts as the service.
 const answers = [
   { at: "nothing answers at its address", answer: undefined },
   { at: "another service answers there", answer: () => Response.json({ version: "test", pid: 2_147_483_647 }) },
@@ -69,14 +124,13 @@ const answers = [
     : []),
 ]
 
-// A service that crashed, or whose machine went down, leaves its registration; its PID is given out again.
-describe.each(clients)("a registered PID ($name client)", ({ stop, ensure }) => {
-  test.each(answers)("that is another process's gets no signal, and stop says so: $at", async ({ answer }) => {
+describe.each(clients)("a registration of openforge 0.0.163 or another system ($name client)", ({ stop, ensure }) => {
+  test.each(answers)("gets no signal to a younger process that has its PID: $at", async ({ answer }) => {
     await using fixture = await serviceFixture()
     const other = stranger()
     const text = JSON.stringify({ id: "ended", version: "test", url: await address(answer), pid: other.pid })
     await writeFile(fixture.registration, text)
-    await fixture.age()
+    await fixture.date(-10)
 
     await expect(stop(withEnsureTiming({ file: fixture.registration }, { requestTimeout: 100 }))).rejects.toThrow(
       refusal(other.pid, fixture.registration),
@@ -86,39 +140,54 @@ describe.each(clients)("a registered PID ($name client)", ({ stop, ensure }) => 
     expect(await Bun.file(fixture.registration).text()).toBe(text)
   })
 
-  test.skipIf(!linux)("that is another process's gets no signal from ensure when its address hangs", async () => {
+  test("stops its service that hangs", async () => {
+    await using fixture = await serviceFixture()
+    const service = fixture.spawn("hanging")
+    await fixture.waitForFile()
+    await older(fixture.registration)
+
+    await stop(withEnsureTiming({ file: fixture.registration }, { requestTimeout: 100 }))
+
+    await service.exited
+    expect(await fixture.signal()).toBe(stopSignal)
+    expect(await Bun.file(fixture.registration).exists()).toBe(false)
+  })
+
+  test("stops its service that answers, though the clock was set forward since", async () => {
+    await using fixture = await serviceFixture()
+    const service = fixture.spawn("graceful")
+    await fixture.waitForFile()
+    await older(fixture.registration)
+    await fixture.date(-10)
+
+    await stop({ file: fixture.registration })
+
+    await service.exited
+    expect(await fixture.signal()).toBe(stopSignal)
+  })
+
+  test.skipIf(!linux).each([
+    { why: "its address hangs", version: "test", answer: () => new Promise<Response>(() => {}) },
+    {
+      why: "another server of another release is there",
+      version: "old",
+      answer: () => new Response(null, { status: 404 }),
+    },
+  ])("has ensure say at once that its PID is another's when $why", async ({ version, answer }) => {
     await using fixture = await serviceFixture()
     const other = stranger()
-    const url = await address(() => new Promise<Response>(() => {}))
-    await writeFile(fixture.registration, JSON.stringify({ id: "ended", version: "test", url, pid: other.pid }))
-    await fixture.age()
+    const registration = { id: "ended", version, url: await address(answer), pid: other.pid }
+    await writeFile(fixture.registration, JSON.stringify(registration))
+    await fixture.date(-10)
 
     const options = { file: fixture.registration, version: "test", command: fixture.command("compatible") }
     await expect(accelerate(ensure)(...longRunning(options))).rejects.toThrow(refusal(other.pid, fixture.registration))
 
     expect(end(other)).toEqual(untouched)
   })
+})
 
-  // The clock was set since the service started: it can't be told from another process then.
-  test.skipIf(!linux)(
-    "of a service younger than its registration gets no signal, and ensure says so at once",
-    async () => {
-      await using fixture = await serviceFixture()
-      const service = fixture.spawn("old")
-      await fixture.waitForFile()
-      await fixture.age()
-      const message = refusal(service.pid, fixture.registration)
-
-      await expect(stop({ file: fixture.registration })).rejects.toThrow(message)
-      await expect(
-        ensure({ file: fixture.registration, version: "test", command: fixture.command("compatible") }),
-      ).rejects.toThrow(message)
-
-      expect(end(service)).toEqual(untouched)
-      expect(await fixture.signal()).toBeUndefined()
-    },
-  )
-
+describe.each(clients)("a registered PID ($name client)", ({ stop }) => {
   test("that changed hands after SIGTERM gets no SIGKILL", async () => {
     await using fixture = await serviceFixture()
     const service = fixture.spawn("lingering", "60000")

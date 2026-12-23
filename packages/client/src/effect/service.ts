@@ -227,6 +227,7 @@ export const Info = Schema.Struct({
   version: Schema.optional(Schema.String),
   url: Schema.String,
   pid: Schema.Int.check(Schema.isGreaterThan(0)),
+  started: Schema.optional(Schema.String),
   password: Schema.optional(Schema.String),
 })
 

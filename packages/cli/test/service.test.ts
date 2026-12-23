@@ -1,10 +1,11 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { validateRoutes } from "@opentunnel/client/effect"
 import { Service, type Info } from "@opencode/client/effect/service"
+import { ServiceProcess } from "@opencode/client/service-process"
 import { unregister } from "@opencode/client/service-unregister"
 import { Global } from "@opencode/util/global"
 import { OPENCODE_VERSION } from "../src/version"
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { Deferred, Effect, FileSystem, Schedule, Schema } from "effect"
 import { NetAddress } from "effect/net"
 import { TestClock } from "effect/testing"
@@ -371,6 +372,22 @@ it.effect("deleting a managed service registration stops its owner", () =>
     yield* service.stops
     yield* service.cleanup
     expect(yield* service.fileSystem.exists(service.file)).toBe(false)
+  }),
+)
+
+it.effect("a managed service registers when its process started, and without it where that can't be told", () =>
+  Effect.gen(function* () {
+    const first = yield* registered()
+    const written = yield* first.fileSystem.readFileString(first.file)
+    const started = yield* Effect.promise(() => ServiceProcess.startOf(process.pid))
+    expect(JSON.parse(written).started).toBe(process.platform === "linux" ? started : undefined)
+    yield* Effect.acquireRelease(
+      Effect.sync(() => spyOn(ServiceProcess, "self").mockResolvedValue(undefined)),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    )
+    const second = yield* registered()
+    const { started: _, ...without } = JSON.parse(written)
+    expect(JSON.parse(yield* second.fileSystem.readFileString(second.file))).toEqual(without)
   }),
 )
 

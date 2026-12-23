@@ -1,15 +1,18 @@
-# O89: `service stop` looks at the registered process once, not again before SIGKILL
+# O89: `service stop` in Rust doesn't know the start a service registered, and looks at the process only once
 
-Both clients signal a registered pid only when it is the registered process, by the same rule: on Linux the process must
-have started no later than the registration file was last written (one second of slack); elsewhere, or when `/proc`
-cannot be read, the URL must answer, or accept the connection and not answer in time. Otherwise they signal nothing,
+Both clients signal a registered pid only when they take it for the registered process; otherwise they signal nothing,
 leave the file and say so (`packages/client/src/service-process.ts`, `crates/service/src/stop.rs`).
 
-**TypeScript.** When the process outlives SIGTERM, `terminate` compares when it started with what it was before SIGTERM,
-and sends SIGKILL only when both are the same. The message names openforge, and says that a server that still runs stops
-by itself once the file is gone.
+**TypeScript.** A service on Linux registers `started`: its boot's id and its start in clock ticks since that boot. Only
+the process with exactly that start is the service, whatever the clock or the file's time say. Without the field, a
+process that started no later than the file was last written is the service (one second of slack), and a younger one only
+when the URL answers `/api/info` with the registered pid. Where the times can't be told, the URL must answer, or accept
+the connection and not answer in time. Before SIGKILL, `terminate` compares when the process started with what it was
+before SIGTERM. The message names openforge, and says that a server that still runs stops by itself once the file is gone.
 
-**Rust.** `terminate` sends SIGKILL to the pid without looking again. The message names the OpenCode server and has no
-such sentence.
+**Rust.** `Registration` ignores `started`, so the times alone decide on Linux. A service whose clock was set forward since
+is refused, also when it answers. A stranger older than the file, as in a container that shares the home but not the
+pids, is signalled. `terminate` sends SIGKILL without looking again: a pid that changes hands within the grace period of
+5 s gets it. The message names the OpenCode server and lacks the last sentence.
 
-**Reason.** Not ported yet: a pid that changes hands within the grace period of 5 s would get the SIGKILL.
+**Reason.** Not ported yet.

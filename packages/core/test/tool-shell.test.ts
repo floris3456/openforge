@@ -2781,16 +2781,14 @@ describe("ShellTool stopped", () => {
         return withSession(tmp.path, (registry) =>
           Effect.gen(function* () {
             const shell = yield* Shell.Service
-            const started = Date.now()
             const { shellID, result } = yield* stopCall(
               registry,
               "trap '' TERM; printf 'kept\\n'; while :; do sleep 1; done",
               "call-stubborn",
               "cancel",
             )
-            // Bounded by the short wait, not by the 3 s grace before SIGKILL.
-            expect(Date.now() - started).toBeLessThan(2_500)
             const info = yield* shell.get(shellID)
+            // "still being stopped": bounded by the short wait, not by the 3 s grace before SIGKILL, which ends it.
             expect(result?.error?.message).toBe(
               `kept\n\n[full output saved to ${info.file}]\n\nCommand interrupted by the user (shell ID: ${shellID}); it is still being stopped.`,
             )

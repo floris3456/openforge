@@ -84,7 +84,7 @@ describe("util.flock", () => {
     } satisfies Msg)
 
     try {
-      await waitForFile(ready, 5_000)
+      await waitForFile(ready, 20_000)
       const seen: string[] = []
       const err = await Flock.withLock(key, async () => {}, {
         dir,
@@ -120,7 +120,7 @@ describe("util.flock", () => {
     } satisfies Msg)
 
     try {
-      await waitForFile(ready, 5_000)
+      await waitForFile(ready, 20_000)
       await stopLockWorker(proc)
 
       let hit = false

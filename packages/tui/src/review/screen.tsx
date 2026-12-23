@@ -217,7 +217,7 @@ export function DialogReview(props: {
   }
   function follow() {
     const to = moved()
-    if (to) setTarget((shown) => goneOn(shown, to))
+    if (to) setTarget((shown) => goneOn(shown, to, review()?.waiting))
   }
 
   // What the round says, as the screen starts from: its answers, the person's comments, the notes and the whole comment.
@@ -1500,12 +1500,17 @@ const roundOf = (read: PacerReview) =>
   read.rounds.findLast((one) => one.items.length > 0) ??
   read.rounds.at(-1)
 
-const goneOn = (shown: Target, to: { task: string; round?: number }): Target => ({
-  entry: shown.entry,
-  task: to.task,
-  ...(to.round === undefined ? {} : { round: to.round }),
-  from: [...(shown.from ?? []), `${shown.task}:${shown.round ?? ""}`],
-})
+/** On to the round that has a closed one's items: as the part it is when it waits, so that the task's others follow it. */
+function goneOn(shown: Target, to: { task: string; round?: number }, waiting: readonly Part[] = []): Target {
+  const at = waiting.findIndex((one) => one.task === to.task && (to.round === undefined || one.round === to.round))
+  if (at !== -1) return partOf(shown.entry, waiting, at)
+  return {
+    entry: shown.entry,
+    task: to.task,
+    ...(to.round === undefined ? {} : { round: to.round }),
+    from: [...(shown.from ?? []), `${shown.task}:${shown.round ?? ""}`],
+  }
+}
 
 /**
  * Where the person goes on to from what he opened, so that he lands on what waits: a task's first part that waits, or

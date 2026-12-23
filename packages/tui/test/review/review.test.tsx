@@ -913,7 +913,8 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     await setup.frame((frame) => frame.includes("old-two.md") && frame.includes("2 of 2"))
     expect(writes(fake)).toEqual([])
     setup.app.mockInput.pressEnter()
-    await setup.frame((frame) => frame.includes("street-one.md") && frame.includes("Pass P"))
+    // The round it leads to is a part that waits: he goes on from there to the task's next one, as from the sidebar.
+    await setup.frame((frame) => frame.includes("street-one.md") && frame.includes("Pass P") && frame.includes("part 1 of 2"))
   })
 
   test.each([

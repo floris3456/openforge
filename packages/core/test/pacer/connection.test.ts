@@ -4567,6 +4567,42 @@ describe("PacerConnection news", () => {
     }),
   )
 
+  it.effect("asks once at each end of a run without a step for news still kept back, waking nothing", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* withSteps(h)
+      yield* online(h)
+      yield* listed(h)
+      const sessionID = yield* chat(h)
+      const uuid = PacerSessionID.make(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+      h.cpp.spent.add(uuid)
+      notice(h, { session: uuid, chat: sessionID })
+      yield* until("claimed", () => claims(h, uuid).length === 1)
+      yield* heartbeat(h)
+      yield* settle
+
+      // Two runs that end before any step: each asks once more, is answered nothing, and leaves the chat marked.
+      for (const asked of [2, 3]) {
+        yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+        yield* until("asked again", () => claims(h, uuid).length === asked)
+        yield* heartbeat(h)
+        yield* settle
+        expect(claims(h, uuid)).toHaveLength(asked)
+      }
+      expect(bodies(h, uuid)).toEqual([{}, {}, {}])
+      expect(yield* h.sessions.inbox(sessionID)).toEqual([])
+      expect(h.execution.woken).toEqual([])
+
+      // Still marked: its next step has the news.
+      h.execution.active.add(sessionID)
+      yield* h.news.between(sessionID)
+      expect(bodies(h, uuid)).toEqual([{}, {}, {}, { working: true, news: true }])
+      expect((yield* between(h, sessionID)).map((told) => told.metadata?.ids)).toEqual([["news-1"]])
+      expect(h.execution.woken).toEqual([])
+    }),
+  )
+
   it.effect("puts an agent's news in at a chat's next step while its parent has no place to wake it", () =>
     Effect.gen(function* () {
       const caps = full()

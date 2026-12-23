@@ -1,7 +1,7 @@
 import { expect, jest, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createClientConnection } from "../src/solid"
-import { OpenCode, type OpenCodeEvent } from "../src/promise"
+import { OpenCode, type OpenCodeClient, type OpenCodeEvent } from "../src/promise"
 
 const connected = { id: "evt_connected", created: 1, type: "server.connected", data: {} }
 
@@ -46,7 +46,11 @@ function server() {
   return { api, streams }
 }
 
-function setup(input: ReturnType<typeof server>, idleTimeout: number) {
+function setup(
+  input: ReturnType<typeof server>,
+  idleTimeout: number,
+  reconnect?: (signal: AbortSignal) => Promise<OpenCodeClient>,
+) {
   const events: OpenCodeEvent[] = []
   return createRoot((dispose) => ({
     events,
@@ -54,6 +58,7 @@ function setup(input: ReturnType<typeof server>, idleTimeout: number) {
     connection: createClientConnection(input.api, {
       idleTimeout,
       flushInterval: 0,
+      reconnect,
       onEvent: (event) => events.push(event),
     }),
   }))
@@ -178,6 +183,38 @@ test.each([
     await until(() => ctx.connection.status() === "reconnecting")
     expect(ctx.connection.error()).toBe(message)
     await until(() => fake.streams.length === 2)
+  } finally {
+    ctx.dispose()
+  }
+})
+
+test("why no service could be found or started is kept while the client tries again, until it finds one", async () => {
+  const fake = server()
+  const answers: Array<(value: OpenCodeClient | Error) => void> = []
+  const ctx = setup(fake, 10_000, () =>
+    new Promise<OpenCodeClient | Error>((resolve) => answers.push(resolve)).then((answer) => {
+      if (answer instanceof Error) throw answer
+      return answer
+    }),
+  )
+  try {
+    await until(() => fake.streams.length === 1)
+    fake.streams[0].close()
+    await until(() => answers.length === 1)
+    expect(ctx.connection.failure()).toBeUndefined()
+    answers[0](new Error("the service can't start"))
+    await until(() => ctx.connection.failure() !== undefined)
+    expect(ctx.connection.failure()).toBe("the service can't start")
+
+    // The next attempt is under way: its stream fails, then it asks for a service again.
+    await until(() => fake.streams.length === 2)
+    expect(ctx.connection.failure()).toBe("the service can't start")
+    fake.streams[1].close()
+    await until(() => answers.length === 2)
+    expect(ctx.connection.failure()).toBe("the service can't start")
+
+    answers[1](fake.api)
+    await until(() => ctx.connection.failure() === undefined)
   } finally {
     ctx.dispose()
   }

@@ -21,7 +21,8 @@ test("a release that was left does not start on the database the next one change
     stderr: "pipe",
   })
   const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited])
-  expect(stderr).toContain(`openforge ${OPENCODE_VERSION} does not start on ${database}, which 99.0.0 may have changed`)
+  expect(stderr).toContain(`openforge ${OPENCODE_VERSION} does not start: 99.0.0 may have changed its database`)
+  expect(stderr).toContain(`The database is ${database}. What ${OPENCODE_VERSION} left is in ${partial}.`)
   expect(stderr).toContain(`upgrade ${OPENCODE_VERSION} --restore-database`)
   expect(code).toBe(1)
   expect(await Bun.file(database).exists()).toBe(false)

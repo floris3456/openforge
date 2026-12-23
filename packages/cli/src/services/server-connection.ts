@@ -9,6 +9,10 @@ import { Updater } from "../upgrade/updater"
 import { ServiceConfig } from "./service-config"
 import { start } from "./standalone"
 import { errorMessage } from "../util/error"
+import { databasePath } from "../database-path"
+import { ReleaseLayout } from "../upgrade/layout"
+import { UpgradeError } from "../upgrade/release"
+import { ReleaseSwitch } from "../upgrade/switch"
 
 export type Args = {
   readonly server?: string
@@ -94,13 +98,20 @@ const managedService = Effect.fnUntraced(function* (options: EnsureOptions, swit
   )
   return {
     options: current,
-    reconnect: () => current.pipe(Effect.flatMap((options) => duringSwitch(options, switched))),
+    reconnect: () =>
+      current.pipe(
+        Effect.flatMap((options) => duringSwitch(options, switched)),
+        Effect.provide(context),
+      ),
     restart: () =>
       Effect.gen(function* () {
         yield* switched
+        // Before the stop: the service that runs would have no successor.
+        const left = yield* leftBehind()
+        if (left) return yield* new UpgradeError({ reason: left })
         yield* Service.stop({ file: options.file, pty: "handoff" })
         yield* Service.ensure(yield* current)
-      }),
+      }).pipe(Effect.provide(context)),
   }
 })
 
@@ -117,8 +128,28 @@ const duringSwitch = (options: EnsureOptions, switched: Effect.Effect<void>) =>
       Fiber.join(switching).pipe(Effect.as(Option.none<Endpoint>())),
     )
     if (Option.isSome(found)) return found.value
-    return yield* Service.ensure(options)
+    return yield* ensure(options)
   })
+
+/**
+ * Finds a service, or starts one. A client of a release that was left starts none, as its service would refuse to run:
+ * it says how to go on instead, and finds the service the person then starts, whichever release that is.
+ */
+const ensure = Effect.fnUntraced(function* (options: EnsureOptions) {
+  const left = yield* leftBehind()
+  if (left === undefined) return yield* Service.ensure(options)
+  const running = yield* Service.discover({ ...options, version: undefined })
+  if (running === undefined) return yield* new UpgradeError({ reason: left })
+  return running
+})
+
+const leftBehind = Effect.fnUntraced(function* () {
+  const global = yield* Global.Service
+  return yield* ReleaseSwitch.left(
+    { layout: ReleaseLayout.at(global.data), database: databasePath(global.data) },
+    OPENCODE_VERSION,
+  )
+})
 
 export const shutdownPersistentPty = Effect.fn("cli.server-connection.shutdown-persistent-pty")(function* (
   options: EnsureOptions,
@@ -130,15 +161,15 @@ export const shutdownPersistentPty = Effect.fn("cli.server-connection.shutdown-p
 })
 
 const resolveManaged = Effect.fnUntraced(function* (options: EnsureOptions, mismatch: NonNullable<Args["mismatch"]>) {
-  if (mismatch === "replace") return yield* Service.ensure(options)
-  if (mismatch === "ignore") return yield* Service.ensure({ ...options, version: undefined })
+  if (mismatch === "replace") return yield* ensure(options)
+  if (mismatch === "ignore") return yield* ensure({ ...options, version: undefined })
 
   const compatible = yield* Service.discover(options)
   if (compatible !== undefined) return compatible
   const existing = yield* Service.discover({ ...options, version: undefined })
   if (existing !== undefined)
     return yield* Effect.fail(new Error("Background server version does not match this client"))
-  return yield* Service.ensure(options)
+  return yield* ensure(options)
 })
 
 function connectError(endpoint: Endpoint, cause: unknown) {

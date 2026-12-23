@@ -93,7 +93,7 @@ export type Result =
       /** Whether the old release answered again after the rollback. */
       readonly restored: boolean
     }
-  /** Rolled back not even: the database `from` left could not be put back, so no service runs. `next` says how to go on. */
+  /** Not even rolled back: the database `from` left could not be put back, so no service runs. `next` says how to go on. */
   | {
       readonly type: "stopped"
       readonly from: string
@@ -116,9 +116,10 @@ export const foldLeft = Effect.fn("upgrade.switch.fold-left")(function* (target:
 })
 
 /**
- * How to go on when `version` was left and may not start: its copy of the database is whole but not in place, and the
- * live database may have been changed by the release `current` names since. Undefined when it may start. True after a
- * switch that could not put the copy back, and after one that was cut off once the next release had started.
+ * What to tell the person when `version` was left and may not start, a line for each command: its copy of the database
+ * is whole but not in place, and the live database may have been changed by the release `current` names since. Undefined
+ * when it may start. Given after a switch that could not put the copy back, whose next release is then marked bad, and
+ * after one that was cut off once the next release had started.
  */
 export const left = Effect.fn("upgrade.switch.left")(function* (
   target: Pick<Target, "layout" | "database">,
@@ -127,20 +128,32 @@ export const left = Effect.fn("upgrade.switch.left")(function* (
   const fs = yield* FileSystem.FileSystem
   const current = yield* ReleaseLayout.current(target.layout)
   if (current === undefined || current === version) return undefined
-  const partial = `${copyOf(target, version)}.partial`
-  if (!(yield* fs.exists(partial))) return undefined
-  return next(target, { from: version, to: current, copy: partial })
+  const copy = copyOf(target, version)
+  const failed = (yield* ReleaseLayout.bad(target.layout))[current]
+  const partial = yield* fs.exists(`${copy}.partial`)
+  if (!partial && !(failed && (yield* fs.exists(copy)))) return undefined
+  // The commands first: a small screen may show only the beginning.
+  return [
+    `${Product.name} ${version} does not start: ${current} may have changed its database.`,
+    `To go back to ${version}${failed ? ", once the cause below is gone" : ""}, run:\n${goBack(target, version)}`,
+    `To go on with ${current} instead, run:\n${goOn}`,
+    ...(failed ? [`Why the switch to ${current} stopped: ${failed.reason}`] : []),
+    `The database is ${target.database}. What ${version} left is in ${partial ? `${copy}.partial` : copy}.`,
+  ].join("\n\n")
 })
 
-// The command names the old release's own binary: `openforge` is the new one, which may not run at all.
+// The old release's own binary: `openforge` is the new one, which may not run at all.
+const goBack = (target: Pick<Target, "layout">, version: string) =>
+  `${ReleaseLayout.binary(target.layout, version)} upgrade ${version} --restore-database`
+const goOn = `${Product.binary} service start`
+
 const next = (
   target: Pick<Target, "layout" | "database">,
   input: { readonly from: string; readonly to: string; readonly copy: string },
 ) =>
   `${Product.name} ${input.from} does not start on ${target.database}, which ${input.to} may have changed. ` +
   `What ${input.from} left is in ${input.copy}. To go back to it: ` +
-  `"${ReleaseLayout.binary(target.layout, input.from)} upgrade ${input.from} --restore-database". ` +
-  `To go on with ${input.to} instead: "${Product.binary} service start"`
+  `"${goBack(target, input.from)}". To go on with ${input.to} instead: "${goOn}"`
 
 /** Holds the switch lock until the scope closes. */
 const locked = Effect.fnUntraced(function* (target: Target) {
@@ -287,12 +300,16 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
           // Only a release whose own service failed is remembered as bad; a full disk is not its fault. An automatic
           // update that failed is remembered either way, before the old release starts again: that service tells
           // the TUIs that reconnect to it.
-          if (progress.starting || input.automatic)
-            yield* ReleaseLayout.markBad(target.layout, input.to, {
+          const markBad = (reason: string) =>
+            ReleaseLayout.markBad(target.layout, input.to, {
               reason,
               log: target.log,
               ...(input.automatic ? { automatic: true } : {}),
-            })
+            }).pipe(
+              // On a full disk above all: the way back matters more than the mark.
+              Effect.catch((error) => log(`could not mark ${input.to} as bad: ${errorMessage(error)}`)),
+            )
+          if (progress.starting || input.automatic) yield* markBad(reason)
           const copy = copyOf(target, input.from)
           // Before the new service started, only a database that took another's place changed, and its copy is folded.
           if (progress.copied && (progress.starting || progress.folded)) {
@@ -307,6 +324,9 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
                 copy: (yield* fs.exists(copy)) ? copy : `${copy}.partial`,
               })
               yield* log(`not rolled back, no service runs: ${failure}. ${steps}`)
+              // For `left`: this release was left, whatever got done before the failure, and why.
+              yield* ReleaseLayout.point(target.layout, input.to).pipe(Effect.ignore)
+              yield* markBad(`${reason}; ${failure}`)
               return {
                 type: "stopped" as const,
                 from: input.from,

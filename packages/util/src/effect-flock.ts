@@ -75,6 +75,7 @@ export namespace EffectFlock {
       pid: Schema.Number,
       hostname: Schema.String,
       started: Schema.optional(Schema.String),
+      space: Schema.optional(Schema.String),
       createdAt: Schema.String,
     }),
   )
@@ -168,6 +169,8 @@ export namespace EffectFlock {
         metaPath: string,
         staleMs: number,
       ) {
+        // openforge: a lock whose owner has certainly ended is stale at once, however new its heartbeat.
+        if (yield* Effect.promise(() => LockOwner.dead(metaPath))) return true
         const now = wall()
         // openforge: a lock whose owner lives is never stale, however old its heartbeat.
         const abandoned = Effect.promise(() => LockOwner.alive(metaPath)).pipe(Effect.map((alive) => !alive))

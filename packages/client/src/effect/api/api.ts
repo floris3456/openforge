@@ -1411,6 +1411,22 @@ export type ExperimentalSessionLogOutput =
           readonly id: Event.ID
           readonly created: number
           readonly metadata?: { readonly [x: string]: unknown } | undefined
+          readonly type: "session.compaction.writing"
+          readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
+          readonly location?:
+            | { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
+            | undefined
+          readonly data: {
+            readonly sessionID: Session.ID
+            readonly model?: Model.Ref | undefined
+            readonly writer?: SessionMessage.CompactionWriter | undefined
+            readonly after?: SessionMessage.CompactionAfter | undefined
+          }
+        }
+      | {
+          readonly id: Event.ID
+          readonly created: number
+          readonly metadata?: { readonly [x: string]: unknown } | undefined
           readonly type: "session.compaction.ended"
           readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
           readonly location?:
@@ -1423,6 +1439,7 @@ export type ExperimentalSessionLogOutput =
             readonly native?: SessionMessage.Native | undefined
             readonly text: string
             readonly writer?: SessionMessage.CompactionWriter | undefined
+            readonly size?: SessionMessage.CompactionSize | undefined
             readonly cost?: Money.USD | undefined
             readonly tokens?:
               | {
@@ -2256,6 +2273,7 @@ export type EventSubscribeInput = {
         | "session.tool.failed"
         | "session.retry.scheduled"
         | "session.compaction.started"
+        | "session.compaction.writing"
         | "session.compaction.delta"
         | "session.compaction.ended"
         | "session.compaction.failed"

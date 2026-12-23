@@ -44,7 +44,8 @@ export class RunTimerRenderable extends Renderable {
   private _end: number | undefined
   private _fg: RGBA
   private _now: () => number
-  private columns = 0
+  /** The time as the node was laid out for it. */
+  private text = ""
 
   constructor(ctx: RenderContext, options: RunTimerOptions = {}) {
     super(ctx, { flexShrink: 0, ...options })
@@ -52,7 +53,7 @@ export class RunTimerRenderable extends Renderable {
     this._start = options.start ?? this._now()
     this._end = options.end
     this._fg = parseColor(options.fg ?? RGBA.defaultForeground())
-    this.setMeasureProvider(() => ({ width: this.columns, height: 1 }))
+    this.setMeasureProvider(() => ({ width: this.text.length, height: 1 }))
     this.refresh()
   }
 
@@ -84,11 +85,9 @@ export class RunTimerRenderable extends Renderable {
 
   private refresh() {
     const elapsed = this.elapsed
-    const columns = runTime(elapsed).length
-    if (columns !== this.columns) {
-      this.columns = columns
-      this.invalidateIntrinsicSize()
-    }
+    const columns = this.text.length
+    this.text = runTime(elapsed)
+    if (this.text.length !== columns) this.invalidateIntrinsicSize()
     // Twice a second past the minute: a tick can come early or late, and at one a second some seconds would never show.
     this.animationFps = this._end !== undefined ? undefined : elapsed < MINUTE ? 10 : 2
     this.requestRender()
@@ -99,7 +98,9 @@ export class RunTimerRenderable extends Renderable {
   }
 
   protected override renderSelf(buffer: OptimizedBuffer) {
-    buffer.drawText(runTime(this.elapsed), this.screenX, this.screenY, this._fg)
+    const text = runTime(this.elapsed)
+    // `10.0s` waits for its fifth cell, which the next tick makes: here it would draw over what follows.
+    buffer.drawText(text.length === this.text.length ? text : this.text, this.screenX, this.screenY, this._fg)
   }
 }
 

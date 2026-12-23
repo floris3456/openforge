@@ -60,6 +60,8 @@ import { testEffect } from "./lib/effect"
 let requests: LLMRequest[] = []
 /** Runs before a request's response streams; tests hold it back to keep a background summary in flight. */
 let beforeResponse: Effect.Effect<void> = Effect.void
+/** What the next requests answer, before the ordinary summary. */
+let replies: string[] = []
 let reject: ((request: LLMRequest) => boolean) | undefined
 const model = LanguageModel.make({
   id: "summary-model",
@@ -90,7 +92,7 @@ const client = Layer.mock(LLMClient.Service)({
       Stream.drain,
       Stream.concat(
         Stream.make(
-          LLMEvent.textDelta({ id: "summary", text: "## Objective\n- manual summary" }),
+          LLMEvent.textDelta({ id: "summary", text: replies.shift() ?? "## Objective\n- manual summary" }),
           LLMEvent.stepFinish({
             index: 0,
             reason: { normalized: "stop" },
@@ -1081,8 +1083,34 @@ it.effect("manual compaction summarizes short context instead of no-op", () =>
         .pipe(Effect.orDie),
     ).toEqual([
       { type: Bus.versionedType(SessionEvent.Compaction.Started.type, 1) },
+      { type: Bus.versionedType(SessionEvent.Compaction.Writing.type, 1) },
       { type: Bus.versionedType(SessionEvent.UsageRecorded.type, 1) },
       { type: Bus.versionedType(SessionEvent.Compaction.Ended.type, 1) },
+    ])
+  }),
+)
+
+it.effect("a reply without the template makes way for the next one: the running summary starts again", () =>
+  Effect.gen(function* () {
+    requests = []
+    replies = ["Here is what we did."]
+    const bus = yield* Bus.Service
+    const session = yield* insertSession(Session.ID.make("ses_summary_again"))
+    const said = yield* bus.subscribe([SessionEvent.Compaction.Writing, SessionEvent.Compaction.Delta]).pipe(
+      Stream.map((event) => ("text" in event.data ? event.data.text : "writing")),
+      Stream.take(4),
+      Stream.runCollect,
+      Effect.forkChild({ startImmediately: true }),
+    )
+    expect(
+      yield* compactManually(session, precomputeHistory().near, SessionMessage.ID.make("msg_summary_again")),
+    ).toEqual({ status: "completed" })
+    expect(requests).toHaveLength(2)
+    expect(yield* Fiber.join(said)).toEqual([
+      "writing",
+      "Here is what we did.",
+      "writing",
+      "## Objective\n- manual summary",
     ])
   }),
 )
@@ -1388,6 +1416,7 @@ it.effect("compaction hooks can supply the summary instead of the model", () =>
         .pipe(Effect.orDie),
     ).toEqual([
       { type: Bus.versionedType(SessionEvent.Compaction.Started.type, 1) },
+      { type: Bus.versionedType(SessionEvent.Compaction.Writing.type, 1) },
       { type: Bus.versionedType(SessionEvent.Compaction.Ended.type, 1) },
     ])
   }),
@@ -1716,6 +1745,7 @@ it.effect("automatic compaction swaps in the background summary without another 
       [
         Bus.versionedType(SessionEvent.UsageRecorded.type, 1),
         Bus.versionedType(SessionEvent.Compaction.Started.type, 1),
+        Bus.versionedType(SessionEvent.Compaction.Writing.type, 1),
         Bus.versionedType(SessionEvent.Compaction.Ended.type, 1),
       ].toSorted(),
     )

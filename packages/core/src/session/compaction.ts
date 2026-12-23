@@ -33,6 +33,7 @@ import { Model } from "../model.js"
 import { PacerAnswers } from "../pacer/answers.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerSummaries } from "../pacer/summaries.js"
+import { PacerSummaryStream } from "../pacer/summary-stream.js"
 import { Skill } from "../skill.js"
 import { State } from "../state.js"
 import { Token } from "../util/token.js"
@@ -512,11 +513,12 @@ export const layer = Layer.effect(
         if (held && !usable) yield* Fiber.interrupt(held.fiber)
         const says = (model: Model.Ref, writer: SessionMessage.CompactionWriter | undefined) =>
           announce(context.session.id, { model, writer, after })
-        if (pacer?.by === "cliproxypacer")
-          yield* says(onPacer(model).model.ref, {
-            by: "cliproxypacer",
-            ...(trigger.reason === "cold" ? { cold: true } : {}),
-          })
+        const asked: Writing = {
+          model: onPacer(model).model.ref,
+          writer: { by: "cliproxypacer", ...(trigger.reason === "cold" ? { cold: true } : {}) },
+          after,
+        }
+        if (pacer?.by === "cliproxypacer") yield* announce(context.session.id, asked)
         else yield* says(usable ? usable.writer : model.context.model.ref, pacer)
         const swapped = usable ? yield* usePrecomputed(selected, usable, budget, native) : undefined
         if (usable && !swapped) yield* says(model.context.model.ref, pacer)
@@ -530,7 +532,7 @@ export const layer = Layer.effect(
           compaction.pipe(Effect.map((result): Result => ({ ...result, writer })))
         const written =
           pacer?.by === "cliproxypacer"
-            ? writeOnPacer({ ...trigger, context: onPacer(model) }, budget, settings.keep).pipe(
+            ? writeOnPacer({ ...trigger, context: onPacer(model) }, budget, settings.keep, asked).pipe(
                 Effect.catch((failure) => {
                   if (!("fallback" in failure)) return Effect.fail(failure)
                   const writer = { by: "openforge" as const, fallback: failure.fallback }
@@ -600,7 +602,8 @@ export const layer = Layer.effect(
      * with the request the chat's next step would send on `trigger.context`'s model, up to the recent messages kept by
      * `keep` and to no message that no request carried (a prefix of the step's, so its cache still reads), with a
      * summary's headers (`X-Pacer-Session`, its parent, `X-Pacer-Kind: compaction`), in the Responses format
-     * (`PacerSummaries.responses`). The answer's summary is kept as openforge's own, those recent messages beside it, so
+     * (`PacerSummaries.responses`). A server that can gives it as events while it is written (`PacerSummaryStream`):
+     * each try's writer and model, and its text, show as they come. The answer's summary is kept as openforge's own, those recent messages beside it, so
      * they go out once, not also in CLIProxyPacer's list of the user's messages; its compaction item is dropped. A
      * failure with `fallback` (a refusal, a failed request, no readable summary, no answer within
      * `PacerSummaries.WAIT`) leaves the summary to openforge.
@@ -609,16 +612,46 @@ export const layer = Layer.effect(
       trigger: Trigger,
       budget: number,
       keep: number,
+      said: Writing,
     ): Effect.fn.Return<Result, Failure | { readonly fallback: string }> {
       const context = trigger.context
+      const sessionID = context.session.id
+      const refOf = (id: string) => Model.Ref.make({ id: Model.ID.make(id), providerID: context.model.ref.providerID })
       const split = splitConversation(context.messages, keep)
       if (split === undefined) return yield* Effect.fail(NOTHING_TO_COMPACT)
       const prepared = yield* prepare(context, split.sent, budget)
       // A compaction hook that supplies the summary itself writes it, as for any chat.
       if (prepared.event.result)
         return { ...(yield* fromHook(context, prepared.event.result)), writer: { by: "openforge" } } satisfies Result
-      const seen: { header?: string } = {}
-      const http = PacerSummaries.capture(prepared.options.http, (value) => (seen.header = value))
+      const seen: { header?: PacerSummaries.Header } = {}
+      const http = PacerSummaries.capture(
+        prepared.options.http,
+        (header) => (seen.header = header),
+        (event) =>
+          Effect.suspend(() => {
+            const current = writing.get(sessionID)
+            if (event.type === "compaction.delta") {
+              if (current) current.text = true
+              return bus.publish(SessionEvent.Compaction.Delta, { sessionID, text: event.text })
+            }
+            const by = event.writer === "provider" ? "provider" : "cliproxypacer"
+            const cold = trigger.reason === "cold" || event.cold === true
+            const model = sameRef(refOf(event.model), context.model.ref) ? context.model.ref : refOf(event.model)
+            const after = event.after
+              ? { model: refOf(event.after.model), reason: PacerSummaryStream.reason(event.after.reason) }
+              : said.after
+            // The first try is mostly the one already said, when the request went out.
+            if (
+              !event.after &&
+              current?.said.writer?.by === by &&
+              (current.said.writer.cold === true) === cold &&
+              current.said.model &&
+              sameRef(current.said.model, model)
+            )
+              return Effect.void
+            return announce(sessionID, { model, writer: { by, ...(cold ? { cold } : {}) }, after })
+          }),
+      )
       const answer = yield* llm
         .compact(PacerSummaries.responses(withoutTail(prepared.request, split.keepID)), { mechanism: "endpoint", http })
         .pipe(
@@ -628,22 +661,25 @@ export const layer = Layer.effect(
           }),
           Effect.mapError((failure) => ({ fallback: PacerSummaries.fallback(failure) })),
         )
-      const header = PacerSummaries.header(seen.header)
-      const ref = header?.model
-        ? Model.Ref.make({ id: Model.ID.make(header.model), providerID: context.model.ref.providerID })
-        : context.model.ref
+      const header = seen.header
+      const ref = header?.model ? refOf(header.model) : context.model.ref
       const wrote = sameRef(ref, context.model.ref) ? context.model : yield* resolveModel(context, ref)
       yield* spend(context.session.id, answer.usage && SessionUsage.record(answer.usage, (wrote ?? context.model).cost))
       const text = PacerSummaries.summaryOf(answer.replacement)
       if (text === undefined) return yield* Effect.fail({ fallback: PacerSummaries.fallback("unreadable") })
-      const size = PacerSummaries.sizeOf(text, answer.usage)
+      const provider = header?.writer === "provider"
+      const size = header?.tokens
+        ? PacerSummaries.sizeFrom(header.tokens, answer.usage)
+        : provider
+          ? undefined
+          : PacerSummaries.sizeOf(text, answer.usage)
       // A cold ask is cold whatever the header says: openforge sends the pick, so CLIProxyPacer answers `warm` on it.
       const cold = trigger.reason === "cold" || header?.cold
       return {
         text,
         ...(split.keepID ? { metadata: { keepID: split.keepID, ...split.metadata } } : {}),
         writer: {
-          by: "cliproxypacer",
+          by: provider ? "provider" : "cliproxypacer",
           ...(cold !== undefined ? { cold } : {}),
           ...(header?.userMessages !== undefined ? { userMessages: header.userMessages } : {}),
         },

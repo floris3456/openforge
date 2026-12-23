@@ -1212,8 +1212,10 @@ type StepResult = readonly [ParserState, ReadonlyArray<LLMEvent>]
 const NO_EVENTS: StepResult["1"] = []
 
 const onMessageStart = (state: ParserState, event: AnthropicEvent): StepResult => {
-  const usage = mapUsage(event.message?.usage, state.providerMetadataKey)
-  return [usage ? { ...state, usage: mergeUsage(state.usage, usage, state.providerMetadataKey) } : state, NO_EVENTS]
+  const told = mapUsage(event.message?.usage, state.providerMetadataKey)
+  if (!told) return [state, NO_EVENTS]
+  const usage = mergeUsage(state.usage, told, state.providerMetadataKey)
+  return [{ ...state, usage, lifecycle: { ...state.lifecycle, usage } }, NO_EVENTS]
 }
 
 const onContentBlockStart = (

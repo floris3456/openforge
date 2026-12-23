@@ -152,6 +152,8 @@ export class CompactionCheckpointResponse extends Schema.Class<CompactionCheckpo
 export const StepStart = Schema.Struct({
   type: Schema.tag("step-start"),
   index: Schema.Number,
+  /** The usage told before the first output, mostly the prompt's. `step-finish` replaces it, unless the step breaks off. */
+  usage: Schema.optional(Usage),
 }).annotate({ identifier: "LLM.Event.StepStart" })
 export type StepStart = Schema.Schema.Type<typeof StepStart>
 
@@ -346,7 +348,11 @@ const toolCallID = (value: ToolCallID | string) => ToolCallID.make(value)
  */
 export const LLMEvent = Object.assign(llmEventTagged, {
   compaction: CompactionPart.make,
-  stepStart: StepStart.make,
+  stepStart: (input: WithUsage<StepStart>) =>
+    StepStart.make({
+      ...input,
+      usage: input.usage === undefined ? undefined : Usage.from(input.usage),
+    }),
   textStart: (input: WithID<TextStart, ContentBlockID>) => TextStart.make({ ...input, id: contentBlockID(input.id) }),
   textDelta: (input: WithID<TextDelta, ContentBlockID>) => TextDelta.make({ ...input, id: contentBlockID(input.id) }),
   textEnd: (input: WithID<TextEnd, ContentBlockID>) => TextEnd.make({ ...input, id: contentBlockID(input.id) }),

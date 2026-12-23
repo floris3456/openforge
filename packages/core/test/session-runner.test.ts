@@ -271,6 +271,8 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
   return {
     currentModel: model,
     compaction,
+    /** What the current model costs; free unless a test sets it. */
+    cost: [] as Model.Info["cost"],
     modelResolveHook: resolvesModel,
     /** Model IDs a session cannot use: resolving one fails as unavailable. */
     unavailableModels: new Set<string>(),
@@ -412,7 +414,7 @@ const layer = Layer.unwrap(
             const selected = session.model?.id === "replacement" ? replacementModel : state.currentModel
             return SessionRunnerModel.resolved(selected, {
               capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
-              cost: [],
+              cost: state.cost,
               limit: modelLimits.get(String(selected.id)) ?? defaultModelLimit,
               variant: session.model?.variant,
               compaction: state.compaction,
@@ -7555,6 +7557,82 @@ describe("SessionRunnerLLM", () => {
       tokens: { input: 8, output: 2, reasoning: 1, cache: { read: 0, write: 0 } },
     })
     expect(yield* recordedEventTypes(sessionID)).not.toContain("session.step.ended.1")
+  })
+
+  // Anthropic tells what the prompt cost before the first output, and an answer that breaks off is billed for it.
+  const promptUsage = {
+    inputTokens: 1_002,
+    outputTokens: 4,
+    nonCachedInputTokens: 2,
+    cacheReadInputTokens: 900,
+    cacheWriteInputTokens: 100,
+  }
+  const promptTokens = { input: 2, output: 4, reasoning: 0, cache: { read: 900, write: 100 } }
+  const promptPrice = {
+    input: Money.USDPerMillionTokens.make(1_000),
+    output: Money.USDPerMillionTokens.make(1_000),
+    cache: { read: Money.USDPerMillionTokens.make(1_000), write: Money.USDPerMillionTokens.make(10_000) },
+  }
+  const promptCost = expect.closeTo(1.906, 9)
+  const cutOff = (id: string) => [
+    LLMEvent.stepStart({ index: 0, usage: promptUsage }),
+    LLMEvent.textStart({ id }),
+    LLMEvent.textDelta({ id, text: "Partial" }),
+  ]
+
+  scenario("records what a step used before its answer failed, beside the retry's own", function* (s) {
+    s.cost = [promptPrice]
+    yield* s.admit("Fail after the prompt was read")
+    yield* s.llm.push(
+      TestLLM.failAfter(
+        new AIError({ reason: new UnknownProviderError({ message: "unexpected EOF" }) }),
+        ...cutOff("usage-before-failure"),
+      ),
+      TestLLM.complete(
+        { reason: { normalized: "stop" }, usage: { inputTokens: 100, nonCachedInputTokens: 100 } },
+        LLMEvent.textStart({ id: "usage-after-failure" }),
+        LLMEvent.textDelta({ id: "usage-after-failure", text: "Recovered" }),
+      ),
+    )
+
+    const scheduled = yield* subscribeRetries(s)
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    yield* Queue.take(scheduled)
+    yield* TestClock.adjust("2400 millis")
+    yield* Fiber.join(run)
+
+    expect(yield* s.context).toMatchObject([
+      { type: "user" },
+      { type: "assistant", finish: "error", cost: promptCost, tokens: promptTokens },
+      { type: "assistant", finish: "stop", cost: expect.closeTo(0.1, 9) },
+    ])
+    expect(yield* s.session.get(sessionID)).toMatchObject({
+      cost: expect.closeTo(2.006, 9),
+      tokens: { ...promptTokens, input: 102 },
+    })
+  })
+
+  scenario("records what a step used before it was stopped", function* (s) {
+    s.cost = [promptPrice]
+    const streamed = yield* Deferred.make<void>()
+    yield* s.admit("Stop after the prompt was read")
+    yield* s.llm.push(
+      Stream.concat(
+        Stream.fromIterable(cutOff("usage-before-stop")),
+        Stream.fromEffect(Deferred.succeed(streamed, undefined)).pipe(Stream.flatMap(() => Stream.never)),
+      ),
+    )
+
+    const runner = yield* SessionRunner.Service
+    const fiber = yield* runner.drain({ sessionID, at: { _tag: "Fresh", forced: true } }).pipe(Effect.forkChild)
+    yield* Deferred.await(streamed)
+    yield* Fiber.interrupt(fiber)
+
+    expect(yield* s.context).toMatchObject([
+      { type: "user" },
+      { type: "assistant", finish: "error", error: { type: "aborted" }, cost: promptCost, tokens: promptTokens },
+    ])
+    expect(yield* s.session.get(sessionID)).toMatchObject({ cost: promptCost, tokens: promptTokens })
   })
 
   scenario("settles a local tool before one content-filter step failure", function* (s) {

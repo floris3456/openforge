@@ -2,6 +2,8 @@ import { LLMEvent, type FinishReasonDetails, type ProviderMetadata, type Usage }
 
 export interface State {
   readonly stepStarted: boolean
+  /** What the provider told of the usage before the first output; `step-start` carries it. */
+  readonly usage?: Usage
   readonly text: ReadonlySet<string>
   readonly reasoning: ReadonlySet<string>
 }
@@ -10,7 +12,7 @@ export const initial = (): State => ({ stepStarted: false, text: new Set(), reas
 
 export const stepStart = (state: State, events: LLMEvent[]): State => {
   if (state.stepStarted) return state
-  events.push(LLMEvent.stepStart({ index: 0 }))
+  events.push(LLMEvent.stepStart({ index: 0, usage: state.usage }))
   return { ...state, stepStarted: true }
 }
 

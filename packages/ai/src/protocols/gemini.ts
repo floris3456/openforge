@@ -637,6 +637,10 @@ const step = (state: ParserState, event: GeminiEvent | NextRequest) => {
     ...state,
     promptFeedback: event.promptFeedback ?? state.promptFeedback,
     usage: event.usageMetadata ?? state.usage,
+    lifecycle:
+      event.usageMetadata && !state.lifecycle.stepStarted
+        ? { ...state.lifecycle, usage: mapUsage(event.usageMetadata, state.providerMetadataKey) }
+        : state.lifecycle,
     finishReason: finishReason ?? state.finishReason,
   }
   if (finishReason && mapFinishReason(finishReason, state.hasToolCalls) === "error")

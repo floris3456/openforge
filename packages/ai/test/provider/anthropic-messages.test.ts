@@ -1,10 +1,11 @@
 import { describe, expect } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Stream } from "effect"
 import { HttpClientRequest } from "effect/http"
 import {
   ai,
   AIError,
   CacheHint,
+  type LLMEvent,
   type LLMRequest,
   Media,
   Message,
@@ -1946,6 +1947,12 @@ describe("Anthropic Messages route", () => {
         { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 1 } },
         { type: "message_stop" },
       )
+      const promptUsage = new Usage({
+        inputTokens: 5,
+        nonCachedInputTokens: 5,
+        totalTokens: 5,
+        providerMetadata: { anthropic: { input_tokens: 5 } },
+      })
       const response = yield* LLMClient.generate({
         ...request,
         tools: [ToolDefinition.make({ name: "lookup", description: "Lookup data", inputSchema: { type: "object" } })],
@@ -1971,7 +1978,7 @@ describe("Anthropic Messages route", () => {
         },
       ])
       expect(response.events).toEqual([
-        { type: "step-start", index: 0 },
+        { type: "step-start", index: 0, usage: promptUsage },
         { type: "tool-input-start", id: "call_1", name: "lookup" },
         { type: "tool-input-delta", id: "call_1", name: "lookup", text: '{"query"', input: {} },
         {
@@ -2133,6 +2140,52 @@ describe("Anthropic Messages route", () => {
 
       expect(error).toBeInstanceOf(AIError)
       expect(error.message).toContain("Invalid JSON input for anthropic-messages tool call web_search")
+    }),
+  )
+
+  it.effect("tells what the prompt used when the answer breaks off after its first output", () =>
+    Effect.gen(function* () {
+      const events: LLMEvent[] = []
+      const error = yield* LLMClient.stream(request).pipe(
+        Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+        Effect.provide(
+          fixedResponse(
+            sseEvents(
+              {
+                type: "message_start",
+                message: {
+                  usage: {
+                    input_tokens: 2,
+                    cache_read_input_tokens: 900,
+                    cache_creation_input_tokens: 100,
+                    output_tokens: 4,
+                  },
+                },
+              },
+              { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+              { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Partial" } },
+              { type: "error", error: { type: "api_error", message: "unexpected EOF" } },
+            ),
+          ),
+        ),
+        Effect.flip,
+      )
+
+      expect(error).toMatchObject({ message: "api_error: unexpected EOF" })
+      expect(events).toMatchObject([
+        {
+          type: "step-start",
+          usage: {
+            inputTokens: 1002,
+            outputTokens: 4,
+            nonCachedInputTokens: 2,
+            cacheReadInputTokens: 900,
+            cacheWriteInputTokens: 100,
+          },
+        },
+        { type: "text-start" },
+        { type: "text-delta", text: "Partial" },
+      ])
     }),
   )
 

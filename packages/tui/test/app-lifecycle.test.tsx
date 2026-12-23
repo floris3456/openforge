@@ -634,7 +634,8 @@ test.each([80, 120])("completes custom Markdown and ordinary fences in a session
               agent: session.agent,
               model: session.model,
               time: { created: 2 },
-              content: [{ type: "text", text: initial }],
+              // A page holds a text once it is whole, and an empty one while it is written.
+              content: [{ type: "text", text: "" }],
             },
             {
               id: "msg_compaction",
@@ -655,6 +656,13 @@ test.each([80, 120])("completes custom Markdown and ordinary fences in a session
         return json({ data: [] })
       return undefined
     },
+  })
+  await waitForHighlightedFrame(setup, (frame) => frame.includes("y\u00b2"))
+  setup.events.emit({
+    id: "evt_markdown_text",
+    created: 3,
+    type: "session.text.delta",
+    data: { sessionID: session.id, assistantMessageID: "msg_markdown", ordinal: 0, delta: initial },
   })
   const streaming = await waitForHighlightedFrame(
     setup,

@@ -1033,6 +1033,49 @@ describe("SessionProjector", () => {
     }),
   )
 
+  // openforge (workspace task j0taphhk2bt3): the client takes a text that a page holds as whole, and drops its pieces that
+  // come after (`reread.ts`), so no page may hold a part of one.
+  for (const [rows, flags] of [
+    ["part rows", partRows],
+    ["inline parts", partRowsOff],
+  ] as const)
+    it.effect(`a page holds nothing of a text, a thought or a call's input until it is whole (${rows})`, () =>
+      Effect.gen(function* () {
+        yield* seedSession()
+        const bus = yield* Bus.Service
+        const store = yield* SessionStore.Service
+        const at = { sessionID, assistantMessageID: SessionMessage.ID.make("msg_written") }
+        const call = { ...at, id: "call_written" }
+        const held = (read: "messages" | "messagesWithRefs") =>
+          Effect.map(store[read]({ sessionID }), ([message]) =>
+            message?.type === "assistant"
+              ? message.content.map((part) =>
+                  part.type !== "tool" ? part.text : part.state.status === "streaming" && part.state.input,
+                )
+              : [],
+          )
+        const holds = Effect.fnUntraced(function* (...texts: string[]) {
+          expect(yield* held("messages")).toEqual(texts)
+          expect(yield* held("messagesWithRefs")).toEqual(texts)
+        })
+        yield* bus.publish(SessionEvent.Step.Started, { ...at, agent: build, model, started: 0 })
+
+        yield* bus.publish(SessionEvent.Reasoning.Started, { ...at, ordinal: 0 })
+        yield* bus.publish(SessionEvent.Reasoning.Delta, { ...at, ordinal: 0, delta: "Hm" })
+        yield* holds("")
+        yield* bus.publish(SessionEvent.Reasoning.Ended, { ...at, ordinal: 0, text: "Hm." })
+        yield* bus.publish(SessionEvent.Text.Started, { ...at, ordinal: 0 })
+        yield* bus.publish(SessionEvent.Text.Delta, { ...at, ordinal: 0, delta: "Half" })
+        yield* holds("Hm.", "")
+        yield* bus.publish(SessionEvent.Text.Ended, { ...at, ordinal: 0, text: "Half and half" })
+        yield* bus.publish(SessionEvent.Tool.Input.Started, { ...call, name: "read" })
+        yield* bus.publish(SessionEvent.Tool.Input.Delta, { ...call, delta: '{"pa' })
+        yield* holds("Hm.", "Half and half", "")
+        yield* bus.publish(SessionEvent.Tool.Input.Ended, { ...call, text: '{"path":"a"}' })
+        yield* holds("Hm.", "Half and half", '{"path":"a"}')
+      }).pipe(Effect.provide(flags)),
+    )
+
   it.effect("bumps session time_updated on step lifecycle events", () =>
     Effect.gen(function* () {
       const db = yield* seedSession({ time_created: 0, time_updated: 0 })

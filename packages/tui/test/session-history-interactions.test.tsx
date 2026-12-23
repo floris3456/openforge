@@ -43,7 +43,10 @@ test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
       time: { created: 0, updated: 0 },
     }
     const other = { ...session, id: "ses_history_other", title: "Other session" }
+    const streams = mode.startsWith("stream")
     const id = (turn: number, role: number) => `msg_${String(turn).padStart(6, "0")}_${role}`
+    // A page holds a text once it is whole, and an empty one while it is written: its pieces come only as events.
+    const written = (turn: number) => streams && turn === 59
     const messages: SessionMessageInfo[] = Array.from({ length: 60 }, (_, turn) => [
       { type: "user" as const, id: id(turn, 0), text: `History prompt ${turn}`, time: { created: turn * 10 } },
       {
@@ -51,8 +54,8 @@ test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
         id: id(turn, 1),
         agent: "build",
         model: { providerID: "fixture", id: "fixture" },
-        finish: "stop" as const,
-        time: { created: turn * 10 + 1, completed: turn * 10 + 2 },
+        ...(written(turn) ? {} : { finish: "stop" as const }),
+        time: { created: turn * 10 + 1, ...(written(turn) ? {} : { completed: turn * 10 + 2 }) },
         content:
           ["group-boundary", "merged-boundary", "disclosure"].includes(mode) && turn >= 30 && turn <= 40
             ? [
@@ -62,7 +65,10 @@ test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
                   time: { created: turn * 10 + 1, completed: turn * 10 + 2 },
                 },
               ]
-            : [{ type: "text" as const, text: `History answer ${turn}` }],
+            : [
+                { type: "text" as const, text: `History answer ${turn}` },
+                ...(written(turn) ? [{ type: "text" as const, text: "" }] : []),
+              ],
       },
     ])
       .flat()
@@ -152,8 +158,8 @@ test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
         data: {
           sessionID: session.id,
           assistantMessageID: id(59, 1),
-          ordinal: 0,
-          delta: "\nSTREAM ONE\nSTREAM TWO\nSTREAM THREE\nSTREAM FOUR",
+          ordinal: 1,
+          delta: "STREAM ONE\nSTREAM TWO\nSTREAM THREE\nSTREAM FOUR",
         },
       })
     try {
@@ -296,6 +302,10 @@ test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
         expect(app.captureCharFrame()).not.toContain("Unable to connect")
         app.mockInput.pressKey("END")
         await waitForHighlightedFrame(app, (frame) => frame.includes("History answer 59"))
+      }
+      if (streams) {
+        app.mockInput.pressKey("END")
+        await waitForHighlightedFrame(app, (frame) => frame.includes("STREAM FOUR"))
       }
     } finally {
       release.resolve()

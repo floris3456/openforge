@@ -835,6 +835,24 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     await setup.frame((frame) => frame.includes("street-one.md"))
   })
 
+  // As Ctrl+Z leaves it, or a screen closed before its end: nothing is left to answer, so one Enter asks for the end.
+  test("a part all answered but not ended: Enter opens its end, said in the line of keys, and Enter ends it", async () => {
+    const made = await stepped()
+    const { setup, fake } = made
+    await using _ = setup
+    const passed = [text(1, "street-one.md"), text(2, "street-two.md")].map((one) => ({ ...one, verdict: "pass" as const }))
+    fake.review.reviews[FIRST] = step(FIRST, "Street cards", [round(2, passed)])
+    await look(made, { task: TASK })
+    const frame = await setup.frame((frame) => frame.includes("2 answered · 0 to go"))
+    expect(frame).toContain("end the review")
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Comment on the whole review") && frame.includes("passes it"))
+    expect(writes(fake)).toEqual([])
+    setup.app.mockInput.pressEnter()
+    await until(() => writes(fake).length === 1, 5_000, "the end")
+    expect(writes(fake)).toEqual([["POST", `${FIRST}/verdict`, { verdict: "pass", comment: "" }]])
+  })
+
   test("the last part ended goes on to the next review", async () => {
     const { setup, fake } = await stepped({ waiting: parts.slice(1) })
     await using _ = setup

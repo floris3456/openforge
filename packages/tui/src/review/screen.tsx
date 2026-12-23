@@ -359,11 +359,18 @@ export function DialogReview(props: {
     const all = items()
     const next = [...all.slice(index() + 1), ...all.slice(0, index() + 1)].find((one) => !answers[one.n]?.verdict)
     if (next) return setIndex(all.indexOf(next))
+    askEnd()
+  }
+
+  /** The end of the review: its comment is asked for, and Enter there ends it. */
+  const askEnd = () =>
     batch(() => {
       setEnding(true)
       setField("whole")
     })
-  }
+  /** Every item answered on a round not ended yet: Ctrl+Z took its end back, or the screen closed before it. */
+  const unended = () =>
+    round()?.verdict === undefined && !closed() && items().length > 0 && answered() === items().length
 
   /** Opens the comment of the item on show, or of the whole review at its end. */
   function openComment() {
@@ -1006,7 +1013,7 @@ export function DialogReview(props: {
       command("pageup", "Scroll up", () => scrollText(-1)),
       command("return", "End the review", () => {
         if (closed()) return follow()
-        if (ending() && answered() === items().length) setField("whole")
+        if (answered() === items().length && (ending() || unended())) askEnd()
       }),
       command("ctrl+z", "Undo", back),
       command("escape", "Back", escape),
@@ -1249,6 +1256,7 @@ export function DialogReview(props: {
         esc,
       ]
     return [
+      ...(unended() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
       { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
       { keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) },
       ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0

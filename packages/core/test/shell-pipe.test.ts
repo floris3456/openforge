@@ -103,7 +103,8 @@ describe.each(["bash", "zsh"] as const)("ShellPipe.wrap in %s", (shell) => {
         exit: ended.exitCode,
         signal: ended.signalCode,
         stdout: ended.stdout.toString(),
-        stderr: ended.stderr.toString(),
+        // Both sides of a pipe run at once, so what `set -x` tells of them comes in either order.
+        stderr: ended.stderr.toString().split("\n").toSorted(),
       }
     }
     const alone = run(command)

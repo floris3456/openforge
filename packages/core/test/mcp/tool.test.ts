@@ -231,4 +231,57 @@ describe("MCP tools", () => {
       ).toContain('MCP server "direct" is not connected or sends no events')
     }),
   )
+
+  it.live("listing every server's resources waits for one that is still starting, and leaves out one that fails", () =>
+    Effect.gen(function* () {
+      const [ready, late, broken] = yield* Effect.all([
+        serve({ era: "modern" }),
+        serve({ era: "modern" }),
+        serve({ era: "modern" }),
+      ])
+      const release = yield* Deferred.make<void>()
+      const held = Effect.runPromiseWith(yield* Effect.context())(Deferred.await(release))
+      late.intercept(() => held.then(() => undefined))
+      broken.intercept(() => held.then(() => new Response("Forbidden", { status: 403 })))
+      const asked: Permission.AssertInput[] = []
+      const permission = permissionLayer({ assert: (input) => Effect.sync(() => void asked.push(input)) })
+      const place = yield* (yield* world).open({
+        servers: { ready: remote(ready.url), late: remote(late.url), broken: remote(broken.url) },
+        permission,
+      })
+      yield* registerToolPlugin(McpResourceTools.Plugin).pipe(
+        Effect.provideService(Tool.Service, place.tools),
+        Effect.provideService(Mcp.Service, place.mcp),
+        Effect.provide(permission),
+      )
+      yield* place.settled("ready")
+      const listing = yield* executeTool(place.tools, {
+        sessionID: SESSION,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: "call_list",
+          name: "execute",
+          input: { code: "return await tools.openforge.list_mcp_resources({})" },
+        },
+      }).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* until(
+        "the listing to be allowed",
+        Effect.sync(() => asked.some((item) => item.action === "openforge_list_mcp_resources")),
+        Boolean,
+      )
+      expect([yield* place.status("late"), yield* place.status("broken")]).toEqual([
+        { status: "pending" },
+        { status: "pending" },
+      ])
+      yield* Deferred.succeed(release, undefined)
+
+      const listed = JSON.parse((yield* Fiber.join(listing)).output?.output)
+      expect(listed.resources).toEqual([
+        { server: "late", name: "Readme", uri: README.uri },
+        { server: "ready", name: "Readme", uri: README.uri },
+      ])
+      expect(yield* place.status("broken")).toMatchObject({ status: "failed" })
+    }),
+  )
 })

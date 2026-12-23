@@ -48,15 +48,18 @@ const OS =
         ? "Linux"
         : process.platform
 // The same for every request until the settings change, so the prompt cache holds.
-// What a command in the background needs (that nobody polls it, what wakes the chat) its result says when there is one.
-// That it can be stopped by its PID stands with the parameter: without it chats detach a server themselves.
-const description = (shell?: string, confinement: ShellWrap.Confinement = { type: "none" }) =>
+const description = (shell?: string, codeMode = false, confinement: ShellWrap.Confinement = { type: "none" }) =>
   [
     "Execute a shell command and return its output.",
     ...(shell ? [`Commands run on ${OS} using ${shell}.`] : []),
     "Quote file paths containing spaces or special characters.",
     "Prefer dedicated tools over shell commands when possible.",
     "When output is large, the full result is saved to a file and a truncated preview is returned.",
+    "Rely on automatic truncation unless filtering the output is more useful.",
+    "Commands still running after their timeout move to the background.",
+    "To stop a background command, kill the PID its result reports: that ends every process the command started.",
+    // Code Mode has no background parameter.
+    ...(codeMode ? [] : ["Background commands return immediately, and you will be notified when they complete."]),
     "The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
     ...sandboxDescription(confinement),
   ].join(" ")
@@ -98,7 +101,7 @@ export const Input = Schema.Struct({
   timeout: timeoutInput(DEFAULT_TIMEOUT_MS),
   background: Schema.optionalKey(Schema.Boolean).annotate({
     description:
-      "Run the command in the background, for dev servers and long builds: the call returns at once, and you are notified when the command completes. Needs no '&' at its end. The result names its PID: killing that ends all it started.",
+      "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes. DO NOT poll for completion.",
   }),
   sandbox: Schema.optionalKey(Schema.Boolean).annotate({
     description:
@@ -538,7 +541,7 @@ export const Plugin = {
             ? {
                 codemode: {
                   pinned: true,
-                  description: description(shellName),
+                  description: description(shellName, true),
                   input: CodeModeInput,
                 },
               }
@@ -746,7 +749,7 @@ export const Plugin = {
         const tool = event.tools[name]
         if (!tool) return
         const confinement = yield* shell.confinement(event.agent)
-        tool.description = description(ShellSelect.name(yield* compatibleShell), confinement)
+        tool.description = description(ShellSelect.name(yield* compatibleShell), false, confinement)
         // With no sandbox to leave, the model is not offered the way out.
         const properties = tool.input.properties
         if (

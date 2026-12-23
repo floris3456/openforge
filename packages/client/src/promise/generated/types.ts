@@ -981,7 +981,7 @@ export type ModelCost = {
   tier?: { type: "context"; size: number }
   input: MoneyUSDPerMillionTokens
   output: MoneyUSDPerMillionTokens
-  cache: { read: MoneyUSDPerMillionTokens; write: MoneyUSDPerMillionTokens }
+  cache: { read: MoneyUSDPerMillionTokens; write: MoneyUSDPerMillionTokens; write1h?: MoneyUSDPerMillionTokens }
 }
 
 export type GenerateVideoRunning = { id: GenerateVideoID; status: "running" }
@@ -3392,13 +3392,21 @@ export type ConfigEntry =
                       tier?: { type: "context"; size: number }
                       input: MoneyUSDPerMillionTokens
                       output: MoneyUSDPerMillionTokens
-                      cache?: { read?: MoneyUSDPerMillionTokens; write?: MoneyUSDPerMillionTokens }
+                      cache?: {
+                        read?: MoneyUSDPerMillionTokens
+                        write?: MoneyUSDPerMillionTokens
+                        write1h?: MoneyUSDPerMillionTokens
+                      }
                     }
                   | Array<{
                       tier?: { type: "context"; size: number }
                       input: MoneyUSDPerMillionTokens
                       output: MoneyUSDPerMillionTokens
-                      cache?: { read?: MoneyUSDPerMillionTokens; write?: MoneyUSDPerMillionTokens }
+                      cache?: {
+                        read?: MoneyUSDPerMillionTokens
+                        write?: MoneyUSDPerMillionTokens
+                        write1h?: MoneyUSDPerMillionTokens
+                      }
                     }>
                 disabled?: boolean
                 limit?: { context?: number; input?: number; output?: number }

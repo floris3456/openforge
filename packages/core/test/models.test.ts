@@ -450,17 +450,68 @@ describe("ModelsDev Service", () => {
         tier: { type: "context" as const, size: 200000 },
         input: price(4),
         output: price(15),
-        cache: { read: price(0.4), write: price(2.5) },
+        cache: { read: price(0.4), write: price(2.5), write1h: price(4) },
       }
       expect(acme?.models[0]?.cost).toEqual([
-        { input: price(2), output: price(10), cache: { read: price(0.2), write: price(2.5) } },
+        { input: price(2), output: price(10), cache: { read: price(0.2), write: price(2.5), write1h: price(4) } },
         tier,
       ])
       expect(acme?.models[1]?.cost).toEqual([
-        { input: price(4), output: price(20), cache: { read: price(0.4), write: price(5) } },
+        { input: price(4), output: price(20), cache: { read: price(0.4), write: price(5), write1h: price(8) } },
         tier,
       ])
       expect(acme?.models[1]?.body).toEqual({ service_tier: "priority" })
+    }),
+  )
+
+  it.effect("takes a cache write's price for an hour from the write prices that name it, in any order", () =>
+    Effect.gen(function* () {
+      const written = (id: string, write: unknown, tier?: unknown) => ({
+        [id]: sourceModel(id, {
+          cost: {
+            text: {
+              input: {
+                price: 2,
+                cache: { read: 0.2, write },
+                overrides:
+                  tier === undefined ? [] : [{ when: { context: { gt: 100 } }, price: 4, cache: { write: tier } }],
+              },
+              output: { price: 10 },
+            },
+          },
+        }),
+      })
+      const [acme] = yield* ModelsDev.decodeSnapshot(
+        JSON.stringify({
+          acme: {
+            ...fixture.acme,
+            models: {
+              ...written("hour-first", { "1h": 4, "5m": 2.5 }),
+              ...written("one-price", 2.5),
+              ...written("other-times", { "30m": 2.5, "12h": 3 }),
+              ...written("hour-only", { "1h": 4 }),
+              // A tier with a write price of its own has its own for an hour too, or none.
+              ...written("tiers", { "5m": 2.5, "1h": 4 }, { "5m": 5, "1h": 8 }),
+              ...written("tier-one-price", { "5m": 2.5, "1h": 4 }, 5),
+            },
+          },
+        }),
+        false,
+        true,
+      )
+      const price = Money.USDPerMillionTokens.make
+      const caches = Object.fromEntries(
+        (acme?.models ?? []).map((item) => [item.id, item.cost.map((row) => row.cache)]),
+      )
+      const base = { read: price(0.2), write: price(2.5), write1h: price(4) }
+      expect(caches).toEqual({
+        "hour-first": [base],
+        "one-price": [{ read: price(0.2), write: price(2.5) }],
+        "other-times": [{ read: price(0.2), write: price(2.5) }],
+        "hour-only": [{ read: price(0.2), write: price(4), write1h: price(4) }],
+        tiers: [base, { read: price(0.2), write: price(5), write1h: price(8) }],
+        "tier-one-price": [base, { read: price(0.2), write: price(5) }],
+      })
     }),
   )
 

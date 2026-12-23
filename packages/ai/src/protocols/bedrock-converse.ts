@@ -186,6 +186,11 @@ const BedrockUsageSchema = Schema.Struct({
   totalTokens: Schema.optional(Schema.Number),
   cacheReadInputTokens: Schema.optional(Schema.Number),
   cacheWriteInputTokens: Schema.optional(Schema.Number),
+  cacheDetails: ProviderShared.lenient(
+    Schema.Array(
+      Schema.Struct({ ttl: Schema.String, inputTokens: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)) }),
+    ),
+  ),
 })
 type BedrockUsageSchema = Schema.Schema.Type<typeof BedrockUsageSchema>
 
@@ -684,6 +689,10 @@ const mapUsage = (usage: BedrockUsageSchema | undefined, providerMetadataKey: st
     nonCachedInputTokens: usage.inputTokens,
     cacheReadInputTokens: usage.cacheReadInputTokens,
     cacheWriteInputTokens: usage.cacheWriteInputTokens,
+    cacheWrite1hInputTokens: usage.cacheDetails?.reduce(
+      (total, detail) => (detail.ttl === "1h" ? total + detail.inputTokens : total),
+      0,
+    ),
     totalTokens: ProviderShared.totalTokens(inputTokens, usage.outputTokens, usage.totalTokens),
     providerMetadata: { [providerMetadataKey]: usage },
   })

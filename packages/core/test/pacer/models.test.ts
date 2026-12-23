@@ -85,7 +85,7 @@ const prices = {
       price: {
         rates: rates(3),
         context: [
-          { above: 400_000, rates: rates(9) },
+          { above: 400_000, rates: { ...rates(9), cache_write_1h: 18 } },
           { above: 200_000, rates: rates(6) },
         ],
         fast: rates(12),
@@ -205,7 +205,7 @@ describe("PacerModels", () => {
             rates: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
             context: [
               { above: 200_000, rates: { input: 6, output: 30, cacheRead: 0.6, cacheWrite: 7.5 } },
-              { above: 400_000, rates: { input: 9, output: 45, cacheRead: 0.9, cacheWrite: 11.25 } },
+              { above: 400_000, rates: { input: 9, output: 45, cacheRead: 0.9, cacheWrite: 11.25, cacheWrite1h: 18 } },
             ],
           },
           // The providers of its routes; a route this version can't read is left out.

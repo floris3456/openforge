@@ -39,6 +39,8 @@ export class Request extends Schema.Class<Request>("Config.Provider.Request")({
 class Cache extends Schema.Class<Cache>("Config.Model.Cost.Cache")({
   read: Money.USDPerMillionTokens.pipe(optional),
   write: Money.USDPerMillionTokens.pipe(optional),
+  /** The price of a write kept for an hour; `write` when left out. */
+  write1h: Money.USDPerMillionTokens.pipe(optional),
 }) {}
 
 class Cost extends Schema.Class<Cost>("Config.Model.Cost")({

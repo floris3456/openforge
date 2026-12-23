@@ -106,6 +106,8 @@ export const Cost = Schema.Struct({
   cache: Schema.Struct({
     read: Money.USDPerMillionTokens,
     write: Money.USDPerMillionTokens,
+    /** The price of a write kept for an hour, where it has one of its own; `write` otherwise. */
+    write1h: Money.USDPerMillionTokens.pipe(optional),
   }),
 }).annotate({ identifier: "Model.Cost" })
 

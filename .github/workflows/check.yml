@@ -34,8 +34,8 @@ jobs:
       - name: Typecheck (TypeScript 7.1)
         run: bun run typecheck:tsc
 
-      # Every GUI package file (app, desktop, gui-plugins, the plugin package's GUI SDK, ui, session-ui) a pull request adds or edits must be free of
-      # oxlint problems, warn-level rules (anti-slop) included. Other packages are not affected.
+      # The lines a pull request writes in a GUI package (app, desktop, gui-plugins, the plugin package's GUI SDK, ui, session-ui) must be free of
+      # warnings too (anti-slop), which `bun run lint` lets pass. Other packages have no warn-level rules.
       - name: Lint changed files
         if: github.event_name == 'pull_request'
         # Against the merge's first parent, so base-branch commits the pull request has not merged are not counted as its

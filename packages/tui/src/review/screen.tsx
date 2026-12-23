@@ -1111,9 +1111,11 @@ export function DialogReview(props: {
     const where = place_()
     const { parts, at = 0 } = target()
     return {
-      counter: `${where === -1 ? `In ${read.task.state}` : `Review ${where + 1} of ${list().length}`}${
-        (parts?.length ?? 0) > 1 ? ` · part ${at + 1} of ${parts!.length}` : ""
-      }`,
+      counter: closed()
+        ? `Round ${round()!.round}, closed`
+        : `${where === -1 ? `In ${read.task.state}` : `Review ${where + 1} of ${list().length}`}${
+            (parts?.length ?? 0) > 1 ? ` · part ${at + 1} of ${parts!.length}` : ""
+          }`,
       title: read.task.title,
       parent: read.task.parent?.title,
       project: read.project.name,

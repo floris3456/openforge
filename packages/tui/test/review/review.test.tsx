@@ -906,7 +906,9 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     )
     expect(boxed(frame)).toContain("Its items went on in round 2 of Street cards.")
     expect(frame).toContain("1 of 2")
-    for (const word of ["Pass P", "Deny D", "Dismiss X", "to go"]) expect(frame).not.toContain(word)
+    // The header says it first: this is no review that waits, though its task has one.
+    expect(frame.split("\n").find((row) => row.includes(parent.title))).toContain("Round 1, closed")
+    for (const word of ["Review 1 of 2", "Pass P", "Deny D", "Dismiss X", "to go"]) expect(frame).not.toContain(word)
     for (const key of ["p", "d", "x", "c", "n"]) setup.app.mockInput.pressKey(key)
     await setup.app.mockMouse.drag(...cell(4, 4), ...cell(20, 6))
     setup.app.mockInput.pressArrow("right")

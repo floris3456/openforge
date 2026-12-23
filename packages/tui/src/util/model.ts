@@ -7,6 +7,14 @@ export function formatRef(model: { providerID: string; id: string; variant?: str
   return [model.providerID, model.id, model.variant].filter((value) => value !== undefined).join("/")
 }
 
+/** A model's readable name; undefined for one `models` doesn't list, or lists without a name. */
+export function modelName(
+  model: { providerID: string; id: string },
+  models: readonly { providerID: string; id: string; name: string }[] | undefined,
+) {
+  return models?.find((item) => item.providerID === model.providerID && item.id === model.id)?.name || undefined
+}
+
 export function switchLabel(
   model: { providerID: string; id: string; variant?: string },
   models?: readonly {

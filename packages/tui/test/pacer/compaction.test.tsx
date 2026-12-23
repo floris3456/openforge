@@ -11,6 +11,12 @@ import { compactionDone, compactionNumbers, compactionRunning } from "../../src/
 
 const ref = (id: string) => ({ providerID: "cliproxypacer", id })
 const opus = ref("claude-opus-5-6")
+const known = [
+  { ...opus, name: "Claude Opus 5.6" },
+  // The same id at another provider is another model.
+  { providerID: "anthropic", id: "gemini-3.8", name: "Not this one" },
+  { ...ref("nameless"), name: "" },
+]
 
 describe("the running line, after its time", () => {
   test("who writes it and on which model; nothing before that is known", () => {
@@ -58,6 +64,31 @@ describe("the running line, after its time", () => {
     expect(compactionRunning(message, 30)).toBe(" · on claude-opus-5-6")
     expect(compactionRunning(message, 12)).toBe(" · on claud…")
     expect(compactionRunning(message, 0)).toBe("")
+  })
+})
+
+describe("the model's name, as the line under an answer has it", () => {
+  test("in both lines, whoever writes, and for a model that failed before", () => {
+    const after = { model: opus, reason: "cut" }
+    expect(compactionRunning({ writer: { by: "cliproxypacer" }, model: opus }, 200, known)).toBe(
+      " · by CLIProxyPacer on Claude Opus 5.6",
+    )
+    expect(compactionRunning({ writer: { by: "openforge" }, model: ref("gemini-3.8"), after }, 200, known)).toBe(
+      " · by openforge on gemini-3.8 · after Claude Opus 5.6 failed: cut",
+    )
+    expect(compactionDone({ writer: { by: "openforge" }, model: opus }, "4.0s", 200, known)).toBe(
+      "Compacted in 4.0s by openforge on Claude Opus 5.6",
+    )
+    expect(compactionRunning({ model: opus }, 14, known)).toBe(" · on Claude …")
+  })
+
+  test("a model the terminal doesn't list, or one without a name, keeps its id", () => {
+    for (const id of ["gemini-3.8", "deepseek/deepseek-v4.1-flash", "nameless"]) {
+      expect(compactionRunning({ writer: { by: "cliproxypacer" }, model: ref(id) }, 200, known)).toBe(
+        ` · by CLIProxyPacer on ${id}`,
+      )
+      expect(compactionDone({ model: ref(id) }, undefined, 200, known)).toBe(`Compacted on ${id}`)
+    }
   })
 })
 
@@ -166,6 +197,30 @@ const prompt = (index: number) => ({
   time: { created: index },
 })
 
+const listed = {
+  ...opus,
+  modelID: opus.id,
+  name: "Claude Opus 5.6",
+  api: { type: "aisdk", package: "test" },
+  enabled: true,
+  status: "active",
+  capabilities: { tools: true, input: ["text"], output: ["text"] },
+  cost: [],
+  request: { headers: {}, body: {} },
+  variants: [],
+  limit: { context: 1_000_000, output: 64_000 },
+  time: { released: 0 },
+}
+const answer = {
+  id: "msg_b2",
+  type: "assistant",
+  agent: "build",
+  model: opus,
+  time: { created: 2, completed: 3 },
+  finish: "stop",
+  content: [{ type: "text", text: "An answer." }],
+}
+
 async function chat(messages: readonly unknown[], width = 120, height = 40) {
   const state = await tmpdir()
   const setup = await createAppFixture({
@@ -175,6 +230,7 @@ async function chat(messages: readonly unknown[], width = 120, height = 40) {
     config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide" } },
     args: { sessionID: session.id },
     fetch: (url) => {
+      if (url.pathname === "/api/model") return json({ location: { directory }, data: [listed] })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
       if (url.pathname === `/api/session/${child.id}`) return json({ data: child })
       if (url.pathname === `/api/session/${session.id}/message`)
@@ -196,21 +252,51 @@ describe("in the chat", () => {
     const { setup, state } = await chat([finished])
     await using _state = state
     await using _ = setup
-    const lines = shown(await waitForHighlightedFrame(setup, (frame) => frame.includes("The summary.")))
+    const lines = shown(
+      await waitForHighlightedFrame(
+        setup,
+        (frame) => frame.includes("The summary.") && frame.includes("Claude Opus 5.6"),
+      ),
+    )
     const text = lines.indexOf("The summary.")
-    expect(lines[text + 2]).toMatch(/^── ✓ Compacted in 46\.2s by CLIProxyPacer on claude-opus-5-6 · cold ─+$/)
+    expect(lines[text + 2]).toMatch(/^── ✓ Compacted in 46\.2s by CLIProxyPacer on Claude Opus 5\.6 · cold ─+$/)
     expect(lines.slice(text + 3, text + 5)).toEqual([
       "The model read 20.2K tokens and wrote 214, 14 of them thinking",
       "In all ~250 tokens: summary 200 + 12 of your messages ~50 (~ estimated, the rest counted)",
     ])
   })
 
+  test("the model has the name it has under an answer; one the terminal doesn't list keeps the id the server gave", async () => {
+    const gone = { ...finished, id: "msg_c0", summary: "An older summary.", model: ref("gemini-3.8-gone") }
+    // As a release before 0.0.162 stored it: no time of its end, no sizes.
+    const { completed: _, ...time } = finished.time
+    const { size: _size, ...rest } = finished
+    const old = { ...rest, id: "msg_a1", summary: "The oldest summary.", time }
+    const { setup, state } = await chat([old, gone, answer, finished], 120, 60)
+    await using _state = state
+    await using _setup = setup
+    const lines = shown(
+      await waitForHighlightedFrame(
+        setup,
+        (frame) => frame.includes("The summary.") && frame.includes("Claude Opus 5.6"),
+      ),
+    )
+    const said = (text: string) => lines.slice(lines.indexOf(text)).find((line) => line.includes("Compacted"))
+    expect(lines.find((line) => line.startsWith("Build · "))).toMatch(/^Build · Claude Opus 5\.6/)
+    expect(said("The oldest summary.")).toMatch(/✓ Compacted by CLIProxyPacer on Claude Opus 5\.6 · cold ─/)
+    expect(said("An older summary.")).toMatch(/✓ Compacted in 46\.2s by CLIProxyPacer on gemini-3\.8-gone · cold ─/)
+    expect(said("The summary.")).toMatch(/✓ Compacted in 46\.2s by CLIProxyPacer on Claude Opus 5\.6 · cold ─/)
+  })
+
   test("a running one, opened midway, shows its time since the start, its writer and its model", async () => {
     const { setup, state } = await chat([prompt(1), running(Date.now() - 75_000)])
     await using _state = state
     await using _ = setup
-    const frame = await waitForHighlightedFrame(setup, (frame) => frame.includes("Compacting"))
-    expect(frame).toMatch(/── ⋯ Compacting 1m 1\ds · by CLIProxyPacer on claude-opus-5-6 ─+/)
+    const frame = await waitForHighlightedFrame(
+      setup,
+      (frame) => frame.includes("Compacting") && frame.includes("Claude Opus 5.6"),
+    )
+    expect(frame).toMatch(/── ⋯ Compacting 1m 1\ds · by CLIProxyPacer on Claude Opus 5\.6 ─+/)
   })
 
   test("the running line stays in sight below a text longer than the screen, and above the input once scrolled up", async () => {
@@ -236,7 +322,7 @@ describe("in the chat", () => {
       setup,
       (frame) => frame.includes("Jump to latest") && !frame.includes("fact 80"),
     )
-    expect(up).toMatch(/⋯ Compacting \d+\.\ds · by CLIProxyPacer on claude-opus-5-6 +Jump to latest ↓/)
+    expect(up).toMatch(/⋯ Compacting \d+\.\ds · by CLIProxyPacer on Claude Opus 5\.6 +Jump to latest ↓/)
   })
 
   test("the parent's row of a subagent that compacts says so, with its time, until it ends", async () => {

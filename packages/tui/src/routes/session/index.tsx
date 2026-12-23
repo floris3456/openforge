@@ -124,7 +124,7 @@ import {
 } from "./rows"
 import { useStepMessage } from "./thoughts"
 import { createTranscriptBound, rowBoundaryAt } from "./window"
-import { switchLabel } from "../../util/model"
+import { modelName, switchLabel } from "../../util/model"
 import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
 import { finishTime, useToday } from "./finish-time"
 import { stringWidth } from "../../util/string-width"
@@ -2330,11 +2330,7 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
   const local = useLocal()
   const theme = useTheme()
   const model = createMemo(
-    () =>
-      ctx
-        .models()
-        .find((model) => model.providerID === props.message.model.providerID && model.id === props.message.model.id)
-        ?.name ?? `${props.message.model.providerID}/${props.message.model.id}`,
+    () => modelName(props.message.model, ctx.models()) ?? `${props.message.model.providerID}/${props.message.model.id}`,
   )
   const messages = createMemo(() => data.session.message.list(ctx.sessionID))
   const turn = () => ({ index: ctx.messageIndex(props.message.id), legacy: ctx.legacyTurns() })
@@ -2562,6 +2558,7 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
       message,
       message.time.completed === undefined ? undefined : runTime(message.time.completed - message.time.created),
       ctx.width - 8,
+      ctx.models(),
     )
   // openforge (workspace task g68n6rva4atw): the summary is mostly longer than the screen, and the transcript follows
   // its end. So what runs, and what came of it, stands below the text; the rule above only opens it.
@@ -2662,7 +2659,7 @@ function CompactionStatus(props: {
   const ctx = use()
   const theme = useTheme()
   // Beside the spinner, "Compacting", and a time of up to 7 cells (`59m 59s`), with the spaces around them.
-  const rest = () => compactionRunning(props.message, Math.max(0, props.width - 23))
+  const rest = () => compactionRunning(props.message, Math.max(0, props.width - 23), ctx.models())
   return (
     <box flexDirection="row" flexShrink={0} paddingLeft={1} paddingRight={1}>
       <Show when={ctx.config.animations ?? true} fallback={<text fg={theme.text.base}>⋯</text>}>

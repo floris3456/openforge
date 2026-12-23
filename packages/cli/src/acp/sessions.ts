@@ -5,12 +5,13 @@ import { Mcp } from "@opencode/schema/mcp"
 import type { Model } from "@opencode/schema/model"
 import type { Session } from "@opencode/schema/session"
 import { FSUtil } from "@opencode/util/fs-util"
-import { Cause, Deferred, Effect, Exit, Queue, Ref, Scope, Stream } from "effect"
+import { Effect, Exit, Queue, Ref, Scope, Stream } from "effect"
 import type { ACPCatalog, Catalog } from "./catalog"
 import { ACPClient } from "./client"
 import { availableCommands, configOptions, type Change, type Selection } from "./config-option"
 import { ACPConnection } from "./connection"
 import { ACPError } from "./error"
+import { ACPEvents } from "./events"
 
 export type SupportedMcpServer = Exclude<McpServer, { readonly type: "acp" | "sse" }>
 
@@ -43,15 +44,16 @@ type Entry = {
   confirmed: Selection
   /** This adapter's switches whose echo has not arrived, oldest first. */
   readonly pending: Change[]
+  /** Those of `pending` the server has answered: only their echo is still missing. */
+  readonly answered: Set<Change>
+  /** The title the server last reported. */
+  title: string | undefined
 }
 
 type McpState = {
   readonly servers: Map<string, Mcp.ServerConfig>
   readonly registered: Map<string, Mcp.ServerConfig>
 }
-
-type SelectedEvent = Extract<OpenCodeEvent, { type: "session.model.selected" | "session.agent.selected" }>
-type ForwardedEvent = Extract<OpenCodeEvent, { type: "session.renamed" | "location.shutdown" }> | SelectedEvent
 
 export const make = Effect.fnUntraced(function* (input: {
   readonly client: OpenCodeClient
@@ -62,40 +64,59 @@ export const make = Effect.fnUntraced(function* (input: {
   const sessions = new Map<string, Entry>()
   // Outlives entries so re-attaching does not re-add servers.
   const mcpBySession = new Map<string, McpState>()
-  const connected = yield* Deferred.make<void>()
+
+  const onEvent = (event: OpenCodeEvent) => {
+    if (event.type === "location.shutdown") return Effect.sync(() => shutdown(event.location?.directory))
+    if (
+      event.type !== "session.model.selected" &&
+      event.type !== "session.agent.selected" &&
+      event.type !== "session.renamed"
+    )
+      return Effect.void
+    const entry = sessions.get(event.data.sessionID)
+    if (!entry) return Effect.void
+    if (event.type === "session.renamed") return renamed(entry, event.data.title)
+    return echoed(
+      entry,
+      event.type === "session.model.selected" ? { model: event.data.model } : { modeID: event.data.agent },
+    )
+  }
+
+  const renamed = (entry: Entry, title: string) => {
+    entry.title = title
+    return input.connection
+      .sessionUpdate({ sessionId: entry.attached.id, update: { sessionUpdate: "session_info_update", title } })
+      .pipe(Effect.ignore)
+  }
+
+  // What changed while no stream was open is read from the session itself. A switch the server had answered by then is
+  // in what is read, so its echo, which may never come, is no longer waited for.
+  const reread = Effect.fnUntraced(
+    function* (entry: Entry) {
+      const answered = [...entry.answered]
+      const session = yield* input.client.session.get({ sessionID: entry.attached.id })
+      answered.forEach((change) => settle(entry, change))
+      if (session.model) yield* echoed(entry, { model: session.model })
+      if (session.agent) yield* echoed(entry, { modeID: session.agent })
+      if (session.title !== undefined && session.title !== entry.title) yield* renamed(entry, session.title)
+    },
+    Effect.catch((error) =>
+      error._tag === "SessionNotFoundError"
+        ? Effect.void
+        : Effect.logWarning("ACP could not read a session again", error),
+    ),
+  )
 
   // Subscribe before any attach so a switch right after `sessions.set` reaches the session.
-  yield* input.client.event.subscribe().pipe(
-    Stream.tap((event) => (event.type === "server.connected" ? Deferred.succeed(connected, undefined) : Effect.void)),
-    Stream.filter(
-      (event): event is ForwardedEvent =>
-        event.type === "session.model.selected" ||
-        event.type === "session.agent.selected" ||
-        event.type === "session.renamed" ||
-        event.type === "location.shutdown",
-    ),
-    Stream.runForEach((event) => {
-      if (event.type === "location.shutdown") return Effect.sync(() => shutdown(event.location?.directory))
-      const entry = sessions.get(event.data.sessionID)
-      if (!entry) return Effect.void
-      if (event.type === "session.renamed")
-        return input.connection
-          .sessionUpdate({
-            sessionId: entry.attached.id,
-            update: { sessionUpdate: "session_info_update", title: event.data.title },
-          })
-          .pipe(Effect.ignore)
-      return echoed(
-        entry,
-        event.type === "session.model.selected" ? { model: event.data.model } : { modeID: event.data.agent },
-      )
+  const connected = yield* ACPEvents.follow(input.client, {
+    name: "selection",
+    onEvent,
+    onReconnected: Effect.suspend(() => {
+      // A shutdown may be among what was missed; adding a server that is still there again changes nothing.
+      shutdown(undefined)
+      return Effect.forEach([...sessions.values()], reread, { concurrency: 8, discard: true })
     }),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning("ACP selection event stream failed", cause),
-    ),
-    Effect.ensuring(Deferred.succeed(connected, undefined)),
-    Effect.forkScoped,
-  )
+  })
 
   // A Location shutdown drops the MCP servers added to it, so they are added again before the next prompt.
   const shutdown = (directory: string | undefined) => {
@@ -106,6 +127,12 @@ export const make = Effect.fnUntraced(function* (input: {
     })
   }
 
+  const settle = (entry: Entry, change: Change) => {
+    entry.answered.delete(change)
+    const index = entry.pending.indexOf(change)
+    if (index !== -1) entry.pending.splice(index, 1)
+  }
+
   // Echoes arrive in switch order, so a matched echo also settles this adapter's earlier switches of the same kind,
   // and while one of them is in flight it, not the echo, decides the selection.
   const echoed = (entry: Entry, change: Change) =>
@@ -113,7 +140,7 @@ export const make = Effect.fnUntraced(function* (input: {
       entry.confirmed = { ...entry.confirmed, ...change }
       const index = entry.pending.findIndex((item) => sameChange(item, change))
       const settled = entry.pending.filter((item, position) => position <= index && sameKind(item, change))
-      settled.forEach((item) => entry.pending.splice(entry.pending.indexOf(item), 1))
+      settled.forEach((item) => settle(entry, item))
       if (index !== -1 || entry.pending.some((item) => sameKind(item, change))) return Effect.void
       return Queue.offer(entry.selected, change)
     })
@@ -170,7 +197,7 @@ export const make = Effect.fnUntraced(function* (input: {
 
   return {
     attach: Effect.fn("cli.acp.sessions.attach")(function* (session, cwd, mcpServers) {
-      yield* Deferred.await(connected)
+      yield* connected
       const current = yield* input.catalog.get(cwd)
       const entry: Entry = {
         attached: {
@@ -182,6 +209,8 @@ export const make = Effect.fnUntraced(function* (input: {
         selected: yield* Queue.unbounded<Change>(),
         confirmed: { model: session.model, modeID: session.agent },
         pending: [],
+        answered: new Set(),
+        title: session.title,
       }
       // Swap synchronously so concurrent attaches of one ID cannot both keep a scope.
       const replaced = sessions.get(session.id)
@@ -244,10 +273,14 @@ export const make = Effect.fnUntraced(function* (input: {
           : input.client.session.switchAgent({ sessionID: attached.id, agent: change.modeID })
       ).pipe(
         Effect.catch(ACPClient.classify),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (entry && tracked && entry.pending.includes(tracked)) entry.answered.add(tracked)
+          }),
+        ),
         Effect.onError(() =>
           Effect.suspend(() => {
-            if (entry && tracked && entry.pending.includes(tracked))
-              entry.pending.splice(entry.pending.indexOf(tracked), 1)
+            if (entry && tracked) settle(entry, tracked)
             const latest =
               entry?.pending.findLast((item) => sameKind(item, change)) ?? field(entry?.confirmed ?? previous, change)
             return Ref.update(attached.selection, (selection) => ({ ...selection, ...latest }))

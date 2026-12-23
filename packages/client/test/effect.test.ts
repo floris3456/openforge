@@ -152,6 +152,65 @@ test("event.subscribe exposes and decodes the native Effect event stream", async
   expect(durable.durable).toEqual({ aggregateID: "ses_test", seq: 1, version: 1 })
 })
 
+// openforge (workspace task 2eq75cc9ak9k): a newer service sends types this client was built without.
+const eventStream = (...events: object[]) =>
+  Effect.gen(function* () {
+    const client = yield* OpenCode.make({ baseUrl: "http://localhost:3000" })
+    const types: string[] = []
+    const exit = yield* client.event.subscribe().pipe(
+      Stream.runForEach((event) => Effect.sync(() => types.push(event.type))),
+      Effect.exit,
+    )
+    return { types, exit }
+  }).pipe(
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+              headers: { "content-type": "text/event-stream" },
+            }),
+          ),
+        ),
+      ),
+    ),
+    Effect.runPromise,
+  )
+const connectedEvent = { id: "evt_connected", type: "server.connected", data: {} }
+
+test("event.subscribe passes over an event type it doesn't know and goes on", async () => {
+  const { types, exit } = await eventStream(
+    connectedEvent,
+    modelSwitchedEvent,
+    { id: "evt_new", created: 1, type: "tomorrow.invented", data: { anything: [1] } },
+    { ...modelSwitchedEvent, id: "evt_model_2" },
+    // Known too, though no plugin hears it.
+    { id: "evt_space", created: 2, type: "experimental.space.resync", data: { space: "example" } },
+  )
+  expect(exit._tag).toBe("Success")
+  expect(types).toEqual([
+    "server.connected",
+    "session.model.selected",
+    "session.model.selected",
+    "experimental.space.resync",
+  ])
+})
+
+test("event.subscribe still fails on a type it knows whose content is broken, and on an event without a type", async () => {
+  for (const broken of [
+    { ...modelSwitchedEvent, data: {} },
+    { id: "evt_rpc", created: 1, type: "rpc.example.updated", data: "text" },
+    { id: "evt_none", created: 1, data: {} },
+  ]) {
+    const { types, exit } = await eventStream(connectedEvent, broken, modelSwitchedEvent)
+    expect(exit._tag).toBe("Failure")
+    // Nothing after it comes through; what came before it in the same chunk is lost with it.
+    expect(types).not.toContain("session.model.selected")
+  }
+})
+
 test("shared event source runs with the Effect context captured by make", async () => {
   const connected = { id: "evt_connected", type: "server.connected", data: {} }
   const Token = Context.Reference("test/effect/token", { defaultValue: () => "missing" })

@@ -35,6 +35,7 @@ import { createTwoFilesPatch } from "diff"
 import { Duration, Effect, Exit, Logger, Option, Schema, Scope } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ACP } from "../../src/acp/agent"
+import { ACPEvents } from "../../src/acp/events"
 import { ACPTurn } from "../../src/acp/turn"
 
 // The fake server sends and stores the wire form of each value.
@@ -157,6 +158,8 @@ export type WireOptions = {
     signal: AbortSignal,
   ) => CreateElicitationResponse | Promise<CreateElicitationResponse>
   readonly cancelDrainTimeout?: Duration.Input
+  /** The pause before a broken event stream is opened again. */
+  readonly eventRetry?: Duration.Input
 }
 
 type FormReply = {
@@ -478,6 +481,10 @@ export async function startWire(options: WireOptions = {}) {
         options.cancelDrainTimeout === undefined
           ? effect
           : Effect.provideService(effect, ACPTurn.CancelDrainTimeout, options.cancelDrainTimeout),
+      (effect) =>
+        options.eventRetry === undefined
+          ? effect
+          : Effect.provideService(effect, ACPEvents.RetryDelay, options.eventRetry),
       Effect.provide(Logger.layer([Logger.make((log) => logs.push({ message: log.message, cause: log.cause }))])),
     ),
   )
@@ -657,6 +664,17 @@ function startServer(options: WireOptions, changed: () => void) {
     cancelledForms,
     repliedForms,
     mcp,
+    /** How many event streams are open. */
+    get listening() {
+      return streams.size
+    },
+    /** Sends an event of a type this openforge has no schema for, as a newer service does. */
+    sendUnknown() {
+      const chunk = encoder.encode(
+        `data: ${JSON.stringify({ id: "evt_new", created: 0, type: "tomorrow.invented", data: { anything: [1] } })}\n\n`,
+      )
+      streams.forEach((stream) => stream.enqueue(chunk))
+    },
     send(...events: ReadonlyArray<OpenCodeEvent>) {
       events.forEach((event) => {
         const seq = ++counter.events

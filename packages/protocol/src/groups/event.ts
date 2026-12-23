@@ -92,3 +92,10 @@ export type OpenCodeEvent = typeof OpenCodeEvent.Type
 export type OpenCodeEventEncoded = typeof OpenCodeEvent.Encoded
 export const isOpenCodeEvent = (event: { readonly type: string }): event is OpenCodeEvent =>
   event.type === "server.connected" || EventManifest.isServer(event) || event.type.startsWith("rpc.")
+
+const eventTypes = new Set<string>([
+  "server.connected",
+  ...[...EventManifest.ServerDefinitions, ...Space.Event.Definitions].map((definition) => definition.type),
+])
+/** openforge: whether {@link OpenCodeEvent} has this type; one it hasn't was invented by a newer service. */
+export const isOpenCodeEventType = (type: string) => eventTypes.has(type) || type.startsWith("rpc.")

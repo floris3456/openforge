@@ -5,8 +5,9 @@ import type { Model } from "@opencode/schema/model"
 import type { Provider } from "@opencode/schema/provider"
 import type { Skill } from "@opencode/schema/skill"
 import { FSUtil } from "@opencode/util/fs-util"
-import { Cause, Deferred, Effect, Exit, Schedule, Semaphore, Stream, SubscriptionRef } from "effect"
+import { Deferred, Effect, Exit, Schedule, Semaphore, Stream, SubscriptionRef } from "effect"
 import { ACPError } from "./error"
+import { ACPEvents } from "./events"
 
 export const builtinCommands = new Map([
   ["compact", { description: "Compact the session", start: "compaction" as const }],
@@ -52,7 +53,6 @@ const reloadOn = new Set<OpenCodeEvent["type"]>([
 export const make = Effect.fnUntraced(function* (client: OpenCodeClient) {
   const scope = yield* Effect.scope
   const entries = new Map<string, Deferred.Deferred<Entry, ACPError.CatalogError>>()
-  const connected = yield* Deferred.make<void>()
 
   // Requests queued behind a running load share the next one.
   const reload = (entry: Entry) =>
@@ -75,28 +75,25 @@ export const make = Effect.fnUntraced(function* (client: OpenCodeClient) {
       )
     })
 
+  /** Reloads a directory's catalog, or every catalog. */
+  const reloadIn = (directory: string | undefined) => {
+    const targets = directory === undefined ? [...entries.values()] : [entries.get(FSUtil.resolve(directory))]
+    return Effect.forEach(
+      targets.filter((entry) => entry !== undefined),
+      (entry) => Deferred.await(entry).pipe(Effect.flatMap(reload), Effect.ignore, Effect.forkIn(scope)),
+      { discard: true },
+    )
+  }
+
   // Subscribe before the first read so an update between the read and the subscription is not lost.
-  yield* client.event.subscribe().pipe(
-    Stream.runForEach((event) => {
-      if (event.type === "server.connected") return Deferred.succeed(connected, undefined)
-      if (!reloadOn.has(event.type)) return Effect.void
-      const directory = event.location?.directory
-      const targets = directory === undefined ? [...entries.values()] : [entries.get(FSUtil.resolve(directory))]
-      return Effect.forEach(
-        targets.filter((entry) => entry !== undefined),
-        (entry) => Deferred.await(entry).pipe(Effect.flatMap(reload), Effect.ignore, Effect.forkIn(scope)),
-        { discard: true },
-      )
-    }),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning("ACP catalog event stream failed", cause),
-    ),
-    Effect.ensuring(Deferred.succeed(connected, undefined)),
-    Effect.forkScoped,
-  )
+  const connected = yield* ACPEvents.follow(client, {
+    name: "catalog",
+    onEvent: (event) => (reloadOn.has(event.type) ? reloadIn(event.location?.directory) : Effect.void),
+    onReconnected: Effect.suspend(() => reloadIn(undefined)),
+  })
 
   const create = Effect.fnUntraced(function* (cwd: string) {
-    yield* Deferred.await(connected)
+    yield* connected
     return {
       cwd,
       catalog: yield* SubscriptionRef.make<Catalog>(yield* load(client, cwd)),

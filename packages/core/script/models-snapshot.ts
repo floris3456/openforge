@@ -37,9 +37,29 @@ const Catalog = Schema.fromJsonString(
   ),
 )
 
+/**
+ * openforge: the catalog's JSON with a line break after each field of a provider's models, else as `JSON.stringify`
+ * writes it. As one line of 10 MB, a `git grep` with `.*` in its pattern got stuck on it for good.
+ */
+export function lines(catalog: Readonly<Record<string, Readonly<Record<string, unknown>>>>) {
+  const object = (value: unknown, write: (value: unknown) => string, start = "", end = "") =>
+    `{${start}${Object.entries(value as object)
+      .map(([key, item]) => `${JSON.stringify(key)}:${write(item)}`)
+      .join(",\n")}${end}}`
+  const model = (value: unknown) => object(value, JSON.stringify)
+  const provider = (value: unknown) =>
+    `{${Object.entries(value as object)
+      .map(
+        ([key, item]) =>
+          `${JSON.stringify(key)}:${key === "models" ? object(item, model, "\n", "\n") : JSON.stringify(item)}`,
+      )
+      .join(",\n")}}`
+  return `${object(catalog, provider, "\n", "\n")}\n`
+}
+
 function trim(text: string) {
   const catalog = Schema.decodeUnknownSync(Catalog)(text)
-  return JSON.stringify(
+  return lines(
     Object.fromEntries(
       Object.entries(catalog).map(([id, provider]) => [
         id,

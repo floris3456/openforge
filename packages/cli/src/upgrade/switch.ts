@@ -162,7 +162,10 @@ const locked = Effect.fnUntraced(function* (target: Target) {
     .acquire(SwitchLock.key, target.layout.locks, { timeoutMs: Duration.toMillis(SwitchLock.timeout) })
     .pipe(
       Effect.mapError(
-        () => new UpgradeError({ reason: `another ${Product.name} process is still switching releases` }),
+        (error) =>
+          new UpgradeError({
+            reason: `another ${Product.name} process is still switching releases${"holder" in error && error.holder ? ` (${error.holder})` : ""}`,
+          }),
       ),
     )
 })

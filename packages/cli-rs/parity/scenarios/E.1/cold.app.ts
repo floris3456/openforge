@@ -1,4 +1,4 @@
-// A cold Location (AGENTS.md "Plugin Loading"): the catalogs answer before the plugins load, so agents, models,
+// A cold Location (packages/server/AGENTS.md "Plugin Loading"): the catalogs answer before the plugins load, so agents, models,
 // providers, and commands are empty. The home shows no agent or model line, and the model picker opens empty.
 import { defineApp, HOME_PLACEHOLDER } from "../../lib/app"
 

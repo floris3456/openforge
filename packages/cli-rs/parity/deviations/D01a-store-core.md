@@ -23,7 +23,7 @@
   `workspaceID`.
 - Rust: the generated `SessionInfo.location` is `Location.PublicRef` (directory only), so the
   workspace ID is not stored.
-- Reason: this follows the schema. Explicit workspace placement is reserved (root `AGENTS.md`).
+- Reason: this follows the schema. Explicit workspace placement is reserved (`packages/core/AGENTS.md`).
 
 ## A second `server.connected` invalidates every cached read
 

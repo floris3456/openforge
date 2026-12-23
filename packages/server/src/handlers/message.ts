@@ -49,7 +49,10 @@ export const MessageHandler = HttpApiBuilder.group(Api, "server.message", (handl
           type: ctx.query.type,
           cursor: decoded ? { id: decoded.id, direction: decoded.direction } : undefined,
         }
-        const page = <Message extends { readonly id: SessionMessage.ID }>(messages: ReadonlyArray<Message>) => {
+        const page = <Message extends { readonly id: SessionMessage.ID }>({
+          value: messages,
+          seq,
+        }: Session.AsOf<ReadonlyArray<Message>>) => {
           const first = messages[0]
           const last = messages.at(-1)
           return {
@@ -58,11 +61,12 @@ export const MessageHandler = HttpApiBuilder.group(Api, "server.message", (handl
               previous: first ? cursor.encode(first, order, "previous") : undefined,
               next: last ? cursor.encode(last, order, "next") : undefined,
             },
+            ...(seq === undefined ? {} : { seq }),
           }
         }
         if (wantsMediaRefs(ctx.request)) {
           const messages = yield* session
-            .messagesWithRefs(input)
+            .asOf(input.sessionID, session.messagesWithRefs(input))
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
@@ -70,7 +74,7 @@ export const MessageHandler = HttpApiBuilder.group(Api, "server.message", (handl
           return yield* HttpServerResponse.schemaJson(SessionMediaMessagesResponse)(page(messages)).pipe(Effect.orDie)
         }
         const messages = yield* session
-          .messages(input)
+          .asOf(input.sessionID, session.messages(input))
           .pipe(
             Effect.catchTag("Session.NotFoundError", missingSession),
             Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),

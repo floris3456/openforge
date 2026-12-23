@@ -121,3 +121,26 @@ describe("Session.log", () => {
     }),
   )
 })
+
+// openforge (workspace task j0taphhk2bt3): a client applies the events after the number a read gives, and only those.
+describe("Session.asOf", () => {
+  it.effect("gives the number of the newest event a read holds, and none while events keep coming", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const { id: sessionID } = yield* session.create({ location })
+      const title = session.get(sessionID).pipe(Effect.map((info) => info.title))
+      yield* session.rename({ sessionID, title: "One" })
+      expect(yield* session.asOf(sessionID, title)).toEqual({ value: "One", seq: 1 })
+
+      let reads = 0
+      const during = (times: number) =>
+        title.pipe(
+          Effect.tap(() => (reads++ < times ? session.rename({ sessionID, title: `Read ${reads}` }) : Effect.void)),
+        )
+      expect(yield* session.asOf(sessionID, during(1))).toEqual({ value: "Read 1", seq: 2 })
+      reads = 0
+      expect(yield* session.asOf(sessionID, during(9))).toEqual({ value: "Read 1" })
+      expect(reads).toBe(2)
+    }),
+  )
+})

@@ -1,5 +1,6 @@
 import type { SessionMessageCompactionWriter, SessionMessageInfo } from "@opencode/client"
 import { EarlierMessages } from "@opencode/util/earlier-messages"
+import { runTime } from "../component/run-timer"
 import { Locale } from "../util/locale"
 import { modelName } from "../util/model"
 import { stringWidth } from "../util/string-width"
@@ -29,7 +30,7 @@ type Models = Parameters<typeof modelName>[1]
 /** The model as the line under an answer names it; its id where it has no name here, as one only the server knows. */
 const modelOf = (model: NonNullable<Running["model"]>, models: Models) => modelName(model, models) ?? model.id
 
-/** A part of a line, with its rank: in a narrow window the lowest goes first. A `cut` one is shortened before it goes. */
+/** A part of a line, with its rank, no two alike: in a narrow window the lowest goes first. A `cut` one is shortened before it goes. */
 interface Part {
   readonly text: string
   readonly rank: number
@@ -56,26 +57,46 @@ function fit(parts: Part[], width: number) {
     }
     left.splice(at, 1)
   }
+  // Where a long one had to go, a shorter one of less rank may still fit.
+  for (const part of parts.filter((part) => !part.cut).toSorted((a, b) => b.rank - a.rank)) {
+    if (left.some((kept) => kept.rank === part.rank)) continue
+    const wider = parts.flatMap((one) => (one === part ? [one] : left.filter((kept) => kept.rank === one.rank)))
+    if (stringWidth(wider.map((one) => one.text).join("")) <= width) left.splice(0, left.length, ...wider)
+  }
   return Locale.truncateWidth(line(), width)
 }
 
 /**
- * What follows `Compacting 12.3s` while it runs, at most `width` cells: ` · by CLIProxyPacer on <model> · cold`, and
- * what went before: ` · CLIProxyPacer couldn't: <reason>`, ` · after <model> failed: <reason>`, or, when the same
- * model tries again (its next login), ` · again after: <reason>`. A narrow window drops the reason, `cold` and the
- * writer, in this order; the model is cut last.
+ * How the running line begins, and since when the time after it counts: what its model does, `Compacting · thinking` and
+ * then `Compacting · writing`, or `Compacting` alone, of the whole, where its text doesn't come as it is written.
+ */
+export function compactionPhase({ time }: Pick<Running, "time">) {
+  if (time.writing !== undefined) return { label: "Compacting · writing", since: time.writing }
+  if (time.thinking !== undefined) return { label: "Compacting · thinking", since: time.thinking }
+  return { label: "Compacting", since: time.created }
+}
+
+/**
+ * What follows the time while it runs, at most `width` cells: ` · by CLIProxyPacer on <model> · cold`, how long its
+ * model thought before it, once it writes: ` · thought 8.2s`, and what went before: ` · CLIProxyPacer couldn't:
+ * <reason>`, ` · after <model> failed: <reason>`, or, when the same model tries again (its next login), ` · again after:
+ * <reason>`. A narrow window drops the reason, the thought, `cold` and the writer, in this order, but for a short one that
+ * still fits; the model is cut last.
  */
 export function compactionRunning(
-  message: Pick<Running, "writer" | "model" | "after">,
+  message: Pick<Running, "writer" | "model" | "after"> & { readonly time?: Running["time"] },
   width: number,
   models?: Models,
 ) {
-  const { writer, model, after } = message
+  const { writer, model, after, time } = message
+  const thought =
+    time?.thinking !== undefined && time.writing !== undefined ? runTime(time.writing - time.thinking) : undefined
   const same = after && after.model.id === model?.id && after.model.providerID === model?.providerID
   const parts = known([
-    writer && { text: ` by ${nameOf(writer)}`, rank: 3 },
-    model && { text: ` on ${modelOf(model, models)}`, rank: 4 },
-    writer?.cold && { text: " · cold", rank: 2 },
+    thought && { text: ` thought ${thought}${writer || model ? " ·" : ""}`, rank: 2 },
+    writer && { text: ` by ${nameOf(writer)}`, rank: 4 },
+    model && { text: ` on ${modelOf(model, models)}`, rank: 5 },
+    writer?.cold && { text: " · cold", rank: 3 },
     reason(1, " · CLIProxyPacer couldn't: ", writer?.fallback),
     after && reason(0, same ? " · again after: " : ` · after ${modelOf(after.model, models)} failed: `, after.reason),
   ])
@@ -84,7 +105,8 @@ export function compactionRunning(
 
 /**
  * Who wrote a finished summary and in what `time`, at most `width` cells: `Compacted in 46.2s by CLIProxyPacer on
- * <model> · cold`. A narrow window drops the reason CLIProxyPacer couldn't, `cold`, and the writer, in this order.
+ * <model> · cold`. A narrow window drops the reason CLIProxyPacer couldn't, `cold`, and the writer, in this order, but for
+ * a short one that still fits.
  */
 export function compactionDone(
   message: Pick<Completed, "writer" | "model" | "native">,

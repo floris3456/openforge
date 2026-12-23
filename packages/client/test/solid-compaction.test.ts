@@ -142,11 +142,23 @@ test("a running compaction holds its writer, its model and its text, and a new t
 
   fixture.emit({ ...event, type: "session.compaction.started", data: { sessionID, reason: "auto" } })
   writing({ writer: { by: "cliproxypacer" } })
+  // Its model thinks from its start until the first word.
+  writing({ writer: { by: "cliproxypacer" }, thinking: 12 })
+  expect(shown()).toMatchObject([{ status: "running", time: { created: 10, thinking: 12 } }])
+  writing({ writer: { by: "cliproxypacer" }, thinking: 12, writing: 15 })
   delta("## Half")
   expect(shown()).toMatchObject([
     { status: "running", model, writer: { by: "cliproxypacer" }, summary: "## Half", time: { created: 10 } },
   ])
   writing({ writer: { by: "openforge", fallback: "it answered 501" }, after: { model, reason: "cut" } })
+  // Neither time of a try that failed is the next one's.
+  expect(shown()[0]?.time).toEqual({ created: 10 })
+  writing({
+    writer: { by: "openforge", fallback: "it answered 501" },
+    after: { model, reason: "cut" },
+    thinking: 20,
+    writing: 24,
+  })
   delta("## Whole")
   expect(shown()).toMatchObject([
     {
@@ -171,7 +183,7 @@ test("a running compaction holds its writer, its model and its text, and a new t
       writer: { by: "openforge" },
       size,
       after: undefined,
-      time: { created: 10, completed: 40 },
+      time: { created: 10, thinking: 20, writing: 24, completed: 40 },
     },
   ])
 })

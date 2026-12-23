@@ -677,8 +677,9 @@ export namespace Compaction {
   export type Started = typeof Started.Type
 
   /**
-   * openforge: a model starts to write the summary, before its request goes out: the first, and each one after a try
-   * that failed. The text so far is void. Stored, so that a screen opened midway says it too.
+   * openforge: who writes the summary now, and what it does. Told before a model's request goes out, for the first and
+   * each one after a try that failed; where its text comes as it is written, again as it begins to think and as the
+   * summary's first word comes. The text so far is void. Stored, so that a screen opened midway says it too.
    */
   export const Writing = Event.durable({
     type: "session.compaction.writing",
@@ -688,6 +689,9 @@ export namespace Compaction {
       model: SessionMessage.CompactionRunning.fields.model,
       writer: SessionMessage.CompactionRunning.fields.writer,
       after: SessionMessage.CompactionRunning.fields.after,
+      /** When its model began to think, and when its first word came (Unix ms), as the running message's `time`. */
+      thinking: NonNegativeInt.pipe(optional),
+      writing: NonNegativeInt.pipe(optional),
     },
   })
   export type Writing = typeof Writing.Type

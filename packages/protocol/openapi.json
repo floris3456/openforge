@@ -36826,6 +36826,12 @@
               "created": {
                 "type": "number"
               },
+              "thinking": {
+                "type": "number"
+              },
+              "writing": {
+                "type": "number"
+              },
               "completed": {
                 "type": "number"
               }
@@ -36885,6 +36891,12 @@
               "created": {
                 "type": "number"
               },
+              "thinking": {
+                "type": "number"
+              },
+              "writing": {
+                "type": "number"
+              },
               "completed": {
                 "type": "number"
               }
@@ -36930,6 +36942,12 @@
             "type": "object",
             "properties": {
               "created": {
+                "type": "number"
+              },
+              "thinking": {
+                "type": "number"
+              },
+              "writing": {
                 "type": "number"
               }
             },
@@ -37743,6 +37761,18 @@
               }
             },
             "additionalProperties": false
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["data", "cursor"],
@@ -41988,6 +42018,16 @@
               },
               "after": {
                 "$ref": "#/components/schemas/Session.Message.Compaction.After"
+              },
+              "thinking": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "writing": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
               }
             },
             "required": ["sessionID"],

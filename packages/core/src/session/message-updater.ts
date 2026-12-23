@@ -468,6 +468,11 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
             writer: event.data.writer,
             after: event.data.after,
             summary: "",
+            time: {
+              created: current.time.created,
+              ...(event.data.thinking === undefined ? {} : { thinking: DateTime.makeUnsafe(event.data.thinking) }),
+              ...(event.data.writing === undefined ? {} : { writing: DateTime.makeUnsafe(event.data.writing) }),
+            },
           })
         }),
       "session.compaction.ended": (event) =>

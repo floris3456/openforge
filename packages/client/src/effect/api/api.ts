@@ -1421,6 +1421,8 @@ export type ExperimentalSessionLogOutput =
             readonly model?: Model.Ref | undefined
             readonly writer?: SessionMessage.CompactionWriter | undefined
             readonly after?: SessionMessage.CompactionAfter | undefined
+            readonly thinking?: number | undefined
+            readonly writing?: number | undefined
           }
         }
       | {
@@ -1598,6 +1600,7 @@ export type MessageListInput = {
 export type MessageListOutput = {
   readonly data: ReadonlyArray<SessionMessage.Info>
   readonly cursor: { readonly previous?: string | undefined; readonly next?: string | undefined }
+  readonly seq?: number | undefined
 }
 export type MessageListOperation<E = never> = (input: MessageListInput) => Effect.Effect<MessageListOutput, E>
 

@@ -1,6 +1,7 @@
 import { expect } from "bun:test"
-import { ai, LanguageModel, LLMEvent } from "@opencode/ai/effect"
+import { ai, AIError, HttpContext, InvalidRequestError, LanguageModel, LLMEvent } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { classifyProviderFailure } from "@opencode/ai/route"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -9,6 +10,7 @@ import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { EventTable } from "@opencode/core/event/sql"
 import { Location } from "@opencode/core/location"
+import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath, RelativePath } from "@opencode/core/schema"
@@ -524,7 +526,23 @@ it.effect("times a reasoning that came whole from when the step's request reache
   }),
 )
 
-for (const how of ["answered", "stopped"] as const)
+// openforge (workspace task j0taphhk2bt3): the last two compact the chat inside the step, and nothing thinks by then.
+for (const [how, refusal] of [
+  ["answered", undefined],
+  ["stopped", undefined],
+  ["refused as too long", new InvalidRequestError({ message: "Too long", classification: "context-overflow" })],
+  [
+    "asked to compact first",
+    classifyProviderFailure({
+      message: "HTTP 409",
+      status: 409,
+      rawBody: JSON.stringify({
+        error: { type: "pacer_compact_required", reason: "cold", message: "Compact it first" },
+      }),
+      http: new HttpContext({ url: "https://cpp.test/v1/messages", status: 409, headers: {} }),
+    }),
+  ],
+] as const)
   it.live(`a step whose thinking wouldn't show says it thinks as its request goes, until it is ${how}`, () =>
     Effect.gen(function* () {
       const db = (yield* Database.Service).db
@@ -550,7 +568,11 @@ for (const how of ["answered", "stopped"] as const)
         .values({ id: sessionID, project_id: Project.ID.global, slug: "late", directory: "/project", version: "test" })
         .run()
       const model = SessionRunnerModel.resolved(
-        LanguageModel.make({ id: "test-model", provider: "test", route: OpenAIChat.route }),
+        LanguageModel.make({
+          id: "test-model",
+          provider: how === "asked to compact first" ? PacerEndpoint.id : "test",
+          route: OpenAIChat.route,
+        }),
         {
           capabilities: { tools: true, input: ["text"], output: ["text"] },
           limit: { context: 1, output: 1 },
@@ -571,6 +593,7 @@ for (const how of ["answered", "stopped"] as const)
           Effect.suspend(() => tell!(1_000)).pipe(
             Effect.andThen(Deferred.succeed(sent, undefined)),
             Effect.andThen(Deferred.await(answer)),
+            Effect.andThen(refusal ? Effect.fail(new AIError({ reason: refusal })) : Effect.void),
           ),
         ).pipe(
           Stream.drain,
@@ -588,6 +611,11 @@ for (const how of ["answered", "stopped"] as const)
           ),
         ),
       )
+      const compacting: unknown[] = []
+      const compact = Effect.sync(() => {
+        compacting.push({ thinks: SessionThinkingRoute.live(sessionID), told: told.at(-1) })
+        return true
+      })
       const attempt = yield* steps
         .attempt({
           isLocationClosed: () => false,
@@ -610,7 +638,8 @@ for (const how of ["answered", "stopped"] as const)
           },
           retry: () => Effect.succeed({ retry: false }),
           recoverContinuation: true,
-          recoverOverflow: Effect.succeed(false),
+          recoverOverflow: compact,
+          recoverAsk: () => compact,
         })
         .pipe(Effect.forkChild({ startImmediately: true }))
       const stored = db.select().from(SessionMessageTable).where(eq(SessionMessageTable.id, assistantMessageID)).all()
@@ -621,11 +650,12 @@ for (const how of ["answered", "stopped"] as const)
       // What a screen that connects now is given.
       expect(SessionThinkingRoute.live(sessionID)).toEqual({ assistantMessageID, since: 1_000 })
 
-      if (how === "answered") yield* Deferred.succeed(answer, undefined)
-      else yield* Fiber.interrupt(attempt)
+      if (how === "stopped") yield* Fiber.interrupt(attempt)
+      else yield* Deferred.succeed(answer, undefined)
       yield* Fiber.await(attempt)
       expect(SessionThinkingRoute.live(sessionID)).toBeUndefined()
-      if (how === "stopped") return expect(told.at(-1)).toEqual({ sessionID, assistantMessageID })
+      expect(compacting).toEqual(refusal ? [{ thinks: undefined, told: { sessionID, assistantMessageID } }] : [])
+      if (how !== "answered") return expect(told.at(-1)).toEqual({ sessionID, assistantMessageID })
       expect((yield* stored)[0]?.data).toMatchObject({ time: { thinking: 1_000, completed: expect.any(Number) } })
     }),
   )

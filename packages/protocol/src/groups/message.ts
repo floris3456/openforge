@@ -88,10 +88,17 @@ const MessagesCursor = Schema.Struct({
   next: Schema.String.pipe(Schema.optional),
 })
 
+/**
+ * openforge: the number of the chat's newest event this page holds (`durable.seq`): a client applies only the events after
+ * it. Absent when the chat kept changing while the page was read.
+ */
+const MessagesSeq = Schema.Int.pipe(Schema.optional)
+
 /** Experimental: the `session.messages` response for clients that opt into `experimental-media-uri`. */
 export const SessionMediaMessagesResponse = Schema.Struct({
   data: Schema.Array(PublicMediaSessionMessage),
   cursor: MessagesCursor,
+  seq: MessagesSeq,
 })
 
 /** Experimental: the `session.message` response for clients that opt into `experimental-media-uri`. */
@@ -105,6 +112,7 @@ export const MessageGroup = HttpApiGroup.make("server.message")
       success: Schema.Struct({
         data: Schema.Array(PublicSessionMessage),
         cursor: MessagesCursor,
+        seq: MessagesSeq,
       }).annotate({ identifier: "SessionMessagesResponse" }),
       error: [InvalidCursorError, SessionNotFoundError, UnknownError],
     }).annotateMerge(

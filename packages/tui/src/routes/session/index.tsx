@@ -78,7 +78,13 @@ import { DialogGoUpsell } from "../../component/dialog-go-upsell"
 import { UsageLimitNotice, useLimitNotice, useUsageAlerts } from "../../component/usage"
 import { useStorage } from "../../context/storage"
 import { Composer } from "./composer"
-import { compacting, compactionDone, compactionNumbers, compactionRunning } from "../../pacer/compaction"
+import {
+  compacting,
+  compactionDone,
+  compactionNumbers,
+  compactionPhase,
+  compactionRunning,
+} from "../../pacer/compaction"
 import { runTime } from "../../component/run-timer"
 import { usePacerSession } from "../../pacer/jump"
 import { usePacer } from "../../context/pacer"
@@ -2651,24 +2657,26 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
   )
 }
 
-/** A running compaction on one line of at most `width` cells: its time, who writes it, and on which model. */
+/** A running compaction on one line of at most `width` cells: what its model does and for how long, and who writes it. */
 function CompactionStatus(props: {
   message: Extract<SessionMessageInfo, { type: "compaction"; status: "running" }>
   width: number
 }) {
   const ctx = use()
   const theme = useTheme()
-  // Beside the spinner, "Compacting", and a time of up to 7 cells (`59m 59s`), with the spaces around them.
-  const rest = () => compactionRunning(props.message, Math.max(0, props.width - 23), ctx.models())
+  const phase = () => compactionPhase(props.message)
+  // Beside the spinner, the label, and a time of up to 7 cells (`59m 59s`), with the spaces around them.
+  const rest = () =>
+    compactionRunning(props.message, Math.max(0, props.width - phase().label.length - 13), ctx.models())
   return (
     <box flexDirection="row" flexShrink={0} paddingLeft={1} paddingRight={1}>
       <Show when={ctx.config.animations ?? true} fallback={<text fg={theme.text.base}>⋯</text>}>
         <spinner frames={SPINNER_FRAMES} interval={80} color={theme.text.base} />
       </Show>
       <text fg={theme.text.base} flexShrink={0}>
-        {" Compacting "}
+        {` ${phase().label} `}
       </text>
-      <run_timer start={props.message.time.created} fg={theme.text.base} />
+      <run_timer start={phase().since} fg={theme.text.base} />
       <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
         {rest()}
       </text>

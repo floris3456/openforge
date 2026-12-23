@@ -1,13 +1,18 @@
 // The file work of a release switch's database copy (ReleaseDatabase), on a thread of its own: it can take long, and on
 // the switch's thread it would stop the switch lock's heartbeat.
 //
-// `copy` makes a rollback copy that holds exactly what the service left, in two parts, so that the chats wait only for
-// the second:
-// 1. While the service runs: with a read transaction open, it copies the database file. The transaction keeps the
-//    write-ahead log from starting over until it ends, so the log then holds every change since: a page that changed
-//    in the file while it was copied is in the log too, and the service's exit neither folds the log in nor deletes it.
-// 2. Once the service has stopped (`finish`): it adds the log to the copy, and SQLite folds it in. That takes as long as
-//    what was written meanwhile, whatever the database's size.
+// `copy` makes a rollback copy that holds exactly what the service left, in three parts, so that the chats wait only
+// for the second, which waits for the disk once:
+// 1. While the service runs: with a read transaction open, it copies the database file and the write-ahead log beside
+//    it. The transaction keeps the log from starting over until it ends, so the log then holds every change since: a
+//    page that changed in the file while it was copied is in the log too, and the service's exit neither folds the log
+//    in nor deletes it.
+// 2. Once the service has stopped (`finish`): it adds what the log got since, with a last record that says the log is
+//    whole, and writes that out. From then on the copy holds everything, on the disk, also after a power cut.
+// 3. Once the next service runs (`fold`): it ends the transaction, folds the live database's log in, and folds the
+//    copy's log into the copy. Until then the next service's commits find nothing they could fold in and never start
+//    the log over, so none of them waits for the disk either.
+// A copy that was cut off after the second part is folded later (`fold` as a request of its own).
 //
 // A file is cloned where the file system can (btrfs, XFS, APFS), else copied. Both go in steps, each written out before
 // the next: one clone of a fragmented 8 GB database on btrfs, or removing one at once, held the running service's
@@ -23,8 +28,10 @@ export type Request =
   | { readonly type: "statement"; readonly file: string; readonly sql: string; readonly params: ReadonlyArray<string> }
   /** Copies the file `from`, which nothing changes meanwhile, to `to`. */
   | ({ readonly type: "file"; readonly from: string; readonly to: string } & Options)
-  /** Copies the live database `from` to `to`; the second part waits for `Go`. */
+  /** Copies the live database `from` to `to`; the second and third part wait for `Go`. */
   | ({ readonly type: "copy"; readonly from: string; readonly to: string } & Options)
+  /** Folds the copy `file` that was cut off after its second part; replies `folded` whether there is one. */
+  | { readonly type: "fold"; readonly file: string }
   /** Removes `file`. */
   | { readonly type: "discard"; readonly file: string }
 
@@ -34,8 +41,11 @@ export type Options = {
   readonly clone?: boolean
 }
 
-/** Sent to a `copy` that has replied `copied`: `finish` once the service has stopped, or `drop` to give up, at any time. */
-export type Go = "finish" | "drop"
+/**
+ * Sent to a `copy`: `finish` after `copied`, once the service has stopped; `fold` after `finished`, once the next one
+ * runs; or `drop` to give up, at any time.
+ */
+export type Go = "finish" | "fold" | "drop"
 
 /** The first part of a copy: how the file was copied. */
 export type Copied = { readonly cloned: boolean; readonly bytes: number }
@@ -46,14 +56,25 @@ export type Reply =
   | { readonly type: "done" }
   | ({ readonly type: "copied" } & Copied)
   | ({ readonly type: "finished" } & Finished)
+  | { readonly type: "folded"; readonly whole: boolean }
   | { readonly type: "failed"; readonly error: string; readonly full?: boolean }
 
 const step = 64 * 1024 * 1024
 const buffered = 8 * 1024 * 1024
 // Between two steps, for what the running service has to write.
 const pause = 20
-// Kept free beside the copy, for what the service writes until the switch is done.
+// Kept free beside the copy, for what the service writes until the switch is done, three times as with the log in `copy`.
 const margin = 256 * 1024 * 1024
+
+// The write-ahead log's file format (sqlite.org/fileformat2.html#walformat): a header, then frames, each with a header
+// of its own; numbers are big-endian. A frame belongs to the log while its salts are the header's, and a commit's last
+// frame has the database's size in pages.
+const logHeader = 32
+const frameHeader = 24
+// The last record of a copy that is whole: these letters, then the frames up to the last commit and the database's
+// pages. Shorter than a frame, so SQLite takes no notice of it.
+const wholeMark = "ofwhole1"
+const wholeSize = wholeMark.length + 8
 
 class Full extends Error {}
 class Dropped extends Error {}
@@ -62,6 +83,13 @@ const port = parentPort
 if (port) {
   const request = workerData as Request
   const heard: { go?: Go; wake?: () => void } = {}
+  // Until the switch says `go`; `drop` may come at any time.
+  const until = async (go: Go) => {
+    while (heard.go !== go) {
+      dropped()
+      await new Promise<void>((resolve) => (heard.wake = resolve))
+    }
+  }
   port.on("message", (go: Go) => {
     heard.go = go
     heard.wake?.()
@@ -77,14 +105,17 @@ if (port) {
       await duplicate(fs.openSync(request.from, "r"), request, dropped)
       return
     }
+    if (request.type === "fold") return send({ type: "folded", whole: foldLeft(request.file) })
     await copy(request, {
       dropped,
       copied: async (value) => {
         send({ type: "copied", ...value })
-        if (!heard.go) await new Promise<void>((resolve) => (heard.wake = resolve))
-        dropped()
+        await until("finish")
       },
-      finished: (value) => send({ type: "finished", ...value }),
+      finished: async (value) => {
+        send({ type: "finished", ...value })
+        await until("fold")
+      },
     })
   }
   void work()
@@ -106,76 +137,235 @@ async function copy(
   on: {
     readonly dropped: () => void
     readonly copied: (value: Copied) => Promise<void>
-    readonly finished: (value: Finished) => void
+    readonly finished: (value: Finished) => Promise<void>
   },
 ) {
   const live = open(request.from)
+  const writer = open(request.from)
   // Closing any descriptor of the database file drops every lock this process holds on it (POSIX locks belong to the
   // process), and by those locks SQLite knows who else uses the database. So this one stays open until the connections
   // are closed.
   const source = fs.openSync(request.from, "r")
+  let log: LogCopy | undefined
   try {
     const mode = one<{ journal_mode: string }>(live, "PRAGMA journal_mode = WAL").journal_mode
     if (mode !== "wal") throw new Error(`its journal mode is ${mode}, not wal`)
     live.run("BEGIN")
     // The transaction starts with its first read.
     one(live, "SELECT count(*) FROM sqlite_master")
-    const copied = await duplicate(source, request, on.dropped)
+    // The log needs room three times: for its copy, and for its pages where they are folded in, in the copy and in the
+    // live database, whose blocks a clone keeps in use.
+    const copied = await duplicate(source, { ...request, beside: 3 * size(`${request.from}-wal`) }, on.dropped)
+    log = openLog(`${request.from}-wal`, `${request.to}-wal`)
+    // It also folds in what the log held when the transaction began. No commit can fold in more until that ends.
+    log.ahead(() => frames(writer))
+    log.sync()
+    syncFolder(path.dirname(request.to))
     await on.copied(copied)
 
     if (fs.statSync(request.to).size !== copied.bytes) throw new Error("the copy is cut off")
-    const state = whileUnwritten(request.from, (writer) => {
-      const log = size(`${request.from}-wal`)
-      if (log > 0) fs.copyFileSync(`${request.from}-wal`, `${request.to}-wal`)
-      // Folds the log into the live database too, so the next service starts without it.
-      live.run("COMMIT")
-      return {
-        log,
-        frames: frames(live),
-        pages: one<{ page_count: number }>(writer, "PRAGMA page_count").page_count,
-        free: one<{ freelist_count: number }>(writer, "PRAGMA freelist_count").freelist_count,
-        size: one<{ page_size: number }>(writer, "PRAGMA page_size").page_size,
-      }
-    })
-    const taken = settle(request.to)
-    if (taken.frames !== state.frames)
-      throw new Error(`the copy took in ${taken.frames} of ${state.frames} changes of the write-ahead log`)
-    if (taken.pages !== state.pages || fs.statSync(request.to).size !== state.pages * state.size)
-      throw new Error("the copy is cut off")
-    on.finished({ log: state.log, mostlyFree: state.free * 2 > state.pages })
+    // No process can write to the database meanwhile: the service has stopped, but another may have it open.
+    writer.run("BEGIN IMMEDIATE")
+    const pages = one<{ page_count: number }>(writer, "PRAGMA page_count").page_count
+    const free = one<{ freelist_count: number }>(writer, "PRAGMA freelist_count").freelist_count
+    const bytes = log.rest()
+    log.end(pages)
+    log.sync()
+    writer.run("ROLLBACK")
+    await on.finished({ log: bytes, mostlyFree: free * 2 > pages })
+
+    live.run("COMMIT")
+    // On this thread, before a commit of the service would do it on the service's.
+    frames(writer)
   } finally {
+    log?.close()
     live.close(true)
+    writer.close(true)
     fs.closeSync(source)
   }
+  if (!foldLeft(request.to)) throw new Error("the copy is cut off")
+}
+
+type LogCopy = ReturnType<typeof openLog>
+
+/** The copy at `to` of the write-ahead log `from`. */
+function openLog(from: string, to: string) {
+  const source = fs.openSync(from, "r")
+  const target = fs.openSync(to, "wx+", 0o600)
+  const buffer = Buffer.allocUnsafe(buffered)
+  // The header and the number of frames, up to a commit, that the copy has for good.
+  let head = Buffer.alloc(0)
+  let count = 0
+  let end = 0
+  const header = () => {
+    const now = Buffer.alloc(logHeader)
+    return fs.readSync(source, now, 0, logHeader, 0) === logHeader ? now : Buffer.alloc(0)
+  }
+  const frame = () => frameHeader + head.readUInt32BE(8)
+  const add = (at: number, to: number) => {
+    while (at < to) {
+      const read = fs.readSync(source, buffer, 0, Math.min(buffer.length, to - at), at)
+      if (read === 0) throw new Error("the write-ahead log is cut off")
+      write(target, buffer, read, at)
+      at += read
+    }
+  }
+  return {
+    /** Copies the frames that `committed` counts, which stay as they are, while the service writes more. */
+    ahead(committed: () => number) {
+      head = header()
+      count = committed()
+      if (head.length) add(0, logHeader + count * frame())
+      // The log can start over once, when all of it was in the database before the transaction began.
+      if (head.length && header().equals(head)) return
+      head = Buffer.alloc(0)
+      count = 0
+    },
+    /** Copies the rest, which no process may write to meanwhile; the log's size. */
+    rest() {
+      const now = header()
+      if (!now.equals(head)) count = 0
+      head = now
+      end = fs.fstatSync(source).size
+      add(count && logHeader + count * frame(), end)
+      const one = Buffer.alloc(frameHeader)
+      for (let n = count; head.length && logHeader + (n + 1) * frame() <= end; n++) {
+        fs.readSync(source, one, 0, frameHeader, logHeader + n * frame())
+        if (one.compare(head, 16, 24, 8, 16) !== 0) break
+        if (one.readUInt32BE(4) > 0) count = n + 1
+      }
+      fs.ftruncateSync(target, end)
+      return end
+    },
+    /** Says that the copy is whole, with the `pages` its database has. */
+    end(pages: number) {
+      const mark = Buffer.alloc(wholeSize)
+      mark.write(wholeMark, "latin1")
+      mark.writeUInt32BE(count, wholeMark.length)
+      mark.writeUInt32BE(pages, wholeMark.length + 4)
+      write(target, mark, mark.length, end)
+    },
+    sync: () => fs.fsyncSync(target),
+    close: () => {
+      fs.closeSync(source)
+      fs.closeSync(target)
+    },
+  }
+}
+
+/** What the last record of the copy's log says, or undefined when the copy is not whole. */
+function wholeLog(file: string) {
+  const log = `${file}-wal`
+  const at = size(log) - wholeSize
+  if (at < 0) return undefined
+  const mark = Buffer.alloc(wholeSize)
+  const target = fs.openSync(log, "r")
+  try {
+    fs.readSync(target, mark, 0, wholeSize, at)
+  } finally {
+    fs.closeSync(target)
+  }
+  if (mark.toString("latin1", 0, wholeMark.length) !== wholeMark) return undefined
+  return { frames: mark.readUInt32BE(wholeMark.length), pages: mark.readUInt32BE(wholeMark.length + 4) }
+}
+
+/** Requires that the first `frames` frames of the log are as SQLite wrote them, by the checksums it keeps in it. */
+function checkLog(log: string, frames: number) {
+  if (frames === 0) return
+  const source = fs.openSync(log, "r")
+  try {
+    const head = Buffer.alloc(logHeader)
+    fs.readSync(source, head, 0, logHeader, 0)
+    // Its first number says in which byte order the sums were taken.
+    const little = head.readUInt32BE(0) === 0x377f0682
+    const size = frameHeader + head.readUInt32BE(8)
+    let first = 0
+    let second = 0
+    const add = (part: Buffer) => {
+      const view = new DataView(part.buffer, part.byteOffset, part.length)
+      for (let at = 0; at < part.length; at += 8) {
+        first = (first + view.getUint32(at, little) + second) >>> 0
+        second = (second + view.getUint32(at + 4, little) + first) >>> 0
+      }
+    }
+    const matches = (part: Buffer, at: number) =>
+      part.readUInt32BE(at) === first && part.readUInt32BE(at + 4) === second
+    add(head.subarray(0, 24))
+    let whole = matches(head, 24) ? 0 : -1
+    const frame = Buffer.alloc(size)
+    while (whole >= 0 && whole < frames) {
+      if (fs.readSync(source, frame, 0, size, logHeader + whole * size) !== size) break
+      add(frame.subarray(0, 8))
+      add(frame.subarray(frameHeader))
+      if (!matches(frame, 16) || frame.compare(head, 16, 24, 8, 16) !== 0) break
+      whole++
+    }
+    if (whole < frames)
+      throw new Error(`its last changes are damaged: ${Math.max(0, whole)} of ${frames} in ${log} can be read`)
+  } finally {
+    fs.closeSync(source)
+  }
+}
+
+/**
+ * Folds the log beside the copy `file` into it, on the disk; false when there is no whole copy. Cut off at any point, it
+ * can be done again: SQLite deletes the log once it is folded in, so a file beside it says from before that until the
+ * copy is in use that it is whole.
+ */
+function foldLeft(file: string) {
+  if (!size(file)) return false
+  const whole = `${file}-whole`
+  const state = wholeLog(file)
+  if (!state) return fs.existsSync(whole) && settle(file) !== undefined
+  // Before SQLite opens it, which folds in what it can read of a damaged log and deletes the rest.
+  checkLog(`${file}-wal`, state.frames)
+  const mark = fs.openSync(whole, "w", 0o600)
+  try {
+    fs.fsyncSync(mark)
+  } finally {
+    fs.closeSync(mark)
+  }
+  syncFolder(path.dirname(file))
+  const taken = settle(file)
+  if (taken.frames !== state.frames || taken.pages !== state.pages) {
+    fs.rmSync(whole, { force: true })
+    throw new Error(
+      `the copy took in ${taken.frames} of ${state.frames} changes of the write-ahead log, and has ${taken.pages} of ${state.pages} pages`,
+    )
+  }
+  return true
 }
 
 /** Folds the log beside the copy into it, on the disk; in rollback-journal mode it is later read without files beside it. */
 function settle(file: string) {
   const db = open(file)
+  let state: { frames: number; pages: number; bytes: number }
   try {
     db.run("PRAGMA synchronous = FULL")
     one(db, "SELECT count(*) FROM sqlite_master")
     const taken = frames(db)
     const mode = one<{ journal_mode: string }>(db, "PRAGMA journal_mode = DELETE").journal_mode
     if (mode !== "delete") throw new Error(`the copy's journal mode is ${mode}, not delete`)
-    return { frames: taken, pages: one<{ page_count: number }>(db, "PRAGMA page_count").page_count }
+    const pages = one<{ page_count: number }>(db, "PRAGMA page_count").page_count
+    state = { frames: taken, pages, bytes: pages * one<{ page_size: number }>(db, "PRAGMA page_size").page_size }
   } finally {
     db.close(true)
     // Apple's SQLite leaves its index of the log.
     fs.rmSync(`${file}-shm`, { force: true })
   }
+  if (size(file) !== state.bytes) throw new Error("the copy is cut off")
+  return state
 }
 
-/** Runs `use` while no process can write to the database `file`: the service has stopped, but another may have it open. */
-function whileUnwritten<A>(file: string, use: (db: Database) => A) {
-  const db = open(file)
+/** Writes out which names a folder holds. */
+function syncFolder(folder: string) {
+  // Windows can't open one.
+  if (process.platform === "win32") return
+  const target = fs.openSync(folder, "r")
   try {
-    db.run("BEGIN IMMEDIATE")
-    const result = use(db)
-    db.run("ROLLBACK")
-    return result
+    fs.fsyncSync(target)
   } finally {
-    db.close(true)
+    fs.closeSync(target)
   }
 }
 
@@ -205,7 +395,11 @@ function size(file: string) {
 }
 
 /** Copies the open file `source`, named `from`, to the new file `to`, on the disk once it returns. */
-async function duplicate(source: number, request: { from: string; to: string } & Options, dropped: () => void) {
+async function duplicate(
+  source: number,
+  request: { from: string; to: string; beside?: number } & Options,
+  dropped: () => void,
+) {
   const bytes = fs.fstatSync(source).size
   const clones = request.clone !== false && bytes > 0
   if (clones && process.platform === "darwin" && cloneWhole(request.from, request.to)) {
@@ -246,8 +440,9 @@ function write(target: number, buffer: Buffer, length: number, position: number)
   for (let done = 0; done < length; ) done += fs.writeSync(target, buffer, done, length - done, position + done)
 }
 
-/** Requires room for `bytes` beside the copy, and the margin. */
-function room(request: { to: string } & Options, bytes: number) {
+/** Requires room for `bytes`, for what comes `beside` the copy, and the margin. */
+function room(request: { to: string; beside?: number } & Options, copied: number) {
+  const bytes = copied + (request.beside ?? 0)
   const folder = path.dirname(request.to)
   const disk = fs.statfsSync(folder)
   const free = request.free ?? disk.bavail * disk.bsize

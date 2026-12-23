@@ -158,6 +158,7 @@ describe("switch steps", () => {
         Effect.gen(function* () {
           const prepared = yield* ReleaseDatabase.prepare(database, copy)
           const finished = yield* prepared!.finish
+          yield* prepared!.fold
           return finished.mostlyFree ? yield* ReleaseDatabase.shrink(database) : undefined
         }).pipe(Effect.scoped, Effect.provide(layer(directory)))
       // Full: it stays.
@@ -634,6 +635,7 @@ describe("switch", () => {
         "the service of 0.1.1 passed its checks in N s",
         "switched; the service reports 0.1.1",
         "no service answered for N s",
+        "the database copy is one file after N s",
       ])
     }),
   )

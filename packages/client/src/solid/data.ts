@@ -151,6 +151,8 @@ type Store = {
     // The retry each session waits on, from its `session.retry.scheduled`, whether or not its messages are loaded (a
     // parent shows its waiting subagents); cleared when its next step starts or its execution ends.
     retry: Record<string, SessionMessageAssistant["retry"]>
+    // openforge: since when each session compacts, from the events, for the same reason.
+    compactingSince: Record<string, number | undefined>
     message: Record<string, SessionMessageInfo[]>
     messageCursor: Record<string, string | undefined>
     messageLoading: Record<string, boolean>
@@ -420,6 +422,7 @@ export function createData(config: CreateDataInput) {
       family: {},
       active: {},
       retry: {},
+      compactingSince: {},
       message: {},
       messageCursor: {},
       messageLoading: {},
@@ -1536,12 +1539,15 @@ export function createData(config: CreateDataInput) {
           summary: "",
           time: { created: event.created },
         })
+        setStore("session", "compactingSince", event.data.sessionID, event.created)
         if (event.data.inputID) compacting.get(event.data.sessionID)?.observed.add(event.data.inputID)
         return
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted":
         setSessionActive(event.data.sessionID, "idle")
+        if (store.session.compactingSince[event.data.sessionID])
+          setStore("session", "compactingSince", event.data.sessionID, undefined)
         if (store.session.retry[event.data.sessionID]) setStore("session", "retry", event.data.sessionID, undefined)
         message.update(event.data.sessionID, (draft) => {
           const currentAssistant = message.activeAssistant(draft)
@@ -1628,6 +1634,7 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.compaction.ended":
+        setStore("session", "compactingSince", event.data.sessionID, undefined)
         message.update(event.data.sessionID, (draft, index) => {
           const position = draft.findLastIndex((item) => item.type === "compaction" && item.status === "running")
           const current = draft[position]
@@ -1664,6 +1671,7 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.compaction.failed":
+        setStore("session", "compactingSince", event.data.sessionID, undefined)
         if (event.data.inputID) removePending(event.data.sessionID, event.data.inputID)
         message.update(event.data.sessionID, (draft, index) => {
           const position = draft.findLastIndex((item) => item.type === "compaction" && item.status === "running")
@@ -2034,6 +2042,11 @@ export function createData(config: CreateDataInput) {
         if (store.session.active[sessionID] !== "running") return undefined
         const messages = store.session.message[sessionID]
         return store.session.retry[sessionID] ?? (messages && message.activeAssistant(messages)?.retry)
+      },
+      /** openforge: since when a session compacts, from the events, else from its loaded messages. */
+      compactingSince(sessionID: string) {
+        const messages = store.session.message[sessionID]
+        return store.session.compactingSince[sessionID] ?? (messages && message.compaction(messages)?.time.created)
       },
       active() {
         return Object.entries(store.session.active).flatMap(([sessionID, status]) =>

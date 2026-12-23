@@ -1,0 +1,152 @@
+import type { SessionMessageCompactionWriter, SessionMessageInfo } from "@opencode/client"
+import { EarlierMessages } from "@opencode/util/earlier-messages"
+import { Locale } from "../util/locale"
+import { stringWidth } from "../util/string-width"
+
+// openforge: what the screen says of a compaction (workspace task g68n6rva4atw): while it runs, who writes the summary,
+// on which model and after what; at its end that again, what the model put out, and how large the summary is with all
+// that was added to it. As pure functions, so every form of the lines is one unit test.
+
+type Compaction = Extract<SessionMessageInfo, { type: "compaction" }>
+type Running = Extract<Compaction, { status: "running" }>
+type Completed = Extract<Compaction, { status: "completed" }>
+
+/** The compaction a chat runs now. */
+export function compacting(messages: readonly SessionMessageInfo[]) {
+  const last = messages.findLast((message) => message.type === "compaction")
+  return last?.type === "compaction" && last.status === "running" ? last : undefined
+}
+
+const NAMES = {
+  cliproxypacer: "CLIProxyPacer",
+  openforge: "openforge",
+  provider: "the provider",
+} satisfies Record<SessionMessageCompactionWriter["by"], string>
+
+/** A part of a line, with its rank: in a narrow window the lowest goes first. A `cut` one is shortened before it goes. */
+interface Part {
+  readonly text: string
+  readonly rank: number
+  readonly cut?: { readonly before: string; readonly text: string }
+}
+
+const known = (parts: (Part | false | undefined | "")[]) => parts.flatMap((part) => (part ? [part] : []))
+const reason = (rank: number, before: string, text: string | undefined): Part | undefined => {
+  const line = text?.replace(/\s+/g, " ").trim()
+  return line ? { text: before + line, rank, cut: { before, text: line } } : undefined
+}
+
+function fit(parts: Part[], width: number) {
+  const left = [...parts]
+  const line = () => left.map((part) => part.text).join("")
+  while (left.length > 1 && stringWidth(line()) > width) {
+    const lowest = left.reduce((low, part) => (part.rank < low.rank ? part : low))
+    const at = left.indexOf(lowest)
+    const room = width - (stringWidth(line()) - stringWidth(lowest.text))
+    if (lowest.cut && room - stringWidth(lowest.cut.before) >= 2) {
+      const text = lowest.cut.before + Locale.truncateWidth(lowest.cut.text, room - stringWidth(lowest.cut.before))
+      left[at] = { ...lowest, text }
+      break
+    }
+    left.splice(at, 1)
+  }
+  return Locale.truncateWidth(line(), width)
+}
+
+/**
+ * What follows `Compacting 12.3s` while it runs, at most `width` cells: ` · by CLIProxyPacer on <model> · cold`, and
+ * what went before: ` · CLIProxyPacer couldn't: <reason>`, ` · after <model> failed: <reason>`, or, when the same
+ * model tries again (its next login), ` · again after: <reason>`. A narrow window drops the reason, `cold` and the
+ * writer, in this order; the model is cut last.
+ */
+export function compactionRunning(message: Pick<Running, "writer" | "model" | "after">, width: number) {
+  const { writer, model, after } = message
+  const same = after && after.model.id === model?.id && after.model.providerID === model?.providerID
+  const parts = known([
+    writer && { text: ` by ${NAMES[writer.by]}`, rank: 3 },
+    model && { text: ` on ${model.id}`, rank: 4 },
+    writer?.cold && { text: " · cold", rank: 2 },
+    reason(1, " · CLIProxyPacer couldn't: ", writer?.fallback),
+    after && reason(0, same ? " · again after: " : ` · after ${after.model.id} failed: `, after.reason),
+  ])
+  return parts.length && width > 2 ? " ·" + fit(parts, width - 2) : ""
+}
+
+/**
+ * Who wrote a finished summary and in what `time`, at most `width` cells: `Compacted in 46.2s by CLIProxyPacer on
+ * <model> · cold`. A narrow window drops the reason CLIProxyPacer couldn't, `cold`, and the writer, in this order.
+ */
+export function compactionDone(
+  message: Pick<Completed, "writer" | "model" | "native">,
+  time: string | undefined,
+  width: number,
+) {
+  const by = message.native?.messages ? "provider" : message.writer?.by
+  return fit(
+    known([
+      { text: time ? `Compacted in ${time}` : "Compacted", rank: 5 },
+      by && { text: ` by ${NAMES[by]}`, rank: 2 },
+      message.model && { text: ` on ${message.model.id}`, rank: 3 },
+      message.writer?.cold && { text: " · cold", rank: 1 },
+      reason(0, " · CLIProxyPacer couldn't: ", message.writer?.fallback),
+    ]),
+    width,
+  )
+}
+
+const bytes = (text: string) => new TextEncoder().encode(text).byteLength
+
+/**
+ * The numbers of a finished summary, in words, a line each: what its model read and wrote, and what the summary comes
+ * to with all that was added to it. `memory` is memory's start block, which follows the summary as a message of its
+ * own; no provider counts it, so it is sized at the bytes a token had in the summary. A `~` marks an estimate.
+ */
+export function compactionNumbers(message: Pick<Completed, "summary" | "size" | "tokens" | "writer">, memory?: string) {
+  const { size, tokens, writer } = message
+  const lines: string[] = []
+  const input = tokens ? tokens.input + tokens.cache.read + tokens.cache.write : 0
+  const total = tokens ? tokens.output + tokens.reasoning : 0
+  const output = size?.output ?? total
+  // The usage is that of every request this compaction made; it describes the summary's own only when that was all.
+  const only = output === total
+  if (output > 0)
+    lines.push(
+      [
+        input > 0 && only
+          ? `The model read ${Locale.number(input)} tokens and wrote ${Locale.number(output)}`
+          : `The model wrote ${Locale.number(output)} tokens`,
+        only && tokens?.reasoning ? `, ${Locale.number(tokens.reasoning)} of them thinking` : "",
+      ].join(""),
+    )
+  if (!size) return lines
+
+  const written = EarlierMessages.split(message.summary)?.summary ?? message.summary
+  const perToken = size.summary > 0 ? bytes(written) / size.summary : 4
+  const kept = writer?.userMessages
+  const parts = [
+    { name: "summary", tokens: size.summary, estimated: size.estimated.includes("summary") },
+    {
+      name: kept ? `${kept} of your messages` : "added by CLIProxyPacer",
+      tokens: size.added,
+      estimated: size.estimated.includes("added"),
+    },
+    { name: "memory", tokens: memory ? Math.round(bytes(memory) / perToken) : 0, estimated: true },
+  ].filter((part) => part.tokens > 0)
+  const estimated = parts.some((part) => part.estimated)
+  const number = (value: number, estimate: boolean) => (estimate ? "~" : "") + Locale.number(value)
+  const sum = number(
+    parts.reduce((all, part) => all + part.tokens, 0),
+    estimated,
+  )
+  const legend = !estimated
+    ? ""
+    : parts.every((part) => part.estimated)
+      ? " (~ estimated)"
+      : " (~ estimated, the rest counted)"
+  lines.push(
+    parts.length === 1
+      ? `The summary is ${sum} tokens${legend}`
+      : `In all ${sum} tokens: ${parts.map((part) => `${part.name} ${number(part.tokens, part.estimated)}`).join(" + ")}${legend}`,
+  )
+  return lines
+}

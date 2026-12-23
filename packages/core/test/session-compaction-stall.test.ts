@@ -371,8 +371,8 @@ it.live("a small chat's history load and request never give way", () =>
  * updates these.
  */
 const MAIN = {
-  body: { sha256: "bda6afa912aadbf38d54a45b03c8f26972c37881dcf1f3d41b244fd0bd94ce3b", bytes: 19_980_861 },
-  record: "2530b46040692f4f34a19c45d6ea15cd6addb3bbccfe9e38882532e90e858071",
+  body: { sha256: "e1d50dc3f241dfb0e8e905f6170a7042dd5146eaf78ece043e99104625e6e4c1", bytes: 19_980_926 },
+  record: "089068ce2155c1d29d4fa9662d16573c9f61e2a96364d5a77ec1ef93a3224243",
 }
 
 it.live("a long chat's summary request and its record are the bytes main sent and stored", () =>

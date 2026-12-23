@@ -11,6 +11,12 @@ const timing: Partial<EnsureTiming> = {
   stopPollInterval: 5,
 }
 
+/**
+ * How long a test that starts services may take, not the package's 5 s: each starts up to four processes, and on the
+ * busy 5090 15 passing tests of 32 whole runs took longer, up to 19.9 s (23 Dec 2026). Other packages' tests get 30 s.
+ */
+export const serviceTestLimit = 30_000
+
 export function accelerate<A extends object, B>(fn: (options?: A) => B) {
   return (options: A, overrides?: Partial<EnsureTiming>) =>
     fn(withEnsureTiming(options, overrides === undefined ? timing : { ...timing, ...overrides }))

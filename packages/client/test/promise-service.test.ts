@@ -1,4 +1,4 @@
-import { expect, setSystemTime, test } from "bun:test"
+import { expect, setDefaultTimeout, setSystemTime, test } from "bun:test"
 import { join } from "node:path"
 import { Service, type EnsureReason } from "../src/promise/service"
 import {
@@ -9,8 +9,10 @@ import {
   stopSignal,
   stoppedExitCode,
 } from "./fixture/service-fixture"
-import { accelerate, waitForExit } from "./fixture/service-timing"
+import { accelerate, serviceTestLimit, waitForExit } from "./fixture/service-timing"
 import { defaultEnsureTiming, withEnsureTiming } from "../src/service-timing"
+
+setDefaultTimeout(serviceTestLimit)
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)

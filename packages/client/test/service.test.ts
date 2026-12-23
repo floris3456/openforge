@@ -1,5 +1,5 @@
 import { NodeFileSystem } from "@effect/platform-node"
-import { expect, test } from "bun:test"
+import { expect, setDefaultTimeout, test } from "bun:test"
 import { Clock, Duration, Effect, FileSystem } from "effect"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -12,9 +12,11 @@ import {
   stopSignal,
   stoppedExitCode,
 } from "./fixture/service-fixture"
-import { accelerate, waitForExit } from "./fixture/service-timing"
+import { accelerate, serviceTestLimit, waitForExit } from "./fixture/service-timing"
 import { until } from "./fixture/wait"
 import { defaultEnsureTiming, withEnsureTiming } from "../src/service-timing"
+
+setDefaultTimeout(serviceTestLimit)
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)

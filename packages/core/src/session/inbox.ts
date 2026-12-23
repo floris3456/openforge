@@ -320,7 +320,11 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
                 inboxID: item.id,
                 item: {
                   type: item.type,
-                  payload: SyntheticPayload.make({ ...item.payload, metadata: { ...rest, ...metadata } }),
+                  payload: SyntheticPayload.make({
+                    ...item.payload,
+                    metadata: { ...rest, ...metadata },
+                    reminder: true,
+                  }),
                   delivery: item.delivery,
                 },
               },

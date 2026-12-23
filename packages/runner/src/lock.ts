@@ -2,6 +2,9 @@ export * as RunnerLock from "./lock.js"
 
 import fs from "node:fs"
 
+/** The exit code of a runner that ended because another one holds its folder. */
+export const LOCKED = 75
+
 const LOCK_EX = 2
 const LOCK_NB = 4
 

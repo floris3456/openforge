@@ -3,6 +3,7 @@ import { createStore, produce, reconcile, type Store } from "solid-js/store"
 import path from "path"
 import { mkdirSync, readFileSync } from "fs"
 import { Flock } from "@opencode/util/flock"
+import { OpenWrites } from "../util/open-writes"
 import { writeJsonAtomic } from "../util/persistence"
 import { safeWatch } from "../util/watch"
 import { useTuiApp, useTuiPaths } from "./runtime"
@@ -73,17 +74,20 @@ export function createStorage(root: string, channel: string) {
       // growing pauses: writes that met at it came out of order and up to 2 s late.
       let last: Promise<unknown> = Promise.resolve()
       const update = (mutation: (draft: Value) => void) => {
-        const operation = last.then(() =>
-          Flock.withLock(
-            file,
-            async () => {
-              const draft = load()
-              mutation(draft)
-              const next = clone(draft)
-              await writeJsonAtomic(file, next)
-              batch(() => setStore(merge(next)))
-            },
-            { dir: locks },
+        // The whole of it, with its wait for the lock and the lock's release, is waited for as the window closes.
+        const operation = OpenWrites.track(
+          last.then(() =>
+            Flock.withLock(
+              file,
+              async () => {
+                const draft = load()
+                mutation(draft)
+                const next = clone(draft)
+                await writeJsonAtomic(file, next)
+                batch(() => setStore(merge(next)))
+              },
+              { dir: locks },
+            ),
           ),
         )
         pending.add(operation)

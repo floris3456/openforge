@@ -136,8 +136,9 @@ const bytes = (text: string) => new TextEncoder().encode(text).byteLength
 
 /**
  * The numbers of a finished summary, in words, a line each: how long its model thought and then wrote, what it read and
- * wrote, and what the summary comes to with all that was added to it. `memory` is memory's start block, which follows the summary as a message of its
- * own; no provider counts it, so it is sized at the bytes a token had in the summary. A `~` marks an estimate.
+ * wrote, and what the summary comes to with all that was added to it. `memory` is memory's start block, which follows
+ * the summary as a message of its own; no provider counts it, so it is sized at the bytes a token had in the summary. A
+ * `~` marks an estimate.
  */
 export function compactionNumbers(
   message: Pick<Completed, "summary" | "size" | "tokens" | "writer"> & { readonly time?: Completed["time"] },

@@ -690,6 +690,12 @@ export function createData(config: CreateDataInput) {
     insert(sessionID: string, item: SessionMessageInfo) {
       message.update(sessionID, (draft, index) => message.append(draft, index, item))
     },
+    textAgain(sessionID: string) {
+      message.update(sessionID, (draft) => {
+        const current = message.compaction(draft)
+        if (current?.status === "running") current.summary = ""
+      })
+    },
     revert(sessionID: string, to: string) {
       message.update(sessionID, (draft, index) => {
         const position = draft.findIndex((item) => item.id >= to)
@@ -1008,6 +1014,7 @@ export function createData(config: CreateDataInput) {
       messages: () => store.session.message[sessionID] ?? [],
       edit: (change) => message.update(sessionID, change),
       revert: (to) => message.revert(sessionID, to),
+      textAgain: () => message.textAgain(sessionID),
       apply: handleEvent,
     })
     if (store.session.thinking[sessionID] !== now.thinking) setStore("session", "thinking", sessionID, now.thinking)
@@ -2992,6 +2999,7 @@ export function createData(config: CreateDataInput) {
       if (does === "nothing") return
       if (does === "taken back" && details.type === "session.inbox.delivered")
         retractLocal(details.data.sessionID, details.data.inboxID)
+      if (does === "text again") message.textAgain(details.data.sessionID)
       messagesHoldIt = does !== "all"
       try {
         handleEvent(details)

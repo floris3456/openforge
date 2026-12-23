@@ -83,7 +83,15 @@ function after(events: readonly OpenCodeEvent[], stored = false) {
 /** A screen that begins to read the chat after `begin` events and has the answer, the chat at `held`, after `end`. */
 async function reread(
   events: readonly OpenCodeEvent[],
-  at: { begin: number; held: number; end: number; from?: number; numbers?: boolean; stored?: SessionMessageInfo[] },
+  at: {
+    begin: number
+    held: number
+    end: number
+    from?: number
+    numbers?: boolean
+    stored?: SessionMessageInfo[]
+    known?: number
+  },
 ) {
   const answer = Promise.withResolvers<{ data: readonly SessionMessageInfo[]; seq?: number }>()
   using it = screen(() => answer.promise)
@@ -100,8 +108,11 @@ async function reread(
   })
   await reading
   const then = it.messages()
-  it.emit(events.slice(at.end))
-  return { then, last: it.messages() }
+  const caughtUp = Math.max(at.end, at.known ?? at.held)
+  it.emit(events.slice(at.end, caughtUp))
+  const caught = it.messages()
+  it.emit(events.slice(caughtUp))
+  return { then, caught, caughtUp, last: it.messages() }
 }
 
 const step = (assistantMessageID: string) => ({ sessionID, assistantMessageID })
@@ -222,6 +233,18 @@ const chats = {
     ends("msg_040a"),
     { type: "session.execution.succeeded", data: { sessionID } },
   ],
+  "two compactions in a row": [
+    { type: "session.compaction.started", data: { sessionID, reason: "auto" } },
+    writes("cliproxypacer", { thinking: 1_101 }),
+    summary("The first"),
+    { type: "session.compaction.ended", data: { sessionID, reason: "auto", text: "The first", model } },
+    { type: "session.compaction.started", data: { sessionID, reason: "manual" } },
+    writes("openforge"),
+    writes("openforge", { thinking: 1_201, writing: 1_209 }),
+    summary("The "),
+    summary("second"),
+    { type: "session.compaction.ended", data: { sessionID, reason: "manual", text: "The second", model } },
+  ],
   "tries that fail": [
     ...prompts("msg_000a", "Look"),
     begins("msg_002a"),
@@ -277,8 +300,8 @@ const LASTS = all ? Infinity : 5
 /** How many events an answer is ahead at most. */
 const AHEAD = all ? Infinity : 2
 
-// Wherever the read falls, the screen ends as one that never read; and as soon as the answer is there it shows what that
-// one shows by then, unless the answer is ahead of the events, whose streamed pieces nobody can know yet.
+// Wherever the read falls, the screen ends as one that never read. As soon as the answer is there it shows what that one
+// shows by then, or, when the answer is ahead of the events, as soon as they have caught up with it.
 test.each(
   Object.entries(chats).flatMap(([name, said]) => [
     { name, said, read: "at once" as const },
@@ -302,10 +325,12 @@ test.each(
     const waits = (point: number) => events[point - 1]?.type === "session.inbox.enqueued"
     const wrong: string[] = []
     const check = async (at: Parameters<typeof reread>[1], ahead: boolean) => {
-      const { then, last } = await reread(events, at)
+      const { then, caught, caughtUp, last } = await reread(events, at)
       const where = `begin ${at.begin}, held ${at.held}, end ${at.end}, from ${at.from}, after ${events[at.end - 1]?.type}`
       if (at.from === 0 && !ahead && print(then) !== live[at.end])
         wrong.push(`${where}, once read:\n${print(then)}\n${live[at.end]}`)
+      if (at.from === 0 && print(caught) !== live[caughtUp])
+        wrong.push(`${where}, caught up:\n${print(caught)}\n${live[caughtUp]}`)
       if (print(last) !== live.at(-1)) wrong.push(`${where}, in the end:\n${print(last)}\n${live.at(-1)}`)
     }
     for (const begin of points)
@@ -318,7 +343,7 @@ test.each(
             const pieces = stored[begin]!.flatMap((message) =>
               message.type === "assistant" ? (steps.get(message.id) ?? []) : [message],
             )
-            await check({ begin, held: begin, end, from: 0, numbers: true, stored: pieces }, later > end)
+            await check({ begin, held: begin, end, from: 0, numbers: true, stored: pieces, known: later }, later > end)
           }
           continue
         }

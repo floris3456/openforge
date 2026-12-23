@@ -219,6 +219,107 @@ test("the text streamed so far outlives a new read of the chat, with what came m
   ])
 })
 
+// openforge (workspace task j0taphhk2bt3): an answer can also be ahead of the events, which then tell what is over.
+test("a read that knows the next try already keeps who writes and since when, and the text starts again", async () => {
+  const page = Promise.withResolvers<Response>()
+  using fixture = setup(async (request) =>
+    new URL(request.url).pathname.endsWith("/message") ? page.promise : undefined,
+  )
+  const model = { providerID: "demo", id: "model" }
+  let seq = 0
+  const next = () => ({ ...event, durable: { ...event.durable, seq: ++seq } })
+  const writes = (by: "cliproxypacer" | "openforge", phases: { thinking: number; writing?: number }) =>
+    fixture.emit({
+      ...next(),
+      type: "session.compaction.writing",
+      data: { sessionID, model, writer: { by }, ...phases },
+    })
+  const delta = (text: string) => fixture.emit({ type: "session.compaction.delta", data: { sessionID, text } })
+  fixture.emit({ ...next(), type: "session.compaction.started", data: { sessionID, reason: "auto" } })
+  const reading = fixture.data.session.message.sync(sessionID)
+  writes("cliproxypacer", { thinking: 11 })
+  writes("cliproxypacer", { thinking: 11, writing: 15 })
+  delta("Half")
+  const now = {
+    id: "msg_compact",
+    type: "compaction",
+    status: "running",
+    reason: "auto",
+    summary: "",
+    model,
+    writer: { by: "openforge" },
+    time: { created: 10, thinking: 20, writing: 24 },
+  }
+  page.resolve(Response.json({ data: [now], cursor: {}, seq: 5 }))
+  await reading
+  const shown = () => fixture.data.session.message.list(sessionID)[0]
+  expect(shown()).toMatchObject({ writer: now.writer, time: now.time })
+  writes("openforge", { thinking: 20 })
+  writes("openforge", { thinking: 20, writing: 24 })
+  delta("Whole")
+  expect(shown()).toMatchObject({ ...now, summary: "Whole" })
+})
+
+test.each([4, undefined])(
+  "an earlier compaction's events change nothing of the one that a read says runs now",
+  async (read) => {
+    const page = Promise.withResolvers<Response>()
+    using fixture = setup(async (request) =>
+      new URL(request.url).pathname.endsWith("/message") ? page.promise : undefined,
+    )
+    const at = (seq: number) => ({ ...event, durable: { ...event.durable, seq } })
+    fixture.emit({ ...at(1), type: "session.compaction.started", data: { sessionID, reason: "auto" } })
+    const reading = fixture.data.session.message.sync(sessionID)
+    fixture.emit({
+      ...at(2),
+      type: "session.compaction.writing",
+      data: { sessionID, writer: { by: "openforge" }, thinking: 12 },
+    })
+    fixture.emit({ type: "session.compaction.delta", data: { sessionID, text: "First" } })
+    fixture.emit({
+      ...at(3),
+      id: "evt_ended",
+      created: 20,
+      type: "session.compaction.ended",
+      data: { sessionID, reason: "auto", text: "First" },
+    })
+    const compaction = { type: "compaction", reason: "auto" }
+    const first = {
+      ...compaction,
+      id: "msg_compact",
+      status: "completed",
+      summary: "First",
+      time: { created: 10, completed: 20 },
+    }
+    const second = {
+      ...compaction,
+      id: "msg_second",
+      status: "running",
+      summary: "",
+      time: { created: 30 },
+    }
+    const starts = () =>
+      fixture.emit({
+        ...at(4),
+        id: "evt_second",
+        created: 30,
+        type: "session.compaction.started",
+        data: { sessionID, reason: "auto" },
+      })
+    // Without a number the answer is never ahead of the events that came before it.
+    if (read === undefined) starts()
+    page.resolve(Response.json({ data: [second, first], cursor: {}, seq: read }))
+    await reading
+    const shown = () => fixture.data.session.message.list(sessionID)
+    expect(shown()).toMatchObject([first, second])
+    expect(shown()[1]).not.toHaveProperty("writer")
+    expect(shown()[1]?.time).toEqual(second.time)
+    if (read !== undefined) starts()
+    fixture.emit({ type: "session.compaction.delta", data: { sessionID, text: "Second" } })
+    expect(shown()).toMatchObject([first, { ...second, summary: "Second" }])
+  },
+)
+
 // openforge (workspace task g68n6rva4atw): a chat is read again whenever it is opened or its connection comes back. What
 // that read says of a compaction is older than an event that came while it ran.
 test.each(["started", "started and ended", "ended"] as const)(

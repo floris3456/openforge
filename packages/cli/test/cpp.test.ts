@@ -960,7 +960,7 @@ describe("openforge cpp", () => {
       "Admin is off for this chat: only the owner turns it on, in CLIProxyPacer's settings.",
     )
     expect(statusLine({ on: false, leads_now: "Lead · Accounts" })).toBe(
-      "Admin is off for this chat: Lead · Accounts leads its work now, and the switch went with it. Ask that lead.",
+      "Admin is off for this chat: Lead · Accounts leads its work now. Ask that lead.",
     )
   })
 

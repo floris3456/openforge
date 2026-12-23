@@ -58,7 +58,7 @@ export function changeLine(value: unknown) {
 export function statusLine(answer: unknown) {
   const a = record(answer)
   if (a.leads_now)
-    return `Admin is off for this chat: ${text(a.leads_now)} leads its work now, and the switch went with it. Ask that lead.`
+    return `Admin is off for this chat: ${text(a.leads_now)} leads its work now. Ask that lead.`
   if (a.on !== true) return "Admin is off for this chat: only the owner turns it on, in CLIProxyPacer's settings."
   return typeof a.until === "number"
     ? `Admin is on for this chat until ${when(a.until)}.`

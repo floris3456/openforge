@@ -98,6 +98,8 @@ interface Cpp {
   readonly told: Set<string>
   /** The chats (their UUIDs) out of others' wakes: their news waits, answered to a step's claim alone, never listed. */
   readonly spent: Set<string>
+  /** The claims of news answer with this status while set. */
+  claimFails: number | undefined
   /** The acks answer 500 while set. */
   ackFails: boolean
   /** The stream sends nothing before the first heartbeat, so its headers come only then, as through a proxy that holds
@@ -224,6 +226,8 @@ const fakeCpp = (now: () => number) =>
           // `agents: false` (`memory.news_held`): only the news no agent caused, which a test's item marks with
           // `agent: true`; CPP keeps that flag on its row and doesn't send it.
           const agents = (body as Json | undefined)?.agents !== false
+          if (!news[2] && cpp.claimFails)
+            return answer({ error: { type: "internal", message: `synthetic ${cpp.claimFails}` } }, cpp.claimFails)
           if (!news[2])
             return answer({
               items: untold(items).filter(
@@ -359,6 +363,7 @@ const fakeCpp = (now: () => number) =>
         news: new Map(),
         told: new Set(),
         spent: new Set(),
+        claimFails: undefined,
         ackFails: false,
         holds: new Set(),
         release: () => {
@@ -4602,6 +4607,44 @@ describe("PacerConnection news", () => {
       expect(h.execution.woken).toEqual([])
     }),
   )
+
+  // CPP names a chat once. The client takes a 502 and a connection that broke for the same failure (`Unreachable`).
+  for (const [status, what] of [
+    [500, "was answered with an error"],
+    [502, "didn't reach CPP"],
+  ] as const)
+    it.effect(`puts an idle chat's news in at its next step when its claim ${what}, waking nothing`, () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* withSteps(h)
+        yield* online(h)
+        yield* listed(h)
+        const sessionID = yield* chat(h)
+        const uuid = PacerSessionID.make(sessionID)
+        h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+        h.cpp.claimFails = status
+        notice(h, { session: uuid, chat: sessionID })
+        yield* until("claimed", () => claims(h, uuid).length === 1)
+        yield* heartbeat(h)
+        yield* settle
+
+        // A run that ends before any step asks once more, and fails again: the chat stays marked.
+        yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+        yield* until("asked again", () => claims(h, uuid).length === 2)
+        yield* heartbeat(h)
+        yield* settle
+        expect(bodies(h, uuid)).toEqual([{}, {}])
+        expect(yield* h.sessions.inbox(sessionID)).toEqual([])
+
+        h.cpp.claimFails = undefined
+        h.execution.active.add(sessionID)
+        yield* h.news.between(sessionID)
+        expect(bodies(h, uuid)).toEqual([{}, {}, { working: true, news: true }])
+        expect(acks(h, uuid)).toEqual([["news-1"]])
+        expect((yield* between(h, sessionID)).map((told) => told.metadata?.ids)).toEqual([["news-1"]])
+        expect(h.execution.woken).toEqual([])
+      }),
+    )
 
   it.effect("puts an agent's news in at a chat's next step while its parent has no place to wake it", () =>
     Effect.gen(function* () {

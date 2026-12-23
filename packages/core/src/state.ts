@@ -170,8 +170,8 @@ export interface Options<State, Editor> {
 export interface Interface<State, Editor> extends Transformable<Editor> {
   /**
    * Rebuilds synchronously when transforms changed since the last read. Each rebuild produces a new
-   * value and never touches earlier ones, so callers may retain what they read. Outside a batch that
-   * is changing it, the value from before that batch.
+   * value and never touches earlier ones, so callers may retain what they read. While batches are
+   * changing it, everyone outside them gets the value from before the first of them.
    */
   readonly get: () => State
   /** Marks a changed read-time dependency without scheduling another notification. */
@@ -190,22 +190,41 @@ export function create<State, Editor>(options: Options<State, Editor>): Interfac
   // is given meanwhile is the value from before: half a list is nobody's, and when the list comes out as it was, no
   // event follows that would have the reader ask again. A State nothing was announced of yet has no such value.
   let announced = false
-  let held: { readonly batch: Batch; readonly value: State } | undefined
+  // Batches can overlap, so the value stays until the last one that changed the State ends.
+  let held: { readonly batches: Set<Batch>; readonly value: State } | undefined
 
   const invalidate = () => {
     dirty = true
     version++
   }
 
-  /** Before a change of `batch`: keeps the value for readers outside it. */
+  const holding = () => {
+    held?.batches.forEach((batch, _, batches) => {
+      if (!batch.active) batches.delete(batch)
+    })
+    if (held?.batches.size === 0) held = undefined
+    return held
+  }
+
+  /**
+   * Before a change of `batch`: keeps the value for readers outside it. The batch notifies at its end whatever comes of
+   * the change, as a change made outside meanwhile was compared with the kept value and still has to be announced.
+   */
   const hold = (batch: Batch | undefined) => {
-    if (!announced || closed || !batch?.active || batch.shutdown || held?.batch.active) return
-    held = { batch, value: get() }
+    if (!announced || closed || !batch?.active || batch.shutdown) return
+    const current = holding()
+    if (current?.batches.has(batch)) return
+    if (current) current.batches.add(batch)
+    else held = { batches: new Set([batch]), value: get() }
+    batch.notifications.add(notify)
   }
 
   const get = () => {
-    if (held && !held.batch.active) held = undefined
-    if (held && Fiber.getCurrent()?.getRef(CurrentBatch) !== held.batch) return held.value
+    const current = holding()
+    if (current) {
+      const batch = Fiber.getCurrent()?.getRef(CurrentBatch)
+      if (!batch || !current.batches.has(batch)) return current.value
+    }
     if (closed || !dirty) return state
     while (true) {
       const started = version
@@ -278,8 +297,10 @@ export function create<State, Editor>(options: Options<State, Editor>): Interfac
           }
           const dispose = Effect.uninterruptible(
             Effect.flatMap(CurrentBatch, (batch) => {
+              if (!transforms.has(transform)) return Effect.void
               hold(batch)
-              return registration.remove() ? changed : Effect.void
+              registration.remove()
+              return changed
             }),
           )
           hold(yield* CurrentBatch)

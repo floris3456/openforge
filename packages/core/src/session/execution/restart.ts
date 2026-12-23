@@ -304,6 +304,7 @@ export const layer = (options?: Options) =>
           sessionID: recovery.sessionID,
           info: info.value,
           notificationID: background.notificationID,
+          overran: recovery.overran === true,
         })
       })
 

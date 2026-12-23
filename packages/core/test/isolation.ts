@@ -3,6 +3,13 @@ export * as TestIsolation from "./isolation"
 import path from "path"
 
 /**
+ * openforge: Bun keeps what it made of each source file it loads in the home's cache. In a home of its own every run would
+ * make it all again, and on a busy disk writing hundreds of small files held a test up for half a minute (22 Dec 2026).
+ * So every run of this checkout shares one; an entry's name is the hash of its source.
+ */
+const transpilerCache = path.resolve(import.meta.dir, "../node_modules/.cache/bun-transpiler")
+
+/**
  * openforge: the environment a test process starts with: a test home as HOME and under it the XDG folders, openforge's
  * config folder and TMPDIR, without the caller's credentials. `script/test.ts` starts `bun test` with it, and the
  * preload starts a `bun test` begun without it again with it. Bun reads HOME for `os.homedir()` only as a process
@@ -33,6 +40,7 @@ export function environment(home: string, from: Record<string, string | undefine
     OPENCODE_CONFIG_DIR: path.join(home, ".config", "openforge"),
     OPENCODE_CONFIG: undefined,
     OPENCODE_CONFIG_CONTENT: undefined,
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpilerCache,
     TMPDIR: temporary,
     ...(process.platform === "win32" ? { USERPROFILE: home, TMP: temporary, TEMP: temporary } : {}),
   }

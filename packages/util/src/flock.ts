@@ -1,8 +1,8 @@
 import path from "path"
-import os from "os"
 import { randomBytes, randomUUID } from "crypto"
 import { mkdir, readFile, rm, stat, utimes, writeFile } from "fs/promises"
 import { Hash } from "./hash.js"
+import { LockOwner } from "./lock-owner.js"
 
 export type FlockGlobal = {
   state: string
@@ -128,12 +128,13 @@ export namespace Flock {
     const now = wall()
     const heartbeat = await stats(heartbeatPath)
     if (heartbeat) {
-      return now - heartbeat.mtimeMs > staleMs
+      // openforge: a lock whose owner lives is never stale, however old its heartbeat.
+      return now - heartbeat.mtimeMs > staleMs && !(await LockOwner.alive(metaPath))
     }
 
     const meta = await stats(metaPath)
     if (meta) {
-      return now - meta.mtimeMs > staleMs
+      return now - meta.mtimeMs > staleMs && !(await LockOwner.alive(metaPath))
     }
 
     const dir = await stats(lockDir)
@@ -148,6 +149,7 @@ export namespace Flock {
     const token = randomUUID?.() ?? randomBytes(16).toString("hex")
     const metaPath = path.join(lockDir, "meta.json")
     const heartbeatPath = path.join(lockDir, "heartbeat")
+    const owner = await LockOwner.self()
 
     try {
       await mkdir(lockDir, { mode: 0o700 })
@@ -204,8 +206,7 @@ export namespace Flock {
 
     const meta = {
       token,
-      pid: process.pid,
-      hostname: os.hostname(),
+      ...owner,
       createdAt: new Date().toISOString(),
     }
 
@@ -214,7 +215,9 @@ export namespace Flock {
       throw new Error("Lock acquired but heartbeat already existed (possible compromise).")
     })
 
+    LockOwner.take(token)
     await writeFile(metaPath, JSON.stringify(meta, null, 2), { flag: "wx" }).catch(async () => {
+      LockOwner.drop(token)
       await rm(lockDir, { recursive: true, force: true })
       throw new Error("Lock acquired but meta.json already existed (possible compromise).")
     })
@@ -266,7 +269,7 @@ export namespace Flock {
     return {
       acquired: true,
       startHeartbeat,
-      release,
+      release: () => release().finally(() => LockOwner.drop(token)),
     }
   }
 
@@ -289,7 +292,8 @@ export namespace Flock {
       }
 
       if (mono() > stop) {
-        throw new Error(`Timed out waiting for lock: ${input.key}`)
+        const holder = await LockOwner.describe(path.join(lockDir, "meta.json"))
+        throw new Error(`Timed out waiting for lock: ${input.key}${holder ? ` (held by ${holder})` : ""}`)
       }
 
       attempt += 1

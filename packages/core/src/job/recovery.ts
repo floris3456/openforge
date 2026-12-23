@@ -8,6 +8,8 @@ const Shell = Schema.Struct({
   sessionID: SessionSchema.ID,
   shellID: Schema.String,
   command: Schema.String,
+  /** openforge: its time limit moved it to the background, on this computer (`ShellRunaway`). */
+  overran: Schema.optionalKey(Schema.Literal(true)),
 })
 const Image = Schema.Struct({
   kind: Schema.Literal("image"),

@@ -224,15 +224,16 @@ async function subagentsTab(setup: Setup) {
   }
 }
 
-/** The session list's rows, the list opened over the chat. */
+/** The session list's rows, the list opened over the chat. Its title shows before its chats have come. */
 async function listPlaces(setup: Setup) {
   setup.mockInput.pressKey("l", { ctrl: true })
-  await setup.waitForFrame((frame) => frame.includes("Gamma chat") && frame.includes("Sessions"))
-  return () => ({
+  const places = () => ({
     listAlpha: at(setup, "Alpha plan", middle),
     listBeta: at(setup, "Beta plan", middle),
     listGamma: at(setup, "Gamma chat", middle),
   })
+  await allShown(setup, places)
+  return places
 }
 
 /** WCAG 2's contrast ratio of two colours. */
@@ -287,6 +288,11 @@ const allHued = (setup: Setup, places: () => Record<string, Span | undefined>, c
     },
     `each chat's colour on ${Object.keys(chats).join(", ")}`,
   )
+
+/** Resolves once every place is on the screen, in whatever colour. */
+const allShown = (setup: Setup, places: () => Record<string, Span | undefined>) =>
+  drawn(setup, () => Object.values(places()).every((span) => span !== undefined), "every chat's title")
+
 const SCREEN = { tabAlpha: ALPHA.id, tabBeta: BETA.id, sidebar: ALPHA.id, row: SUB.id }
 const LIST = { listAlpha: ALPHA.id, listBeta: BETA.id }
 
@@ -305,6 +311,7 @@ const colours = (places: Record<string, Span | undefined>) =>
 test("without memory.badges no badge is asked for, and a chat without an identity is drawn as without badges", async () => {
   const plain = await (async () => {
     await using setup = await app({ badges: BADGES, offered: false })
+    await allShown(setup, () => screenPlaces(setup))
     await Bun.sleep(100)
     const places = screenPlaces(setup)
     const tab = await subagentsTab(setup)
@@ -320,6 +327,7 @@ test("without memory.badges no badge is asked for, and a chat without an identit
 
   await using setup = await app({ badges: NONE })
   await until(() => setup.asked().length > 0, 5_000)
+  await allShown(setup, () => screenPlaces(setup))
   await Bun.sleep(100)
   const places = screenPlaces(setup)
   const tab = await subagentsTab(setup)
@@ -358,6 +366,7 @@ test.each([
 test("a chat without an identity keeps the colour it has without badges, beside chats in their colours", async () => {
   const plain = await (async () => {
     await using setup = await app({ badges: BADGES, offered: false })
+    await allShown(setup, () => screenPlaces(setup))
     await Bun.sleep(100)
     // Read before the session list opens over them.
     const places = colours(screenPlaces(setup))

@@ -82,7 +82,7 @@ export const check = Effect.fn("SessionEnter.check")(function* (input: {
   const pacer = endpoint !== undefined && (yield* endpoint.get()) !== undefined
   const about = [
     [systemName(system.os), system.arch && archName(system.arch)].filter(Boolean).join(" "),
-    system.shell ?? target.environment.shell,
+    system.shell ?? (yield* Environment.shell(target.environment).pipe(Effect.orElseSucceed(() => undefined))),
   ]
     .filter(Boolean)
     .join(", ")

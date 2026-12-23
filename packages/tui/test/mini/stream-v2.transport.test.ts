@@ -1744,6 +1744,37 @@ describe("V2 mini transport", () => {
     await transport.close()
   })
 
+  test("says once why no service can be started, while it goes on trying", async () => {
+    const first = feed()
+    const second = feed()
+    first.push(connected("evt_connected_1"))
+    second.push(connected("evt_connected_2"))
+    const ended = [feed(), feed()]
+    ended.forEach((stream) => stream.close())
+    const replacement = sdk({ streams: [second] })
+    const reached = defer()
+    let attempts = 0
+    const ui = footer()
+    const transport = await createSessionTransport({
+      sdk: sdk({ streams: [first, ...ended] }),
+      reconnect: async () => {
+        attempts++
+        if (attempts < 3) throw new Error("the service can't start")
+        return replacement
+      },
+      onClient: () => reached.resolve(),
+      sessionID: "ses_1",
+      thinking: false,
+      footer: ui.api,
+    })
+    first.close()
+    await reached.promise
+    expect(ui.commits.filter((commit) => commit.kind === "error").map((commit) => commit.text)).toEqual([
+      "the service can't start",
+    ])
+    await transport.close()
+  })
+
   test("renders the user row once when reconnect hydration recovers a missed delivery", async () => {
     const first = feed()
     const second = feed()

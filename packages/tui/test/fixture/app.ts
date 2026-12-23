@@ -28,6 +28,8 @@ export async function createAppFixture(
     clipboard?: TuiInput["clipboard"]
     /** What the server answers a WebSocket upgrade with, such as a docked terminal's connection. */
     websocket?: Bun.WebSocketHandler<undefined>
+    /** The background service's lifecycle, given the fixture's endpoint: the app then manages its service. */
+    service?: (endpoint: TuiInput["server"]["endpoint"]) => TuiInput["server"]["service"]
   } = {},
 ) {
   const root = await tmpdir()
@@ -66,10 +68,11 @@ export async function createAppFixture(
         websocket,
       })
     : Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
+  const endpoint = { url: server.url.toString() }
   const task = Effect.runPromise(
     run({
       app: { name: "test", version: "test", channel: "test" },
-      server: { endpoint: { url: server.url.toString() } },
+      server: { endpoint, service: input.service?.(endpoint) },
       config: {
         get: async () => config,
         update: async (mutate) => {

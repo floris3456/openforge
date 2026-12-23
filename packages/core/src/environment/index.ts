@@ -29,6 +29,7 @@ export {
   type Options,
   Place,
   Service,
+  shell,
   unavailable,
   workspace,
   workingDirectoryResolver,

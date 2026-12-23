@@ -123,6 +123,41 @@ test("on CPP: the cache item in the toolbar, Usage where Context was, and the Re
   expect(moved).not.toContain("Long reply start")
 })
 
+test("a reply's end a request moved to stays in view when the view's height changes, unless the reader scrolled on", async () => {
+  const { setup } = await app({ state: "on", providerID: "cliproxypacer" })
+  await using _ = setup
+  await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply") && /warm \d+:\d\d/.test(frame))
+  const lines = setup.captureCharFrame().split("\n")
+  const row = lines.findIndex((line) => /warm \d+:\d\d/.test(line))
+  await setup.mockMouse.click(lines[row]!.search(/warm \d/) + 2, row)
+  await setup.waitForFrame((frame) => frame.includes("Requests") && frame.includes("read/write"))
+  setup.mockInput.pressArrow("down")
+  setup.mockInput.pressEnter()
+  const ends = (frame: string) => frame.includes("Long reply end") && !frame.includes("Latest reply")
+  await waitForHighlightedFrame(setup, ends)
+  setup.mockInput.pressEscape()
+  await setup.waitForFrame((frame) => !frame.includes("read/write"))
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+  expect(setup.captureCharFrame()).toContain("Long reply end")
+  const grow = async (line: string) => {
+    setup.mockInput.pressKey("j", { ctrl: true })
+    await setup.mockInput.typeText(line)
+    await setup.waitForFrame((frame) => frame.includes(line))
+    await setup.waitForVisualIdle({ quietFrames: 3 })
+  }
+  // Each line the prompt grows by is one less for the transcript.
+  for (let line = 1; line <= 8; line++) await grow(`prompt line ${line}`)
+  expect(setup.captureCharFrame()).toContain("Long reply end")
+
+  for (let tick = 0; tick < 3; tick++) await setup.mockMouse.scroll(20, 5, "up")
+  await setup.waitForFrame((frame) => !frame.includes("Long reply end"))
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+  const top = setup.captureCharFrame().split("\n")[2]
+  await grow("prompt line 9")
+  expect(setup.captureCharFrame()).not.toContain("Long reply end")
+  expect(setup.captureCharFrame().split("\n")[2]).toBe(top)
+})
+
 test("moved to another provider: the cache item and Usage go, the Requests tab stays", async () => {
   const { setup } = await app({ state: "on", providerID: "cliproxypacer" })
   await using _ = setup

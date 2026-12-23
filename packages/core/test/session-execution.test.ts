@@ -29,6 +29,7 @@ import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import { SessionInboxTable, SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { Shell } from "@opencode/core/shell"
+import { ShellRunaway } from "@opencode/core/shell/runaway"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { BlobStore } from "@opencode/core/blob-store"
 import { Environment } from "@opencode/core/environment/index"
@@ -1114,6 +1115,42 @@ describe("SessionRestart background recovery", () => {
       }),
   )
 
+  it.live("watches a command again after a restart only if its time limit had moved it to the background", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const host = yield* machine
+      const sessionID = Session.ID.make("ses_background_overran")
+      yield* seedSessions(database, [sessionID])
+      const [overran, asked] = yield* Effect.gen(function* () {
+        const shell = yield* Shell.Service
+        const command = { shell: "/bin/sh", command: "sleep 30", timeout: 0 }
+        const started = [yield* shell.create(command), yield* shell.create(command)] as const
+        const runner = yield* ShellRunner.Service
+        yield* runner.detach
+        return started
+      }).pipe(Effect.scoped, Effect.provide(host.service()))
+      yield* seedBackground(jobs, sessionID, [
+        { id: "call-overran", shellID: overran.id, command: overran.command, overran: true },
+        { id: "call-asked", shellID: asked.id, command: asked.command },
+      ])
+
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const restarted = yield* Job.make.pipe(Scope.provide(scope))
+      const shells = yield* Layer.buildWithScope(host.service(), scope)
+      const looked: number[] = []
+      const context = yield* buildExecution(scope, () => Effect.void, undefined, restarted, shells)
+      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions.pipe(
+        Effect.provideService(ShellRunaway.Usage, async (pid) => void looked.push(pid)),
+      )
+      expect(yield* restarted.get(asked.id)).toMatchObject({ status: "running" })
+      yield* Effect.promise(() => Bun.sleep(100))
+      expect(looked).toEqual([overran.pid!])
+      yield* Effect.forEach([overran, asked], (info) => Context.get(shells, Shell.Service).stop(info.id))
+    }),
+  )
+
   it.effect("does not bypass a claimed owner's restart budget for a shell notice", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
@@ -1954,7 +1991,12 @@ describe("SessionExecution interrupt continuation", () => {
 function seedBackground(
   jobs: Job.Interface,
   sessionID: Session.ID,
-  background: ReadonlyArray<{ readonly id: string; readonly shellID: string; readonly command: string }>,
+  background: ReadonlyArray<{
+    readonly id: string
+    readonly shellID: string
+    readonly command: string
+    readonly overran?: boolean
+  }>,
 ) {
   return Effect.forEach(
     background,
@@ -1966,7 +2008,7 @@ function seedBackground(
           recovery: { kind: "shell", sessionID, shellID: job.shellID, command: job.command },
           run: Effect.never,
         })
-        yield* jobs.background(job.id)
+        yield* jobs.background(job.id, { overran: job.overran })
       }),
     { discard: true },
   )

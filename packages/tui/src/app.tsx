@@ -1552,6 +1552,8 @@ function App(props: { onPointerMove?: () => void }) {
     const current = updater.state()
     const own = current?.type === "switching" ? current : undefined
     if (!pause && !own) return undefined
+    // openforge: a switch that left no service is over; the full-screen overlay says why.
+    if (client.connection.failure() !== undefined) return undefined
     const version = own?.version ?? pause?.version
     // openforge: once the switch has stopped the service, nothing on the screen moves until the new release is up, so
     // the notice says it comes back by itself; a screen that looked dead was quit during 0.0.115's 32 s switch.
@@ -1655,7 +1657,7 @@ function App(props: { onPointerMove?: () => void }) {
         <StartupLoading ready={plugins.ready} />
       </Show>
       <Show when={showReconnecting() && (!inSwitch() || switchOverdue())}>
-        <Reconnecting managed={client.restart !== undefined} />
+        <Reconnecting managed={client.restart !== undefined} failure={client.connection.failure()} />
       </Show>
       <MigrationOverlay />
     </box>

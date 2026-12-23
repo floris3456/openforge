@@ -1,7 +1,7 @@
 import fs from "fs/promises"
 import { existsSync, realpathSync, watch } from "node:fs"
 import path from "path"
-import { describe, expect } from "bun:test"
+import { describe, expect, spyOn } from "bun:test"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import { Money } from "@opencode/schema/money"
@@ -1151,8 +1151,14 @@ describe("ShellTool", () => {
     { timeout: 30_000 },
   )
 
+  /** The variables of `openforge cpp` that a command has, as it writes them to `file`: the tool's result hides the token. */
+  const cppVariables = (file: string) =>
+    isWindows
+      ? `[IO.File]::WriteAllText("${file.replaceAll("\\", "/")}", "$env:OPENFORGE_CPP_URL|$env:OPENFORGE_CPP_TOKEN")`
+      : `printf %s "$OPENFORGE_CPP_URL|$OPENFORGE_CPP_TOKEN" > '${file}'`
+
   inspectIt.live(
-    "gives agent shell commands the service's inspection address and this start's token",
+    "gives a chat's command the service's inspection address and a token of that chat, for admin while it runs",
     () =>
       withTempDir((tmp) => {
         reset()
@@ -1165,17 +1171,85 @@ describe("ShellTool", () => {
               sessionID,
               variables: { OPENFORGE_CPP_URL: "http://elsewhere", OPENFORGE_CPP_TOKEN: "stale" },
             })
-            const command = isWindows
-              ? '[Console]::Out.Write("$env:OPENFORGE_CPP_URL|$env:OPENFORGE_CPP_TOKEN")'
-              : 'printf %s "$OPENFORGE_CPP_URL|$OPENFORGE_CPP_TOKEN"'
-            const settled = yield* executeTool(registry, call({ command }))
-
-            expect(settled.status).toBe("completed")
-            const content = settled.content?.[0]
-            const [url, token] = content?.type === "text" ? content.text.split("|") : []
+            const file = path.join(tmp.path, "variables")
+            const settled = yield* executeTool(
+              registry,
+              call({
+                command: `${cppVariables(file)}; ${isWindows ? "Start-Sleep 30" : "sleep 30"}`,
+                background: true,
+              }),
+            )
+            const [url, token = ""] = yield* Effect.promise(async () => {
+              while (!(await fs.readFile(file, "utf8").catch(() => "")).includes("|")) await Bun.sleep(20)
+              return (await fs.readFile(file, "utf8")).split("|")
+            })
             expect(url).toBe(inspectURL)
-            expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
-            expect(inspect.accepts(token ?? "")).toBe(true)
+            expect(inspect.caller(token)).toEqual({ sessionID, running: true })
+
+            const shell = yield* Shell.Service
+            const shellID = ID.make(String(settled.metadata?.shellID))
+            yield* shell.stop(shellID)
+            yield* shell.wait(shellID)
+            yield* Effect.promise(async () => {
+              while (inspect.caller(token)?.running) await Bun.sleep(20)
+            })
+            expect(inspect.caller(token)).toEqual({ sessionID, running: false })
+          }),
+        )
+      }),
+    { timeout: 30_000 },
+  )
+
+  inspectIt.live(
+    "counts a command that never started as ended",
+    () =>
+      withTempDir((tmp) => {
+        reset()
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const inspect = yield* PacerInspect.Service
+            const given = spyOn(inspect, "command")
+            yield* Effect.addFinalizer(() => Effect.sync(() => given.mockRestore()))
+            const tokens = () =>
+              given.mock.results.map((result) => (result.value as PacerInspect.Command).env.OPENFORGE_CPP_TOKEN ?? "")
+
+            denyAction = "shell"
+            const refused = yield* executeTool(registry, call({ command: helloCommand }, "call-refused"))
+            expect(refused.status).toBe("error")
+            expect(tokens().map((token) => inspect.caller(token))).toEqual([{ sessionID, running: false }])
+
+            // Its folder goes between the approval and the start.
+            reset()
+            const gone = path.join(tmp.path, "gone")
+            yield* Effect.promise(() => fs.mkdir(gone))
+            afterPermission = () => Effect.promise(() => fs.rm(gone, { recursive: true, force: true }))
+            const failed = yield* executeTool(registry, call({ command: helloCommand, workdir: gone }, "call-gone"))
+            expect(failed.status).toBe("error")
+            expect(tokens().map((token) => inspect.caller(token))).toEqual([
+              { sessionID, running: false },
+              { sessionID, running: false },
+            ])
+          }).pipe(Effect.scoped),
+        )
+      }),
+    { timeout: 30_000 },
+  )
+
+  inspectIt.live(
+    "never shows a command's token in a tool's result",
+    () =>
+      withTempDir((tmp) => {
+        reset()
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const show = isWindows
+              ? "Get-ChildItem Env: | ForEach-Object { $_.Name + '=' + $_.Value }"
+              : "env; echo end=$OPENFORGE_CPP_TOKEN.; exit 3"
+            const settled = yield* executeTool(registry, call({ command: show }))
+            const all = JSON.stringify(settled)
+            expect(all).toContain(`OPENFORGE_CPP_TOKEN=${PacerInspect.HIDDEN}`)
+            expect(all).toContain(`OPENFORGE_CPP_URL=${inspectURL}`)
+            expect(all).not.toContain(PacerInspect.PREFIX_OF_TOKENS)
           }),
         )
       }),

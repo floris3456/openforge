@@ -18,7 +18,7 @@ import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol
 import type { RequestsQuery } from "@opencode/protocol/groups/pacer"
 import type { Pacer } from "@opencode/schema/pacer"
 import { Cause, Effect, FiberHandle } from "effect"
-import { HttpServerResponse } from "effect/http"
+import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiSchema } from "effect/http-api"
 import { locationErrors } from "../location"
 import { missingSession } from "./session-error"
@@ -79,7 +79,19 @@ export const makePacer = Effect.gen(function* () {
    * naming it: sent without a project, it would get the key's rights, which can be wider than its project's (TheorySnap's
    * box, 18 Dec 2026: a shell its worker didn't start named `/root/...`, the service's own disk, and read every project).
    */
-  const asking = (from: From): Effect.Effect<Place> => {
+  const asking = Effect.fn("pacer.asking")(function* (from: From) {
+    const caller = yield* calling
+    if (caller && from.session && from.session !== caller.sessionID) return { refused: refusal(ANOTHER_CHAT) } as Place
+    return yield* placed(caller ? { session: caller.sessionID } : from)
+  })
+  /** The chat whose command's token the call carries, which it can't choose; none for the server's password. */
+  const calling = HttpServerRequest.HttpServerRequest.pipe(
+    Effect.map((request) => {
+      const token = PacerInspect.bearer(request.headers.authorization)
+      return token === undefined ? undefined : inspect.caller(token)
+    }),
+  )
+  const placed = (from: From): Effect.Effect<Place> => {
     if (from.session)
       return identityChat(from.session).pipe(
         Effect.map(
@@ -278,6 +290,20 @@ export const makePacer = Effect.gen(function* () {
         const send = write ? { method: write.method, body: sent(write) } : undefined
         return relayed(yield* inspect.cloud(withFields(path, query), send, from.headers))
       }),
+    /**
+     * `pacer.inspect.admin*` (workspace spec admin-switch.md): CPP's `/pacer/v1/admin…`, a read or a write sent once,
+     * each with the headers of where it comes from ({@link asking}): CPP holds admin for a chat by its project, role and
+     * id. Only a chat's running command may call it, by its token: the server's password says nothing of who calls.
+     */
+    admin: (path: string, query: Query, write?: Write) =>
+      Effect.gen(function* () {
+        const caller = yield* calling
+        if (!caller?.running) return relayed(refusal(caller ? ENDED_COMMAND : NO_CHAT))
+        const from = yield* asking(write?.payload ?? query)
+        if (from.refused) return relayed(from.refused)
+        const send = write ? { method: write.method, body: sent(write) } : undefined
+        return relayed(yield* inspect.admin(withFields(path, query), send, from.headers))
+      }),
   }
 })
 
@@ -293,18 +319,34 @@ interface Place {
   readonly refused?: PacerInspect.Answer
 }
 
+/** Why a call is refused for the chat it comes from, or says it does. */
+const ANOTHER_CHAT = {
+  type: "another_chat",
+  message:
+    "This command names another chat than its own (OPENCODE_SESSION_ID). openforge goes by the chat that runs a command: leave that variable as it is.",
+}
+const NO_CHAT = {
+  type: "no_chat",
+  message:
+    "The admin switch is a chat's: only a command that the chat itself runs may use it, on openforge's own computer.",
+}
+const ENDED_COMMAND = {
+  type: "command_ended",
+  message:
+    "The chat's command that this call belongs to has ended, and only a running one may use the admin switch: run it again as a command of the chat.",
+}
+
 /** The refusal of a call from a folder the service can't open. */
-function unopened(directory: string, why: string): PacerInspect.Answer {
-  return {
-    status: 403,
-    contentType: "application/json",
-    body: JSON.stringify({
-      error: {
-        type: "unknown_folder",
-        message: `openforge's service can't open ${directory} (${why}), so it can't tell which project this call comes from. Run it in a project's folder the service can open, or on a machine in a shell its worker started.`,
-      },
-    }),
-  }
+function unopened(directory: string, why: string) {
+  return refusal({
+    type: "unknown_folder",
+    message: `openforge's service can't open ${directory} (${why}), so it can't tell which project this call comes from. Run it in a project's folder the service can open, or on a machine in a shell its worker started.`,
+  })
+}
+
+/** The service's own refusal, in CPP's shape. */
+function refusal(error: { readonly type: string; readonly message: string }): PacerInspect.Answer {
+  return { status: 403, contentType: "application/json", body: JSON.stringify({ error }) }
 }
 
 /** A route's query fields, with where the call comes from. */

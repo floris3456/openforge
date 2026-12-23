@@ -2,6 +2,7 @@ import { expect } from "bun:test"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
+import { Session } from "@opencode/core/session"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Deferred, Effect, Layer, Stream } from "effect"
@@ -131,7 +132,7 @@ const service = Effect.fnUntraced(function* (origin: string | undefined, inspect
     ],
   )
   address = HttpServer.formatAddress(server.address)
-  const env = (yield* Deferred.await(made)).env()
+  const env = (yield* Deferred.await(made)).command(Session.ID.make("ses_none")).env
   const call = (path: string, authorization?: string) =>
     Effect.promise(async () => {
       const response = await fetch(new URL(path, address), authorization ? { headers: { authorization } } : undefined)
@@ -162,7 +163,7 @@ it.live("relays each route to CPP's inspection path with the key and its own fie
     const svc = yield* service(stand.origin)
     expect(svc.env).toEqual({
       [PacerInspect.URL_VARIABLE]: svc.address,
-      [PacerInspect.TOKEN_VARIABLE]: expect.stringMatching(/^[\w-]{43}$/),
+      [PacerInspect.TOKEN_VARIABLE]: expect.stringMatching(/^ofcpp_ses_none_0_[\w-]{43}$/),
     })
     const routes = [
       ["projects?all=1&cursor=c1&format=text&bogus=1", "/pacer/v1/inspect/projects?all=1&cursor=c1&format=text"],

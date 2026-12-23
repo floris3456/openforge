@@ -60,12 +60,12 @@ export function unauthorizedResponse(request: HttpServerRequest.HttpServerReques
 }
 
 /**
- * openforge: a chat command's token (`OPENFORGE_CPP_TOKEN`, made at this start of the service) as Bearer, on the
- * inspection routes alone (workspace spec cpp-inspect-cli).
+ * openforge: a chat command's token (`OPENFORGE_CPP_TOKEN`) as Bearer, on the inspection routes alone (workspace spec
+ * cpp-inspect-cli); whose it is, {@link PacerInspect} says.
  */
 export function inspectToken(request: HttpServerRequest.HttpServerRequest, path: string) {
   if (!path.startsWith(PacerInspect.PREFIX)) return undefined
-  return /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1]
+  return PacerInspect.bearer(request.headers.authorization)
 }
 
 export function authorizedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
@@ -106,7 +106,7 @@ export const authorizationLayer = Layer.effect(
         )
           return yield* effect
         const token = inspectToken(request, route.route.path)
-        if (token !== undefined && inspect.accepts(token)) return yield* effect
+        if (token !== undefined && inspect.caller(token)) return yield* effect
         // A machine's link takes no server password: a worker holding it could call the whole API. Only a WebSocket
         // upgrade to the route Effect selected passes here, and that is safe because the socket carries nothing until
         // the link's own handshake has proved a paired key or a valid join secret, as an SSH port does. Any other

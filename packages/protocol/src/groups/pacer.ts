@@ -73,7 +73,7 @@ const from = {
   session: Schema.optional(
     Session.ID.annotate({
       description:
-        "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as where the call comes from, and passes this field on no further.",
+        "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as where the call comes from, and passes this field on no further. A chat command's token names its chat by itself: with it, another chat here is refused.",
     }),
   ),
   directory: field(
@@ -129,6 +129,12 @@ const CloudParams = { id: Schema.String.annotate({ description: "The session's i
 const cloudAccount = field(
   "The account: its id, credential ID or name as CLIProxyPacer shows it to the key. A session CLIProxyPacer knows always goes to its own account.",
 )
+
+// The admin switch (workspace spec docs/specs/admin-switch.md): a chat the owner turned admin on for changes his settings.
+const ADMIN =
+  "Relayed to CLIProxyPacer's `/pacer/v1/admin` with the install's client key and the project, role and chat the call comes from. A chat holds admin only where the owner turned it on (a project's settings for a role or one of its chats, or a client key), for a day, a week or until he turns it off; no client can give it. Admin itself, money, sign-ins, deleting, Your verdict is final and secret hiding stay his. Every change needs a reason and is logged for him with Undo. Only the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, while that command runs, and the service takes the chat from it; the server's password alone doesn't."
+const admin = (name: string, summary: string, description: string) =>
+  annotations(`inspect.${name}`, summary, `${description} ${ADMIN}`)
 
 const InspectEndpoints = [
   HttpApiEndpoint.get("pacer.inspect.projects", "/api/experimental/pacer/inspect/projects", {
@@ -596,6 +602,37 @@ const InspectEndpoints = [
     payload: Schema.Struct({ ...from }),
     success: InspectAnswer,
   }).annotateMerge(cloud("cloudUnarchive", "Put back an archived cloud session", "It takes messages again.")),
+  HttpApiEndpoint.get("pacer.inspect.admin", "/api/experimental/pacer/inspect/admin", {
+    query: Schema.Struct({ ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    admin(
+      "admin",
+      "Whether this chat holds admin",
+      "`on`, until when, what it may change and what stays the owner's, and the changes its key's chats made as admin.",
+    ),
+  ),
+  HttpApiEndpoint.patch("pacer.inspect.adminSettings", "/api/experimental/pacer/inspect/admin/settings", {
+    query: Schema.Struct({
+      key: field("A client key's number: its settings, or with `role` that role's outside any project."),
+      project: field("A project's id: its values for `role`, or for all roles."),
+      role: field("A role of the key or the project."),
+    }),
+    payload: Schema.Struct({
+      why: Schema.String.annotate({ description: "Why, in a line: logged with the change and shown to the owner." }),
+      changes: Schema.Record(Schema.String, Schema.Unknown).annotate({
+        description: "The settings by name, each its new value or null to clear it.",
+      }),
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    admin(
+      "adminSettings",
+      "Change the owner's settings as admin",
+      "Owner-only settings changed, the server's without `key` or `project`; every name is checked before anything is written.",
+    ),
+  ),
 ] as const
 
 /**

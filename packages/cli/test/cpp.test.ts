@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { statusLine } from "../src/commands/handlers/cpp/admin/lines"
 import { OPENCODE_VERSION } from "../src/version"
 import { isolatedEnv, stopLeftovers } from "./fixture/environment"
 
@@ -72,6 +73,7 @@ async function answer(request: Request) {
   if (at.searchParams.get("state") === "bogus")
     return Response.json({ error: { type: "invalid_request", message: STATES } }, { status: 400 })
   if (route.startsWith("cloud/")) return cloud(route, at, request.method)
+  if (route === "admin" || route === "admin/settings") return admin(route, at)
   if (route.endsWith("/feed")) return feed(at)
   if (route.endsWith("/export"))
     return new Response('{"n":1,"key":"a"}\n{"n":2,"key":"b"}\n', {
@@ -118,6 +120,42 @@ const SESSION = {
   started_by: { own: true },
 }
 const NOT_ACTIVE = "Session cse_old is archived: unarchive it first."
+
+/** One change made as admin, as CPP lists it. */
+const CHANGE = {
+  id: 4,
+  at: Date.UTC(2026, 11, 20, 15, 12),
+  by: { key: 1, project: "p1", role: "build", chat: "ses_lead" },
+  by_name: "Lead · Admin switch",
+  kind: "setting",
+  target: { key: 5 },
+  target_name: "key trainwatch",
+  name: "access.add_to_jobs",
+  title: "May add to Jobs",
+  before: null,
+  after: true,
+  why: "testing trainwatch",
+  seen: false,
+  undone: null,
+}
+
+/** A stand-in for CPP's admin routes, as the service relays them. */
+function admin(route: string, at: URL) {
+  if (route === "admin")
+    return Response.json({
+      on: true,
+      until: Date.UTC(2026, 11, 27, 15, 20),
+      may: "every owner-only setting",
+      stays: "admin itself, money",
+      changes: [CHANGE],
+    })
+  if (at.searchParams.get("key") === "6")
+    return Response.json(
+      { error: { type: "owner_only", message: "access.daily_limit_usd: money is the owner's alone, admin or not" } },
+      { status: 403 },
+    )
+  return Response.json({ changes: [CHANGE], until: null })
+}
 
 /** A stand-in for CPP's cloud routes, as the service relays them. */
 function cloud(route: string, at: URL, method: string) {
@@ -912,6 +950,75 @@ describe("openforge cpp", () => {
       const both = await cpp(["cloud", "start", "x", "--account", "auto", "--bundle", "--repo", "o/r"], chat(), dir)
       expect(both).toEqual({ stdout: "", stderr: "Either --repo or --bundle, not both.\n", exitCode: 1 })
       await fs.rm(dir, { recursive: true, force: true })
+    },
+    { timeout: 60_000 },
+  )
+
+  test("says whether the chat holds admin, and to a replaced lead who leads now", () => {
+    expect(statusLine({ on: true })).toBe("Admin is on for this chat until the owner turns it off.")
+    expect(statusLine({ on: false })).toBe(
+      "Admin is off for this chat: only the owner turns it on, in CLIProxyPacer's settings.",
+    )
+    expect(statusLine({ on: false, leads_now: "Lead · Accounts" })).toBe(
+      "Admin is off for this chat: Lead · Accounts leads its work now. Ask that lead.",
+    )
+  })
+
+  // `openforge cpp admin` (workspace spec docs/specs/admin-switch.md): whether the chat holds admin, and a change with
+  // its reason, the value read as JSON, each change one line in this machine's time zone, who and where by name.
+  test(
+    "shows the admin switch and sets a setting as admin with its reason",
+    async () => {
+      const before = writes.length
+      const zone = { ...chat(), TZ: "Europe/Amsterdam" }
+      const [shown, set, text, refused] = await Promise.all([
+        cpp(["admin", "show"], zone),
+        cpp(["admin", "set", "access.add_to_jobs", "true", "--key", "5", "--why", "testing trainwatch"], zone),
+        cpp(["admin", "set", "cache.class", "1h", "--project", "p1", "--role", "general", "--why", "warm"], zone),
+        cpp(["admin", "set", "access.daily_limit_usd", "5", "--key", "6", "--why", "more"], zone),
+      ])
+      const line =
+        "#4  Sun 20 Dec 16:12 CET  May add to Jobs of key trainwatch: unset → true  by Lead · Admin switch  “testing trainwatch”"
+      expect(shown).toEqual({
+        stdout: [
+          "Admin is on for this chat until Sun 27 Dec 16:20 CET.",
+          "May change: every owner-only setting.",
+          "Stays the owner's: admin itself, money.",
+          "",
+          "Changes made as admin, newest first:",
+          line,
+          "",
+        ].join("\n"),
+        stderr: "",
+        exitCode: 0,
+      })
+      expect(set).toEqual({ stdout: line + "\n", stderr: "", exitCode: 0 })
+      expect(text.exitCode).toBe(0)
+      expect(refused).toEqual({
+        stdout: "",
+        stderr: "access.daily_limit_usd: money is the owner's alone, admin or not\n",
+        exitCode: 1,
+      })
+      const sent = writes.slice(before).filter((one) => one.path.startsWith(`${PREFIX}admin/settings`))
+      expect(sent.map((one) => [one.method, one.path, one.body]).toSorted()).toEqual(
+        [
+          [
+            "PATCH",
+            `${PREFIX}admin/settings?key=5`,
+            { why: "testing trainwatch", changes: { "access.add_to_jobs": true }, session: "ses_cpp_test" },
+          ],
+          [
+            "PATCH",
+            `${PREFIX}admin/settings?key=6`,
+            { why: "more", changes: { "access.daily_limit_usd": 5 }, session: "ses_cpp_test" },
+          ],
+          [
+            "PATCH",
+            `${PREFIX}admin/settings?project=p1&role=general`,
+            { why: "warm", changes: { "cache.class": "1h" }, session: "ses_cpp_test" },
+          ],
+        ].toSorted(),
+      )
     },
     { timeout: 60_000 },
   )

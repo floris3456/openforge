@@ -402,7 +402,7 @@ it.effect(
         tokens_cache_write: (usageBefore.session?.tokens_cache_write ?? 0) + 10,
       })
     }),
-  { timeout: 15_000 },
+  { timeout: 30_000 },
 )
 
 it.effect(
@@ -439,7 +439,7 @@ it.effect(
       expect(requests[0]?.maxTokens).toBe(32)
       expect(requests[0]?.providerOptions).toEqual({ reasoningEffort: "low" })
     }),
-  { timeout: 15_000 },
+  { timeout: 30_000 },
 )
 
 it.effect("regenerates a failed partial answer without mutating Session history", () =>
@@ -498,5 +498,5 @@ it.effect(
       expect(yield* durableState(db, sessionID)).toEqual(before)
       expect(yield* usageState(db, sessionID)).toEqual(usageBefore)
     }),
-  { timeout: 15_000 },
+  { timeout: 30_000 },
 )

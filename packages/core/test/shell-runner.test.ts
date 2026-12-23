@@ -320,7 +320,6 @@ describe("Shell through the tool runner", () => {
           expect(yield* shell.result(info).pipe(Effect.flip)).toBeInstanceOf(Shell.RunnerStoppedError)
         }).pipe(Effect.scoped, Effect.provide(host.service({ separate: true })))
       }),
-    { timeout: 20_000 },
   )
 
   // Upstream d432a06b9c: a page never splits a character, while the command runs and after it ended.

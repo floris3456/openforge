@@ -67,7 +67,7 @@ describe("util.flock", () => {
       .map((x) => x.trim())
       .filter(Boolean)
     expect(lines.length).toBe(n)
-  }, 20_000)
+  })
 
   test("times out while waiting when lock is still healthy", async () => {
     await using tmp = await tmpdir("flock-test-")
@@ -103,7 +103,7 @@ describe("util.flock", () => {
     } finally {
       await stopLockWorker(proc).catch(() => undefined)
     }
-  }, 15_000)
+  })
 
   test("recovers after a crashed lock owner", async () => {
     await using tmp = await tmpdir("flock-test-")
@@ -140,7 +140,7 @@ describe("util.flock", () => {
     } finally {
       await stopLockWorker(proc)
     }
-  }, 20_000)
+  })
 
   test("breaks stale lock dirs when heartbeat is missing", async () => {
     await using tmp = await tmpdir("flock-test-")

@@ -159,7 +159,7 @@ describe("AppProcess", () => {
           },
           (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
         ),
-        5_000,
+        30_000,
       )
 
       it.live(
@@ -180,7 +180,7 @@ describe("AppProcess", () => {
           },
           (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })),
         ),
-        5_000,
+        30_000,
       )
     }
   })

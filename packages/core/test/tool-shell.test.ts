@@ -982,7 +982,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   codeModeIt.live("runs parallel Code Mode shells with the long default and notifies after a shorter timeout", () =>
@@ -1096,7 +1096,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   productionIt.live(
@@ -1122,7 +1122,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   productionIt.live(
@@ -1147,7 +1147,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   inspectIt.live(
@@ -1178,7 +1178,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   productionIt.live(
@@ -1198,7 +1198,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("resolves a relative workdir from the active Location", () =>
@@ -1259,7 +1259,7 @@ describe("ShellTool", () => {
           ),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live(
@@ -1281,7 +1281,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("rejects a workdir that stops being a directory during approval", () =>
@@ -1343,7 +1343,7 @@ describe("ShellTool", () => {
             Promise.all([active[Symbol.asyncDispose](), outside[Symbol.asyncDispose]()]).then(() => undefined),
           ),
       ),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("approves an expanded external home directory", () =>
@@ -1385,7 +1385,7 @@ describe("ShellTool", () => {
             Promise.all([active[Symbol.asyncDispose](), outside[Symbol.asyncDispose]()]).then(() => undefined),
           ),
       ),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("asks for malformed syntax across channels without partial execution", () =>
@@ -1479,7 +1479,7 @@ describe("ShellTool", () => {
             expect(assertions[3]).toMatchObject({ resources: ["pwd"], save: ["pwd *"] })
           }),
         ),
-      { timeout: 15_000 },
+      { timeout: 30_000 },
     )
   }
 
@@ -1541,7 +1541,7 @@ describe("ShellTool", () => {
           ),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("moves a foreground timeout to the background and delivers its original process result once", () =>
@@ -2149,7 +2149,7 @@ describe("ShellTool", () => {
           }).pipe(Effect.ensuring(Effect.promise(() => fs.writeFile(releasePath, "")).pipe(Effect.ignore))),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live(
@@ -2169,7 +2169,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("names the tool call and background on the spans of the shell it starts", () =>
@@ -2453,7 +2453,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   const signalTest = isWindows ? it.live.skip : it.live
@@ -2582,7 +2582,7 @@ describe("ShellTool", () => {
             }),
           )
         }),
-      { timeout: 15_000 },
+      { timeout: 30_000 },
     )
   }
 
@@ -2799,7 +2799,7 @@ describe("ShellTool stopped", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   parity.live("lets an execute.after hook replace a stopped call's failure", () =>

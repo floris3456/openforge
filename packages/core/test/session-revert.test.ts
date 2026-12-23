@@ -116,6 +116,6 @@ describe("Session.revert files", () => {
         }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
       }),
     // Real Location/plugin startup and Git snapshots can exceed five seconds under CI load.
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 })

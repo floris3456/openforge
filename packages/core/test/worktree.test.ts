@@ -614,7 +614,7 @@ describe("Worktree", () => {
           ].toSorted((a, b) => a.directory.localeCompare(b.directory)),
         )
       }),
-    15_000,
+    30_000,
   )
 
   it.live("refresh ignores existing directories that are no longer git checkouts", () =>

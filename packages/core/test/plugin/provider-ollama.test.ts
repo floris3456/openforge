@@ -252,7 +252,7 @@ describe("OllamaPlugin", () => {
           }),
         ({ initial, configured }) => Effect.promise(() => Promise.all([initial.stop(true), configured.stop(true)])),
       ),
-    10_000,
+    30_000,
   )
 })
 

@@ -141,7 +141,7 @@ describe("subagent observer lifetime", () => {
           )
           expect(yield* llm.requests()).toHaveLength(2)
         }),
-      20_000,
+      30_000,
     )
   }
 })

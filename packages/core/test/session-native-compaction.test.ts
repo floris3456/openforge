@@ -322,7 +322,6 @@ it.live(
       ])
       expect(decode(yield* fixture.checkpoint).filter((message) => message.role === "user")).toHaveLength(3)
     }),
-  15000,
 )
 
 it.live("manual and automatic endpoint compaction keep the provider replacement unchanged", () =>

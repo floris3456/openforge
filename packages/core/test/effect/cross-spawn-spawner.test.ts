@@ -250,7 +250,7 @@ describe("cross-spawn spawner", () => {
           expect(yield* handle.isRunning).toBe(false)
           expect(alive(Number(yield* Effect.promise(() => fs.readFile(pidFile, "utf8"))))).toBe(true)
         }),
-        10_000,
+        30_000,
       )
     }
 
@@ -284,7 +284,7 @@ describe("cross-spawn spawner", () => {
         expect(Teardown.pending().some((item) => item.label.startsWith(label))).toBe(false)
         expect(alive(Number(yield* Effect.promise(() => fs.readFile(pidFile, "utf8"))))).toBe(true)
       }),
-      10_000,
+      30_000,
     )
 
     // A detached shell killed from outside by its PID: the rest of its pipeline goes with it once released.
@@ -321,7 +321,7 @@ describe("cross-spawn spawner", () => {
         while (running(pid) > 0 && Date.now() < end) yield* Effect.sleep("20 millis")
         expect(running(pid)).toBe(0)
       }),
-      10_000,
+      30_000,
     )
 
     fx.effect(

@@ -95,6 +95,10 @@ describe("what its model does", () => {
     expect(compactionRunning(writing, 45, known)).toBe(" · by CLIProxyPacer on Claude Opus 5.6")
     expect(compactionRunning(writing, 37, known)).toBe(" · thought 8.2s · on Claude Opus 5.6")
     expect(compactionRunning({ time: writing.time }, 200)).toBe(" · thought 8.2s")
+    // The first word came at once: that says nothing.
+    expect(compactionRunning({ ...writes, time: { ...time, thinking: 2_000, writing: 2_099 } }, 200, known)).toBe(
+      " · by CLIProxyPacer on Claude Opus 5.6",
+    )
   })
 })
 
@@ -158,6 +162,20 @@ describe("the finished lines", () => {
     ])
   })
 
+  // Workspace task nhht5qdzq0p1.
+  test("how long the model thought and then wrote, before the other numbers; nothing where nobody can tell", () => {
+    const time = { created: 1_000, thinking: 2_000, writing: 10_200, completed: 74_300 }
+    const tokens = { input: 1_200, output: 300, reasoning: 0, cache: { read: 0, write: 0 } }
+    const first = "The model thought for 8.2s, then wrote for 1m 4s"
+    expect(compactionNumbers({ summary: "Done.", tokens, time })).toEqual([
+      first,
+      "The model read 1.2K tokens and wrote 300",
+    ])
+    expect(compactionNumbers({ summary: "Done.", time })).toEqual([first])
+    for (const other of [{ writing: undefined }, { writing: 2_099 }, { completed: undefined }])
+      expect(compactionNumbers({ summary: "Done.", time: { ...time, ...other } })).toEqual([])
+  })
+
   test("a summary nothing was added to; one whose text is an estimate too", () => {
     const bare = { output: 300, summary: 300, added: 0, estimated: [] }
     expect(compactionNumbers({ summary: "short", size: bare })).toEqual([
@@ -202,7 +220,7 @@ const child = { ...session, id: "ses_child", title: "Look around", parentID: ses
 const finished = {
   id: "msg_c1",
   type: "compaction",
-  time: { created: 1_000, completed: 47_200 },
+  time: { created: 1_000, thinking: 1_200, writing: 9_400, completed: 47_200 },
   status: "completed",
   reason: "auto",
   summary: "The summary.",
@@ -291,7 +309,8 @@ describe("in the chat", () => {
     )
     const text = lines.indexOf("The summary.")
     expect(lines[text + 2]).toMatch(/^── ✓ Compacted in 46\.2s by CLIProxyPacer on Claude Opus 5\.6 · cold ─+$/)
-    expect(lines.slice(text + 3, text + 5)).toEqual([
+    expect(lines.slice(text + 3, text + 6)).toEqual([
+      "The model thought for 8.2s, then wrote for 37.8s",
       "The model read 20.2K tokens and wrote 214, 14 of them thinking",
       "In all ~250 tokens: summary 200 + 12 of your messages ~50 (~ estimated, the rest counted)",
     ])

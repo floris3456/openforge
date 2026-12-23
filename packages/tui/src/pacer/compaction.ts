@@ -76,6 +76,12 @@ export function compactionPhase({ time }: Pick<Running, "time">) {
   return { label: "Compacting", since: time.created }
 }
 
+/** How long the model thought before its summary's first word; undefined where nobody can tell, or the word came at once. */
+function thoughtTime({ thinking, writing }: Running["time"]) {
+  if (thinking === undefined || writing === undefined || writing - thinking < 100) return undefined
+  return runTime(writing - thinking)
+}
+
 /**
  * What follows the time while it runs, at most `width` cells: ` · by CLIProxyPacer on <model> · cold`, how long its
  * model thought before it, once it writes: ` · thought 8.2s`, and what went before: ` · CLIProxyPacer couldn't:
@@ -89,8 +95,7 @@ export function compactionRunning(
   models?: Models,
 ) {
   const { writer, model, after, time } = message
-  const thought =
-    time?.thinking !== undefined && time.writing !== undefined ? runTime(time.writing - time.thinking) : undefined
+  const thought = time && thoughtTime(time)
   const same = after && after.model.id === model?.id && after.model.providerID === model?.providerID
   const parts = known([
     thought && { text: ` thought ${thought}${writer || model ? " ·" : ""}`, rank: 2 },
@@ -130,13 +135,20 @@ export function compactionDone(
 const bytes = (text: string) => new TextEncoder().encode(text).byteLength
 
 /**
- * The numbers of a finished summary, in words, a line each: what its model read and wrote, and what the summary comes
- * to with all that was added to it. `memory` is memory's start block, which follows the summary as a message of its
- * own; no provider counts it, so it is sized at the bytes a token had in the summary. A `~` marks an estimate.
+ * The numbers of a finished summary, in words, a line each: how long its model thought and then wrote, what it read and
+ * wrote, and what the summary comes to with all that was added to it. `memory` is memory's start block, which follows
+ * the summary as a message of its own; no provider counts it, so it is sized at the bytes a token had in the summary. A
+ * `~` marks an estimate.
  */
-export function compactionNumbers(message: Pick<Completed, "summary" | "size" | "tokens" | "writer">, memory?: string) {
-  const { size, tokens, writer } = message
+export function compactionNumbers(
+  message: Pick<Completed, "summary" | "size" | "tokens" | "writer"> & { readonly time?: Completed["time"] },
+  memory?: string,
+) {
+  const { size, tokens, writer, time } = message
   const lines: string[] = []
+  const thought = time && thoughtTime(time)
+  if (thought && time.writing !== undefined && time.completed !== undefined)
+    lines.push(`The model thought for ${thought}, then wrote for ${runTime(time.completed - time.writing)}`)
   const input = tokens ? tokens.input + tokens.cache.read + tokens.cache.write : 0
   const total = tokens ? tokens.output + tokens.reasoning : 0
   const output = size?.output ?? total

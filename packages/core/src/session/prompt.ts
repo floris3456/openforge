@@ -106,7 +106,10 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
         ? {
             ...metadata,
             ...SessionSender.mark(request.input.sender),
-            ...(input.text === request.input.text ? {} : SessionSender.MADE),
+            // From the request: a hook may replace the metadata.
+            ...(SessionSender.made(request.input.metadata) || input.text !== request.input.text
+              ? SessionSender.MADE
+              : {}),
           }
         : metadata,
     }),

@@ -34,6 +34,8 @@ export const mark = (sender: Mark | undefined): Readonly<Record<string, Mark>> =
  */
 export const MADE = { openforge_made: true } as const
 
+export const made = (metadata: Readonly<Record<string, unknown>> | undefined) => metadata?.openforge_made === true
+
 /** A message a turn may have started with or received, in the chat's order. */
 export interface Received {
   readonly type: string
@@ -155,6 +157,6 @@ const sent = (message: SessionMessage.Info | undefined): { readonly text: string
     }
   return {
     text: withPastes(message),
-    sender: sender === "person" && message.metadata?.openforge_made === true ? "unknown" : sender,
+    sender: sender === "person" && made(message.metadata) ? "unknown" : sender,
   }
 }

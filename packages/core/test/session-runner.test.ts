@@ -42,6 +42,7 @@ import { Session } from "@opencode/core/session"
 import { Snapshot } from "@opencode/core/snapshot"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionCompaction } from "@opencode/core/session/compaction"
+import { SessionSender } from "@opencode/core/session/sender"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
@@ -1357,6 +1358,25 @@ describe("SessionRunnerLLM", () => {
     const compiled = yield* compileRequest(s.requests[0]!)
     expect(JSON.stringify(compiled.body)).toContain("CANARY-TOKEN")
     expect(JSON.stringify(compiled.body)).not.toContain('"metadata"')
+  })
+
+  scenario("a prompt a hook reworded, or a plugin made, is stored as not its sender's words", function* (s) {
+    const hooks = yield* PluginHooks.Service
+    const session = yield* Session.Service
+    yield* hooks.register("session", "prompt", (event) =>
+      Effect.sync(() => {
+        event.metadata = { hook: "own" }
+        if (event.prompt.text === "reword me") event.prompt.text = "reworded"
+      }),
+    )
+    const stored = Effect.fnUntraced(function* (text: string, metadata?: Record<string, unknown>) {
+      const input = yield* session.prompt({ sessionID, text, metadata, sender: "person", resume: false })
+      return input.payload.metadata
+    })
+    const his = { hook: "own", openforge_sender: "person" }
+    expect(yield* stored("as typed")).toEqual(his)
+    expect(yield* stored("reword me")).toEqual({ ...his, openforge_made: true })
+    expect(yield* stored("a command's text", { ...SessionSender.MADE })).toEqual({ ...his, openforge_made: true })
   })
 
   scenario("keeps context hook edits to messages without stored metadata", function* (s) {

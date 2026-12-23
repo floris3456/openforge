@@ -133,26 +133,28 @@ it.effect("a summary that comes in one burst is timed from when the request reac
   }),
 )
 
-it.effect("late thinking whose part opened with the answer and whose summary came later is timed from the arrival", () =>
-  Effect.gen(function* () {
-    // Gemini 4 Neon through CLIProxyPacer's Responses route, 20 Dec 2026 (0.0.148 live): the reasoning part opened with
-    // the answer at 3,874 ms, its summary of 308 thinking tokens came whole at 4,408 ms, and the reply right after.
-    const times = yield* play(
-      Session.ID.make("ses_reasoning_neon_opened"),
-      [
-        [3_874, LLMEvent.reasoningStart({ id: "rs_0" })],
-        [4_408, LLMEvent.reasoningDelta({ id: "rs_0", text: "**Counting the sheep**\n\nNine remain..." })],
-        [4_410, LLMEvent.reasoningEnd({ id: "rs_0" })],
-        [4_410, LLMEvent.textStart({ id: "msg_1" })],
-        [4_431, LLMEvent.textEnd({ id: "msg_1" })],
-        [4_433, finish],
-      ],
-      3_874,
-      600,
-      true,
-    )
-    expect(times).toEqual([{ created: 600, completed: 4_410 }])
-  }),
+it.effect(
+  "late thinking whose part opened with the answer and whose summary came later is timed from the arrival",
+  () =>
+    Effect.gen(function* () {
+      // Gemini 4 Neon through CLIProxyPacer's Responses route, 20 Dec 2026 (0.0.148 live): the reasoning part opened with
+      // the answer at 3,874 ms, its summary of 308 thinking tokens came whole at 4,408 ms, and the reply right after.
+      const times = yield* play(
+        Session.ID.make("ses_reasoning_neon_opened"),
+        [
+          [3_874, LLMEvent.reasoningStart({ id: "rs_0" })],
+          [4_408, LLMEvent.reasoningDelta({ id: "rs_0", text: "**Counting the sheep**\n\nNine remain..." })],
+          [4_410, LLMEvent.reasoningEnd({ id: "rs_0" })],
+          [4_410, LLMEvent.textStart({ id: "msg_1" })],
+          [4_431, LLMEvent.textEnd({ id: "msg_1" })],
+          [4_433, finish],
+        ],
+        3_874,
+        600,
+        true,
+      )
+      expect(times).toEqual([{ created: 600, completed: 4_410 }])
+    }),
 )
 
 it.effect("streamed reasoning keeps the answer's start, whatever the proxy's wait", () =>
@@ -284,7 +286,8 @@ const counted = (reasoningTokens: number) =>
     reason: { normalized: "stop" },
     usage: { inputTokens: 10, outputTokens: reasoningTokens + 40, reasoningTokens },
   })
-const piece = "**Counting the sheep**\n\nThe farmer starts with seventeen and all but nine run away, so I check what is left. "
+const piece =
+  "**Counting the sheep**\n\nThe farmer starts with seventeen and all but nine run away, so I check what is left. "
 
 // Gemini 4 Neon with a server that hands its summaries on as they come: the first 4 s after the request, then one every
 // few seconds. It sums up thinking already done.

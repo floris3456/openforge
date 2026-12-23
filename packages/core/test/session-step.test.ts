@@ -551,7 +551,11 @@ for (const how of ["answered", "stopped"] as const)
         .run()
       const model = SessionRunnerModel.resolved(
         LanguageModel.make({ id: "test-model", provider: "test", route: OpenAIChat.route }),
-        { capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 1, output: 1 }, cost: [] },
+        {
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          limit: { context: 1, output: 1 },
+          cost: [],
+        },
       )
       const told: unknown[] = []
       yield* bus.listen((event) =>

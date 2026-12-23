@@ -40,7 +40,11 @@ export const make = Effect.gen(function* () {
       return others.length === 0 ? undefined : others.includes(true)
     }),
     /** Takes from a step's reasoning tokens, and how its first reasoning came, what they say of `model`. */
-    learn: Effect.fn("SessionThinkingRoute.learn")(function* (model: Model.Ref, tokens: number, came: Came | undefined) {
+    learn: Effect.fn("SessionThinkingRoute.learn")(function* (
+      model: Model.Ref,
+      tokens: number,
+      came: Came | undefined,
+    ) {
       const variants = yield* read(model)
       const variant = model.variant ?? "default"
       // A route's first step that didn't think at all: the next isn't taken to think unseen.

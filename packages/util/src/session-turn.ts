@@ -52,9 +52,7 @@ export function duration(messages: readonly Message[], message: Message, options
 export function tokensPerSecond(messages: readonly Message[], message: Message, options: Options = {}) {
   const steps = turnSteps(messages, message, options)
   const durations = steps.flatMap((step) =>
-    step.time.streamed === undefined
-      ? []
-      : [Math.max(0, step.time.streamed - writingSince(step))],
+    step.time.streamed === undefined ? [] : [Math.max(0, step.time.streamed - writingSince(step))],
   )
   if (steps.length === 0 || durations.length !== steps.length) return
   const output = steps.reduce((total, step) => total + (step.tokens?.output ?? 0) + (step.tokens?.reasoning ?? 0), 0)

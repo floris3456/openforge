@@ -709,12 +709,14 @@ export const layer = Layer.effect(
         event: shaped,
         request,
         options: { ...(http ? { http } : {}), ...(webSocket ? { webSocket } : {}) },
-        ...(proxy ? {
+        ...(proxy
+          ? {
               proxyRequestID: proxy.current,
               responded: proxy.responded,
               reached: proxy.reached,
               sending: proxy.sending,
-            } : {}),
+            }
+          : {}),
         ...(kind === "primary" && Option.isSome(starts) ? { refused: starts.value.refused(session.id) } : {}),
         ...(kind === "primary" && Option.isSome(starts) && placed >= 0
           ? {

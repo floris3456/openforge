@@ -18,7 +18,12 @@ test("measures turn duration from the user prompt across assistant steps", () =>
 
 test("measures decode throughput from the first streamed token", () => {
   const first = step("assistant-1", { created: 6_000, firstToken: 8_000, streamed: 10_000, completed: 20_000 }, 20, 5)
-  const final = step("assistant-2", { created: 24_000, firstToken: 25_000, streamed: 28_000, completed: 31_000 }, 30, 10)
+  const final = step(
+    "assistant-2",
+    { created: 24_000, firstToken: 25_000, streamed: 28_000, completed: 31_000 },
+    30,
+    10,
+  )
   const messages = [input("user-1", 1_000), first, final]
 
   // 65 tokens over the 5s the provider spent streaming them, not the 10s that include waiting for the first.
@@ -27,7 +32,12 @@ test("measures decode throughput from the first streamed token", () => {
 
 test("falls back to the request window for steps recorded without a first token", () => {
   const first = step("assistant-1", { created: 6_000, streamed: 10_000, completed: 20_000 }, 20, 5)
-  const final = step("assistant-2", { created: 24_000, firstToken: 25_000, streamed: 28_000, completed: 31_000 }, 30, 10)
+  const final = step(
+    "assistant-2",
+    { created: 24_000, firstToken: 25_000, streamed: 28_000, completed: 31_000 },
+    30,
+    10,
+  )
   const messages = [input("user-1", 1_000), first, final]
 
   // The old step counts its 4s request window, the new one its 3s decode window.
@@ -143,9 +153,10 @@ test("counts thinking that came whole from its start, not from its end", () => {
   expect(rate({ ...step("a", time, 980, 7_527), content: thought(59_105) })).toBeCloseTo(8_507 / 63.927, 3)
   // Nothing came of the thinking but its count.
   expect(rate({ ...step("a", time, 980, 7_527), content: [{ type: "text" }] })).toBeCloseTo(8_507 / 63.927, 3)
-  expect(
-    rate({ ...step("a", { ...time, thinking: 4_000 }, 980, 7_527), content: [{ type: "text" }] }),
-  ).toBeCloseTo(8_507 / 59.927, 3)
+  expect(rate({ ...step("a", { ...time, thinking: 4_000 }, 980, 7_527), content: [{ type: "text" }] })).toBeCloseTo(
+    8_507 / 59.927,
+    3,
+  )
 })
 
 test("thinking that streamed still counts from the first token", () => {

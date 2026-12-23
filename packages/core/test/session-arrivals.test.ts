@@ -481,7 +481,8 @@ type Said = TestLLM.Response | (() => TestLLM.Response)
 const team = Effect.fnUntraced(function* (app: App, said: Record<string, Said[]>) {
   const asked: { readonly agent: string; readonly text: string }[] = []
   yield* app.llm.serve((request) => {
-    const agent = request.model.id
+    // The top chat alone is compacted here: its summary is one of its answers, whichever agent writes it.
+    const agent = request.model.id === "compaction" ? "build" : request.model.id
     asked.push({ agent, text: json(request) })
     const next = said[agent]?.shift()
     if (next === undefined) return TestLLM.text("noted", `${agent}-${asked.length}`)
@@ -693,6 +694,60 @@ describe("a call to a subagent, with the flag off", () => {
         expect(seen.text("build", 1)).toContain(text)
     }),
   )
+
+  for (const [name, header] of [
+    ["with a header", "[parent: done] "],
+    ["without one", ""],
+  ] as const)
+    it.effect(
+      `a helper that ends while its idle lead is compacted by hand: its answer ${name} comes once, after it`,
+      () =>
+        Effect.gen(function* () {
+          const app = yield* setup("-message_moves")
+          const release = yield* Deferred.make<void>()
+          const summary = yield* Deferred.make<void>()
+          const seen = yield* team(app, {
+            build: [
+              helperCall("call_sub"),
+              TestLLM.text("on the message", "p2"),
+              later(summary, TestLLM.text("## Objective\n- lead the helper", "s1")),
+              TestLLM.text("read its answer", "p3"),
+            ],
+            reviewer: [later(release, TestLLM.text(`${header}the plain answer`, "c1"))],
+          })
+          yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate" })
+          yield* real(() => seen.count("reviewer") === 1)
+          yield* app.sessions.prompt({ sessionID: app.session.id, text: "one more thing" })
+          yield* advance(() => seen.count("build") === 2)
+          expect(seen.text("build", 1)).toContain(HEARD)
+          yield* app.sessions.wait(app.session.id)
+
+          yield* app.sessions.compact({ sessionID: app.session.id })
+          yield* real(() => seen.count("build") === 3)
+          yield* Deferred.succeed(release, undefined)
+          yield* app.sessions.wait(yield* child(app, app.session.id))
+          yield* settle
+          yield* settle
+          // It waits for the compaction, which goes on.
+          expect(seen.count("build")).toBe(3)
+          expect(
+            (yield* app.sessions.inbox(app.session.id)).filter((item) => json(item).includes("the plain answer")),
+          ).toHaveLength(1)
+
+          yield* Deferred.succeed(summary, undefined)
+          yield* real(() => seen.count("build") === 4)
+          expect(seen.text("build", 3).split("the plain answer")).toHaveLength(2)
+          yield* app.sessions.wait(app.session.id)
+          yield* minute
+          expect(yield* answers(app, app.session.id, "the plain answer")).toHaveLength(1)
+          expect((yield* app.sessions.context(app.session.id)).some((message) => message.type === "compaction")).toBe(
+            true,
+          )
+          expect(yield* app.sessions.inbox(app.session.id)).toEqual([])
+          expect(seen.count("build")).toBe(4)
+          expect(yield* moved(app)).toEqual([])
+        }),
+    )
 
   it.effect("the service stops right after the move: the answer arrives after its restart, once", () =>
     Effect.gen(function* () {

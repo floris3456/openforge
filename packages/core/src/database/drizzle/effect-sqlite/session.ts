@@ -182,19 +182,45 @@ const TRANSACTION_OPERATIONS = 4_096
 const STATEMENT_OPERATIONS = 128
 
 /**
+ * After how many operations in one go a chat gives way to the others at work, before its next statement. Without these
+ * pauses each chat's work ran in long goes, and the same work missed the processor's cache more often: 0.0.162 took 4.5 %
+ * more of the main thread than 0.0.160 at 200 chats. With them a turn of some 9,000 operations hands over 20 times
+ * instead of 8 (26 in 0.0.160, where chats queued up for a connection somebody held while put aside). Measured on 23 Dec
+ * 2026 against 0.0.160: 160 took 5 to 9 % less of the main thread, 256 took 3 % less.
+ */
+const TURN_OPERATIONS = 160
+
+/** The fiber whose statement ran last, and another that used a database since that one last gave way, by their ids. */
+let last: number | undefined
+let other: number | undefined
+
+/**
  * openforge (task 7vj4w2mryg37): Effect puts a fiber aside after 2,048 operations in one go. While it holds the one
  * connection, every other chat then queues up for it, and that queue moves by one chat a turn of the event loop: each
  * step on a busy service waited for all the others, and whether it did depended on how many operations a step happened to
- * take before (0.0.161's load check: one more statement a step, tool turns 23 % slower). So a fiber that near its limit
- * takes its turn before the statement, holding nothing. A transaction has a higher limit instead
- * (TRANSACTION_OPERATIONS).
+ * take before (0.0.161's load check: one more statement a step, tool turns 23 % slower). So a fiber takes its turn before
+ * a statement, holding nothing: near that limit always, and after TURN_OPERATIONS while others are at work too. A
+ * transaction holds the connection throughout, so there it goes on, with a higher limit (TRANSACTION_OPERATIONS).
  */
 function inOneGo<A, E, R>(statement: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
-  return Effect.withFiber((fiber) =>
-    fiber.currentOpCount < fiber.cache.maxOpsBeforeYield - STATEMENT_OPERATIONS
-      ? statement
-      : Effect.andThen(Effect.yieldNow, statement),
-  )
+  return Effect.withFiber((fiber) => {
+    const limit = fiber.cache.maxOpsBeforeYield
+    if (last !== fiber.id) {
+      other = last
+      last = fiber.id
+    }
+    if (fiber.currentOpCount >= limit - STATEMENT_OPERATIONS) return Effect.andThen(Effect.yieldNow, statement)
+    if (other === undefined || fiber.currentOpCount < TURN_OPERATIONS || limit === TRANSACTION_OPERATIONS)
+      return statement
+    return Effect.andThen(
+      Effect.yieldNow,
+      Effect.suspend(() => {
+        // Nobody came meanwhile: it is alone, and pauses no more until somebody does.
+        if (last === fiber.id) other = undefined
+        return statement
+      }),
+    )
+  })
 }
 
 /**

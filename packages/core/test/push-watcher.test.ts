@@ -441,6 +441,8 @@ describe("PushWatcher", () => {
         action: "bash",
         resources: ["git push"],
       })
+      // Requests and turns' ends are heard by two listeners, so the turn ends once the request is out.
+      yield* waitUntil(Effect.sync(() => boxes.length === 1))
       yield* step(parentID)
       yield* bus.publish(SessionEvent.Execution.Failed, {
         sessionID: parentID,

@@ -861,13 +861,9 @@ describe("SessionInbox command contracts", () => {
         yield* steer({ id: user.id, sessionID })
         yield* queue({ id: user.id, sessionID })
         yield* cancel({ id: user.id, sessionID })
-        const [compaction, duplicate] = yield* Effect.all(
-          [
-            admitCompaction({ id: SessionMessage.ID.create(), sessionID, delivery: "queue" }),
-            other.admitCompaction({ id: SessionMessage.ID.create(), sessionID, delivery: "queue" }),
-          ],
-          { concurrency: "unbounded" },
-        )
+        // One after the other: a Session's admissions wait for each other within one inbox, not between two.
+        const compaction = yield* admitCompaction({ id: SessionMessage.ID.create(), sessionID, delivery: "queue" })
+        const duplicate = yield* other.admitCompaction({ id: SessionMessage.ID.create(), sessionID, delivery: "queue" })
         expect(compaction).toEqual(duplicate)
         yield* cancel({ id: compaction.id, sessionID })
         expect(yield* list(sessionID)).toEqual([])

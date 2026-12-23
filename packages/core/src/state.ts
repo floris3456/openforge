@@ -83,7 +83,10 @@ type Batch = {
 const CurrentBatch = Context.Reference<Batch | undefined>("@opencode/State/CurrentBatch", {
   defaultValue: () => undefined,
 })
-/** Coalesces notifications until the effect completes. Reads inside stay fresh; nothing is rolled back. */
+/**
+ * Coalesces notifications until the effect completes. Reads inside stay fresh; nothing is rolled back.
+ * openforge: a State it changes keeps its last settled value for readers outside until then (`create`).
+ */
 export function batch<A, E, R>(effect: Effect.Effect<A, E, R>) {
   return run(effect, false)
 }
@@ -167,7 +170,8 @@ export interface Options<State, Editor> {
 export interface Interface<State, Editor> extends Transformable<Editor> {
   /**
    * Rebuilds synchronously when transforms changed since the last read. Each rebuild produces a new
-   * value and never touches earlier ones, so callers may retain what they read.
+   * value and never touches earlier ones, so callers may retain what they read. Outside a batch that
+   * is changing it, the value from before that batch.
    */
   readonly get: () => State
   /** Marks a changed read-time dependency without scheduling another notification. */
@@ -182,13 +186,26 @@ export function create<State, Editor>(options: Options<State, Editor>): Interfac
   let dirty = false
   let closed = false
   let version = 0
+  // openforge: a reload of the plugins removes and adds back their registrations in one batch. What a reader outside it
+  // is given meanwhile is the value from before: half a list is nobody's, and when the list comes out as it was, no
+  // event follows that would have the reader ask again. A State nothing was announced of yet has no such value.
+  let announced = false
+  let held: { readonly batch: Batch; readonly value: State } | undefined
 
   const invalidate = () => {
     dirty = true
     version++
   }
 
+  /** Before a change of `batch`: keeps the value for readers outside it. */
+  const hold = (batch: Batch | undefined) => {
+    if (!announced || closed || !batch?.active || batch.shutdown || held?.batch.active) return
+    held = { batch, value: get() }
+  }
+
   const get = () => {
+    if (held && !held.batch.active) held = undefined
+    if (held && Fiber.getCurrent()?.getRef(CurrentBatch) !== held.batch) return held.value
     if (closed || !dirty) return state
     while (true) {
       const started = version
@@ -215,6 +232,7 @@ export function create<State, Editor>(options: Options<State, Editor>): Interfac
   // One stable value per State, so a batch's notification Set holds it at most once.
   const notify: Effect.Effect<void> = Effect.gen(function* () {
     if (closed) return
+    announced = true
     const value = get()
     if (options.notify) yield* options.notify(value)
   }).pipe(Effect.withSpan("State.notify"))
@@ -222,8 +240,9 @@ export function create<State, Editor>(options: Options<State, Editor>): Interfac
   const changed = Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       if (closed) return
-      invalidate()
       const batch = yield* CurrentBatch
+      hold(batch)
+      invalidate()
       if (batch?.active) {
         if (batch.shutdown) {
           closed = true
@@ -257,7 +276,13 @@ export function create<State, Editor>(options: Options<State, Editor>): Interfac
             },
             notify: changed,
           }
-          const dispose = Effect.uninterruptible(Effect.suspend(() => (registration.remove() ? changed : Effect.void)))
+          const dispose = Effect.uninterruptible(
+            Effect.flatMap(CurrentBatch, (batch) => {
+              hold(batch)
+              return registration.remove() ? changed : Effect.void
+            }),
+          )
+          hold(yield* CurrentBatch)
           transforms.add(transform)
           group?.registrations.add(registration)
           yield* Scope.addFinalizer(scope, dispose)

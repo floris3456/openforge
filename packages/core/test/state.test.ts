@@ -570,6 +570,44 @@ describe("State notification boundaries", () => {
     }),
   )
 
+  it.effect("gives readers outside a batch the value from before it, until it ends", () =>
+    Effect.gen(function* () {
+      const published: string[][] = []
+      const state = State.create({
+        initial: () => ({ values: [] as string[] }),
+        editor: (editor) => ({ add: (item: string) => editor.values.push(item) }),
+        notify: State.changes(
+          (value: { values: string[] }) => value.values,
+          (value) => Effect.sync(() => published.push(value.values)),
+        ),
+      })
+      const scope = yield* Scope.make()
+      yield* state.transform((editor) => editor.add("builtin"))
+      yield* state.transform((editor) => editor.add("project")).pipe(Scope.provide(scope))
+      const removed = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const reload = yield* State.batch(
+        Effect.gen(function* () {
+          yield* Scope.close(scope, Exit.void)
+          expect(state.get().values).toEqual(["builtin"])
+          yield* Deferred.succeed(removed, undefined)
+          yield* Deferred.await(release)
+          yield* state.transform((editor) => editor.add("project"))
+          expect(state.get().values).toEqual(["builtin", "outside", "project"])
+        }),
+      ).pipe(Effect.forkChild)
+      yield* Deferred.await(removed)
+      expect(state.get().values).toEqual(["builtin", "project"])
+      // A change from outside waits for the batch's end too, as a value with it would lack what the batch took out.
+      yield* state.transform((editor) => editor.add("outside"))
+      expect(state.get().values).toEqual(["builtin", "project"])
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(reload)
+      expect(state.get().values).toEqual(["builtin", "outside", "project"])
+      expect(published).toEqual([["builtin"], ["builtin", "project"], ["builtin", "outside", "project"]])
+    }),
+  )
+
   it.effect("lets observers read other pending domains and register more edits", () =>
     Effect.gen(function* () {
       const scope = yield* Scope.Scope

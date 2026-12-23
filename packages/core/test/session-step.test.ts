@@ -17,6 +17,7 @@ import { SessionMessage } from "@opencode/core/session/message"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStep } from "@opencode/core/session/runner/step"
+import { SessionThinkingRoute } from "@opencode/core/session/thinking-route"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionHistory } from "@opencode/core/session/history"
 import { Snapshot } from "@opencode/core/snapshot"
@@ -26,7 +27,7 @@ import { ToolOutput } from "@opencode/core/tool-output"
 import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { asc, eq } from "drizzle-orm"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { tempLocationLayer } from "./fixture/location"
 import { testEffect } from "./lib/effect"
@@ -522,3 +523,104 @@ it.effect("times a reasoning that came whole from when the step's request reache
     })
   }),
 )
+
+for (const how of ["answered", "stopped"] as const)
+  it.live(`a step on a route with late thinking says it thinks as its request goes, until it is ${how}`, () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const bus = yield* Bus.Service
+      const llm = yield* TestLLM.Test
+      const sessionID = Session.ID.create()
+      const assistantMessageID = SessionMessage.ID.create()
+      const steps = yield* SessionStep.make.pipe(
+        Effect.provide(
+          Layer.mock(Snapshot.Service)({
+            capture: () => Effect.succeed(Snapshot.ID.make("same")),
+            files: () => Effect.succeed([]),
+          }),
+        ),
+      )
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+        .onConflictDoNothing()
+        .run()
+      yield* db
+        .insert(SessionTable)
+        .values({ id: sessionID, project_id: Project.ID.global, slug: "late", directory: "/project", version: "test" })
+        .run()
+      const model = SessionRunnerModel.resolved(
+        LanguageModel.make({ id: "test-model", provider: "test", route: OpenAIChat.route }),
+        { capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 1, output: 1 }, cost: [] },
+      )
+      const told: unknown[] = []
+      yield* bus.listen((event) =>
+        Effect.sync(() => {
+          if (event.type === "session.step.thinking") told.push(event.data)
+        }),
+      )
+      let tell: ((at: number) => Effect.Effect<void>) | undefined
+      const sent = yield* Deferred.make<void>()
+      const answer = yield* Deferred.make<void>()
+      yield* llm.push(
+        Stream.fromEffect(
+          Effect.suspend(() => tell!(1_000)).pipe(
+            Effect.andThen(Deferred.succeed(sent, undefined)),
+            Effect.andThen(Deferred.await(answer)),
+          ),
+        ).pipe(
+          Stream.drain,
+          Stream.concat(
+            Stream.fromIterable([
+              LLMEvent.textStart({ id: "t" }),
+              LLMEvent.textDelta({ id: "t", text: "Done." }),
+              LLMEvent.textEnd({ id: "t" }),
+              LLMEvent.stepFinish({
+                index: 0,
+                reason: { normalized: "stop" },
+                usage: { inputTokens: 5, outputTokens: 5 },
+              }),
+            ]),
+          ),
+        ),
+      )
+      const attempt = yield* steps
+        .attempt({
+          isLocationClosed: () => false,
+          sessionID,
+          assistantMessageID,
+          step: 1,
+          agent: Agent.defaultID,
+          model,
+          lateThinking: true,
+          prepared: {
+            retry: () => Effect.void,
+            request: ai.request({ model: model.model, prompt: "Think" }),
+            options: {},
+            executeTool: () => Effect.succeed({ content: [] }),
+            reached: () => 1_000,
+            sending: (to) => {
+              tell = to
+            },
+          },
+          retry: () => Effect.succeed({ retry: false }),
+          recoverContinuation: true,
+          recoverOverflow: Effect.succeed(false),
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }))
+      const stored = db.select().from(SessionMessageTable).where(eq(SessionMessageTable.id, assistantMessageID)).all()
+
+      yield* Deferred.await(sent)
+      expect(yield* stored).toEqual([])
+      expect(told).toEqual([{ sessionID, assistantMessageID, since: 1_000 }])
+      // What a screen that connects now is given.
+      expect(SessionThinkingRoute.live(sessionID)).toEqual({ assistantMessageID, since: 1_000 })
+
+      if (how === "answered") yield* Deferred.succeed(answer, undefined)
+      else yield* Fiber.interrupt(attempt)
+      yield* Fiber.await(attempt)
+      expect(SessionThinkingRoute.live(sessionID)).toBeUndefined()
+      if (how === "stopped") return expect(told.at(-1)).toEqual({ sessionID, assistantMessageID })
+      expect((yield* stored)[0]?.data).toMatchObject({ time: { thinking: 1_000, completed: expect.any(Number) } })
+    }),
+  )

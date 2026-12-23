@@ -1,12 +1,13 @@
 import { expect } from "bun:test"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { LLMEvent } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { EventTable } from "@opencode/core/event/sql"
 import { Model } from "@opencode/core/model"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
@@ -17,6 +18,7 @@ import { SessionHistory } from "@opencode/core/session/history"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { createLLMEventPublisher } from "@opencode/core/session/runner/publish-llm-event"
+import { SessionThinkingRoute } from "@opencode/core/session/thinking-route"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { testEffect } from "./lib/effect"
@@ -25,7 +27,7 @@ import { testEffect } from "./lib/effect"
 // other output, for every provider. Reasoning that streams as the model thinks (Claude) begins when the step's answer
 // began, or where the part before it ended. A step's first reasoning that comes whole once the thinking is done (Gemini
 // 4 Neon's summary) began when the request reached the model: when it was sent, plus the wait the proxy reports for
-// itself (its pacing, the account's selection), which is no thinking.
+// itself (its pacing, the account's selection), which is no thinking. So did one that comes after the fact in pieces.
 
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SessionProjector.node]), [
@@ -38,7 +40,11 @@ type Recorded = ReadonlyArray<readonly [number, LLMEvent]>
 
 /** Plays `stream` through a step's publisher into the store; the step's answer began at `responded`, and its request
  *  reached the model at `reached`. The reasoning parts' times, relative to the request's start. */
-const play = (sessionID: Session.ID, stream: Recorded, responded?: number, reached?: number) =>
+const play = (sessionID: Session.ID, stream: Recorded, responded?: number, reached?: number, late = false) =>
+  record(sessionID, stream, responded, reached, late).pipe(Effect.map((step) => step.times))
+
+/** The same with what else the step recorded: `late` for a route known to think after the fact. */
+const record = (sessionID: Session.ID, stream: Recorded, responded?: number, reached?: number, late = false) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     const bus = yield* Bus.Service
@@ -54,6 +60,7 @@ const play = (sessionID: Session.ID, stream: Recorded, responded?: number, reach
     const assistantMessageID = SessionMessage.ID.create()
     const started = 1_000_000
     yield* TestClock.setTime(started)
+    const came: { tokens: number; came: SessionThinkingRoute.Came | undefined }[] = []
     const publisher = createLLMEventPublisher(bus, {
       sessionID,
       assistantMessageID,
@@ -63,6 +70,8 @@ const play = (sessionID: Session.ID, stream: Recorded, responded?: number, reach
       started,
       ...(responded === undefined ? {} : { responded: () => started + responded }),
       ...(reached === undefined ? {} : { reached: () => started + reached }),
+      ...(late ? { lateThinking: true } : {}),
+      sawThinking: (tokens, how) => Effect.sync(() => void came.push({ tokens, came: how })),
     })
     for (const [at, event] of stream) {
       yield* TestClock.setTime(started + at)
@@ -73,14 +82,26 @@ const play = (sessionID: Session.ID, stream: Recorded, responded?: number, reach
       yield* database.db.select().from(SessionMessageTable).where(eq(SessionMessageTable.id, assistantMessageID)).all(),
     )
     // The stored row, as the store encodes it: times in milliseconds.
-    const content = (
-      message?.data as { content: Array<{ type: string; time?: { created: number; completed?: number } }> }
-    ).content
-    return content.flatMap((part) =>
-      part.type === "reasoning"
-        ? [{ created: part.time!.created - started, completed: part.time!.completed! - started }]
-        : [],
-    )
+    const data = message?.data as {
+      time: { thinking?: number }
+      content: Array<{ type: string; time?: { created: number; completed?: number } }>
+    }
+    const [opened] = yield* database.db
+      .select({ data: EventTable.data })
+      .from(EventTable)
+      .where(and(eq(EventTable.aggregate_id, sessionID), eq(EventTable.type, "session.reasoning.started.1")))
+      .all()
+    return {
+      times: data.content.flatMap((part) =>
+        part.type === "reasoning"
+          ? [{ created: part.time!.created - started, completed: part.time!.completed! - started }]
+          : [],
+      ),
+      /** When the step says its thinking could begin, and what a screen counts from while its first reasoning runs. */
+      thinking: data.time.thinking === undefined ? undefined : data.time.thinking - started,
+      running: opened ? Number(opened.data.since) - started : undefined,
+      late: came.map((seen) => SessionThinkingRoute.judge(seen.tokens, seen.came)),
+    }
   })
 
 const finish = LLMEvent.stepFinish({
@@ -253,5 +274,101 @@ it.effect("without the answer's start, a step's first reasoning is timed from th
       [4_001, finish],
     ])
     expect(times).toEqual([{ created: 0, completed: 4_000 }])
+  }),
+)
+
+const counted = (reasoningTokens: number) =>
+  LLMEvent.stepFinish({
+    index: 0,
+    reason: { normalized: "stop" },
+    usage: { inputTokens: 10, outputTokens: reasoningTokens + 40, reasoningTokens },
+  })
+const piece = "**Counting the sheep**\n\nThe farmer starts with seventeen and all but nine run away, so I check what is left. "
+
+// Gemini 4 Neon with a server that hands its summaries on as they come: the first 4 s after the request, then one every
+// few seconds. It sums up thinking already done.
+const pieces: Recorded = [
+  [4_000, LLMEvent.reasoningStart({ id: "rs_0" })],
+  [4_001, LLMEvent.reasoningDelta({ id: "rs_0", text: piece })],
+  [8_500, LLMEvent.reasoningDelta({ id: "rs_0", text: piece })],
+  [13_000, LLMEvent.reasoningDelta({ id: "rs_0", text: piece })],
+  [15_000, LLMEvent.reasoningEnd({ id: "rs_0" })],
+  [15_001, LLMEvent.textStart({ id: "msg_1" })],
+  [16_000, LLMEvent.textEnd({ id: "msg_1" })],
+  [16_001, counted(1_800)],
+]
+// The same from a server that holds them back until the thinking is over.
+const whole: Recorded = [
+  [15_000, LLMEvent.reasoningStart({ id: "rs_0" })],
+  [15_000, LLMEvent.reasoningDelta({ id: "rs_0", text: piece + piece + piece })],
+  [15_002, LLMEvent.reasoningEnd({ id: "rs_0" })],
+  [15_002, LLMEvent.textStart({ id: "msg_1" })],
+  [16_000, LLMEvent.textEnd({ id: "msg_1" })],
+  [16_001, counted(1_800)],
+]
+// Claude: the block opens as it begins to think, its text streams.
+const streamed: Recorded = [
+  [1_200, LLMEvent.reasoningStart({ id: "thinking" })],
+  [2_400, LLMEvent.reasoningDelta({ id: "thinking", text: "Let me count" })],
+  [4_500, LLMEvent.reasoningDelta({ id: "thinking", text: " the sheep." })],
+  [6_000, LLMEvent.reasoningEnd({ id: "thinking" })],
+  [6_100, LLMEvent.textStart({ id: "text" })],
+  [6_200, LLMEvent.textEnd({ id: "text" })],
+  [6_200, counted(600)],
+]
+
+for (const [how, stream, end] of [
+  ["in pieces", pieces, 15_000],
+  ["whole", whole, 15_002],
+] as const) {
+  it.effect(`late thinking that comes ${how} counts from the request's arrival, while it runs and after`, () =>
+    Effect.gen(function* () {
+      const step = yield* record(Session.ID.make(`ses_late_${end}`), stream, 3_900, 600, true)
+      expect(step).toEqual({
+        times: [{ created: 600, completed: end }],
+        thinking: 600,
+        running: 600,
+        late: [true],
+      })
+    }),
+  )
+
+  it.effect(`a route tells that its thinking is late the first time it comes ${how}`, () =>
+    Effect.gen(function* () {
+      const step = yield* record(Session.ID.make(`ses_first_${end}`), stream, 3_900, 600)
+      expect(step).toMatchObject({ times: [{ created: 600, completed: end }], thinking: undefined, late: [true] })
+    }),
+  )
+}
+
+it.effect("late thinking is never shortened: a request that seems to arrive after its answer changes nothing", () =>
+  Effect.gen(function* () {
+    const step = yield* record(Session.ID.make("ses_late_clock"), pieces, 3_900, 9_000, true)
+    expect(step).toMatchObject({ times: [{ created: 3_900, completed: 15_000 }], running: 3_900 })
+  }),
+)
+
+it.effect("thinking that shows as it is thought keeps its block's start, and says so of its route", () =>
+  Effect.gen(function* () {
+    const step = yield* record(Session.ID.make("ses_streamed"), streamed, 1_190, 300)
+    expect(step).toEqual({
+      times: [{ created: 1_190, completed: 6_000 }],
+      thinking: undefined,
+      running: 1_190,
+      late: [false],
+    })
+  }),
+)
+
+it.effect("a step whose thinking only its count shows records when it could begin, and tells the same", () =>
+  Effect.gen(function* () {
+    const silent: Recorded = [
+      [9_000, LLMEvent.textStart({ id: "msg_1" })],
+      [9_500, LLMEvent.textEnd({ id: "msg_1" })],
+      [9_501, counted(900)],
+    ]
+    const step = yield* record(Session.ID.make("ses_silent"), silent, 8_990, 600, true)
+    expect(step).toMatchObject({ times: [], thinking: 600, late: [true] })
+    expect(step.running).toBeUndefined()
   }),
 )

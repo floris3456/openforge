@@ -9,17 +9,19 @@ import { Server } from "node:http"
  */
 export function ownPort(port: number) {
   const listen = Server.prototype.listen
+  const call = (server: Server, args: unknown[]) =>
+    (listen as (this: Server, ...args: unknown[]) => Server).apply(server, args)
   let own = 0
 
   beforeEach(() => {
     own = 0
     Server.prototype.listen = function (this: Server, ...args: unknown[]) {
-      if (args[0] !== port) return Reflect.apply(listen, this, args)
+      if (args[0] !== port) return call(this, args)
       this.once("listening", () => {
         const address = this.address()
         if (address && typeof address === "object") own = address.port
       })
-      return Reflect.apply(listen, this, [own, ...args.slice(1)])
+      return call(this, [own, ...args.slice(1)])
     } as typeof listen
   })
   afterEach(() => {

@@ -8,7 +8,7 @@ import { StoreThread } from "@opencode/core/database/store-thread"
 await Effect.runPromise(
   Effect.gen(function* () {
     const client = yield* StoreThread.make({ filename: process.argv[2]! }, { onStop: () => {} })
-    yield* client`PRAGMA synchronous = NORMAL`
+    yield* client`PRAGMA synchronous = OFF`
     yield* client`CREATE TABLE probe (value TEXT)`
     yield* client`INSERT INTO probe VALUES ('one')`
     console.log("ready")

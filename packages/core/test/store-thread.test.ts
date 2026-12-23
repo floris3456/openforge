@@ -24,7 +24,17 @@ afterAll(() => {
   else process.env.OPENFORGE_STORE_THREAD = switched.before
 })
 
-const storeFile = Effect.map(tmpdirScoped("store-thread-"), (dir) => path.join(dir.path, "store.db"))
+// No test here is about what a power cut leaves, and on a busy disk a single sync takes seconds: longer than a test's own
+// limits. So nothing syncs: the store is made before the thread opens it, and each connection that writes has its syncs off
+// (closing one syncs too, also when its thread dies).
+const storeFile = Effect.map(tmpdirScoped("store-thread-"), (dir) => {
+  const file = path.join(dir.path, "store.db")
+  const db = new Database(file, { create: true })
+  db.run("PRAGMA synchronous = OFF")
+  db.run("PRAGMA journal_mode = WAL")
+  db.close()
+  return file
+})
 
 /** How many times a 20 ms timer of the main thread fired while `effect` ran. */
 const ticksDuring = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -42,6 +52,7 @@ const holdWriteLock = (file: string, millis: number) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const other = new Database(file)
+      other.run("PRAGMA synchronous = OFF")
       other.run("BEGIN IMMEDIATE")
       const timer = setTimeout(() => other.run("COMMIT"), millis)
       return { other, timer }
@@ -68,11 +79,9 @@ const withSwitchOff = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       }),
   )
 
-// Synced as the service syncs its store (Database.layer): SQLite's default syncs the disk at each commit, and on a busy
-// disk 800 commits then took over 30 s.
 const createProbe = Effect.gen(function* () {
   const client = yield* SqlClient.SqlClient
-  yield* client`PRAGMA synchronous = NORMAL`
+  yield* client`PRAGMA synchronous = OFF`
   yield* client`CREATE TABLE IF NOT EXISTS probe (id INTEGER PRIMARY KEY, chat TEXT, seq INTEGER, value TEXT)`
   return client
 })
@@ -363,7 +372,7 @@ it.live("when the store thread dies, every statement fails within a second and t
     const file = yield* storeFile
     const stopped: SqlError[] = []
     const client = yield* StoreThread.make({ filename: file }, { onStop: (error) => stopped.push(error) })
-    yield* client`PRAGMA synchronous = NORMAL`
+    yield* client`PRAGMA synchronous = OFF`
     yield* client`CREATE TABLE probe (value TEXT)`
     // Statements on their way to the thread and waiting behind each other when it dies.
     const sent = yield* Effect.forEach(

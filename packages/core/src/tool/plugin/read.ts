@@ -7,9 +7,8 @@ import { Effect, Schema } from "effect"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Flag } from "../../flag.js"
 import { FileAccess } from "../../file-access.js"
-import { InstructionDiscovery } from "../../instruction-discovery.js"
 import { Permission } from "../../permission.js"
-import { SessionInstructions } from "../../session/instructions.js"
+import { NearbyInstructions } from "../../session/nearby-instructions.js"
 import { AbsolutePath } from "../../schema.js"
 import { Skill } from "../../skill.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
@@ -48,12 +47,10 @@ export const Plugin = {
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
     const skills = yield* Skill.Service
-    const sessionInstructions = yield* SessionInstructions.Service
-    const fs = yield* FSUtil.Service
+    const nearby = yield* NearbyInstructions.loader
     const environment = yield* Environment.Service
     const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
     const flags = yield* Flag.Service
-    const discovery = yield* InstructionDiscovery.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -67,7 +64,6 @@ export const Plugin = {
           output: ReadToolFileSystem.Output,
           execute: (input, context) => {
             return Effect.gen(function* () {
-              const workingDirectory = yield* currentWorkingDirectory
               if (input.limit === 0) return yield* new ToolFailure({ message: "Limit must be a positive integer" })
               if (Skill.isUri(input.path)) {
                 const parsed = Skill.parseAddress(input.path)
@@ -157,35 +153,11 @@ export const Plugin = {
                     }),
                 ),
               )
-              // After a successful read, discover nearby AGENTS.md (or CLAUDE.md) walking up to the Location
-              // root exclusive and inject them as durable synthetic instructions. For a
-              // directory listing the walk starts at the directory itself (so its own AGENTS.md
-              // is discovered); for a file it starts at the file's dirname. External reads are
-              // skipped, and discovery failures never fail the read.
-              yield* Effect.gen(function* () {
-                if (result.target.externalDirectory !== undefined) return
-                // Discovery walks this server's files, so it follows only a target on the Location's own environment.
-                // A cwd on a paired machine brings its instructions with it in a later change.
-                if (result.target.environment.id !== environment.id) return
-                const resolved = yield* fs.resolve(result.target.absolute)
-                const root = yield* fs.resolve(workingDirectory.absolute)
-                // The Location and its ancestors are already supplied by initial instructions,
-                // even when an upward walk from elsewhere in the project cannot reach root.
-                const discovered = yield* fs.up({
-                  targets: InstructionDiscovery.filenames(discovery),
-                  start: result.content.type === "directory" ? resolved : dirname(resolved),
-                  stop: root,
-                  type: "file",
-                })
-                const candidates = (yield* Effect.forEach(
-                  InstructionDiscovery.preferAgents(discovered),
-                  fs.resolve,
-                )).filter((file) => !FSUtil.contains(dirname(file), root) && file !== resolved)
-                if (candidates.length === 0) return
-                yield* sessionInstructions.load({ sessionID: context.sessionID, paths: candidates })
-              }).pipe(
-                Effect.catch(() => Effect.void),
-                Effect.catchDefect(() => Effect.void),
+              // openforge: the AGENTS.md files above it, as an edit there brings them (`EditInstructionsPlugin`).
+              yield* nearby(
+                context.sessionID,
+                result.target,
+                result.content.type === "directory" ? "directory" : "file",
               )
               return { output: result.content, path: result.path }
             }).pipe(

@@ -17,7 +17,7 @@ const checkout = path.resolve(import.meta.dir, "../../../..")
 const entry = path.join(checkout, "packages/cli/src/index.ts")
 
 export const available = await (async () => {
-  if (process.platform !== "linux") return false
+  if (process.platform !== "linux" || !Bun.which("docker")) return false
   const docker = Bun.spawnSync(["docker", "image", "inspect", IMAGE], { stdout: "ignore", stderr: "ignore" })
   return docker.exitCode === 0
 })()

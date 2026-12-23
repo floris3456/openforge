@@ -437,33 +437,6 @@ export const preview = Effect.fn("SessionHistory.preview")(function* (
 })
 
 /**
- * The synthetic messages `load(db, sessionID, "latest")` would return, read without the rest of the transcript. Under
- * that boundary every row from the latest completed compaction on is kept, with the synthetic rows before it that it
- * sends after it (`unsentFrom`), and synthetic rows carry no media.
- */
-export const synthetics = Effect.fn("SessionHistory.synthetics")(function* (
-  db: DatabaseService,
-  sessionID: SessionSchema.ID,
-) {
-  const compaction = yield* latestCompaction(db, sessionID, "latest")
-  const from = compaction && ((yield* unsentFrom(db, sessionID, compaction.seq)) ?? compaction.seq)
-  const rows = yield* db
-    .select()
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        eq(SessionMessageTable.type, "synthetic"),
-        from === undefined ? undefined : gte(SessionMessageTable.seq, from),
-      ),
-    )
-    .orderBy(asc(SessionMessageTable.seq))
-    .all()
-    .pipe(Effect.orDie)
-  return yield* Effect.forEach(rows, decodeMessageRow, { concurrency: 1 })
-})
-
-/**
  * The `seq` of the first message the compaction at `seq` sends after it as itself (`SessionRecentText.UNSENT`), when it
  * sends any: from there to the compaction, every row that `sendsAsItself` is in the model's view, as the rows after it
  * are.

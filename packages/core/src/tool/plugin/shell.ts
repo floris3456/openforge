@@ -529,18 +529,6 @@ export const Plugin = {
       Stream.runForEach(() => ctx.tool.reload()),
       Effect.forkScoped({ startImmediately: true }),
     )
-    // openforge: whatever tool reads a command's token (`env`, a saved output, `/proc`), no result shows it.
-    yield* ctx.tool.hook("execute.after", (event) =>
-      Effect.sync(() => {
-        if (event.status === "completed") event.result = PacerInspect.hide(event.result)
-        else if (PacerInspect.hide(event.error.message) !== event.error.message)
-          event.error = new ToolFailure({
-            message: PacerInspect.hide(event.error.message),
-            error: event.error.error,
-            metadata: event.error.metadata,
-          })
-      }),
-    )
     const runSync = Effect.runSyncWith(yield* Effect.context())
     yield* ctx.tool
       .transform((editor) => {

@@ -104,6 +104,7 @@ const toolPlugins = makeLocationNode({
     ShellSelect.node,
     SessionContinuity.node,
     Bus.node,
+    PacerInspect.node,
     Skill.node,
     Tool.node,
   ],
@@ -594,6 +595,9 @@ on.effect("leaves a local command's result without a connection notice", () =>
       )
       expect(result).toMatchObject({ status: "completed", output: { exitCode: 0 } })
       expect(result.output).not.toHaveProperty("killed")
+      // Here a command has the token of `openforge cpp`, which its result hides.
+      const token = yield* executeTool(yield* Tool.Service, call("shell", { command: 'echo "$OPENFORGE_CPP_TOKEN"' }))
+      expect(token).toMatchObject({ output: { output: `${PacerInspect.HIDDEN}\n` } })
     }).pipe(Effect.provide(graph(tools)))
   }),
 )

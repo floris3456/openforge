@@ -12,6 +12,14 @@ afterAll(() => {
 const exists = (name: string) =>
   Bun.spawnSync(["docker", "container", "inspect", name], { stdout: "ignore", stderr: "ignore" }).exitCode === 0
 
+test("without a docker program no test machine is available, and the tests that need one are skipped", () => {
+  const fixture = JSON.stringify(path.join(import.meta.dir, "fixture/test-machine.ts"))
+  const run = Bun.spawnSync([process.execPath, "-e", `console.log((await import(${fixture})).available)`], {
+    env: { ...process.env, PATH: "/nonexistent" },
+  })
+  expect([run.stdout.toString(), run.exitCode]).toEqual(["false\n", 0])
+})
+
 describe.skipIf(!TestMachine.available)("a test machine whose test run is killed", () => {
   test.each([
     ["alone", 1],

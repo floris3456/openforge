@@ -2,7 +2,7 @@ export * as PacerNews from "./news.js"
 
 import { createHash } from "node:crypto"
 import { and, eq, sql } from "drizzle-orm"
-import { Context, Effect, Layer, Option, PubSub, Schema, Stream } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import { SessionID } from "@opencode/schema/session-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
@@ -13,6 +13,7 @@ import { SessionMessage } from "../session/message.js"
 import { SessionInboxTable, SessionMessageTable } from "../session/sql.js"
 import { PacerEndpoint } from "./endpoint.js"
 import { PacerHttp } from "./http.js"
+import { PacerNewsWaking } from "./news-waking.js"
 import { PacerSessionID } from "./session-id.js"
 
 // Blocker news (the workspace's spec `docs/specs/blocker-tasks.md`, section 4.2; CPP's capability `memory.news`): CPP
@@ -67,8 +68,6 @@ export const Told = Schema.Struct({ told: Schema.Number })
 export const ACKED = 100
 /** How long the claim before a step may take before the step goes on without it. */
 export const TIMEOUT = "2 seconds"
-/** What a message with news says it is from (`metadata.source`). */
-export const SOURCE = "pacer.news"
 /** Chats held at most; past it the one held longest goes. */
 export const CHATS = 1_000
 
@@ -144,13 +143,9 @@ export interface Interface {
    * The connection's: CPP named a chat with news that can't wake it now (it is at work, or CPP keeps them back), from a
    * CPP with `memory.news_steps`. Its next step takes the news in with its rule news ({@link Interface.between}).
    * `wakes`: only its being at work keeps them from waking it, as CPP names a chat only while its news would. A chat that
-   * waits in a call to a subagent then hears of them at once (`SessionArrivals`).
+   * waits in a call to a subagent then hears of them at once (`PacerNewsWaking`, `SessionArrivals`).
    */
   readonly defer: (sessionID: SessionID, wakes?: boolean) => Effect.Effect<void>
-  /** Whether the chat is marked with news that would wake it. */
-  readonly waking: (sessionID: SessionID) => Effect.Effect<boolean>
-  /** Each chat as it is marked so. */
-  readonly marked: Stream.Stream<SessionID>
   /**
    * The connection's, once a chat's run ended: whether it was still marked by {@link Interface.defer}, no step having
    * taken its news; the mark goes. The connection then wakes it with its news as an idle chat.
@@ -183,12 +178,11 @@ export const layer = Layer.effect(
     const held = new Set<SessionID>()
     const due = new Set<SessionID>()
     // Those of `due` whose news would wake them.
-    const waking = new Set<SessionID>()
-    const marked = yield* PubSub.unbounded<SessionID>()
+    const waking = yield* PacerNewsWaking.Service
 
     const between = Effect.fnUntraced(function* (sessionID: SessionID) {
       const news = due.delete(sessionID)
-      const wakes = waking.delete(sessionID)
+      const wakes = yield* waking.unmark(sessionID)
       if (!held.delete(sessionID) && !news) return
       const endpoint = yield* endpoints.get()
       if (endpoint === undefined) return
@@ -215,21 +209,13 @@ export const layer = Layer.effect(
 
     const defer = Effect.fnUntraced(function* (sessionID: SessionID, wakes = false) {
       add(due, sessionID)
-      if (!wakes) return
-      add(waking, sessionID)
-      yield* PubSub.publish(marked, sessionID)
+      if (wakes) yield* waking.mark(sessionID)
     })
 
     return Service.of({
       hold: (sessionID) => Effect.sync(() => add(held, sessionID)),
       defer,
-      waking: (sessionID) => Effect.sync(() => waking.has(sessionID)),
-      marked: Stream.fromPubSub(marked),
-      take: (sessionID) =>
-        Effect.sync(() => {
-          waking.delete(sessionID)
-          return due.delete(sessionID)
-        }),
+      take: (sessionID) => Effect.map(waking.unmark(sessionID), () => due.delete(sessionID)),
       known: (sessionID) => delivered(db, sessionID),
       // A help, never a condition of the step: a failure is logged and the step goes on.
       between: (sessionID) =>
@@ -254,7 +240,7 @@ export const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [Bus.node, Database.node, PacerEndpoint.node, PacerHttp.node],
+  deps: [Bus.node, Database.node, PacerEndpoint.node, PacerHttp.node, PacerNewsWaking.node],
 })
 
 /** Puts the chat last among `chats`, the one there longest going past {@link CHATS}. */
@@ -277,7 +263,7 @@ function textOf(items: ReadonlyArray<Item>) {
 
 function metadataOf(items: ReadonlyArray<Item>) {
   return {
-    source: SOURCE,
+    source: PacerNewsWaking.SOURCE,
     ids: items.map((item) => item.id),
     kinds: items.map((item) => item.kind),
     tasks: items.map((item) => item.task),

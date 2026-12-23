@@ -8,7 +8,7 @@ import { OpenAIChat } from "@opencode/ai/protocols"
 import { LLMClient } from "@opencode/ai/route"
 import { TestLLM } from "@opencode/ai/testing"
 import { SessionArrival } from "@opencode/schema/session-arrival"
-import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
+import { makeGlobalNode, makeLocationNode, tags } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { Agent } from "@opencode/core/agent"
@@ -32,6 +32,7 @@ import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerNews } from "@opencode/core/pacer/news"
+import { PacerNewsWaking } from "@opencode/core/pacer/news-waking"
 import { Permission } from "@opencode/core/permission"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
@@ -205,7 +206,7 @@ const board = () => {
     told,
     items,
     replacement: PacerNews.node.replace(
-      makeGlobalNode({ service: PacerNews.Service, layer, deps: [Bus.node, Database.node] }),
+      makeGlobalNode({ service: PacerNews.Service, layer, deps: [Bus.node, Database.node, PacerNewsWaking.node] }),
     ),
   }
 }
@@ -1113,6 +1114,15 @@ describe("which messages count", () => {
   ] as const)("%s", (_name, type, metadata, expected) => {
     expect(SessionArrivals.counts(type, metadata)).toBe(expected)
   })
+})
+
+// Every chat's execution stands on it. With the connection it would read CPP's address and watch the config in each host
+// of an execution, and share its HTTP client with one wired to another server.
+test("it brings no connection to CLIProxyPacer along", () => {
+  const brought = LayerNode.tagged(SessionArrivals.node, tags.values.global)
+  expect(brought).toContain(PacerNewsWaking.node)
+  expect(brought).not.toContain(PacerEndpoint.node)
+  expect(brought).not.toContain(PacerHttp.node)
 })
 
 describe("SessionArrival", () => {

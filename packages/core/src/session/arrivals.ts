@@ -8,7 +8,7 @@ import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { Flag } from "../flag.js"
 import { Job } from "../job.js"
-import { PacerNews } from "../pacer/news.js"
+import { PacerNewsWaking } from "../pacer/news-waking.js"
 import { SessionEvent } from "./event.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionInboxTable } from "./sql.js"
@@ -59,7 +59,7 @@ export const layer = Layer.effect(
     const db = (yield* Database.Service).db
     const jobs = yield* Job.Service
     const store = yield* SessionStore.Service
-    const news = yield* PacerNews.Service
+    const news = yield* PacerNewsWaking.Service
 
     const waiting = (sessionID: SessionSchema.ID, counting: typeof counts) =>
       db
@@ -76,7 +76,7 @@ export const layer = Layer.effect(
 
     /** Whether something waits that moves the chat's calls to subagents. */
     const heard = (sessionID: SessionSchema.ID) =>
-      Effect.flatMap(news.waking(sessionID), (marked) =>
+      Effect.flatMap(news.has(sessionID), (marked) =>
         marked
           ? Effect.succeed(true)
           : waiting(sessionID, (type, metadata) => counts(type, metadata) || isNews(metadata)),
@@ -149,7 +149,7 @@ export const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [Bus.node, Database.node, Job.node, PacerNews.node, SessionStore.node],
+  deps: [Bus.node, Database.node, Job.node, PacerNewsWaking.node, SessionStore.node],
 })
 
 /**
@@ -165,7 +165,7 @@ export function counts(type: string, metadata: Readonly<Record<string, unknown>>
 }
 
 /** Board news CPP gave to wake the chat, which had begun to work by then. */
-const isNews = (metadata: Readonly<Record<string, unknown>> | undefined) => metadata?.source === PacerNews.SOURCE
+const isNews = (metadata: Readonly<Record<string, unknown>> | undefined) => metadata?.source === PacerNewsWaking.SOURCE
 
 /** What a moved command's or script's own answer tells the agent, before which work it is. */
 export const MOVED = "A message for you arrived while it ran; it follows."

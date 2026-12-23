@@ -1,5 +1,4 @@
 import { Context, Effect, Layer, SubscriptionRef } from "effect"
-import { TestClock } from "effect/testing"
 import { FetchHttpClient } from "effect/http"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Bus } from "@opencode/core/bus"
@@ -241,9 +240,9 @@ export const until = (label: string, check: () => boolean) =>
     const deadline = performance.now() + 5_000
     while (!check()) {
       if (performance.now() > deadline) return yield* Effect.die(new Error(`never happened: ${label}`))
-      yield* TestClock.withLive(Effect.sleep("5 millis"))
+      yield* Effect.promise(() => Bun.sleep(5))
     }
   })
 
 /** Lets forked work and the server run for a moment, in real time. */
-export const settle = TestClock.withLive(Effect.sleep("30 millis"))
+export const settle = Effect.promise(() => Bun.sleep(30))

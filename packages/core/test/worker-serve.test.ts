@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, jest, spyOn, test } from "bun:test"
 import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import net from "node:net"
@@ -63,6 +63,23 @@ describe("worker", () => {
     expect(hello).toMatchObject({ type: "hello", protocol: 3, os: process.platform, arch: process.arch })
     expect(hello.home).toBe(os.homedir())
     expect(hello.processes).toEqual([])
+  })
+
+  // A collection holds the thread for as long as the whole process's heap takes: 1.7 s in a test run, where one from a
+  // worker of an earlier test fell into another's measure (task g6bva2f743r4).
+  test("leaves the heap of the process it runs in alone", async () => {
+    jest.useFakeTimers()
+    const gc = spyOn(Bun, "gc").mockImplementation(() => {})
+    try {
+      const worker = WorkerServe.make()
+      worker.connect(link().end).receive({ type: "kill", id: id(), signal: "SIGTERM" })
+      jest.advanceTimersByTime(60_000)
+      expect(gc).not.toHaveBeenCalled()
+      await worker.stop()
+    } finally {
+      gc.mockRestore()
+      jest.useRealTimers()
+    }
   })
 
   test("does the file calls with the local file code", async () => {
@@ -856,6 +873,39 @@ describe("worker over its socket", () => {
       expect(await fs.exists(socket)).toBe(false)
     }
   })
+
+  test("its daemon, a process of its own, collects its heap once it has been quiet", async () => {
+    await using tmp = await tmpdir()
+    const env = { ...process.env, HOME: tmp.path, OPENFORGE_WORKER_DIR: path.join(tmp.path, "w") }
+    const serve = path.resolve(import.meta.dir, "../src/machine/worker/serve.ts")
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `Bun.gc = (force) => console.log("collected", force)
+        const { WorkerServe } = await import(${JSON.stringify(serve)}); process.exit(await WorkerServe.main({ version: "test", service: "quiet" }))`,
+      ],
+      { env, stdin: "ignore", stdout: "pipe", stderr: "inherit" },
+    )
+    try {
+      const file = path.join(env.OPENFORGE_WORKER_DIR, path.basename(WorkerPaths.files("test", "quiet").socket))
+      const deadline = Date.now() + 20_000
+      while (Date.now() < deadline && !(await fs.exists(file))) await Bun.sleep(10)
+      const socket = net.connect(file)
+      await new Promise((resolve, reject) => socket.once("data", resolve).once("error", reject))
+      const frame = encodeStdioFrame(
+        new TextEncoder().encode(JSON.stringify({ type: "kill", id: id(), signal: "SIGTERM" })),
+      )
+      if (Result.isFailure(frame)) throw new Error("frame")
+      socket.write(frame.success)
+      const { value } = await child.stdout.getReader().read()
+      expect(new TextDecoder().decode(value)).toBe("collected true\n")
+      socket.destroy()
+    } finally {
+      child.kill()
+      await child.exited
+    }
+  }, 60_000)
 
   test("its daemon exits once its link has closed, watches or not, and lives on with a command running", async () => {
     await using tmp = await tmpdir()

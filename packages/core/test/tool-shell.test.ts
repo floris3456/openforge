@@ -42,6 +42,7 @@ import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellResult } from "@opencode/core/shell/result"
+import { ShellRunaway } from "@opencode/core/shell/runaway"
 import { ID } from "@opencode/schema/shell"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { ToolOutput } from "@opencode/core/tool-output"
@@ -167,6 +168,7 @@ const nodes = LayerNode.group([
   Job.node,
   Session.node,
   SessionExecution.node,
+  SessionContinuity.node,
   LocationServiceMap.node,
   filesystem,
   FSUtil.node,
@@ -1687,6 +1689,155 @@ describe("ShellTool", () => {
         }),
       )
     }),
+  )
+
+  // What a command held for an hour of the test's clock was told, while it seems to compute without a word.
+  const toldWhileComputing = (
+    directory: string,
+    input: Omit<typeof ShellTool.Input.Type, "command">,
+    options: { readonly move?: boolean; readonly end?: boolean } = {},
+  ) =>
+    withSession(directory, (registry) =>
+      Effect.gen(function* () {
+        const bus = yield* Bus.Service
+        const shells = yield* Shell.Service
+        const jobs = yield* Job.Service
+        const notices: { readonly text: string; readonly metadata?: Record<string, unknown> }[] = []
+        yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+          Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+          Stream.runForEach((event) => Effect.sync(() => notices.push(event.data.item.payload as (typeof notices)[0]))),
+          Effect.forkScoped({ startImmediately: true }),
+        )
+        let looks = 0
+        const running = yield* executeTool(
+          registry,
+          call({ command: progressOverflowCommand(0, "release"), ...input }, "call-computing"),
+        ).pipe(
+          Effect.provideService(ShellRunaway.Usage, async () => ({ processor: looks++ * 30_000, written: 0 })),
+          Effect.forkScoped({ startImmediately: true }),
+        )
+        while ((yield* shells.list()).length === 0) {
+          yield* Effect.promise(() => Bun.sleep(20))
+          yield* TestClock.adjust("20 millis")
+        }
+        const [info] = yield* shells.list()
+        if (!info) throw new Error("the command ended")
+        if (options.move) {
+          while ((yield* jobs.background(info.id)) === undefined) yield* Effect.promise(() => Bun.sleep(20))
+        }
+        const release = Effect.promise(() => Bun.write(path.join(directory, "release"), ""))
+        let kept: unknown
+        for (let step = 0; step < 130; step++) {
+          if (step === 6) {
+            kept = (yield* jobs.runningBackground).map((job) => "overran" in job)
+            if (options.end) yield* release.pipe(Effect.andThen(shells.wait(info.id)))
+          }
+          yield* TestClock.adjust("30 seconds")
+          yield* Effect.promise(() => Bun.sleep(5))
+        }
+        yield* Fiber.join(running)
+        yield* release
+        yield* shells.wait(info.id)
+        while (!notices.some((notice) => notice.metadata?.state === "completed"))
+          yield* Effect.promise(() => Bun.sleep(20))
+        return { info, looks, kept, told: notices.filter((notice) => notice.metadata?.source === "shell.runaway") }
+      }),
+    )
+
+  if (process.platform === "linux") {
+    it.effect("tells the chat once that a command its limit moved computes on in silence", () =>
+      withTempDir((tmp) =>
+        Effect.gen(function* () {
+          reset()
+          const { info, kept, told } = yield* toldWhileComputing(tmp.path, { timeout: 60_000 })
+          // So that a service after a restart goes on watching it.
+          expect(kept).toEqual([true])
+          expect(told).toHaveLength(1)
+          expect(told[0]?.metadata).toEqual({ source: "shell.runaway", shellID: info.id })
+          expect(told[0]?.text).toBe(
+            [
+              `This command of yours ran past its time limit and went on in the background (shell ID: ${info.id}, PID: ${info.pid}). In the last 5 minutes it has used 5 minutes of processor time and written nothing, to no file or pipe either, so it may be stuck.`,
+              `If it is, or you no longer need it, stop it: \`kill ${info.pid}\` ends it and every process it started. If it is meant to compute this long, leave it. You are told only once.`,
+              `Command: ${info.command}`,
+            ].join("\n\n"),
+          )
+        }),
+      ),
+    )
+  }
+
+  it.effect("doesn't tell a chat again after a restart", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, () =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const shell = yield* Shell.Service
+          const jobs = yield* Job.Service
+          const sessions = yield* Session.Service
+          const continuity = yield* SessionContinuity.Service
+          const told: unknown[] = []
+          yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.runForEach((event) => Effect.sync(() => told.push(event.data.item.payload))),
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const info = yield* shell.create({ command: progressOverflowCommand(0, "release") })
+          for (const processor of [30_000, 60_000]) {
+            let looks = 0
+            const scope = yield* Scope.make()
+            yield* ShellTool.reattach({
+              shell,
+              continuity,
+              scope,
+              jobs,
+              sessions,
+              sessionID,
+              info,
+              overran: true,
+            }).pipe(
+              Effect.provideService(ShellRunaway.Usage, async () => ({ processor: looks++ * processor, written: 0 })),
+            )
+            for (let step = 0; step < 15; step++) {
+              yield* TestClock.adjust("30 seconds")
+              yield* Effect.promise(() => Bun.sleep(5))
+            }
+            expect(looks).toBe(11)
+            expect(told).toMatchObject([{ metadata: { source: "shell.runaway", shellID: info.id } }])
+            yield* Scope.close(scope, Exit.void)
+          }
+          yield* shell.stop(info.id)
+        }),
+      )
+    }),
+  )
+
+  it.effect("doesn't watch a command the call put in the background", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        reset()
+        const asked = yield* toldWhileComputing(tmp.path, { background: true })
+        expect(asked).toMatchObject({ looks: 0, kept: [false], told: [] })
+      }),
+    ),
+  )
+
+  it.effect("doesn't watch a command that was moved to the background before its limit", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        reset()
+        const moved = yield* toldWhileComputing(tmp.path, { timeout: 60_000 }, { move: true })
+        expect(moved).toMatchObject({ looks: 0, kept: [false], told: [] })
+      }),
+    ),
+  )
+
+  it.effect("tells nothing of a command that has ended", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        reset()
+        expect((yield* toldWhileComputing(tmp.path, { timeout: 60_000 }, { end: true })).told).toEqual([])
+      }),
+    ),
   )
 
   it.live("still cancels a timeout-promoted shell through its existing job handle", () =>

@@ -6,12 +6,15 @@ import { addDefaultParsers, type TextRenderable } from "@opentui/core"
 import parsers from "../../../src/parsers-config"
 import type { SessionMessageAssistant, SessionMessageInfo } from "@opencode/client"
 import { ConfigProvider } from "../../../src/config"
+import { ClientProvider } from "../../../src/context/client"
+import { DataProvider } from "../../../src/context/data"
 import { ThemeProvider } from "../../../src/context/theme"
 import { SessionGroupView } from "../../../src/routes/session/group-view"
 import { createTimelineAnchors, groupID, type AnchorTarget } from "../../../src/routes/session/anchors"
 import { context } from "../../../src/routes/session/render-context"
 import type { SessionEntry, SessionGroup } from "../../../src/routes/session/grouping/session"
 import { emptyThemeSource } from "../../fixture/fixture"
+import { createApi, createFetch, directory } from "../../fixture/tui-client"
 import { TestTuiContexts } from "../../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
@@ -313,42 +316,46 @@ function mount(input: {
     () => (
       <TestTuiContexts>
         <ConfigProvider config={input.config}>
-          <ThemeProvider mode="dark" source={emptyThemeSource}>
-            <context.Provider
-              value={{
-                width: 40,
-                terminal: { width: 40, height: 24 },
-                sessionID: "fixture",
-                anchors: input.anchors,
-                groupExpanded: input.expanded,
-                setGroupExpanded: input.setExpanded,
-                directory: () => undefined,
-                verbosity: () => "medium",
-                noticeOpen: () => undefined,
-                setNoticeOpen: () => {},
-                thinkingMode: () => "hide",
-                markdownMode: () => "rendered",
-                groupExploration: () => true,
-                legacyTurns: () => false,
-                diffWrapMode: () => "word",
-                models: () => [],
-                messageIndex: () => undefined,
-                config: input.config,
-                mutatePending: async () => true,
-                pendingDelivery: () => undefined,
-                find: { pattern: () => undefined, current: () => undefined, counted: () => {}, located: () => {} },
-              }}
-            >
-              <box paddingTop={2}>
-                <SessionGroupView
-                  row={input.row}
-                  message={input.message}
-                  images={() => <text>Image previews</text>}
-                  entry={input.entry}
-                />
-              </box>
-            </context.Provider>
-          </ThemeProvider>
+          <ClientProvider api={createApi(createFetch().fetch)}>
+            <DataProvider directory={directory}>
+              <ThemeProvider mode="dark" source={emptyThemeSource}>
+                <context.Provider
+                  value={{
+                    width: 40,
+                    terminal: { width: 40, height: 24 },
+                    sessionID: "fixture",
+                    anchors: input.anchors,
+                    groupExpanded: input.expanded,
+                    setGroupExpanded: input.setExpanded,
+                    directory: () => undefined,
+                    verbosity: () => "medium",
+                    noticeOpen: () => undefined,
+                    setNoticeOpen: () => {},
+                    thinkingMode: () => "hide",
+                    markdownMode: () => "rendered",
+                    groupExploration: () => true,
+                    legacyTurns: () => false,
+                    diffWrapMode: () => "word",
+                    models: () => [],
+                    messageIndex: () => undefined,
+                    config: input.config,
+                    mutatePending: async () => true,
+                    pendingDelivery: () => undefined,
+                    find: { pattern: () => undefined, current: () => undefined, counted: () => {}, located: () => {} },
+                  }}
+                >
+                  <box paddingTop={2}>
+                    <SessionGroupView
+                      row={input.row}
+                      message={input.message}
+                      images={() => <text>Image previews</text>}
+                      entry={input.entry}
+                    />
+                  </box>
+                </context.Provider>
+              </ThemeProvider>
+            </DataProvider>
+          </ClientProvider>
         </ConfigProvider>
       </TestTuiContexts>
     ),

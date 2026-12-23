@@ -12,9 +12,11 @@ import { ProviderPlugins } from "@opencode/core/plugin/provider"
 import { DigitalOceanPlugin } from "@opencode/core/plugin/provider/digitalocean"
 import { drain } from "../lib/clock"
 import { testEffect } from "../lib/effect"
+import { ownPort } from "../lib/own-port"
 import { PluginTestLayer } from "./fixture"
 
 const it = testEffect(PluginTestLayer)
+const answered = ownPort(1456)
 const providerID = Provider.ID.make("digitalocean")
 const integrationID = Integration.ID.make("digitalocean")
 const methodID = Integration.MethodID.make("browser")
@@ -250,12 +252,14 @@ describe("DigitalOceanPlugin", () => {
       expect(url.searchParams.get("redirect_uri")).toBe("http://localhost:1456/auth/callback")
       expect(url.searchParams.get("state")).toBeTruthy()
       const page = yield* Effect.promise(() =>
-        fetch("http://localhost:1456/auth/callback", { headers: { Connection: "close" } }).then((res) => res.text()),
+        fetch(answered("http://localhost:1456/auth/callback"), { headers: { Connection: "close" } }).then((res) =>
+          res.text(),
+        ),
       )
       expect(page).toContain("/auth/token")
       const now = Date.now()
       const response = yield* Effect.promise(() =>
-        fetch("http://localhost:1456/auth/token", {
+        fetch(answered("http://localhost:1456/auth/token"), {
           method: "POST",
           headers: { "Content-Type": "application/json", Connection: "close" },
           body: JSON.stringify({ access_token: "do-token", expires_in: "3600", state: url.searchParams.get("state") }),
@@ -275,6 +279,25 @@ describe("DigitalOceanPlugin", () => {
       yield* integrations.oauth.cancel({ integrationID, attemptID: next.attemptID })
       const retry = yield* integrations.oauth.connect({ integrationID, methodID })
       yield* integrations.oauth.cancel({ integrationID, attemptID: retry.attemptID })
+    }),
+  )
+
+  it.live("says which port it needs when that one is taken", () =>
+    Effect.gen(function* () {
+      const { createServer } = yield* Effect.promise(() => import("node:http"))
+      const { EventEmitter } = yield* Effect.promise(() => import("node:events"))
+      // Bun listens on whichever of localhost's two addresses is free; a machine with one has no second to take.
+      for (const blocker of [createServer(), createServer()]) {
+        yield* Effect.addFinalizer(() => Effect.sync(() => blocker.close()))
+        yield* Effect.tryPromise(() => EventEmitter.once(blocker.listen(1456, "localhost"), "listening")).pipe(
+          Effect.ignore,
+        )
+      }
+      yield* addPlugin()
+      const integrations = yield* Integration.Service
+      const error = yield* integrations.oauth.connect({ integrationID, methodID }).pipe(Effect.flip)
+      expect(error.message).toContain("port 1456")
+      expect(error.message).toContain("already in use")
     }),
   )
 
@@ -305,7 +328,7 @@ describe("DigitalOceanPlugin", () => {
         const credentials = yield* Credential.Service
         const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
         const response = yield* Effect.promise(() =>
-          fetch("http://localhost:1456/auth/token", {
+          fetch(answered("http://localhost:1456/auth/token"), {
             method: "POST",
             headers: { "Content-Type": "application/json", Connection: "close" },
             body: fixture.body,

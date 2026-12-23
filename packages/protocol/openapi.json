@@ -11585,6 +11585,7 @@
                     "session.shell.started",
                     "session.shell.ended",
                     "session.step.started",
+                    "session.step.thinking",
                     "session.step.first-token",
                     "session.step.streamed",
                     "session.step.ended",
@@ -11715,6 +11716,7 @@
                           "session.shell.started",
                           "session.shell.ended",
                           "session.step.started",
+                          "session.step.thinking",
                           "session.step.first-token",
                           "session.step.streamed",
                           "session.step.ended",
@@ -36552,6 +36554,9 @@
               "created": {
                 "type": "number"
               },
+              "thinking": {
+                "type": "number"
+              },
               "firstToken": {
                 "type": "number"
               },
@@ -37541,6 +37546,28 @@
           "type": {
             "type": "string",
             "enum": ["running"]
+          },
+          "thinking": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "assistantMessageID": {
+                    "$ref": "#/components/schemas/Session.Message.ID"
+                  },
+                  "since": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["assistantMessageID", "since"],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["type"],
@@ -38836,6 +38863,9 @@
           },
           {
             "$ref": "#/components/schemas/session.step.started"
+          },
+          {
+            "$ref": "#/components/schemas/session.step.thinking"
           },
           {
             "$ref": "#/components/schemas/session.step.first-token"
@@ -43856,6 +43886,11 @@
               },
               "proxyRequestID": {
                 "type": "string"
+              },
+              "thinking": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
               }
             },
             "required": ["sessionID", "assistantMessageID", "agent", "model", "started"],
@@ -43915,6 +43950,47 @@
           }
         },
         "required": ["id", "created", "type", "durable", "data"],
+        "additionalProperties": false
+      },
+      "session.step.thinking": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["session.step.thinking"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "assistantMessageID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "since": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["sessionID", "assistantMessageID"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
         "additionalProperties": false
       },
       "session.synthetic": {

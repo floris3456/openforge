@@ -4,8 +4,9 @@ import { SessionTurn } from "./session-turn.js"
 type Message = {
   id: string
   type: string
-  time: { created: number; firstToken?: number; streamed?: number; completed?: number }
+  time: { created: number; thinking?: number; firstToken?: number; streamed?: number; completed?: number }
   tokens?: { output: number; reasoning: number }
+  content?: { type: string; time?: { created: number; completed?: number } }[]
 }
 
 test("measures turn duration from the user prompt across assistant steps", () => {
@@ -129,3 +130,35 @@ function step(id: string, time: Message["time"], output?: number, reasoning = 0)
     tokens: output === undefined ? undefined : { output, reasoning },
   }
 }
+
+// Times from the owner's stored steps, relative to the request.
+test("counts thinking that came whole from its start, not from its end", () => {
+  const time = { created: 0, firstToken: 59_104, streamed: 63_927, completed: 63_929 }
+  const thought = (created: number) => [{ type: "reasoning", time: { created, completed: 59_115 } }, { type: "text" }]
+  const rate = (message: Message) => SessionTurn.tokensPerSecond([message], message)!
+
+  // Its thinking began as the request reached the model.
+  expect(rate({ ...step("a", time, 980, 7_527), content: thought(13) })).toBeCloseTo(8_507 / 63.914, 3)
+  // Recorded before that start was corrected: its thinking says it began as it came, so the request's own time stands.
+  expect(rate({ ...step("a", time, 980, 7_527), content: thought(59_105) })).toBeCloseTo(8_507 / 63.927, 3)
+  // Nothing came of the thinking but its count.
+  expect(rate({ ...step("a", time, 980, 7_527), content: [{ type: "text" }] })).toBeCloseTo(8_507 / 63.927, 3)
+  expect(
+    rate({ ...step("a", { ...time, thinking: 4_000 }, 980, 7_527), content: [{ type: "text" }] }),
+  ).toBeCloseTo(8_507 / 59.927, 3)
+})
+
+test("thinking that streamed still counts from the first token", () => {
+  const time = { created: 0, firstToken: 880, streamed: 9_663, completed: 9_665 }
+  const content = [{ type: "reasoning", time: { created: 300, completed: 5_100 } }, { type: "text" }]
+  const message = { ...step("a", time, 700, 479), content }
+  expect(SessionTurn.tokensPerSecond([message], message)).toBeCloseTo(1_179 / 8.783, 3)
+})
+
+test("a reply that was held back counts from its request", () => {
+  const text = [{ type: "text" }]
+  const whole = { ...step("a", { created: 0, firstToken: 6_723, streamed: 6_730 }, 778), content: text }
+  expect(SessionTurn.tokensPerSecond([whole], whole)).toBeCloseTo(778 / 6.73, 3)
+  const rushed = { ...step("a", { created: 0, firstToken: 6_445, streamed: 7_037 }, 826), content: text }
+  expect(SessionTurn.tokensPerSecond([rushed], rushed)).toBeCloseTo(826 / 7.037, 3)
+})

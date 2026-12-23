@@ -93,8 +93,6 @@ export type FileDiffInfo = {
 
 export type SessionsCursor = string
 
-export type SessionActive = { type: "running" }
-
 export type PromptBase64 = string
 
 export type PromptFileSource = { type: "inline" } | { type: "uri"; uri: string }
@@ -656,6 +654,11 @@ export type AutomationTarget = { session: SessionID; subagent?: never } | { suba
 export type SessionForkBoundary =
   | { type: "before"; messageID: SessionMessageID }
   | { type: "through"; messageID: SessionMessageID }
+
+export type SessionActive = {
+  type: "running"
+  thinking?: { assistantMessageID: SessionMessageID; since: number } | undefined
+}
 
 export type SessionMessageAgentSelected = {
   id: SessionMessageID
@@ -1902,6 +1905,7 @@ export type SessionStepStarted = {
     snapshot?: SnapshotID
     started: number
     proxyRequestID?: string
+    thinking?: number
   }
 }
 
@@ -2244,6 +2248,15 @@ export type SessionUsageUpdated = {
   type: "session.usage.updated"
   location?: LocationRef
   data: { sessionID: SessionID; cost: MoneyUSD; tokens: TokenUsageInfo }
+}
+
+export type SessionStepThinking = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.step.thinking"
+  location?: LocationRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; since?: number }
 }
 
 export type SessionTextDelta = {
@@ -3558,7 +3571,7 @@ export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | Sessio
 export type SessionMessageAssistant = {
   id: SessionMessageID
   metadata?: { [x: string]: JsonValue }
-  time: { created: number; firstToken?: number; streamed?: number; completed?: number }
+  time: { created: number; thinking?: number; firstToken?: number; streamed?: number; completed?: number }
   type: "assistant"
   agent: AgentID
   model: ModelRef
@@ -3765,6 +3778,7 @@ export type V2Event =
   | SessionShellStarted
   | SessionShellEnded
   | SessionStepStarted
+  | SessionStepThinking
   | SessionStepFirstToken
   | SessionStepStreamed
   | SessionStepEnded
@@ -5411,6 +5425,7 @@ export type EventSubscribeInput = {
         | "session.shell.started"
         | "session.shell.ended"
         | "session.step.started"
+        | "session.step.thinking"
         | "session.step.first-token"
         | "session.step.streamed"
         | "session.step.ended"

@@ -93,6 +93,8 @@ export interface Prepared<Event = SessionRequest> {
   readonly responded?: () => number | undefined
   /** When this request reached the model (Unix ms): sent, plus the proxy's own wait it reports; on routes that tell. */
   readonly reached?: () => number | undefined
+  /** openforge: has the caller told as this request goes, with when (Unix ms), on routes that tell. */
+  readonly sending?: (tell: (at: number) => Effect.Effect<void>) => void
   /**
    * The provider refused this prompt itself (`PacerAnswers.refused`): the chat's recorded start goes, so that its next
    * step records the start as it is then (`SessionPromptStart`).
@@ -707,7 +709,12 @@ export const layer = Layer.effect(
         event: shaped,
         request,
         options: { ...(http ? { http } : {}), ...(webSocket ? { webSocket } : {}) },
-        ...(proxy ? { proxyRequestID: proxy.current, responded: proxy.responded, reached: proxy.reached } : {}),
+        ...(proxy ? {
+              proxyRequestID: proxy.current,
+              responded: proxy.responded,
+              reached: proxy.reached,
+              sending: proxy.sending,
+            } : {}),
         ...(kind === "primary" && Option.isSome(starts) ? { refused: starts.value.refused(session.id) } : {}),
         ...(kind === "primary" && Option.isSome(starts) && placed >= 0
           ? {

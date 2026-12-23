@@ -29,6 +29,8 @@ import { SessionSender } from "../sender.js"
 import { SessionStore } from "../store.js"
 import { SessionMessageTable } from "../sql.js"
 import { SessionThinkingBudget } from "../thinking-budget.js"
+import { SessionThinkingRoute } from "../thinking-route.js"
+import { KV } from "../../kv.js"
 import { SessionTitle } from "../title.js"
 import { toSessionError } from "../to-session-error.js"
 import { DrainResult, reach, Service, type Interface, type Position } from "./index.js"
@@ -82,6 +84,7 @@ const layer = Layer.effect(
     const news = yield* PacerNews.Service
     const homes = yield* SessionHomeRefresh.Service
     const steps = yield* SessionStep.make
+    const routes = yield* SessionThinkingRoute.make
     const cwd = yield* SessionPlace.make
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
@@ -457,6 +460,7 @@ const layer = Layer.effect(
               proxyRequestID: prepared.proxyRequestID,
               responded: prepared.responded,
               reached: prepared.reached,
+              sending: prepared.sending,
               refused: prepared.refused,
               toolsRefused: prepared.toolsRefused,
               crowded: prepared.crowded,
@@ -493,6 +497,11 @@ const layer = Layer.effect(
                 plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call)), SessionPlace.mark(activeCwd)),
             },
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
+            lateThinking: yield* routes.late(loaded.model.ref),
+            sawThinking: (tokens, came) => {
+              const late = SessionThinkingRoute.judge(tokens, came)
+              return late === undefined ? Effect.void : routes.learn(loaded.model.ref, late)
+            },
             retryAttempt,
             retry: (cause, error, proposed) =>
               retry.decide({
@@ -738,6 +747,7 @@ export const node = makeLocationNode({
     Snapshot.node,
     ToolOutput.node,
     Database.node,
+    KV.node,
     SessionContinuity.node,
     MemoryStart.node,
     PacerEndpoint.node,

@@ -26,6 +26,7 @@ import { SessionMessage } from "../message.js"
 import { SessionModelRequest } from "../model-request.js"
 import { SessionSchema } from "../schema.js"
 import { toSessionError } from "../to-session-error.js"
+import { SessionThinkingRoute } from "../thinking-route.js"
 import { SessionUsage } from "../usage.js"
 import { SessionRunnerModel } from "./model.js"
 import { createLLMEventPublisher } from "./publish-llm-event.js"
@@ -60,6 +61,10 @@ interface Input {
   readonly agent: Agent.ID
   readonly model: SessionRunnerModel.Resolved
   readonly prepared: Omit<SessionModelRequest.Prepared, "event">
+  /** openforge: the thinking of the model's route is late (`SessionThinkingRoute`). */
+  readonly lateThinking?: boolean
+  /** Told how the step's first reasoning came, if any did, and the reasoning tokens its usage counted. */
+  readonly sawThinking?: (tokens: number, came: SessionThinkingRoute.Came | undefined) => Effect.Effect<void>
   /** Set when this attempt runs because an earlier one in the step scheduled a retry. */
   readonly retryAttempt?: number
   readonly retry: (
@@ -140,6 +145,8 @@ export const make = Effect.gen(function* () {
       proxyRequestID: input.prepared.proxyRequestID,
       ...(input.prepared.responded ? { responded: input.prepared.responded } : {}),
       ...(input.prepared.reached ? { reached: input.prepared.reached } : {}),
+      ...(input.lateThinking ? { lateThinking: true } : {}),
+      ...(input.sawThinking ? { sawThinking: input.sawThinking } : {}),
       ...(resume
         ? {
             resume: {
@@ -154,6 +161,28 @@ export const make = Effect.gen(function* () {
           }
         : {}),
     })
+    // openforge: such a step has no message for its first seconds of thinking, or for all of it; screens hear that it
+    // thinks as its request goes.
+    if (input.lateThinking && !resume) {
+      input.prepared.sending?.((since) =>
+        Effect.suspend(() => {
+          SessionThinkingRoute.begin(input.sessionID, input.assistantMessageID, since)
+          return bus.publish(SessionEvent.Step.Thinking, {
+            sessionID: input.sessionID,
+            assistantMessageID: input.assistantMessageID,
+            since,
+          })
+        }).pipe(Effect.asVoid),
+      )
+      yield* Effect.addFinalizer(() =>
+        SessionThinkingRoute.end(input.sessionID, input.assistantMessageID)
+          ? bus.publish(SessionEvent.Step.Thinking, {
+              sessionID: input.sessionID,
+              assistantMessageID: input.assistantMessageID,
+            })
+          : Effect.void,
+      )
+    }
     let endsTurn = false
     const toolRuns: Array<{
       readonly call: ToolCall
@@ -227,6 +256,7 @@ export const make = Effect.gen(function* () {
           // Wait here, where cancellation still works, rather than inside the uninterruptible publish.
           if (!publisher.hasStarted()) yield* Fiber.join(pendingStartSnapshot)
           yield* publisher.publish(event)
+          if (publisher.hasStarted()) SessionThinkingRoute.end(input.sessionID, input.assistantMessageID)
           if (firstOutputAt === undefined && publisher.record().outputStarted)
             firstOutputAt = yield* Clock.currentTimeMillis
           if (event.type !== "tool-call" || event.providerExecuted) return

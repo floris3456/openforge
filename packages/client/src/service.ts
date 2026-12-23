@@ -59,7 +59,7 @@ export type Info = {
   readonly url: string
   /** Operating system process identifier. */
   readonly pid: number
-  /** openforge: when that process started, in the words of `startOf` (service-process.ts). Only on Linux. */
+  /** openforge: which process that is, in the words of `startOf` (service-process.ts). Only on Linux. */
   readonly started?: string
   /** Private service password, when authentication is enabled. */
   readonly password?: string

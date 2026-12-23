@@ -1,7 +1,8 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test"
 import { Effect } from "effect"
-import { writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { Service as EffectService } from "../src/effect/service"
 import { Service as PromiseService } from "../src/promise/service"
 import type { EnsureOptions, StopOptions } from "../src/service"
@@ -57,7 +58,7 @@ const refusal = (pid: number, file: string) =>
 
 const linux = process.platform === "linux"
 /** As a service whose machine has started again since wrote its start. */
-const anotherBoot = (started: string | undefined) => `00000000-0000-4000-8000-000000000000 ${started?.split(" ")[1]}`
+const anotherBoot = (started?: string) => started!.replace(/^\S+/, "00000000-0000-4000-8000-000000000000")
 
 /** Rewrites the registration as a service of openforge 0.0.163 or older would have written it: with no start. */
 async function older(file: string) {
@@ -108,6 +109,81 @@ describe.skipIf(!linux).each(clients)("a registration that names its process's s
     await service.exited
     expect(await fixture.signal()).toBe(stopSignal)
     expect(await Bun.file(fixture.registration).exists()).toBe(false)
+  })
+})
+
+// As a container or a sandbox has, by bin/away's own arguments. Not every machine lets a user make one.
+const space = ["unshare", "--user", "--map-current-user", "--pid", "--fork", "--kill-child", "--mount-proc"]
+const spaces = linux && Bun.which("unshare") !== null && Bun.spawnSync([...space, "true"]).exitCode === 0
+
+// The service and the client share the home, not the PIDs.
+describe.skipIf(!spaces).each(clients)("a client in another process space ($name client)", ({ name }) => {
+  const command = (file: string) => [process.execPath, join(import.meta.dir, "fixture/stop.ts"), name, file]
+  const elsewhere = (file: string) =>
+    `The openforge server registered in ${file} was started in another container or sandbox, so it was not stopped from here. Stop it there. Remove that file if the server is gone. A server that still runs stops by itself once the file is gone.\n`
+
+  test("leaves a service whose PID nobody has there, and its registration", async () => {
+    await using fixture = await serviceFixture()
+    const service = fixture.spawn("graceful")
+    await fixture.waitForFile()
+    const text = await Bun.file(fixture.registration).text()
+
+    const ran = Bun.spawnSync([
+      ...space,
+      "sh",
+      "-c",
+      'kill -0 "$1" 2> /dev/null && echo has it; shift; "$@"',
+      "sh",
+      String(service.pid),
+      ...command(fixture.registration),
+    ])
+
+    expect(ran.stdout.toString()).toBe(elsewhere(fixture.registration))
+    expect(end(service)).toEqual(untouched)
+    expect(await fixture.signal()).toBeUndefined()
+    expect(await Bun.file(fixture.registration).text()).toBe(text)
+  })
+
+  test("leaves a service whose PID is a stranger's there, and the stranger", async () => {
+    await using fixture = await serviceFixture()
+    // Beside no `runner` file: the service would look for this test run's PID in its own space.
+    const file = join(fixture.directory, "apart", "service.json")
+    await mkdir(join(fixture.directory, "apart"))
+    const holder = Bun.spawn(
+      [
+        ...space,
+        "sh",
+        "-c",
+        '"$@"; exit $?',
+        "sh",
+        process.execPath,
+        join(import.meta.dir, "fixture/service.ts"),
+        file,
+        "graceful",
+      ],
+      { stdio: ["ignore", "ignore", "inherit"] },
+    )
+    // The space ends with its holder.
+    strangers.push(holder)
+    await fixture.waitForFile(file)
+    const text = await Bun.file(file).text()
+    expect(JSON.parse(text).pid).toBe(2)
+
+    const ran = Bun.spawnSync([
+      ...space,
+      "sh",
+      "-c",
+      'sleep 600 & echo "sleep $!"; "$@"; kill -0 $! && echo "lives on"; kill $!',
+      "sh",
+      ...command(file),
+    ])
+
+    expect(ran.stdout.toString()).toBe(`sleep 2\n${elsewhere(file)}lives on\n`)
+    expect(await fetch(new URL("/api/info", JSON.parse(text).url)).then((response) => response.json())).toMatchObject({
+      pid: 2,
+    })
+    expect(await Bun.file(file + ".signal").exists()).toBe(false)
+    expect(await Bun.file(file).text()).toBe(text)
   })
 })
 

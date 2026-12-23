@@ -11,11 +11,11 @@ import { readFile, readlink, stat } from "node:fs/promises"
 import type { Info } from "./service.js"
 import { probeResult } from "./service-probe.js"
 
-/** The registered PID is not the service's, as far as can be told. It got no signal, and the registration stays. */
+/** The registered PID is not the service's here, as far as can be told. It got no signal, and the registration stays. */
 export class NotTheServiceError extends Error {
-  constructor(pid: number, file: string) {
+  constructor(why: string) {
     super(
-      `Process ${pid} is not the ${Product.name} server registered in ${file}, so it was not stopped. Remove that file if the server is gone. A server that still runs stops by itself once the file is gone.`,
+      `${why} Remove that file if the server is gone. A server that still runs stops by itself once the file is gone.`,
     )
   }
 }
@@ -28,13 +28,29 @@ export type Claimed = { readonly pid: number; readonly started: string | undefin
  * another's or can't be told.
  */
 export async function claim(file: string, info: Info, timeout: number): Promise<Claimed | undefined> {
+  if (info.started !== undefined && (await elsewhere(info.started)))
+    throw new NotTheServiceError(
+      `The ${Product.name} server registered in ${file} was started in another container or sandbox, so it was not stopped from here. Stop it there.`,
+    )
   if (!runs(info.pid)) return undefined
   const started = await startOf(info.pid)
   // 1 is the system's first process, and a signal to 0 or less goes to a whole group, or to everything there is.
   if (info.pid > 1 && (await registered(file, info, started, timeout))) return { pid: info.pid, started }
   // It can have ended while it was looked at.
   if (!runs(info.pid)) return undefined
-  throw new NotTheServiceError(info.pid, file)
+  throw new NotTheServiceError(
+    `Process ${info.pid} is not the ${Product.name} server registered in ${file}, so it was not stopped.`,
+  )
+}
+
+/**
+ * Whether the registered PID counts in another space than this process's: here it is nobody's, or a stranger's, while
+ * the service may well run. After another boot its space is gone, and the service with it.
+ */
+async function elsewhere(started: string) {
+  const [boot, pids] = started.split(" ")
+  const here = await space()
+  return here === undefined || (here.boot === boot && here.pids !== pids)
 }
 
 // Another user's process is none of ours: it counts as gone.
@@ -70,7 +86,7 @@ async function startedBefore(file: string, started: string | undefined) {
   if (uptime === undefined || written === undefined) return undefined
   // In ticks since boot, 100 a second on every architecture openforge runs on. A second of slack for those, and for
   // coarse file times.
-  return Date.now() - (uptime - Number(started.split(" ")[1]) / 100) * 1_000 <= written + 1_000
+  return Date.now() - (uptime - Number(started.split(" ")[2]) / 100) * 1_000 <= written + 1_000
 }
 
 /** Whether the PID still is the service's, for a second signal, or the service is gone and it is another's. */
@@ -80,29 +96,33 @@ export async function holder(claimed: Claimed) {
   return now === claimed.started ? "service" : "gone"
 }
 
+/** What a service writes into its registration to say which process it is; undefined where nothing does so for good. */
+export const self = async () => (process.platform === "linux" ? startOf(process.pid) : undefined)
+
 /**
- * What a service writes into its registration to say which process it is; undefined where nothing does so for good. A
- * container can be given the /proc of another one, in which its PID is a stranger's.
+ * What PIDs count in on Linux: this boot, and this container's or sandbox's processes. Undefined where that can't be
+ * told; a container can be given the /proc of another one, in which PIDs are strangers'.
  */
-export async function self() {
-  if (process.platform !== "linux") return undefined
-  const own = await readlink("/proc/self").catch(() => undefined)
-  return own === String(process.pid) ? startOf(process.pid) : undefined
+async function space() {
+  const [own, boot, pids] = await Promise.all([
+    readlink("/proc/self"),
+    readFile("/proc/sys/kernel/random/boot_id", "utf8"),
+    readlink("/proc/self/ns/pid"),
+  ]).catch(() => [undefined, undefined, undefined])
+  if (own !== String(process.pid) || !boot?.trim() || !pids) return undefined
+  return { boot: boot.trim(), pids }
 }
 
 /**
- * When a process started, in this computer's own words: the same as long as it lives, and on Linux, where it counts from
- * the boot it names, never the same for a later process, whatever happens to the clock.
+ * When a process started, in this computer's own words: the same as long as it lives, and on Linux, where it names what
+ * the PID counts in and the clock ticks since the boot, never the same for another process, whatever happens to the clock.
  */
 export async function startOf(pid: number): Promise<string | undefined> {
   if (process.platform === "linux") {
-    const [status, boot] = await Promise.all([
-      readFile(`/proc/${pid}/stat`, "utf8"),
-      readFile("/proc/sys/kernel/random/boot_id", "utf8"),
-    ]).catch(() => [undefined, undefined])
+    const [here, status] = await Promise.all([space(), readFile(`/proc/${pid}/stat`, "utf8").catch(() => undefined)])
     // The 22nd field, counted from the end of the program's name, the second, which can hold spaces.
     const ticks = status?.slice(status.lastIndexOf(")") + 2).split(" ")[19]
-    return ticks && boot?.trim() ? `${boot.trim()} ${ticks}` : undefined
+    return here && ticks ? `${here.boot} ${here.pids} ${ticks}` : undefined
   }
   if (process.platform !== "darwin") return undefined
   return new Promise((resolve) =>

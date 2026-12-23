@@ -46,6 +46,12 @@ export const reach = (at: Position, entering: boolean, promotable: Promotable): 
   return promotable === "steer" ? "control" : "input"
 }
 
+/**
+ * openforge: whether silent notes alone wait here for the next request (`SessionInbox.plan`): at a turn's end, and where
+ * nobody asked for a turn, as after a manual compaction of an idle chat.
+ */
+export const holdsSilent = (at: Position) => at._tag === "BetweenTurns" || (at._tag === "Fresh" && !at.forced)
+
 /** Runs one local continuation from already-recorded Session history. */
 export interface Interface {
   /** Drains eligible durable work, returning transient state when execution must continue at a new Location. */

@@ -590,7 +590,7 @@ export type Boundary =
  * prompts up to the first steered control. With no steers, the queue head goes alone, if the
  * reach allows its kind.
  *
- * openforge (workspace spec `docs/specs/replies-to-parent.md`): `held`, at a turn's end, keeps silent notes waiting
+ * openforge (workspace spec `docs/specs/replies-to-parent.md`): `held`, where no turn is under way or asked for, keeps silent notes waiting
  * when nothing else would take a step; they go with whatever does, at the chat's next request.
  */
 export function plan(pending: ReadonlyArray<Promotion>, reach: Reach, held = false): Boundary {
@@ -621,7 +621,7 @@ const isSilent = (item: Promotion) => isPrompt(item) && item.silent === true
 
 const isControl = (item: Promotion): item is Control => item.type === "compaction" || item.type === "move"
 
-/** Reads the pending inbox and plans its next boundary; `held` keeps silent notes waiting at a turn's end (`plan`). */
+/** Reads the pending inbox and plans its next boundary; `held` keeps silent notes waiting (`plan`). */
 export const boundary = Effect.fn("SessionInbox.boundary")(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,

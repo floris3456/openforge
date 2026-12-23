@@ -1656,6 +1656,30 @@ describe("SessionRunnerLLM", () => {
     expect(idles).toEqual([])
   })
 
+  scenario("leaves a silent note waiting when a manual compaction of an idle session ends", function* (s) {
+    yield* s.llm.push(TestLLM.text("First answer", "silent-first"))
+    yield* s.runPrompt("First")
+    yield* s.session.synthetic({
+      sessionID,
+      text: "Helper is idle",
+      metadata: { silent: true },
+      resume: false,
+    })
+    yield* s.llm.push(
+      TestLLM.text("## Objective\n- summary", "silent-summary"),
+      TestLLM.text("Nobody asked", "silent-unasked"),
+    )
+
+    yield* s.session.compact({ sessionID })
+    yield* s.session.wait(sessionID)
+    expect(s.requests).toHaveLength(2)
+
+    // The next prompt takes the note along.
+    yield* s.runPrompt("Second")
+    expect(s.requests).toHaveLength(3)
+    expect(userTexts(s.requests[2]).join("\n")).toContain("Helper is idle")
+  })
+
   scenario("executes the tool advertised before a registry reload", function* (s) {
     const registry = yield* Tool.Service
     const scope = yield* Scope.make()

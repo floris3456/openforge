@@ -5,6 +5,7 @@ import { compileRequest } from "@opencode/ai/testing"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { Context, DateTime, Effect, Fiber, Layer, SubscriptionRef } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -36,7 +37,9 @@ import { Session as Sessions } from "@opencode/core/session"
 import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { SessionPromptStart } from "@opencode/core/session/prompt-start"
+import { SessionSender } from "@opencode/core/session/sender"
 import { SessionTable } from "@opencode/core/session/sql"
+import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Tool } from "@opencode/core/tool"
 import { PacerToolsPlugin } from "@opencode/core/tool/plugin/pacer-tools"
@@ -1064,6 +1067,51 @@ describe("SessionModelRequest naming this home's install", () => {
         const plain = yield* h.requests.primary(h.input(snapshot(all), other.model))
         expect({ model: other.label, pacer: pacerHeaders(plain) }).toEqual({ model: other.label, pacer: [] })
       }
+    }),
+  )
+})
+
+describe("SessionModelRequest telling CPP who sent each text", () => {
+  const stored = (["person", "agent", undefined] as const).map((sender, index) =>
+    SessionMessage.User.make({
+      id: SessionMessage.ID.make(`msg_${index}`),
+      type: "user",
+      text: `message ${index}`,
+      metadata: SessionSender.mark(sender),
+      time: { created: DateTime.makeUnsafe(0) },
+    }),
+  )
+  const history = (input: SessionModelRequest.Input) => toLLMMessages(stored, input.model.ref)
+  const gpt = OpenAICompatibleResponses.route.with({ ...acme, provider: "cliproxypacer" }).model({ id: "gpt-6-luna" })
+
+  it.effect("in a header alone: a step's and a summary's bodies are the same bytes with it and without", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      for (const model of ["claude-haiku-5-5", gpt]) {
+        const input = { ...h.input(snapshot(all), model), sender: "person" as const }
+        const without = { ...input, messages: history(input) }
+        for (const request of [h.requests.primary, h.requests.compaction]) {
+          const plain = (yield* request(without)).request
+          const told = (yield* request({ ...without, stored })).request
+          const { "X-Pacer-Senders": listed, ...headers } = told.headers ?? {}
+          expect(listed).toMatch(/^v1, person:[0-9a-f]{16}, agent:[0-9a-f]{16}, unknown:[0-9a-f]{16}$/)
+          expect(headers).toEqual({ ...plain.headers })
+          expect(JSON.stringify((yield* compileRequest(told)).body)).toBe(
+            JSON.stringify((yield* compileRequest(plain)).body),
+          )
+        }
+      }
+    }),
+  )
+
+  it.effect("not on a title or a one-off generation, nor to another provider", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      const input = { ...h.input(snapshot(all)), stored }
+      for (const request of [h.requests.title, h.requests.generate])
+        expect((yield* request(input)).request.headers).not.toHaveProperty("X-Pacer-Senders")
+      for (const other of others)
+        expect(pacerHeaders(yield* h.requests.primary({ ...h.input(snapshot(all), other.model), stored }))).toEqual([])
     }),
   )
 })

@@ -172,6 +172,8 @@ describe("PluginSupervisor reload", () => {
           yield* rpc
             .call("greeter", "info", {})
             .pipe(Effect.retry({ times: 80, schedule: Schedule.spaced("25 millis") }))
+          // The new method answers in the middle of the reload; the commands stay as they were until its end.
+          yield* plugins.awaitActivation
           expect(yield* rpc.call("greeter", "info", {})).toBe(2)
           expect(yield* commands.get("greet-v1")).toBeUndefined()
           expect(yield* commands.get("greet-v2")).toBeDefined()

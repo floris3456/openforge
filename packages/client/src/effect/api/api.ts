@@ -165,7 +165,12 @@ export type SessionCreateInput = {
 export type SessionCreateOutput = Session.Info
 export type SessionCreateOperation<E = never> = (input?: SessionCreateInput) => Effect.Effect<SessionCreateOutput, E>
 
-export type SessionActiveOutput = { readonly [x: Session.ID]: { readonly type: "running" } }
+export type SessionActiveOutput = {
+  readonly [x: Session.ID]: {
+    readonly type: "running"
+    readonly thinking?: { readonly assistantMessageID: SessionMessage.ID; readonly since: number } | undefined
+  }
+}
 export type SessionActiveOperation<E = never> = () => Effect.Effect<SessionActiveOutput, E>
 
 export type SessionGetInput = { readonly sessionID: Session.ID }
@@ -1075,6 +1080,7 @@ export type ExperimentalSessionLogOutput =
             readonly snapshot?: Snapshot.ID | undefined
             readonly started: number
             readonly proxyRequestID?: string | undefined
+            readonly thinking?: number | undefined
           }
         }
       | {
@@ -1405,6 +1411,22 @@ export type ExperimentalSessionLogOutput =
           readonly id: Event.ID
           readonly created: number
           readonly metadata?: { readonly [x: string]: unknown } | undefined
+          readonly type: "session.compaction.writing"
+          readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
+          readonly location?:
+            | { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
+            | undefined
+          readonly data: {
+            readonly sessionID: Session.ID
+            readonly model?: Model.Ref | undefined
+            readonly writer?: SessionMessage.CompactionWriter | undefined
+            readonly after?: SessionMessage.CompactionAfter | undefined
+          }
+        }
+      | {
+          readonly id: Event.ID
+          readonly created: number
+          readonly metadata?: { readonly [x: string]: unknown } | undefined
           readonly type: "session.compaction.ended"
           readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
           readonly location?:
@@ -1417,6 +1439,7 @@ export type ExperimentalSessionLogOutput =
             readonly native?: SessionMessage.Native | undefined
             readonly text: string
             readonly writer?: SessionMessage.CompactionWriter | undefined
+            readonly size?: SessionMessage.CompactionSize | undefined
             readonly cost?: Money.USD | undefined
             readonly tokens?:
               | {
@@ -2230,6 +2253,7 @@ export type EventSubscribeInput = {
         | "session.shell.started"
         | "session.shell.ended"
         | "session.step.started"
+        | "session.step.thinking"
         | "session.step.first-token"
         | "session.step.streamed"
         | "session.step.ended"
@@ -2249,6 +2273,7 @@ export type EventSubscribeInput = {
         | "session.tool.failed"
         | "session.retry.scheduled"
         | "session.compaction.started"
+        | "session.compaction.writing"
         | "session.compaction.delta"
         | "session.compaction.ended"
         | "session.compaction.failed"

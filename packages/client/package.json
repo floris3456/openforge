@@ -26,6 +26,7 @@
     "./effect/service": "./src/effect/service.ts",
     "./service-environment": "./src/service-environment.ts",
     "./service-record": "./src/service-record.ts",
+    "./service-unregister": "./src/service-unregister.ts",
     "./mcp": "./src/mcp.ts"
   },
   "scripts": {

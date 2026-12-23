@@ -125,6 +125,8 @@ export namespace Flock {
 
   async function stale(lockDir: string, heartbeatPath: string, metaPath: string, staleMs: number) {
     // Stale detection allows automatic recovery after crashed owners.
+    // openforge: a lock whose owner has certainly ended is stale at once, however new its heartbeat.
+    if (await LockOwner.dead(metaPath)) return true
     const now = wall()
     const heartbeat = await stats(heartbeatPath)
     if (heartbeat) {

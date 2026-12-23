@@ -1,12 +1,18 @@
 #!/usr/bin/env bun
 /**
  * Refreshes the bundled models.dev catalog snapshot at src/models-dev/snapshot.txt,
- * or writes it to the path given as the first argument.
+ * or writes it to the path given as the first argument. With `--lines` it fetches nothing and only
+ * breaks the committed file into lines again, as after a merge that took upstream's one line.
  * The snapshot is the boot-time floor for the catalog when no cache entry exists
  * and fetching is disabled or unavailable; live fetch still refreshes on top.
  */
 import path from "node:path"
-import { committedSnapshot, fetchModelsSnapshot } from "./models-snapshot"
+import { committedSnapshot, fetchModelsSnapshot, lines } from "./models-snapshot"
+
+if (process.argv[2] === "--lines") {
+  await Bun.write(committedSnapshot, lines(await Bun.file(committedSnapshot).json()))
+  process.exit()
+}
 
 const target = process.argv[2] ? path.resolve(process.argv[2]) : Bun.fileURLToPath(committedSnapshot)
 const snapshot = await fetchModelsSnapshot()

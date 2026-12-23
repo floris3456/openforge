@@ -538,7 +538,7 @@ describe("SubagentTool", () => {
               type: "tool.execution",
               // openforge: the helper is told what to do; the setting is the owner's (workspace task yw7ks4m68tt9).
               message:
-                "Subagent depth limit reached (1): a subagent can't start its own subagents here. Do this work yourself, or tell your lead what needs another helper.",
+                "Subagent depth limit reached (1): a subagent can't start its own subagents here, as the top chat's agent build sets no `subagents.depth`, so the default, 1, counts. Do this work yourself, or tell your lead what needs another helper.",
             },
           })
           expect((yield* sessions.list({ parentID: parent.id })).data).toHaveLength(0)
@@ -668,10 +668,101 @@ describe("SubagentTool", () => {
             error: {
               type: "tool.execution",
               message:
-                "Subagent depth limit reached (2): a subagent can't start its own subagents here. Do this work yourself, or tell your lead what needs another helper.",
+                "Subagent depth limit reached (2): a subagent can't start its own subagents here, as the top chat's agent planner sets `subagents.depth` to 2. Do this work yourself, or tell your lead what needs another helper.",
             },
           })
           expect((yield* sessions.list({ parentID: worker })).data).toHaveLength(0)
+        }),
+      ),
+    ),
+  )
+
+  // On 23 Dec 2026 a top chat went from a planner at depth 2 to an agent without a depth, and its leads could no longer
+  // write to the workers they had.
+  it.live("a follow-up to a worker passes whatever depth the top chat's agent has, as it adds no level", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const top = yield* sessions.create({ location, model: parentModel })
+          const lead = yield* sessions.create({ parentID: top.id, title: "lead", agent: Agent.ID.make("lead") })
+          const worker = yield* sessions.create({ parentID: lead.id, title: "worker", agent: Agent.ID.make("worker") })
+          yield* withSubagent(location)
+          yield* withTree(location, {})
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+          const call = (id: string, input: object) =>
+            executeTool(registry, {
+              sessionID: lead.id,
+              ...toolIdentity,
+              call: { type: "tool-call", id, name: SubagentTool.name, input },
+            })
+          expect(
+            yield* call("call-follow-up", {
+              background: true,
+              agent: "worker",
+              description: "worker",
+              prompt: "go on",
+              sessionID: worker.id,
+            }),
+          ).toMatchObject({ status: "completed", output: { sessionID: worker.id, status: "running" } })
+          // Another worker would be a new child at that level.
+          expect(
+            yield* call("call-new-worker", { agent: "worker", description: "another", prompt: "should fail" }),
+          ).toMatchObject({
+            status: "error",
+            error: { message: expect.stringMatching(/^Subagent depth limit reached/) },
+          })
+          expect((yield* sessions.list({ parentID: lead.id })).data).toHaveLength(1)
+        }),
+      ),
+    ),
+  )
+
+  it.live("a top chat switched to an agent of a lower depth keeps the levels it had, by today's settings", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const top = yield* sessions.create({ location, agent: Agent.ID.make("planner"), model: parentModel })
+          const lead = yield* sessions.create({ parentID: top.id, title: "lead", agent: Agent.ID.make("lead") })
+          yield* withSubagent(location)
+          yield* withTree(location, { planner: { depth: 2 } })
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+          const start = (sessionID: Session.ID, id: string) =>
+            executeTool(registry, {
+              sessionID,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id,
+                name: SubagentTool.name,
+                input: { background: true, agent: "worker", description: "worker", prompt: "build it" },
+              },
+            })
+          // Twice, as on 23 Dec: the planner is no longer the agent before this one.
+          yield* sessions.switchAgent({ sessionID: top.id, agent: Agent.ID.make("build") })
+          yield* sessions.switchAgent({ sessionID: top.id, agent: Agent.ID.make("plan") })
+
+          const started = yield* start(lead.id, "call-after-switch")
+          expect(started).toMatchObject({ status: "completed", output: { status: "running" } })
+          expect(yield* start(outputSessionID(started.metadata), "call-too-deep")).toMatchObject({
+            status: "error",
+            error: {
+              message:
+                "Subagent depth limit reached (2): a subagent can't start its own subagents here, as the top chat's earlier agent planner sets `subagents.depth` to 2. Do this work yourself, or tell your lead what needs another helper.",
+            },
+          })
+
+          // A limit lowered in the config counts for a tree at work too.
+          yield* withTree(location, { planner: { depth: 1 } })
+          expect(yield* start(lead.id, "call-lowered")).toMatchObject({
+            status: "error",
+            error: { message: expect.stringMatching(/^Subagent depth limit reached \(1\):/) },
+          })
         }),
       ),
     ),

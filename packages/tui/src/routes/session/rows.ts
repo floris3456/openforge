@@ -22,6 +22,7 @@ import {
   defaultVerbosity,
 } from "./grouping/session"
 import { groupID } from "./anchors"
+import { stepGoes, thinkingStep, thoughtShows, UNSEEN_THOUGHT, unseenThought } from "./thoughts"
 export type { CacheUsage, PartRef, SessionRow } from "./grouping/session"
 
 /**
@@ -64,6 +65,8 @@ export function createSessionRows(
   const turnTokens = () => Boolean(config.data.debug?.turn_tokens)
   const verbosity = () => config.data.session?.verbosity ?? defaultVerbosity
 
+  const goes = (message: SessionMessageAssistant) => stepGoes(data, sessionID(), message)
+
   function reduce() {
     const messages = data.session.message.list(sessionID())
     const inputs = new Set(data.session.input.list(sessionID()))
@@ -73,12 +76,9 @@ export function createSessionRows(
     )
     const visible = queued.size === 0 ? messages : messages.filter((message) => !queued.has(message.id))
     const boundary = revertBoundary()
-    const rows = reduceSessionRows(
-      boundary ? visible.filter((message) => message.id < boundary) : visible,
-      inputs,
-      turnTokens(),
-      verbosity(),
-    )
+    const live = thinkingStep(data.session.thinking(sessionID()))
+    const kept = visible.filter((message) => message.id !== live?.id && !(boundary && message.id >= boundary))
+    const rows = reduceSessionRows(live ? [...kept, live] : kept, inputs, turnTokens(), verbosity(), goes)
     partitionPending(rows, pendingPermissions())
     const position = rows.findIndex((row) => row.type === "message" && inputs.has(row.messageID))
     rows.splice(
@@ -227,6 +227,33 @@ export function createSessionRows(
 
   createEffect(on([turnTokens, verbosity], rebuild, { defer: true }))
 
+  // openforge: the step that thinks before it has a message, as it goes, or as the connection's snapshot says: this
+  // screen may have opened in the middle of it.
+  createEffect(
+    on(
+      () => data.session.thinking(sessionID())?.assistantMessageID,
+      (messageID, previous) => {
+        if (messageID) {
+          removeFooter(messageID)
+          return appendPart({ messageID, partID: UNSEEN_THOUGHT }, { type: "reasoning" })
+        }
+        if (previous && !step(previous)) rebuild()
+      },
+      { defer: true },
+    ),
+  )
+  // A step that a stopped service left without an end goes on no more, and its thought without words has no row.
+  createEffect(
+    on(
+      () => data.session.status(sessionID()),
+      () => {
+        const last = data.session.message.list(sessionID()).findLast((message) => message.type === "assistant")
+        if (last && last.time.completed === undefined) rebuild()
+      },
+      { defer: true },
+    ),
+  )
+
   // openforge: the appends read the plain rows; reading them through the draft goes through a proxy for each row.
   const appendMessage = (messageID: string) =>
     setRows(
@@ -268,6 +295,28 @@ export function createSessionRows(
         if (row.type === "group") row.completed = true
       }),
     )
+  }
+
+  const step = (messageID: string) => {
+    const message = data.session.message.get(sessionID(), messageID)
+    return message?.type === "assistant" ? message : undefined
+  }
+  const hasUnseen = (messageID: string) => {
+    const message = step(messageID)
+    return message !== undefined && unseenThought(message, goes(message)) !== undefined
+  }
+  /** Whether a row stands for a thought the step turned out not to have, or that ended with it, unseen. */
+  const lostThought = (messageID: string) => {
+    if (shown.has(partKey({ messageID, partID: UNSEEN_THOUGHT })) && !hasUnseen(messageID)) return true
+    const message = step(messageID)
+    if (!message) return false
+    return message.content
+      .filter((part) => part.type === "reasoning")
+      .some(
+        (part, index) =>
+          shown.has(partKey({ messageID, partID: `reasoning:${index}` })) &&
+          !thoughtShows(part, message, goes(message)),
+      )
   }
 
   const appendFooter = (messageID: string) =>
@@ -334,6 +383,14 @@ export function createSessionRows(
       if (event.data.sessionID === sessionID() && event.data.text.trim())
         appendPart({ messageID: event.data.assistantMessageID, partID: `text:${event.data.ordinal}` }, { type: "text" })
     }),
+    // openforge: a thought has its row from its first moment, before any text of it.
+    data.on("session.reasoning.started", (event) => {
+      if (event.data.sessionID !== sessionID()) return
+      const messageID = event.data.assistantMessageID
+      // Its own row takes the place of the one that stood for it.
+      if (shown.has(partKey({ messageID, partID: UNSEEN_THOUGHT })) && !hasUnseen(messageID)) return rebuild()
+      appendPart({ messageID, partID: `reasoning:${event.data.ordinal}` }, { type: "reasoning" })
+    }),
     data.on("session.reasoning.delta", (event) => {
       if (event.data.sessionID === sessionID() && event.data.delta.trim())
         appendPart(
@@ -342,7 +399,7 @@ export function createSessionRows(
         )
     }),
     data.on("session.reasoning.ended", (event) => {
-      if (event.data.sessionID === sessionID() && event.data.text.trim())
+      if (event.data.sessionID === sessionID())
         appendPart(
           { messageID: event.data.assistantMessageID, partID: `reasoning:${event.data.ordinal}` },
           { type: "reasoning", time: { completed: event.created } },
@@ -356,18 +413,25 @@ export function createSessionRows(
         )
     }),
     data.on("session.retry.scheduled", (event) => {
-      if (event.data.sessionID === sessionID()) appendFooter(event.data.assistantMessageID)
+      if (event.data.sessionID !== sessionID()) return
+      if (lostThought(event.data.assistantMessageID)) return rebuild()
+      appendFooter(event.data.assistantMessageID)
     }),
     data.on("session.step.started", (event) => {
-      if (event.data.sessionID === sessionID()) removeFooter(event.data.assistantMessageID)
+      if (event.data.sessionID !== sessionID()) return
+      removeFooter(event.data.assistantMessageID)
+      if (event.data.thinking !== undefined)
+        appendPart({ messageID: event.data.assistantMessageID, partID: UNSEEN_THOUGHT }, { type: "reasoning" })
     }),
     data.on("session.step.ended", (event) => {
+      if (event.data.sessionID === sessionID() && lostThought(event.data.assistantMessageID)) rebuild()
       if (event.data.sessionID !== sessionID() || ["tool-calls", "unknown"].includes(event.data.finish)) return
       appendFooter(event.data.assistantMessageID)
       if (turnTokens()) rebuild()
     }),
     data.on("session.step.failed", (event) => {
       if (event.data.sessionID !== sessionID()) return
+      if (lostThought(event.data.assistantMessageID)) rebuild()
       appendFooter(event.data.assistantMessageID)
       if (turnTokens()) rebuild()
     }),
@@ -404,6 +468,7 @@ export function reduceSessionRows(
   inputs = new Set<string>(),
   turnTokens = false,
   verbosity: Verbosity = defaultVerbosity,
+  goes: (message: SessionMessageAssistant) => boolean = () => true,
 ) {
   const isInput = (message: SessionMessageInfo) => inputs.has(message.id)
   const pendingCompactions = messages.filter((message) => message.type === "compaction" && message.status === "running")
@@ -458,9 +523,17 @@ export function reduceSessionRows(
     usage?.steps.push(message)
     shownError = message.error
     const ordinals = { text: 0, reasoning: 0 }
+    const unseen = unseenThought(message, goes(message))
+    if (unseen)
+      rows.push({
+        entry: { type: "part", ref: { messageID: message.id, partID: UNSEEN_THOUGHT } },
+        part: unseen,
+        path: partPath(unseen, verbosity),
+      })
     message.content.forEach((part) => {
       const partID = part.type === "tool" ? part.id : `${part.type}:${ordinals[part.type]++}`
-      if ((part.type === "text" || part.type === "reasoning") && !part.text.trim()) return
+      if (part.type === "text" && !part.text.trim()) return
+      if (part.type === "reasoning" && !thoughtShows(part, message, goes(message))) return
       rows.push({
         entry: { type: "part", ref: { messageID: message.id, partID } },
         part,
@@ -539,6 +612,7 @@ export function rowBoundaryMessageID(row: SessionRow, messages: (messageID: stri
 }
 
 export function resolvePart(message: SessionMessageAssistant, partID: string) {
+  if (partID === UNSEEN_THOUGHT) return unseenThought(message)
   const tool = message.content.find((part) => part.type === "tool" && part.id === partID)
   if (tool) return tool
   const match = /^(text|reasoning):(\d+)$/.exec(partID)

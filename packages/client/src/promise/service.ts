@@ -1,4 +1,4 @@
-import { readFile, rm, stat } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import type { DiscoverOptions, Endpoint, Info, EnsureOptions, StopOptions } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
@@ -6,6 +6,7 @@ import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
 import { ServiceEnvironment } from "../service-environment.js"
 import { ServiceRecord } from "../service-record.js"
+import { unregister } from "../service-unregister.js"
 import {
   decide,
   fallback,
@@ -213,9 +214,7 @@ async function terminate(info: Info, options: { readonly file?: string }, timing
     if (!(await waitUntilStopped(info.pid, timing, timing.killTimeout)))
       throw new Error(`Server process ${info.pid} is still running`)
   }
-  const latest = await read(options.file)
-  if (latest === undefined || !same(latest, info)) return
-  await rm(options.file ?? fallback(), { force: true })
+  await unregister(registration, info)
 }
 
 function delay(milliseconds: number) {

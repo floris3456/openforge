@@ -151,6 +151,10 @@ type Store = {
     // The retry each session waits on, from its `session.retry.scheduled`, whether or not its messages are loaded (a
     // parent shows its waiting subagents); cleared when its next step starts or its execution ends.
     retry: Record<string, SessionMessageAssistant["retry"]>
+    // openforge: since when each session compacts, from the events, for the same reason.
+    compactingSince: Record<string, number | undefined>
+    // openforge: the step of each session that thinks before it has a message (`session.step.thinking`).
+    thinking: Record<string, { assistantMessageID: string; since: number } | undefined>
     message: Record<string, SessionMessageInfo[]>
     messageCursor: Record<string, string | undefined>
     messageLoading: Record<string, boolean>
@@ -420,6 +424,8 @@ export function createData(config: CreateDataInput) {
       family: {},
       active: {},
       retry: {},
+      compactingSince: {},
+      thinking: {},
       message: {},
       messageCursor: {},
       messageLoading: {},
@@ -453,6 +459,14 @@ export function createData(config: CreateDataInput) {
   const stored = (message: SessionMessageInfo) => (omitFiles() ? omitMessageFileData(message) : message)
   const sync = createSync()
   let activeUpdates: Map<string, DataSessionStatus | undefined> | undefined
+  // The sessions whose thinking step changed since the connection, which its snapshot is too old for.
+  const thinkingUpdates = new Set<string>()
+
+  function setThinking(sessionID: string, step: Store["session"]["thinking"][string]) {
+    thinkingUpdates.add(sessionID)
+    if (step || store.session.thinking[sessionID]) setStore("session", "thinking", sessionID, step)
+  }
+
   // Job events that arrive while a tree's list is in flight, applied over its response: the latest info, or undefined
   // once settled.
   const jobUpdates = new Map<string, Map<string, JobInfo | undefined>>()
@@ -944,6 +958,8 @@ export function createData(config: CreateDataInput) {
       produce((draft) => {
         delete draft.info[sessionID]
         delete draft.active[sessionID]
+        delete draft.compactingSince[sessionID]
+        delete draft.thinking[sessionID]
         delete draft.message[sessionID]
         delete draft.messageCursor[sessionID]
         delete draft.messageLoading[sessionID]
@@ -957,6 +973,23 @@ export function createData(config: CreateDataInput) {
         }
       }),
     )
+  }
+
+  // openforge: the compaction events that came while a chat's messages were being read. The read can be older than they
+  // are, and it never holds the text streamed so far, which only events bring.
+  type CompactionEvent = Extract<OpenCodeEvent, { type: `session.compaction.${string}` }>
+  const compactionsWhileReading = new Map<string, CompactionEvent[]>()
+
+  /** Applies them again, over the messages read. `text` is what a running summary had when the read began. */
+  function replayCompactions(sessionID: string, text: string | undefined, events: CompactionEvent[]) {
+    const running = () => message.compaction(store.session.message[sessionID] ?? []) !== undefined
+    if (text)
+      message.update(sessionID, (draft) => {
+        const current = message.compaction(draft)
+        if (current?.status === "running") current.summary = text
+      })
+    // Without a running one, the read already holds its end.
+    for (const event of events) if (event.type === "session.compaction.started" || running()) handleEvent(event)
   }
 
   function handleEvent(event: OpenCodeEvent) {
@@ -978,6 +1011,7 @@ export function createData(config: CreateDataInput) {
         across.form.missing = false
         const updates = new Map<string, DataSessionStatus | undefined>()
         activeUpdates = updates
+        thinkingUpdates.clear()
         refresh(() =>
           api()
             .session.active()
@@ -991,6 +1025,18 @@ export function createData(config: CreateDataInput) {
               })
               activeUpdates = undefined
               setStore("session", "active", reconcile(Object.fromEntries(snapshot)))
+              const steps = Object.entries(active).filter(([id]) => !thinkingUpdates.has(id))
+              thinkingUpdates.forEach((id) => {
+                if (store.session.thinking[id])
+                  steps.push([id, { type: "running", thinking: store.session.thinking[id] }])
+              })
+              setStore(
+                "session",
+                "thinking",
+                reconcile(
+                  Object.fromEntries(steps.flatMap(([id, state]) => (state.thinking ? [[id, state.thinking]] : []))),
+                ),
+              )
               // Sessions created before this connection (while disconnected, or before the client started)
               // never delivered `session.created`; without their info a running child never joins its root's family.
               snapshot.forEach((status, id) => {
@@ -1308,6 +1354,14 @@ export function createData(config: CreateDataInput) {
           match.time.completed = event.created
         })
         return
+      case "session.step.thinking": {
+        const { sessionID, assistantMessageID, since } = event.data
+        if (since === undefined && store.session.thinking[sessionID]?.assistantMessageID !== assistantMessageID) return
+        // The retry it waited on is over: the next request went.
+        if (since !== undefined && store.session.retry[sessionID]) setStore("session", "retry", sessionID, undefined)
+        setThinking(sessionID, since === undefined ? undefined : { assistantMessageID, since })
+        return
+      }
       case "session.step.started":
         if (store.session.retry[event.data.sessionID]) setStore("session", "retry", event.data.sessionID, undefined)
         message.update(event.data.sessionID, (draft, index) => {
@@ -1323,6 +1377,7 @@ export function createData(config: CreateDataInput) {
             existing.native = undefined
             existing.proxyRequestID = event.data.proxyRequestID
             existing.time.created = event.data.started
+            existing.time.thinking = event.data.thinking
             existing.time.firstToken = undefined
             existing.time.streamed = undefined
             existing.time.completed = undefined
@@ -1342,10 +1397,14 @@ export function createData(config: CreateDataInput) {
             metadata: event.metadata,
             content: [],
             snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,
-            time: { created: event.data.started },
+            time: {
+              created: event.data.started,
+              ...(event.data.thinking === undefined ? {} : { thinking: event.data.thinking }),
+            },
             ...(event.data.proxyRequestID === undefined ? {} : { proxyRequestID: event.data.proxyRequestID }),
           })
         })
+        setThinking(event.data.sessionID, undefined)
         return
       case "session.step.streamed":
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
@@ -1519,12 +1578,16 @@ export function createData(config: CreateDataInput) {
           summary: "",
           time: { created: event.created },
         })
+        setStore("session", "compactingSince", event.data.sessionID, event.created)
         if (event.data.inputID) compacting.get(event.data.sessionID)?.observed.add(event.data.inputID)
         return
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted":
         setSessionActive(event.data.sessionID, "idle")
+        if (store.session.compactingSince[event.data.sessionID])
+          setStore("session", "compactingSince", event.data.sessionID, undefined)
+        setThinking(event.data.sessionID, undefined)
         if (store.session.retry[event.data.sessionID]) setStore("session", "retry", event.data.sessionID, undefined)
         message.update(event.data.sessionID, (draft) => {
           const currentAssistant = message.activeAssistant(draft)
@@ -1592,6 +1655,17 @@ export function createData(config: CreateDataInput) {
           for (const item of draft.splice(position)) index.delete(item.id)
         })
         return
+      case "session.compaction.writing":
+        if (!store.session.message[event.data.sessionID]) return
+        message.update(event.data.sessionID, (draft) => {
+          const current = message.compaction(draft)
+          if (current?.status !== "running") return
+          current.model = event.data.model
+          current.writer = event.data.writer
+          current.after = event.data.after
+          current.summary = ""
+        })
+        return
       case "session.compaction.delta":
         if (!store.session.message[event.data.sessionID]) return
         message.update(event.data.sessionID, (draft) => {
@@ -1600,6 +1674,7 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.compaction.ended":
+        setStore("session", "compactingSince", event.data.sessionID, undefined)
         message.update(event.data.sessionID, (draft, index) => {
           const position = draft.findLastIndex((item) => item.type === "compaction" && item.status === "running")
           const current = draft[position]
@@ -1611,8 +1686,11 @@ export function createData(config: CreateDataInput) {
               native: event.data.native,
               summary: event.data.text,
               writer: event.data.writer,
+              size: event.data.size,
               cost: event.data.cost,
               tokens: event.data.tokens,
+              after: undefined,
+              time: { ...current.time, completed: event.created },
             })
             return
           }
@@ -1625,6 +1703,7 @@ export function createData(config: CreateDataInput) {
             native: event.data.native,
             summary: event.data.text,
             writer: event.data.writer,
+            size: event.data.size,
             cost: event.data.cost,
             tokens: event.data.tokens,
             time: { created: event.created },
@@ -1632,6 +1711,7 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.compaction.failed":
+        setStore("session", "compactingSince", event.data.sessionID, undefined)
         if (event.data.inputID) removePending(event.data.sessionID, event.data.inputID)
         message.update(event.data.sessionID, (draft, index) => {
           const position = draft.findLastIndex((item) => item.type === "compaction" && item.status === "running")
@@ -1645,7 +1725,10 @@ export function createData(config: CreateDataInput) {
             metadata: current?.type === "compaction" ? current.metadata : event.metadata,
             cost: event.data.cost,
             tokens: event.data.tokens,
-            time: current?.type === "compaction" ? current.time : { created: event.created },
+            time:
+              current?.type === "compaction"
+                ? { ...current.time, completed: event.created }
+                : { created: event.created },
           }
           if (current?.type === "compaction") {
             draft[position] = failed
@@ -2000,6 +2083,15 @@ export function createData(config: CreateDataInput) {
         const messages = store.session.message[sessionID]
         return store.session.retry[sessionID] ?? (messages && message.activeAssistant(messages)?.retry)
       },
+      /** openforge: since when a session compacts, from the events, else from its loaded messages. */
+      compactingSince(sessionID: string) {
+        const messages = store.session.message[sessionID]
+        return store.session.compactingSince[sessionID] ?? (messages && message.compaction(messages)?.time.created)
+      },
+      /** openforge: the session's step that thinks before it has a message, on a route whose thinking comes later. */
+      thinking(sessionID: string) {
+        return store.session.thinking[sessionID]
+      },
       active() {
         return Object.entries(store.session.active).flatMap(([sessionID, status]) =>
           status === "running" ? [sessionID] : [],
@@ -2021,6 +2113,19 @@ export function createData(config: CreateDataInput) {
       pending: {
         list(sessionID: string) {
           return store.session.pending[sessionID] ?? []
+        },
+        /**
+         * openforge: whether input waits for work that comes by itself. What the last execution left behind goes with
+         * the next message only, so nothing works on it until then.
+         */
+        busy(sessionID: string) {
+          const idle = Math.max(
+            store.session.message[sessionID]?.findLast((entry) => entry.type === "idle")?.time.created ?? 0,
+            store.session.info[sessionID]?.time.idle ?? 0,
+          )
+          return (store.session.pending[sessionID] ?? []).some(
+            (item) => item.type !== "synthetic" && item.time.created > idle,
+          )
         },
         // An execution's idle boundary promotes every pending steer at once, so a steer only waits behind work
         // once the current execution has delivered input.
@@ -2320,6 +2425,10 @@ export function createData(config: CreateDataInput) {
         sync(sessionID: string) {
           return sync.run(`session.message:${sessionID}`, async () => {
             const started = deletionEpoch
+            const compactions: CompactionEvent[] = []
+            compactionsWhileReading.set(sessionID, compactions)
+            const summarizing = message.compaction(store.session.message[sessionID] ?? [])
+            const summary = summarizing?.status === "running" ? summarizing.summary : undefined
             // The loaded messages that are where the server has them, oldest first. An input's row sits where it was
             // admitted until its delivery moves it, so it is not history.
             const history = () => {
@@ -2390,6 +2499,8 @@ export function createData(config: CreateDataInput) {
               stranded.delete(sessionID)
               messageIndex.set(sessionID, new Map(messages.map((message, index) => [message.id, index])))
               setStore("session", "message", sessionID, reconcile(messages))
+              compactionsWhileReading.delete(sessionID)
+              replayCompactions(sessionID, summary, compactions)
               // Kept pages keep the cursor to the page before them.
               if (!kept) setStore("session", "messageCursor", sessionID, pages.at(-1)?.cursor.next ?? undefined)
             })
@@ -2838,6 +2949,14 @@ export function createData(config: CreateDataInput) {
 
   onCleanup(
     config.event.listen(({ details }) => {
+      if (
+        details.type === "session.compaction.started" ||
+        details.type === "session.compaction.writing" ||
+        details.type === "session.compaction.delta" ||
+        details.type === "session.compaction.ended" ||
+        details.type === "session.compaction.failed"
+      )
+        compactionsWhileReading.get(details.data.sessionID)?.push(details)
       handleEvent(details)
     }),
   )

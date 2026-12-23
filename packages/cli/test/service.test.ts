@@ -1,6 +1,7 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { validateRoutes } from "@opentunnel/client/effect"
 import { Service, type Info } from "@opencode/client/effect/service"
+import { unregister } from "@opencode/client/service-unregister"
 import { Global } from "@opencode/util/global"
 import { OPENCODE_VERSION } from "../src/version"
 import { expect, test } from "bun:test"
@@ -371,6 +372,66 @@ it.effect("deleting a managed service registration stops its owner", () =>
     yield* service.cleanup
     expect(yield* service.fileSystem.exists(service.file)).toBe(false)
   }),
+)
+
+it.effect("a managed service registration that is away for a moment doesn't stop its owner", () =>
+  Effect.gen(function* () {
+    const service = yield* registered()
+    yield* service.fileSystem.rename(service.file, service.file + ".aside")
+    yield* TestClock.adjust("5 seconds")
+    yield* TestClock.withLive(Effect.sleep("50 millis"))
+    yield* service.fileSystem.rename(service.file + ".aside", service.file)
+    for (const _ of Array.from({ length: 12 })) {
+      yield* TestClock.adjust("1 second")
+      yield* TestClock.withLive(Effect.sleep("10 millis"))
+    }
+    expect(yield* service.stopped).toBe(false)
+    yield* service.fileSystem.remove(service.file)
+    yield* service.stops
+  }),
+)
+
+// The next service registers at the very moment a client removes the registration of the one before it.
+test.each(["by the client that stopped it", "by itself as it ends"])(
+  "a service keeps running and registered while its predecessor's registration is removed %s",
+  async (remover) => {
+    await using root = await tmpdir()
+    const ended = { id: "ended", version: "test", url: "http://127.0.0.1:1001", pid: 1001 }
+    await Effect.gen(function* () {
+      const stopped: number[] = []
+      const files = Array.from({ length: 300 }, (_, round) => path.join(root.path, `${round}.json`))
+      const register = (id: string, file: string, shutdown: Effect.Effect<void>) =>
+        ServiceRegistration.register({
+          address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 4321),
+          password: "secret",
+          id,
+          file,
+          shutdown,
+        })
+      for (const [round, file] of files.entries()) {
+        const remove = remover.startsWith("by itself")
+          ? yield* register(`ended-${round}`, file, Effect.void)
+          : Effect.promise(() => unregister(file, ended))
+        if (!remover.startsWith("by itself")) yield* Effect.promise(() => fs.writeFile(file, JSON.stringify(ended)))
+        const removed = Effect.promise(async () => {
+          // At another moment of the registering each round.
+          for (let turn = round % 24; turn > 0; turn--) await new Promise((resolve) => setImmediate(resolve))
+        }).pipe(Effect.andThen(remove))
+        const registers = register(
+          `next-${round}`,
+          file,
+          Effect.sync(() => void stopped.push(round)),
+        )
+        yield* Effect.all([registers, removed], { concurrency: 2 })
+      }
+      // Longer than the watch waits for one to come back.
+      yield* Effect.sleep("1500 millis")
+      expect(stopped).toEqual([])
+      const ids = yield* Effect.promise(() => Promise.all(files.map(async (file) => (await Bun.file(file).json()).id)))
+      expect(ids).toEqual(files.map((_, round) => `next-${round}`))
+    }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer), Effect.runPromise)
+  },
+  30_000,
 )
 
 it.effect("corrupting a managed service registration stops its owner", () =>
@@ -880,7 +941,7 @@ const registered = Effect.fnUntraced(function* () {
     }
     return yield* Effect.fail(new Error("The registration watch never shut the server down"))
   })
-  return { fileSystem, file, stops, cleanup }
+  return { fileSystem, file, stops, stopped: Deferred.isDone(stopped), cleanup }
 })
 
 function serviceEnv(root: string) {

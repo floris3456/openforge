@@ -1,11 +1,13 @@
 import { NodeFileSystem } from "@effect/platform-node"
-import { expect, test } from "bun:test"
+import { expect, setDefaultTimeout, test } from "bun:test"
 import { Effect } from "effect"
 import { Service } from "../src/effect/service"
 import { ensure, stop } from "../src/promise/service"
 import type { EnsureOptions, EnsureReason, StopOptions } from "../src/service"
 import { serviceFixture, stopSignal, stoppedExitCode } from "./fixture/service-fixture"
-import { accelerate } from "./fixture/service-timing"
+import { accelerate, serviceTestLimit } from "./fixture/service-timing"
+
+setDefaultTimeout(serviceTestLimit)
 
 const effect = accelerate(Service.ensure)
 const clients = [

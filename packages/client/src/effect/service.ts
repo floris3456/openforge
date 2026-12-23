@@ -6,6 +6,7 @@ import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
 import { ServiceEnvironment } from "../service-environment.js"
 import { ServiceRecord } from "../service-record.js"
+import { unregister } from "../service-unregister.js"
 import {
   decide,
   fallback,
@@ -287,10 +288,7 @@ const terminate = Effect.fnUntraced(function* (
 
     yield* stopped(info.pid).pipe(Effect.retry(poll(timing, timing.killTimeout)))
   }
-  const latest = yield* read(options.file)
-  if (latest === undefined || !same(latest, info)) return
-  const fs = yield* FileSystem.FileSystem
-  yield* fs.remove(options.file ?? fallback()).pipe(Effect.ignore)
+  yield* Effect.tryPromise(() => unregister(registration, info)).pipe(Effect.ignore)
 })
 
 /** Effect-based local service lifecycle operations. */

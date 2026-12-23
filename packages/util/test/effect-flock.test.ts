@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { writeFileSync } from "fs"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
@@ -176,6 +177,99 @@ describe("a lock whose holder gives no sign", () => {
         const left = path.join(root, "left.json")
         yield* Effect.promise(() => fs.writeFile(left, written))
         expect(yield* Effect.promise(() => LockOwner.alive(left))).toBe(false)
+      }),
+    ),
+  )
+})
+
+// openforge (workspace task rs8ygya3dc9h): a lock whose holder ended without letting go, as when it is killed.
+describe("a lock whose holder has ended", () => {
+  const key = "ended:key"
+  const system = test.skipIf(process.platform === "win32")
+
+  afterEach(() => {
+    spyOn(process, "kill").mockRestore()
+  })
+
+  // Takes the lock in a process of its own, which is killed while it holds it. Returns the lock's folder.
+  const killed = (dir: string) =>
+    Effect.promise(async () => {
+      const code = `
+        const { Flock } = await import(${JSON.stringify(path.join(import.meta.dir, "../src/flock.ts"))})
+        await Flock.acquire(${JSON.stringify(key)}, { dir: ${JSON.stringify(dir)} })
+        console.log("held")
+        setInterval(() => {}, 1000)`
+      const child = Bun.spawn([process.execPath, "-e", code], { stdout: "pipe" })
+      await child.stdout.getReader().read()
+      child.kill("SIGKILL")
+      await child.exited
+      return path.join(dir, Hash.fast(key) + ".lock")
+    })
+
+  const written = (lockDir: string, change: Record<string, unknown> = {}) =>
+    Effect.promise(async () => {
+      const meta = path.join(lockDir, "meta.json")
+      const value = { ...JSON.parse(await fs.readFile(meta, "utf8")), ...change }
+      await fs.writeFile(meta, JSON.stringify(value))
+      return meta
+    })
+
+  system("goes to the next one at once, in both lock modules", () =>
+    withLocks((flock, root) =>
+      Effect.gen(function* () {
+        const dir = path.join(root, "locks")
+        yield* killed(dir)
+        expect(yield* flock.held(key, dir)).toBe(false)
+        yield* Effect.scoped(flock.acquire(key, dir, { timeoutMs: 5_000 }))
+        yield* killed(dir)
+        yield* Effect.promise(() => Flock.withLock(key, async () => {}, { dir, timeoutMs: 5_000 }))
+        expect(yield* Effect.promise(() => listing(dir))).toEqual([])
+      }),
+    ),
+  )
+
+  system("keeps its time where the holder's end can't be told", () =>
+    withLocks((flock, root) =>
+      Effect.gen(function* () {
+        const dir = path.join(root, "locks")
+        const lockDir = yield* killed(dir)
+        const left = yield* Effect.promise(() => fs.readFile(path.join(lockDir, "meta.json"), "utf8"))
+        const own = yield* Effect.promise(() => LockOwner.self())
+        const cases: Record<string, Record<string, unknown>> = {
+          "a release that named no space": { space: undefined },
+          "a container with the same host name": { space: `${own.space} other` },
+          "another computer": { hostname: "elsewhere" },
+          "this process, which let go of it": { pid: process.pid, started: own.started },
+          "a living process that named no start": { pid: process.pid, started: undefined },
+        }
+        for (const [name, change] of Object.entries(cases)) {
+          const meta = yield* written(lockDir, change)
+          expect({ name, dead: yield* Effect.promise(() => LockOwner.dead(meta)) }).toEqual({ name, dead: false })
+          expect({ name, held: yield* flock.held(key, dir) }).toEqual({ name, held: true })
+          yield* Effect.promise(() => fs.writeFile(meta, left))
+        }
+        // Its number went to a later process.
+        const meta = yield* written(lockDir, { pid: process.pid })
+        expect(yield* Effect.promise(() => LockOwner.dead(meta))).toBe(true)
+      }),
+    ),
+  )
+
+  system("is the next holder's when it changed hands while its holder was looked for", () =>
+    withLocks((flock, root) =>
+      Effect.gen(function* () {
+        const dir = path.join(root, "locks")
+        const lockDir = yield* killed(dir)
+        const meta = path.join(lockDir, "meta.json")
+        const next = JSON.stringify({ ...(yield* Effect.promise(() => LockOwner.self())), token: "next" })
+        const kill = process.kill.bind(process)
+        // The holder lets go and ends, and the next one takes the lock, right after its first reading.
+        spyOn(process, "kill").mockImplementation((pid, signal) => {
+          writeFileSync(meta, next)
+          return kill(pid, signal)
+        })
+        expect(yield* Effect.promise(() => LockOwner.dead(meta))).toBe(false)
+        expect(yield* flock.held(key, dir)).toBe(true)
       }),
     ),
   )

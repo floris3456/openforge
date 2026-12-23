@@ -59,9 +59,14 @@ export function contenderPool(timing: EnsureTiming) {
   let failure: Error | undefined
   let spawnDelay = timing.spawnDelay
   let lastSpawn = 0
+  const finished = () => [...contenders].filter(contenderFinished)
+  const firstFailure = () =>
+    (failure ??= finished()
+      .map(contenderFailure)
+      .find((error) => error !== undefined))
   return {
-    /** The first startup failure seen since the last eviction. */
-    failure: () => failure,
+    /** The first startup failure since the last eviction, of an attempt not collected yet too. */
+    failure: firstFailure,
     /** A registered service answered, so the next attempt waits the base delay again. */
     serviceAnswered() {
       spawnDelay = timing.spawnDelay
@@ -86,11 +91,10 @@ export function contenderPool(timing: EnsureTiming) {
     },
     /** Collect finished attempts. Returns the startup failure once no attempt is left alive. */
     reap() {
-      const finished = [...contenders].filter(contenderFinished)
-      failure ??= finished.map(contenderFailure).find((error) => error !== undefined)
-      if (finished.some((item) => item.child.exitCode === 0))
-        spawnDelay = Math.min(spawnDelay * 2, timing.maxSpawnDelay)
-      finished.forEach((item) => contenders.delete(item))
+      const ended = finished()
+      firstFailure()
+      if (ended.some((item) => item.child.exitCode === 0)) spawnDelay = Math.min(spawnDelay * 2, timing.maxSpawnDelay)
+      ended.forEach((item) => contenders.delete(item))
       return contenders.size === 0 ? failure : undefined
     },
     /**
@@ -107,7 +111,9 @@ export function contenderPool(timing: EnsureTiming) {
       contenders.add(contender)
       lastSpawn = Date.now()
     },
+    /** Stops collecting the attempts' stderr; a failure among them stays known with its reason. */
     releaseAll() {
+      firstFailure()
       contenders.forEach((contender) => contender.release())
     },
   }

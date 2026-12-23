@@ -1,11 +1,13 @@
 import { NodeFileSystem } from "@effect/platform-node"
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { Effect } from "effect"
 import { rm } from "node:fs/promises"
 import { Service as EffectService } from "../src/effect/service"
 import { Service as PromiseService } from "../src/promise/service"
 import { serviceFixture } from "./fixture/service-fixture"
-import { accelerate } from "./fixture/service-timing"
+import { accelerate, serviceTestLimit } from "./fixture/service-timing"
+
+setDefaultTimeout(serviceTestLimit)
 
 // The environment a client starts the background service with: the user's, without what belongs to that one client,
 // and the running service's own when the client replaces it.

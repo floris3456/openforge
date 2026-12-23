@@ -78,7 +78,8 @@ import { DialogGoUpsell } from "../../component/dialog-go-upsell"
 import { UsageLimitNotice, useLimitNotice, useUsageAlerts } from "../../component/usage"
 import { useStorage } from "../../context/storage"
 import { Composer } from "./composer"
-import { compactionLine } from "../../pacer/format"
+import { compacting, compactionDone, compactionNumbers, compactionRunning } from "../../pacer/compaction"
+import { runTime } from "../../component/run-timer"
 import { usePacerSession } from "../../pacer/jump"
 import { usePacer } from "../../context/pacer"
 import { webTool, webToolJobRunning, webToolProvider, webToolSubject, webToolTitle } from "../../pacer/web-tools"
@@ -121,6 +122,7 @@ import {
   type PartRef,
   type SessionRow,
 } from "./rows"
+import { useStepMessage } from "./thoughts"
 import { createTranscriptBound, rowBoundaryAt } from "./window"
 import { switchLabel } from "../../util/model"
 import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
@@ -346,6 +348,7 @@ export function Session(props: {
     () => pinAbove(),
   )
   const anchors = createTimelineAnchors()
+  const stepMessage = useStepMessage(() => route.sessionID)
   const [navigationMessage, setNavigationMessage] = createSignal<string>()
   const [navigationSlack, setNavigationSlack] = createSignal(0)
   const [firstJump, setFirstJump] = createSignal<() => void>()
@@ -353,6 +356,7 @@ export function Session(props: {
   const sessionTabs = useSessionTabs()
   const [awayFromBottom, setAwayFromBottom] = createSignal(false)
   const [latestHovered, setLatestHovered] = createSignal(false)
+  const summarizing = createMemo(() => compacting(messages()))
   let ensureAllRowsPending: (() => void)[] | undefined
   createEffect(() => {
     if (!awayFromBottom()) setLatestHovered(false)
@@ -1840,7 +1844,7 @@ export function Session(props: {
                   {(row, index) => (
                     <SessionRowView
                       row={row}
-                      message={(messageID) => data.session.message.get(route.sessionID, messageID)}
+                      message={stepMessage}
                       boundaryID={rowBoundaryAt(rows, index() + hidden(), (messageID) =>
                         data.session.message.get(route.sessionID, messageID),
                       )}
@@ -1860,6 +1864,15 @@ export function Session(props: {
               </scrollbox>
             </box>
             <box height={1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
+              {/* openforge: its own line stands at the transcript's end, out of the reader's sight here. */}
+              <Show when={!firstJump() && awayFromBottom() && summarizing()}>
+                {(message) => (
+                  <box onMouseUp={toBottom}>
+                    <CompactionStatus message={message()} width={contentWidth() - 18} />
+                  </box>
+                )}
+              </Show>
+              <box flexGrow={1} />
               <Show when={firstJump()}>
                 <text fg={theme.text.feedback.info.base}>Loading session history…</text>
               </Show>
@@ -2531,52 +2544,44 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
   const links = useSessionLinks()
   const find = useFindHighlight(() => ({ messageID: props.message.id, partID: "message", text: content() }))
   const color = () => (status() === "failed" && !cancelled() ? theme.text.feedback.error.base : theme.text.muted)
-  // Usage of the compaction request itself; the resulting context size only shows on the next assistant step.
-  const usage = () => {
-    if (props.message.status === "running" || !props.message.tokens) return
-    const tokens = props.message.tokens
-    const input = tokens.input + tokens.cache.read + tokens.cache.write
-    const output = tokens.output + tokens.reasoning
-    if (input + output <= 0) return
-    return `${Locale.number(input)} in · ${Locale.number(output)} out`
-  }
-  // A summary whose writer is known names it, on one line with two cells of rule on each side (spec
-  // cliproxypacer-server-summaries, section 3); the usage is then one of its parts.
-  const written = () => {
-    const message = props.message
-    if (message.status !== "completed" || !message.writer) return
-    return compactionLine({ writer: message.writer, model: message.model?.id, usage: usage() }, ctx.width - 6)
-  }
+  const running = () => (props.message.status === "running" ? props.message : undefined)
+  const completed = () => (props.message.status === "completed" ? props.message : undefined)
+  const data = useData()
+  // Memory's start block of the chat after this summary: it comes with the next step, before the next compaction.
+  const memory = createMemo(() => {
+    if (!completed()) return
+    const messages = data.session.message.list(ctx.sessionID)
+    const at = messages.findIndex((message) => message.id === props.message.id)
+    const block = messages
+      .slice(at + 1)
+      .find((message) => message.type === "compaction" || message.metadata?.memory !== undefined)
+    return block?.type === "synthetic" ? block.text : undefined
+  })
+  const done = (message: Extract<SessionMessageInfo, { type: "compaction"; status: "completed" }>) =>
+    compactionDone(
+      message,
+      message.time.completed === undefined ? undefined : runTime(message.time.completed - message.time.created),
+      ctx.width - 8,
+    )
+  // openforge (workspace task g68n6rva4atw): the summary is mostly longer than the screen, and the transcript follows
+  // its end. So what runs, and what came of it, stands below the text; the rule above only opens it.
   return (
     <box>
-      <box flexDirection="row" alignItems="center">
-        <box border={["top"]} borderColor={color()} flexGrow={1} />
-        <box flexDirection="row" gap={1} paddingLeft={1} paddingRight={1}>
-          <Switch>
-            <Match when={status() === "running"}>
-              <Show when={ctx.config.animations ?? true} fallback={<text fg={color()}>⋯</text>}>
-                <spinner frames={SPINNER_FRAMES} interval={80} color={color()} />
-              </Show>
-            </Match>
-            <Match when={status() === "failed" && !cancelled()}>
+      <Show when={status() === "failed" || content()}>
+        <box flexDirection="row" alignItems="center">
+          <box border={["top"]} borderColor={color()} flexGrow={1} />
+          <box flexDirection="row" gap={1} paddingLeft={1} paddingRight={1}>
+            <Show when={status() === "failed" && !cancelled()}>
               <text fg={color()}>✗</text>
-            </Match>
-          </Switch>
-          <text fg={color()} wrapMode={written() ? "none" : undefined}>
-            {written() ??
-              (props.message.status === "completed" && props.message.native?.messages
-                ? "Provider compaction"
-                : "Compaction")}
-          </text>
-          <Show when={cancelled()}>
-            <text fg={color()}>· cancelled</text>
-          </Show>
-          <Show when={!written() && usage()}>
-            <text fg={color()}>· {usage()}</text>
-          </Show>
+            </Show>
+            <text fg={color()}>Compaction</text>
+            <Show when={cancelled()}>
+              <text fg={color()}>· cancelled</text>
+            </Show>
+          </box>
+          <box border={["top"]} borderColor={color()} flexGrow={1} />
         </box>
-        <box border={["top"]} borderColor={color()} flexGrow={1} />
-      </box>
+      </Show>
       <Show when={content()}>
         <box paddingTop={1} paddingLeft={3}>
           <markdown
@@ -2616,6 +2621,60 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
           </For>
         </box>
       </Show>
+      <Show when={running()}>
+        {(message) => (
+          <box flexDirection="row" alignItems="center" paddingTop={content() ? 1 : 0}>
+            <box border={["top"]} borderColor={color()} width={2} flexShrink={0} />
+            <CompactionStatus message={message()} width={ctx.width - 4} />
+            <box border={["top"]} borderColor={color()} flexGrow={1} />
+          </box>
+        )}
+      </Show>
+      <Show when={completed()}>
+        {(message) => (
+          <box paddingTop={content() ? 1 : 0}>
+            <box flexDirection="row" alignItems="center">
+              <box border={["top"]} borderColor={color()} width={2} flexShrink={0} />
+              <text fg={theme.text.base} wrapMode="none" flexShrink={0}>
+                {` ✓ ${done(message())} `}
+              </text>
+              <box border={["top"]} borderColor={color()} flexGrow={1} />
+            </box>
+            <For each={compactionNumbers(message(), memory())}>
+              {(line) => (
+                <text fg={color()} paddingLeft={5}>
+                  {line}
+                </text>
+              )}
+            </For>
+          </box>
+        )}
+      </Show>
+    </box>
+  )
+}
+
+/** A running compaction on one line of at most `width` cells: its time, who writes it, and on which model. */
+function CompactionStatus(props: {
+  message: Extract<SessionMessageInfo, { type: "compaction"; status: "running" }>
+  width: number
+}) {
+  const ctx = use()
+  const theme = useTheme()
+  // Beside the spinner, "Compacting", and a time of up to 7 cells (`59m 59s`), with the spaces around them.
+  const rest = () => compactionRunning(props.message, Math.max(0, props.width - 23))
+  return (
+    <box flexDirection="row" flexShrink={0} paddingLeft={1} paddingRight={1}>
+      <Show when={ctx.config.animations ?? true} fallback={<text fg={theme.text.base}>⋯</text>}>
+        <spinner frames={SPINNER_FRAMES} interval={80} color={theme.text.base} />
+      </Show>
+      <text fg={theme.text.base} flexShrink={0}>
+        {" Compacting "}
+      </text>
+      <run_timer start={props.message.time.created} fg={theme.text.base} />
+      <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
+        {rest()}
+      </text>
     </box>
   )
 }
@@ -3720,6 +3779,11 @@ function Subagent(props: ToolProps) {
     const id = sessionID()
     return id ? data.session.retry(id) : undefined
   })
+  // openforge: nor one that compacts like one that works on.
+  const summarizing = createMemo(() => {
+    const id = sessionID()
+    return id ? data.session.compactingSince(id) : undefined
+  })
   const theme = useTheme()
   const titleColour = useTitleColour()
   const permission = useToolPermission(() => props.part)
@@ -3741,13 +3805,23 @@ function Subagent(props: ToolProps) {
         if (id) navigate({ type: "session", sessionID: id })
       }}
       status={
-        wait() || isBackgroundSubagent(props.metadata, props.part.state.status) ? (
+        wait() || summarizing() || isBackgroundSubagent(props.metadata, props.part.state.status) ? (
           <>
             <Show when={wait()}>
               {(text) => (
                 <text flexShrink={0} fg={theme.text.feedback.warning.base} wrapMode="none">
                   {text()}
                 </text>
+              )}
+            </Show>
+            <Show when={!wait() && summarizing()}>
+              {(start) => (
+                <box flexDirection="row" flexShrink={0}>
+                  <text fg={theme.text.muted} wrapMode="none">
+                    {"compacting "}
+                  </text>
+                  <run_timer start={start()} fg={theme.text.muted} />
+                </box>
               )}
             </Show>
             <Show when={isBackgroundSubagent(props.metadata, props.part.state.status)}>

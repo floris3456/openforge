@@ -1,3 +1,4 @@
+import { OpenWrites } from "./util/open-writes"
 import { readJson, writeJsonAtomic } from "./util/persistence"
 import { isRecord } from "./util/record"
 import { safeWatch } from "./util/watch"
@@ -132,14 +133,16 @@ export function createModelPreferenceRepository(filePath: string) {
       .catch(() => decodeModelPreference(undefined))
 
   function update(change: (current: ModelPreference) => Partial<ModelPreference>) {
-    const result = pending.then(() =>
-      Flock.withLock(
-        filePath,
-        async () => {
-          const current = await read()
-          await writeJsonAtomic(filePath, { ...current, ...patch(change(preference(current))) })
-        },
-        { dir: path.join(path.dirname(filePath), "locks") },
+    const result = OpenWrites.track(
+      pending.then(() =>
+        Flock.withLock(
+          filePath,
+          async () => {
+            const current = await read()
+            await writeJsonAtomic(filePath, { ...current, ...patch(change(preference(current))) })
+          },
+          { dir: path.join(path.dirname(filePath), "locks") },
+        ),
       ),
     )
     pending = result.then(

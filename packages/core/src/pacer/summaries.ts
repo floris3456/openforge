@@ -1,16 +1,28 @@
 export * as PacerSummaries from "./summaries.js"
 
-import { ai, AIError, AssistantMessage, LanguageModel, type LLMRequest, type Message } from "@opencode/ai/effect"
+import {
+  ai,
+  AIError,
+  AssistantMessage,
+  LanguageModel,
+  type LLMRequest,
+  type Message,
+  type Usage,
+} from "@opencode/ai/effect"
 import { AnthropicMessages, OpenAICompatibleResponses, StartBinding } from "@opencode/ai/protocols"
 import type { CompactionRequest, HttpMiddleware } from "@opencode/ai/route"
 import type { SessionID } from "@opencode/schema/session-id"
+import type { SessionMessage } from "@opencode/schema/session-message"
+import { EarlierMessages } from "@opencode/util/earlier-messages"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Option, Result, Schema } from "effect"
+import { Token } from "../util/token.js"
 import { PacerEndpoint } from "./endpoint.js"
 import { PacerHttp } from "./http.js"
 import { PacerModels } from "./models.js"
 import { PacerSessionID } from "./session-id.js"
 import { PacerStatus } from "./status.js"
+import { PacerSummaryStream } from "./summary-stream.js"
 import { PacerWire } from "./wire.js"
 
 // CLIProxyPacer writes the summaries (spec cliproxypacer-server-summaries): who writes the summary of a compaction of a
@@ -112,6 +124,12 @@ export interface Header {
   readonly writer?: string
   /** How many of the user's own earlier messages CPP kept after it (`compaction.user_messages`). */
   readonly userMessages?: number
+  /** The sizes of what it answered, from its events alone; the names of those that are estimates. */
+  readonly tokens?: {
+    readonly summary: number
+    readonly added: number
+    readonly estimated?: ReadonlyArray<string>
+  }
 }
 
 /**
@@ -157,6 +175,46 @@ export function summaryOf(replacement: ReadonlyArray<Message>): string | undefin
   return undefined
 }
 
+/** The sizes CPP gives with a summary it streamed, beside the `usage` of the request that wrote it. */
+export function sizeFrom(tokens: NonNullable<Header["tokens"]>, usage: Usage | undefined) {
+  const names = ["summary", "added"] as const
+  return {
+    ...(usage?.outputTokens ? { output: usage.outputTokens } : {}),
+    summary: tokens.summary,
+    added: tokens.added,
+    estimated: names.filter((name) => tokens.estimated?.includes(name)),
+  } satisfies SessionMessage.CompactionSize
+}
+
+/**
+ * How large a summary is, from the `usage` of the request that wrote it; undefined without its output. Beside the text
+ * the model wrote, `summary` can hold the list of earlier user messages CPP adds, which no provider counts: sized at
+ * the bytes a token had in the model's own text, as CPP does. `thought`: the model thought. Where the provider doesn't
+ * say how much of the output that was, the text is estimated too.
+ */
+export function sizeOf(
+  summary: string,
+  usage: Usage | undefined,
+  thought = usage?.reasoningTokens === undefined,
+): SessionMessage.CompactionSize | undefined {
+  const output = usage?.outputTokens
+  if (usage === undefined || !output) return undefined
+  const bytes = (text: string) => new TextEncoder().encode(text).byteLength
+  const written = EarlierMessages.split(summary)?.summary ?? summary
+  const estimated = usage.reasoningTokens === undefined && thought
+  const tokens = estimated ? Math.min(output, Token.estimate(written)) : usage.visibleOutputTokens
+  const added = tokens > 0 ? Math.round((bytes(summary) - bytes(written)) / (bytes(written) / tokens)) : 0
+  return {
+    output,
+    summary: tokens,
+    added,
+    estimated: [...(estimated ? ["summary" as const] : []), ...(added > 0 ? ["added" as const] : [])],
+  }
+}
+
+const rootCause = (error: unknown): unknown =>
+  error instanceof AIError && "cause" in error.reason ? rootCause(error.reason.cause) : error
+
 /** What went wrong with CPP's summary: its request's failure, or a `timeout` or `unreadable` answer. */
 export type Failure = AIError | "timeout" | "unreadable"
 
@@ -165,22 +223,43 @@ export function fallback(failure: Failure | unknown) {
   if (failure === "timeout") return "no answer in 4 minutes"
   if (failure === "unreadable") return "no readable summary"
   if (!(failure instanceof AIError)) return "it failed"
+  if (rootCause(failure) instanceof PacerSummaryStream.Cut) return "its answer broke off"
   const reason = failure.reason
   if (reason._tag === "InvalidProviderOutput") return "no readable summary"
   if (reason.http?.status !== undefined && (reason.http.status < 200 || reason.http.status >= 300))
-    return `it answered ${reason.http.status}`
+    return `it answered ${PacerSummaryStream.status(reason.http.status)}`
   if (reason._tag === "Transport") return "it could not be reached"
   return "it failed"
 }
 
 /**
- * HTTP middleware around `inner` that hands `seen` the answer's `X-Pacer-Compaction`, read from the provider's own
- * answer, not one a hook rewrote; the request and its body stay as they are.
+ * HTTP middleware around `inner` that asks for the summary as events while it is written (`PacerSummaryStream`), tells
+ * `on` of each, and hands `seen` the answer's `X-Pacer-Compaction`, or what the events said in its place, read from the
+ * provider's own answer, not one a hook rewrote. The request's body stays as it is.
  */
-export function capture(inner: HttpMiddleware | undefined, seen: (value: string | undefined) => void): HttpMiddleware {
+export function capture(
+  inner: HttpMiddleware | undefined,
+  seen: (header: Header | undefined) => void,
+  on: (event: PacerSummaryStream.Started | PacerSummaryStream.Delta) => Effect.Effect<unknown>,
+): HttpMiddleware {
   return (request, handler) => {
-    const read: typeof handler = (sent) =>
-      handler(sent).pipe(Effect.tap((response) => Effect.sync(() => seen(response.headers["x-pacer-compaction"]))))
+    const read: typeof handler = (sent) => {
+      let streamed: Header | undefined
+      return PacerSummaryStream.send(handler, (event) => {
+        if (event.type !== "compaction.completed") return on(event)
+        const { model, writer, cold, user_messages: userMessages, tokens } = event.compaction
+        streamed = {
+          cold: cold === true,
+          ...(model ? { model } : {}),
+          ...(writer ? { writer } : {}),
+          ...(userMessages !== undefined ? { userMessages } : {}),
+          ...(tokens ? { tokens } : {}),
+        }
+        return Effect.void
+      })(sent).pipe(
+        Effect.tap((response) => Effect.sync(() => seen(streamed ?? header(response.headers["x-pacer-compaction"])))),
+      )
+    }
     return inner ? inner(request, read) : read(request)
   }
 }

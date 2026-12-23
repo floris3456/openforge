@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { mkdtemp, rename, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { waitForExit } from "./service-timing"
@@ -118,6 +118,13 @@ export async function serviceFixture() {
     async waitForFile(file = registration) {
       while (!(await Bun.file(file).exists())) await Bun.sleep(5)
     },
+    /** Has the registered service count as running for long, not as starting: a client goes by its registration's time. */
+    async age() {
+      const past = new Date(Date.now() - 600_000)
+      await utimes(registration, past, past)
+    },
+    /** What the clients wrote about the services they stopped. */
+    record: () => Bun.file(join(directory, "service-record.log")).text(),
     async [Symbol.asyncDispose]() {
       // Every service it started, tracked or not: detached contenders that never registered, and services a test
       // started through `ensure` and failed before tracking.

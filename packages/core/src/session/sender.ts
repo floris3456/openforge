@@ -127,11 +127,11 @@ export const list = (
   messages: LLMRequest["messages"],
   stored: ReadonlyArray<SessionMessage.Info>,
 ): ReadonlyArray<string> => {
-  const known = new Map(stored.map((message) => [String(message.id), message]))
+  const byID = new Map(stored.map((message) => [String(message.id), message]))
   const senders = new Map<string, Mark>()
   for (const message of messages) {
     if (message.role !== "user") continue
-    const own = message.id === undefined ? undefined : sent(known.get(message.id))
+    const own = message.id === undefined ? undefined : sent(byID.get(message.id))
     for (const part of message.content) {
       if (part.type !== "text" || part.text.trim() === "") continue
       const sender = own?.text === part.text ? own.sender : "unknown"
@@ -147,7 +147,9 @@ export const list = (
 }
 
 /** What a stored message's sender sent, as a request holds it; none for one nobody sent, such as a checkpoint. */
-const sent = (message: SessionMessage.Info | undefined): { readonly text: string; readonly sender: Mark } | undefined => {
+const sent = (
+  message: SessionMessage.Info | undefined,
+): { readonly text: string; readonly sender: Mark } | undefined => {
   if (message?.type !== "user" && message?.type !== "synthetic") return undefined
   const sender = senderOf({ type: message.type, sender: message.metadata?.[KEY] ?? null })
   if (message.type === "synthetic")

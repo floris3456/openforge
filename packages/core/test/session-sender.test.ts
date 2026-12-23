@@ -83,18 +83,20 @@ describe("SessionSender.list", () => {
   const print = (text: string) => createHash("sha256").update(text, "utf8").digest("hex").slice(0, 16)
 
   test("names each text of the request by the first 16 digits of its SHA-256", () => {
-    expect(list([sent("1", "go on", "person"), sent("2", "a report", "agent"), sent("3", "nightly", "script")])).toEqual(
-      ["person:b5013eb1c1b2db1f", `agent:${print("a report")}`, `script:${print("nightly")}`],
-    )
+    expect(
+      list([sent("1", "go on", "person"), sent("2", "a report", "agent"), sent("3", "nightly", "script")]),
+    ).toEqual(["person:b5013eb1c1b2db1f", `agent:${print("a report")}`, `script:${print("nightly")}`])
     expect(list([sent("1", "Größe 👍", "person")])).toEqual([`person:${print("Größe 👍")}`])
   })
 
   test("a message without a mark, or with one nobody knows, is unknown; openforge's own is an agent's", () => {
-    expect(list([sent("1", "older client"), sent("2", "newer client", "robot"), injected("3", "a job ended")])).toEqual([
-      `unknown:${print("older client")}`,
-      `unknown:${print("newer client")}`,
-      `agent:${print("<system-reminder>\na job ended\n</system-reminder>")}`,
-    ])
+    expect(list([sent("1", "older client"), sent("2", "newer client", "robot"), injected("3", "a job ended")])).toEqual(
+      [
+        `unknown:${print("older client")}`,
+        `unknown:${print("newer client")}`,
+        `agent:${print("<system-reminder>\na job ended\n</system-reminder>")}`,
+      ],
+    )
   })
 
   test("a person's are only the words he sent: no text made for him, nor what came with it", () => {
@@ -122,9 +124,7 @@ describe("SessionSender.list", () => {
     )
     expect(texts).toHaveLength(5)
     expect(texts[3]).toBe("see <paste>log line</paste>")
-    expect(list(stored)).toEqual(
-      texts.map((text, index) => `${index === 3 ? "person" : "unknown"}:${print(text)}`),
-    )
+    expect(list(stored)).toEqual(texts.map((text, index) => `${index === 3 ? "person" : "unknown"}:${print(text)}`))
   })
 
   test("a text of two senders is unknown, wherever the two stand; one sent twice by one sender is his once", () => {

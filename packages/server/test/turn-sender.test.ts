@@ -514,29 +514,32 @@ live("the same words from a person and an agent are nobody's", async (_, s) => {
   ])
 })
 
-live("a compaction in the middle: the summary's request and the steps after it list what they hold", async (test, s) => {
-  const session = await s.chat()
-  await s.post(session, "prompt", { text: "[plain] before", sender: "person" })
-  await s.idle(session)
-  await s.post(session, "prompt", { text: "[plain] a report", sender: "agent" })
-  await s.idle(session)
-  await s.post(session, "compact", {})
-  await s.idle(session)
-  const summary = test.seen.find((item) => item.session === session && item.kind === "compaction")
-  expect(summary?.sender).toBeNull()
-  expect(summary?.told.slice(0, 2)).toEqual([
-    ["[plain] before", "person"],
-    ["[plain] a report", "agent"],
-  ])
-  await s.post(session, "prompt", { text: "[plain] after", sender: "person" })
-  await s.idle(session)
-  await s.post(session, "prompt", { text: "[plain] another report", sender: "agent" })
-  await s.idle(session)
-  const last = s.told(session).at(-1)!
-  expect(last[0]?.[0]).toContain("<conversation-checkpoint>")
-  expect(last.map((item) => item[1])).toEqual(["unknown", "person", "agent"])
-  expect(s.senders(session).slice(-2)).toEqual(["person", "agent"])
-})
+live(
+  "a compaction in the middle: the summary's request and the steps after it list what they hold",
+  async (test, s) => {
+    const session = await s.chat()
+    await s.post(session, "prompt", { text: "[plain] before", sender: "person" })
+    await s.idle(session)
+    await s.post(session, "prompt", { text: "[plain] a report", sender: "agent" })
+    await s.idle(session)
+    await s.post(session, "compact", {})
+    await s.idle(session)
+    const summary = test.seen.find((item) => item.session === session && item.kind === "compaction")
+    expect(summary?.sender).toBeNull()
+    expect(summary?.told.slice(0, 2)).toEqual([
+      ["[plain] before", "person"],
+      ["[plain] a report", "agent"],
+    ])
+    await s.post(session, "prompt", { text: "[plain] after", sender: "person" })
+    await s.idle(session)
+    await s.post(session, "prompt", { text: "[plain] another report", sender: "agent" })
+    await s.idle(session)
+    const last = s.told(session).at(-1)!
+    expect(last[0]?.[0]).toContain("<conversation-checkpoint>")
+    expect(last.map((item) => item[1])).toEqual(["unknown", "person", "agent"])
+    expect(s.senders(session).slice(-2)).toEqual(["person", "agent"])
+  },
+)
 
 live("a person's command starts his turn, but its text is not his words", async (_, s) => {
   const session = await s.chat()
@@ -546,7 +549,12 @@ live("a person's command starts his turn, but its text is not his words", async 
   await s.send("POST", `/api/experimental/session/${session}/leave?sender=person`)
   await s.idle(session)
   expect(s.senders(session)).toEqual(["person", "person"])
-  expect(s.told(session).at(-1)?.map((item) => item[1])).toEqual(["unknown", "unknown"])
+  expect(
+    s
+      .told(session)
+      .at(-1)
+      ?.map((item) => item[1]),
+  ).toEqual(["unknown", "unknown"])
 })
 
 live("titles list nothing", async (test, s) => {

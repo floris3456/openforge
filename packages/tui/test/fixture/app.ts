@@ -5,6 +5,8 @@ import { Global } from "@opencode/util/global"
 // Loaded with the test file: the whole app takes 20 s on a busy machine, which the file's first test paid of its 30.
 import { run, type TuiInput } from "../../src/app"
 import type { Config } from "../../src/config"
+// The app itself loads its built-in plugins once it runs: up to 16 s of a first test there.
+import "../../src/plugin/builtins"
 import { tmpdir } from "./fixture"
 import { createEventStream, createFetch, type FetchHandler } from "./tui-client"
 

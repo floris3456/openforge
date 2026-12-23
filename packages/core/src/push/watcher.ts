@@ -1,6 +1,6 @@
 export * as PushWatcher from "./watcher.js"
 
-import { Effect, Layer, Option, Schema, Stream } from "effect"
+import { absurd, Effect, Layer, Option, Schema, Stream } from "effect"
 import { Form } from "@opencode/schema/form"
 import { Permission } from "@opencode/schema/permission"
 import { SessionError } from "@opencode/schema/session-error"
@@ -34,9 +34,6 @@ const layer = Layer.effectDiscard(
     const list = yield* PushList.Service
     const sender = yield* PushSender.Service
     const stepped = new Set<Session.ID>()
-    // Permission requests each session is waiting on. An interrupted request gets no reply, so the end of the
-    // session's execution clears its notification instead.
-    const asking = new Map<Session.ID, Set<string>>()
 
     const topLevel = Effect.fn("PushWatcher.topLevel")(function* (sessionID: Session.ID) {
       let session = yield* sessions.get(sessionID)
@@ -157,7 +154,6 @@ const layer = Layer.effectDiscard(
     const permission = Effect.fn("PushWatcher.permission")(function* (request: Permission.Request, time: number) {
       if (!(yield* list.hasDevices())) return
       const session = yield* topLevel(request.sessionID)
-      asking.set(request.sessionID, (asking.get(request.sessionID) ?? new Set()).add(request.id))
       yield* sender.send({
         id: request.id,
         type: "permission",
@@ -181,83 +177,74 @@ const layer = Layer.effectDiscard(
       })
     })
 
-    yield* bus.subscribe([Form.Event.Created, Permission.Event.Asked]).pipe(
-      Stream.runForEach((event) => {
-        const notify =
-          event.type === "form.created"
-            ? question(event.data.form, event.created)
-            : permission(event.data, event.created)
-        return notify.pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to notify phones" }))
-      }),
-      Effect.forkScoped({ startImmediately: true }),
-    )
-
-    // An answer on any client makes the notification stale, and so does a new prompt or a view for a finished turn.
-    // A deleted session has nothing left to open, and an archived one has been dealt with.
+    // One subscription, handled one event after the other: a notification is asked for before what clears it.
     yield* bus
       .subscribe([
-        Permission.Event.Replied,
+        Form.Event.Created,
         Form.Event.Replied,
         Form.Event.Cancelled,
+        Permission.Event.Asked,
+        Permission.Event.Replied,
+        Permission.Event.Cancelled,
         SessionEvent.InboxEnqueued,
         SessionEvent.Viewed,
         SessionEvent.Deleted,
         SessionEvent.Archived,
-      ])
-      .pipe(
-        Stream.runForEach((event) => {
-          if (event.type === "session.archived") return sender.clearSession(event.data.sessionID, event.created)
-          if (event.type === "session.deleted") {
-            stepped.delete(event.data.sessionID)
-            asking.delete(event.data.sessionID)
-            return sender.clearSession(event.data.sessionID, event.created)
-          }
-          if (event.type === "permission.replied") {
-            asking.get(event.data.sessionID)?.delete(event.data.requestID)
-            return sender.clear([event.data.requestID], event.created)
-          }
-          if (event.type === "session.viewed") {
-            if (event.created - event.data.idle < viewedAfter) return Effect.void
-            return sender.clear([event.data.sessionID], event.created)
-          }
-          if (event.type !== "session.inbox.enqueued") return sender.clear([event.data.id], event.created)
-          if (event.data.item.type !== "user") return Effect.void
-          return sender.clear([event.data.sessionID], event.created)
-        }),
-        Effect.forkScoped({ startImmediately: true }),
-      )
-
-    // A busy period without a model step (a move, a revert, a manual compaction) is not a finished turn.
-    yield* bus
-      .subscribe([
         SessionEvent.Step.Started,
         SessionEvent.Execution.Succeeded,
         SessionEvent.Execution.Failed,
         SessionEvent.Execution.Interrupted,
       ])
       .pipe(
-        Stream.runForEach((event) => {
-          const sessionID = event.data.sessionID
-          if (event.type === "session.step.started") {
-            stepped.add(sessionID)
-            return Effect.void
-          }
-          const ran = stepped.delete(sessionID)
-          const unanswered = Array.from(asking.get(sessionID) ?? [])
-          asking.delete(sessionID)
-          if (event.type === "session.execution.interrupted") return sender.clear(unanswered, event.created)
-          if (event.type === "session.execution.succeeded" && !ran) return sender.clear(unanswered, event.created)
-          const outcome = event.type === "session.execution.succeeded" ? "succeeded" : "failed"
-          const error = event.type === "session.execution.failed" ? event.data.error : undefined
-          return sender
-            .clear(unanswered, event.created)
-            .pipe(
-              Effect.andThen(
-                finished(sessionID, outcome, ran, event.created, SessionMessage.ID.fromEvent(event.id), error),
-              ),
-              Effect.ignoreCause({ log: "Warn", message: "Failed to notify phones" }),
-            )
-        }),
+        Stream.runForEach((event) =>
+          Effect.suspend(() => {
+            switch (event.type) {
+              case "form.created":
+                return question(event.data.form, event.created)
+              case "permission.asked":
+                return permission(event.data, event.created)
+              // An answer on any client makes the notification stale, and so does the end of what asked, and a new
+              // prompt or a view for a finished turn.
+              case "form.replied":
+              case "form.cancelled":
+                return sender.clear([event.data.id], event.created)
+              case "permission.replied":
+              case "permission.cancelled":
+                return sender.clear([event.data.requestID], event.created)
+              case "session.inbox.enqueued":
+                if (event.data.item.type !== "user") return Effect.void
+                return sender.clear([event.data.sessionID], event.created)
+              case "session.viewed":
+                if (event.created - event.data.idle < viewedAfter) return Effect.void
+                return sender.clear([event.data.sessionID], event.created)
+              // A deleted session has nothing left to open, and an archived one has been dealt with.
+              case "session.deleted":
+                stepped.delete(event.data.sessionID)
+                return sender.clearSession(event.data.sessionID, event.created)
+              case "session.archived":
+                return sender.clearSession(event.data.sessionID, event.created)
+              case "session.step.started":
+                stepped.add(event.data.sessionID)
+                return Effect.void
+              case "session.execution.interrupted":
+                stepped.delete(event.data.sessionID)
+                return Effect.void
+              case "session.execution.succeeded": {
+                const { sessionID } = event.data
+                // A busy period without a model step (a move, a revert, a manual compaction) is not a finished turn.
+                if (!stepped.delete(sessionID)) return Effect.void
+                return finished(sessionID, "succeeded", true, event.created, SessionMessage.ID.fromEvent(event.id))
+              }
+              case "session.execution.failed": {
+                const { sessionID, error } = event.data
+                const ran = stepped.delete(sessionID)
+                return finished(sessionID, "failed", ran, event.created, SessionMessage.ID.fromEvent(event.id), error)
+              }
+              default:
+                return absurd<Effect.Effect<void>>(event)
+            }
+          }).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to notify phones" })),
+        ),
         Effect.forkScoped({ startImmediately: true }),
       )
   }),

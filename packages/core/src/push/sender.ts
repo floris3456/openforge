@@ -1,10 +1,11 @@
 export * as PushSender from "./sender.js"
 
-import { Context, Effect, Layer, Option, Schema, Scope } from "effect"
+import { Context, Effect, Layer, Option, Schema, Scope, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import type { Push } from "@opencode/schema/push"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
+import { KeyedMutex } from "../effect/keyed-mutex.js"
 import { KV } from "../kv.js"
 import { PushCrypto } from "./crypto.js"
 import { PushList } from "./list.js"
@@ -78,6 +79,7 @@ export interface Notification {
   readonly attention: boolean
 }
 
+/** What is asked of one notification reaches a phone in the order it was asked for. */
 export interface Interface {
   /** Sends to every phone that wants it, in the background. */
   readonly send: (notification: Notification) => Effect.Effect<void>
@@ -229,6 +231,23 @@ const layer = Layer.effect(
           Effect.orElseSucceed(() => undefined),
         )
 
+    // Sends and clears are worked out one after the other, as they were asked for: a clear finds what the send before it
+    // recorded. The relays are no part of that turn, only of the one a phone has for each notification, so that a clear
+    // follows a send still being tried again and a slow relay holds up nothing else.
+    const turn = Semaphore.makeUnsafe(1)
+    const turns = KeyedMutex.makeUnsafe<string>()
+    const inTurn = (work: Effect.Effect<void>) =>
+      turn.withPermit(work).pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.asVoid)
+    const queue = (device: PushList.Stored, id: string, text: string, silent: boolean) =>
+      push(device, text, silent).pipe(
+        Effect.ignoreCause({
+          log: "Warn",
+          message: silent ? "Failed to clear a push notification" : "Failed to send a push notification",
+        }),
+        turns.withLock(`${device.id} ${id}`),
+        Effect.forkIn(scope, { startImmediately: true }),
+      )
+
     const push = Effect.fn("PushSender.push")(function* (device: PushList.Stored, text: string, silent: boolean) {
       const box = PushCrypto.seal(device.secret, device.id, text)
       for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -263,14 +282,9 @@ const layer = Layer.effect(
         sessionID: notification.sessionID,
         devices: Array.from(new Set([...(previous?.devices ?? []), ...devices.map((device) => device.id)])),
       })
-      yield* Effect.forEach(
-        devices,
-        (device) =>
-          push(device, message(notification), false).pipe(
-            Effect.ignoreCause({ log: "Warn", message: "Failed to send a push notification" }),
-          ),
-        { concurrency: "unbounded", discard: true },
-      )
+      yield* Effect.forEach(devices, (device) => queue(device, notification.id, message(notification), false), {
+        discard: true,
+      })
     })
 
     const clear = Effect.fn("PushSender.clear")(function* (ids: ReadonlyArray<string>, time: number) {
@@ -285,10 +299,12 @@ const layer = Layer.effect(
         cleared.flatMap((item) =>
           targets.devices
             .filter((device) => item.devices.includes(device.id))
-            .map((device) => push(device, JSON.stringify({ v: 1, type: "clear", ids: [item.id], time }), true)),
+            .map((device) =>
+              queue(device, item.id, JSON.stringify({ v: 1, type: "clear", ids: [item.id], time }), true),
+            ),
         ),
-        Effect.ignoreCause({ log: "Warn", message: "Failed to clear a push notification" }),
-        { concurrency: "unbounded", discard: true },
+        (pushed) => pushed,
+        { discard: true },
       )
     })
 
@@ -308,9 +324,9 @@ const layer = Layer.effect(
     })
 
     return Service.of({
-      send: (notification) => deliver(notification).pipe(Effect.forkIn(scope), Effect.asVoid),
-      clear: (ids, time) => clear(ids, time).pipe(Effect.forkIn(scope), Effect.asVoid),
-      clearSession: (sessionID, time) => clearSession(sessionID, time).pipe(Effect.forkIn(scope), Effect.asVoid),
+      send: (notification) => inTurn(deliver(notification)),
+      clear: (ids, time) => inTurn(clear(ids, time)),
+      clearSession: (sessionID, time) => inTurn(clearSession(sessionID, time)),
     })
   }),
 )

@@ -29,6 +29,8 @@ import { PacerSessionID } from "./session-id.js"
 // its news with its rule news, so that CPP checks each item against the board as it is when it goes in, and puts them in
 // at the chat's end, as rule news goes in; the step under way finishes first. Its task answers meanwhile tell what is
 // still untold. A run that ends with the chat still marked wakes it as an idle chat is woken (`Interface.take`).
+// An idle chat whose news CPP keeps back when it is named (its hour's wakes spent, or its parent without a place for it)
+// is marked too: its next turn's first step takes them in, whatever starts it.
 //
 // Rule news (workspace spec `docs/specs/standing-rules.md`, section 3: a new, changed or ended rule) never wakes a
 // chat. CPP names a chat with rule news on the stream as `rules`, never in its pending list; the install that holds the
@@ -137,8 +139,8 @@ export interface Interface {
    */
   readonly hold: (sessionID: SessionID) => Effect.Effect<void>
   /**
-   * The connection's: CPP named a chat at work with news that wakes it, from a CPP with `memory.news_steps`. Nothing is
-   * claimed now; its next step takes the news in with its rule news ({@link Interface.between}).
+   * The connection's: CPP named a chat with news that can't wake it now (it is at work, or CPP keeps them back), from a
+   * CPP with `memory.news_steps`. Its next step takes the news in with its rule news ({@link Interface.between}).
    */
   readonly defer: (sessionID: SessionID) => Effect.Effect<void>
   /**

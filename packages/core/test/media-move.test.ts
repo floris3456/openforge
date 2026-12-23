@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { readFile, mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
+import type { Worker } from "node:worker_threads"
 import { asc, sql } from "drizzle-orm"
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
 import { TestClock } from "effect/testing"
@@ -48,6 +49,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { PictureRemoved } from "@opencode/util/picture-removed"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
+import { waitUntil } from "./lib/eventually"
 
 // Pictures in the shapes a database from before files holds them (spec pictures-files): bank originals in `blob`,
 // fitted pictures inline in an assistant row and in a session_part row, a person's file, a queued prompt's file.
@@ -439,16 +441,6 @@ describe("what the model is sent", () => {
 const warmID = Session.ID.make("ses_media_warm")
 const warmPicture = bytes(37, 8_000)
 
-/** Polls in real time until `check` holds, while the keeper works on its own fiber. */
-const until = (check: Effect.Effect<boolean>) =>
-  Effect.gen(function* () {
-    const deadline = performance.now() + 10_000
-    while (!(yield* check)) {
-      if (performance.now() > deadline) return yield* Effect.die(new Error("it never happened within 10s"))
-      yield* TestClock.withLive(Effect.sleep("10 millis"))
-    }
-  })
-
 describe("MediaKeeper", () => {
   it.effect(
     "removes the pictures of a chat untouched for 30 days at open, of the next one when it turns 30 days old, and moves the rest once",
@@ -523,7 +515,7 @@ describe("MediaKeeper", () => {
               )
 
           const running = yield* keeper.run.pipe(Effect.forkChild({ startImmediately: true }))
-          yield* until(kv.get(MediaKeeper.MOVED).pipe(Effect.map((value) => value !== undefined)))
+          yield* waitUntil(kv.get(MediaKeeper.MOVED).pipe(Effect.map((value) => value !== undefined)))
 
           // The cold chat: each picture is the placeholder, in the model's view as in its rows.
           expect(yield* cleared(sessionID)).toBe(true)
@@ -582,11 +574,11 @@ describe("MediaKeeper", () => {
 
           // A day later the warm chat turns 30 days old, and the timer set for that moment removes its pictures too.
           yield* TestClock.adjust(DAY + 1)
-          yield* until(cleared(warmID))
+          yield* waitUntil(cleared(warmID))
           expect(yield* store.messages({ sessionID: warmID, order: "asc" })).toMatchObject([
             { files: [{ data: PictureRemoved.data, mime: "text/plain", name: "w.png" }] },
           ])
-          yield* until(files().pipe(Effect.map((list) => list.length === 0)))
+          yield* waitUntil(files().pipe(Effect.map((list) => list.length === 0)))
           expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
           yield* Fiber.interrupt(running)
 
@@ -599,7 +591,7 @@ describe("MediaKeeper", () => {
             .pipe(Effect.orDie)
           yield* db.delete(MediaClearedTable).run().pipe(Effect.orDie)
           const again = yield* keeper.run.pipe(Effect.forkChild({ startImmediately: true }))
-          yield* until(cleared(sessionID))
+          yield* waitUntil(cleared(sessionID))
           yield* Fiber.interrupt(again)
           expect(
             yield* db
@@ -798,7 +790,7 @@ describe("MediaKeeper", () => {
           seen.add(yield* autocheckpoint)
           yield* Effect.sleep("5 millis")
         }
-        yield* until(autocheckpoint.pipe(Effect.map((value) => value === 1000)))
+        yield* waitUntil(autocheckpoint.pipe(Effect.map((value) => value === 1000)))
         yield* Fiber.interrupt(running)
 
         expect(seen.has(0)).toBe(true)
@@ -887,18 +879,23 @@ describe("MediaWorker", () => {
         Effect.gen(function* () {
           yield* seed()
           const asked = yield* Deferred.make<void>()
-          const closing = yield* Effect.scoped(
+          const seen: { worker?: Worker; ended?: true } = {}
+          yield* Effect.scoped(
             Effect.gen(function* () {
+              const started = (worker: Worker) => (seen.worker = worker)
+              process.once("worker", started)
+              yield* Effect.addFinalizer(() => Effect.sync(() => process.off("worker", started)))
               const worker = yield* MediaWorker.open(
                 { database: file, folder },
                 Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),
               )
               yield* worker.expire(Date.now(), Effect.void).pipe(Effect.forkScoped)
               yield* Deferred.await(asked)
-              return performance.now()
+              seen.worker?.once("exit", () => (seen.ended = true))
             }),
           )
-          expect(performance.now() - closing).toBeLessThan(1000)
+          // A stop goes on without a worker that doesn't end within STOP_MILLIS: that one is still there.
+          expect(seen.ended).toBe(true)
         }),
       ),
     30_000,

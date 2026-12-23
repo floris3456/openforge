@@ -14,7 +14,10 @@ import { it } from "./lib/effect"
 // The process tools an agent's commands get: `pgrep -f` and `pkill -f` don't match the shells that run them. Each
 // command has a deadline of its own, so a wait that finds itself is stopped and fails its test instead of hanging it.
 
-const LIMIT = 5_000
+// Below the 30 s a test gets, so that such a wait still tells of itself. A single `pgrep -f` reads every process of the
+// computer: 0.45 s of processor time beside 1,500. In 40 rounds with six busy loops on the tests' two threads (23 Dec
+// 2026, task g6bva2f743r4) all 320 waits ended by themselves, the longest after 8.8 s, 52 of them after more than 5 s.
+const LIMIT = 20_000
 const posix = Bun.which("pgrep") ? it.live : it.live.skip
 const linux = Bun.which("pgrep") && process.platform === "linux" ? it.live : it.live.skip
 
@@ -112,7 +115,7 @@ describe("a command's process tools", () => {
           const info = yield* shell.create({
             shell: "/bin/sh",
             command: `while pgrep -f "${pattern}"; do sleep 0.05; done; echo done`,
-            timeout: 4 * LIMIT,
+            timeout: LIMIT,
           })
           // Found more than once, and by its own pid alone: the wait goes round while the process runs.
           yield* eventually(() => fs.readFileSync(info.file, "utf8").split("\n").length > 3, "the wait's rounds")
@@ -132,7 +135,7 @@ describe("a command's process tools", () => {
       yield* Effect.gen(function* () {
         const shell = yield* Shell.Service
         const mark = unique()
-        const other = yield* shell.create({ shell: "/bin/sh", command: `: ${mark}; sleep 30; :`, timeout: 4 * LIMIT })
+        const other = yield* shell.create({ shell: "/bin/sh", command: `: ${mark}; sleep 30; :`, timeout: LIMIT })
         yield* Effect.addFinalizer(() => shell.stop(other.id).pipe(Effect.ignore))
         expect(yield* run(`pgrep -f ${mark}`)).toEqual(ended(`${other.pid}\n`))
       }).pipe(Effect.scoped, Effect.provide(host.service()))

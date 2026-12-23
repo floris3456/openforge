@@ -4,6 +4,8 @@ import { EffectDrizzleSqlite } from "@opencode/core/database/drizzle"
 import { Database } from "@opencode/core/database/database"
 import { DatabaseMigration } from "@opencode/core/database/migration"
 import { V1Migration } from "@opencode/core/database/v1-migration"
+import { Bus } from "@opencode/core/bus"
+import { SessionKept } from "@opencode/core/session/kept-history"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionTable } from "@opencode/core/session/sql"
@@ -20,6 +22,7 @@ import { eq, sql } from "drizzle-orm"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { tmpdir } from "./fixture/tmpdir"
 import { initRepo } from "./fixture/git"
+import { KeptHistory } from "./lib/kept-history"
 import fs from "fs/promises"
 import path from "path"
 
@@ -1056,6 +1059,29 @@ describe("V1Migration database workflow", () => {
         expect(yield* db.get(sql`SELECT value FROM kv WHERE key = 'migration.v1-v2'`)).toEqual({
           value: '{"phase":"completed"}',
         })
+
+        // Deleted and imported again under the same number, while its turn runs: it reads the new one.
+        const id = SessionSchema.ID.make("ses_next")
+        yield* SessionKept.during(
+          db,
+          id,
+          Effect.gen(function* () {
+            yield* KeptHistory.step(db, KeptHistory.model, id)
+            expect(SessionKept.held(db).chats).toBe(1)
+            const number = yield* Bus.latestSequence(db, id)
+            yield* db.run(sql`DELETE FROM session_message WHERE session_id = ${id}`)
+            yield* db.run(sql`DELETE FROM session_v2 WHERE id = ${id}`)
+            yield* db.run(sql`DELETE FROM kv`)
+            const again = new sqlite.Database(filename)
+            again.run(`UPDATE session_message SET data = '{"text":"imported again","time":{"created":12}}'`)
+            again.close()
+            yield* V1Migration.run({ nextDatabasePath: filename })
+            expect(yield* Bus.latestSequence(db, id)).toBe(number)
+            const messages = yield* KeptHistory.step(db, KeptHistory.model, id)
+            expect(JSON.stringify(messages)).toContain("imported again")
+            expect(messages).toEqual(yield* KeptHistory.whole(db, KeptHistory.model, id))
+          }),
+        )
       }),
     )
   })
@@ -1250,6 +1276,47 @@ describe("V1Migration database workflow", () => {
           { id: "ses_plain", project_id: owners.plain.id, path: "", title: "Test" },
           { id: "ses_repo", project_id: owners.repo.id, path: "pkg/a", title: "Test" },
         ])
+      }),
+    )
+  })
+
+  // Neither import has an event, and the chat's number comes from its messages: the same count gives the same number. So a
+  // chat at work must drop the history it keeps (`SessionKept`, workspace task 22prhtnc2hy0).
+  test("a chat at work reads what a second import of V1 wrote under the same number", async () => {
+    const id = SessionSchema.ID.make("ses_kept")
+    await database(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        yield* db.run(sql`
+          INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated)
+          VALUES (${id}, 'global', 'kept', '/tmp/kept', 'Kept', '1', 1, 2)
+        `)
+        const source = user("msg_000000000001aaaaaaaaaaaaaa")
+        yield* db.run(sql`
+          INSERT INTO message (id, session_id, time_created, time_updated, data)
+          VALUES (${source.id}, ${id}, 1, 2, ${source.data})
+        `)
+        yield* db.run(sql`
+          INSERT INTO part (id, message_id, session_id, time_created, time_updated, data)
+          VALUES ('prt_1', ${source.id}, ${id}, 1, 2, '{"type":"text","text":"imported first"}')
+        `)
+        yield* V1Migration.run()
+        yield* SessionKept.during(
+          db,
+          id,
+          Effect.gen(function* () {
+            expect(JSON.stringify(yield* KeptHistory.step(db, KeptHistory.model, id))).toContain("imported first")
+            expect(SessionKept.held(db).chats).toBe(1)
+            const number = yield* Bus.latestSequence(db, id)
+            yield* db.run(sql`UPDATE part SET data = '{"type":"text","text":"imported again"}'`)
+            yield* db.run(sql`DELETE FROM kv`)
+            yield* V1Migration.run()
+            expect(yield* Bus.latestSequence(db, id)).toBe(number)
+            const messages = yield* KeptHistory.step(db, KeptHistory.model, id)
+            expect(JSON.stringify(messages)).toContain("imported again")
+            expect(messages).toEqual(yield* KeptHistory.whole(db, KeptHistory.model, id))
+          }),
+        )
       }),
     )
   })

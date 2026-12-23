@@ -974,6 +974,34 @@ describe("Bedrock Converse route", () => {
     }),
   )
 
+  it.effect("keeps how much of the cache writes was for an hour", () =>
+    Effect.gen(function* () {
+      const written = (cacheDetails?: unknown) =>
+        LLMClient.generate(baseRequest).pipe(
+          Effect.provide(
+            fixedBytes(
+              eventStreamBody(
+                ["messageStop", { stopReason: "end_turn" }],
+                [
+                  "metadata",
+                  { usage: { inputTokens: 5, outputTokens: 2, totalTokens: 37, cacheWriteInputTokens: 30, cacheDetails } },
+                ],
+              ),
+            ),
+          ),
+          Effect.map((response) => [response.usage?.cacheWriteInputTokens, response.usage?.cacheWrite1hInputTokens]),
+        )
+      const details = [
+        { ttl: "1h", inputTokens: 20 },
+        { ttl: "5m", inputTokens: 10 },
+      ]
+      expect(yield* written(details)).toEqual([30, 20])
+      expect(yield* written(details.slice(1))).toEqual([30, 0])
+      expect(yield* written()).toEqual([30, undefined])
+      expect(yield* written("?")).toEqual([30, undefined])
+    }),
+  )
+
   it.effect("preserves usage across later metadata events without usage", () =>
     Effect.gen(function* () {
       const body = eventStreamBody(

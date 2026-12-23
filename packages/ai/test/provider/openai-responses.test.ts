@@ -2300,6 +2300,30 @@ describe("OpenAI Responses route", () => {
     }),
   )
 
+  it.effect("keeps how much of the cache writes was for an hour, where a proxy tells it for a Claude model", () =>
+    Effect.gen(function* () {
+      const written = (details: object) =>
+        LLMClient.generate(request).pipe(
+          Effect.provide(
+            fixedResponse(
+              sseEvents({
+                type: "response.completed",
+                response: { id: "resp_1", usage: { input_tokens: 40, output_tokens: 2, input_tokens_details: details } },
+              }),
+            ),
+          ),
+          Effect.map((response) => [response.usage?.cacheWriteInputTokens, response.usage?.cacheWrite1hInputTokens]),
+        )
+      expect(
+        yield* written({
+          cache_write_tokens: 30,
+          cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 20 },
+        }),
+      ).toEqual([30, 20])
+      expect(yield* written({ cache_write_tokens: 30 })).toEqual([30, undefined])
+    }),
+  )
+
   it.effect("parses text and usage stream fixtures", () =>
     Effect.gen(function* () {
       const body = sseEvents(

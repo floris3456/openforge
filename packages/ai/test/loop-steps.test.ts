@@ -73,5 +73,9 @@ describe("addUsage", () => {
       new Usage({ inputTokens: 20, contextTokens: 34 }),
     )
     expect(total).toEqual(new Usage({ inputTokens: 30, outputTokens: 2, contextTokens: 34 }))
+    const written = (cacheWriteInputTokens: number, cacheWrite1hInputTokens?: number) =>
+      new Usage({ cacheWriteInputTokens, cacheWrite1hInputTokens })
+    expect(addUsage(written(30, 20), written(5, 5))).toEqual(written(35, 25))
+    expect(addUsage(written(30, 20), written(5))).toEqual(written(35, 20))
   })
 })

@@ -1207,7 +1207,15 @@ describe("ConfigProviderPlugin.Plugin", () => {
                       capabilities: { tools: true, input: ["text"], output: ["text"] },
                       disabled: true,
                       limit: { context: 100, output: 50 },
-                      cost: { input: 1, output: 2 },
+                      cost: [
+                        { input: 1, output: 2 },
+                        {
+                          tier: { type: "context", size: 10 },
+                          input: 4,
+                          output: 5,
+                          cache: { write: 5, write1h: 8 },
+                        },
+                      ],
                       settings: { retained: true },
                       headers: { first: "first", shared: "first" },
                       variants: [
@@ -1324,6 +1332,16 @@ describe("ConfigProviderPlugin.Plugin", () => {
               write: Money.USDPerMillionTokens.zero,
             },
             tier: undefined,
+          },
+          {
+            tier: { type: "context", size: 10 },
+            input: Money.USDPerMillionTokens.make(4),
+            output: Money.USDPerMillionTokens.make(5),
+            cache: {
+              read: Money.USDPerMillionTokens.zero,
+              write: Money.USDPerMillionTokens.make(5),
+              write1h: Money.USDPerMillionTokens.make(8),
+            },
           },
         ])
         expect(model.settings).toEqual({ baseURL: "https://example.test", retained: true })

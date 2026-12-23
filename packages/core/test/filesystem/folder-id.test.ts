@@ -5,17 +5,24 @@ import { FolderID } from "@opencode/core/filesystem/folder-id"
 import { tmpdir } from "../fixture/tmpdir"
 
 describe("which folder stands at a path", () => {
-  test("a new one that got the number of the one just deleted is another", () => {
+  test("on Linux a new one that got the number of the one just deleted is another", () => {
     // As ext4 gives them; the tests' own folders are often on a file system that counts on.
     const first = { dev: 2_049n, ino: 11n, birthtimeNs: 1_000n }
-    expect(FolderID.of({ ...first, birthtimeNs: 2_000n })).not.toBe(FolderID.of(first))
-    expect(FolderID.of({ ...first })).toBe(FolderID.of(first))
+    expect(FolderID.of({ ...first, birthtimeNs: 2_000n }, "linux")).not.toBe(FolderID.of(first, "linux"))
+    expect(FolderID.of({ ...first }, "linux")).toBe(FolderID.of(first, "linux"))
+  })
+
+  test.each(["darwin", "win32"] as const)("on %s its number alone tells, whatever its creation time", (platform) => {
+    // On a Mac an old date moves the creation time back with it.
+    const first = { dev: 2_049n, ino: 11n, birthtimeNs: 2_000n }
+    expect(FolderID.of({ ...first, birthtimeNs: 1_000n }, platform)).toBe(FolderID.of(first, platform))
+    expect(FolderID.of({ ...first, ino: 12n }, platform)).not.toBe(FolderID.of(first, platform))
   })
 
   test("where no creation time is known, its number alone tells", () => {
     const unknown = { dev: 2_049n, ino: 11n, birthtimeNs: 0n }
-    expect(FolderID.of({ ...unknown })).toBe(FolderID.of(unknown))
-    expect(FolderID.of({ ...unknown, ino: 12n })).not.toBe(FolderID.of(unknown))
+    expect(FolderID.of({ ...unknown }, "linux")).toBe(FolderID.of(unknown, "linux"))
+    expect(FolderID.of({ ...unknown, ino: 12n }, "linux")).not.toBe(FolderID.of(unknown, "linux"))
   })
 
   test("stays the same through changes in it, and changes when it is made again", async () => {

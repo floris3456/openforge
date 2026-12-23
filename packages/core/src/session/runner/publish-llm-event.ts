@@ -100,6 +100,8 @@ export interface StepRecord {
     readonly native?: SessionMessage.Native
     readonly usage: Extract<LLMEvent, { type: "step-finish" }>["usage"]
   }
+  /** What the step used as far as the provider told: the finish's, else what came with the start. */
+  readonly usage?: Extract<LLMEvent, { type: "step-finish" }>["usage"]
   readonly needsContinuation: boolean
 }
 
@@ -152,6 +154,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
   let outputStarted = input.resume !== undefined
   let stepFailure: SessionError.Error | undefined
   let stepSettlement: StepRecord["finish"] = input.resume?.finish
+  let startUsage: StepRecord["usage"]
   // openforge: a reasoning part's time is the model's thinking, the same for every provider, whether its reasoning
   // streams as it thinks or comes whole once the thinking is done (a summary): it starts where the model could begin
   // thinking, at the end of the part before it, else when the step's answer began, else when its request went; it ends
@@ -518,6 +521,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     if (beginsOutput(event)) yield* firstToken()
     switch (event.type) {
       case "step-start":
+        startUsage = event.usage
         yield* startAssistant()
         return
       case "text-start":
@@ -736,6 +740,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       providerFailed,
       failure: stepFailure,
       finish: stepSettlement,
+      usage: stepSettlement?.usage ?? startUsage,
       needsContinuation: Iterable.some(
         tools.values(),
         (tool) => !tool.providerExecuted && (tool.called || tool.settled),

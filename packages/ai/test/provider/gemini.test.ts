@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Deferred, Effect, Fiber } from "effect"
+import { Deferred, Effect, Fiber, Stream } from "effect"
 import * as TestClock from "effect/testing/TestClock"
 import {
   ai,
@@ -1119,6 +1119,29 @@ describe("Gemini route", () => {
     }),
   )
 
+  it.effect("tells the usage so far with the first output, for an answer that breaks off", () =>
+    Effect.gen(function* () {
+      const events: LLMEvent[] = []
+      const body = sseEvents(
+        {
+          candidates: [{ content: { role: "model", parts: [{ text: "Partial" }] } }],
+          usageMetadata: { promptTokenCount: 1000, cachedContentTokenCount: 900, totalTokenCount: 1000 },
+        },
+        { error: { code: 500, message: "Internal error" } },
+      )
+      yield* LLMClient.stream(request).pipe(
+        Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+        Effect.provide(fixedResponse(body)),
+        Effect.flip,
+      )
+
+      expect(events[0]).toMatchObject({
+        type: "step-start",
+        usage: { inputTokens: 1000, nonCachedInputTokens: 100, cacheReadInputTokens: 900 },
+      })
+    }),
+  )
+
   it.effect("assigns unique ids to separated reasoning blocks", () =>
     Effect.gen(function* () {
       const body = sseEvents(
@@ -1550,7 +1573,7 @@ describe("Gemini route", () => {
         input: { query: "weather" },
       })
       expect(response.events).toEqual([
-        { type: "step-start", index: 0 },
+        { type: "step-start", index: 0, usage },
         {
           type: "tool-call",
           id: response.toolCalls[0].id,

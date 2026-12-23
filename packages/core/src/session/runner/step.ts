@@ -402,7 +402,7 @@ export const make = Effect.gen(function* () {
         if (input.prepared.refused && PacerAnswers.refused(input.model.ref, streamFailure))
           yield* input.prepared.refused
         const llmError = llmFailure && !recorded.providerFailed ? toSessionError(llmFailure) : undefined
-        const tokens = recorded.finish?.usage
+        const tokens = recorded.usage
         yield* Effect.annotateCurrentSpan({
           ...(firstOutputAt === undefined ? {} : { "opencode.llm.first_output_ms": firstOutputAt - started }),
           ...(recorded.finish === undefined ? {} : { "gen_ai.response.finish_reasons": [recorded.finish.finish] }),
@@ -482,7 +482,7 @@ export const make = Effect.gen(function* () {
                     .files({ from: startSnapshot, to: snapshot })
                     .pipe(Effect.orElseSucceed(() => undefined))
               : undefined
-          const usage = record.finish ? SessionUsage.record(record.finish.usage, input.model.cost) : undefined
+          const usage = record.finish || record.usage ? SessionUsage.record(record.usage, input.model.cost) : undefined
           if (usage) yield* Effect.annotateCurrentSpan("opencode.usage.cost_usd", usage.cost)
           if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files }, settled())
           if (record.finish && usage && !record.failure)

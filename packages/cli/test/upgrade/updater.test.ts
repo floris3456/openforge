@@ -637,7 +637,9 @@ describe("going back by hand", () => {
       expect(migrations(test.switching.database)).toEqual(["m-0.1.0", "m-0.1.1", "written-last"])
       expect(yield* Effect.promise(() => fs.exists(`${copy}.partial-wal`))).toBe(true)
       expect(yield* test.current).toBe("0.1.1")
-      expect(yield* ReleaseSwitch.left(test.switching, "0.1.0").pipe(test.provide)).toContain(command)
+      const left = yield* ReleaseSwitch.left(test.switching, "0.1.0").pipe(test.provide)
+      expect(left?.split("\n")).toContain(command)
+      expect(left).toContain("the new service is paused after resuming; the database could not be put back: ")
       expect(yield* ReleaseSwitch.left(test.switching, "0.1.1").pipe(test.provide)).toBeUndefined()
       expect(Object.keys(yield* ReleaseLayout.bad(test.switching.layout).pipe(test.provide))).toEqual(["0.1.1"])
 

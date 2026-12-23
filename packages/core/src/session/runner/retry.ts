@@ -5,12 +5,13 @@ import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
 import { SessionError } from "@opencode/schema/session-error"
 import { Pacer } from "@opencode/schema/pacer"
-import { Clock, Duration, Effect, Stream } from "effect"
+import { Clock, Duration, Effect, Option, Stream } from "effect"
 import { Bus } from "../../bus.js"
 import type { SessionContinuity } from "../../continuity.js"
 import { ModelRetry } from "../../model-retry.js"
 import { PacerAnswers } from "../../pacer/answers.js"
 import type { PacerEndpoint } from "../../pacer/endpoint.js"
+import { PacerRoute } from "../../pacer/route.js"
 import type { PluginHooks } from "../../plugin/hooks.js"
 import { SessionEvent } from "../event.js"
 import { SessionMessage } from "../message.js"
@@ -33,6 +34,8 @@ export interface Decision {
   readonly delay: number
   /** A wait for a free login of this model: CPP's `ready` notice for it ends the wait early. */
   readonly login?: Model.Ref
+  /** A wait out of an outage at this address of CPP's: a move to another address ends it early ({@link movedFrom}). */
+  readonly outageAt?: string
 }
 
 /**
@@ -63,9 +66,30 @@ export const NO_LOGIN_WAIT = 60_000
 /** The longest `Retry-After` a run of waits for a free login trusts, as ModelRetry's `RETRY_AFTER_MAX`. */
 const NO_LOGIN_FOR = 15 * 60_000
 
+/** The address of CPP's the failed request went to; undefined when its failure doesn't say, or says another. */
+const sentTo = (cause: AIError, endpoints: PacerEndpoint.Interface) =>
+  Effect.gen(function* () {
+    const url = cause.reason.http?.url ?? (cause.reason._tag === "Transport" ? cause.reason.url : undefined)
+    if (url === undefined || !endpoints.addresses) return undefined
+    // A WebSocket's URL is its address's with the scheme changed.
+    return PacerRoute.rootOf(yield* endpoints.addresses(), url.replace(/^ws(s?):/, "http$1:"))?.root
+  })
+
+/** Ends once CPP is called at another address than `root`; never without one. */
+export const movedFrom = (endpoints: PacerEndpoint.Interface | undefined, root: string | undefined) =>
+  endpoints === undefined || root === undefined
+    ? Effect.never
+    : endpoints.changes().pipe(
+        Stream.filter((endpoint) => endpoint !== undefined && endpoint.root !== root),
+        Stream.runHead,
+        // Changes that end without a move, as a stand-in's, end no wait.
+        Effect.flatMap((moved) => (Option.isSome(moved) ? Effect.void : Effect.never)),
+      )
+
 /**
- * With `endpoints`, an outage first moves to another of CPP's addresses that answers, and then retries at once; a
- * failure within `PacerEndpoint.MOVE_HOLD` of a move waits its own gap and `Retry-After` where it is.
+ * With `endpoints`, an outage first moves to another of CPP's addresses that answers, and then retries at once, as it
+ * does when another call moved it since the request went out; a failure at the address it moved to, within
+ * `PacerEndpoint.MOVE_HOLD` of the move, waits its own gap and `Retry-After` there. Each retry is logged with its wait.
  */
 export const policy = (sessionID: SessionSchema.ID, from?: Progress, endpoints?: PacerEndpoint.Interface) =>
   Effect.gen(function* () {
@@ -108,8 +132,16 @@ export const policy = (sessionID: SessionSchema.ID, from?: Progress, endpoints?:
         const next = counted && noLogin ? { ...counted, delay: Math.min(counted.delay, NO_LOGIN_WAIT) } : counted
         badGateway = gateway
         if (!next) return { retry: false as const }
+        const outage = next.retry && outageSince !== undefined ? endpoints : undefined
+        const sent = outage && (yield* sentTo(input.cause, outage))
+        const before = outage && (yield* outage.get())
         const moved =
-          next.retry && outageSince !== undefined && endpoints?.failover ? yield* endpoints.failover() : false
+          sent !== undefined && before !== undefined && before.root !== sent
+            ? true
+            : outage?.failover
+              ? yield* outage.failover(before)
+              : false
+        const root = outage && (yield* outage.get())?.root
         const event: PluginHooks.Domains["session"]["retry"] = {
           sessionID,
           agent: input.agent,
@@ -126,11 +158,28 @@ export const policy = (sessionID: SessionSchema.ID, from?: Progress, endpoints?:
             : moved
               ? 0
               : next.delay
+        yield* Effect.logWarning("a model request failed and is sent again", {
+          sessionID,
+          model: `${input.model.providerID}/${input.model.id}`,
+          attempt: next.attempt,
+          waitMs: normalized,
+          reason: moved
+            ? "CLIProxyPacer is called at another address"
+            : noLogin
+              ? "no free login"
+              : retryAfterMs !== undefined && normalized === retryAfterMs
+                ? "Retry-After"
+                : "backoff",
+          type: input.error.type,
+          status: input.error.status,
+          ...(outage ? { error: input.error.message, sent, now: root } : {}),
+        })
         return {
           retry: true as const,
           attempt: next.attempt,
           delay: normalized,
           ...(noLogin ? { login: input.model } : {}),
+          ...(root !== undefined && !moved ? { outageAt: root } : {}),
         }
       })
     return Object.assign(decide, {
@@ -145,7 +194,8 @@ export const policy = (sessionID: SessionSchema.ID, from?: Progress, endpoints?:
 /**
  * Retry waits for one logical step. Each wait is stored with its deadline and attempt count, so a restart waits only
  * the time left and keeps counting from `from`. A wait ends early, and the step tries again at once, when a message
- * steers the chat, and, for a wait for a free login, on CPP's `ready` notice for its model.
+ * steers the chat, for a wait for a free login on CPP's `ready` notice for its model, and for one out of an outage when
+ * CPP is called at another address.
  */
 export const make = (
   bus: Bus.Interface,
@@ -169,14 +219,17 @@ export const make = (
       )
     const ready = (login: Model.Ref) =>
       bus.subscribe(Pacer.Event.LoginsReady).pipe(Stream.filter((event) => PacerAnswers.readyFor(login, event.data)))
-    const until = (at: number, login?: Model.Ref) =>
+    const until = (at: number, login?: Model.Ref, outageAt?: string) =>
       continuity
         .idle(
           Effect.raceFirst(
             Effect.gen(function* () {
               yield* Effect.sleep(Duration.millis(Math.max(0, at - (yield* Clock.currentTimeMillis))))
             }),
-            Stream.runHead(login ? Stream.merge(steered, ready(login)) : steered),
+            Effect.raceFirst(
+              Stream.runHead(login ? Stream.merge(steered, ready(login)) : steered),
+              movedFrom(endpoints, outageAt),
+            ),
           ),
         )
         .pipe(Effect.andThen(continuity.boundary()), Effect.andThen(continuity.clearRest(sessionID)))
@@ -215,18 +268,20 @@ export const make = (
               }),
           },
         )
-        yield* until(at, input.decision.login)
+        yield* until(at, input.decision.login, input.decision.outageAt)
       })
     // A shutdown cleared the shown retry; show the stored one again, then wait only the time left.
     const resume = (rest: SessionContinuity.RetryRest) =>
-      bus
-        .publish(SessionEvent.RetryScheduled, {
+      Effect.gen(function* () {
+        const endpoint = endpoints && rest.outageSince !== undefined ? yield* endpoints.get() : undefined
+        yield* bus.publish(SessionEvent.RetryScheduled, {
           sessionID,
           assistantMessageID: rest.assistantMessageID,
           attempt: rest.attempt,
           at: rest.at,
           error: rest.error,
         })
-        .pipe(Effect.andThen(until(rest.at)))
+        yield* until(rest.at, undefined, endpoint?.root)
+      })
     return { decide, wait, resume }
   })

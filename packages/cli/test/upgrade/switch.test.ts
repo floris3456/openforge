@@ -445,6 +445,19 @@ describe("switch", () => {
     }),
   )
 
+  it.live("rolls back when the new release can't be marked bad either, as on a full disk", () =>
+    Effect.gen(function* () {
+      const test = yield* installed("0.1.0", { version: "0.1.1", serve: "crash" })
+      // A folder where the mark is written.
+      yield* Effect.promise(() => fs.mkdir(`${test.switching.layout.state}.${process.pid}.tmp`))
+      const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+      expect(result).toMatchObject({ type: "rolled-back", from: "0.1.0", to: "0.1.1", restored: true })
+      expect((yield* reported(test.switching))?.version).toBe("0.1.0")
+      const log = yield* Effect.promise(() => fs.readFile(test.switching.log, "utf8"))
+      expect(log).toContain("could not mark 0.1.1 as bad: ")
+    }),
+  )
+
   it.live("hands the persistent terminals on to the new release", () =>
     Effect.gen(function* () {
       const test = yield* installed("0.1.0", { version: "0.1.1" }, { terminals: true })

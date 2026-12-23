@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import type { OpenCodeEvent, UpgradeState } from "@opencode/client"
 import { createAppFixture } from "./fixture/app"
 import { json } from "./fixture/tui-client"
-import { shows, words } from "./fixture/wait"
+import { shows, within, words } from "./fixture/wait"
 
 // A service that can go away and come back paused, as during a release switch. `next` resolves at its next request
 // for `path`.
@@ -96,6 +96,59 @@ test("a switch shows a short notice instead of the full-screen reconnect, until 
   await shows(setup, (frame) => !frame.includes("Updating to"))
   expect(overlay(setup.captureCharFrame())).toBe(false)
 }, 15_000)
+
+test("a service that can't be started says why and what to run, whole at 80 columns, until one runs again", async () => {
+  const fake = service()
+  const folder = "/home/someone/.local/share/openforge"
+  const reason = [
+    "openforge 0.1.0 does not start, since 0.1.1 may have changed its database.",
+    `To go back to 0.1.0, run:\n${folder}/releases/0.1.0/openforge upgrade 0.1.0 --restore-database`,
+    `Why: the service exited: EISDIR, open '${folder}/releases/0.1.0/opencode.db.partial-whole'`,
+  ].join("\n\n")
+  let attempts = 0
+  await using setup = await createAppFixture({
+    width: 80,
+    height: 24,
+    fetch: fake.fetch,
+    service: (endpoint) => ({
+      reconnect: async () => {
+        attempts++
+        if (fake.state.down) throw new Error(`${reason}\n    at start (/$bunfs/root/openforge:1:2)`)
+        return endpoint
+      },
+      restart: async () => {},
+    }),
+  })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("Ask anything"))
+  setup.events.emit(event("service.pausing", { deadline: Date.now() + 120_000, waiting: [], version: "0.1.1" }))
+  setup.events.emit(event("service.paused", { rested: [], version: "0.1.1" }))
+  await shows(setup, (frame) => frame.includes("Updating to openforge 0.1.1"))
+  fake.state.down = true
+  setup.events.disconnect()
+
+  const whole = () => {
+    const frame = setup.captureCharFrame().replace(/\s+/g, "")
+    return reason.split("\n").every((line) => frame.includes(line.replace(/\s+/g, "")))
+  }
+  await shows(setup, whole)
+  expect(setup.captureCharFrame()).not.toContain("$bunfs")
+  expect(words(setup)).not.toContain("will reconnect")
+  // It stays there while the screen goes on trying.
+  const shown = attempts
+  await within(
+    () => {
+      if (!whole()) throw new Error(`the reason went away:\n${setup.captureCharFrame()}`)
+      return attempts >= shown + 3
+    },
+    10_000,
+    () => `only ${attempts - shown} more attempts`,
+  )
+
+  fake.state.down = false
+  await shows(setup, (frame) => !frame.includes("--restore-database") && !overlay(frame))
+  expect(words(setup)).toContain("Ask anything")
+}, 30_000)
 
 test.each([120, 40])(
   "a switch that names its release says so, and while the service is away that it reconnects, at %i columns",

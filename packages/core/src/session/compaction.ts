@@ -1081,7 +1081,10 @@ export const layer = Layer.effect(
           retry: SessionRunnerRetry.isRetryable(cause),
         })
         if (!decision.retry) return yield* Effect.fail<Failure>({ error })
-        yield* Effect.sleep(decision.delay)
+        yield* Effect.raceFirst(
+          Effect.sleep(decision.delay),
+          SessionRunnerRetry.movedFrom(endpoints, decision.outageAt),
+        )
       }
     })
 

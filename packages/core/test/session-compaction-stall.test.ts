@@ -368,11 +368,12 @@ it.live("a small chat's history load and request never give way", () =>
 /**
  * What main (6e2ceaf980) sent and stored for the fixture, before this work was sliced: the slices change when the event
  * loop gets a turn, not what is sent or stored. A change that alters the summary request or its record on purpose
- * updates these.
+ * updates these; since then the request has one line more, which asks what was checked and what was assumed, and the
+ * record the mark that its summary is unverified.
  */
 const MAIN = {
-  body: { sha256: "bda6afa912aadbf38d54a45b03c8f26972c37881dcf1f3d41b244fd0bd94ce3b", bytes: 19_980_861 },
-  record: "2530b46040692f4f34a19c45d6ea15cd6addb3bbccfe9e38882532e90e858071",
+  body: { sha256: "e1d50dc3f241dfb0e8e905f6170a7042dd5146eaf78ece043e99104625e6e4c1", bytes: 19_980_926 },
+  record: "fdd337a35f34f1fe91b6ad6c147755d30a7cad2d5f7dc82dc752c75164d3c45c",
 }
 
 it.live("a long chat's summary request and its record are the bytes main sent and stored", () =>

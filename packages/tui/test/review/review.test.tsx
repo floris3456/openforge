@@ -524,6 +524,84 @@ describe("the review screen", () => {
   })
 })
 
+// Workspace task jjzyr1tdtp4q: until 23 Dec 2026 a blind round's words stood in the box for the person's own comment.
+describe("what a round says to the person", () => {
+  const BLIND =
+    "Blind: a job has judged this round already. Give your verdict first; its answer shows after yours."
+  /** The review, its round saying `notice`, or with the words in its comment as an older CLIProxyPacer has them. */
+  const saying = (extra: { notice?: string; comment?: string }) =>
+    review({ rounds: review().rounds.map((round) => ({ ...round, ...extra })) })
+  const show = async (size: { width?: number; height?: number }, read: PacerReview) => {
+    const made = await screen(size)
+    made.fake.review.reviews[TASK] = read
+    openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
+    const frame = await made.setup.frame((frame) => frame.includes("to go") && frame.includes("make this bold"))
+    return { ...made, frame }
+  }
+  const rowOf = (frame: string, words: string) => frame.split("\n").findIndex((row) => row.includes(words))
+  const toEnd = async (setup: Awaited<ReturnType<typeof screen>>["setup"], each: (frame: string) => void) => {
+    for (const [key, next] of [
+      ["p", "Which size should the counter be?"],
+      ["2", "The counter is drawn."],
+      ["p", "Comment on the whole review"],
+    ] as const) {
+      setup.app.mockInput.pressKey(key)
+      each(await setup.frame((frame) => frame.includes(next)))
+    }
+  }
+
+  test("it stands over the first item before any answer, over every other too, and never in his box", async () => {
+    const plain = await show({}, saying({}))
+    const place = rowOf(plain.frame, "Result · after.png")
+    expect(plain.frame).not.toContain("Blind")
+    await plain.setup[Symbol.asyncDispose]()
+
+    const { setup, fake, frame } = await show({}, saying({ notice: BLIND }))
+    await using _ = setup
+    const over = (frame: string) => expect(rowOf(frame, BLIND)).toBe(rowOf(frame, "Review 1 of 2") + 1)
+    over(frame)
+    // The picture stands where it stood without it.
+    expect(rowOf(frame, "Result · after.png")).toBe(place)
+    await toEnd(setup, (frame) => {
+      over(frame)
+      expect(frame.split("Blind")).toHaveLength(2)
+    })
+    setup.app.mockInput.pressEnter()
+    await until(() => writes(fake).some(([, path]) => path.endsWith("/verdict")), 5_000)
+    expect(writes(fake).at(-1)).toEqual(["POST", `${TASK}/verdict`, { verdict: "pass", comment: "" }])
+  })
+
+  test("in a narrow and low window it wraps, whole, and every control still shows", async () => {
+    const { setup, frame } = await show({ width: 80, height: 24 }, saying({ notice: BLIND }))
+    await using _ = setup
+    // The full dialog leaves the first column to what is behind it.
+    const rows = frame.split("\n").map((row) => row.slice(1).trim())
+    const first = rows.indexOf("Blind: a job has judged this round already. Give your verdict first; its")
+    expect(first).toBe(rowOf(frame, "Review 1 of 2") + 1)
+    expect(rows[first + 1]).toBe("answer shows after yours.")
+    for (const word of ["✕ D", "✓ P", "Result · after.png", "item 1 · 1 of 3", "Comment on picture 1", "Esc  back"])
+      expect(frame).toContain(word)
+  })
+
+  test("it goes once CLIProxyPacer sends it no more", async () => {
+    const { setup, fake } = await show({}, saying({ notice: BLIND }))
+    await using _ = setup
+    fake.review.reviews[TASK] = saying({})
+    setup.app.mockInput.pressEscape()
+    await setup.frame((frame) => !frame.includes("to go"))
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    await setup.frame((frame) => frame.includes("to go") && !frame.includes("Blind"))
+  })
+
+  test("from an older CLIProxyPacer, which has the words in the comment, all stays as it was", async () => {
+    const { setup, frame } = await show({}, saying({ comment: BLIND }))
+    await using _ = setup
+    expect(frame).not.toContain("Blind")
+    await toEnd(setup, () => {})
+    await setup.frame((frame) => rowOf(frame, "Blind: a job") > rowOf(frame, "Comment on the whole review"))
+  })
+})
+
 describe("notes on a picture", () => {
   // Hand-worked: inside tmux a cell is 10 × 21 px, the room 610 × 756 px, the picture shown at 0.5083 from row 174.7 px;
   // outside it this terminal tells no cell, so 9 × 20 px, the room 549 × 720 px, at 0.4575 from row 177 px.
@@ -878,6 +956,20 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     setup.app.mockInput.pressEnter()
     await until(() => writes(fake).length === 1, 5_000, "the end")
     expect(writes(fake)).toEqual([["POST", `${FIRST}/verdict`, { verdict: "pass", comment: "" }]])
+  })
+
+  test("a blind step says so over its own items alone", async () => {
+    const made = await stepped()
+    await using _ = made.setup
+    const first = made.fake.review.reviews[FIRST]!
+    made.fake.review.reviews[FIRST] = {
+      ...first,
+      rounds: first.rounds.map((one) => (one.round === 2 ? { ...one, notice: "Blind: give your verdict first." } : one)),
+    }
+    openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
+    await made.setup.frame((frame) => frame.includes("part 1 of 2") && frame.includes("─ Blind: give your verdict"))
+    made.setup.app.mockInput.pressArrow("down")
+    await made.setup.frame((frame) => frame.includes("part 2 of 2") && !frame.includes("Blind"))
   })
 
   test("the last part ended goes on to the next review", async () => {

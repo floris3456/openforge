@@ -17,6 +17,7 @@ import { SessionCompaction } from "../compaction.js"
 import { SessionContext } from "../context.js"
 import { SessionEvent } from "../event.js"
 import { SessionInbox } from "../inbox.js"
+import { SessionKept } from "../kept-history.js"
 import { SessionBackground } from "../background.js"
 import { Job } from "../../job.js"
 import { SessionHistory } from "../history.js"
@@ -721,6 +722,8 @@ const layer = Layer.effect(
         drain(input).pipe(
           Effect.catchTag("Session.AgentNotFoundError", escape),
           Effect.annotateSpans("session.id", input.sessionID),
+          // openforge (task 22prhtnc2hy0): the turn's steps read again only what changed since the one before.
+          (turn) => SessionKept.during(db, input.sessionID, turn),
         ),
     })
   }),

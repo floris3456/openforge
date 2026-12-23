@@ -4,6 +4,7 @@ import { and, asc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import type { Database } from "../database/database.js"
 import type { Bus } from "../bus.js"
+import { EventSequenceTable } from "../event/sql.js"
 import { Instructions } from "../instructions/index.js"
 import { SessionEvent } from "./event.js"
 import { SessionSchema } from "./schema.js"
@@ -284,6 +285,20 @@ export const initial = Effect.fn("InstructionState.initial")(function* (
 /** The session's instruction state, for a caller that needs more than one of its parts from one read. */
 export type Row = typeof InstructionStateTable.$inferSelect
 export const row = (db: DatabaseService, sessionID: SessionSchema.ID) => find(db, sessionID)
+
+/** `row` and the chat's latest number (`Bus.latestSequence`) in one read, for a step, which needs both every time. */
+export const rowAt = Effect.fn("InstructionState.rowAt")(function* (db: DatabaseService, sessionID: SessionSchema.ID) {
+  const stored = yield* db
+    .select({ seq: EventSequenceTable.seq, state: InstructionStateTable })
+    .from(EventSequenceTable)
+    .leftJoin(InstructionStateTable, eq(InstructionStateTable.session_id, sessionID))
+    .where(eq(EventSequenceTable.aggregate_id, sessionID))
+    .get()
+    .pipe(Effect.orDie)
+  // A chat without events has no number to join the state to.
+  if (!stored) return { seq: -1, state: yield* find(db, sessionID) }
+  return { seq: stored.seq, state: stored.state ?? undefined }
+})
 
 /** `initial` from a state the caller read in the same transaction. */
 export const initialOf = Effect.fn("InstructionState.initial")(function* (

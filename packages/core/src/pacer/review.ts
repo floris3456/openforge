@@ -147,6 +147,8 @@ const WireReview = Schema.Struct({
       round: Schema.Finite,
       opened: Schema.Finite,
       by: Schema.optional(Actor),
+      // From a CPP that says it apart (2026-12-23); an older one puts the words in front of `comment`.
+      notice: Schema.optional(Schema.NullOr(Schema.String)),
       comment: Schema.optional(Schema.NullOr(Schema.String)),
       // "pass", "deny" or "closed", and any word a newer CPP says: one refused would make the whole review unreadable.
       verdict: Schema.optional(Schema.NullOr(Schema.String)),
@@ -504,6 +506,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
         round: round.round,
         opened: round.opened - skew,
         ...(by === undefined ? {} : { by }),
+        ...(round.notice?.trim() ? { notice: round.notice.trim() } : {}),
         ...(round.comment ? { comment: round.comment } : {}),
         ...endOf(round),
         ...(round.decided == null ? {} : { decided: round.decided - skew }),

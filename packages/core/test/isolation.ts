@@ -42,6 +42,8 @@ export function environment(home: string, from: Record<string, string | undefine
     OPENCODE_CONFIG_CONTENT: undefined,
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpilerCache,
     TMPDIR: temporary,
+    // Each history a chat at work takes from what it keeps is held against a full read (`SessionKept.checked`).
+    OPENFORGE_KEPT_HISTORY_CHECK: from.OPENFORGE_KEPT_HISTORY_CHECK ?? "1",
     ...(process.platform === "win32" ? { USERPROFILE: home, TMP: temporary, TEMP: temporary } : {}),
   }
 }

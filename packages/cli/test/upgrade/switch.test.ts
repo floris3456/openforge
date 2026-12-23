@@ -668,6 +668,42 @@ describe("switch", () => {
     }),
   )
 
+  // Only Linux tells a process that started after the registration was written.
+  const onLinux = process.platform === "linux" ? it.live : it.live.skip
+  onLinux("ends no process that has the PID of a service gone by now", () =>
+    Effect.gen(function* () {
+      const test = yield* installed("0.1.0", { version: "0.1.1" })
+      yield* Service.stop({ file: test.switching.service.file })
+      const other = yield* Effect.acquireRelease(
+        Effect.sync(() => Bun.spawn(["sleep", "600"])),
+        (child) =>
+          Effect.promise(() => {
+            child.kill("SIGKILL")
+            return child.exited
+          }),
+      )
+      const file = test.switching.service.file
+      yield* Effect.promise(async () => {
+        await fs.writeFile(
+          file,
+          JSON.stringify({ id: "gone", version: "0.1.0", url: "http://127.0.0.1:1", pid: other.pid }),
+        )
+        const past = new Date(Date.now() - 3_600_000)
+        await fs.utimes(file, past, past)
+      })
+      const error = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(
+        test.provide,
+        Effect.flip,
+      )
+      expect(error.message).toStartWith(
+        `the background service did not stop: Process ${other.pid} is not the openforge server registered in ${file}`,
+      )
+      expect([other.exitCode, other.signalCode]).toEqual([null, null])
+      expect(yield* ReleaseLayout.current(test.switching.layout).pipe(test.provide)).toBe("0.1.0")
+      expect(yield* ReleaseLayout.bad(test.switching.layout).pipe(test.provide)).toEqual({})
+    }),
+  )
+
   it.live("leaves the service running and marks nothing bad when the copy fails", () =>
     Effect.gen(function* () {
       const test = yield* installed("0.1.0", { version: "0.1.1" })
@@ -811,8 +847,7 @@ describe("waiting", () => {
       yield* Deferred.await(pausing)
       return {
         ...test,
-        others: (mode: Contender["mode"]) =>
-          contender({ directory: test.directory, mode, from: "0.1.0", to: "0.1.1" }),
+        others: (mode: Contender["mode"]) => contender({ directory: test.directory, mode, from: "0.1.0", to: "0.1.1" }),
         finish: Effect.promise(() => fake(test.url, "/fake/finish?sessionID=ses_a")).pipe(
           Effect.andThen(Fiber.join(running)),
         ),

@@ -242,7 +242,13 @@ test.each(["started", "started and ended", "ended"] as const)(
       earlier,
       kind === "started"
         ? running
-        : { id: "msg_compact", type: "compaction", status: "completed", summary: "Summary", time: { created: 10 } },
+        : {
+            id: "msg_compact",
+            type: "compaction",
+            status: "completed",
+            summary: "Summary",
+            time: { created: 10, completed: 40 },
+          },
     ])
     expect(fixture.data.session.message.list(sessionID)).toHaveLength(2)
   },

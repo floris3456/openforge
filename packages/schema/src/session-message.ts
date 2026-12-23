@@ -253,9 +253,9 @@ export const Assistant = Schema.Struct({
   proxyRequestID: Schema.String.pipe(optional),
   time: Schema.Struct({
     created: DateTimeUtcFromMillis,
-    /** When the provider streamed the first output token, before the rest of the response. */
     /** openforge: when its thinking could begin, on a route whose thinking comes after the fact. */
     thinking: DateTimeUtcFromMillis.pipe(optional),
+    /** When the provider streamed the first output token, before the rest of the response. */
     firstToken: DateTimeUtcFromMillis.pipe(optional),
     /** When the provider response body ended, before tool settlement. */
     streamed: DateTimeUtcFromMillis.pipe(optional),

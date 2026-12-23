@@ -16,6 +16,12 @@ const model = (id: string, variant?: string) => ({
   ...(variant === undefined ? {} : { variant: Model.VariantID.make(variant) }),
 })
 
+/** The routes as another process on the same store has them: it holds nothing yet. */
+const otherProcess = Effect.gen(function* () {
+  const kv = yield* KV.Service
+  return yield* SessionThinkingRoute.make.pipe(Effect.provideService(KV.Service, { ...kv }))
+})
+
 describe("SessionThinkingRoute.judge", () => {
   const came = (opening: number, ended: number) => ({ opened: 4_000, opening, ended })
   test.each([
@@ -40,7 +46,7 @@ it.effect("a route is learned from its last step, kept in the store, and each va
     expect(yield* routes.late(model("neon", "high"))).toBeUndefined()
     yield* routes.learn(model("neon", "high"), 1_800, whole)
     // Another process reads it too; a variant not used yet goes by the others.
-    const next = yield* SessionThinkingRoute.make
+    const next = yield* otherProcess
     expect(yield* next.late(model("neon", "high"))).toBe(true)
     expect(yield* next.late(model("neon", "low"))).toBe(true)
     expect(yield* next.late(model("opus", "high"))).toBeUndefined()
@@ -60,5 +66,30 @@ it.effect("a step that doesn't think settles a route nothing is known of, and ch
     yield* routes.learn(model("plain", "low"), 900, undefined)
     yield* routes.learn(model("plain", "low"), 0, undefined)
     expect(yield* routes.late(model("plain", "low"))).toBe(true)
+  }),
+)
+
+it.effect("steps read a model's entry once per process, whatever their folder, and write only what changed", () =>
+  Effect.gen(function* () {
+    const kv = yield* KV.Service
+    const calls: string[] = []
+    const counted = KV.Service.of({
+      ...kv,
+      get: (key) => Effect.suspend(() => (calls.push("get"), kv.get(key))),
+      set: (key, value) => Effect.suspend(() => (calls.push("set"), kv.set(key, value))),
+    })
+    const runner = SessionThinkingRoute.make.pipe(Effect.provideService(KV.Service, counted))
+    const [here, there] = [yield* runner, yield* runner]
+    const whole = { opened: 4_000, opening: 300, ended: 4_002 }
+    for (const routes of [here, there, here, there]) {
+      yield* routes.late(model("neon", "high"))
+      yield* routes.learn(model("neon", "high"), 1_800, whole)
+    }
+    expect(calls).toEqual(["get", "set"])
+    expect(yield* there.late(model("neon", "high"))).toBe(true)
+    // A model without an entry is asked for once, too.
+    yield* here.late(model("plain"))
+    yield* there.late(model("plain"))
+    expect(calls).toEqual(["get", "set", "get"])
   }),
 )

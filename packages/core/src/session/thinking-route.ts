@@ -23,10 +23,25 @@ const PIECE = 100
 /** Fewer tokens than this a millisecond of an open reasoning may have been thought in it; no model writes as many. */
 const WRITTEN_PER_MS = 0.5
 
+/** By the model's variant: whether its thinking is late. */
+type Variants = Readonly<Record<string, boolean>>
+// What the process knows of each store's models, for every folder's runner: a model's entry is read once, and a step
+// takes no statement for it.
+const stores = new WeakMap<KV.Interface, Map<string, Variants>>()
+
 export const make = Effect.gen(function* () {
   const kv = yield* KV.Service
-  /** By the model's variant: whether its thinking is late. */
-  const read = (model: Model.Ref) => kv.get(key(model)).pipe(Effect.map((value) => (isRecord(value) ? value : {})))
+  const known = stores.get(kv) ?? new Map<string, Variants>()
+  stores.set(kv, known)
+  const read = Effect.fnUntraced(function* (model: Model.Ref) {
+    const held = known.get(key(model))
+    if (held) return held
+    const value = yield* kv.get(key(model))
+    // Another step may have learned meanwhile: that is newer.
+    const variants = known.get(key(model)) ?? (isRecord(value) ? (value as Variants) : {})
+    known.set(key(model), variants)
+    return variants
+  })
   return {
     /**
      * Whether `model`'s thinking is late; undefined while no step has told. A variant without a step yet goes by the
@@ -34,8 +49,8 @@ export const make = Effect.gen(function* () {
      */
     late: Effect.fn("SessionThinkingRoute.late")(function* (model: Model.Ref) {
       const variants = yield* read(model)
-      const known = variants[model.variant ?? "default"]
-      if (typeof known === "boolean") return known
+      const own = variants[model.variant ?? "default"]
+      if (own !== undefined) return own
       const others = Object.values(variants)
       return others.length === 0 ? undefined : others.includes(true)
     }),
@@ -50,7 +65,9 @@ export const make = Effect.gen(function* () {
       // A route's first step that didn't think at all: the next isn't taken to think unseen.
       const late = judge(tokens, came) ?? (variants[variant] === undefined && tokens === 0 ? false : undefined)
       if (late === undefined || variants[variant] === late) return
-      yield* kv.set(key(model), { ...variants, [variant]: late } as KV.Value)
+      const next = { ...variants, [variant]: late }
+      known.set(key(model), next)
+      yield* kv.set(key(model), next)
     }),
   }
 })

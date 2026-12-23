@@ -2603,8 +2603,8 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
           />
         </box>
       </Show>
-      <EarlierMessageList heading="Your earlier messages" entries={earlier()?.person ?? []} />
-      <EarlierMessageList heading="Earlier messages from others" entries={earlier()?.others ?? []} />
+      <EarlierMessageList heading={EarlierMessages.HEADINGS.person} entries={earlier()?.person ?? []} />
+      <EarlierMessageList heading={EarlierMessages.HEADINGS.others} entries={earlier()?.others ?? []} />
       <Show when={running()}>
         {(message) => (
           <box flexDirection="row" alignItems="center" paddingTop={content() ? 1 : 0}>
@@ -2641,10 +2641,6 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
 /** Earlier messages under a heading: a line each, `n. text` or `n. sender: text`, and per gap `n–m: see the summary`. */
 function EarlierMessageList(props: { heading: string; entries: ReadonlyArray<EarlierMessages.Entry> }) {
   const theme = useTheme()
-  const label = (entry: EarlierMessages.Entry) => {
-    if (entry.type === "message") return entry.from ? `${entry.n}. ${entry.from}:` : `${entry.n}.`
-    return entry.from === entry.to ? `${entry.from}:` : `${entry.from}–${entry.to}:`
-  }
   return (
     <Show when={props.entries.length}>
       <box paddingTop={1} paddingLeft={3} flexDirection="column">
@@ -2653,7 +2649,7 @@ function EarlierMessageList(props: { heading: string; entries: ReadonlyArray<Ear
           {(entry) => (
             <box flexDirection="row" gap={1}>
               <text fg={theme.text.muted} flexShrink={0}>
-                {label(entry)}
+                {EarlierMessages.label(entry)}
               </text>
               <text fg={entry.type === "message" ? theme.markdown.text : theme.text.muted} flexShrink={1}>
                 {entry.type === "message" ? entry.text : "see the summary"}

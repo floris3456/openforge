@@ -1138,3 +1138,33 @@ test("source Markdown keeps a reply's local picture as written in the scrollback
     out.scrollback.destroy()
   }
 })
+
+test("draws the lists of earlier messages below a summary as they were typed", async () => {
+  const out = await setup({ width: 60 })
+  const summary = { ...assistant("## State", "progress"), messageID: "msg_c", partID: "compaction:summary" }
+  await out.scrollback.append(summary)
+  await out.scrollback.append({ ...summary, text: "", phase: "final" })
+  await out.scrollback.append({
+    kind: "system",
+    source: "system",
+    messageID: "msg_c",
+    partID: "compaction:earlier",
+    phase: "final",
+    text: "Your earlier messages\n1. Is *it* ready?\n2–3: see the summary\n\nEarlier messages from others\n1. agent: Close the <b> tag.",
+  })
+  const commits = claim(out.renderer)
+  try {
+    expect(render(commits).trimEnd().split("\n").slice(-7)).toEqual([
+      "",
+      "Your earlier messages",
+      "1. Is *it* ready?",
+      "2–3: see the summary",
+      "",
+      "Earlier messages from others",
+      "1. agent: Close the <b> tag.",
+    ])
+  } finally {
+    destroy(commits)
+    out.scrollback.destroy()
+  }
+})

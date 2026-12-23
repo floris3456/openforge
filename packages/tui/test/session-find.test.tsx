@@ -323,14 +323,49 @@ test("Find highlights prompts and markdown, moves between matches, and clears on
   await app.waitFor(() => currentOn("typescript")[0] === "We use typescript, foobar.")
   // A code block streamed in after the current match while Find is open is counted and painted. Its language is one
   // whose grammar ships with OpenTUI: another's is downloaded first, which took about 4 s on the Mac and failed the wait.
+  // It comes as a new reply, since a finished message gets no more text.
+  const streamed = { sessionID, assistantMessageID: "message-99a" }
+  const text = "```js\nlog(typescript)\n```"
+  const durable = (seq: number) => ({ created: 100, durable: { aggregateID: sessionID, seq, version: 1 as const } })
+  app.events.emit({
+    id: "evt_find_step",
+    ...durable(1),
+    type: "session.step.started",
+    data: { ...streamed, agent: "build", model, started: 100 },
+  })
+  app.events.emit({
+    id: "evt_find_text",
+    ...durable(2),
+    type: "session.text.started",
+    data: { ...streamed, ordinal: 0 },
+  })
   app.events.emit({
     id: "evt_find_stream",
     created: 100,
     type: "session.text.delta",
-    data: { sessionID, assistantMessageID: "message-01a", ordinal: 0, delta: "\n\n```js\nlog(typescript)\n```" },
+    data: { ...streamed, ordinal: 0, delta: text },
   })
   await app.waitForFrame((frame) => frame.includes("Find · 1 of 2"))
-  await app.waitFor(() => painted("typescript").length === 2)
+  app.mockInput.pressEnter()
+  await app.waitForFrame((frame) => frame.includes("Find · 2 of 2") && frame.includes("log(typescript)"))
+  await app.waitFor(() => currentOn("typescript")[0] === "log(typescript)")
+  app.events.emit({
+    id: "evt_find_text_ended",
+    ...durable(3),
+    type: "session.text.ended",
+    data: { ...streamed, ordinal: 0, text },
+  })
+  app.events.emit({
+    id: "evt_find_step_ended",
+    ...durable(4),
+    type: "session.step.ended",
+    data: {
+      ...streamed,
+      finish: "stop",
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+  })
   app.mockInput.pressEscape()
   await app.waitForFrame((frame) => frame.includes("Demo Model"))
   await search("foobar")

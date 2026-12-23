@@ -78,8 +78,6 @@ test("what marks an agent's command is a client's", async () => {
   )
   expect(marks).toContain("OPENCODE_SESSION_ID")
   // Each is set by its name, so that the line above finds it; the token to CLIProxyPacer is the one group.
-  expect(shell.match(/Object\.assign\(invocation\.env, .*/g)).toEqual([
-    "Object.assign(invocation.env, inspect.value.env())",
-  ])
+  expect(shell.match(/Object\.assign\(invocation\.env, .*/g)).toEqual(["Object.assign(invocation.env, cpp?.env)"])
   expect(marks.filter((name) => !ServiceEnvironment.clients(name))).toEqual([])
 })

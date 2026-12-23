@@ -73,6 +73,8 @@ const COMMANDS: Record<string, string[]> = {
   "cpp cloud archive": ["cse_1"],
   "cpp cloud unarchive": ["cse_1"],
   "cpp cloud teleport": ["cse_1"],
+  "cpp admin show": [],
+  "cpp admin set": ["access.example", "true", "--why", "why"],
   "cpp dataset list": [],
   "cpp dataset show": ["set"],
   "cpp dataset export": ["set"],

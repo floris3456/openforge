@@ -48,6 +48,7 @@ const fakeInstance = Effect.acquireRelease(
       down: false,
       addresses: undefined as unknown,
       health: 0,
+      reads: 0,
       bodies: [] as string[],
       keyed: [] as boolean[],
     }
@@ -61,6 +62,7 @@ const fakeInstance = Effect.acquireRelease(
         if (url.pathname === "/healthz") return new Response("ok")
         const keyed = request.headers.get("authorization") === `Bearer ${key}`
         if (!keyed) return Response.json({ error: { message: "no key" } }, { status: 401 })
+        if (["/v1/models", "/pacer/v1/capabilities", "/pacer/v1/models"].includes(url.pathname)) state.reads++
         if (url.pathname === "/v1/models") return Response.json({ data: [{ id: "gpt-pair-1", owned_by: "openai" }] })
         if (url.pathname === "/pacer/v1/capabilities")
           return Response.json({
@@ -323,6 +325,13 @@ describe("CPP's pair addresses", () => {
       Effect.sync(() => sleeping),
       (pending) => pending.includes(60_000) && !pending.includes(2_000),
     ).pipe(Effect.andThen(TestClock.adjust("60 seconds")))
+    // After each move the catalog reads its three answers at the new address. A move of the clock while one is under way
+    // fires its timeout, which counts as an outage there and moves the endpoint once more.
+    const catalogRead = (instance: Instance, before: number) =>
+      until(
+        Effect.sync(() => instance.state.reads - before >= 3 && !sleeping.includes(PacerHttp.TIMEOUT_MS)),
+        (done) => done,
+      )
     return Effect.gen(function* () {
       const a = yield* fakeInstance
       const b = yield* fakeInstance
@@ -335,6 +344,7 @@ describe("CPP's pair addresses", () => {
       a.state.down = true
       expect(yield* endpoints.failover?.() ?? Effect.succeed(false)).toBe(true)
       expect(yield* at(endpoints)).toBe(b.root)
+      yield* catalogRead(b, 0)
 
       // Still down at the first check: the count starts over.
       yield* nextCheck
@@ -349,11 +359,13 @@ describe("CPP's pair addresses", () => {
         (count) => count === 2,
       )
       expect(yield* at(endpoints)).toBe(b.root)
+      const before = a.state.reads
       yield* nextCheck
       yield* until(at(endpoints), (root) => root === a.root)
       expect((yield* endpoints.get())?.home).toBeUndefined()
       expect(a.state.health).toBe(3)
 
+      yield* catalogRead(a, before)
       yield* TestClock.adjust("10 minutes")
       yield* Effect.promise(() => Bun.sleep(50))
       expect(a.state.health).toBe(3)

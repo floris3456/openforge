@@ -165,13 +165,22 @@ export function compactionNumbers(
     )
   if (!size) return lines
 
-  const written = EarlierMessages.split(message.summary)?.summary ?? message.summary
+  const earlier = EarlierMessages.split(message.summary)
+  const written = earlier?.summary ?? message.summary
   const perToken = size.summary > 0 ? bytes(written) / size.summary : 4
   const kept = writer?.userMessages
+  const others = earlier?.others.filter((entry) => entry.type === "message").length
   const parts = [
     { name: "summary", tokens: size.summary, estimated: size.estimated.includes("summary") },
     {
-      name: kept ? `${kept} of your messages` : "added by CLIProxyPacer",
+      name:
+        kept && others
+          ? `${kept} of your messages and ${others} from others`
+          : kept
+            ? `${kept} of your messages`
+            : others
+              ? `${others} ${others === 1 ? "message" : "messages"} from others`
+              : "added by CLIProxyPacer",
       tokens: size.added,
       estimated: size.estimated.includes("added"),
     },

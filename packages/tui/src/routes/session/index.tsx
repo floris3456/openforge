@@ -2537,8 +2537,8 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
   const cancelled = () => props.message.status === "failed" && props.message.error.type === "aborted"
   const text = () =>
     props.message.status === "failed" ? (cancelled() ? "" : props.message.error.message) : props.message.summary
-  // CLIProxyPacer's list of the person's earlier messages, shown as a list below the summary (spec checkpoint,
-  // section 5); the model still gets the summary as written.
+  // The earlier messages CLIProxyPacer keeps after its summary, shown as lists below it, the person's own apart from
+  // those of others (spec checkpoint, section 5); the model still gets the summary as written.
   const earlier = createMemo(() =>
     props.message.status === "completed" ? EarlierMessages.split(props.message.summary) : undefined,
   )
@@ -2603,27 +2603,8 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
           />
         </box>
       </Show>
-      <Show when={earlier()?.entries.length}>
-        <box paddingTop={1} paddingLeft={3} flexDirection="column">
-          <text fg={theme.text.base}>Your earlier messages</text>
-          <For each={earlier()?.entries}>
-            {(entry) => (
-              <box flexDirection="row" gap={1}>
-                <text fg={theme.text.muted} flexShrink={0}>
-                  {entry.type === "message"
-                    ? `${entry.n}.`
-                    : entry.from === entry.to
-                      ? `${entry.from}:`
-                      : `${entry.from}–${entry.to}:`}
-                </text>
-                <text fg={entry.type === "message" ? theme.markdown.text : theme.text.muted} flexShrink={1}>
-                  {entry.type === "message" ? entry.text : "see the summary"}
-                </text>
-              </box>
-            )}
-          </For>
-        </box>
-      </Show>
+      <EarlierMessageList heading="Your earlier messages" entries={earlier()?.person ?? []} />
+      <EarlierMessageList heading="Earlier messages from others" entries={earlier()?.others ?? []} />
       <Show when={running()}>
         {(message) => (
           <box flexDirection="row" alignItems="center" paddingTop={content() ? 1 : 0}>
@@ -2654,6 +2635,34 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
         )}
       </Show>
     </box>
+  )
+}
+
+/** Earlier messages under a heading: a line each, `n. text` or `n. sender: text`, and per gap `n–m: see the summary`. */
+function EarlierMessageList(props: { heading: string; entries: ReadonlyArray<EarlierMessages.Entry> }) {
+  const theme = useTheme()
+  const label = (entry: EarlierMessages.Entry) => {
+    if (entry.type === "message") return entry.from ? `${entry.n}. ${entry.from}:` : `${entry.n}.`
+    return entry.from === entry.to ? `${entry.from}:` : `${entry.from}–${entry.to}:`
+  }
+  return (
+    <Show when={props.entries.length}>
+      <box paddingTop={1} paddingLeft={3} flexDirection="column">
+        <text fg={theme.text.base}>{props.heading}</text>
+        <For each={props.entries}>
+          {(entry) => (
+            <box flexDirection="row" gap={1}>
+              <text fg={theme.text.muted} flexShrink={0}>
+                {label(entry)}
+              </text>
+              <text fg={entry.type === "message" ? theme.markdown.text : theme.text.muted} flexShrink={1}>
+                {entry.type === "message" ? entry.text : "see the summary"}
+              </text>
+            </box>
+          )}
+        </For>
+      </box>
+    </Show>
   )
 }
 

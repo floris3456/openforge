@@ -4,11 +4,13 @@ import type {
   SessionMessageInfo,
   SessionMessageUser,
 } from "@opencode/client/promise"
-import { createEffect, createMemo, For, onCleanup, onMount } from "solid-js"
+import { createEffect, createMemo, For, onCleanup, onMount, Show } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { createStore } from "solid-js/store"
 import type { SessionDocument } from "../document"
 import { SessionTimeline } from "./session-timeline"
+import { timelinePresets } from "./detail"
+import { NextSessionTimeline } from "../timeline-next/stories/session-timeline"
 import { CommentCard, commentCardTarget } from "../message/comment-card"
 import type { ReasoningMode } from "./projection"
 import { CurrentSessionProviders, CurrentSessionTimelineStory } from "../storybook/current-session-story"
@@ -485,6 +487,62 @@ export const CompactionManual = {
       width="600px"
     />
   ),
+}
+
+const personMessages = [
+  "<earlier-user-messages>",
+  '<message n="1">Is the map ready for Friday?</message>',
+  '<gap from="2" to="4">see the summary</gap>',
+  "</earlier-user-messages>",
+].join("\n")
+
+const otherMessages = [
+  "<earlier-agent-messages>",
+  "Sent to this chat by other agents and by scripts, not by the person:",
+  '<message n="1" from="agent">Draw the harbour map: the quays first, then the depths.</message>',
+  '<message n="2" from="script">Is a depth older than a week?</message>',
+  "</earlier-agent-messages>",
+].join("\n")
+
+const kept = {
+  both: [personMessages, otherMessages],
+  person: [personMessages],
+  others: [otherMessages],
+}
+
+type KeptArgs = { lists: keyof typeof kept; reason: "auto" | "manual"; timeline: "current" | "next" }
+
+/** The earlier messages kept after a summary: the person's own, and those of others under a heading of their own. */
+export const CompactionEarlierMessages = {
+  args: { lists: "both", reason: "manual", timeline: "next" } satisfies KeptArgs,
+  argTypes: {
+    lists: { options: Object.keys(kept) },
+    reason: { options: ["auto", "manual"] },
+    timeline: { options: ["current", "next"] },
+  },
+  render: (args: KeptArgs) => {
+    const document = createMemo(
+      () =>
+        ({
+          ...compactionManualDocument,
+          messages: compactionManualDocument.messages.map((message) =>
+            message.type === "compaction" && message.status === "completed"
+              ? { ...message, reason: args.reason, summary: [message.summary, ...kept[args.lists]].join("\n\n") }
+              : message,
+          ),
+        }) satisfies SessionDocument,
+    )
+
+    return (
+      <section class="mx-auto flex w-full max-w-[600px] flex-col p-6">
+        <CurrentSessionProviders document={document()}>
+          <Show when={args.timeline === "next"} fallback={<SessionTimeline document={document()} />}>
+            <NextSessionTimeline document={document()} timelineDetail={timelinePresets[0].value} />
+          </Show>
+        </CurrentSessionProviders>
+      </section>
+    )
+  },
 }
 
 /** Replays an automatic compaction live: Working, then the divider for `duration` ms, then the continued reply. */

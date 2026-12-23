@@ -1,6 +1,6 @@
 export * as SubagentOwed from "./subagent-owed.js"
 
-import { and, eq, gte, inArray, lt, sql } from "drizzle-orm"
+import { and, eq, gte, inArray, lt, not, sql } from "drizzle-orm"
 import { Effect, Semaphore } from "effect"
 import type { Database } from "../../database/database.js"
 import { KVTable } from "../../kv/sql.js"
@@ -23,12 +23,30 @@ export interface Interface {
   readonly settled: (child: SessionSchema.ID, owes: boolean) => void
   /** `parent` was left a silent note of an end it waits for, which carries `NOTE`. */
   readonly noted: (parent: SessionSchema.ID, note: SessionMessage.ID) => void
-  /** Such notes `parent` hasn't read. */
+  /** Such notes `parent` hasn't read and hasn't been woken for: once it is, they are silent no more (`rouse`). */
   readonly unread: (parent: SessionSchema.ID) => Effect.Effect<ReadonlyArray<SessionMessage.ID>>
 }
 
-/** The metadata of a silent note that tells an end the parent waits for. */
+/** The metadata of a note that tells an end the parent waits for, silent until the parent is woken for it. */
 export const NOTE = "owed"
+
+const isNote = and(
+  eq(SessionInboxTable.type, "synthetic"),
+  sql`json_extract(${SessionInboxTable.payload}, ${`$.metadata.${NOTE}`}) = 1`,
+)
+const isSilent = sql`coalesce(json_extract(${SessionInboxTable.payload}, '$.metadata.silent'), 0) = 1`
+
+/** The chats woken for a note they haven't read: after a restart nothing else would wake them again. */
+export const woken = (db: Database.Interface["db"]) =>
+  db
+    .selectDistinct({ id: SessionInboxTable.session_id })
+    .from(SessionInboxTable)
+    .where(and(isNote, not(isSilent)))
+    .all()
+    .pipe(
+      Effect.orDie,
+      Effect.map((rows) => rows.map((row) => row.id)),
+    )
 
 const PREFIX = "subagent.owes:"
 const key = (child: SessionSchema.ID) => `${PREFIX}${child}`
@@ -54,12 +72,7 @@ export const make = (db: Database.Interface["db"]): Interface => {
     const rows = yield* db
       .select({ id: SessionInboxTable.id, parent: SessionInboxTable.session_id })
       .from(SessionInboxTable)
-      .where(
-        and(
-          eq(SessionInboxTable.type, "synthetic"),
-          sql`json_extract(${SessionInboxTable.payload}, ${`$.metadata.${NOTE}`}) = 1`,
-        ),
-      )
+      .where(and(isNote, isSilent))
       .all()
     for (const mark of marks) owing.add(mark.key)
     for (const row of rows) noted(row.parent, row.id)
@@ -93,7 +106,7 @@ export const make = (db: Database.Interface["db"]): Interface => {
       const rows = yield* db
         .select({ id: SessionInboxTable.id })
         .from(SessionInboxTable)
-        .where(and(eq(SessionInboxTable.session_id, parent), inArray(SessionInboxTable.id, held)))
+        .where(and(eq(SessionInboxTable.session_id, parent), inArray(SessionInboxTable.id, held), isSilent))
         .all()
         .pipe(Effect.orDie)
       const unread = rows.map((row) => row.id)

@@ -33,7 +33,7 @@ import { SessionThinkingRoute } from "../thinking-route.js"
 import { KV } from "../../kv.js"
 import { SessionTitle } from "../title.js"
 import { toSessionError } from "../to-session-error.js"
-import { DrainResult, reach, Service, type Interface, type Position } from "./index.js"
+import { DrainResult, holdsSilent, reach, Service, type Interface, type Position } from "./index.js"
 import { Snapshot } from "../../snapshot.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { llmClient } from "../../effect/app-node-platform.js"
@@ -99,7 +99,7 @@ const layer = Layer.effect(
       let step = at._tag === "Continue" ? at.step : 1
       let entering = true
       if (at._tag === "Fresh" && !at.forced) {
-        const pending = yield* SessionInbox.boundary(db, sessionID, reach(at, entering, promotable))
+        const pending = yield* SessionInbox.boundary(db, sessionID, reach(at, entering, promotable), holdsSilent(at))
         if (pending._tag === "Empty" || pending._tag === "Parked") return DrainResult.Complete()
       }
       yield* plugins.awaitActivation
@@ -149,12 +149,12 @@ const layer = Layer.effect(
               const pending = yield* inbox.serialized(
                 sessionID,
                 Effect.gen(function* () {
-                  // openforge: at a turn's end silent notes alone never take a step (`SessionInbox.plan`).
+                  // openforge: silent notes alone never start a turn (`holdsSilent`).
                   const next = yield* SessionInbox.boundary(
                     db,
                     sessionID,
                     reach(at, entering, promotable),
-                    at._tag === "BetweenTurns",
+                    holdsSilent(at),
                   )
                   if (next._tag !== "Control") return next
                   const item = next.item

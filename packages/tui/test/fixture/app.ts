@@ -20,6 +20,7 @@ export async function createAppFixture(
     fetch?: FetchHandler
     updater?: TuiInput["updater"]
     resendLimit?: TuiInput["resendLimit"]
+    closeLimit?: TuiInput["closeLimit"]
     log?: TuiInput["log"]
     // A renderer whose owner already set up its terminal, such as the simulation renderer.
     setup?: TestRendererSetup
@@ -71,6 +72,7 @@ export async function createAppFixture(
       })
     : Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
   const endpoint = { url: server.url.toString() }
+  const signal = new AbortController()
   const task = Effect.runPromise(
     run({
       app: { name: "test", version: "test", channel: "test" },
@@ -89,6 +91,7 @@ export async function createAppFixture(
       args: input.args ?? {},
       updater: input.updater,
       resendLimit: input.resendLimit,
+      closeLimit: input.closeLimit,
       clipboard: input.clipboard,
       log: input.log ?? (() => {}),
     }).pipe(
@@ -107,6 +110,7 @@ export async function createAppFixture(
       ),
       Effect.provide(FileSystem.layerNoop({})),
     ),
+    { signal: signal.signal },
   )
   return {
     ...setup,
@@ -115,10 +119,20 @@ export async function createAppFixture(
     /** The global config folder the app was given, which holds the themes folder. */
     configDirectory: path.join(root.path, "config"),
     ready: ready.promise,
+    /** Ends the app and settles once its run is over: as the person's own exit does, or as a signal to the process does. */
+    async close(by: "person" | "signal") {
+      if (by === "person") {
+        setup.renderer.destroy()
+        await task
+        return
+      }
+      signal.abort()
+      await task.catch(() => undefined)
+    },
     async [Symbol.asyncDispose]() {
       try {
         if (!setup.renderer.isDestroyed) setup.renderer.destroy()
-        await task
+        await (signal.signal.aborted ? task.catch(() => undefined) : task)
       } finally {
         // With its connections: a request a test still holds would keep it open.
         await server.stop(true)

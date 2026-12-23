@@ -4,6 +4,7 @@ import { Runtime } from "../../framework/runtime"
 import { ServerConnection } from "../../services/server-connection"
 import { Config } from "../../config"
 import { resolve } from "@opencode/tui/config"
+import { OpenWrites } from "@opencode/tui/util/open-writes"
 import { Global } from "@opencode/util/global"
 import { here } from "../../util/here"
 
@@ -43,6 +44,6 @@ export default Runtime.handler(Commands.commands.mini, (input) =>
         },
         paths: { home: global.home, state: global.state, log: global.log },
       }),
-    )
+    ).pipe(Effect.ensuring(Effect.promise(() => OpenWrites.settle())))
   }),
 )

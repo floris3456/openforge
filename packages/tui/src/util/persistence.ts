@@ -1,5 +1,6 @@
 import path from "path"
 import { appendFile, mkdir, readFile, rename, rm, writeFile } from "fs/promises"
+import { OpenWrites } from "./open-writes"
 
 export function readText(filePath: string) {
   return readFile(filePath, "utf8")
@@ -9,17 +10,19 @@ export async function readJson<T>(filePath: string) {
   return JSON.parse(await readFile(filePath, "utf8")) as T
 }
 
-export async function writeText(filePath: string, content: string) {
-  await mkdir(path.dirname(filePath), { recursive: true })
-  await writeFile(filePath, content)
+export function writeText(filePath: string, content: string) {
+  return OpenWrites.track(mkdir(path.dirname(filePath), { recursive: true }).then(() => writeFile(filePath, content)))
 }
 
-export async function appendText(filePath: string, content: string) {
-  await mkdir(path.dirname(filePath), { recursive: true })
-  await appendFile(filePath, content)
+export function appendText(filePath: string, content: string) {
+  return OpenWrites.track(mkdir(path.dirname(filePath), { recursive: true }).then(() => appendFile(filePath, content)))
 }
 
-export async function writeJsonAtomic(filePath: string, value: unknown) {
+export function writeJsonAtomic(filePath: string, value: unknown) {
+  return OpenWrites.track(writeAtomic(filePath, value))
+}
+
+async function writeAtomic(filePath: string, value: unknown) {
   await mkdir(path.dirname(filePath), { recursive: true })
   const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
   await writeFile(temporary, JSON.stringify(value)).catch(async (error) => {

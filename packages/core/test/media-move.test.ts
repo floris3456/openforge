@@ -880,11 +880,11 @@ describe("MediaWorker", () => {
           yield* seed()
           const asked = yield* Deferred.make<void>()
           const seen: { worker?: Worker; ended?: true } = {}
-          const started = (worker: Worker) => (seen.worker = worker)
-          process.once("worker", started)
-          yield* Effect.addFinalizer(() => Effect.sync(() => process.off("worker", started)))
           yield* Effect.scoped(
             Effect.gen(function* () {
+              const started = (worker: Worker) => (seen.worker = worker)
+              process.once("worker", started)
+              yield* Effect.addFinalizer(() => Effect.sync(() => process.off("worker", started)))
               const worker = yield* MediaWorker.open(
                 { database: file, folder },
                 Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),

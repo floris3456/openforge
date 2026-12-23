@@ -32,6 +32,11 @@ afterAll(() => {
 // (`StepReads`, the lead's ruling of 20 Dec 2026 that replaced the "exact reads only" of 18 Dec): a write clears it at
 // once, and nothing carries from one step to the next.
 const TURN_STATEMENTS = 113
+// On CLIProxyPacer's route, whose steps read more: a statement added there alone passed unnoticed in 0.0.161 (task
+// 7vj4w2mryg37). When this fails, a change added a statement to every turn on that route: take what it reads from what
+// the step has loaded already, or join it to a read the step makes. Raise the number only when neither works, with the
+// reason here, once the load check's cpp mode passes against the release before.
+const PACER_TURN_STATEMENTS = 114
 // On the store thread (a store file), the statements sent to it, each one hop and back: a transaction's BEGIN goes with
 // its first statement, and a step's repeated reads go once, so it takes fewer than TURN_STATEMENTS.
 const TURN_ROUND_TRIPS = 53
@@ -45,6 +50,8 @@ const fakeModel = Effect.acquireRelease(
       port: 0,
       hostname: "127.0.0.1",
       async fetch(request) {
+        // What CLIProxyPacer is asked besides the model.
+        if (!new URL(request.url).pathname.endsWith("/chat/completions")) return new Response(null, { status: 404 })
         const sent = (await request.json()) as { messages: Array<{ role: string; content?: unknown }> }
         const last = sent.messages.at(-1)
         const chunk = (delta: object, finish: string | null = null) =>
@@ -114,6 +121,7 @@ const perTurn = (
   store: (tmp: string) => string,
   counter: Effect.Effect<{ readonly count: { readonly statements: number } }, never, Scope.Scope>,
   prompt = (n: number) => `turn ${n}`,
+  provider = "fake",
 ) =>
   Effect.gen(function* () {
     const model = yield* fakeModel
@@ -123,7 +131,7 @@ const perTurn = (
         path.join(tmp.path, "opencode.json"),
         JSON.stringify({
           providers: {
-            fake: {
+            [provider]: {
               package: "aisdk:@ai-sdk/openai-compatible",
               settings: { apiKey: "fake", baseURL: `http://127.0.0.1:${model.port}/v1` },
               models: { chat: {} },
@@ -181,7 +189,7 @@ const perTurn = (
     const session = yield* post("/api/session", {
       title: "turns",
       location: { directory: tmp.path },
-      model: { id: "chat", providerID: "fake" },
+      model: { id: "chat", providerID: provider },
     })
     const turn = (text: string) =>
       Effect.promise(async () => {
@@ -205,6 +213,17 @@ it.live(
       const statements = yield* perTurn(() => ":memory:", counting)
       console.log(`statements per turn: ${statements}`)
       expect(statements).toBeLessThanOrEqual(TURN_STATEMENTS)
+    }),
+  60_000,
+)
+
+it.live(
+  "a chat's turn through CLIProxyPacer runs no more SQLite statements than it did",
+  () =>
+    Effect.gen(function* () {
+      const statements = yield* perTurn(() => ":memory:", counting, undefined, "cliproxypacer")
+      console.log(`statements per turn through CLIProxyPacer: ${statements}`)
+      expect(statements).toBeLessThanOrEqual(PACER_TURN_STATEMENTS)
     }),
   60_000,
 )

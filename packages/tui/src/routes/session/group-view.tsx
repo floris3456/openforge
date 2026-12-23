@@ -5,7 +5,7 @@ import type { SessionMessageAssistantTool, SessionMessageInfo } from "@opencode/
 import { useTheme } from "../../context/theme"
 import { reasoningSummary } from "../../context/thinking"
 import { SplitBorder } from "../../ui/border"
-import { Locale } from "../../util/locale"
+import { runTime } from "../../component/run-timer"
 import { EntryAnchor, GroupAnchor, visitEntries } from "./anchor-view"
 import { groupID } from "./anchors"
 import {
@@ -17,7 +17,8 @@ import {
 } from "./grouping/session"
 import { explorationLabel, summarizeActivity } from "./activity-summary"
 import { toolPlace } from "../../util/tool-display"
-import { InlineToolRow, ReasoningBody, reasoningContent } from "./message-parts"
+import { InlineToolRow, ReasoningBody, reasoningContent, RunningThought } from "./message-parts"
+import { useThoughtRuns } from "./thoughts"
 import { use } from "./render-context"
 import { resolvePart } from "./rows"
 
@@ -77,6 +78,7 @@ function GroupContent(props: GroupProps) {
   const refs = createMemo(() =>
     entries().flatMap((entry) => (entry.type === "part" && !isPending(entry, props.pending) ? [entry.ref] : [])),
   )
+  const runs = useThoughtRuns(() => ctx.sessionID)
   const thoughts = createMemo(() =>
     props.node.kind !== "reasoning"
       ? []
@@ -84,7 +86,7 @@ function GroupContent(props: GroupProps) {
           const message = props.message(ref.messageID)
           if (message?.type !== "assistant") return []
           const part = resolvePart(message, ref.partID)
-          if (part?.type !== "reasoning" || !reasoningContent(part)) return []
+          if (part?.type !== "reasoning") return []
           return [{ message, part }]
         }),
   )
@@ -113,6 +115,12 @@ function GroupContent(props: GroupProps) {
       return total + (start === undefined || end === undefined ? 0 : Math.max(0, end - start))
     }, 0),
   )
+  const words = () => thoughts().some((item) => reasoningContent(item.part))
+  /** openforge: the thought that goes on, whose time counts up. */
+  const running = createMemo(() => {
+    const item = props.completed ? undefined : thoughts().at(-1)
+    return item && runs(item.part, item.message) ? item.part : undefined
+  })
   const grouped = () => (props.node.kind === "reasoning" ? ctx.thinkingMode() === "hide" : ctx.groupExploration())
   const completed = () =>
     props.node.kind === "reasoning"
@@ -163,9 +171,9 @@ function GroupContent(props: GroupProps) {
         <Show when={thoughts().length > 0}>
           <Show when={grouped()} fallback={children("normal")}>
             <InlineToolRow
-              icon={expanded() ? "-" : "+"}
+              icon={!words() ? "·" : expanded() ? "-" : "+"}
               color={
-                !props.completed
+                running()
                   ? theme.text.base
                   : hover() || expanded()
                     ? theme.text.feedback.warning.base
@@ -176,19 +184,23 @@ function GroupContent(props: GroupProps) {
                         0.6,
                       )
               }
-              complete={props.completed}
-              pending={latest() ? `Thinking: ${latest()}` : "Thinking"}
-              spinner={!props.completed}
+              complete={!running()}
+              pending="Thinking"
+              running={
+                <Show when={running()}>
+                  {(part) => <RunningThought title={latest()} since={part().time?.created} color={theme.text.base} />}
+                </Show>
+              }
               onMouseOver={() => setHover(true)}
               onMouseOut={() => setHover(false)}
-              onMouseUp={toggle}
+              onMouseUp={() => words() && toggle()}
             >
-              {props.completed ? "Thought" : latest() ? `Thinking: ${latest()}` : "Thinking"}
-              <Show when={props.completed && !expanded() && latest()}>: {latest()}</Show>
-              <Show when={props.completed && thoughts().length > 1}> · {thoughts().length} steps</Show>
-              <Show when={props.completed && duration()}> · {Locale.duration(duration())}</Show>
+              Thought
+              <Show when={!expanded() && latest()}>: {latest()}</Show>
+              <Show when={thoughts().length > 1}> · {thoughts().length} steps</Show>
+              <Show when={duration()}> · {runTime(duration())}</Show>
             </InlineToolRow>
-            <Show when={expanded()}>
+            <Show when={expanded() && words()}>
               <box paddingLeft={3}>{children("thought")}</box>
             </Show>
           </Show>
@@ -209,18 +221,26 @@ function ActivityGroup(props: GroupProps) {
   return (
     <GroupAnchor groupID={disclosure.id()} active={summary().label !== ""}>
       <Show when={summary().label}>
-        <InlineToolRow
-          icon={disclosure.expanded() ? "−" : "+"}
-          color={hover() ? theme.text.base : theme.text.muted}
-          complete={true}
-          pending={summary().label}
-          spinner={!disclosure.expanded() && summary().active}
-          onMouseOver={() => setHover(true)}
-          onMouseOut={() => setHover(false)}
-          onMouseUp={(event) => disclosure.toggle(event.currentTarget)}
-        >
-          {summary().label}
-        </InlineToolRow>
+        <box flexDirection="row">
+          <InlineToolRow
+            icon={disclosure.expanded() ? "−" : "+"}
+            color={hover() ? theme.text.base : theme.text.muted}
+            complete={true}
+            pending={summary().label}
+            spinner={!disclosure.expanded() && summary().active}
+            onMouseOver={() => setHover(true)}
+            onMouseOut={() => setHover(false)}
+            onMouseUp={(event) => disclosure.toggle(event.currentTarget)}
+          >
+            {summary().label}
+          </InlineToolRow>
+          <Show when={!disclosure.expanded() && summary().since !== undefined}>
+            <text fg={theme.text.muted} flexShrink={0}>
+              {" · "}
+            </text>
+            <run_timer start={summary().since} fg={theme.text.muted} />
+          </Show>
+        </box>
         <Show when={disclosure.expanded()}>
           <box flexDirection="column" gap={1} marginTop={1}>
             <Children {...props} nodes={props.node.children} mode="normal" />

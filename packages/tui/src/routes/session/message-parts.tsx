@@ -11,7 +11,8 @@ import { createSyntaxStyleMemo, useTheme, useThemes } from "../../context/theme"
 import { reasoningSummary } from "../../context/thinking"
 import { usePlugin } from "../../plugin/context"
 import { SplitBorder } from "../../ui/border"
-import { Locale } from "../../util/locale"
+import { runTime } from "../../component/run-timer"
+import { useThoughtRuns } from "./thoughts"
 import { use } from "./render-context"
 import { generateThinkingSyntax } from "./thinking-syntax"
 import { canonicalToolName } from "../../util/tool-display"
@@ -59,23 +60,21 @@ export function ReasoningPart(props: {
   const [expanded, setExpanded] = createSignal(false)
 
   const content = createMemo(() => reasoningContent(props.part))
-  const isDone = createMemo(
-    () => props.part.time?.completed !== undefined || props.message.time.completed !== undefined,
-  )
+  const runs = useThoughtRuns(() => ctx.sessionID)
+  const isDone = createMemo(() => !runs(props.part, props.message))
   const inMinimal = createMemo(() => ctx.thinkingMode() === "hide")
   const duration = createMemo(() => {
-    const end = props.part.time?.completed ?? props.message.time.completed
-    const start = props.part.time?.created ?? props.message.time.created
-    return end === undefined ? 0 : Math.max(0, end - start)
+    const { created, completed } = props.part.time ?? {}
+    return created === undefined || completed === undefined ? undefined : completed - created
   })
   const summary = createMemo(() => reasoningSummary(content()))
   const toggle = () => {
-    if (!inMinimal()) return
+    if (!inMinimal() || !content()) return
     setExpanded((prev) => !prev)
   }
 
   return (
-    <Show when={content()}>
+    <Show when={content() || !isDone() || duration() !== undefined}>
       <box paddingLeft={3} flexDirection="column" flexShrink={0}>
         <box
           border={!inMinimal() || expanded() ? ["left"] : undefined}
@@ -85,15 +84,16 @@ export function ReasoningPart(props: {
         >
           <box onMouseUp={toggle}>
             <ReasoningHeader
-              toggleable={inMinimal()}
+              toggleable={inMinimal() && content() !== ""}
               open={!inMinimal() || expanded()}
               done={isDone()}
               title={inMinimal() && !expanded() ? summary().title : null}
-              duration={isDone() ? Locale.duration(duration()) : undefined}
+              since={props.part.time?.created}
+              duration={duration()}
             />
           </box>
         </box>
-        <Show when={!inMinimal() || expanded()}>
+        <Show when={content() && (!inMinimal() || expanded())}>
           <box marginTop={1}>
             <box
               border={["left"]}
@@ -154,12 +154,30 @@ export function reasoningContent(part: SessionMessageAssistantReasoning) {
   return part.text.replace("[REDACTED]", "").trim()
 }
 
+/** openforge: a thought that goes on: its time counts up from `since`, and only that and the spinner draw again. */
+export function RunningThought(props: { title: string | null; since?: number; color?: RGBA }) {
+  return (
+    <box flexDirection="row">
+      <Spinner color={props.color}>{props.title ? "Thinking: " + props.title : "Thinking"}</Spinner>
+      <Show when={props.since !== undefined}>
+        <text fg={props.color} flexShrink={0}>
+          {" · "}
+        </text>
+        <run_timer start={props.since} fg={props.color} />
+      </Show>
+    </box>
+  )
+}
+
 function ReasoningHeader(props: {
   toggleable: boolean
   open: boolean
   done: boolean
   title: string | null
-  duration?: string
+  /** When it began, which its running time counts from. */
+  since?: number
+  /** How long it took; undefined while it runs, and when nobody saw its end. */
+  duration?: number
 }) {
   const theme = useTheme()
   const fg = () =>
@@ -175,9 +193,7 @@ function ReasoningHeader(props: {
   return (
     <Switch>
       <Match when={!props.done}>
-        <box flexDirection="row">
-          <Spinner color={fg()}>{props.title ? "Thinking: " + props.title : "Thinking"}</Spinner>
-        </box>
+        <RunningThought title={props.title} since={props.since} color={fg()} />
       </Match>
       <Match when={true}>
         <text fg={fg()} wrapMode="none">
@@ -185,16 +201,16 @@ function ReasoningHeader(props: {
             <span>{props.open ? "- " : "+ "}</span>
           </Show>
           <span>Thought</span>
-          <Show when={props.title || props.duration}>
+          <Show when={props.title || props.duration !== undefined}>
             <span>: </span>
           </Show>
           <Show when={props.title}>
             <span>{props.title}</span>
           </Show>
-          <Show when={props.duration}>
+          <Show when={props.duration !== undefined}>
             <span>
               {props.title ? " · " : ""}
-              {props.duration}
+              {runTime(props.duration ?? 0)}
             </span>
           </Show>
         </text>
@@ -256,6 +272,8 @@ export function InlineToolRow(props: {
   pending: string
   failure?: string
   spinner?: boolean
+  /** openforge: what a row still at work shows instead of `pending`. */
+  running?: JSX.Element
   status?: JSX.Element
   /** The machine a call ran on inside a folder there, shown before it (workspace spec enter-remote-folder, section 8). */
   tag?: string
@@ -279,7 +297,10 @@ export function InlineToolRow(props: {
         </Show>
       </Match>
       <Match when={true}>
-        <Show fallback={<Spinner color={props.color}>{props.pending}</Spinner>} when={props.complete || props.failed}>
+        <Show
+          fallback={props.running ?? <Spinner color={props.color}>{props.pending}</Spinner>}
+          when={props.complete || props.failed}
+        >
           <box flexDirection="row">
             <text
               width={INLINE_TOOL_ICON_WIDTH}

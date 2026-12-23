@@ -121,6 +121,7 @@ import {
   type PartRef,
   type SessionRow,
 } from "./rows"
+import { useStepMessage } from "./thoughts"
 import { createTranscriptBound, rowBoundaryAt } from "./window"
 import { switchLabel } from "../../util/model"
 import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
@@ -346,6 +347,7 @@ export function Session(props: {
     () => pinAbove(),
   )
   const anchors = createTimelineAnchors()
+  const stepMessage = useStepMessage(() => route.sessionID)
   const [navigationMessage, setNavigationMessage] = createSignal<string>()
   const [navigationSlack, setNavigationSlack] = createSignal(0)
   const [firstJump, setFirstJump] = createSignal<() => void>()
@@ -1824,7 +1826,7 @@ export function Session(props: {
                   {(row, index) => (
                     <SessionRowView
                       row={row}
-                      message={(messageID) => data.session.message.get(route.sessionID, messageID)}
+                      message={stepMessage}
                       boundaryID={rowBoundaryAt(rows, index() + hidden(), (messageID) =>
                         data.session.message.get(route.sessionID, messageID),
                       )}

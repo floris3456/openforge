@@ -833,6 +833,8 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     await until(() => writes(fake).length === 4, 5_000, "the end taken back")
     expect(writes(fake).at(-1)).toEqual(["POST", `${FIRST}/undo`, { round: 2 }])
     await setup.frame((frame) => frame.includes("street-one.md"))
+    // What offered it is gone with it: it would still say the part passed, over the answer buttons.
+    expect(toast()).toBeNull()
   })
 
   // As Ctrl+Z leaves it, or a screen closed before its end: nothing is left to answer, so one Enter asks for the end.

@@ -52,7 +52,7 @@ import { useReview } from "./store"
 type Answer = { readonly verdict: PacerReviewAnswer | null; readonly choice?: number }
 type Undo = { readonly target: Target } & (
   | { readonly kind: "answer"; readonly n: number; readonly previous: Answer }
-  | { readonly kind: "verdict"; readonly round: number }
+  | { readonly kind: "verdict"; readonly round: number; readonly offer: string }
   | { readonly kind: "note"; readonly before?: Note; readonly after?: Note }
 )
 
@@ -548,11 +548,12 @@ export function DialogReview(props: {
       )
       .then(
         async (written) => {
-          undo.push({ kind: "verdict", target: ended, round: shown.round })
           const title = review()?.task.title ?? id
           const said = `${verdict === "pass" ? "Passed" : "Denied"}: ${title}${
             written.moved === false && written.state ? `. Stays ${written.state}.` : "."
           }`
+          const offer = `${said} Ctrl+Z takes it back.`
+          undo.push({ kind: "verdict", target: ended, round: shown.round, offer })
           store.refresh(props.sessionID)
           // The task's other parts first, by what waits now: one ended elsewhere is gone, one handed in since is there.
           const left = ended.parts
@@ -573,7 +574,7 @@ export function DialogReview(props: {
               : undefined
           if (next) {
             setTarget(next)
-            toast.show({ variant: verdict === "pass" ? "success" : "info", message: `${said} Ctrl+Z takes it back.` })
+            toast.show({ variant: verdict === "pass" ? "success" : "info", message: offer })
             return
           }
           // Back in the chat, where Ctrl+Z is the terminal's own: the toast's button takes it back, and shows it again.
@@ -629,6 +630,8 @@ export function DialogReview(props: {
       .then(
         () => {
           store.refresh(props.sessionID)
+          // Its toast would still say it is ended, over the answer buttons.
+          if (toast.currentToast?.message === last.offer) toast.activate()
           setTarget({ ...last.target })
         },
         (error: unknown) => fail(error),

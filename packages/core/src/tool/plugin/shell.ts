@@ -607,45 +607,43 @@ export const Plugin = {
                       : undefined
                   const info = attached
                     ? yield* shell.get(attached.shellID)
-                    : yield* shell
-                        .create(
-                          {
-                            command: input.command,
-                            cwd,
-                            // The environment a command runs in is settled from the requested working directory, before
-                            // hooks run. A hook may move the directory; today that cannot change the environment.
-                            environment: target.environment,
-                            timeout,
-                            shell: yield* compatibleShell,
-                            // The call in the transcript that started the command, so clients can tell whose it is.
-                            metadata: {
-                              sessionID: context.sessionID,
-                              callID: (yield* CodeModeTool.Parent) ?? context.id,
-                            },
-                            agent: context.agent,
-                            unsandboxed,
+                    : yield* shell.create(
+                        {
+                          command: input.command,
+                          cwd,
+                          // The environment a command runs in is settled from the requested working directory, before
+                          // hooks run. A hook may move the directory; today that cannot change the environment.
+                          environment: target.environment,
+                          timeout,
+                          shell: yield* compatibleShell,
+                          // The call in the transcript that started the command, so clients can tell whose it is.
+                          metadata: {
+                            sessionID: context.sessionID,
+                            callID: (yield* CodeModeTool.Parent) ?? context.id,
                           },
-                          (invocation) =>
-                            Effect.gen(function* () {
-                              invocation.env.AGENT = "1"
-                              invocation.env.OPENCODE = "1"
-                              invocation.env.AI_AGENT ||= "opencode"
-                              invocation.env.OPENCODE_SESSION_ID = context.sessionID
-                              Object.assign(invocation.env, cpp?.env)
-                              // Asking for permission can take a while; a stop then ends the call before any command
-                              // starts.
-                              finalTimeout = yield* restore(
-                                Effect.raceFirst(
-                                  prepare(invocation, context, { cwd, target }, unsandboxed),
-                                  stoppedBeforeStart,
-                                ),
-                              )
-                              // A foreground timeout moves the command to the background instead of stopping it.
-                              if (timeoutBackgrounds) invocation.timeout = 0
-                            }),
-                          stoppedBeforeStart,
-                        )
-                        .pipe(Effect.onError(() => Effect.sync(() => cpp?.ended())))
+                          agent: context.agent,
+                          unsandboxed,
+                        },
+                        (invocation) =>
+                          Effect.gen(function* () {
+                            invocation.env.AGENT = "1"
+                            invocation.env.OPENCODE = "1"
+                            invocation.env.AI_AGENT ||= "opencode"
+                            invocation.env.OPENCODE_SESSION_ID = context.sessionID
+                            Object.assign(invocation.env, cpp?.env)
+                            // Asking for permission can take a while; a stop then ends the call before any command
+                            // starts.
+                            finalTimeout = yield* restore(
+                              Effect.raceFirst(
+                                prepare(invocation, context, { cwd, target }, unsandboxed),
+                                stoppedBeforeStart,
+                              ),
+                            )
+                            // A foreground timeout moves the command to the background instead of stopping it.
+                            if (timeoutBackgrounds) invocation.timeout = 0
+                          }),
+                        stoppedBeforeStart,
+                      )
                   if (cpp)
                     yield* shell
                       .wait(info.id)

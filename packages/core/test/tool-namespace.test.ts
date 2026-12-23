@@ -51,7 +51,6 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
       agent: toolIdentity.agent,
       tools: { execute: { description: "execute", input: {} } },
     })
-    const system = event.system.map((part) => part.text).join("\n")
     const rendered = CodeModeInstructions.render(catalog)
 
     expect(catalog.namespaces.map((namespace) => namespace.name)).toContain("openforge")
@@ -67,8 +66,8 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
     )
     expect(rendered).toContain("- openforge (")
     expect(rendered).not.toMatch(/\bopencode\b/)
-    expect(system).toContain("tools.openforge.session.move")
-    expect(system).not.toContain("tools.opencode.")
+    // These tools add nothing to the system prompt, so no name of theirs can stand there.
+    expect(event.system).toEqual([])
     // Direct names, as a model without Code Mode gets them.
     const direct = (yield* registry.snapshot(
       Permission.Policy.fromRules([{ action: "execute", resource: "*", effect: "deny" }]),

@@ -151,6 +151,8 @@ type Store = {
     // The retry each session waits on, from its `session.retry.scheduled`, whether or not its messages are loaded (a
     // parent shows its waiting subagents); cleared when its next step starts or its execution ends.
     retry: Record<string, SessionMessageAssistant["retry"]>
+    // openforge: the step of each session that thinks before it has a message (`session.step.thinking`).
+    thinking: Record<string, { assistantMessageID: string; since: number } | undefined>
     message: Record<string, SessionMessageInfo[]>
     messageCursor: Record<string, string | undefined>
     messageLoading: Record<string, boolean>
@@ -420,6 +422,7 @@ export function createData(config: CreateDataInput) {
       family: {},
       active: {},
       retry: {},
+      thinking: {},
       message: {},
       messageCursor: {},
       messageLoading: {},
@@ -453,6 +456,14 @@ export function createData(config: CreateDataInput) {
   const stored = (message: SessionMessageInfo) => (omitFiles() ? omitMessageFileData(message) : message)
   const sync = createSync()
   let activeUpdates: Map<string, DataSessionStatus | undefined> | undefined
+  // The sessions whose thinking step changed since the connection, which its snapshot is too old for.
+  const thinkingUpdates = new Set<string>()
+
+  function setThinking(sessionID: string, step: Store["session"]["thinking"][string]) {
+    thinkingUpdates.add(sessionID)
+    if (step || store.session.thinking[sessionID]) setStore("session", "thinking", sessionID, step)
+  }
+
   // Job events that arrive while a tree's list is in flight, applied over its response: the latest info, or undefined
   // once settled.
   const jobUpdates = new Map<string, Map<string, JobInfo | undefined>>()
@@ -944,6 +955,7 @@ export function createData(config: CreateDataInput) {
       produce((draft) => {
         delete draft.info[sessionID]
         delete draft.active[sessionID]
+        delete draft.thinking[sessionID]
         delete draft.message[sessionID]
         delete draft.messageCursor[sessionID]
         delete draft.messageLoading[sessionID]
@@ -978,6 +990,7 @@ export function createData(config: CreateDataInput) {
         across.form.missing = false
         const updates = new Map<string, DataSessionStatus | undefined>()
         activeUpdates = updates
+        thinkingUpdates.clear()
         refresh(() =>
           api()
             .session.active()
@@ -991,6 +1004,18 @@ export function createData(config: CreateDataInput) {
               })
               activeUpdates = undefined
               setStore("session", "active", reconcile(Object.fromEntries(snapshot)))
+              const steps = Object.entries(active).filter(([id]) => !thinkingUpdates.has(id))
+              thinkingUpdates.forEach((id) => {
+                if (store.session.thinking[id])
+                  steps.push([id, { type: "running", thinking: store.session.thinking[id] }])
+              })
+              setStore(
+                "session",
+                "thinking",
+                reconcile(
+                  Object.fromEntries(steps.flatMap(([id, state]) => (state.thinking ? [[id, state.thinking]] : []))),
+                ),
+              )
               // Sessions created before this connection (while disconnected, or before the client started)
               // never delivered `session.created`; without their info a running child never joins its root's family.
               snapshot.forEach((status, id) => {
@@ -1308,6 +1333,14 @@ export function createData(config: CreateDataInput) {
           match.time.completed = event.created
         })
         return
+      case "session.step.thinking": {
+        const { sessionID, assistantMessageID, since } = event.data
+        if (since === undefined && store.session.thinking[sessionID]?.assistantMessageID !== assistantMessageID) return
+        // The retry it waited on is over: the next request went.
+        if (since !== undefined && store.session.retry[sessionID]) setStore("session", "retry", sessionID, undefined)
+        setThinking(sessionID, since === undefined ? undefined : { assistantMessageID, since })
+        return
+      }
       case "session.step.started":
         if (store.session.retry[event.data.sessionID]) setStore("session", "retry", event.data.sessionID, undefined)
         message.update(event.data.sessionID, (draft, index) => {
@@ -1323,6 +1356,7 @@ export function createData(config: CreateDataInput) {
             existing.native = undefined
             existing.proxyRequestID = event.data.proxyRequestID
             existing.time.created = event.data.started
+            existing.time.thinking = event.data.thinking
             existing.time.firstToken = undefined
             existing.time.streamed = undefined
             existing.time.completed = undefined
@@ -1342,10 +1376,14 @@ export function createData(config: CreateDataInput) {
             metadata: event.metadata,
             content: [],
             snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,
-            time: { created: event.data.started },
+            time: {
+              created: event.data.started,
+              ...(event.data.thinking === undefined ? {} : { thinking: event.data.thinking }),
+            },
             ...(event.data.proxyRequestID === undefined ? {} : { proxyRequestID: event.data.proxyRequestID }),
           })
         })
+        setThinking(event.data.sessionID, undefined)
         return
       case "session.step.streamed":
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
@@ -1525,6 +1563,7 @@ export function createData(config: CreateDataInput) {
       case "session.execution.failed":
       case "session.execution.interrupted":
         setSessionActive(event.data.sessionID, "idle")
+        setThinking(event.data.sessionID, undefined)
         if (store.session.retry[event.data.sessionID]) setStore("session", "retry", event.data.sessionID, undefined)
         message.update(event.data.sessionID, (draft) => {
           const currentAssistant = message.activeAssistant(draft)
@@ -1999,6 +2038,10 @@ export function createData(config: CreateDataInput) {
         if (store.session.active[sessionID] !== "running") return undefined
         const messages = store.session.message[sessionID]
         return store.session.retry[sessionID] ?? (messages && message.activeAssistant(messages)?.retry)
+      },
+      /** openforge: the session's step that thinks before it has a message, on a route whose thinking comes later. */
+      thinking(sessionID: string) {
+        return store.session.thinking[sessionID]
       },
       active() {
         return Object.entries(store.session.active).flatMap(([sessionID, status]) =>

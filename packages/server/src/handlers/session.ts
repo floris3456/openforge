@@ -2,6 +2,7 @@ import { Instance } from "@opencode/core/instance/service"
 import { Session } from "@opencode/core/session"
 import { SessionSender } from "@opencode/core/session/sender"
 import { SessionStats } from "@opencode/core/session/stats"
+import { SessionThinkingRoute } from "@opencode/core/session/thinking-route"
 import { SessionTitle } from "@opencode/core/session/title"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
@@ -181,7 +182,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fn(function* () {
           const active = yield* session.active
           return {
-            data: Object.fromEntries(Array.from(active, (sessionID) => [sessionID, { type: "running" as const }])),
+            data: Object.fromEntries(
+              Array.from(active, (sessionID) => {
+                const thinking = SessionThinkingRoute.live(sessionID)
+                return [sessionID, { type: "running" as const, ...(thinking ? { thinking } : {}) }]
+              }),
+            ),
           }
         }),
       )

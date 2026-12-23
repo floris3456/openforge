@@ -241,6 +241,8 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
                 draft.native = undefined
                 draft.proxyRequestID = event.data.proxyRequestID
                 draft.time.created = DateTime.makeUnsafe(event.data.started)
+                draft.time.thinking =
+                  event.data.thinking === undefined ? undefined : DateTime.makeUnsafe(event.data.thinking)
                 draft.time.firstToken = undefined
                 draft.time.streamed = undefined
                 draft.time.completed = undefined
@@ -265,7 +267,10 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               agent: event.data.agent,
               model: event.data.model,
               metadata: event.metadata,
-              time: { created: DateTime.makeUnsafe(event.data.started) },
+              time: {
+                created: DateTime.makeUnsafe(event.data.started),
+                ...(event.data.thinking === undefined ? {} : { thinking: DateTime.makeUnsafe(event.data.thinking) }),
+              },
               content: [],
               snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,
               proxyRequestID: event.data.proxyRequestID,

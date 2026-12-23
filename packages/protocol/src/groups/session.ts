@@ -45,6 +45,8 @@ import { PublicSessionMessage } from "./message.js"
 
 const SessionActive = Schema.Struct({
   type: Schema.Literal("running"),
+  /** openforge: its step thinks since then (Unix ms), with nothing to show and no message yet (`session.step.thinking`). */
+  thinking: Schema.Struct({ assistantMessageID: SessionMessage.ID, since: NonNegativeInt }).pipe(Schema.optional),
 }).annotate({ identifier: "SessionActive" })
 
 const PublicSessionInfo = Schema.Struct({

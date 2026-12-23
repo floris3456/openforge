@@ -8,7 +8,7 @@ import { canonicalToolName, executeCalls } from "../../util/tool-display"
 import { visitEntries } from "./anchor-view"
 import { instructionPaths, type PartRef, type SessionEntry, type SessionNode } from "./grouping/session"
 import { webTool } from "../../pacer/web-tools"
-import { reasoningContent, toolDisplay } from "./message-parts"
+import { toolDisplay } from "./message-parts"
 import { resolvePart } from "./rows"
 
 type Item = {
@@ -41,7 +41,13 @@ export function summarizeActivity(
   )
   const summary = activitySummary(items, files.size, closed)
   const current = items.find((item) => isActive(item, closed))
-  return { ...summary, label: summary.label || (current ? busyLabel(current.part) : "") }
+  // openforge: when the thought that goes on began, which its time counts from.
+  const since = current?.part.type === "reasoning" ? current.part.time?.created : undefined
+  return {
+    ...summary,
+    label: summary.label || (current ? busyLabel(current.part) : ""),
+    ...(since === undefined ? {} : { since }),
+  }
 }
 
 /** Status for a running item, independent of its details, so it doesn't flicker as they arrive. */
@@ -63,8 +69,7 @@ export function activitySummary(items: readonly Item[], instructions: number, cl
   const counts = { command: 0, edit: 0, thought: 0, read: 0, tool: 0, instruction: instructions }
   items.forEach((item) => {
     if (item.part.type === "reasoning") {
-      // Redacted-only reasoning renders nothing, so it isn't a visible thought.
-      if (!isActive(item, closed) && reasoningContent(item.part)) counts.thought++
+      if (!isActive(item, closed)) counts.thought++
       return
     }
     const name = canonicalToolName(item.part.name)

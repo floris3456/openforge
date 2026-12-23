@@ -125,6 +125,12 @@ export function createAttentionEvents(input: {
     return shells.some((shell) => shell.status === "running" && mine.has(String(shell.metadata.sessionID)))
   }
 
+  const permissionEnded = (id: string) => {
+    permissions.delete(id)
+    clearTimeout(waiting.get(id))
+    waiting.delete(id)
+  }
+
   const dispose = [
     // Something new needs the owner on CLIProxyPacer: the service tells every TUI, the first to claim it raises it. It
     // goes as a `default` occurrence with the event's sound, which every player reads. A TUI on no screen claims
@@ -184,11 +190,8 @@ export function createAttentionEvents(input: {
         }, PERMISSION_GRACE),
       )
     }),
-    input.data.on("permission.replied", (event) => {
-      permissions.delete(event.data.requestID)
-      clearTimeout(waiting.get(event.data.requestID))
-      waiting.delete(event.data.requestID)
-    }),
+    input.data.on("permission.replied", (event) => permissionEnded(event.data.requestID)),
+    input.data.on("permission.cancelled", (event) => permissionEnded(event.data.requestID)),
     () => waiting.forEach((timer) => clearTimeout(timer)),
     input.data.on("session.execution.started", (event) => {
       ended.delete(event.data.sessionID)

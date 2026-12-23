@@ -2352,6 +2352,15 @@ export type PermissionReplied = {
   data: { sessionID: SessionID; requestID: PermissionID; reply: PermissionReply }
 }
 
+export type PermissionCancelled = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "permission.cancelled"
+  location?: LocationRef
+  data: { sessionID: SessionID; requestID: PermissionID }
+}
+
 export type PluginUpdated = {
   id: EventID
   created: number
@@ -3846,6 +3855,7 @@ export type V2Event =
   | ReferenceUpdated
   | PermissionAsked
   | PermissionReplied
+  | PermissionCancelled
   | PluginUpdated
   | ProjectUpdated
   | WorktreeUpdated
@@ -5494,6 +5504,7 @@ export type EventSubscribeInput = {
         | "reference.updated"
         | "permission.asked"
         | "permission.replied"
+        | "permission.cancelled"
         | "plugin.updated"
         | "project.updated"
         | "worktree.updated"

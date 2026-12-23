@@ -119,6 +119,11 @@ export function createSessionInbox(options: { archived?: boolean } = {}) {
           setRequestTimes(`${server}\0${event.data.requestID}`, undefined),
         ),
       )
+      onCleanup(
+        item.ctx.data.on("permission.cancelled", (event) =>
+          setRequestTimes(`${server}\0${event.data.requestID}`, undefined),
+        ),
+      )
       onCleanup(item.ctx.data.on("form.replied", (event) => setRequestTimes(`${server}\0${event.data.id}`, undefined)))
       onCleanup(
         item.ctx.data.on("form.cancelled", (event) => setRequestTimes(`${server}\0${event.data.id}`, undefined)),

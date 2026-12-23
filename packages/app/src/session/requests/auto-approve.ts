@@ -43,6 +43,7 @@ export function createPermissionAutoApprover(input: { sdk: ServerSDK; data: Data
       if (enabled()) consider(event.data, scope.signal)
     }),
     input.sdk.event.on("permission.replied", (event) => dispatch(event.data.requestID, { type: "resolved" })),
+    input.sdk.event.on("permission.cancelled", (event) => dispatch(event.data.requestID, { type: "resolved" })),
   ]
 
   onCleanup(() => {

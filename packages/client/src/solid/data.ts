@@ -2022,6 +2022,19 @@ export function createData(config: CreateDataInput) {
         list(sessionID: string) {
           return store.session.pending[sessionID] ?? []
         },
+        /**
+         * openforge: whether input waits for work that comes by itself. What the last execution left behind goes with
+         * the next message only, so nothing works on it until then.
+         */
+        busy(sessionID: string) {
+          const idle = Math.max(
+            store.session.message[sessionID]?.findLast((entry) => entry.type === "idle")?.time.created ?? 0,
+            store.session.info[sessionID]?.time.idle ?? 0,
+          )
+          return (store.session.pending[sessionID] ?? []).some(
+            (item) => item.type !== "synthetic" && item.time.created > idle,
+          )
+        },
         // An execution's idle boundary promotes every pending steer at once, so a steer only waits behind work
         // once the current execution has delivered input.
         status(sessionID: string, inboxID: string): DataPendingStatus | undefined {

@@ -57,6 +57,7 @@ function fixture() {
       move: (id: string, delivery: "steer" | "queue") =>
         emit("session.inbox.delivery.changed", { inboxID: id, delivery }),
       status: (id: string) => data.session.pending.status(sessionID, id),
+      busy: () => data.session.pending.busy(sessionID),
     }
   })
 }
@@ -122,13 +123,16 @@ test.each(["failed", "interrupted"] as const)("an undelivered steer is stranded 
   const setup = fixture()
   try {
     setup.enqueue("msg_first")
+    expect(setup.busy()).toBe(true)
     setup.started()
     expect(setup.status("msg_first")).toBe("starting")
     setup.settled(outcome)
     expect(setup.data.session.status(sessionID)).toBe("idle")
     expect(setup.status("msg_first")).toBe("stranded")
+    expect(setup.busy()).toBe(false)
     // A new idle send starts fresh, and its execution promotes the stranded steer with it.
     setup.enqueue("msg_retry")
+    expect(setup.busy()).toBe(true)
     expect(setup.status("msg_retry")).toBe("starting")
     expect(setup.status("msg_first")).toBe("stranded")
     setup.started()

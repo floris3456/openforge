@@ -383,41 +383,40 @@ it.live("when the store thread dies, every statement fails within a second and t
   }).pipe(Effect.provide(Reactivity.layer)),
 )
 
-/** The idle store thread's measure, taken in a process of its own (fixture/store-idle.ts). */
+/**
+ * The idle store thread's measure, taken in a process of its own (fixture/store-idle.ts), while this one is busy for about
+ * 60 % of a core, as an earlier test's leftover would be. The busy work begins only once that process is ready to measure:
+ * begun before, it takes CPU time from that process's start, which on a full machine is long enough by itself.
+ */
 const idleMeasure = (file: string) =>
   Effect.promise(async () => {
     const child = Bun.spawn({
       cmd: [process.execPath, path.join(import.meta.dir, "fixture", "store-idle.ts"), file],
+      stdin: "pipe",
       stdout: "pipe",
       stderr: "inherit",
     })
-    const text = await new Response(child.stdout).text()
+    const output = child.stdout.pipeThrough(new TextDecoderStream()).getReader()
+    expect((await output.read()).value).toBe("ready\n")
+    const busy = setInterval(() => {
+      const until = performance.now() + 6
+      while (performance.now() < until);
+    }, 10)
+    child.stdin.end()
+    const measured = await output.read().finally(() => clearInterval(busy))
     expect(await child.exited).toBe(0)
-    return JSON.parse(text) as { messages: number; cpuMillis: number; rows: unknown }
+    return JSON.parse(measured.value!) as { messages: number; cpuMillis: number; rows: unknown }
   })
 
 // The CPU is the whole process's, both threads': a timer or a poll in either would show. It is taken in a process of
 // its own, since a test process that ran other tests before keeps their leftover work going (a full core run failed
 // this check that way, with 217 ms in the second).
-it.live("nothing runs while nothing is written", () =>
+it.live("nothing runs while nothing is written, whatever the test process does meanwhile", () =>
   Effect.gen(function* () {
     const idle = yield* idleMeasure(yield* storeFile)
     expect(idle.messages).toBe(0)
     expect(idle.cpuMillis).toBeLessThan(100)
     expect(idle.rows).toEqual([{ value: "one" }])
-  }),
-)
-
-it.live("the idle measure counts nothing of the test process's own work", () =>
-  Effect.gen(function* () {
-    const file = yield* storeFile
-    // Busy work in the test process, as an earlier test's leftover would be: about 60 % of a core.
-    const busy = setInterval(() => {
-      const until = performance.now() + 6
-      while (performance.now() < until);
-    }, 10)
-    const idle = yield* idleMeasure(file).pipe(Effect.ensuring(Effect.sync(() => clearInterval(busy))))
-    expect(idle.cpuMillis).toBeLessThan(100)
   }),
 )
 

@@ -113,6 +113,8 @@ export interface Interface {
 export const make = (
   options: {
     readonly changed?: () => void
+    /** openforge: told of each message of the home's, but its pings. */
+    readonly heard?: () => void
     /** The release and service this daemon is for, so it never takes itself for an earlier one (`x-adopt`). */
     readonly version?: string
     readonly service?: string
@@ -136,7 +138,6 @@ export const make = (
   const processes = new Map<ProcessID, Process>()
   const watches = new Map<string, Promise<(() => Promise<void> | void) | undefined>>()
   const changed = () => options.changed?.()
-  const settled = settler()
   const pty = WorkerPty.make({ changed })
   // Connections to the terminal program, by the home's names; they end with their link.
   const sockets = new Map<string, net.Socket>()
@@ -653,7 +654,7 @@ export const make = (
   }
 
   const receive = (message: ToWorkerAny) => {
-    if (message.type !== "ping") settled()
+    if (message.type !== "ping") options.heard?.()
     if (earlier.forward(message)) return
     switch (message.type) {
       case "start":
@@ -817,6 +818,7 @@ export const main = async (input: {
       timer = undefined
       if (worker.idle()) timer = setTimeout(() => finish(0), idle)
     },
+    heard: settler(),
   })
   // openforge: before the first link, so a CLI the service has told of this daemon finds its record.
   const left = input.machine
@@ -962,7 +964,10 @@ const parcel = <A>(call: () => Promise<A>): Promise<A> => {
   return result
 }
 
-/** Collects the heap once the daemon has been quiet a moment, so what a burst of work held goes back to the system. */
+/**
+ * Collects the heap once the daemon has been quiet a moment, so what a burst of work held goes back to the system. That
+ * holds the whole process, so only the daemon does it, whose process is its own.
+ */
 const settler = () => {
   let timer: ReturnType<typeof setTimeout> | undefined
   return () => {

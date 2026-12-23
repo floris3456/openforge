@@ -1311,6 +1311,7 @@ describe("PacerConnection notices", () => {
           h.published.filter((event) => event.type === "pacer.requests.updated").map((event) => event.data)
         h.cpp.notice("request", { keys: [1], at: 2 })
         yield* until("read again", () => seen(h, "/pacer/v1/monitor/requests").length === 2)
+        yield* idle(h)
         yield* settle
         expect(seen(h, "/pacer/v1/monitor/requests")[1].query.get("limit")).toBe("500")
         expect(told()).toEqual([])
@@ -1342,6 +1343,7 @@ describe("PacerConnection notices", () => {
       h.published.length = 0
       h.cpp.notice("request", { keys: [1], at: 1 })
       yield* until("read", () => seen(h, "/pacer/v1/monitor/requests").length === 1)
+      yield* idle(h)
       yield* settle
       expect(told()).toStrictEqual([{ sessionID: named }])
 
@@ -1355,6 +1357,7 @@ describe("PacerConnection notices", () => {
       h.published.length = 0
       h.cpp.notice("request", { keys: [1], at: 2 })
       yield* until("read again", () => seen(h, "/pacer/v1/monitor/requests").length === 2)
+      yield* idle(h)
       yield* settle
       expect(seen(h, "/pacer/v1/monitor/requests")[1].query.toString()).toBe("after=1&limit=500&from=0&totals=0")
       expect(told()).toStrictEqual([{ sessionID: named }, {}])
@@ -4061,6 +4064,7 @@ describe("PacerConnection cache notices", () => {
       h.cpp.rows = [row(1, { session_ext: PacerSessionID.make(early), cache_verdict: "miss" })]
       h.cpp.notice("request", { keys: [1], at: 1 })
       yield* until("read", () => seen(h, "/pacer/v1/monitor/requests").length === 1)
+      yield* idle(h)
       yield* settle
       expect(added).toEqual([])
 

@@ -14,6 +14,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionEvent } from "./event.js"
 import { SessionInbox } from "./inbox.js"
 import { SubagentReport } from "./execution/subagent-report.js"
+import { SubagentOwed } from "./execution/subagent-owed.js"
 import { SubagentProject } from "./execution/subagent-project.js"
 import { SessionRunCoordinator } from "./run-coordinator.js"
 import { SessionRunner } from "./runner/index.js"
@@ -123,6 +124,7 @@ export const layer = Layer.effect(
       inbox,
       wake,
       draining,
+      owed: SubagentOwed.make(db),
       ...(Option.isSome(subagentEnded) ? { ended: subagentEnded.value.apply } : {}),
       ...(Option.isSome(project) ? { inProject: project.value.holds, recalls: project.value.recalls } : {}),
     })

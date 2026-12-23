@@ -12,7 +12,10 @@ const runner = Number(
     .text()
     .catch(() => ""),
 )
-if (runner) setInterval(() => alive(runner) || process.exit(0), 500).unref()
+const endWithRunner = () => {
+  if (runner && !alive(runner)) process.exit(0)
+}
+setInterval(endWithRunner, 500).unref()
 if (mode === "failed") process.exit(1)
 if (mode === "stderr-failed") {
   process.stderr.write("x".repeat(16_384) + "\nactionable startup failure\n")
@@ -150,17 +153,23 @@ await rename(registration + ".tmp", registration)
 // A service that registered and then stalls, as a fresh one under memory pressure does: its event loop does not run,
 // so it accepts no connection, until a test writes `.resume`.
 if (mode === "stalled") {
-  while (!existsSync(registration + ".resume")) Bun.sleepSync(10)
+  while (!existsSync(registration + ".resume")) {
+    endWithRunner()
+    Bun.sleepSync(10)
+  }
   // Written before the event loop runs again: written asynchronously, a check could be answered first, and on a busy
   // machine the client went on before the file was there.
   writeFileSync(registration + ".resumed", "")
 }
-// A running service that answers until a test writes `.freeze`, then stalls until it is killed.
+// A running service that answers until a test writes `.freeze`, then stalls until it is killed or its test run is gone.
 if (mode === "freezes") {
   const freeze = setInterval(() => {
     if (!existsSync(registration + ".freeze")) return
     writeFileSync(registration + ".frozen", "")
-    while (true) Bun.sleepSync(1_000)
+    while (true) {
+      endWithRunner()
+      Bun.sleepSync(100)
+    }
   }, 10)
 }
 

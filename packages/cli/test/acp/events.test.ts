@@ -1,3 +1,4 @@
+import type { SessionNotification } from "@agentclientprotocol/sdk"
 import { describe, expect, test } from "bun:test"
 import { currentValue } from "./select-options"
 import {
@@ -10,8 +11,11 @@ import {
   type Wire,
 } from "./wire-fixture"
 
-const update = <Kind extends string>(acp: Wire, kind: Kind) =>
-  acp.updates.flatMap((item) => (item.update.sessionUpdate === kind ? [item.update] : []))
+type Update = SessionNotification["update"]
+const update = <Kind extends Update["sessionUpdate"]>(acp: Wire, kind: Kind) =>
+  acp.updates
+    .map((item) => item.update)
+    .filter((item): item is Extract<Update, { sessionUpdate: Kind }> => item.sessionUpdate === kind)
 const second = { providerID: "test", id: secondModel.id }
 const breaks: [string, (acp: Wire) => void][] = [
   ["ends", (acp) => acp.server.closeEvents()],

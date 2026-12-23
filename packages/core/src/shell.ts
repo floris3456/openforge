@@ -302,6 +302,10 @@ const layer = () =>
         // variables or its sandbox, keeps its cwd as given and is spawned through that environment.
         const target = input.environment ?? workingDirectory.environment
         const here = target.local && location.workspaceID === undefined
+        // openforge: a machine's first command brings its link up here, as only its hello says which shell it has.
+        const named = yield* Environment.shell(target).pipe(
+          Effect.mapError((cause) => new AppProcess.AppProcessError({ command: input.command, cause })),
+        )
         const baseEnv = here
           ? ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.resolve(sessionID) : undefined) ??
             process.env)
@@ -311,7 +315,7 @@ const layer = () =>
           cwd: input.cwd ?? workingDirectory.absolute,
           timeout: input.timeout ?? 0,
           // An environment that names its shell runs every command under it.
-          shell: target.shell ?? input.shell ?? (yield* shell.resolve({ priority: "config" })),
+          shell: named ?? input.shell ?? (yield* shell.resolve({ priority: "config" })),
           env: {
             ...baseEnv,
             TERM: "xterm-256color",

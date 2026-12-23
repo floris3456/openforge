@@ -44,8 +44,12 @@ export interface Options {
   readonly available?: boolean
   /** The path rules of its files, when they are not the server's. */
   readonly path?: path.PlatformPath
-  /** The shell every command there runs under, when it is not the configured one. */
-  readonly shell?: string
+  /**
+   * The shell every command there runs under, when it is not the configured one. openforge: an effect where only the
+   * environment itself can say it (a machine's hello), so nothing takes a guess for it before it answered; `shell` below
+   * reads either.
+   */
+  readonly shell?: string | Effect.Effect<string, unknown>
   /** Resolves `~` in this environment when available (host homedir locally, `hello.home` on paired machines). */
   readonly home?: Effect.Effect<string | undefined, unknown>
   /**
@@ -80,6 +84,10 @@ export const make = (id: ID, driver: Driver, options?: Options): Interface => ({
   files: makeFiles(driver),
   spawner: driver.spawner,
 })
+
+/** openforge: the shell an environment names, asked of it where it must be. */
+export const shell = (environment: Pick<Interface, "shell">): Effect.Effect<string | undefined, unknown> =>
+  Effect.isEffect(environment.shell) ? environment.shell : Effect.succeed(environment.shell)
 
 /** Bare server Location handle for hosts without a local execution plane (such as workerd). */
 export const bare = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"] = EnvironmentUnavailable.spawner) =>

@@ -959,6 +959,7 @@ const layer = (options: Options) =>
             overrides,
             options: {
               home: ready(id).pipe(Effect.map((up) => up.hello.home)),
+              shell: ready(id).pipe(Effect.map((up) => Machine.rules(up.hello).shell)),
               rg: ready(id).pipe(
                 Effect.flatMap((up) =>
                   up.rg ? Effect.succeed(up.rg) : Effect.fail(new Error(`${id} has no ripgrep`)),
@@ -970,9 +971,6 @@ const layer = (options: Options) =>
             ...made,
             get path() {
               return raw.path
-            },
-            get shell() {
-              return raw.shell
             },
           }
           current.environment = wrapped

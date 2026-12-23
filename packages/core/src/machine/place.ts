@@ -327,9 +327,6 @@ export const route = (
     get path() {
       return machine.path
     },
-    get shell() {
-      return machine.shell
-    },
   }
 }
 

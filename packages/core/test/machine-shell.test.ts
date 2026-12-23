@@ -36,12 +36,27 @@ const setup = Effect.fnUntraced(function* (shell: string) {
         Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(project) }))),
       ),
       Global.node.replace(
-        Global.layerWith({ data, cache: data, config: data, state: data, tmp: data, bin: data, log: data, repos: data }),
+        Global.layerWith({
+          data,
+          cache: data,
+          config: data,
+          state: data,
+          tmp: data,
+          bin: data,
+          log: data,
+          repos: data,
+        }),
       ),
       ...TestMachine.service(tmp.path),
     ],
   )
-  const command = ["env", `HOME=${home}`, `OPENFORGE_WORKER_DIR=${sockets}`, `PATH=${process.env.PATH}`, `SHELL=${shell}`]
+  const command = [
+    "env",
+    `HOME=${home}`,
+    `OPENFORGE_WORKER_DIR=${sockets}`,
+    `PATH=${process.env.PATH}`,
+    `SHELL=${shell}`,
+  ]
   return { home, services, command }
 })
 

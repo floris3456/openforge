@@ -123,6 +123,212 @@ describe("replies to the parent: an idle subagent without a header", () => {
   )
 })
 
+// Task pjr42pjdptww: a parent that gave work, has heard nothing of it since and runs nothing else is woken by its end
+// without a header, whatever started the subagent's last turn, and only then.
+describe("replies to the parent: an end without a header that nobody else would tell", () => {
+  const unheaded = (message: SessionMessage.Synthetic | undefined) =>
+    text(message).includes("ended without a [parent: …] header, and nothing else of yours is running.")
+
+  it.effect(
+    "a worker its own command woke answers its lead's work: its lead is woken once, later ends stay quiet",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        const t = yield* tree(h, "own_turn")
+        const done = yield* h.work(t.worker, "Started the tests.")
+        const tests = yield* h.shell(t.worker)
+        yield* Deferred.succeed(done, undefined)
+        yield* h.jobs.wait({ id: t.worker })
+        yield* h.idle(t.worker)
+        yield* settle
+        // Its tests run on: nothing for the lead yet.
+        expect(h.wakes(t.lead)).toBe(0)
+        expect(yield* SessionInbox.list(h.db, t.lead)).toEqual([])
+
+        // Asked how it goes by the lead (its job), then by the person, while the tests run: the answers stay in its chat.
+        yield* Deferred.succeed(yield* h.work(t.worker, "Half of them passed."), undefined)
+        yield* h.jobs.wait({ id: t.worker })
+        yield* h.turn(t.worker, () => h.say(t.worker, answer("Half of them passed.")))
+        expect(h.wakes(t.lead)).toBe(0)
+
+        yield* tests
+        yield* h.turn(t.worker, () => h.say(t.worker, answer("The tests pass.")))
+        yield* h.idle(t.lead)
+        expect(h.wakes(t.lead)).toBe(1)
+        const [woken] = yield* h.read(t.lead)
+        expect(unheaded(woken)).toBe(true)
+        expect(text(woken)).toContain("The tests pass.")
+
+        // The board's news wakes the worker later, and the person asks it something: the lead has had its answer.
+        for (const said of ["Noted.", "It's oak."]) yield* h.turn(t.worker, () => h.say(t.worker, answer(said)))
+        yield* h.idle(t.lead)
+        expect(h.wakes(t.lead)).toBe(1)
+        // The lead's next work is new.
+        yield* Deferred.succeed(yield* h.work(t.worker, "That too."), undefined)
+        yield* h.jobs.wait({ id: t.worker })
+        yield* h.idle(t.lead)
+        expect(h.wakes(t.lead)).toBe(2)
+      }),
+  )
+
+  it.effect("a worker that ends in its lead's last step wakes the lead as that turn ends, and nobody above it", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const t = yield* tree(h, "last_step")
+      const done = yield* h.work(t.worker, "Door kit done.")
+      // The lead works for the planner; its worker ends while it writes its own last words.
+      const last = yield* h.work(
+        t.lead,
+        "I wait for the door kit.",
+        Effect.gen(function* () {
+          h.scripts.delete(t.lead)
+          yield* Deferred.succeed(done, undefined)
+          yield* h.jobs.wait({ id: t.worker })
+          yield* h.idle(t.worker)
+          expect(yield* SessionInbox.list(h.db, t.lead)).toMatchObject([
+            { payload: { text: IDLE("Door kit"), metadata: { silent: true } } },
+          ])
+        }),
+      )
+      yield* Deferred.succeed(last, undefined)
+      yield* h.jobs.wait({ id: t.lead })
+      yield* h.idle(t.lead, t.planner)
+      yield* settle
+      expect(h.wakes(t.lead)).toBe(2)
+      expect((yield* h.read(t.lead)).map(text)).toEqual([IDLE("Door kit")])
+      // The lead's turn was not its end: the worker's was still unread.
+      expect(h.wakes(t.planner)).toBe(0)
+    }),
+  )
+
+  it.effect("two workers that end one after the other, or at once, wake their lead, which reads both", () =>
+    Effect.gen(function* () {
+      for (const together of [false, true]) {
+        const h = yield* harness()
+        const t = yield* tree(h, `two_${together}`)
+        const other = id(`ses_two_${together}_other`)
+        yield* seed(h, [other], { parent_id: t.lead, agent: "worker", title: "Window kit" })
+        const [first, second] = [yield* h.work(t.worker, "Doors done."), yield* h.work(other, "Windows done.")]
+        yield* Deferred.succeed(first, undefined)
+        if (!together) {
+          yield* h.jobs.wait({ id: t.worker })
+          yield* h.idle(t.worker)
+          yield* settle
+          expect(h.wakes(t.lead)).toBe(0)
+        }
+        yield* Deferred.succeed(second, undefined)
+        yield* h.jobs.wait({ id: t.worker })
+        yield* h.jobs.wait({ id: other })
+        yield* h.idle(t.worker, other, t.lead)
+        yield* settle
+        yield* h.idle(t.lead)
+        const read = yield* h.read(t.lead)
+        expect(read.map((message) => message.metadata?.childID).toSorted()).toEqual([other, t.worker].toSorted())
+        expect(h.wakes(t.lead)).toBeGreaterThanOrEqual(1)
+        expect(h.wakes(t.lead)).toBeLessThanOrEqual(together ? 2 : 1)
+        expect(yield* SessionInbox.list(h.db, t.lead)).toEqual([])
+      }
+    }),
+  )
+
+  it.effect("new work counts from when it's given, also when the lead reads the last end's note after that", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const t = yield* tree(h, "again")
+      const other = yield* h.shell(t.lead)
+      yield* Deferred.succeed(yield* h.work(t.worker, "Doors done."), undefined)
+      yield* h.jobs.wait({ id: t.worker })
+      yield* h.idle(t.worker)
+      // The worker takes up new work of its lead, whose next request then reads the note of the work before.
+      const tests = yield* h.shell(t.worker)
+      yield* Deferred.succeed(yield* h.work(t.worker, "Testing."), undefined)
+      yield* h.jobs.wait({ id: t.worker })
+      yield* h.turn(t.lead, () => h.say(t.lead, answer("I wait.")))
+      expect((yield* h.read(t.lead)).map(text)).toEqual([IDLE("Door kit")])
+      yield* other
+      yield* tests
+      yield* h.turn(t.worker, () => h.say(t.worker, answer("The tests pass.")))
+      yield* h.idle(t.lead)
+      expect(h.wakes(t.lead)).toBe(2)
+      expect(text((yield* h.read(t.lead)).at(-1))).toContain("The tests pass.")
+    }),
+  )
+
+  it.effect(
+    "a worker whose end waited behind another's turn is told when that turn ends without a word for the lead",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        const t = yield* tree(h, "behind")
+        const other = id("ses_behind_other")
+        yield* seed(h, [other], { parent_id: t.lead, agent: "worker", title: "Window kit" })
+        yield* h.turn(other, () =>
+          Effect.gen(function* () {
+            const done = yield* h.work(t.worker, "Doors done.")
+            yield* Deferred.succeed(done, undefined)
+            yield* h.jobs.wait({ id: t.worker })
+            yield* h.idle(t.worker)
+            expect(h.wakes(t.lead)).toBe(0)
+            yield* h.say(other, answer("The windows are blue."))
+          }),
+        )
+        yield* h.idle(t.lead)
+        expect(h.wakes(t.lead)).toBe(1)
+        expect((yield* h.read(t.lead)).map((message) => message.metadata?.childID)).toContain(t.worker)
+      }),
+  )
+
+  it.effect("stays quiet for a lead whose own command runs, and for one the person stopped", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const waits = yield* tree(h, "own_command")
+      yield* h.shell(waits.lead)
+      yield* Deferred.succeed(yield* h.work(waits.worker, "Doors done."), undefined)
+      yield* h.jobs.wait({ id: waits.worker })
+      yield* h.idle(waits.worker)
+      yield* settle
+      expect(h.wakes(waits.lead)).toBe(0)
+      expect((yield* SessionInbox.list(h.db, waits.lead)).map(text)).toEqual([IDLE("Door kit")])
+
+      const t = yield* tree(h, "stopped_lead")
+      const done = yield* h.work(t.worker, "Doors done.")
+      const started = yield* h.block(t.lead)
+      yield* h.execution.wake(t.lead)
+      yield* Deferred.await(started)
+      yield* h.execution.interrupt(t.lead)
+      yield* h.idle(t.lead)
+      yield* Deferred.succeed(done, undefined)
+      yield* h.jobs.wait({ id: t.worker })
+      yield* h.idle(t.worker)
+      yield* settle
+      expect(h.wakes(t.lead)).toBe(1)
+      expect((yield* SessionInbox.list(h.db, t.lead)).map(text)).toEqual([IDLE("Door kit")])
+    }),
+  )
+
+  it.effect("each level is woken once, and no one is woken by its parent's end", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const t = yield* tree(h, "levels")
+      const done = yield* h.work(t.worker, "Doors done.")
+      yield* Deferred.succeed(yield* h.work(t.lead, "The worker is on it."), undefined)
+      yield* h.jobs.wait({ id: t.lead })
+      yield* h.idle(t.lead)
+      expect(h.wakes(t.planner)).toBe(0)
+      // The lead, woken by the worker, ends without a header too, and so does the planner.
+      h.scripts.set(t.lead, () => h.say(t.lead, answer("So the doors are done.")))
+      h.scripts.set(t.planner, () => h.say(t.planner, answer("Good.")))
+      yield* Deferred.succeed(done, undefined)
+      yield* h.jobs.wait({ id: t.worker })
+      for (let round = 0; round < 3; round++) {
+        yield* h.idle(t.worker, t.lead, t.planner)
+        yield* settle
+      }
+      expect([h.wakes(t.worker), h.wakes(t.lead), h.wakes(t.planner)]).toEqual([1, 2, 1])
+    }),
+  )
+})
+
 describe("replies to the parent: a header", () => {
   for (const kind of ["done", "blocked", "decision", "question"] as const)
     it.effect(`[parent: ${kind}] wakes the planner once while the lead's worker runs, shown once as "· ${kind}"`, () =>
@@ -399,9 +605,12 @@ const harness = Effect.fnUntraced(function* (options: { readonly project?: boole
     say,
     turn,
     /** A worker started as its lead's background subagent, working until the answer resolves. */
-    work: Effect.fnUntraced(function* (worker: SessionID, last = "Done.") {
+    work: Effect.fnUntraced(function* (worker: SessionID, last = "Done.", first: ReturnType<Script> = Effect.void) {
       const done = yield* Deferred.make<void>()
-      scripts.set(worker, () => Deferred.await(done).pipe(Effect.andThen(say(worker, answer(last)))))
+      const before = wakes(worker)
+      scripts.set(worker, () =>
+        Deferred.await(done).pipe(Effect.andThen(first), Effect.andThen(say(worker, answer(last)))),
+      )
       const row = yield* database.db.select().from(SessionTable).where(eq(SessionTable.id, worker)).get()
       yield* SubagentJob.start(jobs, execution, {
         kind: "subagent",
@@ -410,8 +619,24 @@ const harness = Effect.fnUntraced(function* (options: { readonly project?: boole
         agent: "worker",
         description: row?.title ?? "Worker",
       })
-      yield* until(() => wakes(worker) === 1)
+      yield* until(() => wakes(worker) === before + 1)
       return done
+    }),
+    /** A background command of the chat, running until the effect it answers with ends it. */
+    shell: Effect.fnUntraced(function* (sessionID: SessionID) {
+      const done = yield* Deferred.make<void>()
+      const job = yield* jobs.start({
+        id: `sh_${sessionID}`,
+        type: "shell",
+        recovery: { kind: "shell", sessionID, shellID: `sh_${sessionID}`, command: "bun test" },
+        background: true,
+        run: Deferred.await(done).pipe(Effect.as("done")),
+      })
+      return Effect.gen(function* () {
+        yield* Deferred.succeed(done, undefined)
+        yield* jobs.wait({ id: job.id })
+        if (job.notificationID) yield* jobs.completeBackground(job.notificationID)
+      })
     }),
     /** A script that holds the chat's next turn open, until it is stopped; resolves once that turn runs. */
     block: Effect.fnUntraced(function* (sessionID: SessionID) {

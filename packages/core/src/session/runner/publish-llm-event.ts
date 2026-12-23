@@ -160,7 +160,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
   // model, where the route tells.
   let partEnded: number | undefined
   const thinking = new Map<string, { otherOutput?: number; since: number; first: boolean }>()
-  let firstReasoning: { opened: number; opening: number; text?: number; ended?: number } | undefined
+  let firstReasoning: { opened: number; opening: number; ended?: number } | undefined
   const now = Clock.currentTimeMillis
   const partEnd = Effect.fnUntraced(function* () {
     partEnded = yield* now
@@ -554,12 +554,12 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         })
         return
       case "reasoning-delta": {
-        if (firstReasoning && thinking.get(event.id)?.first && event.text.length > 0) {
-          const at = yield* now
-          firstReasoning.text ??= at
-          if (at - firstReasoning.opened <= SessionThinkingRoute.TOGETHER_MS)
-            firstReasoning.opening += event.text.length
-        }
+        if (
+          firstReasoning &&
+          thinking.get(event.id)?.first &&
+          (yield* now) - firstReasoning.opened <= SessionThinkingRoute.TOGETHER_MS
+        )
+          firstReasoning.opening += event.text.length
         yield* reasoning.append(event.id, event.text, native(event.providerMetadata))
         return
       }

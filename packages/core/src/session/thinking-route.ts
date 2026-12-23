@@ -20,6 +20,8 @@ const ENOUGH_TOKENS = 100
 export const TOGETHER_MS = 20
 /** Text of this length with the opening was written before it: thinking shown as it is written opens with a few letters. */
 const PIECE = 100
+/** Fewer tokens than this a millisecond of an open reasoning may have been thought in it; no model writes as many. */
+const WRITTEN_PER_MS = 0.5
 
 export const make = Effect.gen(function* () {
   const kv = yield* KV.Service
@@ -45,8 +47,6 @@ export interface Came {
   readonly opened: number
   /** Characters that came with its opening. */
   readonly opening: number
-  /** Its first text. */
-  readonly text?: number
   readonly ended: number
 }
 
@@ -54,14 +54,12 @@ export interface Came {
 export function judge(tokens: number, came: Came | undefined): boolean | undefined {
   if (tokens < ENOUGH_TOKENS) return undefined
   if (!came || came.opening >= PIECE || SessionTurn.burst(tokens, came.ended - came.opened)) return true
-  // Its text in one piece, some time after the opening: from a summary, or from a short thought.
-  if (came.ended - (came.text ?? came.ended) <= TOGETHER_MS) return undefined
-  return false
+  // Its text may still have come in one piece at its end, as a summary of what was thought since the opening does.
+  return tokens < WRITTEN_PER_MS * (came.ended - came.opened) ? false : undefined
 }
 
-/** Whether a reasoning came whole or as a piece already written, whatever its route: it began before it opened. */
-export const already = (came: Came) =>
-  came.opening >= PIECE || came.ended - (came.text ?? came.ended) <= TOGETHER_MS
+/** Whether a reasoning came whole or with a piece already written, whatever its route: it began before it opened. */
+export const already = (came: Came) => came.opening >= PIECE || came.ended - came.opened <= TOGETHER_MS
 
 const steps = new Map<string, { readonly assistantMessageID: SessionMessage.ID; readonly since: number }>()
 

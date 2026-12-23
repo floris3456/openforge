@@ -17,16 +17,16 @@ const model = (id: string, variant?: string) => ({
 })
 
 describe("SessionThinkingRoute.judge", () => {
-  const came = (opening: number, text: number, ended: number) => ({ opened: 4_000, opening, text, ended })
+  const came = (opening: number, ended: number) => ({ opened: 4_000, opening, ended })
   test.each([
-    ["a summary, whole", 1_800, came(300, 4_000, 4_002), true],
-    ["summaries in pieces", 1_800, came(240, 4_000, 15_000), true],
+    ["a summary, whole", 1_800, came(300, 4_002), true],
+    ["summaries in pieces", 1_800, came(240, 15_000), true],
     ["nothing but its count", 900, undefined, true],
-    ["thinking as it is written", 600, came(0, 5_200, 9_000), false],
-    ["thinking that opens with its first word", 600, came(4, 4_000, 9_000), false],
-    // Either a summary that waited after the opening, or a short thought.
-    ["one piece some time after the opening", 300, came(0, 4_534, 4_536), undefined],
-    ["too little thinking to tell", 40, came(300, 4_000, 4_002), undefined],
+    ["thinking as it is written", 600, came(0, 10_500), false],
+    ["thinking that opens with its first word", 600, came(4, 10_500), false],
+    // Too many tokens for the time since the opening, too few to say that all came before it.
+    ["thinking that opened in its middle", 308, came(0, 4_536), undefined],
+    ["too little thinking to tell", 40, came(300, 4_002), undefined],
   ])("%s", (_name, tokens, how, late) => {
     expect(SessionThinkingRoute.judge(tokens, how)).toBe(late)
   })

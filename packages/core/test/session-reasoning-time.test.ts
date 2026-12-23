@@ -133,7 +133,7 @@ it.effect("a summary that comes in one burst is timed from when the request reac
   }),
 )
 
-it.effect("a part opened when the answer began, whose summary then comes in one burst, is timed from the arrival", () =>
+it.effect("late thinking whose part opened with the answer and whose summary came later is timed from the arrival", () =>
   Effect.gen(function* () {
     // Gemini 4 Neon through CLIProxyPacer's Responses route, 20 Dec 2026 (0.0.148 live): the reasoning part opened with
     // the answer at 3,874 ms, its summary of 308 thinking tokens came whole at 4,408 ms, and the reply right after.
@@ -149,6 +149,7 @@ it.effect("a part opened when the answer began, whose summary then comes in one 
       ],
       3_874,
       600,
+      true,
     )
     expect(times).toEqual([{ created: 600, completed: 4_410 }])
   }),
@@ -355,6 +356,28 @@ it.effect("thinking that shows as it is thought keeps its block's start, and say
       times: [{ created: 1_190, completed: 6_000 }],
       thinking: undefined,
       running: 1_190,
+      late: [false],
+    })
+  }),
+)
+
+it.effect("thinking whose text comes in one piece at its end keeps its block's start: it opened as it began", () =>
+  Effect.gen(function* () {
+    // Claude Opus 5.6 through CLIProxyPacer, 23 Dec 2026 (run/evidence/kpdaqaayna23/live/opus-1.json): the block opened
+    // at 1,031 ms, its summary of 667 thinking tokens came with its end.
+    const stream: Recorded = [
+      [1_031, LLMEvent.reasoningStart({ id: "thinking" })],
+      [7_480, LLMEvent.reasoningDelta({ id: "thinking", text: piece })],
+      [7_489, LLMEvent.reasoningEnd({ id: "thinking" })],
+      [7_490, LLMEvent.textStart({ id: "text" })],
+      [7_547, LLMEvent.textEnd({ id: "text" })],
+      [7_547, counted(667)],
+    ]
+    const step = yield* record(Session.ID.make("ses_one_piece"), stream, 1_030, 14)
+    expect(step).toEqual({
+      times: [{ created: 1_030, completed: 7_489 }],
+      thinking: undefined,
+      running: 1_030,
       late: [false],
     })
   }),

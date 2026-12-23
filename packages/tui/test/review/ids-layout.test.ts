@@ -72,6 +72,42 @@ describe("the review screen's room", () => {
     expect(reviewLayout(191, 48).comment).toBe(52)
   })
 
+  // CLIProxyPacer's words on a blind round, 98 columns.
+  const BLIND =
+    "Blind: a job has judged this round already. Give your verdict first; its answer shows after yours."
+
+  test("what a round says stands in the panel's frame line where it fits, and takes no room from the pictures", () => {
+    for (const [width, height] of [
+      [127, 48],
+      [191, 48],
+      [106, 24],
+    ] as const)
+      expect(reviewLayout(width, height, BLIND)).toEqual({
+        ...reviewLayout(width, height),
+        notice: { frame: ` ${BLIND} ` },
+      })
+    expect(reviewLayout(127, 48, " \n")).toEqual(reviewLayout(127, 48))
+  })
+
+  test("where it doesn't fit it wraps into rows above the panel, whole, the empty row's place first", () => {
+    const low = reviewLayout(80, 24, BLIND)
+    expect(low.notice).toEqual({
+      rows: [
+        "Blind: a job has judged this round already. Give your verdict first; its",
+        "answer shows after yours.",
+      ],
+    })
+    expect(low.panel).toBe(reviewLayout(80, 24).panel - 2)
+    const high = reviewLayout(105, 48, BLIND)
+    expect(high.notice).toEqual({ rows: [BLIND] })
+    expect(high).toMatchObject({ gap: 0, panel: reviewLayout(105, 48).panel })
+    // Every row fits, whatever the words: a long one goes on in the next row.
+    const long = reviewLayout(80, 48, `see ${"x".repeat(100)} 図面を先に見てください`)
+    const rows = long.notice && "rows" in long.notice ? long.notice.rows : []
+    expect(rows.join("").replaceAll(" ", "")).toBe(`see${"x".repeat(100)}図面を先に見てください`)
+    for (const row of rows) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(78)
+  })
+
   test("narrower than 100: one pane at a time, the buttons short", () => {
     expect(reviewLayout(99, 60)).toMatchObject({ beside: false, shortButtons: true })
   })

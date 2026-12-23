@@ -7,7 +7,7 @@ import type {
 } from "@opencode/client"
 import type { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
-import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
@@ -96,7 +96,6 @@ export function DialogReview(props: {
   const theme = useTheme().surface("dialog")
   const terminal = useImageTerminal()
   const dimensions = useTerminalDimensions()
-  const layout = createMemo(() => reviewLayout(dimensions().width, dimensions().height))
 
   const [target, setTarget] = createSignal<Target>({
     entry: props.task,
@@ -210,6 +209,12 @@ export function DialogReview(props: {
     const asked = part()?.round ?? target().round
     return (asked === undefined ? undefined : read.rounds.find((one) => one.round === asked)) ?? roundOf(read)
   })
+  const layout = createMemo(() => reviewLayout(dimensions().width, dimensions().height, round()?.notice))
+  /** What the round says to the person, where the layout has it: a hint, so in the colour of one. */
+  const notice = () => {
+    const said = layout().notice
+    return { frame: said && "frame" in said ? said.frame : undefined, rows: said && "rows" in said ? said.rows : [] }
+  }
   /** Set while the round on show ended without a verdict: it is looked at, and takes no answers, notes or comments. */
   const closed = () => round()?.closed
   /** Where to go on to from a closed round: the newer version of the item on show, else the round CPP names. */
@@ -1447,11 +1452,20 @@ export function DialogReview(props: {
                 onAnswer={(verdict, choice) => answer(verdict, choice)}
                 onClose={() => dialog.clear()}
               />
+              <For each={notice().rows}>
+                {(row) => (
+                  <text fg={theme.text.feedback.info.base} wrapMode="none" height={1} flexShrink={0}>
+                    {row}
+                  </text>
+                )}
+              </For>
               <box
                 height={layout().panel}
                 flexShrink={0}
                 border
                 borderColor={theme.border.base}
+                title={notice().frame}
+                titleColor={theme.text.feedback.info.base}
                 flexDirection="row"
               >
                 <Show

@@ -59,6 +59,15 @@ test("counts up in tenths until a minute, then in whole seconds, and makes room 
   expect(await timer.step(500)).toBe("1m 1s")
 })
 
+test("a frame between two ticks never draws over what follows it", async () => {
+  await using timer = await mount((now) => <run_timer start={START} now={now} />)
+  await timer.step(9_960)
+  timer.clock.advance(41)
+  timer.renderer.requestRender()
+  await timer.renderOnce()
+  expect(timer.captureCharFrame()).toMatch(/^(9\.9s|10\.0s)\|/)
+})
+
 test("a timer that is first drawn midway shows the time since its start", async () => {
   await using timer = await mount((now) => <run_timer start={START - 42_300} now={now} />)
   expect(timer.shown()).toBe("42.3s")

@@ -236,6 +236,26 @@ describe("PushSender", () => {
     }),
   )
 
+  it.effect("clears what an earlier service asked, but neither a finished turn nor what this one asked", () =>
+    Effect.gen(function* () {
+      const sender = yield* PushSender.Service
+      const kv = yield* KV.Service
+      const ok = yield* phone(ids.ok, "ok")
+      for (const id of ["per_left", question.id, sessionID])
+        yield* kv.set(`push:sent:${id}`, { sessionID, devices: [ids.ok] })
+
+      yield* sender.send(question)
+      yield* sender.clearLeft
+      yield* advance(() => calls.length === 2)
+      yield* drain
+
+      expect(calls.map((call) => open(ok, call.box))).toMatchObject([
+        { type: "form", id: question.id },
+        { type: "clear", ids: ["per_left"] },
+      ])
+    }),
+  )
+
   it.effect("a clear waits for its notification while that is tried again, and holds up no other phone or id", () =>
     Effect.gen(function* () {
       const sender = yield* PushSender.Service

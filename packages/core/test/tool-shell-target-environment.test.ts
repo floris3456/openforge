@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Bus } from "@opencode/core/bus"
-import { Context, Effect, Layer, Sink, Stream } from "effect"
+import { Context, Deferred, Effect, Layer, Sink, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { ExitCode, makeHandle, ProcessId } from "effect/process/ChildProcessSpawner"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -19,6 +19,7 @@ import { PersistentPty } from "@opencode/core/persistent-pty"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { Shell } from "@opencode/core/shell"
+import { ShellRunaway } from "@opencode/core/shell/runaway"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Tool } from "@opencode/core/tool"
 import { Workspace } from "@opencode/core/workspace"
@@ -65,11 +66,14 @@ const revert: Session.Interface["revert"] = {
 
 // Runs `echo elsewhere` in a working directory whose environment is not the session's object and has the given
 // id, and reports which spawner started it. A command on this machine goes to the tool runner, neither spawner.
-const run = (id: Environment.ID, workspaceID?: Workspace.ID) =>
+// With `overrun` the command is still running at its time limit; `looks` counts what was asked of its processes.
+const run = (id: Environment.ID, workspaceID?: Workspace.ID, overrun = false) =>
   withTempDir((tmp) =>
     Effect.gen(function* () {
       const targetSpawns: ChildProcess.Command[] = []
       const sessionSpawns: ChildProcess.Command[] = []
+      const looks: number[] = []
+      const ended = yield* Deferred.make<void>()
       // The host's files, so the working directory exists there, and a spawner that starts no process: a command
       // elsewhere gets none of this machine's variables, which a real shell on Windows may not start without.
       const output = Stream.succeed(Buffer.from("elsewhere"))
@@ -86,7 +90,7 @@ const run = (id: Environment.ID, workspaceID?: Workspace.ID) =>
             targetSpawns.push(command)
             return makeHandle({
               pid: ProcessId(1),
-              exitCode: Effect.succeed(ExitCode(0)),
+              exitCode: (overrun ? Deferred.await(ended) : Effect.void).pipe(Effect.as(ExitCode(0))),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               stdin: Sink.drain,
@@ -105,6 +109,17 @@ const run = (id: Environment.ID, workspaceID?: Workspace.ID) =>
         const shells = yield* ShellSelect.Service
         // The program comes from the plugin's compatible shell, so ask the same way.
         const shell = workspaceID === undefined ? undefined : yield* shells.resolve({ priority: "compat" })
+        if (overrun) {
+          const moved = yield* executeTool(registry, {
+            sessionID,
+            ...toolIdentity,
+            call: { type: "tool-call", id: "call-shell", name: "shell", input: { command: "echo", timeout: 50 } },
+          }).pipe(Effect.provideService(ShellRunaway.Usage, async (pid) => void looks.push(pid)))
+          expect(moved.metadata).toMatchObject({ status: "running", pid: 1 })
+          yield* Effect.promise(() => Bun.sleep(100))
+          yield* Deferred.succeed(ended, undefined)
+          return { targetSpawns, sessionSpawns, shell, looks }
+        }
         expect(
           yield* executeTool(registry, {
             sessionID,
@@ -116,7 +131,7 @@ const run = (id: Environment.ID, workspaceID?: Workspace.ID) =>
           status: "completed",
           output: { exitCode: 0, output: expect.stringMatching(/^elsewhere\n?$/) },
         })
-        return { targetSpawns, sessionSpawns, shell }
+        return { targetSpawns, sessionSpawns, shell, looks }
       }).pipe(
         Effect.provide(
           AppNodeBuilder.build(LayerNode.group([Tool.node, shellToolNode, ShellSelect.node]), [
@@ -136,7 +151,7 @@ const run = (id: Environment.ID, workspaceID?: Workspace.ID) =>
                 ]),
             Environment.node.replace(recordingEnvironmentLayer(sessionSpawns)),
             PersistentPty.node.replace(disabledPersistentPtyLayer),
-            Session.node.replace(Layer.mock(Session.Service, { revert })),
+            Session.node.replace(Layer.mock(Session.Service, { revert, synthetic: () => Effect.never })),
             Config.node.replace(Config.testLayer()),
             Global.node.replace(tempGlobalLayer),
           ]),
@@ -170,6 +185,13 @@ describe("shell tool", () => {
       // A workspace is not this server's own machine, so the tool runner never gets it, and no sh is forced.
       expect(ran.targetSpawns).toHaveLength(1)
       expect(ran.targetSpawns[0]).toMatchObject({ command: ran.shell })
+    }),
+  )
+
+  it.live("doesn't take a machine's or a workspace's process for one of this computer's", () =>
+    Effect.gen(function* () {
+      expect((yield* run(Environment.ID.make("elsewhere"), undefined, true)).looks).toEqual([])
+      expect((yield* run(Environment.localID, Workspace.ID.make("wrk_workspace"), true)).looks).toEqual([])
     }),
   )
 })

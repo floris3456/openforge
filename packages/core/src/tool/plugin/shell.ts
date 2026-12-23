@@ -27,6 +27,7 @@ import { Shell } from "../../shell.js"
 import { ShellPermissions } from "../../shell/permissions.js"
 import { ShellSelect } from "../../shell/select.js"
 import { ShellResult } from "../../shell/result.js"
+import { ShellRunaway } from "../../shell/runaway.js"
 import type { ShellWrap } from "../../shell/wrap.js"
 import { toolFailure } from "../runtime.js"
 
@@ -252,6 +253,35 @@ const notify = Effect.fnUntraced(function* (
   if (info.notificationID) yield* jobs.completeBackground(info.notificationID)
 })
 
+// openforge: tells the session, once, that a command its time limit moved to the background computes on without writing
+// anything. The message's id is the command's, so a server after a restart doesn't tell it again.
+const warnRunaway = Effect.fnUntraced(function* (
+  sessions: Pick<Session.Interface, "synthetic">,
+  jobs: Job.Interface,
+  sessionID: SessionSchema.ID,
+  info: ShellSchema.Info,
+) {
+  if (info.pid === undefined) return
+  const found = yield* ShellRunaway.wait(info.pid).pipe(
+    Effect.raceFirst(jobs.wait({ id: info.id }).pipe(Effect.as(undefined))),
+  )
+  if (!found) return
+  yield* sessions
+    .synthetic({
+      id: SessionMessage.ID.make(`msg_runaway_${info.id}`),
+      sessionID,
+      description: `Still computing in the background: ${info.command}`,
+      text: ShellRunaway.message(info, found),
+      metadata: { source: "shell.runaway", shellID: info.id },
+    })
+    .pipe(
+      Effect.catchTags({
+        "Session.NotFoundError": () => Effect.void,
+        "Session.SyntheticConflictError": () => Effect.void,
+      }),
+    )
+})
+
 // Waits for the command to end and reads what it printed. `machine` is the one the chat is on, if any.
 const finished = Effect.fnUntraced(function* (
   shell: Shell.Interface,
@@ -349,6 +379,8 @@ export const reattach = Effect.fnUntraced(function* (input: {
   readonly info: ShellSchema.Info
   // The job's existing durable row, if the previous server had backgrounded it.
   readonly notificationID?: SessionMessage.ID
+  /** openforge: its time limit had moved it to the background, on this computer. */
+  readonly overran?: boolean
 }) {
   const { job, settled } = yield* startJob(input.jobs, input.shell, input.continuity.stopping, {
     ...input,
@@ -369,6 +401,8 @@ export const reattach = Effect.fnUntraced(function* (input: {
       ),
     )
   yield* notifying.pipe(Effect.forkIn(input.scope))
+  if (input.overran)
+    yield* warnRunaway(input.sessions, input.jobs, input.sessionID, input.info).pipe(Effect.forkIn(input.scope))
 })
 
 export const Plugin = {
@@ -430,7 +464,9 @@ export const Plugin = {
       // Leaving a sandbox needs the permission; with none to leave there is nothing to ask, and a sealed one can't be left.
       const confinement = unsandboxed ? yield* shell.confinement(context.agent) : undefined
       if (confinement?.sealed)
-        return yield* new ToolFailure({ message: "This chat's commands can't leave the sandbox: run it without `sandbox: false`." })
+        return yield* new ToolFailure({
+          message: "This chat's commands can't leave the sandbox: run it without `sandbox: false`.",
+        })
       if (confinement && confinement.type !== "none")
         yield* permission.assert({
           action: Sandbox.permission,
@@ -625,6 +661,11 @@ export const Plugin = {
                     return backgroundResult(info, location.machine, yield* Clock.currentTimeMillis)
                   }
 
+                  // Its processes are this computer's own, in the tool runner, and Linux tells what they use.
+                  const watchable =
+                    process.platform === "linux" &&
+                    target.environment.id === Environment.localID &&
+                    location.workspaceID === undefined
                   // The wait survives a stop: the command keeps running in the runner, and the next process waits for
                   // it again. A stop ends the job with its command still running.
                   const waiting = continuity.wait(
@@ -648,7 +689,7 @@ export const Plugin = {
                             Option.isSome(result)
                               ? Effect.succeed(result.value)
                               : jobs
-                                  .background(job.id)
+                                  .background(job.id, { overran: watchable })
                                   .pipe(
                                     Effect.map((info) =>
                                       info ? { type: "backgrounded" as const, info, timedOut: true } : undefined,
@@ -676,6 +717,8 @@ export const Plugin = {
                     const elapsed = "timedOut" in result ? finalTimeout : undefined
                     finalTimeout = 0
                     yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled)
+                    if (elapsed !== undefined && watchable)
+                      yield* warnRunaway(sessions, jobs, context.sessionID, info).pipe(Effect.forkIn(scope))
                     return backgroundResult(info, location.machine, yield* Clock.currentTimeMillis, elapsed)
                   }
                   if (result?.info.status === "error")
@@ -708,7 +751,11 @@ export const Plugin = {
         tool.description = description(ShellSelect.name(yield* compatibleShell), false, confinement)
         // With no sandbox to leave, the model is not offered the way out.
         const properties = tool.input.properties
-        if ((confinement.type === "none" || confinement.sealed) && typeof properties === "object" && properties !== null)
+        if (
+          (confinement.type === "none" || confinement.sealed) &&
+          typeof properties === "object" &&
+          properties !== null
+        )
           tool.input = {
             ...tool.input,
             properties: Object.fromEntries(Object.entries(properties).filter(([key]) => key !== "sandbox")),

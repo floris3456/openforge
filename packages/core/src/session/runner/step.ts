@@ -176,15 +176,15 @@ export const make = Effect.gen(function* () {
           })
         }).pipe(Effect.asVoid),
       )
-      yield* Effect.addFinalizer(() =>
-        SessionThinkingRoute.end(input.sessionID, input.assistantMessageID)
-          ? bus.publish(SessionEvent.Step.Thinking, {
-              sessionID: input.sessionID,
-              assistantMessageID: input.assistantMessageID,
-            })
-          : Effect.void,
-      )
     }
+    const stopsThinking = Effect.suspend(() =>
+      SessionThinkingRoute.end(input.sessionID, input.assistantMessageID)
+        ? bus.publish(SessionEvent.Step.Thinking, {
+            sessionID: input.sessionID,
+            assistantMessageID: input.assistantMessageID,
+          })
+        : Effect.void,
+    )
     let endsTurn = false
     const toolRuns: Array<{
       readonly call: ToolCall
@@ -266,6 +266,8 @@ export const make = Effect.gen(function* () {
         }),
       ),
       Effect.ensuring(publisher.flush()),
+      // openforge: over with the answer, not with the step: what follows it here can take a whole compaction.
+      Effect.ensuring(stopsThinking),
     )
     // Calls without a checkpoint were running when the process ended and cannot be continued.
     const resumeTools = (calls: Resume["calls"]) =>

@@ -134,6 +134,52 @@ describe("ChangeNotice.parse", () => {
     })
   })
 
+  test("a tool whose definition went along: compared by its metadata, or read from what the text names", () => {
+    const text = [
+      HEADER,
+      [
+        "The tool read changed; its calls follow its new definition from now on. Its input fields: new `offset`, `whole`; gone `limit`; changed `path`. In its description:",
+        "```diff",
+        "-Reads a file.",
+        "+Reads a file or a directory.",
+        "```",
+      ].join("\n"),
+      "The tool question is gone: its calls answer that it is unavailable.",
+    ].join("\n\n")
+    const fields = ["path", "offset", "whole"]
+    const inputs = [
+      { type: "removed", text: "limit", marks: [], input: true },
+      { type: "added", text: "offset", marks: [], input: true },
+      { type: "added", text: "whole", marks: [], input: true },
+    ]
+    const words = [
+      { type: "removed", text: "Reads a file.", marks: [] },
+      { type: "added", text: "Reads a file or a directory.", marks: [{ start: 13, end: 27 }] },
+    ]
+    const kept = ChangeNotice.parse(text, {
+      metadata: {
+        promptStart: true,
+        tools: {
+          read: {
+            description: "Reads a file.\nPaths are absolute.",
+            fields: ["path", "limit"],
+            now: { description: "Reads a file or a directory.\nPaths are absolute.", fields },
+          },
+        },
+      },
+    })!
+    expect(ChangeNotice.summary(kept)).toBe("Prompt changed: tool read +3 −2, tool question (gone)")
+    expect(ChangeNotice.visible(kept.changes[0]!, "high") as unknown[]).toEqual([
+      ...words,
+      { type: "context", text: "Paths are absolute.", marks: [] },
+      ...inputs,
+    ])
+    const bare = ChangeNotice.parse(text)!
+    expect(ChangeNotice.summary(bare)).toBe("Prompt changed: tool read +3 −2, tool question (gone)")
+    expect(ChangeNotice.visible(bare.changes[0]!, "high") as unknown[]).toEqual([...words, ...inputs])
+    expect(bare.other).toEqual([])
+  })
+
   test("a gap says how many unchanged lines it leaves out, in a tool's long description too", () => {
     const rules = Array.from({ length: 12 }, (_, index) => `Rule ${index + 1}.`)
     const before = rules.join("\n")

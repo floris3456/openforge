@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 import { type BigIntStats } from "node:fs"
 import { lstat, readdir } from "node:fs/promises"
 import path from "node:path"
+import { FolderID } from "../../filesystem/folder-id.js"
 import type { ToWorkerExtension } from "../extension.js"
 
 /** Entries one mark covers at most: a bigger folder gets none, and its reader looks again after every lost link. */
@@ -28,7 +29,7 @@ const read = async (watch: Watch) => {
   const folder = watch.kind === "file" ? path.dirname(watch.target) : watch.target
   const root = await stat(folder)
   if (!root) return undefined
-  const lines = [String(root.ino)]
+  const lines = [FolderID.of(root)]
   if (watch.kind !== "directory") {
     const files = watch.kind === "file" ? [watch.target] : watch.names.map((name) => path.join(folder, name))
     lines.push(...(await Promise.all(files.map(async (file) => line(file, await stat(file))))))
@@ -52,10 +53,10 @@ const read = async (watch: Watch) => {
 
 const stat = (file: string) => lstat(file, { bigint: true }).catch(() => undefined)
 
-// A folder counts by name and inode alone: its times also move with what is ignored in it.
+// A folder counts by its name and which one it is alone: its times also move with what is ignored in it.
 const line = (file: string, info: BigIntStats | undefined) => {
   if (!info) return `${file}\0-`
-  if (info.isDirectory()) return `${file}\0${info.ino}`
+  if (info.isDirectory()) return `${file}\0${FolderID.of(info)}`
   return `${file}\0${info.ino} ${info.size} ${info.mtimeNs} ${info.ctimeNs}`
 }
 

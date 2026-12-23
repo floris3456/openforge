@@ -10,6 +10,7 @@ import type { Writable } from "node:stream"
 import { RunnerAdmission } from "@opencode/runner/admission"
 import { RunnerLock } from "@opencode/runner/lock"
 import { RunnerOutput } from "@opencode/runner/output"
+import { FolderID } from "../../filesystem/folder-id.js"
 import { ShellTools } from "../../shell/tools.js"
 import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
 import { MachinePlacePath } from "../place-path.js"
@@ -899,11 +900,11 @@ const subscribe = async (
   if (message.kind === "file" || message.kind === "entries") {
     const directory = message.kind === "file" ? path.dirname(message.target) : message.target
     const names = new Set(message.kind === "file" ? [path.basename(message.target)] : message.names)
-    const watched = folderID(directory)
+    const watched = FolderID.at(directory)
     const watcher = attempt(() =>
       fs.watch(directory, { recursive: false }, (_event, file) => {
         // The folder itself deleted or moved is told by its own name; what stands at its path now isn't watched.
-        if ((!file || file === path.basename(directory)) && folderID(directory) !== watched) {
+        if ((!file || file === path.basename(directory)) && FolderID.at(directory) !== watched) {
           for (const name of names) publish({ path: path.join(directory, name), type: "update" })
           return lost(WENT)
         }
@@ -947,12 +948,6 @@ const subscribe = async (
 }
 
 const WENT = "the folder was deleted or moved"
-
-/** Which folder stands at `directory` now; undefined when none does. */
-const folderID = (directory: string) => {
-  const info = fs.statSync(directory, { throwIfNoEntry: false })
-  return info && `${info.dev}:${info.ino}`
-}
 
 // Parcel's calls, one at a time. Parcel lets its shared backend go once its last subscription ends, even while a
 // subscribe that already holds that backend is under way; what that subscribe adds then dies with the backend, without

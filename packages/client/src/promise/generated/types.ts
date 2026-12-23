@@ -1374,6 +1374,7 @@ export type PacerReviewItem = {
   compareComment?: string
   question?: string
   options?: Array<string>
+  newer?: { task: string; title: string; round: number; n: number }
 }
 
 export type MachineStatus =

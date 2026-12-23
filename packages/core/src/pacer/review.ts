@@ -118,6 +118,8 @@ const WireItem = Schema.Struct({
   compare_comment: Schema.optional(Schema.NullOr(Schema.String)),
   question: Schema.optional(Schema.NullOr(Schema.String)),
   options: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  // Its item in its task's stream: every version of it has the same.
+  item: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 const WireNote = Schema.Struct({
@@ -171,13 +173,15 @@ const WireReview = Schema.Struct({
             task: Schema.String,
             title: Schema.String,
             round: Schema.Finite,
-            items: Schema.Array(Schema.Struct({ n: Schema.Finite })),
+            items: Schema.Array(WireItem),
           }),
         ),
       }),
     ),
   ),
 })
+
+type WireRound = (typeof WireReview.Type)["rounds"][number]
 
 const WireKnown = Schema.Struct({
   tasks: Schema.Array(
@@ -453,7 +457,7 @@ function placeOf(note: typeof WireNote.Type) {
 }
 
 /** How a round ended: the person's verdict, or closed without one, as every word not known here is; nothing while open. */
-function endOf(round: (typeof WireReview.Type)["rounds"][number]): Pick<Pacer.ReviewRound, "verdict" | "closed"> {
+function endOf(round: WireRound): Pick<Pacer.ReviewRound, "verdict" | "closed"> {
   if (!round.verdict) return {}
   if (round.verdict === "pass" || round.verdict === "deny") return { verdict: round.verdict }
   return {
@@ -463,6 +467,25 @@ function endOf(round: (typeof WireReview.Type)["rounds"][number]): Pick<Pacer.Re
       ...(round.closed?.round == null ? {} : { round: round.closed.round }),
     },
   }
+}
+
+/**
+ * The item that waits in the place of `item` of a replaced round. CPP names one round for the whole replaced one, though
+ * its items may have gone on in several steps; so each is found by the rule CPP replaces a round by (`replace_older`):
+ * another version of it, an item of its name, or one compared with its file, in the round CPP names first.
+ */
+function newerOf(item: typeof WireItem.Type, round: WireRound, wire: typeof WireReview.Type): Pacer.ReviewItem["newer"] {
+  if (round.closed?.why !== "replaced" || item.kind === "decision") return
+  const named = (part: { readonly task: string }) => (part.task === round.closed?.task ? 0 : 1)
+  const waiting = [...(wire.stream?.parts ?? [])]
+    .sort((a, b) => named(a) - named(b))
+    .flatMap((part) => part.items.filter((one) => one.kind !== "decision").map((one) => ({ part, one })))
+  const found =
+    waiting.find(({ one }) => item.item && one.item === item.item) ??
+    waiting.find(({ one }) => one.name === item.name) ??
+    waiting.find(({ one }) => item.file && one.compare?.sha256 === item.file.sha256)
+  if (!found) return
+  return { task: found.part.task, title: found.part.title, round: found.part.round, n: found.one.n }
 }
 
 export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
@@ -488,6 +511,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
           const file = fileOf(item.file)
           const compare = fileOf(item.compare)
           const judged = item.judged
+          const newer = newerOf(item, round, wire)
           return {
             n: item.n,
             kind: item.kind,
@@ -510,6 +534,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
             ...(item.compare_comment ? { compareComment: item.compare_comment } : {}),
             ...(item.question ? { question: item.question } : {}),
             ...(item.options ? { options: item.options } : {}),
+            ...(newer ? { newer } : {}),
           } satisfies Pacer.ReviewItem
         }),
         notes: round.notes.map((note) => {

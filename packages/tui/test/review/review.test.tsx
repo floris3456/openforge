@@ -291,8 +291,11 @@ describe("the review screen", () => {
       await setup.frame((frame) => frame.includes(next))
     }
     setup.app.mockInput.pressEnter()
-    await setup.frame((frame) => frame.includes("Review 2 of 2"))
-    expect(toast()?.message).toContain("Ctrl+Z takes it back")
+    // Said over the strip, not as a toast: that would cover the next review's answer buttons.
+    const next = await setup.frame((frame) => frame.includes("Review 2 of 2") && frame.includes("Ctrl+Z takes it back"))
+    expect(next).toContain("Passed: Draw the counter on")
+    expect(next).toContain("Pass P")
+    expect(toast()).toBeNull()
     setup.app.mockInput.pressKey("z", { ctrl: true })
     await until(() => writes(fake).at(-1)?.[1] === `${TASK}/undo`, 5_000, "the end taken back")
     await setup.frame((frame) => frame.includes("Review 1 of 2"))
@@ -823,7 +826,10 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     setup.app.mockInput.pressEnter()
     const next = await setup.frame((frame) => frame.includes("loose-four.md") && frame.includes("to go"))
     expect(next).toContain("Review 1 of 2")
-    expect(toast()?.message).toContain("Passed: Street cards")
+    // Over the strip, where the answer buttons and the captions stay free.
+    expect(next).toContain("Passed: Street cards. Ctrl+Z takes it back.")
+    for (const button of ["Deny D", "Dismiss X", "Pass P"]) expect(next).toContain(button)
+    expect(toast()).toBeNull()
     expect(writes(fake)).toEqual([
       ["PUT", `${FIRST}/items/1`, { verdict: "pass" }],
       ["PUT", `${FIRST}/items/2`, { verdict: "pass" }],
@@ -832,9 +838,28 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     setup.app.mockInput.pressKey("z", { ctrl: true })
     await until(() => writes(fake).length === 4, 5_000, "the end taken back")
     expect(writes(fake).at(-1)).toEqual(["POST", `${FIRST}/undo`, { round: 2 }])
-    await setup.frame((frame) => frame.includes("street-one.md"))
-    // What offered it is gone with it: it would still say the part passed, over the answer buttons.
-    expect(toast()).toBeNull()
+    const back = await setup.frame((frame) => frame.includes("street-one.md"))
+    // What offered it is gone with it: it would still say the part passed.
+    expect(back).not.toContain("takes it back")
+  })
+
+  test("what was ended is said until the next answer, and in a narrow window with its way back whole", async () => {
+    const made = await stepped({}, { width: 80, height: 24 })
+    const { setup, fake } = made
+    await using _ = setup
+    await look(made, { task: TASK })
+    for (const answered of ["1 answered", "Comment on the whole"]) {
+      await setup.frame((frame) => frame.includes("street-") && !frame.includes(answered))
+      setup.app.mockInput.pressKey("p")
+      await setup.frame((frame) => frame.includes(answered))
+    }
+    fake.review.reviews[TASK] = review({ rounds: [replaced], waiting: parts.slice(1) })
+    setup.app.mockInput.pressEnter()
+    const next = await setup.frame((frame) => frame.includes("Ctrl+Z") && frame.includes("to go"))
+    expect(next).toContain("Passed. Ctrl+Z undoes it.")
+    setup.app.mockInput.pressKey("p")
+    const after = await setup.frame((frame) => frame.includes("Comment on the whole"))
+    expect(after).not.toContain("undoes it")
   })
 
   // As Ctrl+Z leaves it, or a screen closed before its end: nothing is left to answer, so one Enter asks for the end.
@@ -924,7 +949,8 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     const frame = await setup.frame(
       (frame) => frame.includes("old-one.md") && frame.includes("Closed round") && frame.includes("Street cards"),
     )
-    expect(boxed(frame)).toContain("Its items went on in round 2 of Street cards.")
+    // CPP names one round for them all: said so that it is true of each.
+    expect(boxed(frame)).toContain("A newer round replaced it: round 2 of Street cards.")
     expect(frame).toContain("1 of 2")
     // The header says it first: this is no review that waits, though its task has one.
     expect(frame.split("\n").find((row) => row.includes(parent.title))).toContain("Round 1, closed")
@@ -937,6 +963,30 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     setup.app.mockInput.pressEnter()
     // The round it leads to is a part that waits: he goes on from there to the task's next one, as from the sidebar.
     await setup.frame((frame) => frame.includes("street-one.md") && frame.includes("Pass P") && frame.includes("part 1 of 2"))
+  })
+
+  test("each item of a replaced round says where its own newer version waits, and Enter opens that one", async () => {
+    const newer = (task: string, title: string, round: number, n: number) => ({ newer: { task, title, round, n } })
+    const items = [
+      { ...text(1, "old-one.md"), ...newer(FIRST, "Street cards", 2, 2) },
+      { ...text(2, "old-two.md"), ...newer(SECOND, "Loose cards", 1, 5) },
+    ]
+    const made = await stepped({ rounds: [round(1, items, { closed: { why: "replaced", task: FIRST, round: 2 } })], waiting: [parts[0]!, { ...parts[1]!, items: [4, 5] }] })
+    const { setup, fake } = made
+    await using _ = setup
+    fake.review.reviews[SECOND] = step(SECOND, "Loose cards", [
+      round(1, [text(4, "loose-four.md"), text(5, "loose-five.md")]),
+    ])
+    await look(made, { task: TASK, round: 1 })
+    const first = await setup.frame((frame) => frame.includes("old-one.md") && frame.includes("Closed round"))
+    expect(boxed(first)).toContain("This text's newer version is in round 2 of Street cards.")
+    setup.app.mockInput.pressArrow("right")
+    const second = await setup.frame((frame) => frame.includes("2 of 2") && frame.includes("Closed round"))
+    expect(boxed(second)).toContain("This text's newer version is in round 1 of Loose cards.")
+    setup.app.mockInput.pressEnter()
+    const open = await setup.frame((frame) => frame.includes("part 2 of 2") && frame.includes("item 5"))
+    expect(open).toContain("loose-five.md")
+    expect(open).toContain("Pass P")
   })
 
   test.each([
@@ -959,7 +1009,7 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     const made = await stepped({}, { width: 80, height: 24 })
     await using _ = made.setup
     await look(made, { task: TASK, round: 1 })
-    await made.setup.frame((frame) => frame.includes("Closed round") && frame.includes("Its items went on"))
+    await made.setup.frame((frame) => frame.includes("Closed round") && frame.includes("A newer round"))
   })
 })
 

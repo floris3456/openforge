@@ -33588,6 +33588,25 @@
             "items": {
               "type": "string"
             }
+          },
+          "newer": {
+            "type": "object",
+            "properties": {
+              "task": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "round": {
+                "type": "number"
+              },
+              "n": {
+                "type": "number"
+              }
+            },
+            "required": ["task", "title", "round", "n"],
+            "additionalProperties": false
           }
         },
         "required": ["n", "kind", "name"],

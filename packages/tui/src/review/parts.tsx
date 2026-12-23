@@ -185,14 +185,28 @@ export type Tile = {
 
 const NONE: readonly never[] = []
 
+/** A review just ended: its title, and the state it stays in when its end didn't move it. */
+export type Ended = { readonly verdict: "pass" | "deny"; readonly title: string; readonly stays?: string }
+
+/** What is said of it, its title cut to what the way back leaves; without it where there is hardly room for either. */
+export function endedWords(ended: Ended, width: number) {
+  const word = ended.verdict === "pass" ? "Passed" : "Denied"
+  const rest = `.${ended.stays ? ` Stays ${ended.stays}.` : ""} Ctrl+Z takes it back.`
+  const room = width - word.length - 2 - rest.length
+  return room >= Math.min(8, ended.title.length)
+    ? `${word}: ${cut(ended.title, room)}${rest}`
+    : cut(`${word}. Ctrl+Z undoes it.`, width)
+}
+
 export function Strip(props: {
   readonly width: number
   readonly index: number
   readonly tiles: readonly Tile[]
-  /** The line over the tiles: the item's name and who sent it; a refusal in its place. */
+  /** The line over the tiles: the item's name and who sent it; in its place what was just ended, or a refusal. */
   readonly name: string
   readonly about: string
   readonly refusal?: string
+  readonly ended?: Ended
   readonly clock: Clock
   readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
   readonly sign: (verdict: PacerReviewAnswer | null | undefined) => string
@@ -215,10 +229,21 @@ export function Strip(props: {
       <Show
         when={props.refusal}
         fallback={
-          <text wrapMode="none" height={1}>
-            <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{cut(props.name, props.width)}</span>
-            <span style={{ fg: theme.text.muted }}>{`  ${cut(props.about, props.width - props.name.length - 2)}`}</span>
-          </text>
+          <Show
+            when={props.ended}
+            fallback={
+              <text wrapMode="none" height={1}>
+                <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{cut(props.name, props.width)}</span>
+                <span style={{ fg: theme.text.muted }}>{`  ${cut(props.about, props.width - props.name.length - 2)}`}</span>
+              </text>
+            }
+          >
+            {(ended) => (
+              <text fg={props.colourOf(ended().verdict)} wrapMode="none" height={1}>
+                {endedWords(ended(), props.width - 1)}
+              </text>
+            )}
+          </Show>
         }
       >
         {(refusal) => (

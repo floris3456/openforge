@@ -37,7 +37,7 @@ import {
 import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
 import { openReview } from "./open"
 import { DecisionPane, PicturePane, TextPane, type MouseKind, type Words } from "./panes"
-import { ago, Comment, Count, countWidth, cut, Header, KeysLine, Strip, type Button, type Key } from "./parts"
+import { ago, Comment, Count, countWidth, cut, Header, KeysLine, Strip, type Button, type Ended, type Key } from "./parts"
 import { useReview } from "./store"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed
@@ -52,7 +52,7 @@ import { useReview } from "./store"
 type Answer = { readonly verdict: PacerReviewAnswer | null; readonly choice?: number }
 type Undo = { readonly target: Target } & (
   | { readonly kind: "answer"; readonly n: number; readonly previous: Answer }
-  | { readonly kind: "verdict"; readonly round: number; readonly offer: string }
+  | { readonly kind: "verdict"; readonly round: number }
   | { readonly kind: "note"; readonly before?: Note; readonly after?: Note }
 )
 
@@ -62,7 +62,8 @@ type Part = NonNullable<PacerReview["waiting"]>[number]
 /**
  * What the screen shows: `task`'s review, reached from `entry`, the review of the list it belongs to. A task whose steps
  * have items waiting shows those, part by part (`parts`, `at` the one on show). `round` is the round asked for; with
- * `from`, one CPP named as having a closed round's items, and the rounds it was reached through.
+ * `from`, one CPP named as having a closed round's items, and the rounds it was reached through. `n` is the item it
+ * starts at, else the first unanswered.
  */
 type Target = {
   readonly entry: string
@@ -71,6 +72,7 @@ type Target = {
   readonly parts?: readonly Part[]
   readonly at?: number
   readonly from?: readonly string[]
+  readonly n?: number
 }
 
 /** What is being drawn: a box dragged (cells), an outline (the picture's pixels), N's grid, or a text's lines. */
@@ -185,6 +187,7 @@ export function DialogReview(props: {
       batch(() => {
         setReview(undefined)
         setFailed(undefined)
+        setJustEnded(undefined)
         setIndex(0)
         setAnswers(reconcile({}))
         setComments(reconcile({}))
@@ -209,9 +212,11 @@ export function DialogReview(props: {
   })
   /** Set while the round on show ended without a verdict: it is looked at, and takes no answers, notes or comments. */
   const closed = () => round()?.closed
-  /** Where the closed round's items went on, when CPP names a round other than the one on show. */
-  const moved = () => {
+  /** Where to go on to from a closed round: the newer version of the item on show, else the round CPP names. */
+  const moved = (): { readonly task: string; readonly round?: number; readonly n?: number } | undefined => {
     const to = closed()
+    const newer = to && item()?.newer
+    if (newer) return newer
     if (!to?.task || (to.task === task() && (to.round === undefined || to.round === round()?.round))) return
     return { task: to.task, round: to.round }
   }
@@ -225,7 +230,7 @@ export function DialogReview(props: {
     on(round, (shown, before) => {
       if (!shown) return
       // The same round read again keeps the item on show; another round starts at its first unanswered item.
-      const kept = before?.round === shown.round ? untrack(item)?.n : undefined
+      const kept = before?.round === shown.round ? untrack(item)?.n : untrack(target).n
       batch(() => {
         setAnswers(
           reconcile(
@@ -302,10 +307,13 @@ export function DialogReview(props: {
   // cover the answer buttons in the top right while he answers on (task m5y148tgs6pn).
   const [refusal, setRefusal] = createSignal<string>()
   createEffect(on([index, target], () => setRefusal(undefined), { defer: true }))
+  // What was just ended, on the review after it, said there too and as long: until he moves or answers.
+  const [justEnded, setJustEnded] = createSignal<Ended>()
   const fail = (error: unknown) =>
     setRefusal(`Not saved: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`)
 
   function answerItem(n: number, next: Answer, remember = true) {
+    setJustEnded(undefined)
     const shown = target()
     const id = shown.task
     // Copies, not the store's own objects: a store's setter merges into those, so they would read as the new answer.
@@ -549,11 +557,8 @@ export function DialogReview(props: {
       .then(
         async (written) => {
           const title = review()?.task.title ?? id
-          const said = `${verdict === "pass" ? "Passed" : "Denied"}: ${title}${
-            written.moved === false && written.state ? `. Stays ${written.state}.` : "."
-          }`
-          const offer = `${said} Ctrl+Z takes it back.`
-          undo.push({ kind: "verdict", target: ended, round: shown.round, offer })
+          const stays = written.moved === false ? written.state : undefined
+          undo.push({ kind: "verdict", target: ended, round: shown.round })
           store.refresh(props.sessionID)
           // The task's other parts first, by what waits now: one ended elsewhere is gone, one handed in since is there.
           const left = ended.parts
@@ -574,7 +579,8 @@ export function DialogReview(props: {
               : undefined
           if (next) {
             setTarget(next)
-            toast.show({ variant: verdict === "pass" ? "success" : "info", message: offer })
+            // Over the strip: a toast would cover the answer buttons, just when he wants to answer this one.
+            setJustEnded({ verdict, title, ...(stays ? { stays } : {}) })
             return
           }
           // Back in the chat, where Ctrl+Z is the terminal's own: the toast's button takes it back, and shows it again.
@@ -582,7 +588,7 @@ export function DialogReview(props: {
           const sessionID = props.sessionID
           toast.show({
             variant: verdict === "pass" ? "success" : "info",
-            message: said,
+            message: `${verdict === "pass" ? "Passed" : "Denied"}: ${title}.${stays ? ` Stays ${stays}.` : ""}`,
             duration: 20_000,
             action: {
               label: "Take back",
@@ -630,8 +636,6 @@ export function DialogReview(props: {
       .then(
         () => {
           store.refresh(props.sessionID)
-          // Its toast would still say it is ended, over the answer buttons.
-          if (toast.currentToast?.message === last.offer) toast.activate()
           setTarget({ ...last.target })
         },
         (error: unknown) => fail(error),
@@ -953,10 +957,15 @@ export function DialogReview(props: {
     step(dy)
   }
 
+  function showItem(at: number) {
+    setJustEnded(undefined)
+    setIndex(at)
+  }
+
   function move(direction: number) {
     const next = index() + direction
     if (next < 0 || next >= items().length) return
-    setIndex(next)
+    showItem(next)
   }
 
   function togglePane() {
@@ -1183,10 +1192,13 @@ export function DialogReview(props: {
   const why = () => (askedWhy() ? unexplained()[0] : undefined)
   /** Why the round on show is closed, in words for the person. */
   const closedWords = () => {
+    const shown = item()
+    const newer = closed() && shown?.newer
+    if (newer) return `This ${WORD[shown.kind]}'s newer version is in round ${newer.round} of ${newer.title}.`
     const to = moved()
     if (to) {
       const title = to.task === task() ? review()?.task.title : store.task(props.sessionID, to.task)?.title
-      return `Its items went on in ${to.round === undefined ? "" : `round ${to.round} of `}${title ?? to.task}.`
+      return `A newer round replaced it: ${to.round === undefined ? "" : `round ${to.round} of `}${title ?? to.task}.`
     }
     const why = closed()?.why
     if (why === "task") return "Its task ended before you judged it."
@@ -1249,7 +1261,7 @@ export function DialogReview(props: {
       return [
         { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
         { keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) },
-        ...(moved() ? [{ keys: ["Enter"], words: "open where its items are", run: follow }] : []),
+        ...(moved() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
         ...(picture
           ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }]
           : []),
@@ -1479,10 +1491,11 @@ export function DialogReview(props: {
                   name={item()?.name ?? ""}
                   about={about()}
                   refusal={refusal()}
+                  ended={justEnded()}
                   clock={store.clock}
                   colourOf={colourOf}
                   sign={sign}
-                  onItem={(at) => setIndex(at)}
+                  onItem={showItem}
                 />
                 <Comment
                   width={layout().comment}
@@ -1514,9 +1527,13 @@ const roundOf = (read: PacerReview) =>
   read.rounds.at(-1)
 
 /** On to the round that has a closed one's items: as the part it is when it waits, so that the task's others follow it. */
-function goneOn(shown: Target, to: { task: string; round?: number }, waiting: readonly Part[] = []): Target {
+function goneOn(
+  shown: Target,
+  to: { readonly task: string; readonly round?: number; readonly n?: number },
+  waiting: readonly Part[] = [],
+): Target {
   const at = waiting.findIndex((one) => one.task === to.task && (to.round === undefined || one.round === to.round))
-  if (at !== -1) return partOf(shown.entry, waiting, at)
+  if (at !== -1) return { ...partOf(shown.entry, waiting, at), ...(to.n === undefined ? {} : { n: to.n }) }
   return {
     entry: shown.entry,
     task: to.task,

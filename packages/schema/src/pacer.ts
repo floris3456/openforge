@@ -358,6 +358,13 @@ export const ReviewItem = Schema.Struct({
   compareComment: Schema.String.pipe(optional),
   question: Schema.String.pipe(optional),
   options: Schema.Array(Schema.String).pipe(optional),
+  /** On an item of a replaced round: the one that waits for the person in its place, item `n` of `task`'s `round`. */
+  newer: Schema.Struct({
+    task: Schema.String,
+    title: Schema.String,
+    round: Schema.Finite,
+    n: Schema.Finite,
+  }).pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewItem" })
 
 /**

@@ -318,6 +318,63 @@ describe("PacerReview", () => {
     }),
   )
 
+  // CPP names one round for a replaced one, though its items may have gone on in several steps: each item says its own.
+  it.live("names the item that waits in the place of each of a replaced round's, by CPP's own rule", () =>
+    Effect.gen(function* () {
+      const file = (letter: string) => ({ sha256: letter.repeat(64), mime: "image/png", width: 80, height: 60 })
+      const picture = (n: number, name: string, sha: string, more = {}) => ({ n, kind: "picture", name, file: file(sha), ...more })
+      const part = { state: "review", step: true, handed: false, notes: [], proposals: [] }
+      const [round] = wireReview.rounds as [(typeof wireReview.rounds)[number]]
+      const cpp = yield* serve(() =>
+        Response.json({
+          ...wireReview,
+          rounds: [
+            {
+              ...round,
+              verdict: "closed",
+              closed: { why: "replaced", task: "s1", round: 1 },
+              notes: [],
+              items: [
+                picture(1, "corner.png", "a"),
+                picture(2, "inside.png", "b"),
+                picture(3, "old-name.png", "c"),
+                picture(4, "renamed.png", "d", { item: "it4" }),
+                picture(5, "answered-since.png", "e"),
+                { n: 6, kind: "decision", name: "inside.png", question: "Which?", options: ["A", "B"] },
+              ],
+            },
+          ],
+          stream: {
+            parts: [
+              { ...part, task: "s2", title: "Inside", round: 3, items: [picture(8, "inside.png", "f"), picture(9, "corner.png", "0")] },
+              {
+                ...part,
+                task: "s1",
+                title: "Corner",
+                round: 1,
+                items: [
+                  picture(10, "corner.png", "1"),
+                  picture(11, "new-name.png", "2", { compare: file("c") }),
+                  picture(12, "other.png", "3", { item: "it4" }),
+                ],
+              },
+            ],
+          },
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      const corner = { task: "s1", title: "Corner", round: 1 }
+      expect((yield* review.read(chat, TASK)).rounds[0]!.items.map((item) => item.newer)).toEqual([
+        { ...corner, n: 10 },
+        { task: "s2", title: "Inside", round: 3, n: 8 },
+        { ...corner, n: 11 },
+        { ...corner, n: 12 },
+        undefined,
+        undefined,
+      ])
+    }),
+  )
+
   it.live("sends the person's writes with the chat's headers, and gives CPP's refusal in its words", () =>
     Effect.gen(function* () {
       const cpp = yield* serve((seen) =>

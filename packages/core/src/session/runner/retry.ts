@@ -273,7 +273,7 @@ export const make = (
     // A shutdown cleared the shown retry; show the stored one again, then wait only the time left.
     const resume = (rest: SessionContinuity.RetryRest) =>
       Effect.gen(function* () {
-        const outageAt = rest.outageSince === undefined ? undefined : (yield* endpoints?.get() ?? Effect.void)?.root
+        const endpoint = endpoints && rest.outageSince !== undefined ? yield* endpoints.get() : undefined
         yield* bus.publish(SessionEvent.RetryScheduled, {
           sessionID,
           assistantMessageID: rest.assistantMessageID,
@@ -281,7 +281,7 @@ export const make = (
           at: rest.at,
           error: rest.error,
         })
-        yield* until(rest.at, undefined, outageAt)
+        yield* until(rest.at, undefined, endpoint?.root)
       })
     return { decide, wait, resume }
   })

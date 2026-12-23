@@ -197,6 +197,30 @@ describe("PacerReview", () => {
     }),
   )
 
+  it.live("what CLIProxyPacer says on a round is its notice, apart from the comment; none from one without it", () =>
+    Effect.gen(function* () {
+      const [round] = wireReview.rounds
+      const older = "Blind: a job has judged this round already. Give your verdict first."
+      const rounds = [
+        { ...round, notice: older, comment: "his own" },
+        { ...round, round: 2, notice: null },
+        { ...round, round: 3, notice: " " },
+        // One before the field has the words in front of the comment, where they stay.
+        { ...round, round: 4, comment: older },
+      ]
+      const cpp = yield* serve(() => Response.json({ ...wireReview, rounds }))
+      const review = yield* setup(cpp.origin, true)
+      const read = yield* review.read(chat, TASK)
+      expect(read.rounds.map((one) => ({ notice: one.notice, comment: one.comment }))).toEqual([
+        { notice: older, comment: "his own" },
+        { notice: undefined, comment: undefined },
+        { notice: undefined, comment: undefined },
+        { notice: undefined, comment: older },
+      ])
+      expect(read.rounds.map((one) => "notice" in one)).toEqual([true, false, false, false])
+    }),
+  )
+
   it.live("reads a task's review in openforge's own shape", () =>
     Effect.gen(function* () {
       const cpp = yield* serve(() => Response.json(wireReview))

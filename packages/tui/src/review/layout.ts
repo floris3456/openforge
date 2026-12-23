@@ -1,3 +1,5 @@
+import { stringWidth } from "../util/string-width"
+
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, "The size it is made for", and its second
 // version, "Same layout as the dashboard"): the review screen's rows and columns for the cells openforge has. As on
 // the dashboard: the header's line, the framed panel of the picture beside its comparison (a text, a decision), the
@@ -31,15 +33,26 @@ export interface Layout {
   readonly gap: number
   /** Columns of the comment box in the bar. */
   readonly comment: number
+  /**
+   * What the round says to the person, over its items: in the panel's upper frame line, where it takes no row, or where
+   * it doesn't fit there, in rows of its own above the panel. Never cut.
+   */
+  readonly notice?: { readonly frame: string } | { readonly rows: readonly string[] }
 }
 
-/** The layout in a window of `width` × `height` cells; the screen is the full dialog's, two columns and a row less. */
-export function reviewLayout(width: number, height: number): Layout {
+/**
+ * The layout in a window of `width` × `height` cells, for a round that says `notice`; the screen is the full dialog's,
+ * two columns and a row less.
+ */
+export function reviewLayout(width: number, height: number, notice?: string): Layout {
   const small = width < MIN_WIDTH || height < MIN_HEIGHT
   const columns = width - 2
   const rows = height - 1
-  const gap = rows >= 40 ? 1 : 0
-  const panel = Math.max(3, rows - 1 - gap - BAR - 1)
+  const said = notice === undefined ? undefined : noticeIn(notice, columns)
+  const above = said && "rows" in said ? said.rows.length : 0
+  // Its rows take the empty one's place first.
+  const gap = rows >= 40 && above === 0 ? 1 : 0
+  const panel = Math.max(3, rows - 1 - above - gap - BAR - 1)
   return {
     small,
     width: columns,
@@ -49,6 +62,30 @@ export function reviewLayout(width: number, height: number): Layout {
     inner: { width: Math.max(0, columns - 2), height: panel - 2 },
     gap,
     comment: width >= 160 ? 52 : width >= BESIDE_WIDTH ? 40 : 28,
+    ...(said ? { notice: said } : {}),
+  }
+}
+
+/** `notice` in a panel of `columns`: in its frame line with a space, a dash and a corner on each side, else wrapped. */
+function noticeIn(notice: string, columns: number): Layout["notice"] {
+  const words = notice.split(/\s+/).filter((word) => word !== "")
+  if (words.length === 0) return
+  const line = words.join(" ")
+  if (stringWidth(line) <= columns - 6) return { frame: ` ${line} ` }
+  // A word wider than a row goes on in the next.
+  const pieces = words.flatMap((word) =>
+    [...word].reduce<string[]>((parts, char) => {
+      const last = parts.at(-1)
+      if (last === undefined || stringWidth(last + char) > columns) return [...parts, char]
+      return [...parts.slice(0, -1), last + char]
+    }, []),
+  )
+  return {
+    rows: pieces.reduce<string[]>((lines, word) => {
+      const last = lines.at(-1)
+      if (last === undefined || stringWidth(`${last} ${word}`) > columns) return [...lines, word]
+      return [...lines.slice(0, -1), `${last} ${word}`]
+    }, []),
   }
 }
 

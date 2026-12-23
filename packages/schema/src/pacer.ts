@@ -403,6 +403,8 @@ export const ReviewRound = Schema.Struct({
   opened: Instant,
   /** Who sent it, in words. */
   by: Schema.String.pipe(optional),
+  /** What CPP says to the person before he judges it, as that it is blind; there for as long as it holds. */
+  notice: Schema.String.pipe(optional),
   comment: Schema.String.pipe(optional),
   verdict: Schema.Literals(["pass", "deny"]).pipe(optional),
   /**

@@ -1,5 +1,4 @@
 import path from "path"
-import os from "os"
 import { randomUUID } from "crypto"
 import { Context, Effect, Function, Layer, Option, Schedule, Schema } from "effect"
 import type { FileSystem, Scope } from "effect"
@@ -8,6 +7,7 @@ import { FSUtil } from "./fs-util.js"
 import { Global } from "./global.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 import { Hash } from "./hash.js"
+import { LockOwner } from "./lock-owner.js"
 
 export namespace EffectFlock {
   // ---------------------------------------------------------------------------
@@ -16,7 +16,13 @@ export namespace EffectFlock {
 
   export class LockTimeoutError extends Schema.TaggedError<LockTimeoutError>()("LockTimeoutError", {
     key: Schema.String,
-  }) {}
+    /** Who still holds the lock, in words. */
+    holder: Schema.optional(Schema.String),
+  }) {
+    override get message() {
+      return `Timed out waiting for lock: ${this.key}${this.holder ? ` (held by ${this.holder})` : ""}`
+    }
+  }
 
   export class LockCompromisedError extends Schema.TaggedError<LockCompromisedError>()("LockCompromisedError", {
     detail: Schema.String,
@@ -68,6 +74,8 @@ export namespace EffectFlock {
       token: Schema.String,
       pid: Schema.Number,
       hostname: Schema.String,
+      started: Schema.optional(Schema.String),
+      space: Schema.optional(Schema.String),
       createdAt: Schema.String,
     }),
   )
@@ -109,7 +117,6 @@ export namespace EffectFlock {
       const global = yield* Global.Service
       const fs = yield* FSUtil.Service
       const lockRoot = path.join(global.state, "locks")
-      const hostname = os.hostname()
       const ensuredDirs = new Set<string>()
 
       // -- helpers (close over fs) --
@@ -162,13 +169,17 @@ export namespace EffectFlock {
         metaPath: string,
         staleMs: number,
       ) {
+        // openforge: a lock whose owner has certainly ended is stale at once, however new its heartbeat.
+        if (yield* Effect.promise(() => LockOwner.dead(metaPath))) return true
         const now = wall()
+        // openforge: a lock whose owner lives is never stale, however old its heartbeat.
+        const abandoned = Effect.promise(() => LockOwner.alive(metaPath)).pipe(Effect.map((alive) => !alive))
 
         const hb = yield* safeStat(heartbeatPath)
-        if (hb) return now - mtimeMs(hb) > staleMs
+        if (hb) return now - mtimeMs(hb) > staleMs && (yield* abandoned)
 
         const meta = yield* safeStat(metaPath)
-        if (meta) return now - mtimeMs(meta) > staleMs
+        if (meta) return now - mtimeMs(meta) > staleMs && (yield* abandoned)
 
         const dir = yield* safeStat(lockDir)
         if (!dir) return false
@@ -185,6 +196,7 @@ export namespace EffectFlock {
           const token = randomUUID()
           const metaPath = path.join(lockDir, "meta.json")
           const heartbeatPath = path.join(lockDir, "heartbeat")
+          const owner = yield* Effect.promise(() => LockOwner.self())
 
           // Atomic mkdir — the POSIX lock primitive
           const created = yield* atomicMkdir(lockDir)
@@ -220,8 +232,11 @@ export namespace EffectFlock {
           // We own the lock dir — write heartbeat + meta with exclusive create
           yield* exclusiveWrite(heartbeatPath, "", lockDir, "heartbeat already existed")
 
-          const metaJson = encodeMeta({ token, pid: process.pid, hostname, createdAt: new Date().toISOString() })
-          yield* exclusiveWrite(metaPath, metaJson, lockDir, "meta.json already existed")
+          const metaJson = encodeMeta({ token, ...owner, createdAt: new Date().toISOString() })
+          LockOwner.take(token)
+          yield* exclusiveWrite(metaPath, metaJson, lockDir, "meta.json already existed").pipe(
+            Effect.tapError(() => Effect.sync(() => LockOwner.drop(token))),
+          )
 
           return { token, metaPath, heartbeatPath, lockDir } satisfies Handle
         }).pipe(
@@ -236,18 +251,19 @@ export namespace EffectFlock {
         lockfile: string,
         key: string,
         options: { staleMs: number; timeoutMs: number },
-      ): Effect.Effect<Handle, LockError> =>
-        tryAcquireLockDir(lockfile, key, options.staleMs).pipe(
+      ): Effect.Effect<Handle, LockError> => {
+        const timedOut = Effect.promise(() => LockOwner.describe(path.join(lockfile, "meta.json"))).pipe(
+          Effect.flatMap((holder) => Effect.fail(new LockTimeoutError({ key, holder }))),
+        )
+        return tryAcquireLockDir(lockfile, key, options.staleMs).pipe(
           Effect.retry({
             while: (err) => err._tag === "NotAcquired",
             schedule: retrySchedule(options.timeoutMs),
           }),
-          Effect.catchTag("NotAcquired", () => Effect.fail(new LockTimeoutError({ key }))),
-          Effect.timeoutOrElse({
-            duration: options.timeoutMs,
-            orElse: () => Effect.fail(new LockTimeoutError({ key })),
-          }),
+          Effect.catchTag("NotAcquired", () => timedOut),
+          Effect.timeoutOrElse({ duration: options.timeoutMs, orElse: () => timedOut }),
         )
+      }
 
       // -- release --
 
@@ -268,7 +284,7 @@ export namespace EffectFlock {
           if (parsed.token !== handle.token) return yield* Effect.die(new ReleaseError({ detail: "token mismatch" }))
 
           yield* forceRemove(handle.lockDir)
-        })
+        }).pipe(Effect.ensuring(Effect.sync(() => LockOwner.drop(handle.token))))
 
       // -- build service --
 

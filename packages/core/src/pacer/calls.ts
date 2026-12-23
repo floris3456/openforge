@@ -9,6 +9,7 @@ import { PacerEndpoint } from "./endpoint.js"
 import { PacerHeaders } from "./headers.js"
 import { PacerHttp } from "./http.js"
 import { PacerModels } from "./models.js"
+import { ToolRefusal } from "../tool/refusal.js"
 
 // Each tool call's own start and end (workspace spec `docs/specs/measured-time-limits.md`, section 1): CLIProxyPacer
 // sees only the requests around a call, whose gap holds the chat's other waits too, so openforge, which runs the call,
@@ -23,8 +24,9 @@ export const TIMEOUT = "5 seconds"
 export const CHATS = 1_000
 /** Calls a chat keeps between two sends; past it the oldest go. */
 export const CALLS = 200
-/** How many characters of a call's command go with it. */
-export const COMMAND = 500
+/** How many characters of a call's command go with it: whole but for a script written into it, as CPP names a chained
+ * command by the command in it that took the time, wherever it stands. CPP keeps only its beginning. */
+export const COMMAND = 16_000
 
 /** A call as CPP takes it. */
 export interface Call {
@@ -33,6 +35,8 @@ export interface Call {
   readonly start: number
   readonly end: number
   readonly error: boolean
+  /** Refused by design rather than failed (`ToolRefusal`), sent with `error`; CPP's health sweep counts it apart. */
+  readonly refused?: true
   readonly command?: string
 }
 
@@ -42,9 +46,27 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pa
 
 const provider: string = PacerEndpoint.id
 
-/** The command a call runs, when its input has one (a shell's). */
-export const commandOf = (input: Record<string, unknown>): string | undefined =>
-  typeof input.command === "string" ? input.command.slice(0, COMMAND) : undefined
+/** A call as CPP takes it, once it ended at `end`: started as `running`, failed or not, and its failure's metadata. */
+export const ended = (
+  id: string,
+  running: { readonly tool: string; readonly start: number; readonly command?: string },
+  outcome: { readonly failed: boolean; readonly metadata?: Readonly<Record<string, unknown>> },
+  end: number,
+): Call => ({
+  id,
+  tool: running.tool,
+  start: running.start,
+  end,
+  error: outcome.failed,
+  ...(outcome.failed && ToolRefusal.of(outcome.metadata) !== undefined ? { refused: true as const } : {}),
+  ...(running.command === undefined ? {} : { command: running.command }),
+})
+
+/** The command a call runs, when its input has one (a shell's); a cut one ends in `…`. */
+export const commandOf = (input: Record<string, unknown>): string | undefined => {
+  if (typeof input.command !== "string") return undefined
+  return input.command.length > COMMAND ? `${input.command.slice(0, COMMAND - 1)}…` : input.command
+}
 
 export const layer = Layer.effect(
   Service,
@@ -126,14 +148,14 @@ export const layer = Layer.effect(
                 toolName.delete(key)
                 const calls = chats.get(sessionID)
                 if (!call || !calls) return
-                calls.push({
-                  id: event.data.id,
-                  tool: call.tool,
-                  start: call.start,
-                  end: now,
-                  error: event.type === "session.tool.failed",
-                  ...(call.command === undefined ? {} : { command: call.command }),
-                })
+                calls.push(
+                  ended(
+                    event.data.id,
+                    call,
+                    { failed: event.type === "session.tool.failed", metadata: event.data.metadata },
+                    now,
+                  ),
+                )
                 if (calls.length > CALLS) calls.shift()
                 return
               }

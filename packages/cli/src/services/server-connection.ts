@@ -1,13 +1,18 @@
 import { Service, type Endpoint, type EnsureOptions } from "@opencode/client/effect/service"
 import { ClientError, isUnauthorizedError, OpenCode } from "@opencode/client/promise"
 import { OPENCODE_VERSION } from "../version"
-import { Effect, Fiber, Option, Redacted } from "effect"
+import { Global } from "@opencode/util/global"
+import { Effect, Fiber, FileSystem, Option, Redacted } from "effect"
 import { Server, Standalone } from "../commands/commands"
 import { Env } from "../env"
 import { Updater } from "../upgrade/updater"
 import { ServiceConfig } from "./service-config"
 import { start } from "./standalone"
 import { errorMessage } from "../util/error"
+import { databasePath } from "../database-path"
+import { ReleaseLayout } from "../upgrade/layout"
+import { UpgradeError } from "../upgrade/release"
+import { ReleaseSwitch } from "../upgrade/switch"
 
 export type Args = {
   readonly server?: string
@@ -21,7 +26,9 @@ export type Args = {
 
 export type Resolved = {
   readonly endpoint: Endpoint
-  readonly service?: ReturnType<typeof managedService>
+  readonly service?: Effect.Success<ReturnType<typeof managedService>>
+  /** The computer an explicit server says it runs on; undefined for one found or started here. */
+  readonly hostname?: string
   /** A private server started for this command alone. */
   readonly standalone?: boolean
 }
@@ -49,7 +56,7 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
       process.stderr.write(
         `Warning: Server at ${endpoint.url} has version ${health.version}; this client is ${OPENCODE_VERSION}. Continuing anyway.\n`,
       )
-    return { endpoint } satisfies Resolved
+    return { endpoint, hostname: health.hostname } satisfies Resolved
   }
   if (standalone || (yield* ServiceConfig.read()).disabled === true) {
     return { endpoint: yield* start(), standalone: true } satisfies Resolved
@@ -69,7 +76,7 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
   if (args.autostart === false) {
     const endpoint = yield* Service.discover({ ...options, version: undefined })
     if (!endpoint) return { endpoint: yield* start(), standalone: true } satisfies Resolved
-    return { endpoint, service: managedService(options, switched) } satisfies Resolved
+    return { endpoint, service: yield* managedService(options, switched) } satisfies Resolved
   }
   return {
     // One that starts during a switch does the same, rather than replace the service the switch started because it
@@ -77,22 +84,36 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
     endpoint: switching
       ? yield* duringSwitch({ ...options, version: undefined, onStart: args.onStart, onWait: args.onWait }, switched)
       : yield* resolveManaged({ ...options, onStart: args.onStart, onWait: args.onWait }, mismatch),
-    service: managedService(options, switched),
+    service: yield* managedService(options, switched),
   } satisfies Resolved
 })
 
-function managedService(options: EnsureOptions, switched: Effect.Effect<void>) {
-  const reconnectOptions = { ...options, version: undefined }
+const managedService = Effect.fnUntraced(function* (options: EnsureOptions, switched: Effect.Effect<void>) {
+  const context = yield* Effect.context<FileSystem.FileSystem | Global.Service>()
+  // This client may outlive a change of the service's settings, so a service it starts later gets those of then.
+  const current = ServiceConfig.options().pipe(
+    Effect.map((now) => ({ ...options, env: now.env, version: undefined })),
+    Effect.orElseSucceed(() => ({ ...options, version: undefined })),
+    Effect.provide(context),
+  )
   return {
-    reconnect: () => duringSwitch(reconnectOptions, switched),
+    options: current,
+    reconnect: () =>
+      current.pipe(
+        Effect.flatMap((options) => duringSwitch(options, switched)),
+        Effect.provide(context),
+      ),
     restart: () =>
       Effect.gen(function* () {
         yield* switched
+        // Before the stop: the service that runs would have no successor.
+        const left = yield* leftBehind()
+        if (left) return yield* new UpgradeError({ reason: left })
         yield* Service.stop({ file: options.file, pty: "handoff" })
-        yield* Service.ensure(reconnectOptions)
-      }),
+        yield* Service.ensure(yield* current)
+      }).pipe(Effect.provide(context)),
   }
-}
+})
 
 /**
  * Connects while a release switch may run, to a service of any version. The service a switch starts is taken as soon
@@ -107,8 +128,28 @@ const duringSwitch = (options: EnsureOptions, switched: Effect.Effect<void>) =>
       Fiber.join(switching).pipe(Effect.as(Option.none<Endpoint>())),
     )
     if (Option.isSome(found)) return found.value
-    return yield* Service.ensure(options)
+    return yield* ensure(options)
   })
+
+/**
+ * Finds a service, or starts one. A client of a release that was left starts none, as its service would refuse to run:
+ * it says how to go on instead, and finds the service the person then starts, whichever release that is.
+ */
+const ensure = Effect.fnUntraced(function* (options: EnsureOptions) {
+  const left = yield* leftBehind()
+  if (left === undefined) return yield* Service.ensure(options)
+  const running = yield* Service.discover({ ...options, version: undefined })
+  if (running === undefined) return yield* new UpgradeError({ reason: left })
+  return running
+})
+
+const leftBehind = Effect.fnUntraced(function* () {
+  const global = yield* Global.Service
+  return yield* ReleaseSwitch.left(
+    { layout: ReleaseLayout.at(global.data), database: databasePath(global.data) },
+    OPENCODE_VERSION,
+  )
+})
 
 export const shutdownPersistentPty = Effect.fn("cli.server-connection.shutdown-persistent-pty")(function* (
   options: EnsureOptions,
@@ -120,15 +161,15 @@ export const shutdownPersistentPty = Effect.fn("cli.server-connection.shutdown-p
 })
 
 const resolveManaged = Effect.fnUntraced(function* (options: EnsureOptions, mismatch: NonNullable<Args["mismatch"]>) {
-  if (mismatch === "replace") return yield* Service.ensure(options)
-  if (mismatch === "ignore") return yield* Service.ensure({ ...options, version: undefined })
+  if (mismatch === "replace") return yield* ensure(options)
+  if (mismatch === "ignore") return yield* ensure({ ...options, version: undefined })
 
   const compatible = yield* Service.discover(options)
   if (compatible !== undefined) return compatible
   const existing = yield* Service.discover({ ...options, version: undefined })
   if (existing !== undefined)
     return yield* Effect.fail(new Error("Background server version does not match this client"))
-  return yield* Service.ensure(options)
+  return yield* ensure(options)
 })
 
 function connectError(endpoint: Endpoint, cause: unknown) {

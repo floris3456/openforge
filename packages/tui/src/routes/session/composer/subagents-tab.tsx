@@ -311,7 +311,7 @@ export function SubagentsTab(props: { sessionID: string }) {
               const status = createMemo(() => {
                 if (entry.status !== "running") return ""
                 // A child waiting on a retry says so, so it does not look like one that never started.
-                return wait() ?? "Running"
+                return wait() ?? (data.session.compactingSince(entry.sessionID) ? "Compacting" : "Running")
               })
               const background = () =>
                 active() ? theme.background.action.primary.focused : theme.background.action.primary.base

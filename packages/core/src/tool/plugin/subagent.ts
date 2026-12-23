@@ -23,6 +23,7 @@ import { SubagentDepth } from "../../session/subagent-depth.js"
 import { SubagentEnded } from "../../session/subagent-ended.js"
 import { SubagentJob } from "../../session/subagent-job.js"
 import { normalizeContent } from "../runtime.js"
+import { ToolRefusal } from "../refusal.js"
 
 export const name = "subagent"
 
@@ -30,7 +31,7 @@ const backgroundResult = (sessionID: SessionSchema.ID) => ({
   sessionID,
   status: "running" as const,
   output: [
-    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it finishes, fails or asks for you; an update it sends while its own subagents or jobs still run waits as a quiet note, read at your next turn.`,
+    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it fails, is stopped by the person, or sends you a reply marked for you (done, blocked, a decision or a question); its other replies stay in its own chat.`,
     "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
     "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
     "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.",
@@ -75,9 +76,13 @@ export const Output = Schema.Struct({
 export const description = [
   "Starts an agent in a child session, or sends a follow-up to one you started (sessionID).",
   "A new child starts with fresh context: put everything it needs in the prompt.",
-  "By default the call waits for the child's final answer. With background: true it returns at once, for independent work, and a `<background-result kind=\"subagent\">` message comes when the child finishes, fails or asks for you; updates it sends meanwhile wait as quiet notes. Don't sleep or poll for it.",
+  "By default the call waits for the child's final answer. With background: true it returns at once, for independent work, and a `<background-result kind=\"subagent\">` message comes when the child fails, is stopped by the person, or sends a reply marked for you (done, blocked, a decision or a question); its other replies stay in its own chat. Don't sleep or poll for it.",
   "A follow-up to a running child joins its run.",
 ].join("\n")
+
+/** openforge: ends a message to a child at work, which might otherwise answer it and stop there. */
+const WHILE_WORKING =
+  "This came while you were working. Answer what it asks, then go on with your task, unless it tells you to stop."
 
 /**
  * openforge: what the description says while the connected CLIProxyPacer says what a lead owes its helper's rounds
@@ -183,14 +188,19 @@ export const Plugin = {
                     (error) => new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
                   ),
                 )
-              const limit = yield* SubagentDepth.reached(parent, sessions, config, agents).pipe(
-                Effect.mapError(
-                  (error) => new ToolFailure({ message: `Parent session not found: ${error.sessionID}`, error }),
-                ),
-              )
-              if (limit !== undefined)
+              // openforge: a follow-up adds no level.
+              const deep =
+                input.sessionID !== undefined
+                  ? undefined
+                  : yield* SubagentDepth.reached(parent, sessions, config, agents).pipe(
+                      Effect.mapError(
+                        (error) => new ToolFailure({ message: `Parent session not found: ${error.sessionID}`, error }),
+                      ),
+                    )
+              if (deep !== undefined)
                 return yield* new ToolFailure({
-                  message: `Subagent depth limit reached (${limit}): a subagent can't start its own subagents here. Do this work yourself, or tell your lead what needs another helper.`,
+                  message: `Subagent depth limit reached (${deep.limit}): a subagent can't start its own subagents here, as ${deep.reason}. Do this work yourself, or tell your lead what needs another helper.`,
+                  metadata: ToolRefusal.metadata("depth limit"),
                 })
               // openforge: inside a folder, a subagent of the folder's is started by its name (workspace spec
               // `docs/specs/enter-remote-folder.md`, section 4); the child starts inside it too.
@@ -217,7 +227,14 @@ export const Plugin = {
                   Effect.catchTag("Permission.BlockedError", (error) =>
                     Effect.flatMap(offer, (instead) => Effect.fail(refused(error, instead))),
                   ),
-                  Effect.mapError((error) => new ToolFailure({ message: `Subagent denied: ${agent.id}`, error })),
+                  Effect.mapError(
+                    (error) =>
+                      new ToolFailure({
+                        message: `Subagent denied: ${agent.id}`,
+                        error,
+                        metadata: ToolRefusal.metadata("permission"),
+                      }),
+                  ),
                 )
 
               const existing =
@@ -243,7 +260,10 @@ export const Plugin = {
                 const owed = yield* held.owed(parent, existing)
                 if (owed.length > 0) {
                   yield* held.hold(parent.id, existing.id, { description: input.description, prompt: input.prompt })
-                  return yield* new ToolFailure({ message: MemoryHeld.heldText(owed) })
+                  return yield* new ToolFailure({
+                    message: MemoryHeld.heldText(owed),
+                    metadata: ToolRefusal.metadata("held"),
+                  })
                 }
                 yield* held.drop(existing.id)
               }
@@ -323,8 +343,11 @@ export const Plugin = {
                   text:
                     existing === undefined
                       ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
-                      : input.prompt,
+                      : running
+                        ? `${input.prompt}\n\n${WHILE_WORKING}`
+                        : input.prompt,
                   ...(running ? {} : { resume: false }),
+                  sender: "agent",
                 })
                 .pipe(
                   Effect.mapError(

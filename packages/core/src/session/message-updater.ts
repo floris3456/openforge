@@ -161,7 +161,13 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
             type: "system",
             text: event.data.text,
             description: `Instructions updated: ${Object.keys(event.data.delta).join(", ")}`,
-            metadata: { ...event.metadata, notice: "instructions", instructionSources: Object.keys(event.data.delta) },
+            metadata: {
+              ...event.metadata,
+              notice: "instructions",
+              instructionSources: Object.keys(event.data.delta),
+              // openforge: what it changed, by which a revert or fork past later ones finds the values (`InstructionState`).
+              instructionDelta: event.data.delta,
+            },
             time: { created },
           }),
         )
@@ -235,6 +241,8 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
                 draft.native = undefined
                 draft.proxyRequestID = event.data.proxyRequestID
                 draft.time.created = DateTime.makeUnsafe(event.data.started)
+                draft.time.thinking =
+                  event.data.thinking === undefined ? undefined : DateTime.makeUnsafe(event.data.thinking)
                 draft.time.firstToken = undefined
                 draft.time.streamed = undefined
                 draft.time.completed = undefined
@@ -259,7 +267,10 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               agent: event.data.agent,
               model: event.data.model,
               metadata: event.metadata,
-              time: { created: DateTime.makeUnsafe(event.data.started) },
+              time: {
+                created: DateTime.makeUnsafe(event.data.started),
+                ...(event.data.thinking === undefined ? {} : { thinking: DateTime.makeUnsafe(event.data.thinking) }),
+              },
               content: [],
               snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,
               proxyRequestID: event.data.proxyRequestID,
@@ -447,12 +458,25 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
             time: { created },
           }),
         ),
+      "session.compaction.writing": (event) =>
+        Effect.gen(function* () {
+          const current = yield* adapter.getCompaction()
+          if (current?.status !== "running") return
+          yield* adapter.updateCompaction({
+            ...current,
+            model: event.data.model,
+            writer: event.data.writer,
+            after: event.data.after,
+            summary: "",
+          })
+        }),
       "session.compaction.ended": (event) =>
         Effect.gen(function* () {
           const current = yield* adapter.getCompaction()
           if (current?.status === "running") {
+            const { after: _after, ...started } = current
             yield* adapter.updateCompaction({
-              ...current,
+              ...started,
               status: "completed",
               metadata: event.metadata ? { ...current.metadata, ...event.metadata } : current.metadata,
               reason: event.data.reason,
@@ -460,8 +484,10 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               native: event.data.native,
               summary: event.data.text,
               writer: event.data.writer,
+              size: event.data.size,
               cost: event.data.cost,
               tokens: event.data.tokens,
+              time: { ...current.time, completed: created },
             })
             return
           }
@@ -476,6 +502,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               native: event.data.native,
               summary: event.data.text,
               writer: event.data.writer,
+              size: event.data.size,
               cost: event.data.cost,
               tokens: event.data.tokens,
               time: { created },
@@ -494,7 +521,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
             error: event.data.error,
             cost: event.data.cost,
             tokens: event.data.tokens,
-            time: current?.time ?? { created },
+            time: current ? { created: current.time.created, completed: created } : { created },
           })
           if (current?.status === "running") return yield* adapter.updateCompaction(failed)
           yield* adapter.appendMessage(failed)

@@ -3,7 +3,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { inspect } from "node:util"
-import { Cause, Deferred, Effect, Exit, PlatformError, Redacted, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, PlatformError, Redacted, Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -240,7 +240,8 @@ describe("cross-spawn spawner", () => {
                 : Effect.void,
             ],
             { concurrency: "unbounded" },
-          ).pipe(Effect.timeout("3 seconds"))
+            // Under the minute the grandchild holds the pipes.
+          ).pipe(Effect.timeout("25 seconds"))
 
           // Completion must retain foreground output without waiting for the inherited pipes to close.
           expect(stdout).toBe("foreground-out")
@@ -250,7 +251,7 @@ describe("cross-spawn spawner", () => {
           expect(yield* handle.isRunning).toBe(false)
           expect(alive(Number(yield* Effect.promise(() => fs.readFile(pidFile, "utf8"))))).toBe(true)
         }),
-        10_000,
+        30_000,
       )
     }
 
@@ -284,7 +285,44 @@ describe("cross-spawn spawner", () => {
         expect(Teardown.pending().some((item) => item.label.startsWith(label))).toBe(false)
         expect(alive(Number(yield* Effect.promise(() => fs.readFile(pidFile, "utf8"))))).toBe(true)
       }),
-      10_000,
+      30_000,
+    )
+
+    // A detached shell killed from outside by its PID: the rest of its pipeline goes with it once released.
+    const groupTest = process.platform === "win32" ? fx.live.skip : fx.live
+    groupTest(
+      "passes a signal that killed a detached leader on to its group",
+      Effect.gen(function* () {
+        const running = (pgid: number) =>
+          Bun.spawnSync(["ps", "-A", "-o", "pgid=,stat="])
+            .stdout.toString()
+            .split("\n")
+            .map((line) => line.trim().split(/\s+/))
+            .filter(([group, stat]) => group === String(pgid) && !stat?.startsWith("Z")).length
+        const test = yield* Scope.Scope
+        const pid = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const handle = yield* ChildProcess.make("sh", ["-c", "sleep 30 | sleep 31"], {
+              stdin: "ignore",
+              detached: true,
+            })
+            const pid = Number(handle.pid)
+            // Whatever is left of the group once the test ends; nothing, once it passed.
+            yield* Scope.addFinalizer(
+              test,
+              Effect.sync(() => Bun.spawnSync(["kill", "-s", "KILL", "--", `-${pid}`], { stderr: "ignore" })),
+            )
+            while (running(pid) < 3) yield* Effect.sleep("10 millis")
+            process.kill(pid, "SIGTERM")
+            expect(Exit.isFailure(yield* Effect.exit(handle.exitCode))).toBe(true)
+            return pid
+          }),
+        )
+        const end = Date.now() + 5_000
+        while (running(pid) > 0 && Date.now() < end) yield* Effect.sleep("20 millis")
+        expect(running(pid)).toBe(0)
+      }),
+      30_000,
     )
 
     fx.effect(

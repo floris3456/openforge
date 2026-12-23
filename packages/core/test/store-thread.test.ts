@@ -24,7 +24,17 @@ afterAll(() => {
   else process.env.OPENFORGE_STORE_THREAD = switched.before
 })
 
-const storeFile = Effect.map(tmpdirScoped("store-thread-"), (dir) => path.join(dir.path, "store.db"))
+// No test here is about what a power cut leaves, and on a busy disk a single sync takes seconds: longer than a test's own
+// limits. So nothing syncs: the store is made before the thread opens it, and each connection that writes has its syncs off
+// (closing one syncs too, also when its thread dies).
+const storeFile = Effect.map(tmpdirScoped("store-thread-"), (dir) => {
+  const file = path.join(dir.path, "store.db")
+  const db = new Database(file, { create: true })
+  db.run("PRAGMA synchronous = OFF")
+  db.run("PRAGMA journal_mode = WAL")
+  db.close()
+  return file
+})
 
 /** How many times a 20 ms timer of the main thread fired while `effect` ran. */
 const ticksDuring = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -42,6 +52,7 @@ const holdWriteLock = (file: string, millis: number) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const other = new Database(file)
+      other.run("PRAGMA synchronous = OFF")
       other.run("BEGIN IMMEDIATE")
       const timer = setTimeout(() => other.run("COMMIT"), millis)
       return { other, timer }
@@ -70,6 +81,7 @@ const withSwitchOff = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 const createProbe = Effect.gen(function* () {
   const client = yield* SqlClient.SqlClient
+  yield* client`PRAGMA synchronous = OFF`
   yield* client`CREATE TABLE IF NOT EXISTS probe (id INTEGER PRIMARY KEY, chat TEXT, seq INTEGER, value TEXT)`
   return client
 })
@@ -111,7 +123,7 @@ it.live(
         expect(yield* client`SELECT value FROM probe ORDER BY id`).toEqual([{ value: "one" }, { value: "two" }])
       }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)
     }),
-  10_000,
+  30_000,
 )
 
 it.live("many chats' writes commit in the order each sent them", () =>
@@ -360,6 +372,7 @@ it.live("when the store thread dies, every statement fails within a second and t
     const file = yield* storeFile
     const stopped: SqlError[] = []
     const client = yield* StoreThread.make({ filename: file }, { onStop: (error) => stopped.push(error) })
+    yield* client`PRAGMA synchronous = OFF`
     yield* client`CREATE TABLE probe (value TEXT)`
     // Statements on their way to the thread and waiting behind each other when it dies.
     const sent = yield* Effect.forEach(
@@ -379,41 +392,40 @@ it.live("when the store thread dies, every statement fails within a second and t
   }).pipe(Effect.provide(Reactivity.layer)),
 )
 
-/** The idle store thread's measure, taken in a process of its own (fixture/store-idle.ts). */
+/**
+ * The idle store thread's measure, taken in a process of its own (fixture/store-idle.ts), while this one is busy for about
+ * 60 % of a core, as an earlier test's leftover would be. The busy work begins only once that process is ready to measure:
+ * begun before, it takes CPU time from that process's start, which on a full machine is long enough by itself.
+ */
 const idleMeasure = (file: string) =>
   Effect.promise(async () => {
     const child = Bun.spawn({
       cmd: [process.execPath, path.join(import.meta.dir, "fixture", "store-idle.ts"), file],
+      stdin: "pipe",
       stdout: "pipe",
       stderr: "inherit",
     })
-    const text = await new Response(child.stdout).text()
+    const output = child.stdout.pipeThrough(new TextDecoderStream()).getReader()
+    expect((await output.read()).value).toBe("ready\n")
+    const busy = setInterval(() => {
+      const until = performance.now() + 6
+      while (performance.now() < until);
+    }, 10)
+    child.stdin.end()
+    const measured = await output.read().finally(() => clearInterval(busy))
     expect(await child.exited).toBe(0)
-    return JSON.parse(text) as { messages: number; cpuMillis: number; rows: unknown }
+    return JSON.parse(measured.value!) as { messages: number; cpuMillis: number; rows: unknown }
   })
 
 // The CPU is the whole process's, both threads': a timer or a poll in either would show. It is taken in a process of
 // its own, since a test process that ran other tests before keeps their leftover work going (a full core run failed
 // this check that way, with 217 ms in the second).
-it.live("nothing runs while nothing is written", () =>
+it.live("nothing runs while nothing is written, whatever the test process does meanwhile", () =>
   Effect.gen(function* () {
     const idle = yield* idleMeasure(yield* storeFile)
     expect(idle.messages).toBe(0)
     expect(idle.cpuMillis).toBeLessThan(100)
     expect(idle.rows).toEqual([{ value: "one" }])
-  }),
-)
-
-it.live("the idle measure counts nothing of the test process's own work", () =>
-  Effect.gen(function* () {
-    const file = yield* storeFile
-    // Busy work in the test process, as an earlier test's leftover would be: about 60 % of a core.
-    const busy = setInterval(() => {
-      const until = performance.now() + 6
-      while (performance.now() < until);
-    }, 10)
-    const idle = yield* idleMeasure(file).pipe(Effect.ensuring(Effect.sync(() => clearInterval(busy))))
-    expect(idle.cpuMillis).toBeLessThan(100)
   }),
 )
 

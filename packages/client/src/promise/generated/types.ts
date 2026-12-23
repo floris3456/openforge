@@ -44,7 +44,7 @@ export type ConfigAgentSubagents = {
   max?: number
   roles?: { [x: string]: number }
   judges?: boolean
-  digest?: number
+  leads?: boolean
 }
 
 export type PluginID = string
@@ -93,8 +93,6 @@ export type FileDiffInfo = {
 
 export type SessionsCursor = string
 
-export type SessionActive = { type: "running" }
-
 export type PromptBase64 = string
 
 export type PromptFileSource = { type: "inline" } | { type: "uri"; uri: string }
@@ -142,9 +140,17 @@ export type SessionStructuredError = {
 
 export type SessionMessageCompactionWriter = {
   by: "cliproxypacer" | "openforge"
+  provider?: boolean
   cold?: boolean
   userMessages?: number
   fallback?: string
+}
+
+export type SessionMessageCompactionSize = {
+  output?: number
+  summary: number
+  added: number
+  estimated: Array<"summary" | "added">
 }
 
 export type SessionInterruptResponse = { interrupted: boolean }
@@ -434,6 +440,8 @@ export type ContinuityState = "running" | "pausing" | "paused"
 
 export type ContinuityRunner = { version: string; reachable: boolean; reason?: string }
 
+export type ServiceEnvironment = { variables: { [x: string]: string } }
+
 export type AttentionPlayers = { sound: boolean; desktop: boolean; handled?: true }
 
 export type AttentionKind = "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
@@ -518,7 +526,7 @@ export type PacerReviewKnown = {
 export type PacerReviewWaiting = {
   items: Array<{
     task: { id: string; title: string; parent?: { id: string; title: string } }
-    round: number
+    round?: number
     since: number
     items: number
     waiting: number
@@ -558,6 +566,8 @@ export type MachineTransport =
 export type MachineRefusal = { type: "protocol-mismatch"; worker: number; server: number } | { type: "protocol-error" }
 
 export type MachineReach = { type: "url"; url: string }
+
+export type MachineWorker = { instance: string }
 
 export type PushSettings = { paused: boolean; until?: number }
 
@@ -633,7 +643,7 @@ export type ConfigModelVariantSettings = { compaction?: ProviderCompaction; enco
   [x: string]: JsonValue | null
 }
 
-export type PermissionRule = { action: string; resource: string; effect: PermissionEffect }
+export type PermissionRule = { action: string; resource: string; effect: PermissionEffect; message?: string }
 
 export type ConfigSandbox = {
   mode?: ConfigSandboxMode
@@ -652,6 +662,11 @@ export type AutomationTarget = { session: SessionID; subagent?: never } | { suba
 export type SessionForkBoundary =
   | { type: "before"; messageID: SessionMessageID }
   | { type: "through"; messageID: SessionMessageID }
+
+export type SessionActive = {
+  type: "running"
+  thinking?: { assistantMessageID: SessionMessageID; since: number } | undefined
+}
 
 export type SessionMessageAgentSelected = {
   id: SessionMessageID
@@ -679,16 +694,6 @@ export type SessionMessageSystem = {
   type: "system"
   text: string
   description?: string
-}
-
-export type SessionMessageCompactionRunning = {
-  type: "compaction"
-  id: SessionMessageID
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number }
-  status: "running"
-  reason: "auto" | "manual"
-  summary: string
 }
 
 export type PacerNotice = {
@@ -824,7 +829,7 @@ export type SessionMessageCompactionFailed = {
   type: "compaction"
   id: SessionMessageID
   metadata?: { [x: string]: JsonValue }
-  time: { created: number }
+  time: { created: number; completed?: number }
   status: "failed"
   reason: "auto" | "manual"
   error: SessionStructuredError
@@ -1448,17 +1453,20 @@ export type SessionMessageModelSelected = {
   previous?: ModelRef
 }
 
+export type SessionMessageCompactionAfter = { model: ModelRef; reason: string }
+
 export type SessionMessageCompactionCompleted = {
   type: "compaction"
   id: SessionMessageID
   metadata?: { [x: string]: JsonValue }
-  time: { created: number }
+  time: { created: number; completed?: number }
   status: "completed"
   reason: "auto" | "manual"
   model?: ModelRef
   native?: SessionMessageNative
   summary: string
   writer?: SessionMessageCompactionWriter
+  size?: SessionMessageCompactionSize
   cost?: MoneyUSD
   tokens?: TokenUsageInfo
 }
@@ -1898,6 +1906,7 @@ export type SessionStepStarted = {
     snapshot?: SnapshotID
     started: number
     proxyRequestID?: string
+    thinking?: number
   }
 }
 
@@ -2099,6 +2108,7 @@ export type SessionCompactionEnded = {
     native?: SessionMessageNative1
     text: string
     writer?: SessionMessageCompactionWriter
+    size?: SessionMessageCompactionSize
     cost?: MoneyUSD
     tokens?: TokenUsageInfo
   }
@@ -2240,6 +2250,15 @@ export type SessionUsageUpdated = {
   type: "session.usage.updated"
   location?: LocationRef
   data: { sessionID: SessionID; cost: MoneyUSD; tokens: TokenUsageInfo }
+}
+
+export type SessionStepThinking = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.step.thinking"
+  location?: LocationRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; since?: number }
 }
 
 export type SessionTextDelta = {
@@ -3034,10 +3053,33 @@ export type SessionInboxCompaction = {
   delivery: SessionInboxDelivery
 }
 
-export type SessionMessageCompaction =
-  | SessionMessageCompactionRunning
-  | SessionMessageCompactionCompleted
-  | SessionMessageCompactionFailed
+export type SessionMessageCompactionRunning = {
+  type: "compaction"
+  id: SessionMessageID
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number }
+  status: "running"
+  reason: "auto" | "manual"
+  model?: ModelRef
+  writer?: SessionMessageCompactionWriter
+  after?: SessionMessageCompactionAfter
+  summary: string
+}
+
+export type SessionCompactionWriting = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.compaction.writing"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    model?: ModelRef
+    writer?: SessionMessageCompactionWriter
+    after?: SessionMessageCompactionAfter
+  }
+}
 
 export type SessionStatsInfo = {
   range: { from: number; to: number }
@@ -3301,6 +3343,7 @@ export type ConfigEntry =
         worktree?: ConfigWorktree
         warming?: boolean | { prompt?: string; interval?: "auto" | (string & {}); duration?: string }
         admission?: { socket: string; track?: string | null }
+        command_limits?: { cpus?: string | null; priority?: "idle" | number | null; disk?: "low" | "idle" | null }
         freeze_prompt?: boolean
         providers?: {
           [x: string]: {
@@ -3355,6 +3398,7 @@ export type ConfigEntry =
           codemode_vm?: boolean
           media_blob?: boolean
           all_flags?: boolean
+          free_models?: boolean
           todo?: boolean
           artifacts?: boolean
           console_watches?: boolean
@@ -3369,6 +3413,7 @@ export type ConfigEntry =
           mcp_skills?: boolean
           compaction_jobs?: boolean
           sqlite_fts?: boolean
+          session_move?: boolean
           browser_stream_tunnel?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean
@@ -3503,6 +3548,11 @@ export type PacerReview = {
 
 export type PushInfo = { settings: PushSettings; devices: Array<PushDevice>; sessions: { [x: string]: PushBell } }
 
+export type SessionMessageCompaction =
+  | SessionMessageCompactionRunning
+  | SessionMessageCompactionCompleted
+  | SessionMessageCompactionFailed
+
 export type AgentInfo = {
   id: AgentID
   name: string
@@ -3551,7 +3601,7 @@ export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | Sessio
 export type SessionMessageAssistant = {
   id: SessionMessageID
   metadata?: { [x: string]: JsonValue }
-  time: { created: number; firstToken?: number; streamed?: number; completed?: number }
+  time: { created: number; thinking?: number; firstToken?: number; streamed?: number; completed?: number }
   type: "assistant"
   agent: AgentID
   model: ModelRef
@@ -3712,6 +3762,7 @@ export type SessionEventDurable =
   | SessionToolFailed
   | SessionRetryScheduled
   | SessionCompactionStarted
+  | SessionCompactionWriting
   | SessionCompactionEnded
   | SessionCompactionFailed
   | SessionRevertStaged
@@ -3758,6 +3809,7 @@ export type V2Event =
   | SessionShellStarted
   | SessionShellEnded
   | SessionStepStarted
+  | SessionStepThinking
   | SessionStepFirstToken
   | SessionStepStreamed
   | SessionStepEnded
@@ -3777,6 +3829,7 @@ export type V2Event =
   | SessionToolFailed
   | SessionRetryScheduled
   | SessionCompactionStarted
+  | SessionCompactionWriting
   | SessionCompactionDelta
   | SessionCompactionEnded
   | SessionCompactionFailed
@@ -3866,6 +3919,16 @@ export type LocationNotFoundError = {
 }
 export const isLocationNotFoundError = (value: unknown): value is LocationNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "LocationNotFoundError"
+
+export type LocationUnavailableError = {
+  readonly _tag: "LocationUnavailableError"
+  readonly location: { readonly directory: string }
+  readonly message: string
+  readonly reason: string
+  readonly machine?: string | undefined
+}
+export const isLocationUnavailableError = (value: unknown): value is LocationUnavailableError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "LocationUnavailableError"
 
 export type ServiceUnavailableError = {
   readonly _tag: "ServiceUnavailableError"
@@ -4271,7 +4334,12 @@ export type SessionCreateInput = {
   readonly location?: { readonly directory: string } | null | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | null | undefined
   readonly permissions?:
-    | ReadonlyArray<{ readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }>
+    | ReadonlyArray<{
+        readonly action: string
+        readonly resource: string
+        readonly effect: "allow" | "deny" | "ask"
+        readonly message?: string
+      }>
     | null
     | undefined
 }
@@ -4308,7 +4376,12 @@ export type SessionUpdateInput = {
   readonly title?: string | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | undefined
   readonly permissions?:
-    | ReadonlyArray<{ readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }>
+    | ReadonlyArray<{
+        readonly action: string
+        readonly resource: string
+        readonly effect: "allow" | "deny" | "ask"
+        readonly message?: string
+      }>
     | undefined
   readonly archived?: boolean | undefined
 }
@@ -4352,6 +4425,7 @@ export type SessionPromptInput = {
   readonly metadata?: { readonly [x: string]: JsonValue } | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
   readonly resume?: boolean | null | undefined
+  readonly sender?: ("person" | "script" | "agent") | null | undefined
 }
 
 export type SessionPromptOutput = { data: SessionInboxUser }["data"]
@@ -4384,6 +4458,7 @@ export type SessionCommandInput = {
     | undefined
   readonly pastes?: ReadonlyArray<{ readonly start: number; readonly end: number }> | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
+  readonly sender?: ("person" | "script" | "agent") | null | undefined
 }
 
 export type SessionCommandOutput = void
@@ -4778,6 +4853,7 @@ export type ExperimentalSessionImportInput = {
       readonly action: string
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
+      readonly message?: string
     }>
     readonly revert?: {
       readonly messageID: string
@@ -4824,13 +4900,17 @@ export type ExperimentalSessionEnterInput = {
   readonly sessionID: string
   readonly folder: string
   readonly resume?: boolean | undefined
+  readonly sender?: ("person" | "script" | "agent") | undefined
 }
 
 export type ExperimentalSessionEnterOutput = {
   data: { inside: SessionPlaceInside; place: string; content: string }
 }["data"]
 
-export type ExperimentalSessionLeaveInput = { readonly sessionID: string }
+export type ExperimentalSessionLeaveInput = {
+  readonly sessionID: string
+  readonly sender?: ("person" | "script" | "agent") | undefined
+}
 
 export type ExperimentalSessionLeaveOutput = void
 
@@ -5377,6 +5457,7 @@ export type EventSubscribeInput = {
         | "session.shell.started"
         | "session.shell.ended"
         | "session.step.started"
+        | "session.step.thinking"
         | "session.step.first-token"
         | "session.step.streamed"
         | "session.step.ended"
@@ -5396,6 +5477,7 @@ export type EventSubscribeInput = {
         | "session.tool.failed"
         | "session.retry.scheduled"
         | "session.compaction.started"
+        | "session.compaction.writing"
         | "session.compaction.delta"
         | "session.compaction.ended"
         | "session.compaction.failed"
@@ -5697,6 +5779,8 @@ export type ExperimentalJobCancelOutput = void
 
 export type ExperimentalServiceStatusOutput = { data: ContinuityStatus }["data"]
 
+export type ExperimentalServiceEnvironmentOutput = { data: ServiceEnvironment }["data"]
+
 export type ExperimentalServicePauseInput = {
   readonly timeout?: number | undefined
   readonly version?: string | undefined
@@ -5958,6 +6042,10 @@ export type ExperimentalMachineAddOutput = { data: MachineInvite }["data"]
 export type ExperimentalMachineCommandInput = { readonly name: string; readonly command: string }
 
 export type ExperimentalMachineCommandOutput = { data: MachineInfo }["data"]
+
+export type ExperimentalMachineWorkerInput = { readonly name: string; readonly service: string }
+
+export type ExperimentalMachineWorkerOutput = { data: MachineWorker }["data"]
 
 export type ExperimentalMachineRemoveInput = { readonly name: string }
 

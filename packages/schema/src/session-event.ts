@@ -380,9 +380,28 @@ export namespace Step {
       /** Request dispatch time, before waiting for provider output. */
       started: NonNegativeInt,
       proxyRequestID: SessionMessage.Assistant.fields.proxyRequestID,
+      /**
+       * openforge: when the model could begin thinking (Unix ms), on a route whose thinking comes after the fact
+       * (`SessionThinkingRoute`). Absent on others.
+       */
+      thinking: NonNegativeInt.pipe(optional),
     },
   })
   export type Started = typeof Started.Type
+
+  /**
+   * openforge: the step's request went, on a route whose thinking comes after the fact, so the step thinks and has no
+   * message yet. `since`: when it went (Unix ms); absent once the wait ended without `session.step.started`.
+   */
+  export const Thinking = Event.ephemeral({
+    type: "session.step.thinking",
+    schema: {
+      ...Base,
+      assistantMessageID: SessionMessage.ID,
+      since: NonNegativeInt.pipe(optional),
+    },
+  })
+  export type Thinking = typeof Thinking.Type
 
   /** Records when the provider streamed the first output token, before the rest of the response. */
   export const FirstToken = Event.durable({
@@ -523,7 +542,7 @@ export namespace Reasoning {
       completed: NonNegativeInt.pipe(optional),
       /**
        * openforge: when the thinking began (Unix ms), where only its end showed it: a step's first reasoning that came
-       * whole began when the request reached the model. Absent: the start's `since` stands.
+       * after the fact began when the request reached the model. Absent: the start's `since` stands.
        */
       since: NonNegativeInt.pipe(optional),
     },
@@ -657,6 +676,22 @@ export namespace Compaction {
   })
   export type Started = typeof Started.Type
 
+  /**
+   * openforge: a model starts to write the summary, before its request goes out: the first, and each one after a try
+   * that failed. The text so far is void. Stored, so that a screen opened midway says it too.
+   */
+  export const Writing = Event.durable({
+    type: "session.compaction.writing",
+    ...options,
+    schema: {
+      ...Base,
+      model: SessionMessage.CompactionRunning.fields.model,
+      writer: SessionMessage.CompactionRunning.fields.writer,
+      after: SessionMessage.CompactionRunning.fields.after,
+    },
+  })
+  export type Writing = typeof Writing.Type
+
   export const Delta = Event.ephemeral({
     type: "session.compaction.delta",
     schema: {
@@ -676,6 +711,7 @@ export namespace Compaction {
       native: SessionMessage.CompactionCompleted.fields.native,
       text: Schema.String,
       writer: SessionMessage.CompactionCompleted.fields.writer,
+      size: SessionMessage.CompactionCompleted.fields.size,
       // Repeats the internal `session.usage.recorded` figures: that event never reaches clients, and it
       // stays the accounting source for session totals and stats.
       cost: SessionMessage.CompactionCompleted.fields.cost,
@@ -743,6 +779,7 @@ export const Definitions = Event.inventory(
   Shell.Started,
   Shell.Ended,
   Step.Started,
+  Step.Thinking,
   Step.FirstToken,
   Step.Streamed,
   Step.Ended,
@@ -762,6 +799,7 @@ export const Definitions = Event.inventory(
   Tool.Failed,
   RetryScheduled,
   Compaction.Started,
+  Compaction.Writing,
   Compaction.Delta,
   Compaction.Ended,
   Compaction.Failed,

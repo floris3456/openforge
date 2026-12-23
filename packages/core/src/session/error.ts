@@ -49,7 +49,7 @@ export class AgentNotFoundError extends Schema.TaggedError<AgentNotFoundError>()
   agent: Agent.ID,
 }) {
   override get message() {
-    return `Agent not found: "${this.agent}"`
+    return `Agent not found: "${this.agent}". Choose another agent for this chat, or bring back the file that defines this one. Then send a message to go on.`
   }
 }
 

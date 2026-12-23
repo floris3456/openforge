@@ -140,6 +140,36 @@ test.describe("static projection", () => {
     await expect(page.locator('[data-timeline-row="TurnGap"]')).toBeVisible()
   })
 
+  test("shows a reply's local picture outside the project, and a missing one as missing", async ({ page }) => {
+    // A 1x1 PNG.
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+    const reads: string[] = []
+    page.on("request", (request) => {
+      if (request.url().includes("/api/fs/read/")) reads.push(decodeURIComponent(request.url()))
+    })
+    await setupTimeline(page, {
+      messages: [
+        userMessage(),
+        assistantMessage([
+          textPart(
+            "prt_reply_pictures",
+            "The panel now:\n\n![idle](/tmp/openforge/panel-add.png)\n\nAnd the old one:\n\n![add](/tmp/openforge/gone.png)",
+          ),
+        ]),
+      ],
+      fileContent: (path) => (path === "panel-add.png" ? { content: png, encoding: "base64" } : undefined),
+    })
+
+    const shown = page.getByRole("img", { name: "idle" })
+    await expect(shown).toBeVisible()
+    await expect.poll(() => shown.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1)
+    expect(reads.some((url) => url.includes("location[directory]=/tmp/openforge"))).toBe(true)
+    // A picture that can't be read says so with its path, never as a bare word in the text.
+    const gone = page.getByRole("img", { name: "Picture not shown: /tmp/openforge/gone.png" })
+    await expect(gone).toBeVisible()
+    await expect(gone).toHaveAttribute("data-local-image-state", "failed")
+  })
+
   test("does not repeat a review comment file as an attachment", async ({ page }) => {
     const message = userMessage([
       userText("what's goin on here", { id: "prt_user_review_comment" }),

@@ -384,6 +384,36 @@ describe("worker", () => {
     })
   })
 
+  test.skipIf(process.platform === "win32")(
+    "passes a signal that killed a command's leader on to the rest of its group",
+    async () => {
+      const worker = WorkerServe.make()
+      const wire = link()
+      const served = worker.connect(wire.end)
+      const run = id()
+      const argv = ["sh", "-c", "sleep 30 | sleep 31"]
+      served.receive({ type: "start", id: run, argv, cwd: os.tmpdir(), env: {}, stdin: false })
+      const started = await wire.until(is("started", (message) => message.id === run))
+      try {
+        const members = () =>
+          Bun.spawnSync(["ps", "-A", "-o", "pgid=,stat="])
+            .stdout.toString()
+            .split("\n")
+            .map((line) => line.trim().split(/\s+/))
+            .filter(([pgid, stat]) => pgid === String(started.pid) && !stat?.startsWith("Z")).length
+        while (members() < 3) await Bun.sleep(10)
+        process.kill(started.pid, "SIGTERM")
+        expect(await wire.until(is("exit", (message) => message.id === run))).toMatchObject({ signal: "SIGTERM" })
+        const deadline = Date.now() + 5_000
+        while (members() > 0 && Date.now() < deadline) await Bun.sleep(20)
+        expect(members()).toBe(0)
+      } finally {
+        // Whatever the test left of the group; none, once it passed.
+        Bun.spawnSync(["kill", "-s", "KILL", "--", `-${started.pid}`], { stderr: "ignore" })
+      }
+    },
+  )
+
   test("runs a terminal", async () => {
     const worker = WorkerServe.make()
     const wire = link()
@@ -445,7 +475,8 @@ describe("worker", () => {
       const file = path.join(tmp.path, `round-${round}.txt`)
       const seen = () =>
         wire.messages.some(is("watched", (message) => message.events.some((event) => event.path === file)))
-      const deadline = Date.now() + 3_000
+      // A lost watch never sees it. A slow one does: 10 s at most in 180 rounds on a host that gave the test almost no CPU.
+      const deadline = Date.now() + 30_000
       while (!seen() && Date.now() < deadline) {
         await fs.writeFile(file, String(Date.now()))
         await Bun.sleep(20)
@@ -456,6 +487,206 @@ describe("worker", () => {
     // Its own rounds' deadlines bound it: on a Mac, where a change takes about half a second to reach a watch, its 60
     // rounds take about 30 s alone and longer beside other tests (0.0.137's gate: over the 30 s default every time).
   }, 240_000)
+
+  // openforge: a daemon that kept its watches after its link closed never went idle, so the workers of releases long
+  // gone ran on (workspace task vctsfyhv37qh).
+  test("lets its watches go with the link that asked for them, closed or replaced", async () => {
+    await using tmp = await tmpdir()
+    const worker = WorkerServe.make()
+    const watch = async (wire: ReturnType<typeof link>, served: ReturnType<typeof worker.connect>) => {
+      for (const kind of ["directory", "file", "entries"] as const)
+        served.receive({
+          type: "watch",
+          id: `${kind}-${crypto.randomUUID()}`,
+          target: kind === "file" ? path.join(tmp.path, "seen.txt") : tmp.path,
+          kind,
+          names: kind === "entries" ? ["seen.txt"] : [],
+          ignore: [],
+        })
+      const kinds = () =>
+        new Set(wire.messages.flatMap((message) => (message.type === "watched" ? [message.id.split("-")[0]] : [])))
+      const deadline = Date.now() + 10_000
+      while (kinds().size < 3 && Date.now() < deadline) {
+        await fs.writeFile(path.join(tmp.path, "seen.txt"), String(Date.now()))
+        await Bun.sleep(50)
+      }
+      expect(kinds().size).toBe(3)
+    }
+    const first = link()
+    await watch(first, worker.connect(first.end))
+    // A service that started again asks for watches of its own on the link that replaces the old one.
+    const second = link()
+    const served = worker.connect(second.end)
+    await fs.writeFile(path.join(tmp.path, "seen.txt"), "after the first link")
+    await Bun.sleep(300)
+    expect(second.messages.filter(is("watched"))).toEqual([])
+    await watch(second, served)
+    expect(worker.idle()).toBe(false)
+    served.closed()
+    expect(worker.idle()).toBe(true)
+    await worker.stop()
+  })
+
+  test("says when a watched folder went away, and starts again once asked", async () => {
+    await using tmp = await tmpdir()
+    const worker = WorkerServe.make()
+    const wire = link()
+    const served = worker.connect(wire.end)
+    for (const kind of ["directory", "file", "entries"] as const)
+      for (const how of ["deleted", "moved", "made again"] as const) {
+        const folder = path.join(tmp.path, `${kind} ${how}`)
+        const watch = {
+          type: "watch" as const,
+          id: `${kind} ${how}`,
+          target: kind === "file" ? path.join(folder, "a.txt") : folder,
+          kind,
+          names: kind === "entries" ? ["a.txt"] : [],
+          ignore: [],
+        }
+        const live = async () => {
+          const from = wire.messages.length
+          const seen = () => wire.messages.slice(from).some(is("watched", (message) => message.id === watch.id))
+          const deadline = Date.now() + 5_000
+          while (!seen() && Date.now() < deadline) {
+            await fs.writeFile(path.join(folder, "a.txt"), String(Date.now()))
+            await Bun.sleep(20)
+          }
+          expect({ watch: watch.id, seen: seen() }).toEqual({ watch: watch.id, seen: true })
+        }
+        await fs.mkdir(folder)
+        served.receive(watch)
+        await live()
+        // The last write's own events are over, so what follows is of the folder going.
+        await Bun.sleep(200)
+        const from = wire.messages.length
+        // In one go, so the worker looks at the folder once this is done.
+        if (how === "moved") fsSync.renameSync(folder, `${folder} away`)
+        else fsSync.rmSync(folder, { recursive: true })
+        if (how === "made again") fsSync.mkdirSync(folder)
+        // macOS watches a path, not the folder standing there: only a whole folder that stays away ends its watch.
+        if (process.platform === "darwin" && (kind !== "directory" || how === "made again")) {
+          await Bun.sleep(300)
+          if (how !== "made again") await fs.mkdir(folder)
+          await live()
+          continue
+        }
+        const failed = await wire.until(is("watch-failed", (message) => message.id === watch.id))
+        // Its reader hears that what it watched is gone, also while the folder stays away.
+        const gone = wire.messages
+          .slice(from)
+          .flatMap((message) => (message.type === "watched" && message.id === watch.id ? message.events : []))
+          .map((event) => event.path)
+        expect({ watch: watch.id, gone }).toEqual({
+          watch: watch.id,
+          gone: expect.arrayContaining([kind === "directory" ? folder : path.join(folder, "a.txt")]),
+        })
+        expect({ watch: watch.id, missing: failed.missing === true }).toEqual({
+          watch: watch.id,
+          missing: how !== "made again",
+        })
+        if (how !== "made again") await fs.mkdir(folder)
+        served.receive(watch)
+        await live()
+      }
+    await worker.stop()
+  }, 60_000)
+
+  test("gives a watch a mark of what stands there, and says when a new link's watch finds the same", async () => {
+    await using tmp = await tmpdir()
+    const root = path.join(tmp.path, "config")
+    const worker = WorkerServe.make()
+    await fs.mkdir(path.join(root, "agent"), { recursive: true })
+    await fs.mkdir(path.join(root, "node_modules", "x"), { recursive: true })
+    await fs.writeFile(path.join(root, "agent", "a.md"), "one")
+    const watches = (["directory", "file", "entries"] as const).map((kind) => ({
+      type: "watch" as const,
+      id: kind as string,
+      target: kind === "file" ? path.join(root, "agent", "a.md") : root,
+      kind,
+      names: kind === "entries" ? ["agent", "opencode.json"] : [],
+      ignore: kind === "directory" ? ["node_modules", "**/{node_modules}/**"] : [],
+    }))
+    const marks = new Map<string, string>()
+    // Asks for the watches with the marks known, and takes the marks that come.
+    const ask = async (change?: () => Promise<unknown>) => {
+      const wire = link()
+      const served = worker.connect(wire.end)
+      for (const watch of watches)
+        served.receive({ ...watch, ...(marks.has(watch.id) ? { mark: marks.get(watch.id)! } : {}) })
+      const same: string[] = []
+      for (const watch of watches)
+        if ((await wire.until(is("watch-started", (message) => message.id === watch.id))).same) same.push(watch.id)
+      const from = wire.messages.length
+      await change?.()
+      for (const watch of watches)
+        if (!same.includes(watch.id) || change)
+          marks.set(
+            watch.id,
+            (
+              await wire.until(
+                is("watch-marked", (message) => message.id === watch.id),
+                change ? from : 0,
+              )
+            ).mark,
+          )
+      served.closed()
+      return same
+    }
+    expect(await ask()).toEqual([])
+    expect(await ask()).toEqual(["directory", "file", "entries"])
+    // What is ignored doesn't count.
+    await fs.writeFile(path.join(root, "node_modules", "x", "y.js"), "")
+    expect(await ask()).toEqual(["directory", "file", "entries"])
+    await fs.writeFile(path.join(root, "agent", "a.md"), "two")
+    expect(await ask()).toEqual(["entries"])
+    await fs.writeFile(path.join(root, "opencode.json"), "{}")
+    expect(await ask()).toEqual(["file"])
+    // A folder made again is another one, though it holds the same.
+    fsSync.cpSync(root, path.join(tmp.path, "copy"), { recursive: true, preserveTimestamps: true })
+    fsSync.rmSync(root, { recursive: true })
+    fsSync.renameSync(path.join(tmp.path, "copy"), root)
+    expect(await ask()).toEqual([])
+    // A change its reader was told of moves the mark on.
+    expect(
+      await ask(async () => {
+        await fs.writeFile(path.join(root, "agent", "a.md"), "three")
+        await fs.writeFile(path.join(root, "opencode.json"), "{ }")
+      }),
+    ).toEqual(["directory", "file", "entries"])
+    expect(await ask()).toEqual(["directory", "file", "entries"])
+    await worker.stop()
+  }, 60_000)
+
+  test("lets an ended command no service releases go some time after its link closed, never a running one", async () => {
+    await using tmp = await tmpdir()
+    const worker = WorkerServe.make({ kept: 100 })
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const start = (process: ProcessID, script: string) =>
+      served.receive({ type: "start", id: process, argv: ["sh", "-c", script], cwd: tmp.path, env: {}, stdin: false })
+    const [ended, running, copied] = [id(), id(), id()]
+    start(ended, "exit 3")
+    start(running, "while [ ! -e go ]; do sleep 0.02; done")
+    served.receive({ type: "x-output", id: copied, path: path.join(tmp.path, "shell", "copied.out") })
+    start(copied, "echo kept")
+    for (const process of [ended, copied]) await wire.until(is("exit", (message) => message.id === process))
+    served.closed()
+    await Bun.sleep(500)
+    const again = link()
+    const back = worker.connect(again.end)
+    // A shell command's end stays as long as its copy: a later service asks for it.
+    expect((again.messages[0] as Hello).processes.map((process) => process.id).toSorted()).toEqual(
+      [running, copied].toSorted(),
+    )
+    back.receive({ type: "release", id: copied })
+    back.closed()
+    expect(worker.idle()).toBe(false)
+    await fs.writeFile(path.join(tmp.path, "go"), "")
+    const deadline = Date.now() + 10_000
+    while (!worker.idle() && Date.now() < deadline) await Bun.sleep(20)
+    expect(worker.idle()).toBe(true)
+    await worker.stop()
+  })
 
   test("runs the terminal program for the TUI's terminals, carries connections to it and keeps it through a lost link", async () => {
     await using tmp = await tmpdir()
@@ -625,6 +856,60 @@ describe("worker over its socket", () => {
       expect(await fs.exists(socket)).toBe(false)
     }
   })
+
+  test("its daemon exits once its link has closed, watches or not, and lives on with a command running", async () => {
+    await using tmp = await tmpdir()
+    const env = { ...process.env, HOME: tmp.path, OPENFORGE_WORKER_DIR: path.join(tmp.path, "w") }
+    const serve = path.resolve(import.meta.dir, "../src/machine/worker/serve.ts")
+    const daemon = async (service: string, message: (id: ProcessID) => MachineExtension.ToWorkerAny) => {
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "-e",
+          `const { WorkerServe } = await import(${JSON.stringify(serve)}); process.exit(await WorkerServe.main({ version: "test", service: ${JSON.stringify(service)}, idle: 300 }))`,
+        ],
+        { env, stdin: "ignore", stdout: "inherit", stderr: "inherit" },
+      )
+      const file = path.join(env.OPENFORGE_WORKER_DIR, path.basename(WorkerPaths.files("test", service).socket))
+      const deadline = Date.now() + 20_000
+      while (Date.now() < deadline && !(await fs.exists(file))) await Bun.sleep(10)
+      const socket = net.connect(file)
+      await new Promise((resolve, reject) => socket.once("data", resolve).once("error", reject))
+      const answered = new Promise((resolve) => socket.once("data", resolve))
+      const frame = encodeStdioFrame(new TextEncoder().encode(JSON.stringify(message(id()))))
+      if (Result.isFailure(frame)) throw new Error("frame")
+      const writing = setInterval(() => void fs.writeFile(path.join(tmp.path, "seen.txt"), String(Date.now())), 50)
+      socket.write(frame.success)
+      await answered
+      clearInterval(writing)
+      socket.destroy()
+      return child
+    }
+    const watching = await daemon("watching", (id) => ({
+      type: "watch",
+      id,
+      target: tmp.path,
+      kind: "directory",
+      names: [],
+      ignore: ["w"],
+    }))
+    const busy = await daemon("busy", (id) => ({
+      type: "start",
+      id,
+      argv: ["sleep", "60"],
+      cwd: tmp.path,
+      env: {},
+      stdin: false,
+    }))
+    const code = await Promise.race([watching.exited, Bun.sleep(10_000).then(() => "still running")])
+    // The other had at least as long since its link closed as the first took, and more than the idle time.
+    await Bun.sleep(1_000)
+    const lives = busy.exitCode === null
+    watching.kill()
+    busy.kill()
+    await busy.exited
+    expect({ code, lives }).toEqual({ code: 0, lives: true })
+  }, 60_000)
 })
 
 // openforge: an upgraded service links to its own release's daemon; the commands the earlier release's daemon still runs
@@ -758,7 +1043,11 @@ describe("a worker taking up an earlier release's commands", () => {
   // every machine of it shared.
   test("looks through the same machine's daemon and the service's shared one, never another machine's", async () => {
     await inFolder(async () => {
-      const mine = await earlier(WorkerPaths.files("1.0.0", SERVICE, "box").socket, ["sh", "-c", "printf mine; sleep 30"])
+      const mine = await earlier(WorkerPaths.files("1.0.0", SERVICE, "box").socket, [
+        "sh",
+        "-c",
+        "printf mine; sleep 30",
+      ])
       const shared = await earlier(WorkerPaths.files("0.9.0", SERVICE).socket, ["sh", "-c", "printf shared; sleep 30"])
       const alias = await earlier(WorkerPaths.files("1.0.0", SERVICE, "alias").socket, [
         "sh",

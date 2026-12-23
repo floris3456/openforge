@@ -85,6 +85,7 @@ import { Ripgrep } from "../ripgrep.js"
 import { Automation } from "../automation.js"
 import { Session } from "../session.js"
 import { SessionCompaction } from "../session/compaction.js"
+import { SessionHomeRefresh } from "../session/home-refresh.js"
 import { SessionPlaceInstructions } from "../session/place-instructions.js"
 import { SessionInstructions } from "../session/instructions.js"
 import { SessionOpenQuestions } from "../session/open-questions.js"
@@ -121,7 +122,6 @@ import { SessionSearchTools } from "../tool/plugin/session-search.js"
 import { ShellTool } from "../tool/plugin/shell.js"
 import { SkillTool } from "../tool/plugin/skill.js"
 import { SubagentTool } from "../tool/plugin/subagent.js"
-import { AskParentTool } from "../tool/plugin/ask-parent.js"
 import { CodeModeAgentsPlugin } from "../tool/plugin/codemode-agents.js"
 import { CodeModeAgents } from "../codemode/agents.js"
 import { TodoTool } from "../tool/plugin/todo.js"
@@ -221,6 +221,7 @@ const nodes = [
   Automation.node,
   Session.node,
   SessionCompaction.node,
+  SessionHomeRefresh.node,
   SessionInstructions.node,
   SessionPlaceInstructions.node,
   SessionContinuity.node,
@@ -294,7 +295,6 @@ const pre = [
   ShellTool.Plugin,
   SkillTool.Plugin,
   SubagentTool.Plugin,
-  AskParentTool.Plugin,
   CodeModeAgentsPlugin.Plugin,
   TodoTool.Plugin,
   WebFetchTool.Plugin,

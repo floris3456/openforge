@@ -256,7 +256,7 @@ const openQuestion = Effect.gen(function* () {
       TestLLM.text("went on", "p3"),
       TestLLM.text("read what came", "p4"),
     ],
-    [held(release, TestLLM.text("child done", "c1"))],
+    [held(release, TestLLM.text("[parent: done] child done", "c1"))],
   )
   const first = yield* start()
   const session = yield* createSession(first)
@@ -291,7 +291,7 @@ describe("questions don't block", () => {
             TestLLM.text("went on", "p3"),
             TestLLM.text("read the answer", "p4"),
           ],
-          [held(release, TestLLM.text("child done", "c1"))],
+          [held(release, TestLLM.text("[parent: done] child done", "c1"))],
         )
 
         const first = yield* start()
@@ -340,7 +340,7 @@ describe("questions don't block", () => {
           held(going, TestLLM.text("went on", "p3")),
           TestLLM.text("read the answer", "p4"),
         ],
-        [held(release, TestLLM.text("child done", "c1"))],
+        [held(release, TestLLM.text("[parent: done] child done", "c1"))],
       )
 
       const first = yield* start()
@@ -374,7 +374,7 @@ describe("questions don't block", () => {
           TestLLM.text("went on", "p3"),
           TestLLM.text("noted the dismissal", "p4"),
         ],
-        [held(release, TestLLM.text("child done", "c1"))],
+        [held(release, TestLLM.text("[parent: done] child done", "c1"))],
       )
 
       const first = yield* start()
@@ -408,7 +408,7 @@ describe("questions don't block", () => {
             TestLLM.toolCall("call_question2", "question", other),
             TestLLM.text("read both", "p4"),
           ],
-          [held(release, TestLLM.text("child done", "c1"))],
+          [held(release, TestLLM.text("[parent: done] child done", "c1"))],
         )
 
         const first = yield* start()
@@ -478,7 +478,7 @@ describe("questions don't block", () => {
             TestLLM.toolCall("call_question", "question", question),
             TestLLM.text("thanks", "p3"),
           ],
-          [held(release, TestLLM.text("child done", "c1"))],
+          [held(release, TestLLM.text("[parent: done] child done", "c1"))],
         )
 
         const first = yield* start()
@@ -517,7 +517,7 @@ describe("questions don't block", () => {
           TestLLM.text("went on", "p3"),
           TestLLM.text("read the answer", "p4"),
         ],
-        [held(release, TestLLM.text("child done", "c1"))],
+        [held(release, TestLLM.text("[parent: done] child done", "c1"))],
       )
 
       const first = yield* start()
@@ -645,7 +645,7 @@ describe("questions don't block", () => {
           TestLLM.text("went on", "p3"),
           TestLLM.text("read the answer", "p4"),
         ],
-        [held(release, TestLLM.text("child done", "c1"))],
+        [held(release, TestLLM.text("[parent: done] child done", "c1"))],
       )
 
       const first = yield* start()

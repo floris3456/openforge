@@ -797,7 +797,7 @@ describe("SessionContinuity", () => {
           TestLLM.toolCall("call_sub", "subagent", { agent: "reviewer", description: "review", prompt: "check it" }),
           TestLLM.text("parent done", "p2"),
         ],
-        [TestLLM.toolCall("call_child_deploy", "deploy", {}), TestLLM.text("child done", "c2")],
+        [TestLLM.toolCall("call_child_deploy", "deploy", {}), TestLLM.text("[parent: done] child done", "c2")],
       )
 
       const first = yield* start()
@@ -875,7 +875,7 @@ describe("SessionContinuity", () => {
           TestLLM.text("started it", "p2"),
           TestLLM.text("noted", "p3"),
         ],
-        [TestLLM.toolCall("call_child_deploy", "deploy", {}), TestLLM.text("child done", "c2")],
+        [TestLLM.toolCall("call_child_deploy", "deploy", {}), TestLLM.text("[parent: done] child done", "c2")],
       )
 
       const first = yield* start()

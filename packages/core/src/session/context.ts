@@ -33,6 +33,7 @@ import { Environments } from "../environment/environments.js"
 import { McpInstructions } from "../mcp/instructions.js"
 import { McpTool } from "../tool/mcp.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
+import { PacerLeads } from "../pacer/leads.js"
 import { PacerInstructions } from "../pacer/instructions.js"
 import { PacerOffer } from "../pacer/offer.js"
 import { PacerPins } from "../pacer/pins.js"
@@ -78,6 +79,8 @@ export interface Loaded {
   readonly pins?: PacerPins.Pins
   /** openforge: the model's entry when the chat gets optimized images (`ImageBank.applies`). */
   readonly images?: ImageFit.Model
+  /** openforge: the chat's requests carry the reasoning of other models of the maker (`SessionPromptStart.Point`). */
+  readonly shares?: boolean
 }
 
 /**
@@ -93,7 +96,7 @@ export interface Interface {
   readonly load: (selection: Selection) => Effect.Effect<Loaded, SessionRunnerModel.Error>
   /**
    * openforge: whether the selection's step is at a cold point, where its start is recorded anew
-   * (`SessionPromptStart.cold`), so that its instructions take their current values (`InstructionState.rebase`).
+   * (`SessionPromptStart.Point`), so that its instructions take their current values (`InstructionState.rebase`).
    * Decided as it was selected, which read the chat's tool list again there (`PacerTools.cold`).
    */
   readonly cold: (selection: Selection) => Effect.Effect<boolean>
@@ -144,6 +147,7 @@ const layer = Layer.effect(
     const config = yield* Effect.serviceOption(Config.Service)
     const agentSources = yield* ConfigAgentSources.Service
     const pacerTools = yield* PacerTools.Service
+    const leads = yield* Effect.serviceOption(PacerLeads.Service)
     const pacerProject = yield* PacerProject.Service
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
     const images = (model: SessionRunnerModel.Resolved) => ImageBank.applies(config, model)
@@ -178,7 +182,13 @@ const layer = Layer.effect(
       // enter or a leave that changes the chat's project (workspace spec `docs/specs/enter-remote-folder.md`, section 5).
       const project = (yield* pacerProject.session(session)).headers
       if (!cold && pacerTools.held(session.id, agent.id, project) !== undefined) return
-      const ref = session.model ?? agent.model ?? (yield* model.default())
+      // openforge: the model the chat names, as the run takes it (`SessionRunnerModel.named`: a subagent's is the one
+      // its parent names), else the default.
+      const ref =
+        (yield* SessionRunnerModel.named({ ...session, agent: agent.id }).pipe(
+          Effect.provideService(Agent.Service, agents),
+          Effect.provideService(SessionStore.Service, store),
+        )) ?? (yield* model.default())
       if (ref === undefined || ref.providerID !== PACER) return
       yield* pacerTools.list(
         PacerTools.listInput({
@@ -250,12 +260,7 @@ const layer = Layer.effect(
       if (moved.size === 0) return catalog
       const hidden = PacerOffer.unlisted(known, pacerTools.held(session.id))
       if (Option.isNone(starts) || resolved === undefined) return PacerOffer.catalog(catalog, hidden)
-      const recorded = yield* starts.value.recorded({
-        sessionID: session.id,
-        agent,
-        model: resolved.ref,
-        ...(resolved.cache?.ttl === undefined ? {} : { ttl: resolved.cache.ttl }),
-      })
+      const recorded = yield* starts.value.recorded(SessionPromptStart.chat(session.id, agent, resolved))
       for (const tool of recorded ?? []) if (moved.has(tool.name)) hidden.add(tool.name)
       return PacerOffer.catalog(catalog, hidden)
     })
@@ -263,20 +268,18 @@ const layer = Layer.effect(
     // openforge: a selection's model, and whether its step is at a cold point, worked out once in `select` for its list
     // read there, its step's `cold` and its `load`.
     const resolvedFor = new WeakMap<Selection, SessionRunnerModel.Resolved>()
-    const coldFor = new WeakMap<Selection, boolean>()
+    const coldFor = new WeakMap<Selection, SessionPromptStart.Point>()
+    const NONE: SessionPromptStart.Point = { cold: false, returned: false, shares: false }
 
-    /** openforge: the step's model, and whether the step is at a cold point (`SessionPromptStart.cold`). */
+    /** openforge: the step's model, and where the step stands (`SessionPromptStart.Point`). */
     const coldPoint = Effect.fnUntraced(function* (session: SessionSchema.Info, agent: Agent.ID) {
-      if (Option.isNone(starts)) return { cold: false }
+      if (Option.isNone(starts)) return { point: NONE }
       const resolved = yield* resolveModel(session, { kind: "primary", agent }).pipe(Effect.option)
-      if (Option.isNone(resolved)) return { cold: false }
-      const cold = yield* starts.value.cold({
-        sessionID: session.id,
-        agent,
-        model: resolved.value.ref,
-        ...(resolved.value.cache?.ttl === undefined ? {} : { ttl: resolved.value.cache.ttl }),
-      })
-      return { resolved: resolved.value, cold }
+      if (Option.isNone(resolved)) return { point: NONE }
+      return {
+        resolved: resolved.value,
+        point: yield* starts.value.point(SessionPromptStart.chat(session.id, agent, resolved.value)),
+      }
     })
 
     const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
@@ -300,21 +303,28 @@ const layer = Layer.effect(
       const permissions = Permission.merge(agent.info.permissions, session.permissions ?? [])
       const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       // openforge: where the chat's start is recorded anew, its list is read again, so the start holds what CPP offers
-      // now; and before the instructions, so they hold the text CPP writes for that list.
-      const point = yield* coldPoint(session, agent.info.id)
-      if (point.cold) pacerTools.cold(session.id)
+      // now; and before the instructions, so they hold the text CPP writes for that list. So it is where the cache went
+      // cold and the start stays: what CPP offers now then comes at the end.
+      // openforge: a subagent whose agent is a lead by its definition is one to CPP from its first request
+      // (`PacerLeads`), its list read, its calls and its start block's among them.
+      if (Option.isSome(leads)) yield* leads.value.set(session.id, PacerLeads.of(session, agent.info))
+      const { point, resolved } = yield* coldPoint(session, agent.info.id)
+      const reread = point.cold || point.returned
+      if (reread) pacerTools.cold(session.id)
       const configured = Option.isSome(config) ? yield* config.value.entries() : []
       const reported = PacerPins.of(CodeModePins.sourced(configured, agent.info, agentSources.documents()), {
         project: location.project.directory,
         home: Global.Path.home,
       })
-      yield* primeList(session, agent.info, permissions, point.cold, reported)
+      yield* primeList(session, agent.info, permissions, reread, reported)
       // The person's and the project's Code Mode pins, every config document's merged, with the agent's over them.
       const pins = CodeModePins.forAgent(configured, agent.info)
       // openforge: the tools with the chat's model's own texts (spec image-zoom), from its image entry.
       const chatModel =
-        point.resolved ??
-        Option.getOrUndefined(yield* resolveModel(session, { kind: "primary", agent: agent.info.id }).pipe(Effect.option))
+        resolved ??
+        Option.getOrUndefined(
+          yield* resolveModel(session, { kind: "primary", agent: agent.info.id }).pipe(Effect.option),
+        )
       const variant = chatModel === undefined ? undefined : ImageTool.variant(yield* images(chatModel))
       const [selected, hasWebSearch, fullCodeMode, opencodeApi, codeModeAgents] = yield* Effect.all(
         [
@@ -367,7 +377,7 @@ const layer = Layer.effect(
         // the date and environment, which vary by day and directory.
         instructions: Instructions.combine([
           CodeModeInstructions.make(
-            tools.codeModeCatalog && (yield* catalogOf(session, agent.id, tools.codeModeCatalog, point.resolved)),
+            tools.codeModeCatalog && (yield* catalogOf(session, agent.id, tools.codeModeCatalog, resolved)),
           ),
           CodeModeAgents.instructions(codeModeAgents && tools.codeModeCatalog !== undefined),
           // CLIProxyPacer's, as the chat's list holds them: one text for every chat of one server, near the top.
@@ -378,7 +388,7 @@ const layer = Layer.effect(
           loaded.machines,
           loaded.discovery,
           loaded.builtins,
-          SubagentQuestions.instructions(session, tools),
+          SubagentQuestions.instructions(session, pacerTools.holds(session.id, "task") === true),
           loaded.cwd,
           loaded.entries,
           // Last: it changes whenever the user switches agents, so the sources above stay cached.
@@ -387,16 +397,16 @@ const layer = Layer.effect(
         tools,
         pins: reported,
       }
-      coldFor.set(selection, point.cold)
-      if (point.resolved) resolvedFor.set(selection, point.resolved)
+      coldFor.set(selection, point)
+      if (resolved) resolvedFor.set(selection, resolved)
       return selection
     })
 
     const cold = Effect.fn("SessionContext.cold")(function* (selection: Selection) {
       const known = coldFor.get(selection)
-      if (known !== undefined) return known
-      const point = yield* coldPoint(selection.session, selection.agent.id)
-      if (point.resolved) resolvedFor.set(selection, point.resolved)
+      if (known !== undefined) return known.cold
+      const { point, resolved } = yield* coldPoint(selection.session, selection.agent.id)
+      if (resolved) resolvedFor.set(selection, resolved)
       return point.cold
     })
 
@@ -419,6 +429,7 @@ const layer = Layer.effect(
         tools: selection.tools,
         ...(selection.pins === undefined ? {} : { pins: selection.pins }),
         images: yield* images(model),
+        ...(coldFor.get(selection)?.shares ? { shares: true } : {}),
       }
     })
 
@@ -465,6 +476,7 @@ export const node = makeLocationNode({
     Environments.node,
     McpInstructions.node,
     McpTool.node,
+    PacerLeads.node,
     PacerProject.node,
     PacerTools.node,
     ReferenceInstructions.node,

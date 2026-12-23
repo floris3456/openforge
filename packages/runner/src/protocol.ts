@@ -90,6 +90,16 @@ export const Admission = Schema.Struct({
 })
 export type Admission = typeof Admission.Type
 
+/** What a command may take of the machine it runs on (`RunnerLimits`). */
+export const Limits = Schema.Struct({
+  /** The CPUs it may run on, as the kernel lists them: "0-3,8". */
+  cpus: Schema.optional(Schema.String),
+  /** Its nice value, or `idle`: only CPU time nothing else wants. */
+  priority: Schema.optional(Schema.Union([Schema.Literal("idle"), Schema.Number])),
+  disk: Schema.optional(Schema.Literals(["low", "idle"])),
+})
+export type Limits = typeof Limits.Type
+
 export const Start = Schema.Struct({
   id: Schema.String,
   /** Final: the client has already wrapped it (for example in a sandbox). */
@@ -105,6 +115,11 @@ export const Start = Schema.Struct({
    * runner of an earlier release ignores it and runs the command at once.
    */
   admission: Schema.optional(Admission),
+  /**
+   * What the command and everything it starts may take of the machine. Added within version 1: a runner of an earlier
+   * release ignores it and runs the command without limits.
+   */
+  limits: Schema.optional(Limits),
 })
 export type Start = typeof Start.Type
 

@@ -14,9 +14,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionEvent } from "./event.js"
 import { SessionInbox } from "./inbox.js"
 import { SubagentReport } from "./execution/subagent-report.js"
-import { SubagentNote } from "./execution/subagent-note.js"
-import { SubagentQuiet } from "./execution/subagent-quiet.js"
-import { SubagentDigest } from "./subagent-digest.js"
+import { SubagentProject } from "./execution/subagent-project.js"
 import { SessionRunCoordinator } from "./run-coordinator.js"
 import { SessionRunner } from "./runner/index.js"
 import { SessionSchema } from "./schema.js"
@@ -43,18 +41,12 @@ export interface Interface {
     sessionID: SessionSchema.ID,
     options?: {
       readonly resume?: boolean
-      /** openforge: the chat's parent, or a chat above it, stops it: its report reaches the parent as a quiet note. */
+      /** openforge: the chat's parent, or a chat above it, stops it: its report doesn't reach the parent. */
       readonly parent?: boolean
     },
   ) => Effect.Effect<boolean>
   /** Resolves once this process owns no active execution for the Session. Returns immediately when idle and never starts work. */
   readonly awaitIdle: (sessionID: SessionSchema.ID) => Effect.Effect<void>
-  /**
-   * openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): the restart's last act. Every chat with
-   * quiet notes waiting gets its digest's clock from its oldest note, and each chat `notified` without a wake that is
-   * owed its finish is woken (`SubagentQuiet`).
-   */
-  readonly sweepQuiet?: (notified?: ReadonlyArray<SessionSchema.ID>) => Effect.Effect<void>
 }
 
 /** Routes execution from a Session ID to its selected instance's runner. */
@@ -91,8 +83,8 @@ export const layer = Layer.effect(
     const continuity = yield* SessionContinuity.Service
     // openforge: optional, so a host without it reports a child's answer as it is.
     const subagentEnded = yield* Effect.serviceOption(SubagentEnded.Service)
-    // openforge: optional, so a host without it waits the default digest.
-    const digests = yield* Effect.serviceOption(SubagentDigest.Service)
+    // openforge: optional, so a host without it takes every chat as in a project (`SubagentReport.Deps.inProject`).
+    const project = yield* Effect.serviceOption(SubagentProject.Service)
     const reportLifecycle = <A>(sessionID: SessionSchema.ID, effect: Effect.Effect<A>) =>
       effect.pipe(
         Effect.tapCause((cause) =>
@@ -123,18 +115,6 @@ export const layer = Layer.effect(
     const draining = Effect.suspend<ReadonlySet<SessionSchema.ID>, never, never>(() =>
       holder.coordinator ? holder.coordinator.draining : Effect.succeed(new Set<SessionSchema.ID>()),
     )
-    // openforge: the digest of quiet notes and the finish a subagent owes its parent (`SubagentQuiet`).
-    const quiet = yield* SubagentQuiet.make({
-      db,
-      store,
-      jobs,
-      inbox,
-      wake,
-      active: (sessionID) =>
-        Effect.suspend(() => (holder.coordinator ? holder.coordinator.isActive(sessionID) : Effect.succeed(false))),
-      draining,
-      minutes: Option.isSome(digests) ? digests.value.minutes : () => Effect.succeed(SubagentDigest.DEFAULT),
-    })
     // openforge: the chats whose parent, or a chat above it, stops them now.
     const stops = new Set<SessionSchema.ID>()
     const subagentReport = SubagentReport.make({
@@ -144,9 +124,7 @@ export const layer = Layer.effect(
       wake,
       draining,
       ...(Option.isSome(subagentEnded) ? { ended: subagentEnded.value.apply } : {}),
-      note: SubagentNote.make(db),
-      quiet: quiet.noted,
-      stored: quiet.stored,
+      ...(Option.isSome(project) ? { inProject: project.value.holds, recalls: project.value.recalls } : {}),
     })
     // Why a Session's execution is being interrupted, read from the coordinator once it exists.
     let interruption: (sessionID: SessionSchema.ID) => InterruptReason | undefined = () => undefined
@@ -232,9 +210,6 @@ export const layer = Layer.effect(
             yield* settlement.deliver.pipe(
               Effect.ignoreCause({ log: "Error", message: "Subagent report delivery failed" }),
             )
-            yield* quiet
-              .ended(sessionID)
-              .pipe(Effect.ignoreCause({ log: "Error", message: "Quiet notes' digest failed" }))
           }),
         ),
     })
@@ -267,7 +242,6 @@ export const layer = Layer.effect(
       resume: coordinator.run,
       wake: coordinator.wake,
       awaitIdle: coordinator.awaitIdle,
-      sweepQuiet: quiet.sweep,
     })
   }),
 )
@@ -298,7 +272,7 @@ export const node = makeGlobalNode({
     SessionInbox.node,
     SessionContinuity.node,
     SubagentEnded.node,
-    SubagentDigest.node,
+    SubagentProject.node,
   ],
 })
 

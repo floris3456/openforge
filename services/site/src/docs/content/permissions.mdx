@@ -48,6 +48,16 @@ Each rule requires three string fields:
 }
 ```
 
+A fourth field, `message`, is optional: what the agent should do instead. When
+the rule denies a call, the refusal the agent reads ends with it.
+
+```jsonc
+{ "action": "shell", "resource": "git push *", "effect": "deny", "message": "Commit only; the reviewer pushes." }
+```
+
+It is shown on one line, cut after 500 characters. Without one, or with an empty
+one, the refusal names only the rule. On `allow` and `ask` it has no effect.
+
 | Effect  | Result                              |
 | ------- | ----------------------------------- |
 | `allow` | Continue without prompting          |

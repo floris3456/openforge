@@ -56,7 +56,7 @@ export const observeSources = Effect.fnUntraced(function* <A>(input: {
   const notify = () => PubSub.publish(changes, undefined)
   yield* config.changes().pipe(
     Stream.filterEffect((update) =>
-      Effect.map(config.entries(), (entries) => isDirectorySource(entries, update.path, input.directories)),
+      Effect.map(config.entries(), (entries) => isSourceChange(entries, update.path, input.directories)),
     ),
     Stream.runForEach(notify),
     Effect.forkScoped({ startImmediately: true }),
@@ -71,8 +71,20 @@ export const observeSources = Effect.fnUntraced(function* <A>(input: {
     Effect.forkScoped({ startImmediately: true }),
   )
   loaded.documents = yield* input.load()
+  if (config.onRescan) yield* config.onRescan(reload)
   return loaded
 })
+
+/**
+ * openforge: whether a change at `file` concerns the source directories `names`: one in them, or one of a whole config
+ * directory, which is all a watch can say of the time it was lost.
+ */
+export function isSourceChange(entries: readonly Entry[], file: string, names: readonly string[]) {
+  return (
+    isDirectorySource(entries, file, names) ||
+    entries.some((entry) => entry.type === "directory" && entry.path === file)
+  )
+}
 
 // Matches anything at or under <root>/<name> for a config directory. No file-suffix
 // check: directory-level events such as renames carry no per-file paths.

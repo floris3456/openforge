@@ -4,7 +4,7 @@ import { activityCalendar } from "@opencode/util/activity-calendar"
 import { Product } from "@opencode/schema/product"
 import { TextAttributes } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
-import { createMemo, createResource, createSignal, For, Show } from "solid-js"
+import { createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js"
 import { Logo } from "../../component/logo"
 import { useTheme } from "../../context/theme"
 import { tint } from "../../theme/color"
@@ -139,13 +139,19 @@ export function StatsPoster(props: { stats: SessionStatsInfo }) {
 }
 
 function StatsPage(props: { context: Plugin.Context; onClose: () => void }) {
+  // Closing the page ends the request, and the service stops reading.
+  const closed = new AbortController()
+  onCleanup(() => closed.abort())
   const [result] = createResource(() => {
     const now = new Date()
-    return props.context.client.experimental.session.stats({
-      from: new Date(now.getFullYear(), 0, 1).getTime(),
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-      tools: "none",
-    })
+    return props.context.client.experimental.session.stats(
+      {
+        from: new Date(now.getFullYear(), 0, 1).getTime(),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+        tools: "none",
+      },
+      { signal: closed.signal },
+    )
   })
   const theme = useTheme()
 

@@ -71,6 +71,7 @@ const layer = (
     Machines.node.replace(Layer.mock(Machines.Service, { list: () => Effect.succeed(list()) })),
     MachineCommand.node.replace(
       Layer.mock(MachineCommand.Service, {
+        service: "test",
         get: (id) => (commanded.includes(id) ? ["ssh", id] : undefined),
         state: () => undefined,
         send: () => false,
@@ -124,7 +125,7 @@ describe("MachineInstructions", () => {
       expect(initialized.text).toBe(
         [
           "Other machines are available: box, pro.",
-          "Name one in a path, as in box:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob search a machine that has ripgrep; where they say search is unavailable, run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.",
+          "Name one in a path, as in box:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there.",
         ].join("\n"),
       )
     }).pipe(Effect.provide(layer("machines", () => [machine("pro"), machine("box")]))),
@@ -188,7 +189,7 @@ describe("MachineInstructions", () => {
         [
           "The available machines have changed. This list supersedes the previous available machines list.",
           "Other machines are available: gpu.",
-          "Name one in a path, as in gpu:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob search a machine that has ripgrep; where they say search is unavailable, run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.",
+          "Name one in a path, as in gpu:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there.",
           "These machines can't be used until someone acts on that machine or this server: pro.",
         ].join("\n"),
       )
@@ -246,7 +247,7 @@ describe("MachineInstructions", () => {
           "The available machines have changed. This list supersedes the previous available machines list.",
           "This session works on box itself, so box is not another machine: its paths need no machine name.",
           "Other machines are available: pro.",
-          "Name one in a path, as in pro:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob search a machine that has ripgrep; where they say search is unavailable, run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.",
+          "Name one in a path, as in pro:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there.",
         ].join("\n"),
       )
       expect(updated.text).not.toContain("no longer available")
@@ -257,7 +258,7 @@ describe("MachineInstructions", () => {
           "The available machines have changed. This list supersedes the previous available machines list.",
           "This session works on box itself, so box is not another machine: its paths need no machine name.",
           "Other machines are available: pro.",
-          "Name one in a path, as in pro:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob search a machine that has ripgrep; where they say search is unavailable, run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.",
+          "Name one in a path, as in pro:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there.",
         ].join("\n"),
       )
     }).pipe(Effect.provide(layer("machines", () => [machine("box"), machine("pro")], ["box"], "box"))),

@@ -34,20 +34,21 @@ export const callAt = Effect.fn("cli.cpp.call")(function* (
   json: boolean,
   body?: Readonly<Record<string, unknown>>,
 ) {
+  const way = yield* connect()
+  if (typeof way === "string") return fail(way, json)
+  const origin = yield* from(way)
   const query = new URLSearchParams(
-    Object.entries<string | number | boolean | undefined>({ ...fields, ...(body ? {} : from()) }).flatMap(
+    Object.entries<string | number | boolean | undefined>({ ...fields, ...(body ? {} : origin) }).flatMap(
       ([name, value]) => (value === undefined || value === false ? [] : [[name, value === true ? "1" : String(value)]]),
     ),
   ).toString()
-  const way = yield* connect()
-  if (typeof way === "string") return fail(way, json)
   const answer = yield* Effect.tryPromise({
     try: async () => {
       const response = await fetch(new URL(`${PREFIX}${route}${query ? `?${query}` : ""}`, way.url), {
         method,
         headers: body ? { ...way.headers, "content-type": "application/json" } : way.headers,
         redirect: "manual",
-        ...(body ? { body: JSON.stringify({ ...body, ...from() }) } : {}),
+        ...(body ? { body: JSON.stringify({ ...body, ...origin }) } : {}),
       })
       return { response, text: await response.text() }
     },

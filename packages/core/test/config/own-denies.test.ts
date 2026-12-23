@@ -55,6 +55,18 @@ describe("ConfigOwnDenies.under", () => {
     expect(ConfigOwnDenies.under([rule("question", "*", "allow")], global)).toBe(global)
   })
 
+  test("a deny kept under a global allow keeps its message; an allow takes the global effect alone", () => {
+    const own = [
+      { ...rule("edit", "*", "deny"), message: "Read only." },
+      { ...rule("edit", "notes/*", "allow"), message: "Unused." },
+    ]
+    expect(ConfigOwnDenies.under(own, [rule("*", "*", "allow")])).toEqual([
+      rule("*", "*", "allow"),
+      own[0],
+      rule("edit", "notes/*", "allow"),
+    ])
+  })
+
   test("a global allow lifts none of the agent's own denies", () => {
     const rules = [...general, ...ConfigOwnDenies.under(general, [rule("*", "*", "allow")])]
     expect(decide(rules, "subagent", "general")).toBe("deny")

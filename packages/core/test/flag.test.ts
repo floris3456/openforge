@@ -30,7 +30,7 @@ const document = (experimental?: ConstructorParameters<typeof ConfigExperimental
     info: new Info(experimental === undefined ? {} : { experimental: new ConfigExperimental.Info(experimental) }),
   })
 
-// todo is opt-in only, so the build defaults and both wildcards leave it off.
+// todo and free_models are opt-in only, so the build defaults and both wildcards leave them off.
 const every = (
   state: Flag.State,
   opencode_api: Flag.State = { enabled: false, source: "default" },
@@ -44,6 +44,7 @@ const every = (
     ]),
   ),
   todo: { enabled: false, source: "default" },
+  free_models: { enabled: false, source: "default" },
   opencode_api,
 })
 
@@ -59,20 +60,23 @@ describe("Flag.resolve", () => {
     )
   })
 
-  test.each(["todo"] as const)("%s is opt-in only: on only when named in OPENCODE_FLAGS or experimental.%s", (key) => {
-    expect(Flag.resolve({ entries: [], channel: "dev", overrides: "all" })[key]).toEqual({
-      enabled: false,
-      source: "default",
-    })
-    expect(Flag.resolve({ entries: [], channel: "latest", overrides: key })[key]).toEqual({
-      enabled: true,
-      source: "env",
-    })
-    expect(Flag.resolve({ entries: [document({ [key]: true })], channel: "latest" })[key]).toEqual({
-      enabled: true,
-      source: "config",
-    })
-  })
+  test.each(["todo", "free_models"] as const)(
+    "%s is opt-in only: on only when named in OPENCODE_FLAGS or experimental.%s",
+    (key) => {
+      expect(Flag.resolve({ entries: [], channel: "dev", overrides: "all" })[key]).toEqual({
+        enabled: false,
+        source: "default",
+      })
+      expect(Flag.resolve({ entries: [], channel: "latest", overrides: key })[key]).toEqual({
+        enabled: true,
+        source: "env",
+      })
+      expect(Flag.resolve({ entries: [document({ [key]: true })], channel: "latest" })[key]).toEqual({
+        enabled: true,
+        source: "config",
+      })
+    },
+  )
 
   test("opencode_api defaults to on in local and dev builds and stays unavailable in releases", () => {
     const resolve = (channel: string, overrides?: string, experimental?: { opencode_api?: boolean }) =>

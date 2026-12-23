@@ -14,6 +14,7 @@ import { EditTool } from "../tool/plugin/edit.js"
 import { PatchTool } from "../tool/plugin/patch.js"
 import { ShellTool } from "../tool/plugin/shell.js"
 import { WriteTool } from "../tool/plugin/write.js"
+import { ToolRefusal } from "../tool/refusal.js"
 
 // Where task plans are enforced (the workspace's spec `docs/specs/task-plans.md`, sections 6 and 8), in a chat that
 // works under them (`MemoryPlans.planned`): an edit, write or patch in no task is refused before it runs, and a turn
@@ -70,7 +71,7 @@ export const Plugin = {
                 }).pipe(Effect.as(undefined)),
           ),
         )
-        if (refused) return yield* new ToolFailure({ message: refused })
+        if (refused) return yield* new ToolFailure({ message: refused, metadata: ToolRefusal.metadata("no task") })
       }),
     )
 

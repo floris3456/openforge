@@ -9,6 +9,7 @@
 //   FAKE_SERVE=held           answers with its version, but its status, which a switch checks, waits for
 //                             POST /fake/check; with `?runner=lost` it then can't reach the tool runner of 0.1.0
 //   FAKE_SERVE=unresumable    answers with its version, but stays paused when asked to resume
+//   FAKE_SERVE=mute           registers, as version 9.9.9, and never answers anything
 //   FAKE_PRINT                what --version prints instead of the version
 // The service records `m-<version>` in the database's migration journal, as a release migrating it would, and appends
 // what happens to it to FAKE_LOG: `<version> started [paused]`, `paused`, `resumed`, `stopped`, `prompt <id>`.
@@ -21,10 +22,13 @@
 // With FAKE_TERMINALS=1 it holds persistent terminals: asked for their handoff it answers with the ticket
 // `ticket-<version>` and records `handoff ticket-<version>`; started with a ticket (OPENCODE_PTY_HANDOFF), it records
 // `adopts <ticket>` first thing, before it can crash.
+// With FAKE_WRITES=1 it writes to its database as the real service does, in WAL mode on a connection it keeps open: a row
+// in `written` when it starts, when it has paused and when it is stopped, as a chat's last step does. On its stop it
+// also records how many bytes of a copy in the making it sees beside its release, `sees <bytes>`.
 import { Database } from "bun:sqlite"
 import { ServiceSwitch } from "@opencode/protocol/service-switch"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, existsSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 type Work = { sessionID?: string; kind: "step" | "tool" | "model"; name: string }
@@ -67,7 +71,14 @@ if (process.env.FAKE_SERVE === "crash") {
   process.exit(3)
 }
 
-const reported = process.env.FAKE_SERVE === "wrong-version" ? "9.9.9" : version
+const connection = database && process.env.FAKE_WRITES === "1" ? new Database(database) : undefined
+connection?.run("PRAGMA journal_mode = WAL")
+connection?.run("CREATE TABLE IF NOT EXISTS written (text TEXT)")
+const persist = (when: string) => connection?.run("INSERT INTO written VALUES (?)", [`${version} ${when}`])
+persist("started")
+
+const mute = process.env.FAKE_SERVE === "mute"
+const reported = mute || process.env.FAKE_SERVE === "wrong-version" ? "9.9.9" : version
 const switching = process.env.OPENFORGE_UPGRADE_SWITCH
 let busy = process.env.FAKE_BUSY === "1"
 let state: "running" | "pausing" | "paused" = paused ? "paused" : "running"
@@ -122,6 +133,7 @@ const pause = async (timeout: number) => {
   if (work.length === 0) {
     state = "paused"
     record("paused")
+    persist("paused")
     publish("service.paused", { rested: ["ses_fake"] })
     return { paused: true, rested: ["ses_fake"] }
   }
@@ -149,6 +161,7 @@ const server = Bun.serve({
   port: 0,
   idleTimeout: 0,
   async fetch(request) {
+    if (mute) return new Promise<Response>(() => {})
     const url = new URL(request.url)
     if (url.pathname === "/api/info")
       return Response.json({ version: reported, pid: process.pid, urls: [], paths: { tmp: "/tmp" }, switching })
@@ -163,6 +176,8 @@ const server = Bun.serve({
     }
     if (url.pathname.startsWith("/api/experimental/persistent-pty/")) return Response.json({ handoff: null })
     if (url.pathname.startsWith(ServiceSwitch.path) && !pausable) return new Response(null, { status: 404 })
+    if (url.pathname === "/api/experimental/service/environment")
+      return Response.json({ data: { variables: process.env } })
     if (url.pathname === "/api/experimental/service/status") {
       await checked.promise
       read("status")
@@ -270,7 +285,20 @@ const server = Bun.serve({
   },
 })
 
+// Before it registers: a switch that finds it may stop it at once, and a SIGTERM before the handler ends it unrecorded
+// (20 Dec 2026, the busy 5090).
+process.on("SIGTERM", () => {
+  if (connection && database) {
+    const partial = path.join(path.dirname(database), "releases", version, `${path.basename(database)}.partial`)
+    record(`sees ${statSync(partial, { throwIfNoEntry: false })?.size ?? 0}`)
+    persist("stopped")
+  }
+  record("stopped")
+  process.exit(0)
+})
 const registration = process.env.FAKE_REGISTRATION ?? ""
+// What it was started with, for the tests of a service's environment.
+writeFileSync(registration + ".variables", JSON.stringify(process.env), { mode: 0o600 })
 writeFileSync(
   registration,
   JSON.stringify({ id: randomUUID(), version: reported, url: `http://127.0.0.1:${server.port}`, pid: process.pid }),
@@ -279,7 +307,3 @@ writeFileSync(
 record(paused ? "started paused" : "started")
 // Once its test has removed its folder it exits: a test that failed may have left it running unregistered.
 setInterval(() => existsSync(path.dirname(registration)) || process.exit(0), 1_000)
-process.on("SIGTERM", () => {
-  record("stopped")
-  process.exit(0)
-})

@@ -10,7 +10,11 @@ import { FileSystem } from "../filesystem.js"
 export const available = (environment: Environment.Interface) =>
   environment.rg
     ? Effect.void
-    : Effect.fail(new ToolFailure({ message: `Search is not available on ${environment.id} yet.` }))
+    : Effect.fail(
+        new ToolFailure({
+          message: `Search is not available on ${environment.id} yet: run a search command there with the shell tool.`,
+        }),
+      )
 
 export const pathType = (files: Environment.Files, absolute: string, display: string) =>
   Environment.typeFollowing(files, absolute).pipe(

@@ -4,6 +4,7 @@ import { createSimpleContext } from "./helper"
 import { batch, createMemo, onCleanup } from "solid-js"
 import { useEvent } from "./event"
 import path from "path"
+import type { AgentInfo } from "@opencode/client"
 import { useTuiPaths } from "./runtime"
 import { useArgs } from "./args"
 import { RGBA } from "@opentui/core"
@@ -76,6 +77,16 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       }
     }
 
+    /** An agent the list lacks, known by its name alone. */
+    const unlisted = (id: string): AgentInfo => ({
+      id,
+      name: id,
+      mode: "primary",
+      hidden: false,
+      permissions: [],
+      request: { settings: {}, headers: {}, body: {} },
+    })
+
     function createAgent() {
       const primaryAgents = createMemo(() =>
         (data.location.agent.list(location.ref) ?? []).filter((agent) => agent.mode !== "subagent"),
@@ -109,12 +120,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           return agents()
         },
         current() {
-          const draft = route.data.type === "session" ? agentStore.draftBySession[route.data.sessionID] : undefined
           const own = route.data.type === "session" ? data.session.get(route.data.sessionID)?.agent : undefined
-          const selected =
-            route.data.type === "session"
-              ? (draft?.agent ?? (draft ? undefined : args.agent) ?? own ?? agentStore.current)
-              : agentStore.current
+          const kept = route.data.type === "session" ? (this.chosen(route.data.sessionID) ?? own) : undefined
+          const selected = kept ?? agentStore.current
           // A command can switch the session to a hidden agent, which stays out of the list but is still in use.
           return (
             primaryAgents().find((agent) => agent.id === selected) ??
@@ -123,8 +131,21 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             (selected !== undefined && selected === own
               ? data.location.agent.list(location.ref)?.find((agent) => agent.id === own)
               : undefined) ??
+            // openforge: a list without the chat's agent is no reason to give the chat another one, which its next
+            // message would switch it to. It keeps its own, shown as unavailable.
+            (kept !== undefined && data.location.agent.list(location.ref) ? unlisted(kept) : undefined) ??
             agents().at(0)
           )
+        },
+        /** The agent the person chose for this chat in this window, by hand or with `--agent`; none keeps the chat's. */
+        chosen(sessionID: string) {
+          const draft = agentStore.draftBySession[sessionID]
+          if (draft) return draft.agent
+          return primaryAgents().some((agent) => agent.id === args.agent) ? args.agent : undefined
+        },
+        /** Whether the list of this folder's agents has it: hidden ones and subagents too. */
+        available(id: string) {
+          return !!data.location.agent.list(location.ref)?.some((agent) => agent.id === id)
         },
         set(id: string) {
           if (!agents().some((agent) => agent.id === id))
@@ -634,17 +655,18 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       const filePath = path.join(paths.state, "session.json")
       const state = {
         pending: false,
+        saving: Promise.resolve(),
       }
 
+      // A save that fails keeps the pins of this run: it was an unhandled rejection.
       function save() {
         if (!sessionStore.ready) {
           state.pending = true
           return
         }
         state.pending = false
-        void writeJsonAtomic(filePath, {
-          pinned: sessionStore.pinned,
-        })
+        const pinned = sessionStore.pinned
+        state.saving = state.saving.then(() => writeJsonAtomic(filePath, { pinned }).catch(() => undefined))
       }
 
       readJson<unknown>(filePath)
@@ -692,6 +714,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       return {
         get ready() {
           return sessionStore.ready
+        },
+        /** Settles once every save asked for so far has ended. */
+        saved() {
+          return state.saving
         },
         pinned() {
           return sessionStore.pinned

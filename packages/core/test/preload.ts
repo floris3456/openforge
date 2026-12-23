@@ -20,7 +20,7 @@ if (!process.env.OPENCODE_TEST_HOME || process.env.HOME !== process.env.OPENCODE
       console.error("This test run's HOME isn't a test home: run `bun run test` in packages/core instead.")
       process.exit(1)
     }
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "oc-"))
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "oc-")))
     fs.mkdirSync(path.join(home, "tmp"))
     const child = Bun.spawnSync({
       cmd: [process.execPath, ...command.slice(1, -1)],
@@ -32,7 +32,7 @@ if (!process.env.OPENCODE_TEST_HOME || process.env.HOME !== process.env.OPENCODE
   }
   // Not a test run but a process a test starts with a home of its own, such as `bun --preload ./test/preload.ts -e`:
   // its folders follow that home.
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "oc-"))
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "oc-")))
   Object.assign(process.env, TestIsolation.environment(home, {}))
   delete process.env.OPENCODE_CONFIG
   delete process.env.OPENCODE_CONFIG_CONTENT

@@ -14,6 +14,7 @@ import {
   MediaUserPayload,
   Move,
   MovePayload,
+  Sender,
   Synthetic,
   SyntheticPayload,
   User,
@@ -44,6 +45,7 @@ export {
   MediaUserPayload,
   Move,
   MovePayload,
+  Sender,
   Synthetic,
   SyntheticPayload,
   User,
@@ -541,8 +543,8 @@ export type Prompt = {
   readonly id: SessionMessage.ID
   readonly type: "user" | "synthetic"
   readonly delivery: Delivery
-  /** openforge: a subagent's quiet note (`SubagentNote`), which never makes a turn take one more step. */
-  readonly quiet?: true
+  /** openforge: an idle subagent's silent note (`SubagentReply.idle`), which never makes a turn take one more step. */
+  readonly silent?: true
   /**
    * openforge: the person's enter or leave (`Session.enter`, `Session.leave`): the place his message takes the chat to,
    * home when `inside` is absent. It changes as the message is delivered, so what the new place brings comes after it.
@@ -588,13 +590,13 @@ export type Boundary =
  * prompts up to the first steered control. With no steers, the queue head goes alone, if the
  * reach allows its kind.
  *
- * openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): `held`, at a turn's end, keeps quiet notes
- * waiting when nothing else would take a step; they go with whatever does.
+ * openforge (workspace spec `docs/specs/replies-to-parent.md`): `held`, at a turn's end, keeps silent notes waiting
+ * when nothing else would take a step; they go with whatever does, at the chat's next request.
  */
 export function plan(pending: ReadonlyArray<Promotion>, reach: Reach, held = false): Boundary {
-  if (held && pending.some(isQuiet)) {
+  if (held && pending.some(isSilent)) {
     const next = plan(
-      pending.filter((item) => !isQuiet(item)),
+      pending.filter((item) => !isSilent(item)),
       reach,
     )
     if (next._tag === "Empty" || next._tag === "Parked") return next
@@ -615,11 +617,11 @@ export function plan(pending: ReadonlyArray<Promotion>, reach: Reach, held = fal
 
 const isPrompt = (item: Promotion): item is Prompt => item.type === "user" || item.type === "synthetic"
 
-const isQuiet = (item: Promotion) => isPrompt(item) && item.quiet === true
+const isSilent = (item: Promotion) => isPrompt(item) && item.silent === true
 
 const isControl = (item: Promotion): item is Control => item.type === "compaction" || item.type === "move"
 
-/** Reads the pending inbox and plans its next boundary; `held` keeps quiet notes waiting at a turn's end (`plan`). */
+/** Reads the pending inbox and plans its next boundary; `held` keeps silent notes waiting at a turn's end (`plan`). */
 export const boundary = Effect.fn("SessionInbox.boundary")(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
@@ -762,8 +764,8 @@ const promotion = (
   if (row.type === "move") return { id: row.id, type: "move", delivery: row.delivery, payload: decodeMove(row.payload) }
   if (row.type === "compaction")
     return { id: row.id, type: "compaction", delivery: row.delivery, payload: decodeCompaction(row.payload) }
-  if (row.type === "synthetic" && "metadata" in row.payload && row.payload.metadata?.quiet !== undefined)
-    return { id: row.id, type: row.type, delivery: row.delivery, quiet: true }
+  if (row.type === "synthetic" && "metadata" in row.payload && row.payload.metadata?.silent === true)
+    return { id: row.id, type: row.type, delivery: row.delivery, silent: true }
   const place =
     row.type === "user" && "metadata" in row.payload && row.payload.metadata?.[PLACE] !== undefined
       ? Option.getOrUndefined(decodePlace(row.payload.metadata[PLACE]))

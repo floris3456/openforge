@@ -28,6 +28,8 @@ function sessionInfo(record: SessionInput) {
 async function launch(options: { enter?: string; failEnters?: number } = {}) {
   /** Every write to the service, in order: `create <directory>`, `enter <folder>`, `prompt`. */
   const calls: string[] = []
+  /** Who sent each enter and prompt, as the service is told. */
+  const senders: (string | undefined)[] = []
   const created: SessionInput[] = []
   let failures = options.failEnters ?? 0
   const setup = await createAppFixture({
@@ -48,7 +50,8 @@ async function launch(options: { enter?: string; failEnters?: number } = {}) {
         return json({ data: sessionInfo(record) })
       }
       if (/^\/api\/experimental\/session\/[^/]+\/enter$/.test(url.pathname)) {
-        const body: { folder: string; resume?: boolean } = await request.json()
+        const body: { folder: string; resume?: boolean; sender?: string } = await request.json()
+        senders.push(body.sender)
         // It waits for the first message, so the chat answers both at once.
         calls.push(`enter ${body.folder}${body.resume === false ? "" : " (answered alone)"}`)
         if (failures > 0) {
@@ -58,6 +61,8 @@ async function launch(options: { enter?: string; failEnters?: number } = {}) {
         return json({ data: { inside: { machine: "devbox", folder: "/root/app" }, place: FOLDER, content: "Entered" } })
       }
       if (/^\/api\/session\/[^/]+\/prompt$/.test(url.pathname)) {
+        const body: { sender?: string } = await request.json()
+        senders.push(body.sender)
         calls.push("prompt")
         return json({ data: {} })
       }
@@ -74,7 +79,7 @@ async function launch(options: { enter?: string; failEnters?: number } = {}) {
   })
   await setup.ready
   await setup.waitForFrame((frame) => frame.includes("Demo Model"))
-  return { setup, calls }
+  return { setup, calls, senders }
 }
 
 test("started on a folder of a machine, names it on the home view, starts the chat at home and enters it first", async () => {
@@ -85,6 +90,7 @@ test("started on a folder of a machine, names it on the home view, starts the ch
   setup.mockInput.pressEnter()
   await setup.waitForFrame(() => run.calls.includes("prompt"))
   expect(run.calls).toEqual([`create ${location.directory}`, `enter ${FOLDER}`, "prompt"])
+  expect(run.senders).toEqual(["person", "person"])
 })
 
 test("/enter on the home view keeps the folder for the chat it starts", async () => {
@@ -100,6 +106,7 @@ test("/enter on the home view keeps the folder for the chat it starts", async ()
   setup.mockInput.pressEnter()
   await setup.waitForFrame(() => run.calls.includes("prompt"))
   expect(run.calls).toEqual([`create ${location.directory}`, `enter ${FOLDER}`, "prompt"])
+  expect(run.senders).toEqual(["person", "person"])
 })
 
 test("a folder it couldn't enter sends nothing at home, and the next chat enters it", async () => {

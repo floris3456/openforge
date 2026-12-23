@@ -9,6 +9,7 @@
 // Also wires SIGINT so Ctrl-c clears a live prompt draft first, then falls
 // back to the usual two-press exit sequence through RunFooter.requestExit().
 import path from "path"
+import type { ReadPicture } from "../image/reply-read"
 import {
   CliRenderEvents,
   buildKittyKeyboardFlags,
@@ -58,6 +59,7 @@ export type LifecycleInput = {
   host: MiniHost
   getDirectory: () => string
   findFiles: (query: string) => Promise<string[]>
+  readFile?: ReadPicture
   agents: RunAgent[]
   references: RunReference[]
   sessionID: string
@@ -122,6 +124,8 @@ function splashTitle(title: string | undefined, history: RunPrompt[]) {
 }
 
 function directoryLabel(directory: string, home: string) {
+  // openforge: a folder on a machine (`devbox:/root/x`) is no path here.
+  if (!path.isAbsolute(directory)) return directory
   const resolved = path.resolve(directory)
   const display =
     resolved === home ? "~" : resolved.startsWith(`${home}${path.sep}`) ? resolved.replace(home, "~") : resolved
@@ -216,6 +220,7 @@ export async function createRuntimeLifecycle(input: LifecycleInput): Promise<Lif
   const footer = new RunFooter(renderer, {
     directory: input.getDirectory,
     findFiles: input.findFiles,
+    readFile: input.readFile,
     agents: input.agents,
     references: input.references,
     agent: input.agent,

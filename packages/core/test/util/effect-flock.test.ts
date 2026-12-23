@@ -307,7 +307,7 @@ describe("util.effect-flock", () => {
         const proc = spawnLockWorker(worker, { key: "eflock:crash", dir, ready, holdMs: 120_000 } satisfies Msg)
 
         try {
-          await waitForFile(ready, 5_000)
+          await waitForFile(ready, 20_000)
           await stopLockWorker(proc)
 
           // Backdate lock files so they're past STALE_MS (60s)

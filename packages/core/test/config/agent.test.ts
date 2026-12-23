@@ -135,6 +135,29 @@ permissions:
     }),
   )
 
+  it.live("loads a Markdown agent's rule messages, and the agent when one isn't text", () =>
+    Effect.gen(function* () {
+      const agent = yield* loadMarkdownAgent(`permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+    message: Hand the change to the caller.
+  - action: read
+    resource: "*.key"
+    effect: deny
+    message:
+  - action: read
+    resource: "*.pem"
+    effect: deny
+    message: 5`)
+      expect(agent.permissions.slice(defaultPermissions.length)).toEqual([
+        { action: "edit", resource: "*", effect: "deny", message: "Hand the change to the caller." },
+        { action: "read", resource: "*.key", effect: "deny" },
+        { action: "read", resource: "*.pem", effect: "deny" },
+      ])
+    }),
+  )
+
   it.live("loads Markdown agents with flow collections alongside unquoted-colon descriptions", () =>
     Effect.gen(function* () {
       const agent = yield* loadMarkdownAgent(
@@ -1084,6 +1107,22 @@ function sourceCases() {
           const file = path.join(directory, "reviewer.md")
           await fs.writeFile(file, "Review updated")
           return [{ type: "update" as const, path: file }]
+        }),
+      verify: (agents: Agent.Interface) =>
+        Effect.gen(function* () {
+          expect(yield* agents.get(Agent.ID.make("reviewer"))).toMatchObject({ system: "Review updated" })
+        }),
+    },
+    {
+      // openforge: a watch that lost its folder can only say so of the whole folder once it is back.
+      name: "changed while its config folder went unwatched",
+      source: "agents",
+      prepare: (directory: string) =>
+        Effect.promise(() => fs.writeFile(path.join(directory, "reviewer.md"), "Review first")),
+      mutate: (directory: string) =>
+        Effect.promise(async () => {
+          await fs.writeFile(path.join(directory, "reviewer.md"), "Review updated")
+          return [{ type: "update" as const, path: path.dirname(directory) }]
         }),
       verify: (agents: Agent.Interface) =>
         Effect.gen(function* () {

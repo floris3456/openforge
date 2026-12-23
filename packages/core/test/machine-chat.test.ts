@@ -28,7 +28,6 @@ import { MachinePlacePath } from "@opencode/core/machine/place-path"
 import { MachineShell } from "@opencode/core/machine/shell"
 import { Permission } from "@opencode/core/permission"
 import { Project } from "@opencode/core/project"
-import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
@@ -53,16 +52,12 @@ import { executeTool, toolIdentity, waitForCodeModeTool, waitForTool } from "./l
 
 let box: TestMachine.TestMachine | undefined
 let other: TestMachine.TestMachine | undefined
-let worker = ""
-let rg: string | undefined
 let scratch: Awaited<ReturnType<typeof tmpdir>> | undefined
 
 beforeAll(async () => {
   if (!TestMachine.available) return
   ;[box, other] = await Promise.all([TestMachine.start(), TestMachine.start()])
   scratch = await tmpdir()
-  worker = await TestMachine.workerScript(scratch.path)
-  rg = await TestMachine.ripgrep()
   await fs.writeFile(path.join(scratch.path, "local.txt"), "only on the service's computer\n")
   await box.sh(
     [
@@ -137,16 +132,7 @@ const services = (serverAccess = false) =>
       SessionExecution.node.replace(
         Layer.mock(SessionExecution.Service, { wake: () => Effect.void, isActive: () => Effect.succeed(false) }),
       ),
-      MachineCommand.node.replace(
-        MachineCommand.configured({ worker: { file: worker, version: "test-1" }, wait: "40 seconds" }),
-      ),
-      ...(rg
-        ? [
-            RipgrepBinary.node.replace(
-              Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(rg) })),
-            ),
-          ]
-        : []),
+      ...TestMachine.service(scratch!.path, { wait: "40 seconds" }),
     ],
   )
 
@@ -198,7 +184,6 @@ const codeTool = (call: string, input: unknown, sessionID?: Session.ID) =>
       return first?.type === "text" ? (first.text ?? "") : JSON.stringify(result)
     }),
   )
-
 
 /** A machine tool's answer, which is `{ from, to }` when it did its work. */
 const machineTool = (name: string, input: { readonly from: string; readonly to: string }) =>
@@ -730,6 +715,61 @@ describe.skipIf(!TestMachine.available)("a background command of a chat on a mac
           expect(file).toMatch(/^\/root\/\.local\/share\/openforge-worker\/shell\/sh_[0-9a-zA-Z]+\.out$/)
           expect((ran.output as { readonly outputPath?: string }).outputPath).toBe(file)
           expect((yield* Effect.promise(() => box!.sh(`wc -l < ${file}`))).trim()).toBe("5000")
+        }),
+      ).pipe(Effect.provide(services())),
+    180_000,
+  )
+
+  it.live(
+    "tells of a failure its last pipe hides",
+    () =>
+      onBox(
+        Effect.gen(function* () {
+          yield* Effect.promise(() => box!.sh("printf 'echo body; exit 3' > /work/app/check.sh"))
+          const ran = yield* tool("shell", { command: "sh ./check.sh | cat" })
+          expect(ran.output).toMatchObject({
+            exitCode: 0,
+            output: "body\n",
+            pipeNote: "Exit code: 0, but `sh check.sh` in the pipe ended with 3.",
+          })
+          const passed = yield* tool("shell", { command: "sh ./check.sh | cat; true | cat" })
+          expect(passed.output).not.toHaveProperty("pipeNote")
+        }),
+      ).pipe(Effect.provide(services())),
+    180_000,
+  )
+
+  // The PID its result reports is the command's on the machine: `kill <PID>` there ends the rest of a pipeline too,
+  // which otherwise runs on orphaned under the machine's init.
+  it.live(
+    "ends a pipeline's other processes when the chat kills the PID its result reports",
+    () =>
+      onBox(
+        Effect.gen(function* () {
+          const started = yield* tool("shell", { command: "sleep 300 | sleep 301", background: true })
+          expect(started).toMatchObject({ status: "completed" })
+          const pid = (started.output as { readonly pid?: number }).pid
+          expect(typeof pid).toBe("number")
+          yield* Effect.addFinalizer(() =>
+            Effect.promise(() => box!.sh(`kill -KILL -${pid} || true`)).pipe(Effect.ignore),
+          )
+          // The group's processes still running; the box's init (`sleep infinity`) reaps none, so ended ones stay
+          // as zombies.
+          const running = Effect.promise(() => box!.sh("ps -A -o pgid=,stat=")).pipe(
+            Effect.map(
+              (list) =>
+                list
+                  .split("\n")
+                  .map((line) => line.trim().split(/\s+/))
+                  .filter(([pgid, stat]) => pgid === String(pid) && !stat?.startsWith("Z")).length,
+            ),
+          )
+          yield* eventually(running.pipe(Effect.map((count) => count === 3)), "pipeline on the machine")
+
+          // As the chat does it, with its own shell on the machine.
+          expect(yield* tool("shell", { command: `kill ${pid}` })).toMatchObject({ status: "completed" })
+          yield* eventually(running.pipe(Effect.map((count) => count === 0)), "end of its group")
+          expect(text(started)).toContain(`kill ${pid}`)
         }),
       ).pipe(Effect.provide(services())),
     180_000,

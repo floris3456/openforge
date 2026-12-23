@@ -214,7 +214,12 @@ const lastStepCalls = (h: Effect.Success<ReturnType<typeof start>>, sessionID: S
     yield* h.llm.push(TestLLM.toolCall(`call-${text}`, "read", { path: "README.md" }))
     yield* h.sessions.prompt({ sessionID, text, resume: false })
     yield* h.sessions.resume(sessionID)
-    expect(h.events.of(SessionEvent.Step.Ended).slice(ended).map((event) => event.data.finish)).toEqual(["tool-calls"])
+    expect(
+      h.events
+        .of(SessionEvent.Step.Ended)
+        .slice(ended)
+        .map((event) => event.data.finish),
+    ).toEqual(["tool-calls"])
   })
 
 describe("the idle notice", () => {
@@ -240,19 +245,21 @@ describe("the idle notice", () => {
     }),
   )
 
-  it.live("a turn whose last answer ended in a tool call sends one: CLIProxyPacer still counts the chat as working", () =>
-    Effect.gen(function* () {
-      const cpp = yield* fakeCpp
-      const h = yield* start({ origin: cpp.origin, provider: cppModel, catalog: goals(), oneStep: true })
-      const chat = yield* h.create()
-      const before = Date.now()
-      yield* lastStepCalls(h, chat.id, "hello")
-      yield* arrived(cpp.notices, 1)
-      expect(cpp.notices[0]).toMatchObject({ session: PacerSessionID.make(chat.id), authorization: `Bearer ${key}` })
-      expect((cpp.notices[0]?.body as { at: number }).at).toBeGreaterThanOrEqual(before)
-      yield* settle
-      expect(cpp.notices).toHaveLength(1)
-    }),
+  it.live(
+    "a turn whose last answer ended in a tool call sends one: CLIProxyPacer still counts the chat as working",
+    () =>
+      Effect.gen(function* () {
+        const cpp = yield* fakeCpp
+        const h = yield* start({ origin: cpp.origin, provider: cppModel, catalog: goals(), oneStep: true })
+        const chat = yield* h.create()
+        const before = Date.now()
+        yield* lastStepCalls(h, chat.id, "hello")
+        yield* arrived(cpp.notices, 1)
+        expect(cpp.notices[0]).toMatchObject({ session: PacerSessionID.make(chat.id), authorization: `Bearer ${key}` })
+        expect((cpp.notices[0]?.body as { at: number }).at).toBeGreaterThanOrEqual(before)
+        yield* settle
+        expect(cpp.notices).toHaveLength(1)
+      }),
   )
 
   it.live("a stop by the person and a failure each send one, in the chat's name, with the time", () =>
@@ -260,45 +267,45 @@ describe("the idle notice", () => {
       const cpp = yield* fakeCpp
       const h = yield* start({ origin: cpp.origin, provider: cppModel, catalog: goals() })
       const chat = yield* h.create()
-        const expected = (at: { readonly before: number; readonly after: number }) => {
-          const notice = cpp.notices.at(-1)!
-          expect(notice).toMatchObject({
-            session: PacerSessionID.make(chat.id),
-            parent: null,
-            authorization: `Bearer ${key}`,
-          })
-          expect(Object.keys(notice.body as object)).toEqual(["at"])
-          const sent = (notice.body as { at: number }).at
-          expect(sent).toBeGreaterThanOrEqual(at.before)
-          expect(sent).toBeLessThanOrEqual(at.after)
-        }
+      const expected = (at: { readonly before: number; readonly after: number }) => {
+        const notice = cpp.notices.at(-1)!
+        expect(notice).toMatchObject({
+          session: PacerSessionID.make(chat.id),
+          parent: null,
+          authorization: `Bearer ${key}`,
+        })
+        expect(Object.keys(notice.body as object)).toEqual(["at"])
+        const sent = (notice.body as { at: number }).at
+        expect(sent).toBeGreaterThanOrEqual(at.before)
+        expect(sent).toBeLessThanOrEqual(at.after)
+      }
 
-        // The person stopped it, mid-answer.
-        let before = Date.now()
-        yield* h.llm.push(TestLLM.hangAfter(...begun("working")))
-        yield* h.sessions.prompt({ sessionID: chat.id, text: "go on", resume: false })
-        const steps = h.events.of(SessionEvent.Step.Started).length
-        const running = yield* h.sessions.resume(chat.id).pipe(Effect.exit, Effect.forkChild)
-        while (h.events.of(SessionEvent.Step.Started).length === steps) yield* Effect.promise(() => Bun.sleep(5))
-        expect(yield* h.sessions.interrupt(chat.id)).toBe(true)
-        yield* Fiber.await(running)
-        yield* arrived(cpp.notices, 1)
-        expected({ before, after: Date.now() })
-        expect(
-          h.events.of(SessionEvent.Execution.Interrupted).map((event) => [event.data.sessionID, event.data.reason]),
-        ).toEqual([[chat.id, "user"]])
+      // The person stopped it, mid-answer.
+      let before = Date.now()
+      yield* h.llm.push(TestLLM.hangAfter(...begun("working")))
+      yield* h.sessions.prompt({ sessionID: chat.id, text: "go on", resume: false })
+      const steps = h.events.of(SessionEvent.Step.Started).length
+      const running = yield* h.sessions.resume(chat.id).pipe(Effect.exit, Effect.forkChild)
+      while (h.events.of(SessionEvent.Step.Started).length === steps) yield* Effect.promise(() => Bun.sleep(5))
+      expect(yield* h.sessions.interrupt(chat.id)).toBe(true)
+      yield* Fiber.await(running)
+      yield* arrived(cpp.notices, 1)
+      expected({ before, after: Date.now() })
+      expect(
+        h.events.of(SessionEvent.Execution.Interrupted).map((event) => [event.data.sessionID, event.data.reason]),
+      ).toEqual([[chat.id, "user"]])
 
-        // It failed.
-        before = Date.now()
-        yield* h.llm.push(TestLLM.failAfter(invalid(), ...begun("partial")))
-        yield* h.sessions.prompt({ sessionID: chat.id, text: "once more", resume: false })
-        expect((yield* h.sessions.resume(chat.id).pipe(Effect.exit))._tag).toBe("Failure")
-        yield* arrived(cpp.notices, 2)
-        expected({ before, after: Date.now() })
-        expect(h.events.of(SessionEvent.Execution.Failed)).toHaveLength(1)
+      // It failed.
+      before = Date.now()
+      yield* h.llm.push(TestLLM.failAfter(invalid(), ...begun("partial")))
+      yield* h.sessions.prompt({ sessionID: chat.id, text: "once more", resume: false })
+      expect((yield* h.sessions.resume(chat.id).pipe(Effect.exit))._tag).toBe("Failure")
+      yield* arrived(cpp.notices, 2)
+      expected({ before, after: Date.now() })
+      expect(h.events.of(SessionEvent.Execution.Failed)).toHaveLength(1)
 
-        yield* settle
-        expect(cpp.notices).toHaveLength(2)
+      yield* settle
+      expect(cpp.notices).toHaveLength(2)
     }),
   )
 

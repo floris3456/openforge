@@ -18,6 +18,7 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   agents?: PromptInput.Prompt["agents"]
   skills?: PromptInput.Prompt["skills"]
   delivery?: SessionInbox.Delivery
+  sender?: SessionInbox.Sender
 }) {
   const instances = yield* Instance.Service
   const locations = yield* LocationServiceMap.Service
@@ -35,6 +36,7 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
           skills: input.skills,
         },
         delivery: input.delivery ?? "steer",
+        ...(input.sender === undefined ? {} : { sender: input.sender }),
       },
     })
   })

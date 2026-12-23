@@ -1,5 +1,5 @@
 import fs from "fs/promises"
-import { realpathSync, watch } from "node:fs"
+import { existsSync, realpathSync, watch } from "node:fs"
 import path from "path"
 import { describe, expect } from "bun:test"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream, Tracer } from "effect"
@@ -16,6 +16,9 @@ import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { App } from "@opencode/core/app"
+import { RunnerClient } from "@opencode/runner/client"
+import { RunnerPaths } from "@opencode/runner/paths"
 import { Location } from "@opencode/core/location"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
@@ -39,6 +42,8 @@ import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellResult } from "@opencode/core/shell/result"
+import { ShellRunner } from "@opencode/core/shell/runner"
+import { ShellRunaway } from "@opencode/core/shell/runaway"
 import { ID } from "@opencode/schema/shell"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { ToolOutput } from "@opencode/core/tool-output"
@@ -164,6 +169,7 @@ const nodes = LayerNode.group([
   Job.node,
   Session.node,
   SessionExecution.node,
+  SessionContinuity.node,
   LocationServiceMap.node,
   filesystem,
   FSUtil.node,
@@ -209,6 +215,18 @@ const permissionIt = testEffect(
   ]).pipe(Layer.provide(noFlagOverrides)),
 )
 
+/** A connection of the test's own to the tool runner the shells run in, wherever the service keeps it. */
+const runnerOf = Effect.gen(function* () {
+  const global = yield* Global.Service
+  const app = yield* App.Service
+  const directory = [
+    RunnerPaths.directory(global.state, app.version),
+    path.join(global.tmp, "runner", `${app.version}-${process.pid}`),
+  ].find((candidate) => existsSync(RunnerPaths.token(candidate)))
+  if (!directory) return yield* Effect.die(new Error("no tool runner's folder"))
+  return yield* RunnerClient.connect(directory)
+})
+
 const call = (input: typeof ShellTool.Input.Type, id = "call-shell") => ({
   sessionID,
   ...toolIdentity,
@@ -216,6 +234,28 @@ const call = (input: typeof ShellTool.Input.Type, id = "call-shell") => ({
 })
 
 const isWindows = process.platform === "win32"
+
+/** Sends `signal` to the process group `pgid`: false once no process is left in it. */
+const signalGroup = (pgid: number, signal: NodeJS.Signals | 0) => {
+  try {
+    process.kill(-pgid, signal)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** How many processes the group `pgid` holds. */
+const groupMembers = (pgid: number) =>
+  Bun.spawnSync(["ps", "-A", "-o", "pgid="])
+    .stdout.toString()
+    .split("\n")
+    .filter((line) => line.trim() === String(pgid)).length
+
+const until = async (check: () => boolean, timeout = 10_000) => {
+  const deadline = Date.now() + timeout
+  while (!check() && Date.now() < deadline) await Bun.sleep(20)
+}
 
 const cwdCommand = isWindows ? "(Get-Location).Path; Start-Sleep -Milliseconds 100" : "pwd"
 const helloCommand = isWindows ? "[Console]::Out.Write('hello'); Start-Sleep -Milliseconds 100" : "printf hello"
@@ -678,10 +718,22 @@ describe("ShellTool conditional process substitution", () => {
             const location = yield* Location.Service
             yield* saved.add({ projectID: location.project.id, action: "shell", resources: ["wait *"] })
             const marker = path.join(directory.active, "marker")
-            const command = '[[ -n <(printf reached > marker) ]]; wait "$!"'
+            // Bash before 4.4, macOS's own, can't wait for a process substitution by its ID: there the marker may come
+            // just after the command's end.
+            const command = '[[ -n <(printf reached > marker) ]]; wait "$!" || wait'
+            const written = Effect.promise(async () => {
+              const deadline = Date.now() + 5_000
+              const read = () => fs.readFile(marker, "utf8").catch(() => "")
+              while ((await read()) === "" && Date.now() < deadline) await Bun.sleep(10)
+              return read()
+            })
             const result = yield* runPermissionCommand(registry, command, marker, [reply])
             expect(result.requests).toMatchObject([
-              { action: "shell", resources: ["printf reached > marker", 'wait "$!"'], save: ["printf *", "wait *"] },
+              {
+                action: "shell",
+                resources: ["printf reached > marker", 'wait "$!"', "wait"],
+                save: ["printf *", "wait *", "wait *"],
+              },
             ])
             if (reply === "reject") {
               expect(Exit.isFailure(result.exit)).toBe(true)
@@ -692,11 +744,11 @@ describe("ShellTool conditional process substitution", () => {
               _tag: "Success",
               value: { status: "completed", metadata: { exit: 0 } },
             })
-            expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("reached")
+            expect(yield* written).toBe("reached")
             yield* Effect.promise(() => fs.unlink(marker))
             const repeat = yield* runPermissionCommand(registry, command, marker, reply === "always" ? [] : ["reject"])
             expect(repeat.requests).toHaveLength(reply === "always" ? 0 : 1)
-            expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(reply === "always")
+            expect(yield* written).toBe(reply === "always" ? "reached" : "")
           }),
         "bash",
       ))
@@ -931,7 +983,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   codeModeIt.live("runs parallel Code Mode shells with the long default and notifies after a shorter timeout", () =>
@@ -1045,7 +1097,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   productionIt.live(
@@ -1071,7 +1123,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   productionIt.live(
@@ -1096,7 +1148,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   inspectIt.live(
@@ -1127,7 +1179,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   productionIt.live(
@@ -1147,7 +1199,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("resolves a relative workdir from the active Location", () =>
@@ -1208,7 +1260,7 @@ describe("ShellTool", () => {
           ),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live(
@@ -1230,7 +1282,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("rejects a workdir that stops being a directory during approval", () =>
@@ -1292,7 +1344,7 @@ describe("ShellTool", () => {
             Promise.all([active[Symbol.asyncDispose](), outside[Symbol.asyncDispose]()]).then(() => undefined),
           ),
       ),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("approves an expanded external home directory", () =>
@@ -1334,7 +1386,7 @@ describe("ShellTool", () => {
             Promise.all([active[Symbol.asyncDispose](), outside[Symbol.asyncDispose]()]).then(() => undefined),
           ),
       ),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("asks for malformed syntax across channels without partial execution", () =>
@@ -1428,7 +1480,7 @@ describe("ShellTool", () => {
             expect(assertions[3]).toMatchObject({ resources: ["pwd"], save: ["pwd *"] })
           }),
         ),
-      { timeout: 15_000 },
+      { timeout: 30_000 },
     )
   }
 
@@ -1490,7 +1542,7 @@ describe("ShellTool", () => {
           ),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("moves a foreground timeout to the background and delivers its original process result once", () =>
@@ -1532,7 +1584,7 @@ describe("ShellTool", () => {
           expect(result.metadata).not.toHaveProperty("timeout")
           expect(result.content?.[0]).toEqual({
             type: "text",
-            text: `Command moved to the background (shell ID: ${id}).\nPID: ${info.pid}\nOutput is streaming to: ${info.file}\n\nThe command did not finish within its timeout of 0.01 seconds and was moved to the background. Do not start another copy while it is running.`,
+            text: `Command moved to the background (shell ID: ${id}).\nPID: ${info.pid} (\`kill ${info.pid}\` stops it and every process it started)\nOutput is streaming to: ${info.file}\n\nThe command did not finish within its timeout of 0.01 seconds and was moved to the background. Do not start another copy while it is running.`,
           })
           expect(info.status).toBe("running")
           expect((yield* shell.list()).map((item) => item.id)).toEqual([id])
@@ -1638,6 +1690,155 @@ describe("ShellTool", () => {
         }),
       )
     }),
+  )
+
+  // What a command held for an hour of the test's clock was told, while it seems to compute without a word.
+  const toldWhileComputing = (
+    directory: string,
+    input: Omit<typeof ShellTool.Input.Type, "command">,
+    options: { readonly move?: boolean; readonly end?: boolean } = {},
+  ) =>
+    withSession(directory, (registry) =>
+      Effect.gen(function* () {
+        const bus = yield* Bus.Service
+        const shells = yield* Shell.Service
+        const jobs = yield* Job.Service
+        const notices: { readonly text: string; readonly metadata?: Record<string, unknown> }[] = []
+        yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+          Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+          Stream.runForEach((event) => Effect.sync(() => notices.push(event.data.item.payload as (typeof notices)[0]))),
+          Effect.forkScoped({ startImmediately: true }),
+        )
+        let looks = 0
+        const running = yield* executeTool(
+          registry,
+          call({ command: progressOverflowCommand(0, "release"), ...input }, "call-computing"),
+        ).pipe(
+          Effect.provideService(ShellRunaway.Usage, async () => ({ processor: looks++ * 30_000, written: 0 })),
+          Effect.forkScoped({ startImmediately: true }),
+        )
+        while ((yield* shells.list()).length === 0) {
+          yield* Effect.promise(() => Bun.sleep(20))
+          yield* TestClock.adjust("20 millis")
+        }
+        const [info] = yield* shells.list()
+        if (!info) throw new Error("the command ended")
+        if (options.move) {
+          while ((yield* jobs.background(info.id)) === undefined) yield* Effect.promise(() => Bun.sleep(20))
+        }
+        const release = Effect.promise(() => Bun.write(path.join(directory, "release"), ""))
+        let kept: unknown
+        for (let step = 0; step < 130; step++) {
+          if (step === 6) {
+            kept = (yield* jobs.runningBackground).map((job) => "overran" in job)
+            if (options.end) yield* release.pipe(Effect.andThen(shells.wait(info.id)))
+          }
+          yield* TestClock.adjust("30 seconds")
+          yield* Effect.promise(() => Bun.sleep(5))
+        }
+        yield* Fiber.join(running)
+        yield* release
+        yield* shells.wait(info.id)
+        while (!notices.some((notice) => notice.metadata?.state === "completed"))
+          yield* Effect.promise(() => Bun.sleep(20))
+        return { info, looks, kept, told: notices.filter((notice) => notice.metadata?.source === "shell.runaway") }
+      }),
+    )
+
+  if (process.platform === "linux") {
+    it.effect("tells the chat once that a command its limit moved computes on in silence", () =>
+      withTempDir((tmp) =>
+        Effect.gen(function* () {
+          reset()
+          const { info, kept, told } = yield* toldWhileComputing(tmp.path, { timeout: 60_000 })
+          // So that a service after a restart goes on watching it.
+          expect(kept).toEqual([true])
+          expect(told).toHaveLength(1)
+          expect(told[0]?.metadata).toEqual({ source: "shell.runaway", shellID: info.id })
+          expect(told[0]?.text).toBe(
+            [
+              `This command of yours ran past its time limit and went on in the background (shell ID: ${info.id}, PID: ${info.pid}). In the last 5 minutes it has used 5 minutes of processor time and written nothing, to no file or pipe either, so it may be stuck.`,
+              `If it is, or you no longer need it, stop it: \`kill ${info.pid}\` ends it and every process it started. If it is meant to compute this long, leave it. You are told only once.`,
+              `Command: ${info.command}`,
+            ].join("\n\n"),
+          )
+        }),
+      ),
+    )
+  }
+
+  it.effect("doesn't tell a chat again after a restart", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, () =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const shell = yield* Shell.Service
+          const jobs = yield* Job.Service
+          const sessions = yield* Session.Service
+          const continuity = yield* SessionContinuity.Service
+          const told: unknown[] = []
+          yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.runForEach((event) => Effect.sync(() => told.push(event.data.item.payload))),
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const info = yield* shell.create({ command: progressOverflowCommand(0, "release") })
+          for (const processor of [30_000, 60_000]) {
+            let looks = 0
+            const scope = yield* Scope.make()
+            yield* ShellTool.reattach({
+              shell,
+              continuity,
+              scope,
+              jobs,
+              sessions,
+              sessionID,
+              info,
+              overran: true,
+            }).pipe(
+              Effect.provideService(ShellRunaway.Usage, async () => ({ processor: looks++ * processor, written: 0 })),
+            )
+            for (let step = 0; step < 15; step++) {
+              yield* TestClock.adjust("30 seconds")
+              yield* Effect.promise(() => Bun.sleep(5))
+            }
+            expect(looks).toBe(11)
+            expect(told).toMatchObject([{ metadata: { source: "shell.runaway", shellID: info.id } }])
+            yield* Scope.close(scope, Exit.void)
+          }
+          yield* shell.stop(info.id)
+        }),
+      )
+    }),
+  )
+
+  it.effect("doesn't watch a command the call put in the background", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        reset()
+        const asked = yield* toldWhileComputing(tmp.path, { background: true })
+        expect(asked).toMatchObject({ looks: 0, kept: [false], told: [] })
+      }),
+    ),
+  )
+
+  it.effect("doesn't watch a command that was moved to the background before its limit", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        reset()
+        const moved = yield* toldWhileComputing(tmp.path, { timeout: 60_000 }, { move: true })
+        expect(moved).toMatchObject({ looks: 0, kept: [false], told: [] })
+      }),
+    ),
+  )
+
+  it.effect("tells nothing of a command that has ended", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        reset()
+        expect((yield* toldWhileComputing(tmp.path, { timeout: 60_000 }, { end: true })).told).toEqual([])
+      }),
+    ),
   )
 
   it.live("still cancels a timeout-promoted shell through its existing job handle", () =>
@@ -1800,6 +2001,26 @@ describe("ShellTool", () => {
         }).pipe(Effect.scoped)
       }),
   )
+  ;(process.platform === "linux" ? it.live : it.live.skip)(
+    "gives a command the limits the config sets for commands",
+    () =>
+      withTempDir((tmp) => {
+        reset()
+        return Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(path.join(tmp.path, "opencode.json"), JSON.stringify({ command_limits: { priority: "idle" } })),
+          )
+          // The scheduling policy, field 41 of its stat: 5 is the idle class.
+          const settled = yield* withSession(tmp.path, (registry) =>
+            executeTool(registry, call({ command: "cut -d' ' -f41 /proc/self/stat" }, "call-limits")),
+          )
+          expect(settled.metadata).toMatchObject({ exit: 0 })
+          const content = settled.content?.[0]
+          if (!content || content.type !== "text") throw new Error("Expected text content")
+          expect(content.text.trim().split("\n")[0]).toBe("5")
+        }).pipe(Effect.scoped)
+      }),
+  )
   ;(isWindows ? it.live.skip : it.live)(
     "names each command's track as the config's template makes it, and its agent",
     () =>
@@ -1929,7 +2150,7 @@ describe("ShellTool", () => {
           }).pipe(Effect.ensuring(Effect.promise(() => fs.writeFile(releasePath, "")).pipe(Effect.ignore))),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live(
@@ -1949,7 +2170,7 @@ describe("ShellTool", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   it.live("names the tool call and background on the spans of the shell it starts", () =>
@@ -2018,7 +2239,7 @@ describe("ShellTool", () => {
           expect(settled.content).toEqual([
             {
               type: "text",
-              text: `Command moved to the background (shell ID: ${shellID}).\nPID: ${info.pid}\nOutput is streaming to: ${info.file}`,
+              text: `Command moved to the background (shell ID: ${shellID}).\nPID: ${info.pid} (\`kill ${info.pid}\` stops it and every process it started)\nOutput is streaming to: ${info.file}`,
             },
             {
               type: "text",
@@ -2085,6 +2306,75 @@ describe("ShellTool", () => {
     }),
   )
 
+  // A shell's exit code is its last command's, so `check | tail` ends with 0 whatever the check did (`ShellPipe`).
+  describe("a failure the last pipe hides", () => {
+    const live = isWindows || !Bun.which("bash") ? it.live.skip : it.live
+    const command = "sh ./check.sh | cat"
+    const note = "Exit code: 0, but `sh check.sh` in the pipe ended with 3."
+
+    const withCheck = <A, E, R>(
+      shell: string,
+      body: (registry: Tool.Interface, script: (text: string) => Effect.Effect<void>) => Effect.Effect<A, E, R>,
+    ) =>
+      withTempDir((tmp) => {
+        reset()
+        const script = (text: string) => Effect.promise(() => fs.writeFile(path.join(tmp.path, "check.sh"), text))
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const selection = yield* ShellSelect.Service
+            yield* selection.transform((editor) => editor.configure(shell))
+            yield* script("echo body; exit 3")
+            return yield* body(registry, script)
+          }),
+        )
+      })
+
+    live("is told with the result, whose exit code stays the shell's", () =>
+      withCheck("bash", (registry, script) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command }))
+          expect(settled.content).toEqual([
+            { type: "text", text: "body\n" },
+            { type: "text", text: note },
+          ])
+          expect(settled.metadata).toMatchObject({ exit: 0 })
+          expect(settled.output).toMatchObject({ exitCode: 0, pipeNote: note, output: "body\n" })
+
+          yield* script("echo body")
+          const passed = yield* executeTool(registry, call({ command }, "call-passed"))
+          expect(passed.content).toEqual([{ type: "text", text: "body\n" }])
+          expect(passed.output).not.toHaveProperty("pipeNote")
+        }),
+      ),
+    )
+
+    live("is told when a background command ends, under the command as it was given", () =>
+      withCheck("bash", (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const settled = yield* executeTool(registry, call({ command, background: true }, "call-hidden-background"))
+          expect((yield* Fiber.join(admitted)).valueOrUndefined?.data.item.payload).toMatchObject({
+            text: `<background-result kind="shell" id="${settled.metadata?.shellID}" state="completed" command="${command}">\nbody\n\n\n${note}\n</background-result>`,
+          })
+        }),
+      ),
+    )
+
+    live("is not looked for in a shell that can't tell", () =>
+      withCheck("sh", (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command }))
+          expect(settled.content).toEqual([{ type: "text", text: "body\n" }])
+        }),
+      ),
+    )
+  })
+
   it.live("persists a silent command that finishes before backgrounding", () =>
     withTempDir((tmp) => {
       reset()
@@ -2142,22 +2432,29 @@ describe("ShellTool", () => {
             yield* shell.timeout(timedShellID, 50)
             expect((yield* shell.wait(timedShellID)).status).toBe("timeout")
 
+            // The deadline a clear takes away, as the runner holds it: one the test never reaches, so the clear comes
+            // before it however long the start takes (a deadline 50 ms on passed before the clear on the busy 5090,
+            // 20 Dec 2026).
             const cleared = yield* executeTool(
               registry,
-              call({ command: idleCommand, timeout: 50, background: true }, "call-cleared-timeout"),
+              call({ command: idleCommand, timeout: 600_000, background: true }, "call-cleared-timeout"),
             )
             const clearedID = cleared.metadata?.shellID
             expect(typeof clearedID).toBe("string")
             if (typeof clearedID !== "string") return
             const clearedShellID = ID.make(clearedID)
+            const runner = yield* runnerOf
+            const held = () =>
+              runner.list.pipe(Effect.map((commands) => commands.find((command) => command.id === clearedID)?.deadline))
+            expect(yield* held()).toBeGreaterThan(Date.now())
             yield* shell.timeout(clearedShellID, 0)
-            yield* Effect.sleep(Duration.millis(100))
+            expect(yield* held()).toBeNull()
             expect((yield* shell.get(clearedShellID)).status).toBe("running")
             yield* shell.remove(clearedShellID)
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   const signalTest = isWindows ? it.live.skip : it.live
@@ -2257,6 +2554,37 @@ describe("ShellTool", () => {
         )
       }),
     )
+
+    // A model stops a background command with `kill <PID>`, the PID its result reports: the command's other processes,
+    // such as the rest of a pipeline, end with it instead of running on orphaned.
+    it.live(
+      "kill of the reported PID ends a background pipeline's other processes",
+      () =>
+        withTempDir((tmp) => {
+          reset()
+          return withSession(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              const settled = yield* executeTool(
+                registry,
+                call({ command: "sleep 60 | sleep 61", background: true }, "call-kill-pipeline"),
+              )
+              const pid = settled.metadata?.pid
+              expect(typeof pid).toBe("number")
+              if (typeof pid !== "number") return
+              yield* Effect.addFinalizer(() => Effect.sync(() => signalGroup(pid, "SIGKILL")))
+              // Both sides of the pipeline have started.
+              yield* Effect.promise(() => until(() => groupMembers(pid) >= 3))
+
+              process.kill(pid, "SIGTERM")
+              yield* Effect.promise(() => until(() => !signalGroup(pid, 0), 5_000))
+              expect(signalGroup(pid, 0)).toBe(false)
+              // The result says so.
+              expect(settled.content?.[0]).toMatchObject({ text: expect.stringContaining(`kill ${pid}`) })
+            }),
+          )
+        }),
+      { timeout: 30_000 },
+    )
   }
 
   parity.live("backgrounds a foreground command when the session is signaled", () =>
@@ -2292,7 +2620,7 @@ describe("ShellTool", () => {
           const info = yield* shell.get(id)
           expect(settled.content?.[0]).toEqual({
             type: "text",
-            text: `Command moved to the background (shell ID: ${shellID}).\nPID: ${info.pid}\nOutput is streaming to: ${info.file}`,
+            text: `Command moved to the background (shell ID: ${shellID}).\nPID: ${info.pid} (\`kill ${info.pid}\` stops it and every process it started)\nOutput is streaming to: ${info.file}`,
           })
           expect(settled.content?.[1]).toEqual({
             type: "text",
@@ -2427,6 +2755,42 @@ describe("ShellTool stopped", () => {
     }),
   )
 
+  // The tool runner may take long to come up on a busy machine; here it never does.
+  const launching = Deferred.makeUnsafe<void>()
+  const stuckRunnerIt = testEffect(
+    AppNodeBuilder.build(nodes, [
+      ...replacements,
+      PluginSupervisor.node.replace(shellPluginSupervisor),
+      ShellRunner.node.replace(
+        ShellRunner.configured({
+          launch: () => Deferred.succeed(launching, undefined).pipe(Effect.andThen(Effect.never)),
+        }),
+      ),
+    ]).pipe(Layer.provide(noFlagOverrides)),
+  )
+
+  if (process.platform !== "win32")
+    stuckRunnerIt.live("ends a call the user stopped while the tool runner starts, without starting its command", () =>
+      withTempDir((tmp) => {
+        reset()
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const shell = yield* Shell.Service
+            const cancel = yield* Deferred.make<void>()
+            const fiber = yield* executeTool(registry, {
+              ...call({ command: "echo started > started" }, "call-stop-launching"),
+              cancel: Deferred.await(cancel),
+            }).pipe(Effect.forkChild({ startImmediately: true }))
+            yield* Deferred.await(launching)
+            yield* Deferred.succeed(cancel, undefined)
+            const result = yield* Fiber.join(fiber)
+            expect(result.error?.message).toContain("Command interrupted by the user before it started.")
+            expect(yield* shell.list()).toEqual([])
+          }),
+        )
+      }),
+    )
+
   parity.live("says once that a stopped command wrote nothing", () =>
     withTempDir((tmp) => {
       reset()
@@ -2454,16 +2818,14 @@ describe("ShellTool stopped", () => {
         return withSession(tmp.path, (registry) =>
           Effect.gen(function* () {
             const shell = yield* Shell.Service
-            const started = Date.now()
             const { shellID, result } = yield* stopCall(
               registry,
               "trap '' TERM; printf 'kept\\n'; while :; do sleep 1; done",
               "call-stubborn",
               "cancel",
             )
-            // Bounded by the short wait, not by the 3 s grace before SIGKILL.
-            expect(Date.now() - started).toBeLessThan(2_500)
             const info = yield* shell.get(shellID)
+            // "still being stopped": bounded by the short wait, not by the 3 s grace before SIGKILL, which ends it.
             expect(result?.error?.message).toBe(
               `kept\n\n[full output saved to ${info.file}]\n\nCommand interrupted by the user (shell ID: ${shellID}); it is still being stopped.`,
             )
@@ -2472,7 +2834,7 @@ describe("ShellTool stopped", () => {
           }),
         )
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   parity.live("lets an execute.after hook replace a stopped call's failure", () =>

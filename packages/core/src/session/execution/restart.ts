@@ -244,7 +244,10 @@ export const layer = (options?: Options) =>
             ]).pipe(
               Effect.map((found) => Option.all(found)),
               instances.provide(session),
-              Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(Option.none())),
+              Effect.catchTags({
+                "FileSystem.DirectoryNotFoundError": () => Effect.succeed(Option.none()),
+                "Location.UnavailableError": () => Effect.succeed(Option.none()),
+              }),
             )
           : Option.none()
         if (Option.isNone(services)) return yield* recoverToolJob(background, recovery)
@@ -271,8 +274,11 @@ export const layer = (options?: Options) =>
         return yield* Effect.serviceOption(Shell.Service).pipe(
           instances.provide(session),
           Effect.map(Option.getOrUndefined),
-          // The session's directory is gone: its commands are reported like any lost background work.
-          Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(undefined)),
+          // The session's directory is gone or can't be opened: its commands are reported like any lost background work.
+          Effect.catchTags({
+            "FileSystem.DirectoryNotFoundError": () => Effect.succeed(undefined),
+            "Location.UnavailableError": () => Effect.succeed(undefined),
+          }),
         )
       })
 
@@ -298,6 +304,7 @@ export const layer = (options?: Options) =>
           sessionID: recovery.sessionID,
           info: info.value,
           notificationID: background.notificationID,
+          overran: recovery.overran === true,
         })
       })
 
@@ -424,7 +431,7 @@ export const layer = (options?: Options) =>
             synthetic: (input) =>
               sessions.synthetic({ ...input, resume: false }).pipe(
                 Effect.tap(() => {
-                  // openforge: a quiet note waits for its chat's next turn (`SubagentNote`).
+                  // openforge: a silent note waits for its chat's next request (`SubagentReply.idle`).
                   if (input.resume === false || suspended.has(input.sessionID)) return Effect.void
                   if (!state.defer) return wake(input.sessionID)
                   wakes.add(input.sessionID)
@@ -504,16 +511,6 @@ export const layer = (options?: Options) =>
           // already counted.
           if (Option.isSome(openQuestions)) yield* openQuestions.value.restore
           if (rested) yield* continuity.settleRested
-          // openforge (workspace spec `docs/specs/nested-agents.md`, section 3.1): last, the quiet notes' digest, and a
-          // subagent owed its finish by a notice that didn't wake it.
-          if (execution.sweepQuiet)
-            yield* execution.sweepQuiet(
-              pending.map((background) =>
-                background.recovery.kind === "subagent"
-                  ? background.recovery.parentSessionID
-                  : background.recovery.sessionID,
-              ),
-            )
         }).pipe(Effect.scoped),
       })
     }),

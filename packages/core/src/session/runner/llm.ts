@@ -20,13 +20,17 @@ import { SessionInbox } from "../inbox.js"
 import { SessionBackground } from "../background.js"
 import { Job } from "../../job.js"
 import { SessionHistory } from "../history.js"
+import { SessionHomeRefresh } from "../home-refresh.js"
 import { SessionModelRequest } from "../model-request.js"
 import { SessionModelTransport } from "../model-transport.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
+import { SessionSender } from "../sender.js"
 import { SessionStore } from "../store.js"
 import { SessionMessageTable } from "../sql.js"
 import { SessionThinkingBudget } from "../thinking-budget.js"
+import { SessionThinkingRoute } from "../thinking-route.js"
+import { KV } from "../../kv.js"
 import { SessionTitle } from "../title.js"
 import { toSessionError } from "../to-session-error.js"
 import { DrainResult, reach, Service, type Interface, type Position } from "./index.js"
@@ -78,7 +82,9 @@ const layer = Layer.effect(
     const memory = yield* MemoryStart.Service
     const endpoints = yield* PacerEndpoint.Service
     const news = yield* PacerNews.Service
+    const homes = yield* SessionHomeRefresh.Service
     const steps = yield* SessionStep.make
+    const routes = yield* SessionThinkingRoute.make
     const cwd = yield* SessionPlace.make
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
@@ -143,7 +149,7 @@ const layer = Layer.effect(
               const pending = yield* inbox.serialized(
                 sessionID,
                 Effect.gen(function* () {
-                  // openforge: at a turn's end quiet notes alone never take a step (`SessionInbox.plan`).
+                  // openforge: at a turn's end silent notes alone never take a step (`SessionInbox.plan`).
                   const next = yield* SessionInbox.boundary(
                     db,
                     sessionID,
@@ -250,7 +256,7 @@ const layer = Layer.effect(
                     ),
                   ),
                 )
-                // openforge: what the hook admitted takes a step, quiet notes alone don't (`SessionInbox.plan`).
+                // openforge: what the hook admitted takes a step, silent notes alone don't (`SessionInbox.plan`).
                 if ((yield* SessionInbox.boundary(db, sessionID, "input", true))._tag === "Empty")
                   return DrainResult.Complete()
                 continue
@@ -307,6 +313,8 @@ const layer = Layer.effect(
     })
 
     const prepareContext = Effect.fn("SessionRunner.prepareContext")(function* (sessionID: SessionSchema.ID) {
+      // openforge: a chat's first step at the home of a machine's folder brings the home's files up to date.
+      yield* homes.start(sessionID)
       // Plugins can reload mid-turn; each step and retry must read the settled agents, models and skills.
       yield* plugins.awaitActivation
       const selected = yield* context.select(sessionID)
@@ -319,7 +327,8 @@ const layer = Layer.effect(
 
     // openforge: memory's start block goes in once the prompt is in and before the request is built, so the first
     // call holds it; after an automatic compaction too, which reloads here without a boundary. Then the board's news
-    // CLIProxyPacer named the working chat with (`PacerNews`), at the chat's end.
+    // CLIProxyPacer named the working chat with (`PacerNews`), and what kept its home from being refreshed, at the
+    // chat's end.
     const load = (selected: SessionContext.Selection) => {
       // A chat has a tool when it is a direct definition or a top-level tool of Code Mode's catalog (`task` is one
       // when CLIProxyPacer's list puts it in Code Mode); a namespaced tool (`foo.task`) is not the tool itself.
@@ -334,7 +343,11 @@ const layer = Layer.effect(
           remember: holds("remember"),
           task: holds("task"),
         })
-        .pipe(Effect.andThen(news.between(selected.session.id)), Effect.andThen(context.load(selected)))
+        .pipe(
+          Effect.andThen(news.between(selected.session.id)),
+          Effect.andThen(homes.tell(selected.session.id)),
+          Effect.andThen(context.load(selected)),
+        )
     }
 
     /**
@@ -408,12 +421,17 @@ const layer = Layer.effect(
           tools: loaded.tools,
           initial: loaded.initial,
           messages: loaded.messages,
+          shares: loaded.shares,
         })
         const prepared = yield* context.request
           .primary({
             session: loaded.session,
             agent: loaded.agent.id,
             judges: loaded.agent.info.subagents?.judges,
+            sender:
+              String(loaded.model.ref.providerID) === PacerEndpoint.id
+                ? yield* SessionSender.current(db, sessionID)
+                : undefined,
             model: loaded.model,
             tools: loaded.tools,
             system: transcript.system,
@@ -442,16 +460,29 @@ const layer = Layer.effect(
               proxyRequestID: prepared.proxyRequestID,
               responded: prepared.responded,
               reached: prepared.reached,
+              sending: prepared.sending,
               refused: prepared.refused,
+              toolsRefused: prepared.toolsRefused,
+              crowded: prepared.crowded,
               executeTool: prepared.executeTool,
             })),
           )
+        // openforge: a chat that keeps its start compacts where its pictures would have to be cut (`ImageCut`), as one
+        // with optimized images does; without a summary the step goes out with the cut, as any other chat's does.
+        if (prepared.crowded && !finish) {
+          const compacted = yield* compaction.compact({ reason: "auto", context: loaded, estimate, images: true })
+          if (compacted.status === "completed") {
+            assistantMessageID = SessionMessage.ID.create()
+            continue
+          }
+        }
         const activeCwd = yield* cwd.current(sessionID)
         const endsTurnTool =
           (yield* flags.enabled("codemode_agents")) &&
           CodeModeAgents.sessionMarker(loaded.session.id, loaded.session.metadata)?.structured === true
             ? CodeModeAgents.OUTPUT_TOOL
             : undefined
+        const late = yield* routes.late(loaded.model.ref)
         const outcome = yield* steps
           .attempt({
             isLocationClosed: lifecycle.isClosed,
@@ -467,6 +498,10 @@ const layer = Layer.effect(
                 plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call)), SessionPlace.mark(activeCwd)),
             },
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
+            // openforge: with a thinking level set, a route's first step is taken to think while nothing of it shows.
+            thinksUnseen: late ?? loaded.model.ref.variant !== undefined,
+            ...(late === undefined ? {} : { lateThinking: late }),
+            sawThinking: (tokens, came) => routes.learn(loaded.model.ref, tokens, came),
             retryAttempt,
             retry: (cause, error, proposed) =>
               retry.decide({
@@ -712,9 +747,11 @@ export const node = makeLocationNode({
     Snapshot.node,
     ToolOutput.node,
     Database.node,
+    KV.node,
     SessionContinuity.node,
     MemoryStart.node,
     PacerEndpoint.node,
     PacerNews.node,
+    SessionHomeRefresh.node,
   ],
 })

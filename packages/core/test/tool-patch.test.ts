@@ -21,6 +21,7 @@ import { location } from "./fixture/location"
 import { tmpdir, withTempDir } from "./fixture/tmpdir"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { testEffect } from "./lib/effect"
+import { areasRepository } from "./fixture/areas"
 import { permissionLayer } from "./lib/permission"
 import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "./lib/tool"
 
@@ -464,7 +465,10 @@ describe("PatchTool", () => {
         expect(yield* Effect.promise(() => fs.readFile(latin1))).toEqual(bytes)
         // Deleting does not rewrite the bytes, so it stays allowed.
         expect(
-          yield* executeTool(registry, call("*** Begin Patch\n*** Delete File: Old.java\n*** End Patch", "call-delete")),
+          yield* executeTool(
+            registry,
+            call("*** Begin Patch\n*** Delete File: Old.java\n*** End Patch", "call-delete"),
+          ),
         ).toMatchObject({ status: "completed" })
         expect(yield* exists(doomed)).toBe(false)
       }),
@@ -478,7 +482,9 @@ describe("PatchTool", () => {
         expect(
           yield* executeTool(
             registry,
-            call("*** Begin Patch\n*** Update File: same.txt\n*** Move to: Same.txt\n@@\n-before\n+after\n*** End Patch"),
+            call(
+              "*** Begin Patch\n*** Update File: same.txt\n*** Move to: Same.txt\n@@\n-before\n+after\n*** End Patch",
+            ),
           ),
         ).toMatchObject({ status: "completed" })
         expect(yield* Effect.promise(() => fs.readdir(directory))).toEqual(["Same.txt"])
@@ -497,7 +503,9 @@ describe("PatchTool", () => {
         expect(
           yield* executeTool(
             registry,
-            call("*** Begin Patch\n*** Update File: Foo/a.txt\n*** Move to: foo/a.txt\n@@\n-before\n+after\n*** End Patch"),
+            call(
+              "*** Begin Patch\n*** Update File: Foo/a.txt\n*** Move to: foo/a.txt\n@@\n-before\n+after\n*** End Patch",
+            ),
           ),
         ).toMatchObject({ status: "completed" })
         expect(yield* Effect.promise(() => fs.readFile(path.join(directory, "foo", "a.txt"), "utf8"))).toBe("after\n")
@@ -1261,5 +1269,36 @@ describe("PatchTool", () => {
         ),
       )
     }),
+  )
+})
+
+// A repository's `.opencode/areas.json` (the workspace's task 2xh3p1qj4rd6): a rename into an area is refused, and nothing moves.
+describe("PatchTool in a repository with areas", () => {
+  it.live("refuses a rename into an area", () =>
+    withTempDir((tmp) =>
+      areasRepository(tmp.path).pipe(
+        Effect.andThen(
+          withTool(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              expect(
+                yield* executeTool(
+                  registry,
+                  call(
+                    "*** Begin Patch\n*** Update File: tools/stage/helper.py\n*** Move to: tools/stage/drivers.py\n@@\n-before\n+after\n*** End Patch",
+                  ),
+                ),
+              ).toMatchObject({
+                status: "error",
+                error: { message: expect.stringContaining("(ruling 7czanc0sprdd)") },
+              })
+              expect(yield* exists(path.join(tmp.path, "tools/stage/drivers.py"))).toBe(false)
+              expect(
+                yield* Effect.promise(() => fs.readFile(path.join(tmp.path, "tools/stage/helper.py"), "utf8")),
+              ).toBe("before\n")
+            }),
+          ),
+        ),
+      ),
+    ),
   )
 })

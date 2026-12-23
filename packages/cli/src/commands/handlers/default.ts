@@ -19,6 +19,7 @@ import { Service, type Endpoint } from "@opencode/client/effect/service"
 import { OpenCode, type UpgradeState } from "@opencode/client/promise"
 import { findSession } from "../../session-target"
 import { errorMessage } from "../../util/error"
+import { machine, on } from "../../util/here"
 import { TuiDrafts } from "../../tui-drafts"
 import { TuiRelaunch } from "../../tui-relaunch"
 import { TuiEnd } from "../../tui-end"
@@ -105,6 +106,16 @@ export default Runtime.handler(Commands, (input) =>
           ),
         catch: (cause) => new Error(errorMessage(cause)),
       })) !== undefined
+    // openforge: started on one of the server's machines, a new chat enters the folder there, as one named by hand. A
+    // machine that is down stops only a start that would enter it.
+    const place = onMachine
+      ? undefined
+      : yield* machine(server).pipe(
+          Effect.catch((error) =>
+            session !== undefined || input.continue ? Effect.succeed(undefined) : Effect.fail(error),
+          ),
+        )
+    const enter = onMachine ? requestedDirectory : place ? on(place) : undefined
     const updater = yield* Updater.Service
     let latest: UpgradeState | undefined
     const listeners = new Set<(state: UpgradeState) => void>()
@@ -181,7 +192,7 @@ export default Runtime.handler(Commands, (input) =>
         newSessionID: sessionExists ? undefined : session,
         prompt: Option.getOrUndefined(input.prompt),
         auto: input.auto || input.yolo || input.dangerouslySkipPermissions,
-        ...(onMachine ? { enter: requestedDirectory } : {}),
+        ...(enter ? { enter } : {}),
       },
       config: {
         path: config.path,

@@ -57,19 +57,25 @@ const chunk = (delta: Record<string, unknown>, finish: string | null) =>
   })}\n\n`
 
 /**
- * The longest time the event loop went without a turn between `start` and `stop`, read from a 1 ms timer that notes
- * each gap between its runs.
+ * The longest stretch of work the main thread did without giving the event loop a turn between `start` and `stop`, in
+ * ms of its own CPU time, read from a 1 ms timer that notes each gap between its runs. CPU time, not the clock's: on a
+ * busy machine the system takes the CPU from the process for a while, which says nothing about this code, and the
+ * clock's gaps reached 152 ms on the busy 5090.
  */
 const probe = (() => {
   const state = { timer: undefined as ReturnType<typeof setInterval> | undefined, last: 0, longest: 0 }
+  const worked = () => {
+    const usage = process.threadCpuUsage()
+    return (usage.user + usage.system) / 1000
+  }
   const tick = () => {
-    const now = performance.now()
+    const now = worked()
     state.longest = Math.max(state.longest, now - state.last)
     state.last = now
   }
   return {
     start: () => {
-      state.last = performance.now()
+      state.last = worked()
       state.longest = 0
       state.timer = setInterval(tick, 1)
     },
@@ -331,9 +337,8 @@ it.live("a compaction of a long chat gives the event loop a turn at least every 
     const first = yield* storeChat("long", 540)
     const second = yield* storeChat("again", 540)
     // 540 exchanges, a 30 MB request: 0.0.112 holds the event loop for 67-83 ms on a quiet machine, main (6e2ceaf980)
-    // for 86-121 ms on a busy one, clear of the budget. The better of two
-    // compactions: the slicing bounds each of them, but the system can still take the CPU from the process for a while
-    // in one of them, which says nothing about this code. Main fails both.
+    // for 86-121 ms on a busy one, clear of the budget. The better of two compactions, as a collection may still land
+    // in one of them. Main fails both.
     const longest = Math.min(yield* measure(first), yield* measure(second))
     expect(bodies).toHaveLength(2)
     // 50 ms is three frames of a 60 Hz terminal: a keypress or an event that waits longer shows as lag. Sliced, the
@@ -363,11 +368,12 @@ it.live("a small chat's history load and request never give way", () =>
 /**
  * What main (6e2ceaf980) sent and stored for the fixture, before this work was sliced: the slices change when the event
  * loop gets a turn, not what is sent or stored. A change that alters the summary request or its record on purpose
- * updates these.
+ * updates these; since then the request has one line more, which asks what was checked and what was assumed, and the
+ * record the mark that its summary is unverified and the summary's size.
  */
 const MAIN = {
-  body: { sha256: "bda6afa912aadbf38d54a45b03c8f26972c37881dcf1f3d41b244fd0bd94ce3b", bytes: 19_980_861 },
-  record: "2530b46040692f4f34a19c45d6ea15cd6addb3bbccfe9e38882532e90e858071",
+  body: { sha256: "e1d50dc3f241dfb0e8e905f6170a7042dd5146eaf78ece043e99104625e6e4c1", bytes: 19_980_926 },
+  record: "089068ce2155c1d29d4fa9662d16573c9f61e2a96364d5a77ec1ef93a3224243",
 }
 
 it.live("a long chat's summary request and its record are the bytes main sent and stored", () =>

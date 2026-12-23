@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import { Info, Ref, response } from "@opencode/schema/location"
 import { FSUtil } from "@opencode/util/fs-util"
 import { EnvironmentHost } from "./environment/host.js"
@@ -22,6 +22,24 @@ export interface Interface extends Info {
    */
   readonly machine?: string
 }
+
+/** openforge: a Location's folder that may be there but can't be opened: its machine can't be reached, or it can't be read. */
+export class UnavailableError extends Schema.TaggedError<UnavailableError>()("Location.UnavailableError", {
+  directory: AbsolutePath,
+  /** The machine that can't be reached, when that is why. */
+  machine: Schema.optional(Schema.String),
+  reason: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message() {
+    if (this.machine) return `${this.machine} can't be reached (${this.reason}).`
+    return `${this.directory} can't be opened (${this.reason}).`
+  }
+}
+
+/** A folder on this computer the service has no right to read. */
+export const unreadable = (directory: AbsolutePath, cause: unknown) =>
+  new UnavailableError({ directory, reason: "openforge has no permission to read it", cause })
 
 /** What a client is told of a Location: on a machine, its paths are named on the machine (`devbox:/root/x`). */
 export const named = (location: Pick<Interface, "directory" | "machine" | "project">) => {

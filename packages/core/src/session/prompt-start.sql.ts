@@ -30,6 +30,21 @@ export const PromptStartTable = sqliteTable("session_prompt_start", {
   told_parts: text(),
   /** The `seq` of the chat's latest completed compaction when it was recorded; null before any. */
   compaction: integer(),
+  /**
+   * How many of the chat's oldest pictures its requests replace by a note since this cold point (`ImageCut`); null
+   * when none was kept, in a record from before it was.
+   */
+  images_cut: integer(),
+  /**
+   * What this record's tool messages carry in their metadata, so that one of an earlier record is known; null while
+   * the chat has its tools as recorded. With it, `told_tools` is what the chat has.
+   */
+  marks: text(),
+  /**
+   * Whether its requests carry the reasoning of other models of the maker (`toLLMMessages`, `shares`); null in a record
+   * from before they did, whose chat goes on without, so that the messages it sent stay as they were.
+   */
+  shares: integer({ mode: "boolean" }),
   time_created: integer().notNull(),
 })
 

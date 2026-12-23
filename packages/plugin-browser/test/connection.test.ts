@@ -251,6 +251,24 @@ describe("the evaluate hook", () => {
     if (row.effect === "deny") expect(evaluated.message).toStartWith("[browser.denied]")
   })
 
+  // openforge: the rule's own message ends the refusal, as in core's (workspace spec `docs/specs/rule-messages.md`).
+  test.each([
+    ["Use the\n fetch tool.", " Use the fetch tool."],
+    [" ", ""],
+  ])("a deny with the message %j says it last", async (message, said) => {
+    const fake = plugin({ directory: "/workspace", agents: { build: [{ ...rule("tabs.list", "deny"), message }] }, sessions: [session("ses_a", "/workspace", { permissions: grant })] })
+    const evaluated = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* BrowserConnection.make(fake.context)
+
+        // SAFETY: test IDs; the hook reads the session through the fake store.
+        return yield* fake.evaluate({ sessionID: "ses_a" as PermissionEvaluation["sessionID"], agent: "build" as PermissionEvaluation["agent"], action: "browser", resources: ["tabs.list"], effect: "allow" })
+      }).pipe(Effect.scoped),
+    )
+
+    expect(evaluated.message).toBe(`[browser.denied] browser.tabs.list is denied for this agent by configuration; no action ran. Do not retry it.${said}`)
+  })
+
   test("a deny another hook or core already made stays as it is", async () => {
     const fake = plugin({ directory: "/workspace", sessions: [session("ses_a", "/workspace", { permissions: grant })] })
     const evaluated = await Effect.runPromise(

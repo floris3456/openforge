@@ -210,6 +210,7 @@ export class VoiceTools {
         sessionID,
         id,
         delivery,
+        sender: "person" as const,
         text: formatHandoff({
           instruction: args.text,
           transcript: request.transcript,

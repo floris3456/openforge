@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, writeFileSync } from "node:fs"
 import { appendFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
@@ -12,7 +12,10 @@ const runner = Number(
     .text()
     .catch(() => ""),
 )
-if (runner) setInterval(() => alive(runner) || process.exit(0), 500).unref()
+const endWithRunner = () => {
+  if (runner && !alive(runner)) process.exit(0)
+}
+setInterval(endWithRunner, 500).unref()
 if (mode === "failed") process.exit(1)
 if (mode === "stderr-failed") {
   process.stderr.write("x".repeat(16_384) + "\nactionable startup failure\n")
@@ -22,10 +25,17 @@ if (mode === "record-start") {
   await writeFile(registration + ".started", "")
   process.exit(1)
 }
+// A contender that ensure starts for a replacement takes the place as openforge's service takes its lock: the first one
+// registers and a later one exits cleanly, as one that lost does. Both registering let the later one overwrite the
+// registration ensure had already answered with, when a busy machine's slow start had ensure start a second one.
+// Both registering at once also crossed over: one published the other's registration, the other then crashed, and
+// ensure waited for the first, which nothing named.
+if (["compatible", "delayed-compatible", "environment"].includes(mode) && !(await place())) process.exit(0)
 if (mode === "environment") {
   await writeFile(registration + ".environment", process.env.OPENCODE_SERVICE_ENV_TEST ?? "")
   await writeFile(registration + ".handoff", process.env.OPENCODE_PTY_HANDOFF ?? "null")
   await writeFile(registration + ".start-reason", process.env.OPENFORGE_SERVICE_START ?? "")
+  await writeFile(registration + ".variables", JSON.stringify(process.env))
 }
 if (mode === "signal") process.kill(process.pid, process.platform === "win32" ? "SIGTERM" : "SIGKILL")
 
@@ -46,10 +56,12 @@ if (mode === "delayed" || mode === "delayed-failed" || mode === "coordinated" ||
   const owner = await writeFile(registration + ".owner", String(process.pid), { flag: "wx" })
     .then(() => true)
     .catch(() => false)
+  // The loser of "coordinated" stays until the winner has registered: had it gone, a third start would be due in time.
+  if (!owner && mode === "coordinated") while (!existsSync(registration)) await Bun.sleep(5)
   if (!owner) process.exit(mode === "coordinated-failed-loser" ? 1 : 0)
   if (mode === "coordinated" || mode === "coordinated-failed-loser") {
     while ((await Bun.file(registration + ".starts").text()).trim().split("\n").length < 2) await Bun.sleep(10)
-    if (mode === "coordinated-failed-loser") await Bun.sleep(Number(delay ?? 1_500))
+    await Bun.sleep(Number(delay ?? 0))
   } else await Bun.sleep(Number(delay))
   if (mode === "delayed-failed") process.exit(1)
 }
@@ -82,6 +94,8 @@ const server = Bun.serve({
       await writeFile(registration + ".prepared", JSON.stringify(handoff))
       return Response.json({ handoff })
     }
+    if (pathname === "/api/experimental/service/environment" && mode === "handoff")
+      return Response.json({ data: { variables: { ...process.env, SERVICE_KEY: "the service's" } } })
     if (pathname === "/api/experimental/persistent-pty/handoff" && mode === "handoff-broken")
       return new Response(null, { status: 500 })
     if (pathname !== "/api/info") return new Response(null, { status: 404 })
@@ -137,17 +151,25 @@ await writeFile(
 await rename(registration + ".tmp", registration)
 
 // A service that registered and then stalls, as a fresh one under memory pressure does: its event loop does not run,
-// so it accepts no connection, for `delay` ms.
+// so it accepts no connection, until a test writes `.resume`.
 if (mode === "stalled") {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(delay))
-  await writeFile(registration + ".resumed", "")
+  while (!existsSync(registration + ".resume")) {
+    endWithRunner()
+    Bun.sleepSync(10)
+  }
+  // Written before the event loop runs again: written asynchronously, a check could be answered first, and on a busy
+  // machine the client went on before the file was there.
+  writeFileSync(registration + ".resumed", "")
 }
-// A running service that answers until a test writes `.freeze`, then stalls for `delay` ms.
+// A running service that answers until a test writes `.freeze`, then stalls until it is killed or its test run is gone.
 if (mode === "freezes") {
   const freeze = setInterval(() => {
     if (!existsSync(registration + ".freeze")) return
-    clearInterval(freeze)
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(delay))
+    writeFileSync(registration + ".frozen", "")
+    while (true) {
+      endWithRunner()
+      Bun.sleepSync(100)
+    }
   }, 10)
 }
 
@@ -161,6 +183,19 @@ async function shutdown(signal?: NodeJS.Signals) {
   }
   server.stop(true)
   process.exit()
+}
+
+// The place is held while its holder lives, as a lock is.
+async function place() {
+  const file = registration + ".owner"
+  const take = () =>
+    writeFile(file, String(process.pid), { flag: "wx" })
+      .then(() => true)
+      .catch(() => false)
+  if (await take()) return true
+  if (alive(Number(await Bun.file(file).text()))) return false
+  await rm(file, { force: true })
+  return take()
 }
 
 function alive(pid: number) {

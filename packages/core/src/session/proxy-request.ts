@@ -24,10 +24,12 @@ export function requestID(trace: string | undefined) {
  */
 export function capture(inner: HttpMiddleware | undefined, tools?: (version: string | undefined) => void) {
   const seen: { id?: string; at?: number; sent?: number; dispatched?: number } = {}
+  let sending: ((at: number) => Effect.Effect<void>) | undefined
   const http: HttpMiddleware = (request, handler) => {
     const read: typeof handler = (sent) =>
       Clock.currentTimeMillis.pipe(
         Effect.tap((at) => Effect.sync(() => (seen.sent = at))),
+        Effect.tap((at) => sending?.(at) ?? Effect.void),
         Effect.andThen(handler(sent)),
         Effect.tap((response) =>
           Clock.currentTimeMillis.pipe(
@@ -45,6 +47,10 @@ export function capture(inner: HttpMiddleware | undefined, tools?: (version: str
   return {
     http,
     current: () => seen.id,
+    /** Has `tell` told as the request goes, with when. */
+    sending: (tell: (at: number) => Effect.Effect<void>) => {
+      sending = tell
+    },
     responded: () => seen.at,
     reached: () => (seen.sent === undefined ? undefined : seen.sent + (seen.dispatched ?? 0)),
   }

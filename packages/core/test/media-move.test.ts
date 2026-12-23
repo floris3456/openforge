@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { readFile, mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { asc, sql } from "drizzle-orm"
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -651,6 +651,11 @@ describe("MediaKeeper", () => {
             .run()
             .pipe(Effect.orDie)
 
+          // The setup's garbage (the pictures' base64 text, the rows' copies) collected before the measure: else the
+          // collector takes it during the move, and on a loaded machine, its helper threads left without a CPU, the
+          // service's thread marks the whole heap itself, 23 to 26 ms alone and 58 ms in the 5090's core suite, which
+          // says nothing about the keeper.
+          Bun.gc(true)
           const onCpu = () => Number(readFileSync("/proc/thread-self/schedstat", "utf8").split(" ")[0]) / 1e6
           const gaps = { last: onCpu(), longest: 0 }
           const sampler = setInterval(() => {
@@ -677,9 +682,19 @@ describe("MediaKeeper", () => {
 
   // The worker writes over a connection of its own. A transaction of the service's that read before one of its writes
   // committed and writes after it would fail with SQLITE_BUSY_SNAPSHOT, so each of the worker's writes waits until it
-  // holds the service's connection. Each transaction here reads, waits 3 ms and writes, while the worker moves 200 rows.
-  it.live("never makes a transaction of the service's fail while it moves on its worker", () =>
-    withDatabase(() =>
+  // holds the service's connection. Each transaction here reads, waits 3 ms and writes, while the worker moves 50 rows:
+  // 200 took 2.85 s alone, half of it the disk's syncs, past bun's 5 s with four copies of the file at once; 20, 50 and
+  // 200 rows all fail without the worker's write gate: the service's transactions, back to back, keep the worker's
+  // writes out until its busy timeout ends the move with "database is locked". Here that timeout is 1 s, well under
+  // bun's 5 s, so a move the keeper gave up on (it logs it and waits for its next round) fails the test with its cause.
+  it.live("never makes a transaction of the service's fail while it moves on its worker", () => {
+    const failures: string[] = []
+    const busy = process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS
+    process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS = "1000"
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Error") failures.push(Bun.inspect(message))
+    })
+    return withDatabase(() =>
       Effect.gen(function* () {
         const db = (yield* Database.Service).db
         const keeper = yield* MediaKeeper.Service
@@ -688,7 +703,7 @@ describe("MediaKeeper", () => {
         yield* db
           .insert(SessionMessageTable)
           .values(
-            Array.from({ length: 200 }, (_, index) =>
+            Array.from({ length: 50 }, (_, index) =>
               assistant(SessionMessage.ID.make(`msg_move_many_${index}`), 100 + index, [
                 tool(`call_many_${index}`, [
                   {
@@ -709,6 +724,7 @@ describe("MediaKeeper", () => {
         const deadline = performance.now() + 60_000
         while ((yield* kv.get(MediaKeeper.MOVED)) === undefined) {
           if (performance.now() > deadline) return yield* Effect.die(new Error("the move didn't end within 60 s"))
+          if (failures.length > 0) return yield* Effect.die(new Error(`the move failed: ${failures[0]}`))
           const exit = yield* db
             .transaction(() =>
               Effect.gen(function* () {
@@ -726,12 +742,20 @@ describe("MediaKeeper", () => {
         }
         yield* Fiber.interrupt(running)
 
-        expect(yield* kv.get(MediaKeeper.MOVED)).toMatchObject({ blobs: 2, rows: 204 })
+        expect(yield* kv.get(MediaKeeper.MOVED)).toMatchObject({ blobs: 2, rows: 54 })
         expect(outcome.failed.slice(0, 3)).toEqual([])
         expect(outcome.ok).toBeGreaterThan(0)
       }),
-    ),
-  )
+    ).pipe(
+      Effect.provide(Logger.layer([logger])),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (busy === undefined) delete process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS
+          else process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS = busy
+        }),
+      ),
+    )
+  })
 
   // A checkpoint syncs the database file, which on a busy disk held the service's thread for seconds while the move
   // wrote its files: for the round, the worker checkpoints and the service's connection makes none, then makes them
@@ -786,11 +810,15 @@ describe("MediaKeeper", () => {
   )
 
   // The worker truncates the WAL while it holds the service's connection, and a truncation waits for every reader of
-  // the WAL. Another process's read, here one held for 4 s, must hold neither the service's statements nor the round.
+  // the WAL. Another process's read, here one that lasts until the test ends, must hold neither the service's statements
+  // nor the round. The worker's busy wait is a minute here, so a truncation that did wait would hold the service well past
+  // the 20 s a statement gets, which a busy machine alone doesn't take.
   it.live(
     "never holds the service's connection while another process reads the database",
-    () =>
-      withDatabase((file) =>
+    () => {
+      const busy = process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS
+      process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS = "60000"
+      return withDatabase((file) =>
         Effect.gen(function* () {
           const db = (yield* Database.Service).db
           const keeper = yield* MediaKeeper.Service
@@ -807,36 +835,44 @@ describe("MediaKeeper", () => {
                   db.run("BEGIN")
                   db.query("SELECT count(*) FROM session_message").get()
                   console.log("reading")
-                  await Bun.sleep(4000)
+                  for await (const _ of process.stdin);
+                  // Used after the wait, or Bun closes it meanwhile.
                   db.run("COMMIT")`,
                 ],
-                { stdout: "pipe" },
+                { stdin: "pipe", stdout: "pipe" },
               ),
             ),
             (child) => Effect.sync(() => child.kill()),
           )
           yield* Effect.promise(() => reader.stdout.getReader().read())
 
-          const longest = { wait: 0 }
           const running = yield* keeper.run.pipe(Effect.forkChild({ startImmediately: true }))
-          const deadline = performance.now() + 30_000
-          while (true) {
-            if (performance.now() > deadline) return yield* Effect.die(new Error("the move didn't end within 30 s"))
-            const started = performance.now()
+          const statements = Effect.gen(function* () {
             const moved = yield* kv.get(MediaKeeper.MOVED)
             yield* db.get(sql`SELECT 1`).pipe(Effect.orDie)
-            longest.wait = Math.max(longest.wait, performance.now() - started)
-            if (moved !== undefined) break
-            yield* Effect.sleep("5 millis")
-          }
+            return moved
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: "20 seconds",
+              orElse: () => Effect.die(new Error("the service's statements waited 20 s for the other process's read")),
+            }),
+          )
+          while ((yield* statements) === undefined) yield* Effect.sleep("5 millis")
           yield* Fiber.interrupt(running)
 
           expect(yield* kv.get(MediaKeeper.MOVED)).toMatchObject({ blobs: 2 })
-          expect(longest.wait).toBeLessThan(1000)
           // The round ended while the other process still read.
           expect(reader.exitCode).toBeNull()
         }).pipe(Effect.scoped),
-      ),
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (busy === undefined) delete process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS
+            else process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS = busy
+          }),
+        ),
+      )
+    },
     30_000,
   )
 })

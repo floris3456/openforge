@@ -12,7 +12,13 @@ import { Link } from "@opencode/core/machine/link"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
 import { AbsolutePath } from "@opencode/core/schema"
-import { ConflictError, ForbiddenError, InvalidRequestError, MachineNotFoundError } from "@opencode/protocol/errors"
+import {
+  ConflictError,
+  ForbiddenError,
+  InvalidRequestError,
+  MachineNotFoundError,
+  ServiceUnavailableError,
+} from "@opencode/protocol/errors"
 import { isWebSocketUpgrade } from "@opencode/protocol/groups/machine"
 import type { Machine } from "@opencode/schema/machine"
 import { Global } from "@opencode/util/global"
@@ -282,12 +288,12 @@ export const makeMachine = Effect.gen(function* () {
     const argv = commands.get(Environment.ID.make(info.id))
     if (!argv) return info
     const command = argv.join(" ")
-    const state = commands.state(Environment.ID.make(info.id))
-    if (info.status.type === "online") return { ...info, status: { ...info.status, connection: { type: "command" } }, command }
-    if (state?._tag === "Reconnecting")
-      return { ...info, status: { type: "reconnecting", since: state.since, reason: state.reason }, command }
-    if (state?._tag === "Connecting") return { ...info, status: { type: "connecting", since: state.since }, command }
-    return { ...info, status: { type: "offline" }, command }
+    const status = MachineCommand.status(commands, info)
+    return {
+      ...info,
+      status: status.type === "online" ? { ...status, connection: { type: "command" } } : status,
+      command,
+    }
   }
   const requireEnabled = Effect.gen(function* () {
     if (yield* enabled) return
@@ -322,7 +328,11 @@ export const makeMachine = Effect.gen(function* () {
       yield* requireEnabled
       const argv = MachineCommand.split(payload.command)
       if (argv.length === 0)
-        return yield* new InvalidRequestError({ message: "The command is empty.", kind: "invalid_command", field: "command" })
+        return yield* new InvalidRequestError({
+          message: "The command is empty.",
+          kind: "invalid_command",
+          field: "command",
+        })
       const id = yield* machines.add(payload.name).pipe(
         Effect.catchTag("Machines.AlreadyExists", (error) => Effect.succeed(error.machine)),
         Effect.catchTag("Machines.InvalidName", (error) =>
@@ -355,6 +365,17 @@ export const makeMachine = Effect.gen(function* () {
       const decoded = Option.getOrUndefined(Join.decode(join))
       if (!decoded) return yield* Effect.die(new Error("Server produced an unreadable join string"))
       return { data: { name: id, join, expires: decoded.expires, reach: decoded.reach } }
+    }),
+    worker: Effect.fn("MachineHandler.worker")(function* (name: string, service: string) {
+      yield* requireEnabled
+      const id = Environment.ID.make(name)
+      // Another service's name is answered at once: only this one's own machine is worth waiting for.
+      if (service !== commands.service || !commands.get(id))
+        return yield* new MachineNotFoundError({ machine: name, message: `No machine named ${JSON.stringify(name)}.` })
+      const hello = yield* commands
+        .ready(id)
+        .pipe(Effect.mapError((error) => new ServiceUnavailableError({ message: error.message, service: "machine" })))
+      return { data: { instance: hello.instance } }
     }),
     remove: Effect.fn("MachineHandler.remove")(function* (name: string) {
       yield* requireEnabled

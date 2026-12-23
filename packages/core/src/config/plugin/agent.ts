@@ -10,6 +10,7 @@ import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
 import { ConfigAgentSources } from "../agent-sources.js"
 import { ConfigMarkdown } from "../markdown.js"
+import { ConfigNormalize } from "../normalize.js"
 import { ConfigOwnDenies } from "../own-denies.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -194,7 +195,16 @@ const decode = Effect.fnUntraced(function* (
         decodeLegacyAgent({ name, ...markdown.data, prompt: body }, { errors: "all" }),
         ConfigMigrateV1.migrateAgent,
       )
-    : decodeAgent({ ...ConfigMarkdown.joinLegacyVariant(markdown.data), system: body }, { errors: "all" })
+    : decodeAgent(
+        {
+          ...ConfigMarkdown.joinLegacyVariant(markdown.data),
+          ...(markdown.data.permissions === undefined
+            ? {}
+            : { permissions: ConfigNormalize.textMessages(markdown.data.permissions) }),
+          system: body,
+        },
+        { errors: "all" },
+      )
   if (Result.isFailure(decoded)) {
     yield* Effect.logWarning("agent file skipped", {
       filepath: file.filepath,

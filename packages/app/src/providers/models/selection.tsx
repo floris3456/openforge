@@ -9,7 +9,7 @@ import { useProviders } from "@/providers/catalog/providers"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
 import { usePlatform, type Platform } from "@/runtime/platform/platform"
-import { hasCustomAgent, resolveAgent } from "./agent"
+import { hasCustomAgent, keptAgent, resolveAgent } from "./agent"
 import {
   createModelSelectionState,
   editSelection,
@@ -321,11 +321,13 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
 
     const id = createMemo(() => params.id || undefined)
 
-    const list = createMemo(() =>
-      normalizeAgentList(data.location.agent.list({ directory: sdk().directory }) ?? []).filter(
-        (item) => item.mode !== "subagent" && !item.hidden,
-      ),
-    )
+    const listed = createMemo(() => {
+      const agents = data.location.agent.list({ directory: sdk().directory })
+
+      return agents && normalizeAgentList(agents)
+    })
+
+    const list = createMemo(() => (listed() ?? []).filter((item) => item.mode !== "subagent" && !item.hidden))
 
     createEffect(() => {
       if (serverSDK.connection.status() !== "connected") return
@@ -426,9 +428,16 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       list,
       visible: agentsVisible,
       current() {
-        return pickAgent(scope()?.agent ?? durable()?.agent ?? (agentsVisible() ? list()[0]?.name : "build"))
+        const agents = listed()
+        const kept = scope()?.agent ?? durable()?.agent
+
+        if (id() && kept && agents) return keptAgent(agents, kept)
+
+        return pickAgent(kept ?? (agentsVisible() ? list()[0]?.name : "build"))
       },
       set(name: string | undefined) {
+        // The chat's own agent stays in the menu while the list lacks it; picking it changes nothing.
+        if (name !== undefined && name === agent.current()?.name) return
         const item = pickAgent(name)
 
         if (!item) return

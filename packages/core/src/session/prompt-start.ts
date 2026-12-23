@@ -1,7 +1,8 @@
 export * as SessionPromptStart from "./prompt-start.js"
 
 import { createHash } from "node:crypto"
-import { SystemPart, ToolDefinition } from "@opencode/ai/effect"
+import { AIError, isContextOverflowFailure, type LanguageModel, SystemPart, ToolDefinition } from "@opencode/ai/effect"
+import { StartBinding } from "@opencode/ai/protocols"
 import type { SessionRequestKind } from "@opencode/plugin/effect/session"
 import type { Agent } from "@opencode/schema/agent"
 import { createPatch, diffArrays } from "diff"
@@ -31,6 +32,13 @@ import { SessionMessageTable, SessionTable } from "./sql.js"
 // (`PacerOffer`), are decided with the rest. Off (CPP's `pacer.freeze_prompt` for a chat on it, else openforge's
 // `freeze_prompt`), each request takes what is current, as before, and the record goes: turned on again, the start of
 // that moment is recorded.
+//
+// A tied model's reasoning hangs on the start (`StartBinding`: Claude from 5.1, GPT from 6.2, Gemini), so its chats
+// keep it longer: a cold cache and a switch to another tied model of the same maker renew it no more, only a completed
+// compaction, a switch of agent or maker, and a refused prompt. A tool that comes, changes or goes is then sent at the
+// end, as a tool message right after its reminder (`Changes`), where the model takes one; on Gemini it waits for the
+// compaction, as the reminder says. On CPP this needs a server that keeps its own parts of the prompt too (`start`
+// among its `pacer.compact_tokens`); with one that doesn't, these chats go by the rule above.
 
 /** A provider's prompt cache lasts this long after a request unless its route says otherwise. */
 export const CACHE_TTL = 5 * 60_000
@@ -42,7 +50,22 @@ export interface Start {
   readonly system: ReadonlyArray<SystemPart>
   readonly definitions: ReadonlyArray<ToolDefinition>
   /** The reminder stored for this step, which its request carries after the history. */
-  readonly reminder?: { readonly id: SessionMessage.ID; readonly text: string }
+  readonly reminder?: { readonly id: SessionMessage.ID; readonly text: string; readonly changes?: Changes }
+  /**
+   * While the record holds: the pictures cut since its cold point (`ImageCut`), none when the record kept no cut.
+   * Absent at a cold point, where the step cuts anew and keeps it (`keepImages`).
+   */
+  readonly images?: { readonly cut?: number }
+  /** The chat is on a tied model and keeps its start until it is compacted, which its steps tell CPP. */
+  readonly keeps?: boolean
+  /** What the record's tool messages carry, by which `changes` knows them. */
+  readonly marks?: string
+}
+
+/** The tools a reminder tells of, sent as a tool message right after it. */
+export interface Changes {
+  readonly add: ReadonlyArray<ToolDefinition>
+  readonly remove: ReadonlyArray<string>
 }
 
 export interface Input {
@@ -52,6 +75,8 @@ export interface Input {
   readonly model: { readonly providerID: string; readonly id: string }
   /** The route's cache time (`5m`, `1h`), when it sets one. */
   readonly ttl?: string
+  /** What the model's reasoning is tied to (`StartBinding`); none for a model without such a tie. */
+  readonly binding?: StartBinding.Binding
   /**
    * The start as it is now, as the request would send it: every system part and the tool definitions after all
    * transforms and hooks, each definition under the name it is sent by. A list unchanged since the step before should
@@ -67,6 +92,11 @@ export interface Input {
    */
   readonly moved?: ReadonlySet<string>
   /**
+   * Tools the chat's permissions deny now: a chat that keeps its start until a compaction keeps them too, and each call
+   * is denied, so its reminder doesn't call one gone.
+   */
+  readonly denied?: ReadonlySet<string>
+  /**
    * Given for a record from before the system parts were recorded (`legacy`): `system` and `definitions` are then the
    * start as 0.0.50 built it, which the step sends and records, and `now` the start as it is, which its reminder
    * compares.
@@ -81,7 +111,40 @@ export interface Legacy {
 }
 
 /** What tells whether a chat's record holds for its next step. */
-export type Chat = Pick<Input, "sessionID" | "agent" | "model" | "ttl">
+export type Chat = Pick<Input, "sessionID" | "agent" | "model" | "ttl" | "binding">
+
+/** The chat as its next step asks for it, on `model` as the runner resolved it. */
+export const chat = (
+  sessionID: SessionSchema.ID,
+  agent: Agent.ID,
+  model: {
+    readonly ref: Input["model"]
+    readonly model: LanguageModel
+    readonly cache?: { readonly ttl?: string }
+  },
+): Chat => {
+  const binding = StartBinding.of(model.model)
+  return {
+    sessionID,
+    agent,
+    model: model.ref,
+    ...(model.cache?.ttl === undefined ? {} : { ttl: model.cache.ttl }),
+    ...(binding === undefined ? {} : { binding }),
+  }
+}
+
+/** Where a chat's next step stands. All false with the switch off, where nothing is kept. */
+export interface Point {
+  /**
+   * A cold point, where its start is recorded anew: nothing recorded, or a record that no longer holds. Its
+   * instructions take their current values there (`InstructionState.rebase`), before the step builds its system parts.
+   */
+  readonly cold: boolean
+  /** Its cache went cold and its start stays, its model being tied: CPP's tool list is read again there too. */
+  readonly returned: boolean
+  /** Its requests carry the reasoning of other models of its model's maker, its model being tied (`toLLMMessages`). */
+  readonly shares: boolean
+}
 
 export interface Interface {
   /**
@@ -91,16 +154,14 @@ export interface Interface {
    */
   readonly resolve: (input: Input) => Effect.Effect<Start>
   /**
-   * The definitions the chat's next step sends as recorded, while its record holds (no cold point since); undefined
-   * at a cold point or with nothing recorded. Code Mode's catalog follows them (`SessionContext`).
+   * The definitions the chat's next step has as direct tools, while its record holds (no cold point since): as
+   * recorded, with what its tool messages changed since. Undefined at a cold point or with nothing recorded. Code
+   * Mode's catalog follows them (`SessionContext`).
    */
   readonly recorded: (input: Chat) => Effect.Effect<ReadonlyArray<ToolDefinition> | undefined>
-  /**
-   * Whether the chat's next step is at a cold point, where its start is recorded anew: nothing recorded, or a record
-   * that no longer holds. False with the switch off, where nothing is kept. Its instructions take their current values
-   * there (`InstructionState.rebase`), before the step builds its system parts.
-   */
-  readonly cold: (input: Chat) => Effect.Effect<boolean>
+  readonly point: (input: Chat) => Effect.Effect<Point>
+  /** The tools a stored reminder's `metadata` tells of, when it is of the record that `start` came from. */
+  readonly changes: (start: Start, metadata: unknown) => Effect.Effect<Changes | undefined>
   /**
    * The chat's record when it is from before the system parts were recorded and still holds: its step builds the start
    * from it as 0.0.50 did (the agent's prompt as the first part, the definitions the hooks reshape), so the bytes match
@@ -113,6 +174,8 @@ export interface Interface {
    * the start as it is then. A refused prompt is in no cache, so nothing is lost.
    */
   readonly refused: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  /** Keeps the pictures a step at a cold point cut, for the chat's requests until its next cold point. */
+  readonly keepImages: (sessionID: SessionSchema.ID, cut: number) => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionPromptStart") {}
@@ -121,9 +184,21 @@ type Db = Database.Interface["db"]
 type Row = NonNullable<Effect.Success<ReturnType<typeof read>>>
 
 const PACER: string = PacerEndpoint.id
+/** The word by which CPP says, and is told, that a chat's start is kept until its compaction. */
+const KEEPS = "start"
 // Stored as JSON; decoded back into `ToolDefinition`s and `SystemPart`s, whose JSON is the same.
 const decodeTools = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(ToolDefinition)))
 const decodeParts = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(SystemPart)))
+// Of a tied chat's reminder: the lists it was told by it, by their hashes, and the tools it brought at the end.
+const decodeMetadata = Schema.decodeUnknownOption(
+  Schema.Struct({
+    changes: Schema.Struct({
+      marks: Schema.String,
+      add: Schema.optional(Schema.String),
+      remove: Schema.Array(Schema.String),
+    }),
+  }),
+)
 type Held<A> = Map<string, ReadonlyArray<A>>
 
 export const layer = Layer.effect(
@@ -149,6 +224,24 @@ export const layer = Layer.effect(
       return Config.latest(yield* config.value.entries(), "freeze_prompt") !== false
     })
 
+    /**
+     * The chat's tie to its start, when it keeps it by the rule of tied models; on CPP only with a server that does.
+     * Until CPP's first answer after a start of the service nothing tells: the start stays, and tools are sent at the
+     * end only in a chat that was served so before, since a server that doesn't would cost the chat its start.
+     */
+    const tie = Effect.fnUntraced(function* (input: Chat, row: Row | undefined) {
+      if (input.binding === undefined || input.model.providerID !== PACER) return input.binding
+      const catalog = yield* catalogs.get()
+      if (catalog) return catalog.pacer?.compactTokens.includes(KEEPS) ? input.binding : undefined
+      return row?.shares === true || (row?.marks ?? null) !== null ? input.binding : { ...input.binding, tools: false }
+    })
+
+    /** Whether a start recorded now shares the reasoning of its maker's models: not before it is known to be tied. */
+    const sharing = Effect.fnUntraced(function* (input: Chat) {
+      if (input.model.providerID === PACER && !(yield* catalogs.get())) return false
+      return (yield* tie(input, undefined)) !== undefined
+    })
+
     /** Whether the chat's cache went cold since its last request, as far as it can be known. */
     const cooled = Effect.fnUntraced(function* (input: Chat, row: Row) {
       const now = yield* Clock.currentTimeMillis
@@ -162,11 +255,17 @@ export const layer = Layer.effect(
 
     /** Whether the record still holds: no cold point came since it was recorded. */
     const warm = Effect.fnUntraced(function* (input: Chat, row: Row) {
-      if (row.agent !== input.agent || row.provider !== input.model.providerID || row.model !== input.model.id)
-        return false
+      if (row.agent !== input.agent || row.provider !== input.model.providerID) return false
       if (row.compaction !== row.latest) return false
-      return !(yield* cooled(input, row))
+      const tied = yield* tie(input, row)
+      // Its tools changed at the end, which this step can't send there: it takes them in a start of its own.
+      if (row.marks !== null && tied?.tools !== true) return false
+      if (tied && StartBinding.maker(row.model ?? "") === tied.maker) return true
+      return row.model === input.model.id && !(yield* cooled(input, row))
     })
+
+    /** The hash of the tools the chat has as direct ones: as recorded, or as its latest tool message left them. */
+    const held = (row: Row) => (row.marks === null ? row.tools : row.toldTools)
 
     /** The recorded start, its lists decoded once per process; undefined when they can't be read. */
     const recall = Effect.fnUntraced(function* (db: Db, row: Row) {
@@ -177,26 +276,34 @@ export const layer = Layer.effect(
 
     /** Stores a reminder of what changed since the chat was last told, and what it was told; none when nothing did. */
     const remind = Effect.fnUntraced(function* (db: Db, input: Input, row: Row, recorded: Start) {
-      // Told what was recorded, as a chat is until its first reminder, it has the lists already.
-      const toldTools = row.toldTools === row.tools ? recorded.definitions : yield* definitionsOf(db, row.toldTools)
+      const tied = yield* tie(input, row)
+      const places = tied?.tools === true
+      // Told what was recorded, as a chat is until its first reminder, it has the lists already. One that takes tools
+      // at the end is told by what it has: a tool an earlier reminder only announced is still to come.
+      const toldHash = places ? held(row) : row.toldTools
+      const toldTools = toldHash === row.tools ? recorded.definitions : yield* definitionsOf(db, toldHash)
       const toldParts = row.toldParts === row.parts ? recorded.system : yield* partsOf(db, row.toldParts)
       // An unchanged step hands the same definition objects as the step before (`SessionModelRequest` keeps them),
       // and system parts built anew that read the same: compared by identity, then by their strings, before anything
       // is serialised or hashed.
+      const stays = (name: string) =>
+        input.moved?.has(name) === true || (tied !== undefined && input.denied?.has(name) === true)
+      const kept = places ? staying(toldTools ?? [], input.definitions, stays) : []
+      const definitions = kept.length === 0 ? input.definitions : [...input.definitions, ...kept]
       if (toldTools && toldParts && equalList(toldParts, input.system)) {
-        if (sameObjects(toldTools, input.definitions)) return undefined
-        if (equalList(toldTools, input.definitions)) {
+        if (sameObjects(toldTools, definitions)) return undefined
+        if (equalList(toldTools, definitions)) {
           // Equal field for field and in the same key order, so the same JSON: held, a later step tells by identity.
-          hold(tools, row.toldTools ?? "", input.definitions)
+          hold(tools, toldHash ?? "", definitions)
           return undefined
         }
       }
       const systemValue = JSON.stringify(input.system)
       const systemHash = digest(systemValue)
-      const toolsValue = json(input.definitions)
+      const toolsValue = json(definitions)
       const toolsHash = digest(toolsValue)
       const told = (toldTools ?? input.definitions).filter(
-        (tool) => input.moved?.has(tool.name) !== true || input.definitions.some((now) => now.name === tool.name),
+        (tool) => !stays(tool.name) || input.definitions.some((now) => now.name === tool.name),
       )
       const text = reminder({
         before: toldParts ?? input.system,
@@ -204,26 +311,42 @@ export const layer = Layer.effect(
         prompt: input.prompt === true,
         told,
         now: input.definitions,
+        ...(tied ? { tied } : {}),
       })
-      const previous = text === undefined ? {} : earlier(told, input.definitions)
+      const previous = text === undefined ? {} : earlier(told, input.definitions, places)
+      const marks = places ? (row.marks ?? SessionMessage.ID.create()) : null
+      const changes = places ? placed(told, input.definitions) : undefined
+      const add = changes?.add.length ? json(changes.add) : undefined
+      const addHash = add === undefined ? undefined : digest(add)
+      if (add !== undefined && addHash !== undefined && changes)
+        yield* store(db, tools, PromptToolsTable, addHash, add, changes.add)
       const published =
         text === undefined
           ? undefined
           : yield* bus.publish(SessionEvent.Synthetic, {
               sessionID: input.sessionID,
               text,
-              description: "What changed in the chat's prompt, from its next cold point",
-              metadata: { promptStart: true, ...(Object.keys(previous).length > 0 ? { tools: previous } : {}) },
+              description: "What changed in the chat's prompt",
+              metadata: {
+                promptStart: true,
+                ...(Object.keys(previous).length > 0 ? { tools: previous } : {}),
+                ...(tied ? { told: { parts: systemHash, tools: toolsHash } } : {}),
+                ...(changes && marks !== null
+                  ? { changes: { marks, ...(addHash ? { add: addHash } : {}), remove: changes.remove } }
+                  : {}),
+              },
             })
       yield* store(db, parts, PromptSystemTable, systemHash, systemValue, input.system)
-      yield* store(db, tools, PromptToolsTable, toolsHash, toolsValue, input.definitions)
+      yield* store(db, tools, PromptToolsTable, toolsHash, toolsValue, definitions)
       yield* db
         .update(PromptStartTable)
-        .set({ told_parts: systemHash, told_tools: toolsHash })
+        .set({ told_parts: systemHash, told_tools: toolsHash, marks })
         .where(eq(PromptStartTable.session_id, input.sessionID))
         .run()
         .pipe(Effect.orDie)
-      return published && text !== undefined ? { id: SessionMessage.ID.fromEvent(published.id), text } : undefined
+      return published && text !== undefined
+        ? { id: SessionMessage.ID.fromEvent(published.id), text, ...(changes ? { changes } : {}) }
+        : undefined
     })
 
     const record = Effect.fnUntraced(function* (db: Db, input: Input, compaction: number | null) {
@@ -242,6 +365,9 @@ export const layer = Layer.effect(
         parts: systemHash,
         told_parts: systemHash,
         compaction,
+        images_cut: null,
+        marks: null,
+        shares: yield* sharing(input),
         time_created: yield* Clock.currentTimeMillis,
       }
       modern.add(input.sessionID)
@@ -278,17 +404,23 @@ export const layer = Layer.effect(
         if (row.tools !== null && input.kind === "primary") yield* forget(db, input.sessionID)
         return now
       }
+      const keeps = (yield* tie(input, row)) ? { keeps: true } : {}
+      const rest = (row: Row, marks: string | null) => ({
+        images: row.imagesCut === null ? {} : { cut: row.imagesCut },
+        ...(marks === null ? {} : { marks }),
+        ...keeps,
+      })
       if (input.kind !== "primary") {
         const recorded = kept?.agent === input.agent ? yield* recall(db, kept) : undefined
-        return recorded ?? now
+        return recorded && kept ? { ...recorded, ...rest(kept, kept.marks) } : { ...now, ...keeps }
       }
       const recorded = kept && (yield* warm(input, kept)) ? yield* recall(db, kept) : undefined
       if (kept && recorded) {
         const told = yield* remind(db, input, kept, recorded)
-        return told ? { ...recorded, reminder: told } : recorded
+        return { ...recorded, ...rest(kept, kept.marks), ...(told ? { reminder: told } : {}) }
       }
       yield* record(db, input, row.latest)
-      return now
+      return { ...now, ...keeps }
     })
 
     const recorded = Effect.fnUntraced(function* (input: Chat) {
@@ -298,14 +430,27 @@ export const layer = Layer.effect(
       if (!row || row.tools === null || row.parts === null || !(yield* enabled(input.model.providerID)))
         return undefined
       if (!(yield* warm(input, row))) return undefined
-      return yield* definitionsOf(db, row.tools)
+      return yield* definitionsOf(db, held(row))
     })
 
-    const cold = Effect.fnUntraced(function* (input: Chat) {
-      if (Option.isNone(database)) return false
-      const row = yield* read(database.value.db, input.sessionID)
-      if (!row || !(yield* enabled(input.model.providerID))) return false
-      return row.tools === null || !(yield* warm(input, row))
+    const point = Effect.fnUntraced(function* (input: Chat): Effect.fn.Return<Point> {
+      const row = Option.isNone(database) ? undefined : yield* read(database.value.db, input.sessionID)
+      if (!row || !(yield* enabled(input.model.providerID))) return { cold: false, returned: false, shares: false }
+      const cold = row.tools === null || !(yield* warm(input, row))
+      const tied = (yield* tie(input, row)) !== undefined
+      return {
+        cold,
+        returned: tied && !cold && (yield* cooled(input, row)),
+        shares: tied && (cold ? yield* sharing(input) : row.shares === true),
+      }
+    })
+
+    const changes = Effect.fnUntraced(function* (start: Start, metadata: unknown) {
+      if (Option.isNone(database) || start.marks === undefined) return undefined
+      const found = Option.getOrUndefined(decodeMetadata(metadata))?.changes
+      if (found?.marks !== start.marks) return undefined
+      const add = found.add === undefined ? [] : yield* definitionsOf(database.value.db, found.add)
+      return add && ({ add, remove: found.remove } satisfies Changes)
     })
 
     const legacy = Effect.fnUntraced(function* (input: Chat & Pick<Input, "kind">) {
@@ -327,7 +472,17 @@ export const layer = Layer.effect(
     const refused = (sessionID: SessionSchema.ID) =>
       Option.isNone(database) ? Effect.void : forget(database.value.db, sessionID)
 
-    return Service.of({ resolve, recorded, cold, legacy, refused })
+    const keepImages = (sessionID: SessionSchema.ID, cut: number) =>
+      Option.isNone(database)
+        ? Effect.void
+        : database.value.db
+            .update(PromptStartTable)
+            .set({ images_cut: cut })
+            .where(eq(PromptStartTable.session_id, sessionID))
+            .run()
+            .pipe(Effect.orDie, Effect.asVoid)
+
+    return Service.of({ resolve, recorded, point, changes, legacy, refused, keepImages })
   }),
 )
 
@@ -366,6 +521,9 @@ function statement(db: Db) {
       toldParts: PromptStartTable.told_parts,
       toldTools: PromptStartTable.told_tools,
       compaction: PromptStartTable.compaction,
+      imagesCut: PromptStartTable.images_cut,
+      marks: PromptStartTable.marks,
+      shares: PromptStartTable.shares,
       recorded: PromptStartTable.time_created,
       latest: sql<
         number | null
@@ -425,11 +583,14 @@ const forget = (db: Db, sessionID: SessionSchema.ID) =>
 
 const HEADER =
   "While this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:"
+const TIED_HEADER =
+  "This chat's system prompt and tool list stay as they were sent until it is compacted; these changes apply from now on:"
 
 /**
  * The reminder's text: each system part that changed as a diff of the passages that changed, or its whole new text
- * when that is shorter, each that came and each that went; each tool whose description or input changed, with both;
- * each that went; each that comes. Undefined when none of that changed (only the tools' order, say).
+ * when that is shorter, each that came and each that went; each tool whose description or input changed, with both, or
+ * with what changed in them where its definition goes along as a tool (`tied.tools`); each that went; each that comes.
+ * Undefined when none of that changed (only the tools' order, say).
  */
 export function reminder(input: {
   readonly before: ReadonlyArray<SystemPart>
@@ -438,44 +599,111 @@ export function reminder(input: {
   readonly prompt: boolean
   readonly told: ReadonlyArray<ToolDefinition>
   readonly now: ReadonlyArray<ToolDefinition>
+  /** The chat keeps its start until a compaction; with `tools`, what changed in them is sent right after this. */
+  readonly tied?: Pick<StartBinding.Binding, "tools">
 }) {
   const tools = toolChanges(input.told, input.now)
   const parts = [
     ...systemChanges(input.before, input.after, input.prompt),
-    ...tools.changed.map(({ current }) =>
-      [
-        `The tool ${current.name} changed; its calls follow this from now on:`,
-        `Description: ${current.description}`,
-        `Input: ${JSON.stringify(current.inputSchema)}`,
-      ].join("\n"),
+    ...tools.changed.map(({ previous, current }) =>
+      input.tied?.tools
+        ? redefined(previous, current)
+        : [
+            `The tool ${current.name} changed; its calls follow this from now on:`,
+            `Description: ${current.description}`,
+            `Input: ${JSON.stringify(current.inputSchema)}`,
+          ].join("\n"),
     ),
     ...tools.removed.map((tool) => `The tool ${tool.name} is gone: its calls answer that it is unavailable.`),
-    ...tools.added.map(
-      (tool) =>
-        `A new tool, ${tool.name}, comes with this chat's next cold point (such as a compaction); until then it is in no list you have.`,
-    ),
+    ...tools.added.map((tool) => {
+      if (input.tied?.tools) return `A new tool, ${tool.name}, can be called from now on.`
+      const when = input.tied ? "next compaction" : "next cold point (such as a compaction)"
+      return `A new tool, ${tool.name}, comes with this chat's ${when}; until then it is in no list you have.`
+    }),
   ]
   if (parts.length === 0) return undefined
-  return [HEADER, ...parts].join("\n\n")
+  return [input.tied ? TIED_HEADER : HEADER, ...parts].join("\n\n")
 }
+
+/** What changed in a tool whose new definition goes along: its input fields by name, its description's sentences. */
+function redefined(previous: ToolDefinition, current: ToolDefinition) {
+  const heading = `The tool ${current.name} changed; its calls follow its new definition from now on.`
+  const input = equal(previous.inputSchema, current.inputSchema) ? [] : [inputChanges(previous, current)]
+  if (previous.description === current.description) return [heading, ...input].join(" ")
+  const sentences = diffArrays(previous.description.split(SENTENCES), current.description.split(SENTENCES))
+    .flatMap((change) =>
+      change.added || change.removed ? change.value.map((text) => `${change.added ? "+" : "-"}${text}`) : [],
+    )
+    .join("\n")
+  // Nothing but its line breaks changed, or most of it did: the definition says it shorter.
+  if (sentences.length === 0 || sentences.length >= current.description.length)
+    return [heading, ...input, "Its description is new."].join(" ")
+  return `${[heading, ...input, "In its description:"].join(" ")}\n\`\`\`diff\n${sentences}\n\`\`\``
+}
+
+const SENTENCES = /(?<=[.!?])\s+|\n+/
+
+/** The input fields that came, went or read otherwise now, by name. */
+function inputChanges(previous: ToolDefinition, current: ToolDefinition) {
+  const before = properties(previous)
+  const after = properties(current)
+  const named = (label: string, names: ReadonlyArray<string>) =>
+    names.length === 0 ? [] : [`${label} ${names.map((name) => `\`${name}\``).join(", ")}`]
+  const changes = [
+    ...named("new", Object.keys(after).filter((name) => !(name in before))),
+    ...named("gone", Object.keys(before).filter((name) => !(name in after))),
+    ...named("changed", Object.keys(after).filter((name) => name in before && !equal(before[name], after[name]))),
+  ]
+  return changes.length === 0
+    ? "Its input changed; its fields are the same."
+    : `Its input fields: ${changes.join("; ")}.`
+}
+
+function properties(tool: ToolDefinition): Readonly<Record<string, unknown>> {
+  const found = tool.inputSchema.properties
+  return typeof found === "object" && found !== null ? (found as Record<string, unknown>) : {}
+}
+
+/** What a tool message brings: the definitions that came or changed, and the names that went; none for neither. */
+function placed(told: ReadonlyArray<ToolDefinition>, now: ReadonlyArray<ToolDefinition>): Changes | undefined {
+  const tools = toolChanges(told, now)
+  const add = [...tools.changed.map(({ current }) => current), ...tools.added]
+  const remove = tools.removed.map((tool) => tool.name)
+  return add.length + remove.length === 0 ? undefined : { add, remove }
+}
+
+/** The tools a chat keeps as they are though no longer among its current ones (`Input.moved`, `Input.denied`). */
+function staying(
+  told: ReadonlyArray<ToolDefinition>,
+  now: ReadonlyArray<ToolDefinition>,
+  stays: (name: string) => boolean,
+) {
+  return told.filter((tool) => stays(tool.name) && !now.some((current) => current.name === tool.name))
+}
+
+/**
+ * Whether a step with tool messages in its history failed because of one: the provider refused the request itself.
+ * `fresh`: no step was answered since the newest of them, so nothing says the provider takes it; else the refusal has
+ * to name a tool or a system message.
+ */
+export const toolsRefused = (failure: unknown, fresh: boolean) =>
+  failure instanceof AIError &&
+  failure.reason.http?.status === 400 &&
+  !isContextOverflowFailure(failure) &&
+  (fresh || /tool|role|system/i.test(`${failure.reason.message} ${failure.reason.body ?? ""}`))
 
 /**
  * Each changed tool's description and input fields as the chat was told them, kept in the reminder's metadata for the
  * person's view of it (the workspace's spec `docs/specs/change-notices.md`): its text holds only the new ones, which
- * the view compares them with. The model gets the text alone.
+ * the view compares them with. With `placed`, the definition going along as a tool, the text holds neither, and the new
+ * ones are kept here too (`now`). The model gets the text alone.
  */
-export function earlier(told: ReadonlyArray<ToolDefinition>, now: ReadonlyArray<ToolDefinition>) {
+export function earlier(told: ReadonlyArray<ToolDefinition>, now: ReadonlyArray<ToolDefinition>, placed = false) {
+  const kept = (tool: ToolDefinition) => ({ description: tool.description, fields: Object.keys(properties(tool)) })
   return Object.fromEntries(
-    toolChanges(told, now).changed.map(({ previous }) => [
+    toolChanges(told, now).changed.map(({ previous, current }) => [
       previous.name,
-      {
-        description: previous.description,
-        fields: Object.keys(
-          typeof previous.inputSchema.properties === "object" && previous.inputSchema.properties !== null
-            ? previous.inputSchema.properties
-            : {},
-        ),
-      },
+      { ...kept(previous), ...(placed ? { now: kept(current) } : {}) },
     ]),
   )
 }

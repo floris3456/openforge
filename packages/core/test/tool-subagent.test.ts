@@ -54,6 +54,7 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Permission } from "@opencode/core/permission"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
+import { ToolRefusal } from "@opencode/core/tool/refusal"
 import { Tool } from "@opencode/core/tool"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { initGit } from "./fixture/git"
@@ -214,7 +215,7 @@ const childRunnerModel = SessionRunnerModel.resolved(
     limit: { context: 200_000, output: 32_000 },
   },
 )
-const completionLLM = TestLLM.testLayer({ fallback: TestLLM.text(childText, "completion") })
+const completionLLM = TestLLM.testLayer({ fallback: TestLLM.text(`[parent: done] ${childText}`, "completion") })
 const completionIt = testEffect(
   Layer.merge(
     completionLLM,
@@ -388,13 +389,14 @@ describe("SubagentTool", () => {
           expect(messages).toEqual([
             expect.objectContaining({
               id: marker.notificationID,
-              description: "background review",
+              description: "background review · done",
               text: `<background-result kind="subagent" sessionID="${outputSessionID(result.metadata)}" state="completed" description="background review">\n${childText}\n</background-result>`,
               metadata: {
                 source: "subagent",
                 childID: outputSessionID(result.metadata),
                 agent: "reviewer",
                 state: "completed",
+                reply: "done",
               },
             }),
           ])
@@ -494,8 +496,8 @@ describe("SubagentTool", () => {
             "waits for the child's final answer",
             "background: true",
             '<background-result kind=\\"subagent\\">',
-            "finishes, fails or asks for you",
-            "quiet notes",
+            "a reply marked for you (done, blocked, a decision or a question)",
+            "its other replies stay in its own chat",
             "Don't sleep or poll",
             "joins its run",
             "most likely means a model",
@@ -536,10 +538,44 @@ describe("SubagentTool", () => {
               type: "tool.execution",
               // openforge: the helper is told what to do; the setting is the owner's (workspace task yw7ks4m68tt9).
               message:
-                "Subagent depth limit reached (1): a subagent can't start its own subagents here. Do this work yourself, or tell your lead what needs another helper.",
+                "Subagent depth limit reached (1): a subagent can't start its own subagents here, as the top chat's agent build sets no `subagents.depth`, so the default, 1, counts. Do this work yourself, or tell your lead what needs another helper.",
             },
           })
           expect((yield* sessions.list({ parentID: parent.id })).data).toHaveLength(0)
+        }),
+      ),
+    ),
+  )
+
+  // openforge: a refusal by design is marked apart from a failure, so that CLIProxyPacer's health sweep doesn't count
+  // it as one (workspace task 1mksecrpzhkv).
+  it.live("marks the depth limit's refusal as refused, not as a failure", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const root = yield* sessions.create({ location })
+          const parent = yield* sessions.create({ parentID: root.id, title: "parent" })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const failure = yield* registry.snapshot(undefined).pipe(
+            Effect.flatMap((tools) =>
+              tools.execute({
+                sessionID: parent.id,
+                ...toolIdentity,
+                call: {
+                  type: "tool-call",
+                  id: "call-refused-subagent",
+                  name: SubagentTool.name,
+                  input: { agent: "reviewer", description: "nested", prompt: "should be refused" },
+                },
+              }),
+            ),
+            Effect.flip,
+          )
+          expect(ToolRefusal.of(failure.metadata)).toBe("depth limit")
         }),
       ),
     ),
@@ -632,10 +668,101 @@ describe("SubagentTool", () => {
             error: {
               type: "tool.execution",
               message:
-                "Subagent depth limit reached (2): a subagent can't start its own subagents here. Do this work yourself, or tell your lead what needs another helper.",
+                "Subagent depth limit reached (2): a subagent can't start its own subagents here, as the top chat's agent planner sets `subagents.depth` to 2. Do this work yourself, or tell your lead what needs another helper.",
             },
           })
           expect((yield* sessions.list({ parentID: worker })).data).toHaveLength(0)
+        }),
+      ),
+    ),
+  )
+
+  // On 23 Dec 2026 a top chat went from a planner at depth 2 to an agent without a depth, and its leads could no longer
+  // write to the workers they had.
+  it.live("a follow-up to a worker passes whatever depth the top chat's agent has, as it adds no level", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const top = yield* sessions.create({ location, model: parentModel })
+          const lead = yield* sessions.create({ parentID: top.id, title: "lead", agent: Agent.ID.make("lead") })
+          const worker = yield* sessions.create({ parentID: lead.id, title: "worker", agent: Agent.ID.make("worker") })
+          yield* withSubagent(location)
+          yield* withTree(location, {})
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+          const call = (id: string, input: object) =>
+            executeTool(registry, {
+              sessionID: lead.id,
+              ...toolIdentity,
+              call: { type: "tool-call", id, name: SubagentTool.name, input },
+            })
+          expect(
+            yield* call("call-follow-up", {
+              background: true,
+              agent: "worker",
+              description: "worker",
+              prompt: "go on",
+              sessionID: worker.id,
+            }),
+          ).toMatchObject({ status: "completed", output: { sessionID: worker.id, status: "running" } })
+          // Another worker would be a new child at that level.
+          expect(
+            yield* call("call-new-worker", { agent: "worker", description: "another", prompt: "should fail" }),
+          ).toMatchObject({
+            status: "error",
+            error: { message: expect.stringMatching(/^Subagent depth limit reached/) },
+          })
+          expect((yield* sessions.list({ parentID: lead.id })).data).toHaveLength(1)
+        }),
+      ),
+    ),
+  )
+
+  it.live("a top chat switched to an agent of a lower depth keeps the levels it had, by today's settings", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const top = yield* sessions.create({ location, agent: Agent.ID.make("planner"), model: parentModel })
+          const lead = yield* sessions.create({ parentID: top.id, title: "lead", agent: Agent.ID.make("lead") })
+          yield* withSubagent(location)
+          yield* withTree(location, { planner: { depth: 2 } })
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+          const start = (sessionID: Session.ID, id: string) =>
+            executeTool(registry, {
+              sessionID,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id,
+                name: SubagentTool.name,
+                input: { background: true, agent: "worker", description: "worker", prompt: "build it" },
+              },
+            })
+          // Twice, as on 23 Dec: the planner is no longer the agent before this one.
+          yield* sessions.switchAgent({ sessionID: top.id, agent: Agent.ID.make("build") })
+          yield* sessions.switchAgent({ sessionID: top.id, agent: Agent.ID.make("plan") })
+
+          const started = yield* start(lead.id, "call-after-switch")
+          expect(started).toMatchObject({ status: "completed", output: { status: "running" } })
+          expect(yield* start(outputSessionID(started.metadata), "call-too-deep")).toMatchObject({
+            status: "error",
+            error: {
+              message:
+                "Subagent depth limit reached (2): a subagent can't start its own subagents here, as the top chat's earlier agent planner sets `subagents.depth` to 2. Do this work yourself, or tell your lead what needs another helper.",
+            },
+          })
+
+          // A limit lowered in the config counts for a tree at work too.
+          yield* withTree(location, { planner: { depth: 1 } })
+          expect(yield* start(lead.id, "call-lowered")).toMatchObject({
+            status: "error",
+            error: { message: expect.stringMatching(/^Subagent depth limit reached \(1\):/) },
+          })
         }),
       ),
     ),
@@ -1090,7 +1217,7 @@ describe("SubagentTool", () => {
             metadata: { sessionID: child.id, status: "running" },
           })
           expect((yield* sessions.inbox(child.id)).find((message) => message.type === "user")?.payload.text).toBe(
-            "continue while running",
+            "continue while running\n\nThis came while you were working. Answer what it asks, then go on with your task, unless it tells you to stop.",
           )
           expect((yield* jobs.get(child.id))?.status).toBe("running")
           yield* jobs.cancel(child.id)
@@ -1370,7 +1497,7 @@ describe("SubagentTool", () => {
             `<background-result kind="subagent" sessionID="${childID}" state="completed"`,
           )
           expect(admission?.data.item.payload).toMatchObject({
-            description: "background review",
+            description: "background review · done",
             metadata: {
               source: "subagent",
               childID,
@@ -1965,19 +2092,24 @@ const reportingFixture = () =>
 // openforge (the workspace's task apwm0ahjafbz): a refused start says why and which subagents the caller may start.
 describe("SubagentTool refusals", () => {
   /** The caller's rules: every subagent denied but those it names. */
-  const only = (location: Location.Ref, allowed: ReadonlyArray<string>) =>
+  const only = (location: Location.Ref, allowed: ReadonlyArray<string>, message?: string) =>
     Effect.gen(function* () {
       const locations = yield* LocationServiceMap.Service
       yield* Agent.Service.use((agents) =>
         agents.transform((editor) =>
           editor.update(toolIdentity.agent, (agent) => {
-            agent.permissions.push({ action: "subagent", resource: "*", effect: "deny" })
+            agent.permissions.push({
+              action: "subagent",
+              resource: "*",
+              effect: "deny",
+              ...(message === undefined ? {} : { message }),
+            })
             for (const id of allowed) agent.permissions.push({ action: "subagent", resource: id, effect: "allow" })
           }),
         ),
       ).pipe(Effect.provide(locations.get(location)))
     })
-  const start = (agent: string, allowed: ReadonlyArray<string>) =>
+  const start = (agent: string, allowed: ReadonlyArray<string>, message?: string) =>
     tmpdirScoped().pipe(
       Effect.flatMap((dir) =>
         Effect.gen(function* () {
@@ -1985,7 +2117,7 @@ describe("SubagentTool refusals", () => {
             location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
           })
           yield* withSubagent(parent.location)
-          yield* only(parent.location, allowed)
+          yield* only(parent.location, allowed, message)
           const locations = yield* LocationServiceMap.Service
           const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
           return yield* executeTool(registry, {
@@ -2020,6 +2152,10 @@ describe("SubagentTool refusals", () => {
             "Permission denied: subagent `fallback`. The rule `subagent *: deny` refuses it. You may start no subagent: do this work yourself.",
         },
       })
+      // The rule's own message comes last (workspace spec `docs/specs/rule-messages.md`).
+      expect((yield* start("fallback", ["reviewer"], "Reviews only.")).error?.message).toBe(
+        "Permission denied: subagent `fallback`. The rule `subagent *: deny` refuses it. You may start: reviewer. Reviews only.",
+      )
     }),
   )
 
@@ -2160,7 +2296,8 @@ describe("SubagentTool caps", () => {
       // One ends: once its run is over a place frees, and the wake waiting, the newer, runs with it.
       working.delete(fixture.children[0]!.id)
       yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: fixture.children[0]!.id })
-      yield* poll("the wake waiting run", () => told.length === 3)
+      // Until it has woken: the admission is told first, and its news is written and the chat woken after.
+      yield* poll("the wake waiting run", () => told.length === 3 && woken.includes(idle.id))
       expect(told[2]).toEqual(["second", true])
       expect(woken).toContain(idle.id)
       expect((yield* fixture.sessions.inbox(idle.id)).map((item) => String(item.id))).toEqual([
@@ -2306,7 +2443,7 @@ describe("SubagentTool reporting", () => {
     Effect.gen(function* () {
       const fixture = yield* reportingFixture()
       const llm = yield* TestLLM.Test
-      yield* llm.push(TestLLM.text("first answer", "first"))
+      yield* llm.push(TestLLM.text("[parent: done] first answer", "first"))
 
       const first = yield* fixture.call("call-first")
       const childID = outputSessionID(first.metadata)

@@ -150,8 +150,5 @@ export function useWindowTabActivity(): Accessor<WindowTabActivity> {
 
 // Like the TUI, work waiting in the inbox counts as busy; parked synthetic context does not.
 export function sessionBusy(data: ServerData, sessionId: string) {
-  return (
-    data.session.status(sessionId) === "running" ||
-    data.session.pending.list(sessionId).some((item) => item.type !== "synthetic")
-  )
+  return data.session.status(sessionId) === "running" || data.session.pending.busy(sessionId)
 }

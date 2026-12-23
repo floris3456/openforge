@@ -1,7 +1,7 @@
 import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
 import { eq } from "drizzle-orm"
-import { Effect, Fiber, Layer, Stream } from "effect"
+import { Effect, Fiber, Layer, PlatformError, Stream } from "effect"
 import type { ChildProcess } from "effect/process"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Agent } from "@opencode/core/agent"
@@ -10,6 +10,7 @@ import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
 import { Environments } from "@opencode/core/environment/environments"
 import { Environment } from "@opencode/core/environment/index"
+import { EnvironmentPath } from "@opencode/core/environment/path"
 import { FileAccess } from "@opencode/core/file-access"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
@@ -20,6 +21,7 @@ import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { Job } from "@opencode/core/job"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { Machine } from "@opencode/core/machine/index"
 import { Machines } from "@opencode/core/machine/machines"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { Permission } from "@opencode/core/permission"
@@ -40,11 +42,13 @@ import { SessionInstructions } from "@opencode/core/session/instructions"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionTable } from "@opencode/core/session/sql"
+import { toSessionError } from "@opencode/core/session/to-session-error"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Skill } from "@opencode/core/skill"
 import { Tool } from "@opencode/core/tool"
 import { ToolOutput } from "@opencode/core/tool-output"
+import { Workspace } from "@opencode/core/workspace"
 import { ReadTool } from "@opencode/core/tool/plugin/read"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { WriteTool } from "@opencode/core/tool/plugin/write"
@@ -215,6 +219,70 @@ describe("the mark on results inside", () => {
         Effect.flip,
       )
       expect(other.message).toBe("[devbox]\nnope")
+    }),
+  )
+
+  // 22 Dec 2026: the mark kept the failure's cause, and what the agent reads was taken from the cause again. So these
+  // tests read what the runner gives the agent (`toSessionError`), not the marked error's own message.
+  const machine = Environment.ID.make("devbox")
+  const since = new Date(2026, 11, 20, 17, 40).getTime()
+  const unreachable = new MachineCommand.Unreachable({ machine, since, reason: "ssh: connection refused" })
+  const kinds = {
+    "a link that is down": unreachable,
+    "a command not sent": new Machine.NotSent({ machine, offline: { _tag: "Disconnected" } }),
+    "a machine not paired": new Machine.NotSent({ machine, offline: { _tag: "Unpaired" } }),
+    "a connection lost midway": new Machine.Unknown({ machine }),
+    "a process lost": new Machine.ProcessLost({ machine, reason: { _tag: "Restarted" } }),
+    "a machine removed": new Machines.NotFound({ machine }),
+    "a workspace that is gone": new Workspace.NotFound({ workspaceID: Workspace.ID.create() }),
+    "a path that isn't absolute": new EnvironmentPath.NotAbsolute({ machine }),
+    "this computer, closed": new EnvironmentPath.ServerClosed({ machine: "devbox", kind: "local" }),
+    "code that isn't here": new EnvironmentPath.NotHere({ place: "devbox:/work/app" }),
+    "a request the worker refused": new Machine.PeerFailed({ machine, reason: "no space left" }),
+  }
+  const wrapped = (cause: Error) => ({
+    "": cause,
+    " under a file's failure": new Environment.Failed({ path: "x", cause }),
+    " under a command's failure": new AppProcess.AppProcessError({ command: "true", cause }),
+    " under a platform's failure": PlatformError.systemError({
+      _tag: "Unknown",
+      module: "Machine",
+      method: "spawn",
+      cause,
+    }),
+  })
+  const read = (place: SessionPlace.Current | undefined, error: unknown) =>
+    SessionPlace.mark(place)(
+      Effect.fail(new ToolSchema.Error({ message: "Unable to do it", error, metadata: { exit: 1 } })),
+    ).pipe(
+      Effect.flip,
+      Effect.map((failed) => ({ ...toSessionError(failed), metadata: failed.metadata })),
+    )
+
+  for (const [kind, cause] of Object.entries(kinds))
+    for (const [how, error] of Object.entries(wrapped(cause)))
+      state.effect(`the agent reads the mark on ${kind}${how}, and the plain text at home`, () =>
+        Effect.gen(function* () {
+          const home = yield* read(undefined, error)
+          // A machine's own words, but for a refused request, which a wrapper words in its own way.
+          if (kind !== "a request the worker refused") expect(home.message).toBe(cause.message)
+          expect(home.message).not.toContain("[devbox]")
+          expect(home.metadata).toEqual({ exit: 1 })
+          expect(yield* read(inside, error)).toEqual({
+            type: "tool.execution",
+            message: `[devbox]\n${home.message}${cause === unreachable ? " Nothing ran. Leave to keep working at home." : ""}`,
+            metadata: { exit: 1, place: "devbox" },
+          })
+        }),
+      )
+
+  state.effect("a refusal by the rules or by the person keeps its kind and its words inside", () =>
+    Effect.gen(function* () {
+      for (const error of [
+        new Permission.BlockedError({ rules: [], permission: "shell", resources: ["ls"] }),
+        new Permission.CorrectedError({ feedback: "Use another one" }),
+      ])
+        expect(yield* read(inside, error)).toEqual(yield* read(undefined, error))
     }),
   )
 })

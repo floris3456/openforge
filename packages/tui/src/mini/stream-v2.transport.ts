@@ -1508,6 +1508,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       await Promise.all([...catalogRefreshes.values()].flatMap((refreshes) => [...refreshes]))
   }
 
+  let unresolved: string | undefined
   const connect = async () => {
     while (!controller.signal.aborted && !input.footer.isClosed) {
       const client = sdk
@@ -1569,10 +1570,15 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
           const next = await input.reconnect(controller.signal)
           if (controller.signal.aborted || input.footer.isClosed) return
           sdk = next
+          unresolved = undefined
           input.onClient?.(next)
         } catch (resolveError) {
           if (controller.signal.aborted || input.footer.isClosed) return
-          input.trace?.write("recv.reresolve", { error: formatUnknownError(resolveError) })
+          const text = formatUnknownError(resolveError)
+          input.trace?.write("recv.reresolve", { error: text })
+          // openforge: said once, not at every try: why no service runs, and what the person can do about it.
+          if (text !== unresolved) write([{ kind: "error", source: "system", text, phase: "start" }])
+          unresolved = text
         }
       }
       await wait(250, controller.signal)
@@ -1769,6 +1775,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
     const attachments = await prepareAttachments(next, command ? "command" : "prompt", input.readTextFile)
     const agents = promptAgents(next)
     const skills = promptSkills(next)
+    const sender = next.prompt.typed ? ("person" as const) : undefined
     if (!command) {
       input.trace?.write("send.prompt", { sessionID: input.sessionID, messageID, delivery })
       return client.session.prompt(
@@ -1780,6 +1787,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
           agents: agents.length ? agents : undefined,
           skills: skills.length ? skills : undefined,
           delivery,
+          sender,
         },
         { signal: next.signal },
       )
@@ -1796,6 +1804,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
         agents: agents.length ? agents : undefined,
         skills: skills.length ? skills : undefined,
         delivery,
+        sender,
       },
       { signal: next.signal },
     )

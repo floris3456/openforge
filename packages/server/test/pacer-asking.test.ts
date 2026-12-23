@@ -108,9 +108,21 @@ const service = Effect.fnUntraced(function* (origin: string) {
   return { call, session }
 })
 
-/** The headers CPP reads the asking project from, as they reached it. */
+/**
+ * The headers CPP reads the asking project from, as they reached it; the install's id, which every call carries
+ * whatever asks (`installed` checks it), apart.
+ */
 const named = (one: Seen | undefined) =>
-  Object.fromEntries(Object.entries(one?.headers ?? {}).filter(([name]) => name.startsWith("x-pacer-")))
+  Object.fromEntries(
+    Object.entries(one?.headers ?? {}).filter(([name]) => name.startsWith("x-pacer-") && name !== "x-pacer-install"),
+  )
+
+/** Every call carries one install id, the same on each. */
+const installed = (seen: ReadonlyArray<Seen>) => {
+  const ids = new Set(seen.map((one) => one.headers["x-pacer-install"]))
+  expect(ids.size).toBe(1)
+  expect([...ids][0]).toBeTruthy()
+}
 
 const read = (from: Record<string, string>) =>
   `${BASE}/projects/theorysnap/tasks?${new URLSearchParams({ state: "all", format: "text", ...from })}`
@@ -163,6 +175,7 @@ it.live("a terminal's call carries its folder's project, without a chat", () =>
       ["GET", "/pacer/v1/inspect/projects/theorysnap/tasks?state=all&format=text", undefined, project],
       ["POST", "/pacer/v1/inspect/projects/theorysnap/tasks", task, project],
     ])
+    installed(stand.seen)
   }).pipe(Effect.scoped),
 )
 
@@ -178,6 +191,7 @@ it.live("a call from a folder that is no project, or none, carries no project", 
       expect((yield* svc.call("POST", `${BASE}/projects/theorysnap/tasks`, { ...task, ...from })).status).toBe(200)
     }
     expect(stand.seen).toHaveLength(6)
+    installed(stand.seen)
     for (const one of stand.seen) {
       expect(named(one)).toEqual({})
       expect(one.path).not.toContain("directory")

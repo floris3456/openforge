@@ -79,7 +79,7 @@ export function Home() {
     if (!local.agent.current() || !local.model.current()) return
     if (r.current.text !== text) return
     sent = true
-    r.submit()
+    r.submit({ typed: false })
   })
 
   return (

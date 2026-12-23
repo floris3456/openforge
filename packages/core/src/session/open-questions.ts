@@ -11,6 +11,7 @@ import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
+import { SessionSender } from "./sender.js"
 import { SessionStore } from "./store.js"
 import { SessionSynthetic } from "./synthetic.js"
 
@@ -208,8 +209,14 @@ export function waiting(arrived: ReadonlyArray<string>) {
 function finished(item: SessionInbox.Item | SessionInbox.Info) {
   if (item.type !== "synthetic") return undefined
   const metadata = item.payload.metadata
-  const what = short(item.payload.description ?? "")
-  if (metadata?.source === "subagent") return `the report of subagent "${what}"`
+  const description = item.payload.description ?? ""
+  const what = short(description)
+  // openforge: a headed report's line ends with its header (`SubagentReply.description`); the subagent is its title.
+  const header = ` · ${String(metadata?.reply)}`
+  // openforge: an idle subagent's silent note waits for the chat's next request; it ends no wait.
+  if (metadata?.source === "subagent" && metadata.silent === true) return undefined
+  if (metadata?.source === "subagent")
+    return `the report of subagent "${short(description.endsWith(header) ? description.slice(0, -header.length) : description)}"`
   // A command the chat backgrounded has a job; a `!` command the person ran has none.
   if (metadata?.source === "shell" && metadata.jobID !== undefined) return `the result of background command "${what}"`
   return undefined
@@ -227,7 +234,7 @@ function answeredMessage(form: Form.Info, answer: Form.Answer) {
       asked.length === 1
         ? `Answer to "${short(asked[0]!.text)}": ${value(answer[asked[0]!.key])}`
         : `Answers to ${asked.length} questions`,
-    metadata: { source: "question", state: "answered", formID: form.id },
+    metadata: { source: "question", state: "answered", formID: form.id, ...SessionSender.mark("unknown") },
   }
 }
 
@@ -237,7 +244,7 @@ function dismissedMessage(form: Form.Info) {
     text: `The person dismissed your ${asked.length === 1 ? "question" : "questions"} ${quoted(asked)}.`,
     description:
       asked.length === 1 ? `Question "${short(asked[0]!.text)}" dismissed` : `${asked.length} questions dismissed`,
-    metadata: { source: "question", state: "dismissed", formID: form.id },
+    metadata: { source: "question", state: "dismissed", formID: form.id, ...SessionSender.mark("unknown") },
   }
 }
 

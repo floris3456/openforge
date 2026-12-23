@@ -5,18 +5,30 @@ import { ServerConnection } from "../../../services/server-connection"
 import { waitForPlugins } from "../../../services/plugin-startup"
 import { here } from "../../../util/here"
 
-export const location = { directory: here() }
+export type Location = { readonly directory: string }
 
 export const createClient = Effect.fn("cli.auth.client")(function* (input: ServerConnection.Args = {}) {
   const server = yield* ServerConnection.resolve(input)
   return OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) })
 })
 
+/** The client, and the folder the command runs in as its server names it. */
+export const connect = Effect.fn("cli.auth.connect")(function* () {
+  const server = yield* ServerConnection.resolve()
+  return {
+    client: OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) }),
+    location: { directory: yield* here(server) } satisfies Location,
+  }
+})
+
 export function request<A>(run: (signal: AbortSignal) => Promise<A>) {
   return Effect.tryPromise({ try: run, catch: (cause) => cause })
 }
 
-export const loadIntegrations = Effect.fn("cli.auth.integrations")(function* (client: OpenCodeClient) {
+export const loadIntegrations = Effect.fn("cli.auth.integrations")(function* (
+  client: OpenCodeClient,
+  location: Location,
+) {
   yield* waitForPlugins(client, location.directory)
   return yield* request((signal) => client.integration.list({ location }, { signal })).pipe(
     Effect.map((response) =>

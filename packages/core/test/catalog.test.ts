@@ -8,6 +8,7 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Bus } from "@opencode/core/bus"
 import { Location } from "@opencode/core/location"
+import { Flag } from "@opencode/core/flag"
 import { Model } from "@opencode/core/model"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { Provider } from "@opencode/core/provider"
@@ -31,6 +32,8 @@ const modelLayer = AppNodeBuilder.build(
   [Location.node.replace(locationLayer)],
 )
 const it = testEffect(modelLayer)
+// openforge: a home whose free models are on (the `free_models` flag; off by default).
+const free = testEffect(modelLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "free_models"))))
 
 describe("Provider and Model", () => {
   ;["variant", "empty-key", "metadata", "aisdk"].forEach((path) =>
@@ -541,7 +544,7 @@ describe("Provider and Model", () => {
     }),
   )
 
-  it.effect("defaults to big-pickle when only free OpenCode models are available", () =>
+  free.effect("defaults to big-pickle when only free OpenCode models are available", () =>
     Effect.gen(function* () {
       const providers = yield* Provider.Service
       const models = yield* Model.Service

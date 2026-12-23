@@ -3,7 +3,7 @@ import type { OpenCodeEvent, SessionInfo } from "@opencode/client"
 import { SESSION_SIDEBAR_WIDTH } from "../src/ui/layout"
 import { createAppFixture } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
-import { within } from "./fixture/wait"
+import { within, words } from "./fixture/wait"
 
 // Workspace spec `docs/specs/enter-remote-folder.md`, section 8: while a chat is inside a folder on a machine, the
 // prompt bar names the folder and the sidebar adds two lines (the machine with the folder's project, and the folder),
@@ -112,6 +112,17 @@ async function window(input: {
       // The commands of the folder the chat is inside, read from its Location on the machine, and the home's.
       const at = url.searchParams.get("location[directory]") ?? directory
       const location = { directory: at, project: { id: "proj_test", directory: at, canonical: at } }
+      if (url.pathname === "/api/fs/list" && at !== directory && input.down !== undefined)
+        return json(
+          {
+            _tag: "LocationUnavailableError",
+            location: { directory: at },
+            message: "devbox can't be reached (ssh: connection refused).",
+            reason: "ssh: connection refused",
+            machine: "devbox",
+          },
+          { status: 503 },
+        )
       if (url.pathname === "/api/command")
         return json({
           location,
@@ -144,7 +155,7 @@ async function window(input: {
           ],
         })
       if (/^\/api\/experimental\/session\/ses_place\/(enter|leave)$/.test(url.pathname)) {
-        input.posted?.push({ path: url.pathname, body: await request.text() })
+        input.posted?.push({ path: url.pathname + url.search, body: await request.text() })
         return url.pathname.endsWith("/leave")
           ? new Response(null, { status: 204 })
           : json({ data: { inside: INSIDE, place: "devbox:/root/projects/app", content: "Entered" } })
@@ -212,6 +223,9 @@ describe("a chat inside a folder on a machine", () => {
     await using setup = await window({ width: 127, height: 48, inside: INSIDE, down: since })
     await shows(setup, (frame) => frame.includes(`unreachable since ${clock(since)}`))
     expect(sidebar(setup, 127)).toContain(`⇄ devbox · App · down since ${clock(since)}`)
+    // Over the prompt: why, and what he can do.
+    expect(words(setup)).toContain("devbox can't be reached: ssh: connection refused")
+    expect(words(setup)).toContain("Trying again by itself · enter tries now")
   })
 
   test("at home shows nothing of it, and shows it once the chat enters", async () => {
@@ -247,7 +261,7 @@ describe("the person's /enter and /leave", () => {
     )
     expect(posted[0]).toEqual({
       path: "/api/experimental/session/ses_place/enter",
-      body: JSON.stringify({ folder: "devbox:/root/other" }),
+      body: JSON.stringify({ folder: "devbox:/root/other", sender: "person" }),
     })
     setup.mockInput.typeText("/leave")
     await setup.waitForVisualIdle({ quietFrames: 2 })
@@ -257,7 +271,7 @@ describe("the person's /enter and /leave", () => {
       10_000,
       () => `no leave was sent:\n${setup.captureCharFrame()}`,
     )
-    expect(posted[1]!.path).toBe("/api/experimental/session/ses_place/leave")
+    expect(posted[1]!.path).toBe("/api/experimental/session/ses_place/leave?sender=person")
   })
 
   test("inside, the slash list offers the folder's commands and runs them; at home the home's", async () => {

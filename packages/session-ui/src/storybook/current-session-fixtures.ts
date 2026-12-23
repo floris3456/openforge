@@ -994,7 +994,7 @@ export const changeNoticesDocument = document([
   {
     id: "msg_change_notice_prompt",
     type: "synthetic",
-    description: "What changed in the chat's prompt, from its next cold point",
+    description: "What changed in the chat's prompt",
     text: [
       CHANGE_NOTICE_HEADER,
       "",

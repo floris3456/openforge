@@ -9,7 +9,6 @@ import {
   LanguageModel,
   type LLM,
   type LLMRequest,
-  type Media,
   type MediaPart,
   Message,
   SystemPart,
@@ -29,6 +28,7 @@ import type {
   SessionTitle,
 } from "@opencode/plugin/effect/session"
 import type { Agent } from "@opencode/schema/agent"
+import type { SessionInbox } from "@opencode/schema/session-inbox"
 import type { Model } from "@opencode/schema/model"
 import type { Content } from "@opencode/schema/tool"
 import { Cause, Context, Effect, Layer, Option, Result, Stream } from "effect"
@@ -38,15 +38,18 @@ import { App } from "../app.js"
 import { Database } from "../database/database.js"
 import { ImageBank } from "../image/bank.js"
 import { ImageBudget } from "../image/budget.js"
+import { ImageCut } from "../image/cut.js"
 import { ImageFit } from "../image/fit.js"
 import { PacerHeaders } from "../pacer/headers.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerEnv } from "../pacer/env.js"
 import { PacerWhere } from "../pacer/where.js"
+import { PacerInstall } from "../pacer/install.js"
 import { PacerOffer } from "../pacer/offer.js"
 import type { PacerPins } from "../pacer/pins.js"
 import { PacerProject } from "../pacer/project.js"
 import { PacerTools } from "../pacer/tools.js"
+import { SubagentProject } from "./execution/subagent-project.js"
 import { Instructions } from "../instructions/index.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
@@ -60,13 +63,9 @@ import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionSystemPrompt } from "./system-prompt.js"
 import { SessionThinkingBudget } from "./thinking-budget.js"
-import { quietOpenings, systemReminder, toLLMMessages } from "./runner/to-llm-message.js"
+import { systemReminder, toLLMMessages } from "./runner/to-llm-message.js"
 import type { SessionMessage } from "./message.js"
 
-const IMAGE_BYTES_TRIGGER = 25 * 1024 * 1024 // 25 MiB
-const IMAGE_BYTES_TARGET = 15 * 1024 * 1024 // 15 MiB
-const IMAGE_REMOVED =
-  "[This image was removed to reduce the request size and is no longer visible. Do not make claims about its contents from memory. If needed, retrieve it again with an available tool or ask the user to attach it again.]"
 // Used when the catalog has no output limit for the model.
 const OUTPUT_TOKEN_FALLBACK = 32_000
 // No reply needs more, however much the model allows.
@@ -94,11 +93,21 @@ export interface Prepared<Event = SessionRequest> {
   readonly responded?: () => number | undefined
   /** When this request reached the model (Unix ms): sent, plus the proxy's own wait it reports; on routes that tell. */
   readonly reached?: () => number | undefined
+  /** openforge: has the caller told as this request goes, with when (Unix ms), on routes that tell. */
+  readonly sending?: (tell: (at: number) => Effect.Effect<void>) => void
   /**
    * The provider refused this prompt itself (`PacerAnswers.refused`): the chat's recorded start goes, so that its next
    * step records the start as it is then (`SessionPromptStart`).
    */
   readonly refused?: Effect.Effect<void>
+  /**
+   * openforge: whether the step failed because the provider refused a tool message in its history (`SessionPromptStart`).
+   * The chat's recorded start then goes, so that the step sent again records one with the tools in it. Absent for a
+   * request without such a message.
+   */
+  readonly toolsRefused?: (failure: unknown) => Effect.Effect<boolean>
+  /** openforge: the chat keeps its start, and its pictures no longer fit a request without cutting one it was sent. */
+  readonly crowded?: boolean
   /** Runs a tool call against the tools this request advertised. */
   readonly executeTool: (
     input: Parameters<Tool.Snapshot["execute"]>[0],
@@ -139,6 +148,8 @@ export interface Input {
    * thinking budget that no longer fits is fitted to.
    */
   readonly threshold?: number
+  /** openforge: who sent the message that started the turn (`SessionSender`), which a step tells CPP. */
+  readonly sender?: SessionInbox.Sender
   /** Whether the chat compacts automatically, which a step tells a proxy that asks for compactions. */
   readonly autoCompaction?: boolean
   /** openforge: the model's entry when the chat gets optimized images (`ImageBank`). */
@@ -164,9 +175,10 @@ export const baseTranscript = (input: {
   readonly tools: Tool.Snapshot
   readonly initial: ReadonlyArray<Instructions.Rendered>
   readonly messages: ReadonlyArray<SessionMessage.Info>
+  /** openforge: the request carries the reasoning of other models of the maker (`SessionPromptStart.Point.shares`). */
+  readonly shares?: boolean
 }) => {
   const providerMetadataKey = input.model.model.route.providerMetadataKey ?? input.model.model.provider
-  const openings = quietOpenings(input.messages)
   const start = input.agent.system
     ? input.agent.system
     : SessionSystemPrompt.make(input.tools.definitions.map((tool) => tool.name))
@@ -183,7 +195,7 @@ export const baseTranscript = (input: {
     ].filter((part) => part.text.length > 0),
     // Hooks read each stored message's metadata on the messages built from it; `prepare` strips it before the request.
     messages: input.messages.flatMap((message) =>
-      toLLMMessages([message], input.model.ref, providerMetadataKey, openings).map(
+      toLLMMessages([message], input.model.ref, providerMetadataKey, input.shares).map(
         (item): SessionRequestMessage =>
           message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
       ),
@@ -220,11 +232,6 @@ const unsupportedMedia = (
 
 // The inline budget counts base64 characters, which are ASCII, so a string's length is its size without scanning it.
 // Remote and provider-referenced media carry no local payload and never count toward the inline budget.
-const mediaBytes = (media: Media.Asset) => {
-  if (media.source.type === "base64") return media.source.data.length
-  if (media.source.type === "bytes") return Math.ceil(media.source.data.byteLength / 3) * 4
-  return 0
-}
 
 /** Replaces media with the returned text; messages without replacements are returned unchanged. */
 const replaceMedia = (
@@ -232,7 +239,11 @@ const replaceMedia = (
   replace: (media: { mime: string; name: string | undefined; bytes: () => number }) => string | undefined,
 ) => {
   const media = (part: MediaPart) => {
-    const text = replace({ mime: part.media.mediaType, name: part.filename, bytes: () => mediaBytes(part.media) })
+    const text = replace({
+      mime: part.media.mediaType,
+      name: part.filename,
+      bytes: () => ImageCut.mediaBytes(part.media),
+    })
     return text === undefined ? part : Message.text(text)
   }
   const toolResult = (part: ToolResultPart) => {
@@ -277,35 +288,16 @@ export const unsupportedParts = (
   provider?: string,
 ) => replaceMedia(messages, (media) => unsupportedMedia(media.mime, media.name, capabilities, provider))
 
-export const boundImages = (messages: LLMRequest["messages"]) => {
-  const isImage = (mime: string) => mime.toLowerCase().startsWith("image/")
-  const sizes = messages.flatMap((message) =>
-    message.content.flatMap((part) => {
-      if (part.type === "media") return isImage(part.media.mediaType) ? [mediaBytes(part.media)] : []
-      if (part.type !== "tool-result" || part.result.type !== "content") return []
-      return part.result.value.flatMap((item: Content) =>
-        item.type === "file" && isImage(item.mime) ? [item.uri.length] : [],
-      )
-    }),
-  )
-  // Replay the images in order, dropping the oldest down to the target whenever the kept payload passes the trigger.
-  // A new image then moves the cut only every (trigger - target) bytes instead of on every request, so the replaced
-  // prefix, and with it the provider's prompt cache, stays the same between cuts.
-  let cut = 0
-  let kept = 0
-  for (const size of sizes) {
-    kept += size
-    if (kept <= IMAGE_BYTES_TRIGGER) continue
-    while (kept > IMAGE_BYTES_TARGET) kept -= sizes[cut++]!
-  }
-  if (cut === 0) return messages
-
+/** The messages with the `count` oldest pictures replaced by the note that says so (`ImageCut`). */
+export const cutImages = (messages: LLMRequest["messages"], count: number) => {
+  if (count === 0) return messages
   let index = 0
-  return replaceMedia(messages, (media) => {
-    if (!isImage(media.mime)) return
-    return index++ < cut ? IMAGE_REMOVED : undefined
-  })
+  return replaceMedia(messages, (media) => (ImageCut.isImage(media.mime) ? ImageCut.note(index++, count) : undefined))
 }
+
+/** As a request without a kept cut sends `messages`: their pictures replayed as they came (`ImageCut.cut`). */
+export const boundStateless = (messages: LLMRequest["messages"], limits: ImageCut.Limits) =>
+  cutImages(messages, ImageCut.cut(ImageCut.sizes(messages), undefined, limits))
 
 type Definitions = PluginHooks.Domains["session"]["context"]["tools"]
 
@@ -381,9 +373,17 @@ export const layer = Layer.effect(
     const app = yield* App.Service
     const pacerTools = yield* PacerTools.Service
     const pacerProject = yield* PacerProject.Service
+    // openforge: a chat whose list holds the board's task tool works in a project (`SubagentProject`).
+    const subagentProject = yield* Effect.serviceOption(SubagentProject.Service)
+    if (Option.isSome(subagentProject))
+      yield* subagentProject.value.register({
+        holds: (sessionID) => pacerTools.holds(sessionID, "task") === true,
+        recalls: (sessionID) => pacerTools.holds(sessionID, "recall") === true,
+      })
     const database = yield* Effect.serviceOption(Database.Service)
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
     const where = yield* Effect.serviceOption(PacerWhere.Service)
+    const install = yield* Effect.serviceOption(PacerInstall.Service)
     const env = yield* Effect.serviceOption(PacerEnv.Service)
     // openforge: the tool's images arrive whole in its result and are fitted once, here (ImageBank).
     const bankImages = (
@@ -421,7 +421,7 @@ export const layer = Layer.effect(
           : { root: session.location.directory, deep: false }
       const envHttp =
         String(model.ref.providerID) === PacerEndpoint.id && Option.isSome(env) ? env.value.http(envPlace) : undefined
-      const tools = input.tools ?? {
+      const tools: Tool.Snapshot = input.tools ?? {
         definitions: [],
         execute: () => new Tool.Error({ message: "Tools are not available for this request" }),
       }
@@ -450,12 +450,7 @@ export const layer = Layer.effect(
         )
       })
       const definitions = yield* now
-      const chat = {
-        sessionID: session.id,
-        agent: input.agent,
-        model: model.ref,
-        ...(model.cache?.ttl === undefined ? {} : { ttl: model.cache.ttl }),
-      }
+      const chat = SessionPromptStart.chat(session.id, input.agent, model)
       // A chat recorded before the system parts were builds this step's start as 0.0.50 did, from its record: the
       // bytes 0.0.50 sent, so the upgrade costs no cache (`SessionPromptStart.legacy`).
       const legacy =
@@ -507,7 +502,7 @@ export const layer = Layer.effect(
             )
       // A warm chat sends its start as recorded at its latest cold point, every system part and tool definition as
       // they were sent then, whatever changed since (`SessionPromptStart`).
-      const start =
+      const start: SessionPromptStart.Start =
         Option.isSome(starts) && input.alone !== true
           ? yield* starts.value.resolve({
               kind,
@@ -516,6 +511,7 @@ export const layer = Layer.effect(
               definitions: sending.sent,
               prompt: input.start !== undefined,
               moved: PacerOffer.codemode(yield* pacerTools.known()),
+              ...(tools.denied === undefined ? {} : { denied: tools.denied }),
               ...(current ? { now: { system: current.shaped.system, definitions: current.sent } } : {}),
             })
           : { system: shaped.system, definitions: sending.sent }
@@ -525,18 +521,32 @@ export const layer = Layer.effect(
       const runs = new Map(reshaped.map((entry) => [entry.sent.name, entry.t] as const))
       if (start.definitions !== (current ?? sending).sent)
         for (const t of start.definitions) if (!runs.has(t.name)) runs.set(t.name, t)
+      // The tools a reminder told of go right after it, where the model takes them so (`SessionPromptStart.Changes`);
+      // a call to one that went since answers as a recorded one's does.
+      const history: Array<SessionRequestMessage> = []
+      const send = (message: SessionRequestMessage, changes: SessionPromptStart.Changes | undefined) => {
+        history.push(message)
+        if (!changes) return
+        history.push(Message.make(Message.tools(changes)))
+        for (const t of changes.add) if (!runs.has(t.name)) runs.set(t.name, t)
+      }
+      for (const message of shaped.messages)
+        send(
+          message,
+          Option.isSome(starts) && start.marks !== undefined && message.metadata?.promptStart === true
+            ? yield* starts.value.changes(start, message.metadata)
+            : undefined,
+        )
       // A reminder stored for this step goes after the history, where the next step's history holds it; before the
       // closing assistant message a step at its limit adds, which is not stored.
-      const reminder = "reminder" in start ? start.reminder : undefined
-      const end = shaped.messages.at(-1)?.role === "assistant" ? shaped.messages.length - 1 : shaped.messages.length
-      const messages = reminder
-        ? [
-            ...shaped.messages.slice(0, end),
-            // As the next step's history sends it: a synthetic message, marked (spec checkpoint, section 1).
-            Message.make({ id: reminder.id, role: "user", content: systemReminder(reminder.text) }),
-            ...shaped.messages.slice(end),
-          ]
-        : shaped.messages
+      const reminder = start.reminder
+      const closing = reminder && history.at(-1)?.role === "assistant" ? history.splice(-1) : []
+      // As the next step's history sends it: a synthetic message, marked (spec checkpoint, section 1).
+      if (reminder)
+        send(Message.make({ id: reminder.id, role: "user", content: systemReminder(reminder.text) }), reminder.changes)
+      const messages = [...history, ...closing]
+      const placed = messages.findLastIndex((message) => message.role === "system" && message.tools !== undefined)
+      const fresh = !messages.slice(placed).some((message) => message.role === "assistant")
       const entries = Object.entries(shaped.options)
       const generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
@@ -551,8 +561,15 @@ export const layer = Layer.effect(
         model.capabilities,
         model.model.provider,
       )
-      // openforge: optimized images are never cut (ImageBudget).
+      // openforge: optimized images are never cut (ImageBudget). Others are cut at the chat's cold points only, unless the
+      // request would be over its provider's limits (ImageCut): the cut its record keeps, made at its latest cold point.
       const images = input.images
+      const held = start.images
+      const pictures = images ? 0 : ImageCut.cut(ImageCut.sizes(supported), held?.cut, ImageCut.limits(model.model))
+      // A chat that keeps its start keeps the cut of a record from before cuts were, too: replayed, it would move.
+      const uncut = held === undefined || (start.keeps === true && held.cut === undefined)
+      if (!images && uncut && kind === "primary" && Option.isSome(starts) && input.alone !== true)
+        yield* starts.value.keepImages(session.id, pictures)
       const built = ai.request({
         model: model.model,
         headers: {
@@ -571,17 +588,22 @@ export const layer = Layer.effect(
             sessionID: session.id,
             parentID: session.parentID,
             auto: input.autoCompaction === true,
+            start: start.keeps,
             project,
             where: place,
+            install: Option.isSome(install) ? install.value.id : undefined,
             agent: input.agent,
             judges: input.judges,
+            sender: input.sender,
           }),
         },
         // TODO: Persist cache lineage so nested forks reuse the root session's cache key.
         promptCacheKey: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
         cache: model.cache?.ttl === undefined ? undefined : { ttl: model.cache.ttl },
         system: [...start.system],
-        messages: images ? ImageBudget.bound(supported, ImageFit.requestLimits(images)) : boundImages(supported),
+        messages: images
+          ? ImageBudget.bound(supported, ImageFit.requestLimits(images))
+          : cutImages(supported, pictures),
         // The AI package decides each tool's freeform format from the model's capabilities.
         tools: [...start.definitions],
         toolChoice: input.toolChoice,
@@ -687,8 +709,26 @@ export const layer = Layer.effect(
         event: shaped,
         request,
         options: { ...(http ? { http } : {}), ...(webSocket ? { webSocket } : {}) },
-        ...(proxy ? { proxyRequestID: proxy.current, responded: proxy.responded, reached: proxy.reached } : {}),
+        ...(proxy
+          ? {
+              proxyRequestID: proxy.current,
+              responded: proxy.responded,
+              reached: proxy.reached,
+              sending: proxy.sending,
+            }
+          : {}),
         ...(kind === "primary" && Option.isSome(starts) ? { refused: starts.value.refused(session.id) } : {}),
+        ...(kind === "primary" && Option.isSome(starts) && placed >= 0
+          ? {
+              toolsRefused: (failure: unknown) =>
+                SessionPromptStart.toolsRefused(failure, fresh)
+                  ? starts.value.refused(session.id).pipe(Effect.as(true))
+                  : Effect.succeed(false),
+            }
+          : {}),
+        ...(kind === "primary" && start.keeps && held?.cut !== undefined && pictures > held.cut
+          ? { crowded: true }
+          : {}),
         retry: (event: Parameters<Prepared["retry"]>[0]) =>
           hooks.trigger("session", "retry", event).pipe(Effect.asVoid),
         // Permission.assert and the question tool throw declines as defects so tools cannot
@@ -740,9 +780,11 @@ export const node = makeLocationNode({
     App.node,
     PacerTools.node,
     PacerProject.node,
+    SubagentProject.node,
     Database.node,
     SessionPromptStart.node,
     PacerWhere.node,
+    PacerInstall.node,
     PacerEnv.node,
   ],
 })

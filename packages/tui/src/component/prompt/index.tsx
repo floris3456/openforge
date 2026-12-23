@@ -20,7 +20,9 @@ import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
 import { useClient } from "../../context/client"
-import { parsePlacePath, useCommandLocation, usePlace } from "../place"
+import { parsePlacePath, placePath, useCommandLocation, usePlace } from "../place"
+import { useReach } from "../reach"
+import { ReachNotice } from "../reach-notice"
 import { useRoute } from "../../context/route"
 import { usePromptRef } from "../../context/prompt"
 import { useSessionTabs } from "../../context/session-tabs"
@@ -103,7 +105,8 @@ export type PromptRef = {
   reset(): void
   blur(): void
   focus(): void
-  submit(): void
+  /** openforge: `typed` false sends what no one typed here (`--prompt`), whose sender the TUI can't tell. */
+  submit(options?: { readonly typed?: boolean }): void
   /** Types `text` in at the cursor and focuses the composer; false when it takes no input. */
   insert(text: string): boolean
 }
@@ -286,10 +289,12 @@ export function Prompt(props: PromptProps) {
       args.setEntering(folder)
       return
     }
-    const entered = await client.api.experimental.session.enter({ sessionID, folder }).catch((error) => {
-      toast.show({ title: "Couldn't enter", message: errorMessage(error), variant: "error" })
-      return undefined
-    })
+    const entered = await client.api.experimental.session
+      .enter({ sessionID, folder, sender: "person" })
+      .catch((error) => {
+        toast.show({ title: "Couldn't enter", message: errorMessage(error), variant: "error" })
+        return undefined
+      })
     const projectID = data.session.get(sessionID)?.projectID
     if (entered && projectID) directoryRecents.touch(projectID, entered.place)
   }
@@ -300,6 +305,16 @@ export function Prompt(props: PromptProps) {
     const pending = args.entering()
     return pending ? parsePlacePath(pending) : undefined
   }
+  // The folder on a machine this composer is for: the one the chat is inside or enters with its first message, or the
+  // one the next chat will enter.
+  const remote = createMemo(() => {
+    if (!props.sessionID) return args.entering()
+    const value = entered()
+    if (value) return placePath(value)
+    const joining = args.joining()
+    return joining?.sessionID === props.sessionID ? joining.folder : undefined
+  })
+  const reached = useReach(remote, () => entered()?.reason)
   const commandLocation = useCommandLocation(
     () => props.sessionID,
     () => currentLocation.ref,
@@ -335,7 +350,7 @@ export function Prompt(props: PromptProps) {
         run: async () => {
           const sessionID = props.sessionID
           if (!sessionID) return
-          await client.api.experimental.session.leave({ sessionID }).catch((error) => {
+          await client.api.experimental.session.leave({ sessionID, sender: "person" }).catch((error) => {
             toast.show({ title: "Couldn't leave", message: errorMessage(error), variant: "error" })
           })
         },
@@ -756,8 +771,8 @@ export function Prompt(props: PromptProps) {
     reset() {
       resetComposer()
     },
-    submit() {
-      void submit()
+    submit(options) {
+      void submit("steer", options?.typed)
     },
     insert(text) {
       if (disabled()) return false
@@ -1210,7 +1225,7 @@ export function Prompt(props: PromptProps) {
   }))
 
   let submitting = false
-  async function submit(delivery: SessionInbox.Delivery = "steer") {
+  async function submit(delivery: SessionInbox.Delivery = "steer", typed = true) {
     if (disabled()) return false
     // Prevent overlapping invocations (e.g. a double-pressed Enter, or the
     // input's native onSubmit racing another dispatch). Without this guard,
@@ -1221,13 +1236,14 @@ export function Prompt(props: PromptProps) {
     if (submitting) return false
     submitting = true
     try {
-      return await submitInner(delivery)
+      return await submitInner(delivery, typed)
     } finally {
       submitting = false
     }
   }
 
-  async function submitInner(delivery: SessionInbox.Delivery) {
+  async function submitInner(delivery: SessionInbox.Delivery, typed: boolean) {
+    const sender = typed ? ("person" as const) : undefined
     // IME: double-defer may fire before onContentChange flushes the last
     // composed character (e.g. Korean hangul) to the store, so read
     // plainText directly and sync before any downstream reads.
@@ -1243,6 +1259,7 @@ export function Prompt(props: PromptProps) {
       return false
     }
     const trimmed = store.prompt.text.trim()
+    if (!trimmed && store.mode !== "shell" && delivery === "steer" && reached.retry() && !props.sessionID) return true
     if (!trimmed && (!props.sessionID || store.mode === "shell" || delivery === "queue"))
       return delivery === "steer" ? (await props.onEmptySubmit?.()) === true : false
     const exitWord = trimmed === "exit" || trimmed === "quit" || trimmed === ":q"
@@ -1292,7 +1309,7 @@ export function Prompt(props: PromptProps) {
     const usesModel = !props.sessionID || store.mode !== "shell"
     if (usesModel && !local.model.available(selection)) {
       if (local.model.delivered(selection)) unavailable(selection)
-      else modelHold.hold(selection, () => void submit(delivery))
+      else modelHold.hold(selection, () => void submit(delivery, typed))
       return false
     }
 
@@ -1389,12 +1406,24 @@ export function Prompt(props: PromptProps) {
           // A folder named before the chat started (`openforge devbox:/path`, or /enter at the home view): the chat
           // enters it with the first message, which is read inside, and answers both at once.
           if (entering !== undefined) {
-            await client.api.experimental.session
-              .enter({ sessionID: created.id, folder: entering, resume: false })
+            args.setJoining({ sessionID: created.id, folder: entering })
+            // The folder is asked for first: that waits for a machine slow to connect, which `enter` gives 10 seconds,
+            // and one that is down answers at once.
+            await client.api.location
+              .get({ location: { directory: entering } })
+              .then(() =>
+                client.api.experimental.session.enter({
+                  sessionID: created.id,
+                  folder: entering,
+                  resume: false,
+                  sender,
+                }),
+              )
               .catch((error) => {
                 args.restoreEnter(entering)
                 throw new Error(`Couldn't enter ${entering}: ${errorMessage(error)}`, { cause: error })
               })
+              .finally(() => args.setJoining((value) => (value?.sessionID === created.id ? undefined : value)))
           }
         }),
         recover: (error) => {
@@ -1421,12 +1450,14 @@ export function Prompt(props: PromptProps) {
     }
 
     const target = sessionID
+    const chosen = local.agent.chosen(target)
     const prepareAgent = async () => {
       if (!session) {
         await data.session.sync(target)
         session = data.session.get(target)
       }
-      if (session?.agent !== agent.id) {
+      // openforge: only the person switches a chat's agent, never what this window made of its list.
+      if (session?.agent !== agent.id && (chosen || !session?.agent)) {
         await client.api.session.switchAgent({ sessionID: target, agent: agent.id })
       }
     }
@@ -1476,6 +1507,7 @@ export function Prompt(props: PromptProps) {
           agents: entry.agents,
           skills: entry.skills?.length ? entry.skills : undefined,
           delivery,
+          sender,
         })
       }
       void (newSession ? newSession.gate.then(send) : send()).catch((error) =>
@@ -1520,6 +1552,7 @@ export function Prompt(props: PromptProps) {
           skills: entry.skills?.length ? entry.skills : undefined,
           pastes: expanded.pastes.length ? expanded.pastes : undefined,
           delivery,
+          sender,
           gate: newSession?.gate,
           // Commit the captured selection after earlier admissions, including
           // compaction setup. Cached state may still precede their SSE echoes;
@@ -1703,7 +1736,7 @@ export function Prompt(props: PromptProps) {
       const agent = local.agent.current()
       const model = local.model.parsed()
       return {
-        agentLabel: agent ? Locale.titlecase(agent.id) : undefined,
+        agentLabel: agent && `${Locale.titlecase(agent.id)}${local.agent.available(agent.id) ? "" : " (unavailable)"}`,
         agentColor: agent ? local.agent.color(agent.id) : undefined,
         modelLabel: model.model,
         providerLabel: model.provider,
@@ -1829,6 +1862,7 @@ export function Prompt(props: PromptProps) {
   return (
     <>
       <box ref={(r: BoxRenderable) => (anchor = r)} visible={props.visible !== false} width="100%">
+        <ReachNotice folder={remote()} reach={reached.reach()} trying={reached.trying()} />
         <box
           width="100%"
           border={["left"]}

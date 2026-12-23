@@ -179,19 +179,23 @@ const offered = Effect.gen(function* () {
   )
 })
 
-/** image.show's definitions on 3331bf5d6c, before review items: the tool without them is these, byte for byte. */
+/**
+ * image.show's definitions on 3331bf5d6c, before review items: the tool without them is these, byte for byte. `plain`,
+ * which lists every entry's limits, since Claude Opus's entry names newer versions too (task vsramprqkv1k).
+ */
 const BEFORE = {
-  plain: "04a44bb4f936974b8686003fc9da46ef81745cba3d01d797635cce1e2929ac44",
+  plain: "2f1179c7e4b1863beefcb20505b085ab84b9fc82a11c10bc9b3b4a2beb136e7b",
   opus: "da32a3bd836b5c4f7b019668f92309f61d1fbb9e51071f1bc984cf21ceb21d45",
   deepseek: "c3521d80111211785ce377ae92f76242e4749483602200d681a8a87edee768c9",
 }
 
 /**
  * image.show's definitions with review items, as main has them before the task tool reads an item (a822ee1f7a):
- * against a server without `item_read` the tool is these, byte for byte.
+ * against a server without `item_read` the tool is these, byte for byte; `plain` since Claude Opus's entry names newer
+ * versions too.
  */
 const REVIEW = {
-  plain: "361cd560784586f7f4145627338d054c493385b1f72d6f953933926ed90eee62",
+  plain: "e07a4c142f3f91d4292167adb1eca37c7cf613ef0422f302278583c24c60864a",
   opus: "ec8e61e1dc3f01009830d8f670f83c6d41fff1a006bdc82f126cb211055442fd",
   deepseek: "6c70fc00a6f987784fd9d908a45ee88d08228442026279c77c02bee6e73dbe1b",
 }
@@ -364,6 +368,23 @@ describe("image.show of a review item", () => {
       )
       const refused = (input: Record<string, unknown>) => show(bank, opus, input).pipe(Effect.map((r) => r.error))
       expect(yield* refused({ task: TASK })).toBe("A review item needs its place too: image.show({ task, item }).")
+      // What a call names and one kind of picture can't use is refused, never left out (TheorySnap, 10 Dec 2026).
+      const zoom = { x: 0, y: 0, width: 10, height: 10 }
+      expect(yield* refused({ task: TASK, item: 3, zoom })).toBe(
+        "A review item is shown whole: image.show({ task, item }) first, then zoom into it by the number on its line, image.show({ id, zoom }).",
+      )
+      expect(yield* refused({ task: TASK, item: 3, id: 1 })).toBe(
+        "Name one picture: an image of this chat by id, or a review item by task and item.",
+      )
+      expect(yield* refused({ item: 3 })).toBe(
+        "item and compare name a review item with its task: image.show({ task, item }).",
+      )
+      expect(yield* refused({ id: 1, compare: true })).toBe(
+        "item and compare name a review item with its task: image.show({ task, item }).",
+      )
+      expect(yield* refused({ zoom })).toBe(
+        "A zoom needs the image's number: image.show({ id, zoom }). image.show({}) lists the images.",
+      )
       expect(yield* refused({ task: TASK, item: 1 })).toBe(`Item 1 of task ${TASK} is a decision: it has no picture.`)
       expect(yield* refused({ task: TASK, item: 2 })).toBe(
         `Item 2 of task ${TASK} is a text of 42 lines: mark it by its lines.`,

@@ -238,10 +238,46 @@ describe("tool calls' times", () => {
     }),
   )
 
-  it.live("a call's command goes with it, cut to its first characters", () =>
+  // A refusal by design (workspace task 1mksecrpzhkv) goes as refused beside its error; a failure as before.
+  it.live("a call refused by design goes as refused, a failed one as failed", () =>
+    Effect.sync(() => {
+      const running = { tool: "subagent", start: 10 }
+      expect(PacerCalls.ended("c1", running, { failed: true, metadata: { refused: "depth limit" } }, 20)).toEqual({
+        id: "c1",
+        tool: "subagent",
+        start: 10,
+        end: 20,
+        error: true,
+        refused: true,
+      })
+      expect(PacerCalls.ended("c2", running, { failed: true, metadata: { sessionID: "x" } }, 20)).toEqual({
+        id: "c2",
+        tool: "subagent",
+        start: 10,
+        end: 20,
+        error: true,
+      })
+      expect(PacerCalls.ended("c3", { ...running, command: "ls" }, { failed: false }, 20)).toEqual({
+        id: "c3",
+        tool: "subagent",
+        start: 10,
+        end: 20,
+        error: false,
+        command: "ls",
+      })
+    }),
+  )
+
+  // CPP names a chained command by the command in it that took the time, which often stands past the first 500
+  // characters: of the shell calls of a minute or more on 21 and 22 Dec 2026, two in three were longer.
+  it.live("a call's command goes with it whole, a very long one cut with a mark", () =>
     Effect.sync(() => {
       expect(PacerCalls.commandOf({ command: "bin/cargo test -p cpa-pacer" })).toBe("bin/cargo test -p cpa-pacer")
-      expect(PacerCalls.commandOf({ command: "x".repeat(900) })).toHaveLength(PacerCalls.COMMAND)
+      const chained = `git commit -qm "${"x".repeat(5_000)}"; python3 run.py`
+      expect(PacerCalls.commandOf({ command: chained })).toBe(chained)
+      const cut = PacerCalls.commandOf({ command: "x".repeat(PacerCalls.COMMAND + 1) })
+      expect(cut).toHaveLength(PacerCalls.COMMAND)
+      expect(cut?.endsWith("x…")).toBe(true)
       expect(PacerCalls.commandOf({ path: "README.md" })).toBeUndefined()
     }),
   )

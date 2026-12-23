@@ -2,7 +2,13 @@ import { Pacer } from "@opencode/schema/pacer"
 import { Session } from "@opencode/schema/session"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiSchema, OpenApi } from "effect/http-api"
-import { InvalidRequestError, LocationNotFoundError, ServiceUnavailableError, SessionNotFoundError } from "../errors.js"
+import {
+  InvalidRequestError,
+  LocationNotFoundError,
+  LocationUnavailableError,
+  ServiceUnavailableError,
+  SessionNotFoundError,
+} from "../errors.js"
 
 const EXPERIMENTAL = "Experimental: may change without compatibility guarantees."
 export const annotations = (identifier: string, summary: string, description: string) =>
@@ -634,7 +640,13 @@ const InspectEndpoints = [
  * `groups/experimental.ts`).
  */
 const ReviewParams = { sessionID: Session.ID, task: Schema.String }
-const reviewErrors = [InvalidRequestError, ServiceUnavailableError, SessionNotFoundError, LocationNotFoundError]
+const reviewErrors = [
+  InvalidRequestError,
+  ServiceUnavailableError,
+  SessionNotFoundError,
+  LocationNotFoundError,
+  LocationUnavailableError,
+]
 const review = (identifier: string, summary: string, description: string) =>
   annotations(
     `review.${identifier}`,
@@ -871,7 +883,13 @@ export const PacerEndpoints = [
   HttpApiEndpoint.get("pacer.chat.identities", "/api/experimental/pacer/chat/:sessionID/identities", {
     params: ChatParams,
     success: Schema.Struct({ data: Pacer.Identities }),
-    error: [InvalidRequestError, ServiceUnavailableError, SessionNotFoundError, LocationNotFoundError],
+    error: [
+      InvalidRequestError,
+      ServiceUnavailableError,
+      SessionNotFoundError,
+      LocationNotFoundError,
+      LocationUnavailableError,
+    ],
   }).annotateMerge(
     annotations(
       "chat.identities",
@@ -883,7 +901,13 @@ export const PacerEndpoints = [
     params: ChatParams,
     payload: Pacer.IdentityLink,
     success: Schema.Struct({ data: Pacer.IdentityLinked }),
-    error: [InvalidRequestError, ServiceUnavailableError, SessionNotFoundError, LocationNotFoundError],
+    error: [
+      InvalidRequestError,
+      ServiceUnavailableError,
+      SessionNotFoundError,
+      LocationNotFoundError,
+      LocationUnavailableError,
+    ],
   }).annotateMerge(
     annotations(
       "chat.identity",

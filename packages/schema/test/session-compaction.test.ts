@@ -32,6 +32,17 @@ describe("a completed compaction's writer", () => {
     expect(decode({ ...completed, writer: { by: "openforge" } }).writer).toEqual({ by: "openforge" })
   })
 
+  test("the provider's own compaction is a mark beside `by`: 0.0.161 loads no chat with a writer it doesn't know", () => {
+    const { CompactionWriter } = SessionMessage
+    const older = Schema.Struct({
+      ...CompactionWriter.fields,
+      by: Schema.Literals(["cliproxypacer", "openforge"]),
+    })
+    const writer = Schema.encodeSync(CompactionWriter)({ by: "cliproxypacer", provider: true })
+    expect(Schema.decodeUnknownSync(older)(writer).by).toBe("cliproxypacer")
+    expect(() => decode({ ...completed, writer: { by: "provider" } })).toThrow()
+  })
+
   test("a compaction without one decodes as before", () => {
     const message = decode(completed)
     expect(message.writer).toBeUndefined()

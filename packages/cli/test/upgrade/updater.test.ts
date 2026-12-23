@@ -7,6 +7,7 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { withEnsureTiming } from "../../../client/src/service-timing"
 import { testEffect } from "../../../core/test/lib/effect"
+import { ReleaseDatabase } from "../../src/upgrade/database"
 import { ReleaseLayout } from "../../src/upgrade/layout"
 import { ReleaseSwitch } from "../../src/upgrade/switch"
 import { Updater } from "../../src/upgrade/updater"
@@ -223,7 +224,9 @@ describe("automatic update", () => {
       const updater = yield* test.make("0.1.0", { local: true })
       expect(yield* updater.unavailable()).toContain("source checkout")
       expect(yield* updater.newer()).toBeUndefined()
-      expect(yield* (yield* test.make("0.1.0", { platform: undefined })).unavailable()).toContain("releases are built for")
+      expect(yield* (yield* test.make("0.1.0", { platform: undefined })).unavailable()).toContain(
+        "releases are built for",
+      )
       expect(test.server.requests).toEqual([])
       expect(yield* (yield* test.make()).unavailable()).toBeUndefined()
     }),
@@ -580,6 +583,76 @@ describe("going back by hand", () => {
       expect(migrations(test.switching.database)).toEqual(["m-0.1.0"])
       // The newer database stays beside 0.1.1, so going forward again can take it back.
       expect(migrations(ReleaseSwitch.copyOf(test.switching, "0.1.1"))).toEqual(["m-0.1.0", "m-0.1.1"])
+    }),
+  )
+
+  it.live("goes back with the copy of a switch that was cut off before the copy was one file", () =>
+    Effect.gen(function* () {
+      const test = yield* upgraded
+      const copy = ReleaseSwitch.copyOf(test.switching, "0.1.0")
+      // What 0.1.0 left, as the switch had it when it started 0.1.1.
+      const left = path.join(test.directory, "left.db")
+      yield* Effect.promise(() => fs.rename(copy, left))
+      yield* ReleaseDatabase.prepare(left, copy).pipe(
+        Effect.flatMap((prepared) => prepared!.finish),
+        Effect.scoped,
+        Effect.provide(layer(test.directory)),
+      )
+      expect(yield* Effect.promise(() => fs.exists(copy))).toBe(false)
+      const error = yield* test.updater.upgrade({ target: "0.1.0" }).pipe(Effect.flip)
+      expect(error.message).toContain("openforge upgrade 0.1.0 --restore-database")
+      expect(yield* test.updater.upgrade({ target: "0.1.0", restoreDatabase: true })).toMatchObject({ to: "0.1.0" })
+      expect(migrations(test.switching.database)).toEqual(["m-0.1.0"])
+    }),
+  )
+
+  it.live("stops when the new release fails and what the old one left can't be put back, and says how to go on", () =>
+    Effect.gen(function* () {
+      const test = yield* install({ latest: "0.1.1" })
+      yield* test.publish("0.1.1", "unresumable")
+      yield* Effect.promise(() => fake(test.url, "/fake/work", [tool("ses_a")]))
+      const upgrading = yield* (yield* test.make())
+        .upgrade({ notify: test.notify })
+        .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+      yield* test.reports((state) => state.type === "switching" && state.waiting !== undefined)
+      // The copy is there and the old service still writes; a folder where the copy's folding makes a file stops that.
+      const copy = ReleaseSwitch.copyOf(test.switching, "0.1.0")
+      const obstacle = `${copy}.partial-whole`
+      yield* Effect.promise(() => fs.mkdir(obstacle))
+      writeMigrations(test.switching.database, ["written-last"])
+      yield* Effect.promise(() => fake(test.url, "/fake/finish?sessionID=ses_a"))
+      const error = yield* Fiber.join(upgrading)
+
+      const command = `${ReleaseLayout.binary(test.switching.layout, "0.1.0")} upgrade 0.1.0 --restore-database`
+      const log = yield* Effect.promise(() => fs.readFile(path.join(paths(test.directory).log, "upgrade.log"), "utf8"))
+      for (const text of [error.message, log]) {
+        expect(text).toContain("the database could not be put back: ")
+        expect(text).toContain(test.switching.database)
+        expect(text).toContain(`${copy}.partial`)
+        expect(text).toContain(`"${command}"`)
+      }
+      expect(error.message).toContain("the new service is paused after resuming")
+      // Nothing runs, both databases are there, and 0.1.0 may not start on the one 0.1.1 changed.
+      expect(yield* test.reported).toBeUndefined()
+      expect(migrations(test.switching.database)).toEqual(["m-0.1.0", "m-0.1.1", "written-last"])
+      expect(yield* Effect.promise(() => fs.exists(`${copy}.partial-wal`))).toBe(true)
+      expect(yield* test.current).toBe("0.1.1")
+      const left = yield* ReleaseSwitch.left(test.switching, "0.1.0").pipe(test.provide)
+      expect(left?.split("\n")).toContain(command)
+      expect(left).toContain("the new service is paused after resuming; the database could not be put back: ")
+      expect(yield* ReleaseSwitch.left(test.switching, "0.1.1").pipe(test.provide)).toBeUndefined()
+      expect(Object.keys(yield* ReleaseLayout.bad(test.switching.layout).pipe(test.provide))).toEqual(["0.1.1"])
+
+      // The command, with the cause still there and then gone.
+      const back = (yield* test.make("0.1.0")).upgrade({ target: "0.1.0", restoreDatabase: true })
+      yield* back.pipe(Effect.flip)
+      expect(yield* test.reported).toBeUndefined()
+      yield* Effect.promise(() => fs.rmdir(obstacle))
+      expect(yield* back).toEqual({ type: "switched", from: "0.1.1", to: "0.1.0" })
+      expect(yield* test.reported).toBe("0.1.0")
+      expect(yield* test.current).toBe("0.1.0")
+      expect(migrations(test.switching.database)).toEqual(["m-0.1.0", "written-last"])
+      expect(yield* ReleaseSwitch.left(test.switching, "0.1.0").pipe(test.provide)).toBeUndefined()
     }),
   )
 

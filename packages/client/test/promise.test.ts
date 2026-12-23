@@ -83,8 +83,8 @@ test("exposes every standard HTTP API group", () => {
     "config",
   ])
   expect(Object.keys(client.experimental.job)).toEqual(["list", "cancel"])
-  expect(Object.keys(client.experimental.machine)).toEqual(["list", "add", "command", "remove"])
-  expect(Object.keys(client.experimental.service)).toEqual(["status", "pause", "resume"])
+  expect(Object.keys(client.experimental.machine)).toEqual(["list", "add", "command", "worker", "remove"])
+  expect(Object.keys(client.experimental.service)).toEqual(["status", "environment", "pause", "resume"])
   expect(Object.keys(client.experimental.attention)).toEqual(["occurrence", "follow", "claim", "test"])
   expect(Object.keys(client.experimental.update)).toEqual(["get", "set"])
   expect(Object.keys(client.experimental.permission.request)).toEqual(["list"])
@@ -1050,6 +1050,7 @@ test("native pre-aborted event signals do not open a transport", async () => {
 })
 
 test("event.subscribe accepts a fragmented SSE event below the size limit", async () => {
+  // In chunks of 1 KB: a parser that scans what it holds again at every chunk takes minutes over 12,000 of them.
   const event = { id: "evt_large", type: "test.large", data: { output: "x".repeat(12 * 1024 * 1024) } }
   const encoded = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
   const client = OpenCode.make({
@@ -1058,8 +1059,8 @@ test("event.subscribe accepts a fragmented SSE event below the size limit", asyn
       new Response(
         new ReadableStream({
           start(controller) {
-            for (let offset = 0; offset < encoded.length; offset += 64 * 1024) {
-              controller.enqueue(encoded.slice(offset, offset + 64 * 1024))
+            for (let offset = 0; offset < encoded.length; offset += 1024) {
+              controller.enqueue(encoded.slice(offset, offset + 1024))
             }
             controller.close()
           },

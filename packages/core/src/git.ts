@@ -67,6 +67,7 @@ export class OperationError extends Schema.TaggedError<OperationError>()("Git.Op
     "clone",
     "fetch",
     "checkout",
+    "merge",
     "reset",
     "create",
     "refresh",
@@ -141,6 +142,14 @@ export interface Interface {
     readonly checkoutRemoteBranch: (
       repository: Repository,
       input: { remote?: string; branch: string; reset?: boolean },
+    ) => Effect.Effect<void, OperationError>
+    /**
+     * Moves the checked-out branch and its files to the fetched remote branch. Fails, changing nothing, when that would
+     * drop a local commit or overwrite a local change.
+     */
+    readonly fastForward: (
+      repository: Repository,
+      input: { remote?: string; branch: string },
     ) => Effect.Effect<void, OperationError>
     readonly resetHard: (repository: Repository, revision: string) => Effect.Effect<void, OperationError>
   }
@@ -371,7 +380,10 @@ export const layer = Layer.effect(
     ) {
       const remoteName = input.remote ?? "origin"
       const spec = `refs/heads/${input.branch}:refs/remotes/${remoteName}/${input.branch}`
-      yield* operation("fetch", repository.worktree, ["fetch", remoteName, input.force === false ? spec : `+${spec}`])
+      yield* locked(
+        repository,
+        operation("fetch", repository.worktree, ["fetch", remoteName, input.force === false ? spec : `+${spec}`]),
+      )
     })
 
     const checkout = Effect.fn("Git.sync.checkoutRemoteBranch")(function* (
@@ -383,6 +395,23 @@ export const layer = Layer.effect(
         "checkout",
         ...(input.reset === false ? [input.branch] : ["-B", input.branch, `${remoteName}/${input.branch}`]),
       ])
+    })
+
+    const fastForward = Effect.fn("Git.sync.fastForward")(function* (
+      repository: Repository,
+      input: { remote?: string; branch: string },
+    ) {
+      yield* locked(
+        repository,
+        operation("merge", repository.worktree, [
+          "merge",
+          "--ff-only",
+          "--no-autostash",
+          // The summary of changes would download every changed file's contents into a blobless clone.
+          "--no-stat",
+          `refs/remotes/${input.remote ?? "origin"}/${input.branch}`,
+        ]),
+      )
     })
 
     const reset = Effect.fn("Git.sync.resetHard")(function* (repository: Repository, revision: string) {
@@ -643,7 +672,9 @@ export const layer = Layer.effect(
 
     const writeTree = Effect.fn("Git.tree.write")(function* (repository: Repository, index?: string) {
       const tree = (yield* retryConcurrentObjectWrite(
-        repositoryOperation("write_tree", repository, ["write-tree"], { index }),
+        // openforge: the store shares the objects of its source, which in a sparse, blobless clone lacks the contents of
+        // the files left out. With a promisor remote named, git takes such an entry without its contents, and no other.
+        repositoryOperation("write_tree", repository, ["-c", "remote.source.promisor=true", "write-tree"], { index }),
       )).text.trim()
       if (/^[0-9a-f]{40,64}$/.test(tree)) return TreeID.make(tree)
       return yield* new OperationError({
@@ -1456,7 +1487,7 @@ export const layer = Layer.effect(
       repo: { discover, fingerprint, clone, create },
       remote: { get: remote },
       history: { head, branch, defaultRemoteBranch: remoteHead, rootCommits: roots },
-      sync: { fetchRemotes: fetch, fetchBranch, checkoutRemoteBranch: checkout, resetHard: reset },
+      sync: { fetchRemotes: fetch, fetchBranch, checkoutRemoteBranch: checkout, fastForward, resetHard: reset },
       worktree: { create: worktreeCreate, remove: worktreeRemove, list: worktreeList },
       index: { refresh, ignored },
       tree: {

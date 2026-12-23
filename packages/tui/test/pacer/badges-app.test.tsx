@@ -11,7 +11,7 @@ import { createAppFixture } from "../fixture/app"
 import { tmpdir } from "../fixture/fixture"
 import { waitForHighlightedFrame } from "../fixture/frame"
 import { directory, json } from "../fixture/tui-client"
-import { until } from "../fixture/wait"
+import { until, within } from "../fixture/wait"
 import { pacerFake, status } from "./fixture"
 
 // Agents' colours in the terminal (the workspace's spec docs/specs/agent-badges.md, section 3, item 3): where a chat's
@@ -158,9 +158,7 @@ async function app(input: {
     },
   })
   await setup.ready
-  await waitForHighlightedFrame(setup, (frame) => frame.includes(input.route === GAMMA.id ? "Gamma" : "Subagent"), {
-    maxPasses: 200,
-  })
+  await waitForHighlightedFrame(setup, (frame) => frame.includes(input.route === GAMMA.id ? "Gamma" : "Subagent"))
   // The features are read once CPP's status says it is set up.
   await until(() => fake.calls.some((call) => call.path === "features"), 5_000)
   const dispose = setup[Symbol.asyncDispose]
@@ -213,28 +211,29 @@ function screenPlaces(setup: Setup, layout: "vertical" | "horizontal" = "vertica
 /** The subagents tab, opened under the chat with its inactive subagents shown: its subagent's row, and how to close it. */
 async function subagentsTab(setup: Setup) {
   setup.mockInput.pressArrow("down")
-  await setup.waitForFrame((frame) => frame.includes("Subagents"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Subagents"))
   setup.mockInput.pressKey("a", { ctrl: true })
-  await setup.waitForFrame((frame) => frame.includes("General: Alpha subagent"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("General: Alpha subagent"))
   return {
     place: () => at(setup, "Alpha subagent", middle, "General: Alpha subagent"),
     // ↑ on its top row: in a top chat, Escape leaves the list open (workspace spec nested-agents, 3.3).
     async close() {
       setup.mockInput.pressArrow("up")
-      await setup.waitForFrame((frame) => !frame.includes("General: Alpha subagent"), { maxPasses: 100 })
+      await setup.waitForFrame((frame) => !frame.includes("General: Alpha subagent"))
     },
   }
 }
 
-/** The session list's rows, the list opened over the chat. */
+/** The session list's rows, the list opened over the chat. Its title shows before its chats have come. */
 async function listPlaces(setup: Setup) {
   setup.mockInput.pressKey("l", { ctrl: true })
-  await setup.waitForFrame((frame) => frame.includes("Gamma chat") && frame.includes("Sessions"), { maxPasses: 100 })
-  return () => ({
+  const places = () => ({
     listAlpha: at(setup, "Alpha plan", middle),
     listBeta: at(setup, "Beta plan", middle),
     listGamma: at(setup, "Gamma chat", middle),
   })
+  await allShown(setup, places)
+  return places
 }
 
 /** WCAG 2's contrast ratio of two colours. */
@@ -259,12 +258,60 @@ function inColour(span: Span | undefined, chat: string) {
   expect(contrast(span!.fg, span!.bg)).toBeGreaterThanOrEqual(4.5)
 }
 
+/**
+ * Resolves once `condition` holds on the screen, read between two draws. A badge's answer may still be on its way while
+ * nothing is drawn, which `waitForFrame` takes for the end.
+ */
+function drawn(setup: Setup, condition: () => boolean, what = "the colour") {
+  let frame = ""
+  return within(
+    () => {
+      if (setup.renderer.getSchedulerState().isRendering) return false
+      frame = setup.captureCharFrame()
+      return condition()
+    },
+    10_000,
+    () => `${what} did not show:\n${frame}`,
+  )
+}
+
+/**
+ * Resolves once every place named is drawn in its chat's colour. The chats' badges are asked for as their titles are
+ * first drawn, so they come in several answers, and one place's colour says nothing of another's.
+ */
+const allHued = (setup: Setup, places: () => Record<string, Span | undefined>, chats: Record<string, string>) =>
+  drawn(
+    setup,
+    () => {
+      const shown = places()
+      return Object.entries(chats).every(([name, chat]) => hued(shown[name], chat))
+    },
+    `each chat's colour on ${Object.keys(chats).join(", ")}`,
+  )
+
+/** Resolves once every place is on the screen, in whatever colour. */
+const allShown = (setup: Setup, places: () => Record<string, Span | undefined>) =>
+  drawn(setup, () => Object.values(places()).every((span) => span !== undefined), "every chat's title")
+
+const SCREEN = { tabAlpha: ALPHA.id, tabBeta: BETA.id, sidebar: ALPHA.id, row: SUB.id }
+const LIST = { listAlpha: ALPHA.id, listBeta: BETA.id }
+
+/** The service tells of a chat's badge it didn't know when it was asked. */
+const badgeComes = (setup: Setup, sessionID: string, badge: PacerBadge) =>
+  setup.events.emit({
+    id: `evt_badge_${sessionID}`,
+    created: 1,
+    type: "pacer.badge.updated",
+    data: { sessionID, badge },
+  } as unknown as Parameters<typeof setup.events.emit>[0])
+
 const colours = (places: Record<string, Span | undefined>) =>
   Object.fromEntries(Object.entries(places).map(([name, span]) => [name, span?.fg.toInts()]))
 
 test("without memory.badges no badge is asked for, and a chat without an identity is drawn as without badges", async () => {
   const plain = await (async () => {
     await using setup = await app({ badges: BADGES, offered: false })
+    await allShown(setup, () => screenPlaces(setup))
     await Bun.sleep(100)
     const places = screenPlaces(setup)
     const tab = await subagentsTab(setup)
@@ -280,6 +327,7 @@ test("without memory.badges no badge is asked for, and a chat without an identit
 
   await using setup = await app({ badges: NONE })
   await until(() => setup.asked().length > 0, 5_000)
+  await allShown(setup, () => screenPlaces(setup))
   await Bun.sleep(100)
   const places = screenPlaces(setup)
   const tab = await subagentsTab(setup)
@@ -299,31 +347,18 @@ test.each([
   // The custom theme is the one drawn: its own background, the rest of its surfaces from the fallback.
   if (theme.name === "Mine")
     await setup.waitForFrame(() => spans(setup).some((span) => span.bg.equals(RGBA.fromHex("#3a4150"))))
-  await setup.waitForFrame(
-    () => {
-      const places = screenPlaces(setup)
-      return (
-        hued(places.tabAlpha, ALPHA.id) &&
-        hued(places.tabBeta, BETA.id) &&
-        hued(places.sidebar, ALPHA.id) &&
-        hued(places.row, SUB.id)
-      )
-    },
-    { maxPasses: 100 },
-  )
+  await allHued(setup, () => screenPlaces(setup), SCREEN)
   const places = screenPlaces(setup)
   inColour(places.tabAlpha, ALPHA.id)
   inColour(places.tabBeta, BETA.id)
   inColour(places.sidebar, ALPHA.id)
   inColour(places.row, SUB.id)
   const tab = await subagentsTab(setup)
-  await setup.waitForFrame(() => hued(tab.place(), SUB.id), { maxPasses: 100 })
+  await drawn(setup, () => hued(tab.place(), SUB.id))
   inColour(tab.place(), SUB.id)
   await tab.close()
   const list = await listPlaces(setup)
-  await setup.waitForFrame(() => hued(list().listAlpha, ALPHA.id) && hued(list().listBeta, BETA.id), {
-    maxPasses: 100,
-  })
+  await allHued(setup, list, LIST)
   inColour(list().listAlpha, ALPHA.id)
   inColour(list().listBeta, BETA.id)
 })
@@ -331,6 +366,7 @@ test.each([
 test("a chat without an identity keeps the colour it has without badges, beside chats in their colours", async () => {
   const plain = await (async () => {
     await using setup = await app({ badges: BADGES, offered: false })
+    await allShown(setup, () => screenPlaces(setup))
     await Bun.sleep(100)
     // Read before the session list opens over them.
     const places = colours(screenPlaces(setup))
@@ -338,19 +374,17 @@ test("a chat without an identity keeps the colour it has without badges, beside 
     await setup.renderOnce()
     return { ...places, ...colours(list()) }
   })()
-  await using setup = await app({ badges: BADGES })
-  await setup.waitForFrame(
-    () => {
-      const places = screenPlaces(setup)
-      return places.tabAlpha !== undefined && near(hue(places.tabAlpha.fg), 240)
-    },
-    { maxPasses: 100 },
-  )
+  // The subagent's badge comes after the others', as it may: one place's colour says nothing of another's.
+  const { [SUB.id]: late, ...known } = BADGES
+  const { row: _, ...others } = SCREEN
+  await using setup = await app({ badges: known })
+  await allHued(setup, () => screenPlaces(setup), others)
+  expect(hued(screenPlaces(setup).row, SUB.id)).toBeFalse()
+  badgeComes(setup, SUB.id, late!)
+  await allHued(setup, () => screenPlaces(setup), SCREEN)
   const places = colours(screenPlaces(setup))
   const list = await listPlaces(setup)
-  await setup.waitForFrame(() => list().listAlpha !== undefined && near(hue(list().listAlpha!.fg), 240), {
-    maxPasses: 100,
-  })
+  await allHued(setup, list, LIST)
   const shown = { ...places, ...colours(list()) }
   expect([shown.tabGamma, shown.listGamma]).toEqual([plain.tabGamma, plain.listGamma])
   for (const name of ["tabAlpha", "tabBeta", "sidebar", "row", "listAlpha", "listBeta"] as const)
@@ -361,29 +395,15 @@ test("a chat without an identity keeps the colour it has without badges, beside 
 // at its first request in a project; its badge comes as `pacer.badge.updated`, and its title takes the colour at once.
 test("a chat held as without an identity takes its colour when its badge comes, without a restart", async () => {
   await using setup = await app({ badges: BADGES })
-  await setup.waitForFrame(
-    () => {
-      const places = screenPlaces(setup)
-      return places.tabAlpha !== undefined && near(hue(places.tabAlpha.fg), 240)
-    },
-    { maxPasses: 100 },
-  )
+  await allHued(setup, () => screenPlaces(setup), { tabAlpha: ALPHA.id })
   const before = screenPlaces(setup).tabGamma
   expect(before).toBeDefined()
   expect(near(hue(before!.fg), 150)).toBeFalse()
-  setup.events.emit({
-    id: "evt_gamma_badge",
-    created: 1,
-    type: "pacer.badge.updated",
-    data: { sessionID: GAMMA.id, badge: { background: "#2f8a52", hue: 150 } },
-  } as unknown as Parameters<typeof setup.events.emit>[0])
-  await setup.waitForFrame(
-    () => {
-      const tab = screenPlaces(setup).tabGamma
-      return tab !== undefined && near(hue(tab.fg), 150)
-    },
-    { maxPasses: 100 },
-  )
+  badgeComes(setup, GAMMA.id, { background: "#2f8a52", hue: 150 })
+  await drawn(setup, () => {
+    const tab = screenPlaces(setup).tabGamma
+    return tab !== undefined && near(hue(tab.fg), 150)
+  })
   const after = screenPlaces(setup).tabGamma!
   expect(contrast(after.fg, after.bg)).toBeGreaterThanOrEqual(4.5)
 })
@@ -391,10 +411,7 @@ test("a chat held as without an identity takes its colour when its badge comes, 
 test("a subagent's row whose call failed keeps the error's colour for its title", async () => {
   await using setup = await app({ badges: BADGES, failed: true })
   // Its family's colour is known: the sidebar shows Alpha's.
-  await setup.waitForFrame(() => {
-    const sidebar = screenPlaces(setup).sidebar
-    return sidebar !== undefined && near(hue(sidebar.fg), 240)
-  })
+  await allHued(setup, () => screenPlaces(setup), { sidebar: ALPHA.id })
   const row = screenPlaces(setup).row
   const label = at(setup, "General Subagent", middle)
   expect(row).toBeDefined()
@@ -403,13 +420,7 @@ test("a subagent's row whose call failed keeps the error's colour for its title"
 
 test("the horizontal tab strip shows each chat with an identity in its colour", async () => {
   await using setup = await app({ badges: BADGES, layout: "horizontal" })
-  await setup.waitForFrame(
-    () => {
-      const places = screenPlaces(setup, "horizontal")
-      return places.tabBeta !== undefined && near(hue(places.tabBeta.fg), 15)
-    },
-    { maxPasses: 100 },
-  )
+  await allHued(setup, () => screenPlaces(setup, "horizontal"), { tabAlpha: ALPHA.id, tabBeta: BETA.id })
   const places = screenPlaces(setup, "horizontal")
   inColour(places.tabAlpha, ALPHA.id)
   inColour(places.tabBeta, BETA.id)
@@ -431,10 +442,10 @@ function screen(setup: Setup) {
 test("the agent theme takes the shown chat's scheme, and the hash of its id for a chat without an identity", async () => {
   expect(agentHue(ALPHA.id)).not.toBe(240)
   await using setup = await app({ badges: BADGES, theme: { name: "agent", mode: "dark" }, sidebar: "hide" })
-  await setup.waitForFrame(() => screen(setup).equals(agentBackground(240)), { maxPasses: 100 })
+  await drawn(setup, () => screen(setup).equals(agentBackground(240)))
   // Gamma, the third tab, has no identity.
   setup.mockInput.pressKey("3", { ctrl: true })
-  await setup.waitForFrame(() => screen(setup).equals(agentBackground(agentHue(GAMMA.id))), { maxPasses: 100 })
+  await drawn(setup, () => screen(setup).equals(agentBackground(agentHue(GAMMA.id))))
 })
 
 // The owner, 2026-12-13 (task n779cgda40bb): he typed into a subagent's chat believing it was its parent's, both drawn
@@ -443,15 +454,15 @@ test.each(["dark", "light"] as const)(
   "on %s the agent theme draws a subagent's chat in its own shade of its parent's colour, apart from its parent's",
   async (mode) => {
     await using setup = await app({ badges: BADGES, theme: { name: "agent", mode }, sidebar: "hide" })
-    await setup.waitForFrame(() => near(hue(screen(setup)), 240), { maxPasses: 100 })
+    await drawn(setup, () => near(hue(screen(setup)), 240))
     const parent = screen(setup)
     // Its subagent's row, the way the owner opens it: ↓ to the subagents, Enter on its row, ↑ into its chat.
     setup.mockInput.pressArrow("down")
-    await setup.waitForFrame((frame) => frame.includes("Subagents"), { maxPasses: 100 })
+    await setup.waitForFrame((frame) => frame.includes("Subagents"))
     setup.mockInput.pressKey("a", { ctrl: true })
-    await setup.waitForFrame((frame) => frame.includes("General: Alpha subagent"), { maxPasses: 100 })
+    await setup.waitForFrame((frame) => frame.includes("General: Alpha subagent"))
     setup.mockInput.pressEnter()
-    await setup.waitForFrame(() => !screen(setup).equals(parent), { maxPasses: 100 })
+    await drawn(setup, () => !screen(setup).equals(parent))
     const child = screen(setup)
     // A shade of the same hue: the pale shade (L 0.88 against its lead's 0.42) lightens a dark screen and darkens a
     // light one.
@@ -459,7 +470,7 @@ test.each(["dark", "light"] as const)(
     const lighter = rgbToOklch(child.r, child.g, child.b).l - rgbToOklch(parent.r, parent.g, parent.b).l
     expect(mode === "dark" ? lighter : -lighter).toBeGreaterThan(0.05)
     setup.mockInput.pressArrow("up")
-    await setup.waitForFrame((frame) => !frame.includes("General: Alpha subagent"), { maxPasses: 100 })
+    await setup.waitForFrame((frame) => !frame.includes("General: Alpha subagent"))
     expect(screen(setup).equals(child)).toBeTrue()
   },
 )
@@ -471,7 +482,7 @@ test("without memory.badges the agent theme keeps the hash of the chat's id", as
     theme: { name: "agent", mode: "dark" },
     sidebar: "hide",
   })
-  await setup.waitForFrame(() => screen(setup).equals(agentBackground(agentHue(ALPHA.id))))
+  await drawn(setup, () => screen(setup).equals(agentBackground(agentHue(ALPHA.id))))
   await Bun.sleep(100)
   await setup.renderOnce()
   expect(screen(setup).equals(agentBackground(agentHue(ALPHA.id)))).toBeTrue()

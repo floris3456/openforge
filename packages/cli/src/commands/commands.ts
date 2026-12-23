@@ -603,6 +603,22 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             ),
           },
         }),
+        Spec.make("move", {
+          description:
+            "Move a session to another openforge service: export it, import it there, and once that service holds it archive it here with where it went (flag session_move)",
+          params: {
+            sessionID: Argument.String("sessionID").pipe(Argument.withDescription("Session ID to move")),
+            to: Flag.String("to").pipe(
+              Flag.withDescription(
+                "URL of the service to move it to; its password from OPENFORGE_TARGET_PASSWORD, else OPENCODE_PASSWORD",
+              ),
+            ),
+            directory: Flag.String("directory").pipe(
+              Flag.withDescription("Directory on that service for the session (default: its own directory)"),
+              Flag.optional,
+            ),
+          },
+        }),
         Spec.make("import", {
           description: "Import session data from a JSON file or URL",
           params: {

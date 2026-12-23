@@ -11,7 +11,7 @@ const child = spawn(
   process.stdout.on("error", () => {})
   process.stderr.on("error", () => {})
   process.send("ready")
-  setTimeout(() => process.exit(0), 15000)
+  setTimeout(() => process.exit(0), 60000)
 `,
   ],
   {
@@ -32,5 +32,5 @@ child.once("message", () => {
   fs.writeSync(1, "foreground-out\n")
   fs.writeSync(2, "foreground-err\n")
   if (mode === "exit") process.exit(0)
-  setTimeout(() => process.exit(0), 15000)
+  setTimeout(() => process.exit(0), 60000)
 })

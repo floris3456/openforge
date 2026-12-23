@@ -68,8 +68,6 @@ import { MachinePlace } from "./machine/place.js"
 import { MachineCommand } from "./machine/command.js"
 import { Machines } from "./machine/machines.js"
 import { MachinePlacePath } from "./machine/place-path.js"
-import { Git } from "./git.js"
-import { Global } from "@opencode/util/global"
 import { SessionEnter } from "./session/enter.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { EventLog } from "@opencode/schema/event-log"
@@ -190,7 +188,12 @@ export interface Interface {
     readonly context?: number
   }) => Effect.Effect<
     readonly FileDiff.Info[],
-    NotFoundError | MessageNotFoundError | TurnRangeError | Snapshot.Error | FileSystem.DirectoryNotFoundError
+    | NotFoundError
+    | MessageNotFoundError
+    | TurnRangeError
+    | Snapshot.Error
+    | FileSystem.DirectoryNotFoundError
+    | Location.UnavailableError
   >
   /**
    * Durable admitted session work not yet visible in projected history,
@@ -245,9 +248,10 @@ export interface Interface {
     folder: string
     /** false: the enter waits for the person's next message, and the chat answers both at once. */
     resume?: boolean
+    sender?: SessionInbox.Sender
   }) => Effect.Effect<SessionEnter.Entered, NotFoundError | EnterRefusedError>
   /** The person's /leave: goes home, and says so in the chat as the person's message. */
-  readonly leave: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
+  readonly leave: (sessionID: SessionSchema.ID, sender?: SessionInbox.Sender) => Effect.Effect<void, NotFoundError>
   /** Enters a folder on a machine (`inside`) or goes home (undefined), from the Session's next step. */
   readonly setPlace: (input: {
     sessionID: SessionSchema.ID
@@ -273,9 +277,14 @@ export interface Interface {
     agents?: PromptInput.Prompt["agents"]
     skills?: PromptInput.Prompt["skills"]
     delivery?: SessionInbox.Delivery
+    sender?: SessionInbox.Sender
   }) => Effect.Effect<
     void,
-    NotFoundError | Command.NotFoundError | Command.ExecutionError | FileSystem.DirectoryNotFoundError
+    | NotFoundError
+    | Command.NotFoundError
+    | Command.ExecutionError
+    | FileSystem.DirectoryNotFoundError
+    | Location.UnavailableError
   >
   readonly shell: (
     input: Parameters<Session.Handle["shell"]>[0] & { sessionID: SessionSchema.ID },
@@ -306,11 +315,19 @@ export interface Interface {
       files?: boolean
     }) => Effect.Effect<
       SessionSchema.Revert,
-      NotFoundError | MessageNotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError
+      | NotFoundError
+      | MessageNotFoundError
+      | BusyError
+      | Snapshot.Error
+      | FileSystem.DirectoryNotFoundError
+      | Location.UnavailableError
     >
     readonly clear: (
       sessionID: SessionSchema.ID,
-    ) => Effect.Effect<void, NotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError>
+    ) => Effect.Effect<
+      void,
+      NotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError | Location.UnavailableError
+    >
     readonly commit: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | BusyError>
   }
 }
@@ -337,8 +354,6 @@ const layer = Layer.effect(
     const places = yield* MachinePlace.Service
     const machines = yield* Machines.Service
     const commands = yield* MachineCommand.Service
-    const global = yield* Global.Service
-    const git = yield* Git.Service
     const kv = yield* KV.Service
     const sessions = yield* Session.make()
     const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
@@ -584,14 +599,13 @@ const layer = Layer.effect(
       enter: Effect.fn("Session.enter")(function* (input) {
         const session = yield* result.get(input.sessionID)
         const entered = yield* SessionEnter.check({
+          sessionID: input.sessionID,
           folder: input.folder,
           home: session.location.directory,
           where: session.inside,
         }).pipe(
           Effect.provideService(Machines.Service, machines),
           Effect.provideService(MachineCommand.Service, commands),
-          Effect.provideService(Global.Service, global),
-          Effect.provideService(Git.Service, git),
           Effect.provideService(MachinePlace.Service, places),
           instances.provide(session),
           Effect.catch((error) => (error instanceof EnterRefusedError ? Effect.fail(error) : Effect.die(error))),
@@ -603,17 +617,19 @@ const layer = Layer.effect(
             text: `/enter ${entered.place}\n\n${entered.content}`,
             metadata: { [SessionInbox.PLACE]: { inside: entered.inside } },
             ...(input.resume === false ? { resume: false } : {}),
+            sender: input.sender,
           })
           .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
         return entered
       }),
-      leave: Effect.fn("Session.leave")(function* (sessionID) {
+      leave: Effect.fn("Session.leave")(function* (sessionID, sender) {
         const session = yield* result.get(sessionID)
         yield* result
           .prompt({
             sessionID,
             text: `/leave\n\n${SessionEnter.left(session.location.directory, session.inside)}`,
             ...(session.inside ? { metadata: { [SessionInbox.PLACE]: {} } } : {}),
+            sender,
           })
           .pipe(Effect.catchIf((error) => error._tag !== "Session.NotFoundError", Effect.die))
       }),
@@ -680,8 +696,6 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     MachinePlace.node,
     Machines.node,
     MachineCommand.node,
-    Git.node,
-    Global.node,
     FSUtil.node,
     App.node,
   ],

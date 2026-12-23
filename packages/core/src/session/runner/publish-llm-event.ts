@@ -17,10 +17,7 @@ import { contentFilterError } from "../to-session-error.js"
 import type { Tool } from "../../tool.js"
 import { LiveToolMetadata } from "./live-tool-metadata.js"
 import { stringify } from "../../tool/runtime.js"
-
-/** How soon after its first text a reasoning that came whole ended: a summary's text comes in one read, streamed
- *  thinking over the model's decode. Its part may have opened long before, with the answer. */
-const BURST_MS = 20
+import { SessionThinkingRoute } from "../thinking-route.js"
 
 type Input = {
   readonly sessionID: SessionSchema.ID
@@ -37,6 +34,10 @@ type Input = {
   readonly responded?: () => number | undefined
   /** When the step's request reached the model (Unix ms), where the route tells (`SessionModelRequest`'s `reached`). */
   readonly reached?: () => number | undefined
+  /** Whether the thinking of the step's route is late (`SessionThinkingRoute`); undefined when not known yet. */
+  readonly lateThinking?: boolean
+  /** Told how the step's first reasoning came, if any did, and the reasoning tokens its usage counted. */
+  readonly sawThinking?: (tokens: number, came: SessionThinkingRoute.Came | undefined) => Effect.Effect<void>
   /** Continues a step whose reply streamed in an earlier process: its unsettled tool calls and the provider's finish. */
   readonly resume?: {
     readonly tools: ReadonlyArray<{
@@ -155,10 +156,11 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
   // streams as it thinks or comes whole once the thinking is done (a summary): it starts where the model could begin
   // thinking, at the end of the part before it, else when the step's answer began, else when its request went; it ends
   // at the reasoning's end or at the first other output, whichever comes first. A step's first reasoning that comes
-  // whole (its end within BURST_MS of its first text) was thought before any of it came: it began when the request reached
-  // the model, where the route tells.
+  // after the fact (`SessionThinkingRoute`) was thought before any of it came: it began when the request reached the
+  // model, where the route tells.
   let partEnded: number | undefined
-  const thinking = new Map<string, { otherOutput?: number; text?: number; since: number; first: boolean }>()
+  const thinking = new Map<string, { otherOutput?: number; since: number; first: boolean }>()
+  let firstReasoning: { opened: number; opening: number; ended?: number } | undefined
   const now = Clock.currentTimeMillis
   const partEnd = Effect.fnUntraced(function* () {
     partEnded = yield* now
@@ -183,6 +185,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       snapshot,
       started: input.started,
       proxyRequestID: input.proxyRequestID?.(),
+      ...(input.lateThinking ? { thinking: input.reached?.() ?? input.started } : {}),
     })
     return assistantMessageID
   })
@@ -302,7 +305,11 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
           thinking.delete(id)
           // A reasoning without streamed text came whole with its end.
           const end = yield* now
-          const reached = open?.first && end - (open.text ?? end) <= BURST_MS ? input.reached?.() : undefined
+          const came = open?.first && firstReasoning ? { ...firstReasoning, ended: end } : undefined
+          if (came) firstReasoning = came
+          const at = input.reached?.()
+          const before = came && at !== undefined && SessionThinkingRoute.already(input.lateThinking, came, at)
+          const reached = before ? at : undefined
           yield* bus.publish(events.Ended, {
             sessionID: input.sessionID,
             assistantMessageID: yield* currentAssistantMessageID(),
@@ -530,8 +537,15 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         outputStarted = true
         const startedReasoningOrdinal = yield* reasoning.start(event.id, native(event.providerMetadata))
         yield* publishPendingDeltas()
-        const since = Math.min(yield* now, partEnded ?? input.responded?.() ?? input.started)
-        thinking.set(event.id, { since, first: partEnded === undefined })
+        const opened = yield* now
+        const first = partEnded === undefined
+        const since = Math.min(
+          opened,
+          partEnded ?? input.responded?.() ?? input.started,
+          (first && input.lateThinking ? input.reached?.() : undefined) ?? opened,
+        )
+        thinking.set(event.id, { since, first })
+        if (first) firstReasoning = { opened, opening: 0 }
         yield* bus.publish(SessionEvent.Reasoning.Started, {
           sessionID: input.sessionID,
           assistantMessageID: yield* startAssistant(),
@@ -541,8 +555,12 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         })
         return
       case "reasoning-delta": {
-        const open = thinking.get(event.id)
-        if (open && open.text === undefined && event.text.length > 0) open.text = yield* now
+        if (
+          firstReasoning &&
+          thinking.get(event.id)?.first &&
+          (yield* now) - firstReasoning.opened <= SessionThinkingRoute.TOGETHER_MS
+        )
+          firstReasoning.opening += event.text.length
         yield* reasoning.append(event.id, event.text, native(event.providerMetadata))
         return
       }
@@ -640,6 +658,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
           native: native(event.providerMetadata),
           usage: event.usage,
         }
+        yield* tellThinking(event.usage?.reasoningTokens ?? 0)
         if (event.reason.normalized === "content-filter") {
           providerFailed = true
           yield* failAssistant(contentFilterError("Provider blocked the response", event.reason))
@@ -650,6 +669,13 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         return
     }
   }, Effect.uninterruptible)
+
+  const tellThinking = Effect.fnUntraced(function* (tokens: number) {
+    if (!input.sawThinking || input.reached?.() === undefined) return
+    if (!firstReasoning) return yield* input.sawThinking(tokens, undefined)
+    const { ended } = firstReasoning
+    if (ended !== undefined) yield* input.sawThinking(tokens, { ...firstReasoning, ended })
+  })
 
   const progress = Effect.fnUntraced(function* (id: string, update: Tool.Metadata) {
     const tool = tools.get(id)

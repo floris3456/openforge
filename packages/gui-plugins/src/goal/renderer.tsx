@@ -115,7 +115,10 @@ const setup: Plugin.Setup<typeof GoalDefinition> = (ctx) => {
       (signal) => {
         if (!client) throw new Error("server unavailable")
 
-        return client.session.command({ sessionID: effect.sessionID, name: "goal", text: effect.action }, { signal })
+        return client.session.command(
+          { sessionID: effect.sessionID, name: "goal", text: effect.action, sender: "person" },
+          { signal },
+        )
       },
       () => ({ type: "command.succeeded", key, attempt }),
       (message) => ({ type: "command.failed", key, attempt, message }),

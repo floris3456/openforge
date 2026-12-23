@@ -1213,14 +1213,24 @@ describe("Config", () => {
         const services = Effect.gen(function* () {
           const config = yield* Config.Service
           const bus = yield* Bus.Service
-          // Each reload also rewrites a local file so Config publishes an update to wait on.
-          const reload = Effect.fnUntraced(function* (shell: string, trigger: Effect.Effect<unknown, Error>) {
-            const updated = yield* bus
-              .subscribe(Event.Updated)
-              .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
+          // Each reload also rewrites a local file so Config publishes an update to wait on. The rescan a fresh
+          // process makes once its watches are ready may read that file before the trigger, so an update that
+          // doesn't have the expected config yet is passed over.
+          const reload = Effect.fnUntraced(function* (
+            shell: string,
+            trigger: Effect.Effect<unknown, Error>,
+            expected: ReturnType<typeof remote>,
+          ) {
+            const updated = yield* bus.subscribe(Event.Updated).pipe(
+              Stream.mapEffect(() => config.entries()),
+              Stream.filter((entries) => Bun.deepEquals(remote(entries), expected)),
+              Stream.take(1),
+              Stream.runCollect,
+              Effect.forkScoped({ startImmediately: true }),
+            )
             yield* Effect.promise(() => fs.writeFile(path.join(project, "opencode.json"), JSON.stringify({ shell })))
             yield* trigger
-            yield* Fiber.join(updated)
+            yield* Fiber.join(updated).pipe(Effect.timeout("10 seconds"))
             return remote(yield* config.entries())
           })
           const switched = bus.publish(
@@ -1233,21 +1243,21 @@ describe("Config", () => {
 
         yield* Effect.gen(function* () {
           const warm = yield* services
-          expect(yield* warm.reload("initial", warm.wellknown.add(origin))).toEqual(loaded)
+          expect(yield* warm.reload("initial", warm.wellknown.add(origin), loaded)).toEqual(loaded)
 
           configStatus = 503
           const before = requests
-          expect(yield* warm.reload("unavailable", warm.switched)).toEqual(loaded)
+          expect(yield* warm.reload("unavailable", warm.switched, loaded)).toEqual(loaded)
           expect(requests).toBeGreaterThan(before)
 
           key = undefined
-          expect(yield* warm.reload("logged-out", warm.switched)).toEqual(removed)
+          expect(yield* warm.reload("logged-out", warm.switched, removed)).toEqual(removed)
 
           // Logging out drops the saved config, so logging back in while the remote is down supplies nothing.
           key = "secret"
-          expect(yield* warm.reload("logged-in-unavailable", warm.switched)).toEqual(removed)
+          expect(yield* warm.reload("logged-in-unavailable", warm.switched, removed)).toEqual(removed)
           configStatus = 200
-          expect(yield* warm.reload("logged-in", warm.switched)).toEqual(loaded)
+          expect(yield* warm.reload("logged-in", warm.switched, loaded)).toEqual(loaded)
           configStatus = 503
 
           manifestStatus = 503
@@ -1264,9 +1274,9 @@ describe("Config", () => {
           expect(remote(yield* cold.config.entries())).toEqual(loaded)
           // The wellknown plugin loads these entries at startup and dies if they fail.
           expect(yield* cold.wellknown.entries()).toHaveLength(1)
-          expect(yield* cold.reload("removed", cold.wellknown.remove(origin))).toEqual(removed)
+          expect(yield* cold.reload("removed", cold.wellknown.remove(origin), removed)).toEqual(removed)
           manifestStatus = 200
-          expect(yield* cold.reload("re-added", cold.wellknown.add(origin))).toEqual(removed)
+          expect(yield* cold.reload("re-added", cold.wellknown.add(origin), removed)).toEqual(removed)
         }).pipe(Effect.scoped, Effect.provide(instance()))
       }).pipe(Effect.ensuring(Effect.promise(() => server.stop(true))))
     }),

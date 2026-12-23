@@ -1,5 +1,5 @@
 import { afterAll, expect } from "bun:test"
-import { ai, CacheHint, LLMClient, type LanguageModel, Message, ToolDefinition } from "@opencode/ai/effect"
+import { ai, CacheHint, LLMClient, LanguageModel, Message, ModelID, ToolDefinition } from "@opencode/ai/effect"
 import { AnthropicCompatible, OpenAICompatibleResponses } from "@opencode/ai/providers"
 import { Auth, RequestExecutor } from "@opencode/ai/route"
 import { Agent } from "@opencode/core/agent"
@@ -7,6 +7,7 @@ import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { EventTable } from "@opencode/core/event/sql"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
@@ -21,6 +22,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionCompaction } from "@opencode/core/session/compaction"
 import type { SessionContext } from "@opencode/core/session/context"
+import { SessionEvent } from "@opencode/core/session/event"
 import { SessionHistory } from "@opencode/core/session/history"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionModelRequest } from "@opencode/core/session/model-request"
@@ -34,6 +36,7 @@ import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
 import { Provider } from "@opencode/schema/provider"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { and, asc, eq } from "drizzle-orm"
 import { DateTime, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -58,13 +61,20 @@ const cppSummary = "The user planned a dark mode; the assistant gave the plan."
 const fake = {
   seen: [] as Seen[],
   /** How CLIProxyPacer answers `/v1/responses/compact`. */
-  compact: "readable" as "readable" | "capsule" | "501" | "500" | "hang",
+  compact: "readable" as "readable" | "capsule" | "501" | "500" | "hang" | "stream",
+  /**
+   * What `stream` sends, asked for with `X-Pacer-Compact: stream`: events by name, comment lines, `silence` (the
+   * connection stays, nothing comes) or `break` (it goes, mid-event). It ends after the last.
+   */
+  events: [] as Array<(Record<string, unknown> & { type: string }) | string>,
   header: "warm; model=kimi-e2e; writer=server" as string | undefined,
   /**
    * `compaction.user_messages` on: the readable answer lists the user messages of the history it was sent after the
    * summary, numbered, as CLIProxyPacer does (`compaction_users.rs`).
    */
   users: false,
+  /** The model whose own requests (openforge's summaries) CLIProxyPacer refuses. */
+  refused: undefined as string | undefined,
   /** Resolves when a `/responses/compact` request arrives. */
   arrived: Promise.withResolvers<void>(),
   /**
@@ -155,6 +165,27 @@ const server = Bun.serve({
           },
           { status: 501 },
         )
+      if (fake.compact === "stream" && request.headers.get("x-pacer-compact") === "stream") {
+        const events = [...fake.events]
+        const encoder = new TextEncoder()
+        return new Response(
+          new ReadableStream({
+            async pull(controller) {
+              const next = events.shift()
+              if (next === undefined) return controller.close()
+              if (next === "silence") return new Promise<void>(() => {})
+              if (next === "break") {
+                // Once what came before is out, else the whole answer is lost with it.
+                await Bun.sleep(100)
+                return controller.error(new Error("synthetic break"))
+              }
+              const text = typeof next === "string" ? next : `event: ${next.type}\ndata: ${JSON.stringify(next)}`
+              controller.enqueue(encoder.encode(text + "\n\n"))
+            },
+          }),
+          { headers: { "content-type": "text/event-stream; charset=utf-8" } },
+        )
+      }
       if (fake.compact === "500") return Response.json({ error: { message: "synthetic" } }, { status: 500 })
       const checkpoint = { type: "compaction", id: "cmp_cpa_compact_1", encrypted_content: "cpa-ag-compact-v1:stub" }
       const users = fake.users
@@ -180,6 +211,8 @@ const server = Bun.serve({
         { headers: fake.header ? { "x-pacer-compaction": fake.header } : {} },
       )
     }
+    if (url.pathname === "/v1/responses" && body.model === fake.refused)
+      return Response.json({ error: { message: "synthetic refusal", type: "invalid_request_error" } }, { status: 400 })
     if (url.pathname === "/v1/responses")
       return sse([
         ["response.output_item.added", { type: "response.output_item.added", item: { type: "message", id: "msg_1" } }],
@@ -239,7 +272,10 @@ const pacerRef = (id: string) =>
   Model.Ref.make({ id: Model.ID.make(id), providerID: Provider.ID.make("cliproxypacer") })
 
 const plans: PacerSummaries.PlanInput[] = []
-const decision: { current: PacerSummaries.Decision | undefined } = { current: { by: "cliproxypacer" } }
+const decision: { current: PacerSummaries.Decision | undefined; hold: Promise<void> | undefined } = {
+  current: { by: "cliproxypacer" },
+  hold: undefined,
+}
 
 const nodes = [
   Database.node,
@@ -281,8 +317,9 @@ const it = testEffect(
         PacerSummaries.Service,
         PacerSummaries.Service.of({
           plan: (input) =>
-            Effect.sync(() => {
+            Effect.promise(async () => {
               plans.push(input)
+              await decision.hold
               return decision.current
             }),
         }),
@@ -334,10 +371,12 @@ const reset = (next: PacerSummaries.Decision = { by: "cliproxypacer" }) => {
   fake.compact = "readable"
   fake.header = "warm; model=kimi-e2e; writer=server"
   fake.users = false
+  fake.refused = undefined
   fake.arrived = Promise.withResolvers<void>()
   fake.views.clear()
   plans.length = 0
   decision.current = next
+  decision.hold = undefined
 }
 
 const insertSession = (id: Session.ID, parentID?: Session.ID) =>
@@ -492,6 +531,32 @@ const record = Effect.fnUntraced(function* (sessionID: Session.ID) {
   return first
 })
 
+/** The chat's running compaction, as stored: what a screen opened now is given. */
+const running = Effect.fnUntraced(function* (sessionID: Session.ID) {
+  const rows = yield* (yield* Database.Service).db
+    .select()
+    .from(SessionMessageTable)
+    .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "compaction")))
+    .all()
+    .pipe(Effect.orDie)
+  const message = rows.map(SessionHistory.decodeMessageRowSync).at(-1)
+  return message?.type === "compaction" && message.status === "running" ? message : undefined
+})
+
+/** Who each try's event said is writing. */
+const writings = Effect.fnUntraced(function* (sessionID: Session.ID) {
+  const rows = yield* (yield* Database.Service).db
+    .select()
+    .from(EventTable)
+    .where(eq(EventTable.aggregate_id, sessionID))
+    .orderBy(asc(EventTable.seq))
+    .all()
+    .pipe(Effect.orDie)
+  return rows
+    .filter((row) => row.type === Bus.versionedType(SessionEvent.Compaction.Writing.type, 1))
+    .map((row) => row.data)
+})
+
 const compactions = () => fake.seen.filter((item) => item.path === "/v1/responses/compact")
 const own = () => fake.seen.filter((item) => item.path === "/v1/responses" || item.path === "/v1/messages")
 
@@ -516,7 +581,8 @@ it.effect("a Responses chat: CLIProxyPacer writes it from the step's request, ke
       "x-pacer-parent-session": PacerSessionID.make(session.parentID!),
       "x-pacer-kind": "compaction",
     })
-    expect(sent?.headers).not.toHaveProperty("x-pacer-compact")
+    // A server that doesn't know the word ignores it, and answers as here.
+    expect(sent?.headers["x-pacer-compact"]).toBe("stream")
     // The system prompt as the leading developer item (upstream de291ab7b1), then the history before the newest
     // exchange, which openforge keeps itself.
     expect(sent?.body).toMatchObject({
@@ -845,6 +911,44 @@ it.effect("a Messages chat whose reasoning came from another model: its summary 
     expect(JSON.stringify(step)).not.toContain("Readable reasoning of another model.")
     expect((sent.input as Array<{ type: string }>).some((item) => item.type === "reasoning")).toBe(false)
     expect(conversation(sent)).toEqual(conversation(step))
+  }),
+)
+
+// A chat on a tied model keeps its first tools and takes the others by a message: so does the summary's request, or its
+// start would differ from the step's and nothing of it be read from the cache.
+it.effect("a Messages chat's summary request has its step's tools, the added ones where the step has them", () =>
+  Effect.gen(function* () {
+    reset()
+    const tool = (name: string) =>
+      ToolDefinition.make({ name, description: `${name} tool`, inputSchema: { type: "object", properties: {} } })
+    const names = (tools: unknown) => (tools as Array<{ name: string }>).map((item) => item.name)
+    const request = (id: string) =>
+      ai.request({
+        model: LanguageModel.update(claude.model, { id: ModelID.make(id) }),
+        system: "You are an agent.",
+        tools: [tool("read")],
+        messages: [
+          Message.user("Plan a dark mode."),
+          Message.assistant("Here is a five-step plan."),
+          Message.user("Track the parcel."),
+          Message.tools({ add: [tool("track")] }),
+        ],
+      })
+    const llm = yield* LLMClient.Service
+    for (const [id, first] of [
+      ["claude-haiku-5-5", ["read"]],
+      ["claude-e2e", ["read", "track"]],
+    ] as const) {
+      fake.seen.length = 0
+      yield* llm.stream(request(id)).pipe(Stream.runDrain)
+      const step = fake.seen.find((item) => item.path === "/v1/messages")!.body
+      yield* llm.compact(PacerSummaries.responses(request(id)), { mechanism: "endpoint" })
+      const sent = compactions()[0]!.body
+      expect(names(step.tools)).toEqual([...first])
+      expect(names(sent.tools)).toEqual([...first])
+      const added = (sent.input as Array<Record<string, unknown>>).filter((item) => item.type === "additional_tools")
+      expect(added.map((item) => names(item.tools))).toEqual(first.length === 1 ? [["track"]] : [])
+    }
   }),
 )
 
@@ -1213,7 +1317,7 @@ it.effect(
       ] as const) {
         for (const [compact, reason] of [
           ["501", "it answered 501"],
-          ["500", "it answered 500"],
+          ["500", "it answered 500 (server error)"],
           ["capsule", "no readable summary"],
         ] as const) {
           reset()
@@ -1302,6 +1406,276 @@ it.effect("a move and a cold ask: CLIProxyPacer's first usable pick writes it; a
     const bare = yield* chat("cold-ask-bare", claude)
     yield* compaction.compact({ reason: "cold", context: bare.context, models: [ref("kimi-e2e-mini")] })
     expect((yield* record(bare.session.id)).writer).toEqual({ by: "cliproxypacer", cold: true })
+  }),
+)
+
+// Workspace task g68n6rva4atw: the running message says who writes, on which model, before the request goes out; a
+// screen opened midway reads it from there.
+it.effect(
+  "a compaction shows as running before CLIProxyPacer is asked who writes it, then names writer and model",
+  () =>
+    Effect.gen(function* () {
+      reset()
+      fake.compact = "hang"
+      const asked = Promise.withResolvers<void>()
+      decision.hold = asked.promise
+      const { session, context } = yield* chat("shown", kimi)
+      const compaction = yield* SessionCompaction.Service
+      const started = yield* (yield* Bus.Service)
+        .subscribe(SessionEvent.Compaction.Started)
+        .pipe(Stream.take(1), Stream.runCollect, Effect.forkChild({ startImmediately: true }))
+      const fiber = yield* compaction
+        .compact({ reason: "auto", context, estimate: { measured: 190_000, estimated: 0 } })
+        .pipe(Effect.forkChild({ startImmediately: true }))
+      expect(yield* Fiber.join(started)).toHaveLength(1)
+      expect(yield* running(session.id)).toMatchObject({ status: "running", summary: "" })
+      expect((yield* running(session.id))?.model).toBeUndefined()
+
+      asked.resolve()
+      yield* Effect.promise(() => fake.arrived.promise)
+      expect(yield* running(session.id)).toMatchObject({
+        model: kimi.ref,
+        writer: { by: "cliproxypacer" },
+      })
+      yield* Fiber.interrupt(fiber)
+    }),
+)
+
+it.effect(
+  "each try names its writer and model: openforge after CLIProxyPacer couldn't, the next pick after the last",
+  () =>
+    Effect.gen(function* () {
+      reset()
+      fake.compact = "500"
+      fake.refused = "kimi-e2e-mini"
+      const { session, context } = yield* chat("tries", claude)
+      const mini = pacerRef("kimi-e2e-mini")
+      expect(
+        yield* (yield* SessionCompaction.Service).compact({
+          reason: "cold",
+          context,
+          models: [mini, pacerRef("kimi-e2e")],
+        }),
+      ).toEqual({ status: "completed" })
+      const fallback = "it answered 500 (server error)"
+      const after = { model: mini, reason: "synthetic refusal" }
+      expect((yield* writings(session.id)).map(({ sessionID: _, ...said }) => said)).toEqual([
+        { model: mini, writer: { by: "cliproxypacer", cold: true } },
+        { model: mini, writer: { by: "openforge", fallback } },
+        { model: pacerRef("kimi-e2e"), writer: { by: "cliproxypacer", cold: true }, after },
+        { model: pacerRef("kimi-e2e"), writer: { by: "openforge", fallback }, after },
+      ])
+      expect(yield* record(session.id)).not.toHaveProperty("after")
+    }),
+)
+
+// Workspace task 31kft7w2g45t: the summary as events while it is written, by CLIProxyPacer's CLIENT-GUIDE 4.2, "A summary
+// as it is written".
+const begins = (model: string, extra: Record<string, unknown> = {}) => ({
+  type: "compaction.started",
+  attempt: 1,
+  model,
+  cold: false,
+  writer: "server",
+  ...extra,
+})
+const piece = (text: string) => ({ type: "compaction.delta", text })
+const whole = (text: string, compaction: Record<string, unknown>) => ({
+  type: "compaction.completed",
+  response: {
+    object: "response.compaction",
+    status: "completed",
+    output: [
+      {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: `Context summary from previous turns:\n${text}` }],
+      },
+      { type: "compaction", id: "cmp_1", encrypted_content: "stub" },
+    ],
+    usage: compactUsage,
+  },
+  compaction,
+})
+
+/** Compacts a chat on `fake.events` and gives what the screen was told: each try, and the text as it stood at the end of each. */
+const streamed = Effect.fnUntraced(function* (name: string, events: typeof fake.events) {
+  reset()
+  fake.compact = "stream"
+  fake.events = events
+  const { session, context } = yield* chat(name, kimi)
+  const bus = yield* Bus.Service
+  const texts: string[] = []
+  const tells = yield* bus.subscribe([SessionEvent.Compaction.Writing, SessionEvent.Compaction.Delta]).pipe(
+    Stream.runForEach((event) =>
+      Effect.sync(() => {
+        if ("text" in event.data) texts.push((texts.pop() ?? "") + event.data.text)
+        else texts.push("")
+      }),
+    ),
+    Effect.forkChild({ startImmediately: true }),
+  )
+  const compacted = yield* (yield* SessionCompaction.Service)
+    .compact({ reason: "auto", context, estimate: { measured: 190_000, estimated: 0 } })
+    .pipe(Effect.forkChild({ startImmediately: true }))
+  yield* Effect.promise(() => fake.arrived.promise)
+  return {
+    compacted,
+    session,
+    told: Effect.gen(function* () {
+      expect(yield* Fiber.join(compacted)).toEqual({ status: "completed" })
+      yield* Effect.yieldNow
+      yield* Fiber.interrupt(tells)
+      const tries = (yield* writings(session.id)).map(({ sessionID: _, ...said }) => said)
+      return { tries, texts, record: yield* record(session.id) }
+    }),
+  }
+})
+
+it.effect("a summary CLIProxyPacer streams shows as it is written; its whole answer then replaces the text", () =>
+  Effect.gen(function* () {
+    const tokens = { summary: 60, added: 40, total: 100, estimated: ["added", "total"] }
+    const run = yield* streamed("stream", [
+      ": keep-alive",
+      begins("kimi-e2e"),
+      piece("## Obj"),
+      { type: "compaction.news", text: "an event of later" },
+      ": keep-alive",
+      piece("ective"),
+      whole("## Objective, whole", { model: "kimi-e2e", cold: false, writer: "server", user_messages: 2, tokens }),
+    ])
+    const { tries, texts, record } = yield* run.told
+    // Said once, when the request went out: the server's first try names the same writer and model.
+    expect(tries).toEqual([{ model: kimi.ref, writer: { by: "cliproxypacer" } }])
+    expect(texts).toEqual(["## Objective"])
+    expect(record).toMatchObject({
+      summary: "## Objective, whole",
+      model: kimi.ref,
+      writer: { by: "cliproxypacer", cold: false, userMessages: 2 },
+      size: { output: 90, summary: 60, added: 40, estimated: ["added"] },
+      tokens: compactRecorded.tokens,
+    })
+    // Only the header asks for it: the body is the one a server that doesn't stream gets.
+    const asked = compactions()[0]!.body
+    expect(asked).not.toHaveProperty("stream")
+    reset()
+    const plain = yield* chat("stream-plain", kimi)
+    yield* (yield* SessionCompaction.Service).compact({
+      reason: "auto",
+      context: plain.context,
+      estimate: { measured: 190_000, estimated: 0 },
+    })
+    const body = compactions()[0]!.body
+    expect({ ...body, prompt_cache_key: "" }).toEqual({ ...asked, prompt_cache_key: "" })
+  }),
+)
+
+it.effect("a try that fails on the server drops its text, and says which one goes on and why", () =>
+  Effect.gen(function* () {
+    const mini = pacerRef("kimi-e2e-mini")
+    const run = yield* streamed("stream-tries", [
+      begins("kimi-e2e-mini", { cold: true }),
+      piece("half a te"),
+      begins("kimi-e2e-mini", {
+        cold: true,
+        attempt: 2,
+        after: { model: "kimi-e2e-mini", status: 403, reason: "403" },
+      }),
+      begins("kimi-e2e", { attempt: 3, after: { model: "kimi-e2e-mini", status: 0, reason: "silent" } }),
+      piece("The text."),
+      whole("The text.", { model: "kimi-e2e", cold: false, writer: "server" }),
+    ])
+    const { tries, texts, record } = yield* run.told
+    expect(tries).toEqual([
+      { model: kimi.ref, writer: { by: "cliproxypacer" } },
+      { model: mini, writer: { by: "cliproxypacer", cold: true } },
+      {
+        model: mini,
+        writer: { by: "cliproxypacer", cold: true },
+        after: { model: mini, reason: "error 403 (not allowed)" },
+      },
+      { model: kimi.ref, writer: { by: "cliproxypacer" }, after: { model: mini, reason: "no answer in time" } },
+    ])
+    expect(texts).toEqual(["", "half a te", "", "The text."])
+    expect(record.model).toEqual(kimi.ref)
+    // Without its sizes, they come from the usage.
+    expect(record.size).toMatchObject({ output: 90, summary: 60 })
+  }),
+)
+
+it.effect("the route's own compaction at the end names the provider and has no sizes", () =>
+  Effect.gen(function* () {
+    const run = yield* streamed("stream-provider", [
+      begins("kimi-e2e", { writer: "provider" }),
+      whole("The provider's.", { model: "kimi-e2e", cold: false, writer: "provider" }),
+    ])
+    const { tries, record } = yield* run.told
+    expect(tries.at(-1)).toEqual({ model: kimi.ref, writer: { by: "cliproxypacer", provider: true } })
+    expect(record.writer).toMatchObject({ by: "cliproxypacer", provider: true })
+    expect(record.size).toBeUndefined()
+  }),
+)
+
+it.effect("a stream that fails, ends early or breaks leaves the summary to openforge, and no half text", () =>
+  Effect.gen(function* () {
+    const failed = {
+      type: "compaction.failed",
+      status: 501,
+      error: { message: "synthetic", type: "invalid_request_error" },
+    }
+    const cut = "its answer broke off"
+    for (const [name, last, fallback] of [
+      ["failed", [failed], "it answered 501"],
+      ["ended", [], cut],
+      ["broken", ["break"], cut],
+    ] as const) {
+      const run = yield* streamed(`stream-${name}`, [begins("kimi-e2e"), piece("half a te"), ...last])
+      const { tries, texts, record } = yield* run.told
+      const writer = { by: "openforge", fallback }
+      expect(tries).toEqual([
+        { model: kimi.ref, writer: { by: "cliproxypacer" } },
+        { model: kimi.ref, writer },
+      ])
+      expect(texts).toEqual(["half a te", ownSummary])
+      expect(record).toMatchObject({ summary: ownSummary, writer })
+    }
+  }),
+)
+
+it.effect("60 s without a byte is a lost connection: openforge writes the summary", () =>
+  Effect.gen(function* () {
+    const run = yield* streamed("stream-silent", [begins("kimi-e2e"), piece("half a te"), "silence"])
+    // The text is there, so the wait for the next byte has begun.
+    yield* Effect.promise(async () => {
+      while (compactions().length === 0) await Bun.sleep(5)
+      await Bun.sleep(100)
+    })
+    yield* TestClock.adjust("59 seconds")
+    expect(own()).toEqual([])
+    yield* TestClock.adjust("1 second")
+    const { record } = yield* run.told
+    expect(record).toMatchObject({ summary: ownSummary, writer: { by: "openforge", fallback: "its answer broke off" } })
+  }),
+)
+
+it.effect("the record holds the output of its request, the summary's size and what CLIProxyPacer added", () =>
+  Effect.gen(function* () {
+    reset()
+    fake.users = true
+    const server = yield* chat("size-server", kimi)
+    const estimate = { measured: 190_000, estimated: 0 }
+    const compaction = yield* SessionCompaction.Service
+    yield* compaction.compact({ reason: "auto", context: server.context, estimate })
+    const stored = yield* record(server.session.id)
+    // 90 out, 30 of them thinking; the list is sized at what a token held in the summary.
+    const added = (stored.summary.length - cppSummary.length) / (cppSummary.length / 60)
+    expect(stored.size).toEqual({ output: 90, summary: 60, added: Math.round(added), estimated: ["added"] })
+    expect(stored.time.completed).toBeDefined()
+
+    reset({ by: "openforge" })
+    const local = yield* chat("size-openforge", kimi)
+    yield* compaction.compact({ reason: "auto", context: local.context, estimate })
+    expect((yield* record(local.session.id)).size).toEqual({ output: 20, summary: 20, added: 0, estimated: [] })
   }),
 )
 

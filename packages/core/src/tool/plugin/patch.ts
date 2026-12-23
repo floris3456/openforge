@@ -9,6 +9,7 @@ import { Flag } from "../../flag.js"
 import { toolFailure } from "../runtime.js"
 import { Environment } from "../../environment/index.js"
 import { Formatter } from "../../formatter.js"
+import { FileAreas } from "../../file-areas.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileAccess } from "../../file-access.js"
 import { Patch } from "@opencode/util/patch"
@@ -102,11 +103,14 @@ export const Plugin = {
               const updates = new Map<string, { target: FileAccess.Target; content: string | null }>()
               const resolveTarget = Effect.fnUntraced(function* (value: string) {
                 const target = yield* access.resolve({ path: value, kind: "file" })
-                if (!target.externalDirectory) return target
-                yield* access.authorizeExternal([target], context, {
-                  filepath: target.absolute,
-                  parentDir: target.externalDirectory.directory,
-                })
+                if (target.externalDirectory)
+                  yield* access.authorizeExternal([target], context, {
+                    filepath: target.absolute,
+                    parentDir: target.externalDirectory.directory,
+                  })
+                // openforge: a file in the repository's areas, a rename's target among them, is refused (`FileAreas`),
+                // after the folder's approval.
+                yield* FileAreas.assertWritable(target)
                 return target
               })
               for (const hunk of hunks) {

@@ -39,6 +39,9 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`parts\` text,
           \`told_parts\` text,
           \`compaction\` integer,
+          \`images_cut\` integer,
+          \`marks\` text,
+          \`shares\` integer,
           \`time_created\` integer NOT NULL,
           CONSTRAINT \`fk_session_prompt_start_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
         );

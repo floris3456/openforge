@@ -177,11 +177,7 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
             ? ("question" as const)
             : (false as const),
         // Parked synthetic context (user shells, plan reminders) stays pending without execution; only work counts as busy.
-        busy: members.some(
-          (id) =>
-            data.session.status(id) === "running" ||
-            data.session.pending.list(id).some((item) => item.type !== "synthetic"),
-        ),
+        busy: members.some((id) => data.session.status(id) === "running" || data.session.pending.busy(id)),
         renaming: data.session.title.pending(session),
       }
     }
@@ -468,13 +464,14 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
       },
       reopen(sessionID?: string) {
         if (!enabled()) return
-        const result = reopenSessionTab(closedTabs(), state().tabs, sessionID)
+        const closed = closedTabs()
+        const result = reopenSessionTab(closed, state().tabs, sessionID)
         setClosedTabs(result.stack)
-        const tabs = result.tabs
-        if (!tabs || !result.sessionID) return
+        if (!result.sessionID) return
         cancelledTabs.delete(result.sessionID)
+        // openforge: put into the stored tabs, which an earlier reopen or another TUI may have changed since.
         update((draft) => {
-          draft.tabs = tabs
+          draft.tabs = reopenSessionTab(closed, draft.tabs, result.sessionID).tabs ?? draft.tabs
         })
         route.navigate({ type: "session", sessionID: result.sessionID })
       },

@@ -21,8 +21,8 @@ export const Plugin = {
 
     // Cancelled jobs send no completion notice, so nothing wakes these sessions again. They're cancelled before the
     // interrupt, so none finishes in between, and after it, for any the last step started. openforge (workspace spec
-    // `docs/specs/nested-agents.md`, section 3.1): a stop from the chat's parent or a chat above it reaches the parent
-    // as a quiet note, so the chats below report quietly to the chats stopped with them.
+    // `docs/specs/replies-to-parent.md`): a stop from the chat's parent or a chat above it doesn't reach the parent, so
+    // the chats below don't report to the chats stopped with them.
     const stop = (sessionID: Session.ID, parent: boolean): Effect.Effect<void> =>
       Effect.gen(function* () {
         yield* jobs.cancelSession(sessionID)

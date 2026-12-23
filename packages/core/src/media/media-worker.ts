@@ -70,6 +70,11 @@ if (port) {
     yield* db.run("PRAGMA synchronous = NORMAL")
     yield* db.run("PRAGMA foreign_keys = ON")
     yield* db.run("PRAGMA wal_autocheckpoint = 0")
+    // OPENFORGE_MEDIA_WORKER_BUSY_MS: how long a write of its waits for the database's lock, the connection's default
+    // when unset. Its writes hold the service's connection, so they never wait for the service; a test sets it short,
+    // so that a write that does wait fails with its cause before the test's own limit.
+    const waitMs = Number(process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS)
+    if (waitMs > 0) yield* db.run(`PRAGMA busy_timeout = ${Math.floor(waitMs)}`)
     // PASSIVE waits for no reader or writer, so the service's statements go on beside it.
     yield* db
       .run("PRAGMA wal_checkpoint(PASSIVE)")

@@ -79,14 +79,16 @@ export function notice(data: string): ReadonlyArray<Named> {
 /**
  * The session of this install CPP names: by the client's own id of it, else, named by its UUID alone (a subagent's
  * lead), by `held` (the connection's), the chats this process named lately, then the newest 200 sessions. Each must
- * have that UUID and be in this install's store: another install's chat, on this machine or another, is none.
+ * have that UUID and be in this install's store: another install's chat, on this machine or another, is none. An
+ * archived chat is none either: a chat moved to another home leaves its copy here archived, with the same UUID, and only
+ * the moved chat takes its news (the workspace's task ag94hmhh608w).
  */
 export const holder = Effect.fnUntraced(function* (sessions: Session.Interface, named: Named, held?: SessionID) {
   const uuid = named.session.toLowerCase()
   const stored = (id: string | null | undefined) =>
     typeof id === "string" && Schema.is(SessionID)(id) && PacerSessionID.make(id) === uuid
       ? sessions.get(id).pipe(
-          Effect.map(() => id),
+          Effect.map((info) => (info.time.archived ? undefined : id)),
           Effect.orElseSucceed(() => undefined),
         )
       : Effect.succeed(undefined)
@@ -95,7 +97,7 @@ export const holder = Effect.fnUntraced(function* (sessions: Session.Interface, 
     const found = yield* stored(id)
     if (found) return found
   }
-  const page = yield* sessions.list({ limit: 200 }).pipe(Effect.orElseSucceed(() => ({ data: [] })))
+  const page = yield* sessions.list({ limit: 200, archived: false }).pipe(Effect.orElseSucceed(() => ({ data: [] })))
   return page.data.find((info) => PacerSessionID.make(info.id) === uuid)?.id
 })
 

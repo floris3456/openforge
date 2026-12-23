@@ -8,6 +8,8 @@ export const wildcard = "all"
  * named explicitly in `experimental.<key>` or `OPENCODE_FLAGS`. Read a flag with Core's `Flag.enabled("<key>")`.
  */
 export const registry = {
+  free_models:
+    "Offer OpenCode's free models (Big Pickle and the like), which send the chat to opencode.ai without a key of yours. Off by default in every build; a home opts in with OPENCODE_FLAGS=free_models or experimental.free_models: true.",
   todo: "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.",
   artifacts: "Enable experimental artifacts backed by pluggable providers.",
   console_watches:
@@ -31,15 +33,18 @@ export const registry = {
     "List a session's subagents, with their session IDs, and its running background jobs in its compaction checkpoints, so the agent can still continue or account for them after compacting.",
   sqlite_fts:
     "Build an SQLite full-text index of session titles and message text in the background, and enable the opencode.session.search and opencode.session.read tools. The index covers every session in the database and starts while any loaded location enables it; SQLite keeps it current from then on, also after this is turned off.",
+  session_move:
+    "Let `openforge session move <id> --to <service>` move a session to another openforge service, archiving the original here once that service holds it, with where it went.",
   browser_stream_tunnel:
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
 /** Flags the server reports to clients at `GET /api/experimental/flag`, so they can adapt their UI. */
-export const ui: readonly Key[] = ["full_codemode"]
+export const ui: readonly Key[] = ["full_codemode", "session_move"]
 
-export const optInOnly: ReadonlySet<Key> = new Set(["todo"])
+// openforge: free models stay off unless a home names them (task: free models off by default).
+export const optInOnly: ReadonlySet<Key> = new Set(["todo", "free_models"])
 
 /** openforge: flags our release builds turn on by default too (remote machines, spec remote-machines). */
 export const onInReleases: ReadonlySet<Key> = new Set(["machines"])

@@ -1,8 +1,7 @@
 export * as OpenCodeTools from "./opencode.js"
 
-import { SystemPart, ToolFailure } from "@opencode/ai/effect"
+import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
-import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Model } from "@opencode/schema/model"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
@@ -12,7 +11,6 @@ import { toolFailure } from "../runtime.js"
 import { FileAccess } from "../../file-access.js"
 import { Git } from "../../git.js"
 import { Permission } from "../../permission.js"
-import { ToolReach } from "../reach.js"
 import { Worktree } from "../../worktree.js"
 
 export const RenameInput = Schema.Struct({
@@ -100,20 +98,6 @@ export const Plugin = {
   effect: Effect.fn("OpenCodeTools.Plugin")(function* (ctx: Context) {
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
-    const reach = yield* ToolReach.make
-    // openforge: only for an agent that may call session.move (`ToolReach`).
-    const hook = (event: SessionHooks["context"]) =>
-      Effect.gen(function* () {
-        if (!(yield* reach(event, "openforge_session_move"))) return
-        const text =
-          "execute" in event.tools
-            ? "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.openforge.session.move` and make the worktree the session's working directory."
-            : "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider calling `openforge_session_move` to make the worktree the session's working directory."
-        event.system.push(SystemPart.make(text))
-      })
-    yield* ctx.session.hook("context", hook)
-    yield* ctx.session.hook("compaction", hook)
-    yield* ctx.session.hook("generate", hook)
     yield* ctx.tool
       .transform((draft) => {
         draft.namespace({

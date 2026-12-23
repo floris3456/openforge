@@ -45,6 +45,7 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
     status: ClientConnectionStatus
     attempt: number
     error?: string
+    failure?: string
   }>({ status: "connecting", attempt: 0 })
   let api = initialApi
   let pending: OpenCodeEvent[] = []
@@ -112,7 +113,7 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
       touch()
       options.log?.info?.("event stream connected")
       publish(first.value)
-      setConnection({ status: "connected", attempt: 0, error: undefined })
+      setConnection({ status: "connected", attempt: 0, error: undefined, failure: undefined })
 
       while (!signal.aborted) {
         const event = await iterator.next()
@@ -164,11 +165,13 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
 
       if (options.reconnect) {
         const next = await options.reconnect(controller.signal).catch((error) => {
-          if (!controller.signal.aborted)
-            options.log?.info?.("server resolution failed", { attempt, error: errorMessage(error) })
+          if (controller.signal.aborted) return
+          options.log?.info?.("server resolution failed", { attempt, error: errorMessage(error) })
+          setConnection({ failure: errorMessage(error) })
         })
         if (abort.signal.aborted || controller.signal.aborted || !started || generation !== active) return
         if (next) {
+          setConnection({ failure: undefined })
           api = next
           if (attempt === 1) continue
         }
@@ -205,7 +208,7 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
     generation += 1
     stream?.abort()
     // Nothing is listening once stopped, so consumers must treat their data as stale until start() reconnects.
-    setConnection({ status: "connecting", attempt: 0, error: undefined })
+    setConnection({ status: "connecting", attempt: 0, error: undefined, failure: undefined })
   }
 
   // Drop the live request so the reconnect loop replaces it now instead of waiting for the idle watchdog.
@@ -251,6 +254,8 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
     status: () => connection.status,
     attempt: () => connection.attempt,
     error: () => connection.error,
+    /** Why the last `reconnect` found no server, kept while the next ones try, until one finds it. */
+    failure: () => connection.failure,
     internal: {
       history: () => history.slice(),
       resync,

@@ -25,6 +25,7 @@ import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { llmClient } from "../effect/app-node-platform.js"
 import { ImageBudget } from "../image/budget.js"
+import { ImageCut } from "../image/cut.js"
 import { ImageFit } from "../image/fit.js"
 import { Flag } from "../flag.js"
 import { Job } from "../job.js"
@@ -32,6 +33,7 @@ import { Model } from "../model.js"
 import { PacerAnswers } from "../pacer/answers.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerSummaries } from "../pacer/summaries.js"
+import { PacerSummaryStream } from "../pacer/summary-stream.js"
 import { Skill } from "../skill.js"
 import { State } from "../state.js"
 import { Token } from "../util/token.js"
@@ -45,7 +47,7 @@ import type { SessionMessage } from "./message.js"
 import { SessionModelRequest } from "./model-request.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionRunnerRetry } from "./runner/retry.js"
-import { toLLMMessages } from "./runner/to-llm-message.js"
+import { toLLMMessages, UNVERIFIED } from "./runner/to-llm-message.js"
 import { SessionRecentText } from "./recent-text.js"
 import { SessionThinkingBudget } from "./thinking-budget.js"
 import { SessionStore } from "./store.js"
@@ -153,6 +155,7 @@ type Result = {
   /** Who wrote `text`, for a chat on CLIProxyPacer; `model`, when set, is the model that wrote it. */
   readonly writer?: SessionMessage.CompactionWriter
   readonly model?: SessionContext.Loaded["model"]["ref"]
+  readonly size?: SessionMessage.CompactionSize
 }
 
 type Failure = {
@@ -165,7 +168,11 @@ type Prepared = Effect.Success<ReturnType<SessionModelRequest.Interface["compact
 
 type Streamed = {
   readonly text: string
+  readonly size?: SessionMessage.CompactionSize
 }
+
+/** What a running compaction says of the try now writing (`SessionEvent.Compaction.Writing`). */
+type Writing = Pick<SessionMessage.CompactionRunning, "model" | "writer" | "after">
 
 /** A summary run off the critical path: it covers only `messages`, streams no deltas, and bills into `usage`. */
 type Background = {
@@ -289,6 +296,7 @@ const SUMMARY_RULES = `Rules:
 - Keep each section concise. Use terse, single-line bullets, not prose paragraphs or nested lists.
 - Prefer short references over detailed restatement. It is fine to leave out information the next agent can recover from the code or the files listed above.
 - Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers.
+- Say of each fact whether it was checked, and how, or assumed.
 - Carry forward only user questions or requests that remain unanswered or require further action. Do not repeat ones that newer history has answered or resolved.
 - Preserve consequential workflow state, including whether changes are uncommitted, committed, pushed, under review, or merged.
 - Do not mention the summary process or that context was compacted.`
@@ -417,6 +425,16 @@ export const layer = Layer.effect(
     })
     type Selected = Effect.Success<ReturnType<typeof selectModel>>
 
+    /** Each running compaction's try, and whether text of it went out, which the next request makes void. */
+    const writing = new Map<SessionContext.Loaded["session"]["id"], { said: Writing; text: boolean }>()
+
+    /** openforge: says who writes the summary now, on which model, before its request goes out. */
+    const announce = (sessionID: SessionContext.Loaded["session"]["id"], said: Writing) =>
+      Effect.suspend(() => {
+        writing.set(sessionID, { said, text: false })
+        return bus.publish(SessionEvent.Compaction.Writing, { sessionID, ...said })
+      })
+
     const compact = Effect.fn("SessionCompaction.compact")(function* (trigger: Trigger): Effect.fn.Return<Outcome> {
       const settings = state.get()
       const context = trigger.context
@@ -457,10 +475,15 @@ export const layer = Layer.effect(
       const model = yield* selectModel(context, settings.buffer, native, picks)
       // A cold ask is answered only on one of its picks; without one, a summary held from the background stays held.
       if (trigger.reason === "cold" && !model.picked) return { status: "skipped" }
+      // The runner opened the manual compaction's message when it delivered the `/compact` item. An automatic one
+      // opens here, before any wait, so a background summary still being written shows as a running compaction, and so
+      // does the time CLIProxyPacer takes to say who writes.
+      if (trigger.reason !== "manual")
+        yield* bus.publish(SessionEvent.Compaction.Started, { sessionID: context.session.id, reason: "auto" })
       // A chat on CLIProxyPacer: CLIProxyPacer writes the summary on a pick, else on the chat's own model, unless
       // openforge is to write it (spec cliproxypacer-server-summaries).
-      const writing = (model: Selected) => (picks ? model.context : context)
-      const pacer = yield* pacerWriter(trigger, writing(model))
+      const onPacer = (model: Selected) => (picks ? model.context : context)
+      const pacer = yield* pacerWriter(trigger, onPacer(model))
       const held = precomputed.get(context.session.id)
       precomputed.delete(context.session.id)
 
@@ -469,6 +492,7 @@ export const layer = Layer.effect(
         model: Selected,
         pacer: PacerSummaries.Decision | undefined,
         held: Precomputed | undefined,
+        after?: SessionMessage.CompactionAfter,
       ) {
         // The provider just rejected this context, so the estimate ran low; the first attempt already aims below it,
         // on the scale the summary request is shrunk on.
@@ -487,7 +511,17 @@ export const layer = Layer.effect(
             ? held
             : undefined
         if (held && !usable) yield* Fiber.interrupt(held.fiber)
+        const says = (model: Model.Ref, writer: SessionMessage.CompactionWriter | undefined) =>
+          announce(context.session.id, { model, writer, after })
+        const asked: Writing = {
+          model: onPacer(model).model.ref,
+          writer: { by: "cliproxypacer", ...(trigger.reason === "cold" ? { cold: true } : {}) },
+          after,
+        }
+        if (pacer?.by === "cliproxypacer") yield* announce(context.session.id, asked)
+        else yield* says(usable ? usable.writer : model.context.model.ref, pacer)
         const swapped = usable ? yield* usePrecomputed(selected, usable, budget, native) : undefined
+        if (usable && !swapped) yield* says(model.context.model.ref, pacer)
         const compaction = swapped
           ? Effect.succeed(swapped)
           : native
@@ -498,13 +532,15 @@ export const layer = Layer.effect(
           compaction.pipe(Effect.map((result): Result => ({ ...result, writer })))
         const written =
           pacer?.by === "cliproxypacer"
-            ? writeOnPacer({ ...trigger, context: writing(model) }, budget, settings.keep).pipe(
-                Effect.catch((failure) =>
-                  "fallback" in failure ? by({ by: "openforge", fallback: failure.fallback }) : Effect.fail(failure),
-                ),
+            ? writeOnPacer({ ...trigger, context: onPacer(model) }, budget, settings.keep, asked).pipe(
+                Effect.catch((failure) => {
+                  if (!("fallback" in failure)) return Effect.fail(failure)
+                  const writer = { by: "openforge" as const, fallback: failure.fallback }
+                  return says(model.context.model.ref, writer).pipe(Effect.andThen(by(writer)))
+                }),
               )
             : pacer
-              ? by({ by: "openforge", ...(pacer.fallback ? { fallback: pacer.fallback } : {}) })
+              ? by(pacer)
               : compaction
         // History rebuilds the recent part at every load, so the bound on an unread step's results is recorded once,
         // here, for the chat's own model, which reads them next.
@@ -529,10 +565,6 @@ export const layer = Layer.effect(
         return { selected, outcome }
       })
 
-      // The runner opened the manual compaction's message when it delivered the `/compact` item. An automatic one
-      // opens here, before any wait, so a background summary still being written shows as a running compaction.
-      if (trigger.reason !== "manual")
-        yield* bus.publish(SessionEvent.Compaction.Started, { sessionID: context.session.id, reason: "auto" })
       let written = yield* write(model, pacer, held)
       // A pick whose summary fails hands it to the next one the chat can use, each tried once, within the one ask the
       // step answers: a pick CLIProxyPacer refuses for want of a login (its last one can go busy between the ask and
@@ -543,7 +575,8 @@ export const layer = Layer.effect(
         const next = yield* selectModel(context, settings.buffer, native, rest)
         if (!next.picked) break
         rest = next.rest
-        written = yield* write(next, yield* pacerWriter(trigger, writing(next)), undefined)
+        const after = { model: written.selected.context.model.ref, reason: written.outcome.error.message }
+        written = yield* write(next, yield* pacerWriter(trigger, onPacer(next)), undefined, after)
       }
       return yield* publish(written.selected, written.outcome)
     })
@@ -569,7 +602,8 @@ export const layer = Layer.effect(
      * with the request the chat's next step would send on `trigger.context`'s model, up to the recent messages kept by
      * `keep` and to no message that no request carried (a prefix of the step's, so its cache still reads), with a
      * summary's headers (`X-Pacer-Session`, its parent, `X-Pacer-Kind: compaction`), in the Responses format
-     * (`PacerSummaries.responses`). The answer's summary is kept as openforge's own, those recent messages beside it, so
+     * (`PacerSummaries.responses`). A server that can gives it as events while it is written (`PacerSummaryStream`):
+     * each try's writer and model, and its text, show as they come. The answer's summary is kept as openforge's own, those recent messages beside it, so
      * they go out once, not also in CLIProxyPacer's list of the user's messages; its compaction item is dropped. A
      * failure with `fallback` (a refusal, a failed request, no readable summary, no answer within
      * `PacerSummaries.WAIT`) leaves the summary to openforge.
@@ -578,16 +612,51 @@ export const layer = Layer.effect(
       trigger: Trigger,
       budget: number,
       keep: number,
+      said: Writing,
     ): Effect.fn.Return<Result, Failure | { readonly fallback: string }> {
       const context = trigger.context
+      const sessionID = context.session.id
+      const refOf = (id: string) => Model.Ref.make({ id: Model.ID.make(id), providerID: context.model.ref.providerID })
       const split = splitConversation(context.messages, keep)
       if (split === undefined) return yield* Effect.fail(NOTHING_TO_COMPACT)
       const prepared = yield* prepare(context, split.sent, budget)
       // A compaction hook that supplies the summary itself writes it, as for any chat.
       if (prepared.event.result)
         return { ...(yield* fromHook(context, prepared.event.result)), writer: { by: "openforge" } } satisfies Result
-      const seen: { header?: string } = {}
-      const http = PacerSummaries.capture(prepared.options.http, (value) => (seen.header = value))
+      const seen: { header?: PacerSummaries.Header } = {}
+      const http = PacerSummaries.capture(
+        prepared.options.http,
+        (header) => (seen.header = header),
+        (event) =>
+          Effect.suspend(() => {
+            const current = writing.get(sessionID)
+            if (event.type === "compaction.delta") {
+              if (current) current.text = true
+              return bus.publish(SessionEvent.Compaction.Delta, { sessionID, text: event.text })
+            }
+            const provider = event.writer === "provider"
+            const cold = trigger.reason === "cold" || event.cold === true
+            const model = sameRef(refOf(event.model), context.model.ref) ? context.model.ref : refOf(event.model)
+            const after = event.after
+              ? { model: refOf(event.after.model), reason: PacerSummaryStream.reason(event.after.reason) }
+              : said.after
+            // The first try is mostly the one already said, when the request went out.
+            if (
+              !event.after &&
+              current?.said.writer?.by === "cliproxypacer" &&
+              (current.said.writer.provider === true) === provider &&
+              (current.said.writer.cold === true) === cold &&
+              current.said.model &&
+              sameRef(current.said.model, model)
+            )
+              return Effect.void
+            return announce(sessionID, {
+              model,
+              writer: { by: "cliproxypacer", ...(provider ? { provider } : {}), ...(cold ? { cold } : {}) },
+              after,
+            })
+          }),
+      )
       const answer = yield* llm
         .compact(PacerSummaries.responses(withoutTail(prepared.request, split.keepID)), { mechanism: "endpoint", http })
         .pipe(
@@ -597,14 +666,18 @@ export const layer = Layer.effect(
           }),
           Effect.mapError((failure) => ({ fallback: PacerSummaries.fallback(failure) })),
         )
-      const header = PacerSummaries.header(seen.header)
-      const ref = header?.model
-        ? Model.Ref.make({ id: Model.ID.make(header.model), providerID: context.model.ref.providerID })
-        : context.model.ref
+      const header = seen.header
+      const ref = header?.model ? refOf(header.model) : context.model.ref
       const wrote = sameRef(ref, context.model.ref) ? context.model : yield* resolveModel(context, ref)
       yield* spend(context.session.id, answer.usage && SessionUsage.record(answer.usage, (wrote ?? context.model).cost))
       const text = PacerSummaries.summaryOf(answer.replacement)
       if (text === undefined) return yield* Effect.fail({ fallback: PacerSummaries.fallback("unreadable") })
+      const provider = header?.writer === "provider"
+      const size = header?.tokens
+        ? PacerSummaries.sizeFrom(header.tokens, answer.usage)
+        : provider
+          ? undefined
+          : PacerSummaries.sizeOf(text, answer.usage)
       // A cold ask is cold whatever the header says: openforge sends the pick, so CLIProxyPacer answers `warm` on it.
       const cold = trigger.reason === "cold" || header?.cold
       return {
@@ -612,10 +685,12 @@ export const layer = Layer.effect(
         ...(split.keepID ? { metadata: { keepID: split.keepID, ...split.metadata } } : {}),
         writer: {
           by: "cliproxypacer",
+          ...(provider ? { provider } : {}),
           ...(cold !== undefined ? { cold } : {}),
           ...(header?.userMessages !== undefined ? { userMessages: header.userMessages } : {}),
         },
         model: ref,
+        ...(size ? { size } : {}),
       }
     })
 
@@ -1079,7 +1154,10 @@ export const layer = Layer.effect(
           retry: SessionRunnerRetry.isRetryable(cause),
         })
         if (!decision.retry) return yield* Effect.fail<Failure>({ error })
-        yield* Effect.sleep(decision.delay)
+        yield* Effect.raceFirst(
+          Effect.sleep(decision.delay),
+          SessionRunnerRetry.movedFrom(endpoints, decision.outageAt),
+        )
       }
     })
 
@@ -1173,18 +1251,24 @@ export const layer = Layer.effect(
     ) => {
       const sessionID = context.session.id
       const unusable = (error: SessionError.Error) => Effect.fail<Failure>({ error })
+      let usage: Usage | undefined
+      let thought = false
 
       return llm.stream(request, options).pipe(
         Stream.runFoldEffect(
           (): Streamed => ({ text: "" }),
           (streamed, event): Effect.Effect<Streamed, AIError | Failure> => {
+            if (LLMEvent.is.reasoningDelta(event)) thought = true
             if (LLMEvent.is.textDelta(event)) {
               const next = { ...streamed, text: streamed.text + event.text }
               if (background) return Effect.succeed(next)
+              const current = writing.get(sessionID)
+              if (current) current.text = true
               return bus.publish(SessionEvent.Compaction.Delta, { sessionID, text: event.text }).pipe(Effect.as(next))
             }
 
             if (LLMEvent.is.stepFinish(event)) {
+              usage = event.usage
               return spend(sessionID, SessionUsage.record(event.usage, context.model.cost), background?.usage).pipe(
                 Effect.as(streamed),
               )
@@ -1217,6 +1301,16 @@ export const layer = Layer.effect(
             }
           },
         ),
+        // A request after one that streamed text (a retry, a reminder of the template) starts the summary anew.
+        (sent) =>
+          Effect.suspend(() => {
+            const current = background ? undefined : writing.get(sessionID)
+            return current?.text ? announce(sessionID, current.said).pipe(Effect.andThen(sent)) : sent
+          }),
+        Effect.map((streamed): Streamed => {
+          const size = PacerSummaries.sizeOf(streamed.text, usage, thought)
+          return size ? { ...streamed, size } : streamed
+        }),
       )
     }
 
@@ -1319,7 +1413,11 @@ export const layer = Layer.effect(
       const listed = Object.fromEntries(
         Object.entries({ ...lists, [SessionCompactionSkills.KEY]: cores }).filter(([, items]) => items.length > 0),
       )
-      const metadata = Object.keys(listed).length > 0 ? { ...listed, ...outcome.metadata } : outcome.metadata
+      const metadata: Record<string, unknown> = {
+        ...listed,
+        ...outcome.metadata,
+        ...(outcome.native === undefined ? { [UNVERIFIED]: true } : {}),
+      }
 
       yield* bus.publish(
         SessionEvent.Compaction.Ended,
@@ -1330,12 +1428,13 @@ export const layer = Layer.effect(
           native: outcome.native,
           text: outcome.text,
           ...(outcome.writer ? { writer: outcome.writer } : {}),
+          ...(outcome.size ? { size: outcome.size } : {}),
           ...usage,
         },
         {
           // History rebuilds a summary's recent part from `keepID` at every load, so whether it cuts tool inputs is
           // recorded here, once, when the compaction is written.
-          metadata: metadata?.keepID ? { ...metadata, [SessionRecentText.CUT_INPUTS]: "cut" } : metadata,
+          metadata: metadata.keepID ? { ...metadata, [SessionRecentText.CUT_INPUTS]: "cut" } : metadata,
         },
       )
       return { status: "completed" }
@@ -1354,7 +1453,12 @@ export const layer = Layer.effect(
               ? Effect.void
               : publish(trigger, { error: { type: "compaction.interrupted", message: "Compaction was interrupted" } }),
           ),
-          Effect.ensuring(Effect.sync(() => spent.delete(trigger.context.session.id))),
+          Effect.ensuring(
+            Effect.sync(() => {
+              spent.delete(trigger.context.session.id)
+              writing.delete(trigger.context.session.id)
+            }),
+          ),
         ),
       precompute,
     })
@@ -1431,6 +1535,7 @@ const transcript = (context: SessionContext.Loaded, messages: ReadonlyArray<Sess
     tools: context.tools,
     initial: context.initial,
     messages,
+    shares: context.shares,
   })
 
 /**
@@ -1606,8 +1711,9 @@ export const recentUserMessages = (
   const users = messages
     .filter((message) => message.type === "user")
     .map((message) => ({ ...message, skills: undefined }))
-  const sendable = SessionModelRequest.boundImages(
+  const sendable = SessionModelRequest.boundStateless(
     SessionModelRequest.unsupportedParts(toLLMMessages(users, model.ref), model.capabilities),
+    ImageCut.limits(model.ref),
   )
   return sendable.slice(oldestToDrop(sendable, estimateMessage, keep))
 }
@@ -1687,7 +1793,7 @@ const sentFor = (context: SessionContext.Loaded, messages: ReadonlyArray<Session
     system: base.system,
     messages: context.images
       ? ImageBudget.bound(supported, ImageFit.requestLimits(context.images))
-      : SessionModelRequest.boundImages(supported),
+      : SessionModelRequest.boundStateless(supported, ImageCut.limits(context.model.ref)),
   }
 }
 

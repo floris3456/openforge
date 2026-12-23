@@ -9,7 +9,7 @@ import { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
-import { SubagentNote } from "./subagent-note.js"
+import { SubagentReply } from "./subagent-reply.js"
 import { StoredCommit } from "../../event/stored-commit.js"
 import { SessionStoreCommits } from "../store-commits.js"
 
@@ -32,16 +32,13 @@ export type Deps = {
   readonly draining: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** openforge: what a completed child's answer carries in its report (`SubagentEnded`). */
   readonly ended?: (child: SessionSchema.ID, output: string) => Effect.Effect<string>
-  /** openforge: what a child's turn since `afterSeq` says about its report (`SubagentNote`). */
-  readonly note?: (
-    child: SessionSchema.ID,
-    afterSeq: number | undefined,
-    person: boolean,
-  ) => Effect.Effect<SubagentNote.Read>
-  /** openforge: a quiet note reached `parent` without waking it (`SubagentQuiet`). */
-  readonly quiet?: (parent: SessionSchema.ID) => Effect.Effect<void>
-  /** openforge: a quiet note is stored in `parent`'s inbox, even one it isn't told of (`SubagentQuiet`). */
-  readonly stored?: (parent: SessionSchema.ID) => void
+  /**
+   * openforge: whether the chat works in a project (`SubagentProject`), where a reply's header decides what reaches
+   * its parent; outside one every finish does. Without it, every chat is taken as in one.
+   */
+  readonly inProject?: (sessionID: SessionSchema.ID) => boolean
+  /** openforge: whether the chat can look a reply up in the log of all replies (`SubagentProject`). */
+  readonly recalls?: (sessionID: SessionSchema.ID) => boolean
 }
 
 /** Narrow inbox admission so delivery does not depend on the full lifecycle service shape. */
@@ -56,7 +53,12 @@ export type Inbox = {
 type PostCommit =
   | { readonly type: "none" }
   | { readonly type: "cleanup"; readonly notificationID: SessionMessage.ID }
-  | { readonly type: "deliver"; readonly report: Job.SubagentOutboxReport }
+  | {
+      readonly type: "deliver"
+      readonly report: Job.SubagentOutboxReport
+      /** openforge: its parent's job ran the turn, so the parent waits on it (none: the person prompted the chat). */
+      readonly ran: boolean
+    }
 
 export const make = (deps: Deps) => {
   const periods = new Map<SessionSchema.ID, Period>()
@@ -88,7 +90,15 @@ export const make = (deps: Deps) => {
     return undefined
   })
 
-  const deliverReport = Effect.fnUntraced(function* (settled: Job.SubagentOutboxReport) {
+  /** Whether `parentID` runs nothing: no step now, and nothing in the background but `child`. */
+  const idleParent = Effect.fnUntraced(function* (parentID: SessionSchema.ID, child: SessionSchema.ID) {
+    const draining = yield* deps.draining
+    if (draining.has(parentID)) return false
+    const running = yield* SessionBackground.outstanding(deps.jobs, deps.store, parentID, draining)
+    return running.every((item) => item.kind === "subagent" && item.childSessionID === child)
+  })
+
+  const deliverReport = Effect.fnUntraced(function* (settled: Job.SubagentOutboxReport, ran: boolean) {
     const report =
       deps.ended && settled.output !== undefined
         ? { ...settled, output: yield* deps.ended(settled.recovery.childSessionID, settled.output) }
@@ -98,10 +108,9 @@ export const make = (deps: Deps) => {
       yield* deps.jobs.completeBackground(report.notificationID)
       return
     }
-    // openforge: marked before the note is written and again after (`SubagentQuiet`): a busy period of the parent's that
-    // ends meanwhile reads its inbox, and one whose read came first doesn't lose the note.
-    const quiet = report.recovery.note !== undefined
-    if (quiet) deps.stored?.(parentID)
+    // openforge (task pjr42pjdptww): a reply without a header to work its parent gave it wakes a parent that runs nothing
+    // else: no step of its own and nothing in the background, this child aside. A turn the person prompted stays quiet.
+    const lone = ran && report.recovery.silent === true && (yield* idleParent(parentID, report.recovery.childSessionID))
     const delivered = yield* SubagentCompletion.deliver(
       {
         synthetic: (notice) =>
@@ -123,7 +132,7 @@ export const make = (deps: Deps) => {
           }),
       },
       deps.jobs,
-      report,
+      { ...report, lone, recalls: deps.recalls?.(parentID) },
     ).pipe(
       Effect.as(true),
       // Retain the outbox row: the conflict proves the notification ID is already
@@ -150,12 +159,11 @@ export const make = (deps: Deps) => {
           ),
       ),
     )
-    if (!delivered) return
-    if (quiet) deps.stored?.(parentID)
+    // A silent note waits for the parent's next request.
+    if (!delivered || (report.recovery.silent && !lone)) return
     const parent = yield* deps.store.get(parentID)
     if (!parent || parent.revert) return
-    if (report.recovery.note === undefined) return yield* deps.wake(parentID)
-    if (deps.quiet) yield* deps.quiet(parentID)
+    yield* deps.wake(parentID)
   })
 
   const prepare = Effect.fnUntraced(function* (
@@ -178,20 +186,26 @@ export const make = (deps: Deps) => {
     const running = initial?.parentID
       ? yield* SessionBackground.outstanding(deps.jobs, deps.store, sessionID, yield* deps.draining)
       : []
-    // openforge: read before the commit, whose transaction takes only flat writes and reads of what it settles.
-    const read =
-      initial?.parentID && deps.note
-        ? yield* deps.note(sessionID, period?.startedSeq, jobState.mode === "none")
+    // openforge (workspace spec `docs/specs/replies-to-parent.md`): whether the turn reaches the parent, from its reply's
+    // header, read before the commit, whose transaction takes only flat writes and reads of what it settles.
+    const last =
+      outcome.type === "succeeded" && initial?.parentID
+        ? yield* deps.store
+            .lastAssistantAfter({ sessionID, afterSeq: period?.startedSeq })
+            .pipe(Effect.orElseSucceed(() => undefined))
         : undefined
-    const note =
-      read &&
-      SubagentNote.decide({
-        read,
+    const reply = last ? SubagentReply.parse(SubagentCompletion.raw(last)).kind : undefined
+    const gated = deps.inProject?.(sessionID) ?? true
+    const withheld =
+      gated &&
+      !SubagentReply.delivered({
         outcome: outcome.type,
         stopped: outcome.type === "interrupted" && outcome.parent === true,
-        running: running.length > 0,
+        kind: reply,
       })
-    const asks = read?.asks ?? []
+    // A reply without a header from a subagent with nothing of its own running leaves its parent a silent note.
+    const silent = withheld && last !== undefined && running.length === 0
+    const kept = withheld && !silent
 
     const box: { postCommit: PostCommit } = { postCommit: { type: "none" } }
 
@@ -203,7 +217,8 @@ export const make = (deps: Deps) => {
         yield* deps.store.release(sessionID)
         const child = yield* deps.store.get(sessionID)
         const parent = child?.parentID ? yield* deps.store.get(child.parentID) : undefined
-        if (!child?.parentID || !parent) {
+        // A turn that doesn't reach its parent settles its job as one without a parent does.
+        if (!child?.parentID || !parent || kept) {
           if (jobState.mode === "background") {
             yield* deps.jobs.deleteBackgroundRow(jobState.notificationID)
             box.postCommit = { type: "cleanup", notificationID: jobState.notificationID }
@@ -227,15 +242,15 @@ export const make = (deps: Deps) => {
           recovery: {
             ...recovery,
             outstanding: running,
-            ...(note ? { note } : {}),
-            ...(asks.length > 0 ? { asks } : {}),
+            ...(reply ? { reply } : {}),
+            ...(silent ? { silent: true as const } : {}),
           },
           status: resolved.status,
           ...(resolved.status === "completed" ? { output: resolved.body } : { error: resolved.body }),
           ...(jobState.mode === "background" ? { startedAt: jobState.startedAt } : {}),
         }
         yield* deps.jobs.recordSubagentReport(report)
-        box.postCommit = { type: "deliver", report }
+        box.postCommit = { type: "deliver", report, ran: jobState.mode === "background" }
       })
 
     const deliver = Effect.uninterruptible(
@@ -243,7 +258,7 @@ export const make = (deps: Deps) => {
         const current = box.postCommit
         if (current.type === "none") return Effect.void
         if (current.type === "cleanup") return deps.jobs.completeBackground(current.notificationID)
-        return deliverReport(current.report)
+        return deliverReport(current.report, current.ran)
       }),
     )
 

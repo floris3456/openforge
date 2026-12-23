@@ -23,7 +23,6 @@ import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Provider } from "@opencode/core/provider"
-import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
@@ -40,16 +39,12 @@ import { permissionLayer } from "./lib/permission"
 // seconds and the chat goes on at home.
 
 let machine: TestMachine.TestMachine | undefined
-let worker = ""
-let rg: string | undefined
 let scratch: Awaited<ReturnType<typeof tmpdir>> | undefined
 
 beforeAll(async () => {
+  scratch = await tmpdir()
   if (!TestMachine.available) return
   machine = await TestMachine.start()
-  scratch = await tmpdir()
-  worker = await TestMachine.workerScript(scratch.path)
-  rg = await TestMachine.ripgrep()
   await machine.sh(
     ["set -e", "mkdir -p /tmp/chat/src", "printf 'print(\"hello\")\\n' > /tmp/chat/src/greet.py"].join("\n"),
   )
@@ -99,14 +94,7 @@ const services = () =>
               ),
           }),
         ),
-        MachineCommand.node.replace(MachineCommand.configured({ worker: { file: worker, version: "test-1" } })),
-        ...(rg
-          ? [
-              RipgrepBinary.node.replace(
-                Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(rg) })),
-              ),
-            ]
-          : []),
+        ...TestMachine.service(scratch!.path),
       ],
     ),
   )
@@ -390,5 +378,40 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
         expect(Date.now() - started).toBeLessThan(30_000)
       }).pipe(Effect.provide(services())),
     240_000,
+  )
+})
+
+// The same without docker: a machine whose command fails at once.
+describe("a chat inside a folder on a machine that can't be reached", () => {
+  it.live(
+    "reads the machine's mark, why, and that it can leave, and answers at home",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const test = yield* TestLLM.Test
+        const refused = "ssh: connect to host gone port 22: Connection refused"
+        yield* addBox("gone", ["sh", "-c", `echo '${refused}' >&2; exit 255`])
+        const { home, session } = yield* homeChat("Machine is down")
+        yield* sessions.setPlace({
+          sessionID: session.id,
+          inside: { machine: "gone", folder: AbsolutePath.make("/tmp/chat") },
+        })
+        const down = { shell: { command: "true" }, read: { path: "a.txt" }, write: { path: "a.txt", content: "a" } }
+        yield* test.push(
+          ...Object.entries(down).map(([tool, input]) => TestLLM.toolCall(`call-${tool}`, tool, input)),
+          TestLLM.toolCall("call-leave", "leave", {}),
+          TestLLM.toolCall("call-home", "shell", { command: "pwd" }),
+          TestLLM.text("Working at home", "done"),
+        )
+        yield* sessions.prompt({ sessionID: session.id, text: "Run it" })
+        yield* sessions.wait(session.id).pipe(Effect.timeout("60 seconds"))
+        const text = yield* results(session.id)
+        for (const tool of Object.keys(down))
+          expect(text(`call-${tool}`)).toMatch(
+            /^\[gone\]\ngone can't be reached since \d\d:\d\d \S+ \(ssh: gone refused the connection on port 22\)\. Nothing ran\. Leave to keep working at home\.$/,
+          )
+        expect(text("call-home")).toContain(home)
+      }).pipe(Effect.provide(services())),
+    90_000,
   )
 })

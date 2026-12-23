@@ -1,5 +1,6 @@
 export * as ImageFit from "./fit.js"
 
+import { claudeVersion } from "@opencode/ai/protocols/claude-model"
 import type { SessionRunnerModel } from "../session/runner/model.js"
 import { ImageRuler } from "./ruler.js"
 
@@ -7,6 +8,8 @@ import { ImageRuler } from "./ruler.js"
 // A model without an entry keeps today's handling.
 
 export interface Model {
+  /** Later versions of its family take it too, up to the family's next row ({@link forModel}); else only its exact ID. */
+  readonly newer?: true
   /** The protocol its requests use; its limits hold there. */
   readonly protocol: string
   /** Long edge and visual tokens ({@link tokens}) the model reads without downscaling. */
@@ -35,18 +38,24 @@ export interface Zoom {
   readonly ruler?: { readonly margin: { readonly top: number; readonly left: number } }
 }
 
-/** ⌈h/cell⌉ × (⌈w/cell⌉ + row) + image tokens; an image of fewer than `least` pixels is first scaled up to that area. */
+/**
+ * ⌈h/cell⌉ × (⌈w/cell⌉ + row) + image tokens, times `bill` rounded up when the model bills its patches so; an image of
+ * fewer than `least` pixels is first scaled up to that area.
+ */
 export interface Grid {
   readonly cell: number
   readonly row: number
   readonly image: number
   readonly least: number
+  readonly bill?: number
 }
 
 export const MODELS: Readonly<Record<string, Model>> = {
   // Anthropic's Vision docs: 2,576 px and 4,784 visual tokens of 28 px; 600 images and 128 MB a request, 10 MB an
-  // image. 120 bytes a token keep a 1M context of images at 120 MB (spec images, Decided).
+  // image. 120 bytes a token keep a 1M context of images at 120 MB (spec images, Decided). The same for 5.6 (read 22 Dec
+  // 2026: "Claude 4.7 and later models"); a later version whose limits differ gets a row of its own.
   "claude-opus-5-5": {
+    newer: true,
     protocol: "anthropic-messages",
     edge: 2_576,
     tokens: 4_784,
@@ -82,16 +91,60 @@ export const MODELS: Readonly<Record<string, Model>> = {
     // for 6,000-7,500 more output tokens an answer (spec image-zoom, deepseek-v4.1-flash).
     zoom: { enlarge: 4 },
   },
+  // OpenAI's vision guide for gpt-6-astra (memory c7ee9hzzvs07): 32-px patches, ⌈w/32⌉×⌈h/32⌉, billed ×1.2 rounded
+  // up; at the default detail, which openforge sends (none), an image is read at its own size up to 65,535 px a side,
+  // and a request with one over 30,000 patches is refused, never shrunk. 1,500 images and 512 MB a request.
+  // The cap is 4,000 patches, 4,800 tokens: about Opus's 4,784 a picture, so a chat fills its context at the rate it
+  // would on Opus; it keeps a 2560×1440 screenshot at its own pixels, and 97-98 % of the pictures in the owner's two
+  // openforge homes (session_image, 20 Dec 2026: 98 % of 6,009 and 97 % of 164,208 within 4,000 patches); it is 7.5×
+  // below the refusal, and finer detail is the zoom's, which enlarges. 130 bytes a token are Opus's 120 a 28-px one,
+  // the same bytes a pixel (853 px a token here, 784 there), so 872k tokens of pictures, the largest context Codex
+  // states for the astra family, are 113 MB: within 120 MB, far below the 512 MB a request.
+  "gpt-6.3-astra": {
+    protocol: "open-responses",
+    edge: 65_535,
+    tokens: 4_800,
+    grid: { cell: 32, row: 0, image: 0, least: 0, bill: 1.2 },
+    count: 1_500,
+    bytes: 120_000_000,
+    imageBytes: 120_000_000,
+    bytesPerToken: 130,
+    // Enlarged within its own limits, without the ruler, as for DeepSeek: the owner's ask (no ruler).
+    zoom: { enlarge: 4 },
+  },
 }
 
 /**
  * The entry of a chat's model, when its route speaks the entry's protocol: by its ID, or the ID's last segment, so a
- * provider's prefix (`deepseek/deepseek-v4.1-flash` on CLIProxyPacer) names the same model.
+ * provider's prefix (`deepseek/deepseek-v4.1-flash` on CLIProxyPacer) names the same model; else its family's newest
+ * entry for `newer` versions that is not above its own, so a version not known yet keeps its images.
  */
 export const forModel = (model: Pick<SessionRunnerModel.Resolved, "model">) => {
-  const id = model.model.id
-  const entry = MODELS[id] ?? MODELS[id.split("/").at(-1) ?? id]
+  const id = model.model.id.split("/").at(-1) ?? model.model.id
+  const entry = MODELS[id] ?? newest(id)
   return entry?.protocol === model.model.route.protocol ? entry : undefined
+}
+
+const newest = (id: string) => {
+  const asked = versionOf(id)
+  if (!asked) return undefined
+  return Object.entries(MODELS)
+    .flatMap(([key, entry]) => {
+      const row = entry.newer && versionOf(key)
+      return row && row.family === asked.family && row.version <= asked.version ? [{ entry, version: row.version }] : []
+    })
+    .toSorted((a, b) => a.version - b.version)
+    .at(-1)?.entry
+}
+
+// What may follow the version: a date (`-20261001`), `[1m]`, `(high)`. Any other ending (`-fast`, Vertex's `@…`) or a
+// Bedrock name (`anthropic.claude-…`), whose requests carry less, is no version of the family; nor is a date alone.
+const ENDING = /^(?:-\d{8})?(?:\[[^\]]*\])?(?:\([^)]*\))?$/
+
+const versionOf = (id: string) => {
+  const version = id.startsWith("claude-") ? claudeVersion(id) : undefined
+  if (!version || version.major > 99 || !ENDING.test(version.ending)) return undefined
+  return { family: version.family, version: version.major * 100 + version.minor }
 }
 
 /**
@@ -114,7 +167,9 @@ export const tokens = (width: number, height: number, model: Model) => {
   const grid = model.grid
   const up = width * height < grid.least ? Math.sqrt(grid.least / (width * height)) : 1
   const rows = Math.ceil(Math.trunc(height * up) / grid.cell)
-  return rows * (Math.ceil(Math.trunc(width * up) / grid.cell) + grid.row) + grid.image
+  const counted = rows * (Math.ceil(Math.trunc(width * up) / grid.cell) + grid.row) + grid.image
+  // In tenths, so 1.2 × 3,600 is 4,320 exactly, not 4,320.000000000001 rounded up.
+  return grid.bill === undefined ? counted : Math.ceil((counted * Math.round(grid.bill * 10)) / 10)
 }
 
 /** The largest aspect-preserving size the model reads without downscaling; never larger than the image. */

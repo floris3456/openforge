@@ -283,6 +283,7 @@ import type {
   ExperimentalJobCancelInput,
   ExperimentalJobCancelOutput,
   ExperimentalServiceStatusOutput,
+  ExperimentalServiceEnvironmentOutput,
   ExperimentalServicePauseInput,
   ExperimentalServicePauseOutput,
   ExperimentalServiceResumeOutput,
@@ -349,6 +350,8 @@ import type {
   ExperimentalMachineAddOutput,
   ExperimentalMachineCommandInput,
   ExperimentalMachineCommandOutput,
+  ExperimentalMachineWorkerInput,
+  ExperimentalMachineWorkerOutput,
   ExperimentalMachineRemoveInput,
   ExperimentalMachineRemoveOutput,
   ExperimentalPushGetOutput,
@@ -653,6 +656,7 @@ const EndpointSessionPrompt = (raw: RawClient["server.session"]) => (input: Sess
         metadata: input["metadata"],
         delivery: input["delivery"],
         resume: input["resume"],
+        sender: input["sender"],
       },
     }).pipe(
       Effect.mapError(mapClientError),
@@ -673,6 +677,7 @@ const EndpointSessionCommand = (raw: RawClient["server.session"]) => (input: Ses
         skills: input["skills"],
         pastes: input["pastes"],
         delivery: input["delivery"],
+        sender: input["sender"],
       },
     }).pipe(Effect.mapError(mapClientError)),
   )
@@ -964,7 +969,7 @@ const EndpointExperimentalSessionEnter = (raw: RawClient["server.session"]) => (
   preserveEffect<ExperimentalSessionEnterOutput>()(
     raw["session.enter"]({
       params: { sessionID: input["sessionID"] },
-      payload: { folder: input["folder"], resume: input["resume"] },
+      payload: { folder: input["folder"], resume: input["resume"], sender: input["sender"] },
     }).pipe(
       Effect.mapError(mapClientError),
       Effect.map((value) => value.data),
@@ -973,7 +978,9 @@ const EndpointExperimentalSessionEnter = (raw: RawClient["server.session"]) => (
 
 const EndpointExperimentalSessionLeave = (raw: RawClient["server.session"]) => (input: ExperimentalSessionLeaveInput) =>
   preserveEffect<ExperimentalSessionLeaveOutput>()(
-    raw["session.leave"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["session.leave"]({ params: { sessionID: input["sessionID"] }, query: { sender: input["sender"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
   )
 
 const EndpointExperimentalSessionWait = (raw: RawClient["server.session"]) => (input: ExperimentalSessionWaitInput) =>
@@ -1906,6 +1913,14 @@ const EndpointExperimentalServiceStatus = (raw: RawClient["server.experimental"]
     ),
   )
 
+const EndpointExperimentalServiceEnvironment = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalServiceEnvironmentOutput>()(
+    raw["service.environment"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointExperimentalServicePause =
   (raw: RawClient["server.experimental"]) => (input?: ExperimentalServicePauseInput) =>
     preserveEffect<ExperimentalServicePauseOutput>()(
@@ -2301,6 +2316,15 @@ const EndpointExperimentalMachineCommand =
       ),
     )
 
+const EndpointExperimentalMachineWorker =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalMachineWorkerInput) =>
+    preserveEffect<ExperimentalMachineWorkerOutput>()(
+      raw["machine.worker"]({ params: { name: input["name"] }, query: { service: input["service"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalMachineRemove =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalMachineRemoveInput) =>
     preserveEffect<ExperimentalMachineRemoveOutput>()(
@@ -2462,6 +2486,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
   job: { list: EndpointExperimentalJobList(raw), cancel: EndpointExperimentalJobCancel(raw) },
   service: {
     status: EndpointExperimentalServiceStatus(raw),
+    environment: EndpointExperimentalServiceEnvironment(raw),
     pause: EndpointExperimentalServicePause(raw),
     resume: EndpointExperimentalServiceResume(raw),
   },
@@ -2508,6 +2533,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     list: EndpointExperimentalMachineList(raw),
     add: EndpointExperimentalMachineAdd(raw),
     command: EndpointExperimentalMachineCommand(raw),
+    worker: EndpointExperimentalMachineWorker(raw),
     remove: EndpointExperimentalMachineRemove(raw),
   },
   push: {

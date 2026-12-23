@@ -8,7 +8,8 @@ import { Option, Schema } from "effect"
  * (workspace spec `docs/specs/change-notices.md`). Two producers in core write it, and the model gets it unchanged:
  *
  * - the reminder of what changed in a warm chat's prompt (`SessionPromptStart.reminder`): a header line, then per
- *   system part a unified diff in a `diff` fence or its whole text, and per tool its new description and input;
+ *   system part a unified diff in a `diff` fence or its whole text, and per tool its new description and input, or
+ *   what changed in them where the tool's definition goes along with it;
  * - an instruction file's update (`InstructionDiscovery`), among the other instruction sources' updates of one
  *   message: a unified diff of the file in a `diff` fence, the file whole, or that it no longer applies.
  *
@@ -77,14 +78,20 @@ export type Segment = {
 }
 
 export type Options = {
-  /** The message's metadata: a reminder's `tools` holds each changed tool's earlier description and input fields. */
+  /**
+   * The message's metadata: a reminder's `tools` holds each changed tool's earlier description and input fields, and
+   * its new ones (`now`) where the text gives neither.
+   */
   readonly metadata?: unknown
   /** The message's id: a message parses once, while its text stays the same. */
   readonly id?: string
 }
 
-const HEADER =
-  "While this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:"
+// A chat on a model whose reasoning is tied to the start keeps it until a compaction, any other until its cache is cold.
+const HEADERS: ReadonlyArray<string | undefined> = [
+  "While this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:",
+  "This chat's system prompt and tool list stay as they were sent until it is compacted; these changes apply from now on:",
+]
 const PART = "(The agent's prompt|Part \\d+ of the system prompt)"
 const HEADINGS = {
   partDiff: new RegExp(`^${PART} changed; the new passages apply from now on\\. Here's the diff:$`),
@@ -92,9 +99,11 @@ const HEADINGS = {
   partRemoved: new RegExp(`^${PART} no longer applies\\. It was:$`),
   partAdded: new RegExp(`^${PART} is new, and applies from now on:$`),
   toolChanged: /^The tool (.+) changed; its calls follow this from now on:$/,
+  toolRedefined: /^The tool (.+) changed; its calls follow its new definition from now on\.(.*)$/,
   toolRemoved: /^The tool (.+) is gone: its calls answer that it is unavailable\.$/,
-  toolAdded:
-    /^A new tool, (.+), comes with this chat's next cold point \(such as a compaction\); until then it is in no list you have\.$/,
+  toolAdded: /^A new tool, (.+), can be called from now on\.$/,
+  toolComing:
+    /^A new tool, (.+), comes with this chat's next (?:cold point \(such as a compaction\)|compaction); until then it is in no list you have\.$/,
   fileDiff: /^The instructions from (.+) changed\. Here's the diff:$/,
   fileRemoved: /^The instructions from (.+) no longer apply\.$/,
   fileAdded: /^New instructions apply from:$/,
@@ -110,8 +119,10 @@ const MARK_LIMIT = 20_000
 const ALIKE = 0.5
 const CACHE = 256
 
+const Told = Schema.Struct({ description: Schema.String, fields: Schema.Array(Schema.String) })
+type Told = typeof Told.Type
 const decodeTools = Schema.decodeUnknownOption(
-  Schema.Record(Schema.String, Schema.Struct({ description: Schema.String, fields: Schema.Array(Schema.String) })),
+  Schema.Record(Schema.String, Schema.Struct({ ...Told.fields, now: Schema.optional(Told) })),
 )
 const decodeInput = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ properties: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)) })),
@@ -193,7 +204,7 @@ export function counts(change: Change) {
 /** What the heading adds about how the change came, empty for a change within it. */
 export function stateLabel(change: Change) {
   if (change.kind === "tool")
-    return { changed: "", added: "new", removed: "gone", rewritten: "", coming: "comes with the next cold point" }[
+    return { changed: "", added: "new", removed: "gone", rewritten: "", coming: "comes with the next compaction" }[
       change.state
     ]
   return { changed: "", added: "new", removed: "no longer applies", rewritten: "its whole new text", coming: "" }[
@@ -311,7 +322,7 @@ function read(text: string, options: Options): Notice | undefined {
     .replace(/^<system-reminder>\s*/, "")
     .replace(/\s*<\/system-reminder>$/, "")
     .split("\n")
-  const kind = lines[0] === HEADER ? "prompt" : "instructions"
+  const kind = HEADERS.includes(lines[0]) ? "prompt" : "instructions"
   const starts = lines.flatMap((line, index) =>
     (index === 0 || lines[index - 1] === "") && headingOf(line) !== undefined ? [index] : [],
   )
@@ -338,7 +349,7 @@ function metadataTools(metadata: unknown) {
 }
 
 type Context = {
-  readonly tools?: Readonly<Record<string, { readonly description: string; readonly fields: ReadonlyArray<string> }>>
+  readonly tools?: Readonly<Record<string, Told & { readonly now?: Told }>>
 }
 
 /** A block that starts with a heading, read as its change and the lines after it that are none of it. */
@@ -368,8 +379,11 @@ function change(block: ReadonlyArray<string>, context: Context) {
     return { change: made({ ...fileOf(match[1]!), state: "removed", lines: [] }), rest: body }
   const tool = { kind: "tool" as const, subject: match[1]! }
   if (heading === "toolRemoved") return { change: made({ ...tool, state: "removed", lines: [] }), rest: body }
-  if (heading === "toolAdded") return { change: made({ ...tool, state: "coming", lines: [] }), rest: body }
-  return toolChange(tool, body, context.tools?.[match[1]!])
+  if (heading === "toolAdded") return { change: made({ ...tool, state: "added", lines: [] }), rest: body }
+  if (heading === "toolComing") return { change: made({ ...tool, state: "coming", lines: [] }), rest: body }
+  const told = context.tools?.[match[1]!]
+  if (heading === "toolRedefined") return redefined(tool, match[2]!, body, told)
+  return toolChange(tool, body, told)
 }
 
 function headingOf(line: string): Heading | undefined {
@@ -401,7 +415,7 @@ function whole(
 function toolChange(
   tool: Pick<Change, "kind" | "subject">,
   body: ReadonlyArray<string>,
-  previous: { readonly description: string; readonly fields: ReadonlyArray<string> } | undefined,
+  previous: Told | undefined,
 ) {
   const input = body.findLastIndex((line) => line.startsWith("Input: "))
   const description = (input < 0 ? body : body.slice(0, input)).join("\n").replace(/^Description: /, "")
@@ -425,16 +439,48 @@ function toolChange(
       }),
       rest,
     }
-  const came = fields.filter((field) => !previous.fields.includes(field))
-  const went = previous.fields.filter((field) => !fields.includes(field))
+  return { change: compared(tool, previous, { description, fields }), rest }
+}
+
+/**
+ * A tool whose new definition went along with the reminder: its metadata's earlier and new description and fields,
+ * compared as a definition in words is; without them, the sentences and fields the text names.
+ */
+function redefined(
+  tool: Pick<Change, "kind" | "subject">,
+  said: string,
+  body: ReadonlyArray<string>,
+  told: (Told & { readonly now?: Told }) | undefined,
+) {
+  const close = body[0] === "```diff" ? body.indexOf("```", 1) : -1
+  const rest = trimStart(body.slice(close + 1))
+  if (told?.now) return { change: compared(tool, told, told.now), rest }
+  const named = (label: string) =>
+    [...(new RegExp(`[:;] ${label} ((?:\`[^\`]+\`(?:, )?)+)`).exec(said)?.[1] ?? "").matchAll(/`([^`]+)`/g)].map(
+      (match) => match[1]!,
+    )
   const lines: Line[] = [
-    ...(previous.description === description ? [] : descriptionLines(previous.description, description)),
+    ...(close < 0 ? [] : diffLines(body.slice(1, close))),
+    ...named("gone").map((text) => ({ type: "removed" as const, text, marks: [], input: true as const })),
+    ...named("new").map((text) => ({ type: "added" as const, text, marks: [], input: true as const })),
+  ]
+  return { change: made({ ...tool, state: "changed", lines }), rest }
+}
+
+/** A tool's description as a diff, and its input as the fields that came or went. */
+function compared(tool: Pick<Change, "kind" | "subject">, previous: Told, current: Told) {
+  const came = current.fields.filter((field) => !previous.fields.includes(field))
+  const went = previous.fields.filter((field) => !current.fields.includes(field))
+  const lines: Line[] = [
+    ...(previous.description === current.description
+      ? []
+      : descriptionLines(previous.description, current.description)),
     ...went.map((field) => ({ type: "removed" as const, text: field, marks: [], input: true as const })),
     ...came.map((field) => ({ type: "added" as const, text: field, marks: [], input: true as const })),
   ]
   // Its description and fields the same, so what changed is within its input.
   const within = lines.length === 0 ? [{ type: "note" as const, note: "input" as const }] : []
-  return { change: made({ ...tool, state: "changed", lines: [...lines, ...within] }), rest }
+  return made({ ...tool, state: "changed", lines: [...lines, ...within] })
 }
 
 function descriptionLines(before: string, after: string) {

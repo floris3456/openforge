@@ -123,6 +123,8 @@ describe("resolve", () => {
       touch(path.join(data, "opencode-local.db-wal")),
       touch(path.join(data, "auth.json")),
       touch(path.join(data, "releases/0.0.1/opencode.db")),
+      touch(path.join(data, "releases/0.0.1/opencode-local.db.partial-wal")),
+      touch(path.join(data, "opencode-local.db.replaced")),
       touch(path.join(state, "service.json")),
       touch(path.join(state, "service-local.json")),
       touch(path.join(state, "service.json.pty-handoff")),
@@ -158,7 +160,11 @@ describe("resolve", () => {
       expect.arrayContaining([
         path.join(data, "releases/0.2.0/opencode.db"),
         path.join(data, "releases/0.2.0/opencode.db.partial"),
+        path.join(data, "releases/0.2.0/opencode.db.partial-wal"),
+        path.join(data, "releases/0.2.0/opencode.db.partial-shm"),
+        path.join(data, "releases/0.2.0/opencode.db.replaced"),
         path.join(data, "opencode.db.restore"),
+        path.join(data, "opencode.db.replaced"),
       ]),
     )
     expect(result.denyRead).not.toContain(path.join(data, "releases/0.2.0/openforge"))

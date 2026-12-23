@@ -59,7 +59,11 @@ export interface Interface {
    * The machine-backed services the Location's services are built on: files, processes, git, watching, `~`. Its
    * environment searches the machine with the machine's ripgrep; the service's own stays for this computer's files.
    */
-  readonly services: (machine: Environment.ID) => Effect.Effect<Context.Context<Services>, MachineCommand.Unreachable>
+  readonly services: (
+    machine: Environment.ID,
+    /** Whose they are: what its watches missed while the link was down is looked at together. */
+    reader?: string,
+  ) => Effect.Effect<Context.Context<Services>, MachineCommand.Unreachable>
   /** The Location's environment: the machine's, except inside the service's own folders. */
   readonly environment: (machine: Environment.ID) => Effect.Effect<Environment.Interface>
   /** Resolves the Location's project on the machine by the rules a local one follows, and records it. */
@@ -193,7 +197,14 @@ const layer = Layer.effect(
     })
 
     return Service.of({
-      services: (id) => Cache.get(machines, id).pipe(Effect.map((machine) => machine.services)),
+      services: (id, reader) =>
+        Cache.get(machines, id).pipe(
+          Effect.map((machine) =>
+            reader === undefined
+              ? machine.services
+              : Context.add(machine.services, Watcher.Service, watched(id, commands, watcher, roots, reader)),
+          ),
+        ),
       environment,
       resolve,
     })
@@ -215,6 +226,10 @@ export const node = makeGlobalNode({
   ],
 })
 
+/** A Location's folder on a machine that can't be reached. */
+export const unreached = (ref: Location.Ref) => (cause: MachineCommand.Unreachable) =>
+  new Location.UnavailableError({ directory: ref.directory, machine: cause.machine, reason: cause.reason, cause })
+
 /** A Location on a machine: its project resolved there, its directory the machine's own path. */
 export const locationNode = (ref: Location.Ref) =>
   makeLocationNode({
@@ -228,7 +243,7 @@ export const locationNode = (ref: Location.Ref) =>
         const machine = Environment.ID.make(place.machine)
         const directory = AbsolutePath.make(place.path)
         // A folder that is not there gets no project row: the Location's file system refuses it, as a local one's does.
-        const resolved = yield* places.resolve(machine, place.path).pipe(Effect.orDie)
+        const resolved = yield* places.resolve(machine, place.path).pipe(Effect.mapError(unreached(ref)), Effect.orDie)
         return Location.Service.of(
           resolved ?? {
             directory,
@@ -262,7 +277,9 @@ export const host = (ref: Location.Ref, host: LayerNode.Host) =>
     const place = parse(ref.directory)
     if (!place) return host
     const places = Context.get(host.context as Context.Context<Service>, Service)
-    const services = yield* places.services(Environment.ID.make(place.machine)).pipe(Effect.orDie)
+    const services = yield* places
+      .services(Environment.ID.make(place.machine), place.path)
+      .pipe(Effect.mapError(unreached(ref)))
     return { ...host, context: Context.merge(host.context, services) as typeof host.context }
   })
 
@@ -309,9 +326,6 @@ export const route = (
     files,
     get path() {
       return machine.path
-    },
-    get shell() {
-      return machine.shell
     },
   }
 }
@@ -494,6 +508,7 @@ const watched = (
   commands: MachineCommand.Interface,
   local: Watcher.Interface,
   roots: ReadonlyArray<string>,
+  reader?: string,
 ): Watcher.Interface => ({
   subscribe: (input, onReady) => {
     if (MachinePlacePath.inside(roots, input.path)) return local.subscribe(input, onReady)
@@ -509,6 +524,7 @@ const watched = (
               ignore: input.type === "directory" ? [...(input.ignore ?? [])] : [],
             },
             (events) => events.forEach((event) => Queue.offerUnsafe(queue, { type: event.type, path: event.path })),
+            reader,
           )
           .pipe(Effect.andThen(onReady ?? Effect.void)),
       ),

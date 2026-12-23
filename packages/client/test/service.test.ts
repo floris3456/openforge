@@ -1,6 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node"
-import { expect, test } from "bun:test"
-import { Effect, FileSystem } from "effect"
+import { expect, setDefaultTimeout, test } from "bun:test"
+import { Clock, Duration, Effect, FileSystem } from "effect"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Service, type EnsureReason } from "../src/effect/service"
@@ -12,12 +12,24 @@ import {
   stopSignal,
   stoppedExitCode,
 } from "./fixture/service-fixture"
-import { accelerate } from "./fixture/service-timing"
+import { accelerate, serviceTestLimit, waitForExit } from "./fixture/service-timing"
+import { standIn } from "./fixture/stand-in"
 import { until } from "./fixture/wait"
 import { defaultEnsureTiming, withEnsureTiming } from "../src/service-timing"
 
+setDefaultTimeout(serviceTestLimit)
+
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
+
+// Service.ensure without a command starts `openforge` from PATH: a test that did would start the installed release.
+test.skipIf(process.platform === "win32")("no test here reaches an installed openforge", () => {
+  const found = Bun.spawnSync(["sh", "-c", "command -v openforge"], { env: process.env }).stdout.toString().trim()
+  expect(found).toBe(join(standIn, "openforge"))
+  const ran = Bun.spawnSync([found, "serve", "--service"])
+  expect(ran.exitCode).toBe(1)
+  expect(ran.stderr.toString()).toContain("a client test ran openforge from PATH: serve --service")
+})
 
 test("a concurrent same-version start cannot invalidate a resolved endpoint", async () => {
   await using fixture = await serviceFixture()
@@ -37,7 +49,7 @@ test("a concurrent same-version start cannot invalidate a resolved endpoint", as
   )
   await fixture.waitForFile(registration + ".first-request")
 
-  const resolved = await run(ensure({ file: registration, version: "test" }))
+  const resolved = await run(ensure({ file: registration, version: "test", command: [] }))
   expect(resolved.url).toBe(original.url)
 
   await writeFile(registration + ".release", "")
@@ -187,6 +199,7 @@ test("evicts an unresponsive registered service before starting its replacement"
   const registration = fixture.registration
   const existing = fixture.spawn("hanging")
   await fixture.waitForFile()
+  await fixture.age()
   const original = await Bun.file(registration).json()
 
   const endpoint = await run(
@@ -199,7 +212,7 @@ test("evicts an unresponsive registered service before starting its replacement"
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
 
-  expect((await Bun.file(registration + ".requests").text()).trim().split("\n").length).toBeGreaterThanOrEqual(3)
+  expect(await fixture.record()).toContain(` ${original.pid} stopping: unresponsive, 3 health checks unanswered`)
   expect(await existing.exited).toBe(stoppedExitCode)
   expect(replacement.pid).not.toBe(original.pid)
   expect(endpoint.url).toBe(replacement.url)
@@ -211,6 +224,7 @@ test("records why it stops an unresponsive service, and tells its replacement", 
   const registration = fixture.registration
   const existing = fixture.spawn("hanging")
   await fixture.waitForFile()
+  await fixture.age()
   const original = await Bun.file(registration).json()
 
   await run(ensure({ file: registration, version: "test", command: fixture.command("environment") }))
@@ -232,24 +246,24 @@ test("records why it stops an unresponsive service, and tells its replacement", 
 test("waits for a starting service that stalls, without stopping it or starting another", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
-  // Longer than three unanswered checks (3 × 100 ms), shorter than the time it counts as starting.
-  const existing = fixture.spawn("stalled", "1500")
+  const existing = fixture.spawn("stalled")
   await fixture.waitForFile()
   const original = await Bun.file(registration).json()
 
   const starts: EnsureReason[] = []
   const waits: string[] = []
   const endpoint = await run(
-    ensure(
-      {
-        file: registration,
-        version: "test",
-        command: fixture.command("environment"),
-        onStart: (reason) => starts.push(reason),
-        onWait: (pid, limit) => waits.push(`${pid} ${limit}`),
+    ensure({
+      file: registration,
+      version: "test",
+      command: fixture.command("environment"),
+      onStart: (reason) => starts.push(reason),
+      onWait: (pid, limit) => {
+        waits.push(`${pid} ${limit}`)
+        // Longer than the three unanswered checks (3 × 100 ms) after which a running one is stopped.
+        setTimeout(() => void Bun.write(registration + ".resume", ""), 1_000)
       },
-      { startingLimit: 5_000 },
-    ),
+    }),
   )
 
   expect(endpoint.url).toBe(original.url)
@@ -267,35 +281,32 @@ test("waits for a starting service that stalls, without stopping it or starting 
 test("replaces a running service that stops answering after three checks", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
-  const existing = fixture.spawn("freezes", "5000")
+  const existing = fixture.spawn("freezes")
   await fixture.waitForFile()
   const original = await Bun.file(registration).json()
-  expect((await run(ensure({ file: registration, version: "test", command: [] }, { startingLimit: 300 }))).url).toBe(
-    original.url,
-  )
-  // Past the time it counts as starting, it freezes for longer than the client would wait for a starting one.
-  await Bun.sleep(400)
+  expect((await run(ensure({ file: registration, version: "test", command: [] }))).url).toBe(original.url)
+  // It has long been running, and freezes for good: it can't end by itself, however long it gets.
+  await fixture.age()
   await Bun.write(registration + ".freeze", "")
-  await Bun.sleep(100)
+  await fixture.waitForFile(registration + ".frozen")
 
-  const started = Date.now()
-  const waits: string[] = []
+  const waits: number[] = []
   const endpoint = await run(
     ensure(
       {
         file: registration,
         version: "test",
         command: fixture.command("environment"),
-        onWait: (pid, limit) => waits.push(`${pid} ${limit}`),
+        onWait: (pid) => waits.push(pid),
       },
-      { startingLimit: 300 },
+      { stopTimeout: 500 },
     ),
   )
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
 
-  expect(Date.now() - started).toBeLessThan(2_500)
-  expect(waits).toEqual([])
+  // Its replacement is a starting one, which may be waited for.
+  expect(waits).not.toContain(original.pid)
   expect(replacement.pid).not.toBe(original.pid)
   expect(endpoint.url).toBe(replacement.url)
   expect(await Bun.file(join(fixture.directory, "service-record.log")).text()).toMatch(
@@ -313,27 +324,23 @@ test("replaces a starting service whose process is gone after three checks", asy
   const dead = Bun.spawnSync(["true"]).pid
   await Bun.write(registration, JSON.stringify({ ...(await Bun.file(registration).json()), pid: dead }))
 
-  const started = Date.now()
-  const waits: string[] = []
+  const waits: number[] = []
   const endpoint = await run(
-    ensure(
-      {
-        file: registration,
-        version: "test",
-        command: fixture.command("delayed", "10"),
-        onWait: (pid, limit) => waits.push(`${pid} ${limit}`),
-      },
-      { startingLimit: 5_000 },
-    ),
+    ensure({
+      file: registration,
+      version: "test",
+      command: fixture.command("delayed", "10"),
+      onWait: (pid) => waits.push(pid),
+    }),
   )
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
 
-  expect(Date.now() - started).toBeLessThan(2_500)
-  expect(waits).toEqual([])
+  // Its replacement is a starting one, which may be waited for.
+  expect(waits).not.toContain(dead)
   expect(replacement.pid).not.toBe(dead)
   expect(endpoint.url).toBe(replacement.url)
-  expect((await Bun.file(registration + ".requests").text()).trim().split("\n")).toHaveLength(3)
+  expect(await fixture.record()).toContain(` ${dead} stopping: unresponsive, 3 health checks unanswered`)
 })
 
 test("records a stop it is asked for, and the reason of a start with none registered", async () => {
@@ -368,13 +375,15 @@ test("signals an unresponsive registered service process", async () => {
 test("stop escalates when the registration disappears before the process exits", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
-  const existing = fixture.spawn("lingering", "5000")
+  const existing = fixture.spawn("lingering", "60000")
   await fixture.waitForFile()
   const original = await Bun.file(registration).json()
 
-  await run(stop({ file: registration }))
+  await run(stop({ file: registration }, { stopTimeout: 500 }))
 
-  expect(await fixture.signal()).toBe(stopSignal)
+  expect(await fixture.record()).toMatch(
+    new RegExp(`^\\S+ ${original.pid} stopping: .*; SIGTERM from pid ${process.pid} \\(`, "m"),
+  )
   expect(() => process.kill(original.pid, 0)).toThrow()
   await expectNotListening(original.url)
   expect(await Bun.file(registration).exists()).toBe(false)
@@ -393,7 +402,7 @@ test.skipIf(!catchesSigterm)("stop lets a service finish shutting down within st
   const existing = fixture.spawn("lingering", "700")
   await fixture.waitForFile()
 
-  await run(Service.stop(withEnsureTiming({ file: fixture.registration }, { stopPollInterval: 5, stopTimeout: 1_500 })))
+  await run(Service.stop(withEnsureTiming({ file: fixture.registration }, { stopPollInterval: 5 })))
 
   await existing.exited
   expect(existing.signalCode).toBeNull()
@@ -408,8 +417,10 @@ test.skipIf(process.platform === "win32")("stop fails when the process survives 
   await fixture.waitForFile()
   const original = await Bun.file(registration).json()
 
-  await expect(run(stop({ file: registration }))).rejects.toThrow(`Server process ${original.pid} is still running`)
-  expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
+  await expect(run(stop({ file: registration }, { stopTimeout: 500, killTimeout: 500 }))).rejects.toThrow(
+    `Server process ${original.pid} is still running`,
+  )
+  expect(await fixture.record()).toContain(` ${original.pid} stopping: asked to stop; SIGTERM`)
 })
 
 // A TUI that restarts on a new release replaces itself (execve), and the new image never reaps a child the old one
@@ -460,13 +471,14 @@ test.skipIf(!catchesSigterm)(
   async () => {
     await using fixture = await serviceFixture()
     const registration = fixture.registration
-    const existing = fixture.spawn("lingering", "15000")
+    const existing = fixture.spawn("lingering", "60000")
     await fixture.waitForFile()
     const original = await Bun.file(registration).json()
     // Boot the successor before stopping so registering it does not race the accelerated grace window.
     const successor = fixture.spawn("controlled")
     await fixture.waitForStarts(1)
-    const stopping = run(stop({ file: registration }, { stopPollAttempts: 50 }))
+    // Its end is this test's to give: `stop` would kill it after its limit, on a busy machine before it unregistered.
+    const stopping = run(stop({ file: registration }, { stopTimeout: 60_000 }))
 
     try {
       await fixture.waitForFile(registration + ".unregistered")
@@ -475,7 +487,9 @@ test.skipIf(!catchesSigterm)(
       const replacement = await Bun.file(registration).json()
       expect(existing.exitCode).toBe(null)
       expect(replacement.pid).toBe(successor.pid)
+      expect(await Promise.race([stopping.then(() => "stopped"), Bun.sleep(100).then(() => "waiting")])).toBe("waiting")
 
+      existing.kill("SIGKILL")
       await stopping
 
       expect(() => process.kill(original.pid, 0)).toThrow()
@@ -517,11 +531,12 @@ test("waits for a slow winner while bounding lock probes", async () => {
       {
         file: registration,
         version: "test",
-        command: fixture.command("coordinated"),
+        command: fixture.command("coordinated", "300"),
       },
       { spawnDelay: 50 },
     ),
   )
+  // Six spawn delays long both were there, and a third would have been one too many.
   const info = await Bun.file(registration).json()
   fixture.track(info.pid)
 
@@ -582,21 +597,36 @@ test("reports overlapping contender failures without recruiting replacements", a
   expect(await fixture.starts()).toHaveLength(2)
 })
 
+// ensure's deadline runs on a clock that stands still until the test moves it past: on the busy 5090 the contenders
+// took longer to start than a real 500 ms deadline, which ended ensure before the first of them failed.
 test("retains a contender failure until the deadline while its survivor stalls", async () => {
   await using fixture = await serviceFixture()
   const deadline = 500
-  const started = Date.now()
+  const clock = heldClock()
+  const settled = { early: false, done: false }
   const pending = run(
     ensure(
       { file: fixture.registration, version: "test", command: fixture.command("controlled") },
       { spawnDelay: 50, promiseTimeout: deadline },
-    ),
-  ).catch((error: unknown) => error)
+    ).pipe(Effect.provideService(Clock.Clock, clock)),
+  )
+    .catch((error: unknown) => error)
+    .finally(() => {
+      settled.done = true
+      settled.early = clock.moved === 0
+    })
   const [first, second] = await fixture.waitForStarts(2)
+  // The shell that started the first contender passes its exit status on to ensure; once that shell is gone and this
+  // process has had its turn at the pipe, ensure knows the first contender failed.
+  const shell = process.platform === "win32" ? undefined : ancestors(first)[0]
   await fixture.release(first, "fail")
+  if (shell !== undefined) await waitForExit(shell)
+  for (const _ of Array.from({ length: 3 })) await new Promise((resolve) => setImmediate(resolve))
+  expect(settled.done).toBe(false)
+  clock.move(deadline + 1)
   const error = await pending
 
-  expect(Date.now() - started).toBeGreaterThanOrEqual(deadline)
+  expect(settled.early).toBe(false)
   expect(error).toBeInstanceOf(Error)
   if (!(error instanceof Error)) throw error
   expect(error.message).toContain("Server process exited with code 23")
@@ -629,6 +659,7 @@ test("recovers when an unresponsive contender is evicted after a prior failure",
   const [first, second] = await fixture.waitForStarts(2)
   await fixture.release(second, "hang")
   await fixture.waitForFile()
+  await fixture.age()
   await fixture.release(first, "fail")
   const [, , third] = await fixture.waitForStarts(3)
   await fixture.release(third, "ready")
@@ -687,27 +718,44 @@ test("reports a slow contender that eventually fails", async () => {
   ).rejects.toThrow("Server process exited with code 1")
 })
 
+// The contender stays starting until the old owner it must replace has appeared and been stopped, however long the old
+// one takes to start: with a contender that started serving 500 ms on, a busy machine's slow start of the old one let
+// the contender register first, ensure answered, and the old one, never replaced, kept the test waiting (21 Dec 2026,
+// a booked suites run on the 5090; reproduced with the old one started 700 ms late).
 test("replaces an incompatible owner that appears during startup", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
-  const starting = run(
-    ensure({
-      file: registration,
-      version: "test",
-      command: fixture.command("delayed", "500"),
-    }),
-  )
-  await fixture.waitForFile(registration + ".starts")
+  const starting = run(ensure({ file: registration, version: "test", command: fixture.command("controlled") }))
+  const [contender] = await fixture.waitForStarts(1)
   const old = fixture.spawn("old")
-  await fixture.waitForFile()
+  await old.exited
+  await fixture.release(contender!, "ready")
   const endpoint = await starting
   const info = await Bun.file(registration).json()
   fixture.track(info.pid)
 
   expect(endpoint.url).toBe(info.url)
   expect(info.version).toBe("test")
-  await old.exited
+  expect(info.pid).toBe(contender)
 })
+
+/** The live clock's sleeps with a time that stands still until `move` puts it forward. */
+function heldClock() {
+  const live = Clock.Clock.defaultValue()
+  const start = live.currentTimeMillisUnsafe()
+  const clock = {
+    moved: 0,
+    move: (millis: number) => void (clock.moved += millis),
+    currentTimeMillisUnsafe: () => start + clock.moved,
+    currentTimeMillis: Effect.sync(() => start + clock.moved),
+    currentTimeNanosUnsafe: () => BigInt(start + clock.moved) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(start + clock.moved) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => BigInt(start + clock.moved) * 1_000_000n,
+    monotonicTimeNanos: Effect.sync(() => BigInt(start + clock.moved) * 1_000_000n),
+    sleep: (duration: Duration.Duration) => live.sleep(duration),
+  }
+  return clock
+}
 
 function run<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) {
   return Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)))

@@ -112,6 +112,7 @@ import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/k
 
 import { DialogVariant } from "./component/dialog-variant"
 import { DialogSpeed } from "./component/dialog-speed"
+import { OpenWrites } from "./util/open-writes"
 import { destroyRenderer, resumeRenderer, setTerminalTitle, suspendRenderer } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
@@ -231,6 +232,8 @@ export type TuiInput = {
   log?: LogSink
   /** Milliseconds a write is resent while openforge switches before it is reported; 2 minutes unless a test shortens it. */
   resendLimit?: number
+  /** Milliseconds a closing window waits for its open writes; `OpenWrites.CLOSE_LIMIT` unless a test sets its own. */
+  closeLimit?: number
   /** openforge: a clipboard in place of the desktop's and the terminal's, for tests. */
   clipboard?: OwnedClipboardService
 }
@@ -560,6 +563,15 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
       yield* shutdown.await
       return { session: exit.session, updatedVersion: exit.updatedVersion, reason: exit.reason }
     }),
+  ).pipe(
+    // openforge: however the window ends, by the person, a signal or an error, and once the terminal is restored.
+    Effect.ensuring(
+      Effect.promise(() => OpenWrites.settle(input.closeLimit)).pipe(
+        Effect.tap((left) =>
+          left > 0 ? Effect.sync(() => log("warn", "closed with writes still open", { writes: left })) : Effect.void,
+        ),
+      ),
+    ),
   )
   const error = result.reason === undefined ? undefined : (cliErrorMessage(result.reason) ?? errorFormat(result.reason))
   yield* Effect.sync(() => {
@@ -1552,6 +1564,8 @@ function App(props: { onPointerMove?: () => void }) {
     const current = updater.state()
     const own = current?.type === "switching" ? current : undefined
     if (!pause && !own) return undefined
+    // openforge: a switch that left no service is over; the full-screen overlay says why.
+    if (client.connection.failure() !== undefined) return undefined
     const version = own?.version ?? pause?.version
     // openforge: once the switch has stopped the service, nothing on the screen moves until the new release is up, so
     // the notice says it comes back by itself; a screen that looked dead was quit during 0.0.115's 32 s switch.
@@ -1655,7 +1669,7 @@ function App(props: { onPointerMove?: () => void }) {
         <StartupLoading ready={plugins.ready} />
       </Show>
       <Show when={showReconnecting() && (!inSwitch() || switchOverdue())}>
-        <Reconnecting managed={client.restart !== undefined} />
+        <Reconnecting managed={client.restart !== undefined} failure={client.connection.failure()} />
       </Show>
       <MigrationOverlay />
     </box>

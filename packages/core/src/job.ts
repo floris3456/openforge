@@ -173,7 +173,8 @@ export interface Interface {
   readonly start: (input: StartInput) => Effect.Effect<Info>
   readonly wait: (input: WaitInput) => Effect.Effect<WaitResult>
   readonly block: (input: BlockInput) => Effect.Effect<BlockResult | undefined>
-  readonly background: (id: string) => Effect.Effect<Info | undefined>
+  /** openforge: `overran` marks a command its time limit moved, for the server after a restart (`ShellRunaway`). */
+  readonly background: (id: string, options?: { readonly overran?: boolean }) => Effect.Effect<Info | undefined>
   readonly backgroundAll: (input: BackgroundAllInput) => Effect.Effect<Info[]>
   readonly cancel: (id: string) => Effect.Effect<Info | undefined>
   readonly cancelSession: (sessionID: SessionSchema.ID) => Effect.Effect<Info[]>
@@ -496,9 +497,10 @@ export const make = Effect.gen(function* () {
     )
   })
 
-  const markBackground = Effect.fnUntraced(function* (job: Active) {
+  const markBackground = Effect.fnUntraced(function* (job: Active, overran = false) {
     const next = {
       ...job,
+      ...(overran && job.recovery?.kind === "shell" ? { recovery: { ...job.recovery, overran: true as const } } : {}),
       isBackgrounded: true,
       blockingSessions: new Map<SessionSchema.ID, number>(),
       info: {
@@ -510,7 +512,7 @@ export const make = Effect.gen(function* () {
     return next
   })
 
-  const background: Interface["background"] = Effect.fn("Job.background")(function* (id) {
+  const background: Interface["background"] = Effect.fn("Job.background")(function* (id, options) {
     let moved: JobInfo | undefined
     const result = yield* SynchronizedRef.modifyEffect(
       state.jobs,
@@ -519,7 +521,7 @@ export const make = Effect.gen(function* () {
         // Recoverable work may finish before the caller backgrounds it.
         if (!job || (job.info.status !== "running" && !job.recovery)) return [{}, jobs]
         if (job.isBackgrounded) return [{ info: snapshot(job) }, jobs]
-        const next = yield* markBackground(job)
+        const next = yield* markBackground(job, options?.overran)
         moved = listed(next.info, next.recovery)
         return [{ info: snapshot(next), backgrounded: job.backgrounded }, new Map(jobs).set(id, next)]
       }),

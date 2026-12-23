@@ -2,8 +2,11 @@ import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testin
 import { Effect, FileSystem } from "effect"
 import path from "node:path"
 import { Global } from "@opencode/util/global"
-import type { TuiInput } from "../../src/app"
+// Loaded with the test file: the whole app takes 20 s on a busy machine, which the file's first test paid of its 30.
+import { run, type TuiInput } from "../../src/app"
 import type { Config } from "../../src/config"
+// The app itself loads its built-in plugins once it runs: up to 16 s of a first test there.
+import "../../src/plugin/builtins"
 import { tmpdir } from "./fixture"
 import { createEventStream, createFetch, type FetchHandler } from "./tui-client"
 
@@ -17,20 +20,25 @@ export async function createAppFixture(
     fetch?: FetchHandler
     updater?: TuiInput["updater"]
     resendLimit?: TuiInput["resendLimit"]
+    closeLimit?: TuiInput["closeLimit"]
     log?: TuiInput["log"]
     // A renderer whose owner already set up its terminal, such as the simulation renderer.
     setup?: TestRendererSetup
     /** Custom themes in the global themes folder, by name, there before the app reads it. */
     themes?: Record<string, unknown>
+    /** Runs on the global config folder before the app starts. */
+    prepare?: (configDirectory: string) => Promise<void>
     clipboard?: TuiInput["clipboard"]
     /** What the server answers a WebSocket upgrade with, such as a docked terminal's connection. */
     websocket?: Bun.WebSocketHandler<undefined>
+    /** The background service's lifecycle, given the fixture's endpoint: the app then manages its service. */
+    service?: (endpoint: TuiInput["server"]["endpoint"]) => TuiInput["server"]["service"]
   } = {},
 ) {
-  const { run } = await import("../../src/app")
   const root = await tmpdir()
   for (const [name, theme] of Object.entries(input.themes ?? {}))
     await Bun.write(path.join(root.path, "config", "themes", `${name}.json`), JSON.stringify(theme))
+  await input.prepare?.(path.join(root.path, "config"))
   const setup =
     input.setup ??
     (await createTestRenderer({
@@ -54,6 +62,7 @@ export async function createAppFixture(
     theme: { name: "opencode-classic", ...base.theme },
   })
   const websocket = input.websocket
+  // Without `idleTimeout: 0` Bun drops a request a test holds longer than 10 s.
   const server = websocket
     ? Bun.serve({
         port: 0,
@@ -61,11 +70,13 @@ export async function createAppFixture(
         fetch: (request, server) => (server.upgrade(request) ? undefined : calls.fetch(request)),
         websocket,
       })
-    : Bun.serve({ port: 0, fetch: (request) => calls.fetch(request) })
+    : Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
+  const endpoint = { url: server.url.toString() }
+  const signal = new AbortController()
   const task = Effect.runPromise(
     run({
       app: { name: "test", version: "test", channel: "test" },
-      server: { endpoint: { url: server.url.toString() } },
+      server: { endpoint, service: input.service?.(endpoint) },
       config: {
         get: async () => config,
         update: async (mutate) => {
@@ -80,6 +91,7 @@ export async function createAppFixture(
       args: input.args ?? {},
       updater: input.updater,
       resendLimit: input.resendLimit,
+      closeLimit: input.closeLimit,
       clipboard: input.clipboard,
       log: input.log ?? (() => {}),
     }).pipe(
@@ -98,6 +110,7 @@ export async function createAppFixture(
       ),
       Effect.provide(FileSystem.layerNoop({})),
     ),
+    { signal: signal.signal },
   )
   return {
     ...setup,
@@ -106,12 +119,23 @@ export async function createAppFixture(
     /** The global config folder the app was given, which holds the themes folder. */
     configDirectory: path.join(root.path, "config"),
     ready: ready.promise,
+    /** Ends the app and settles once its run is over: as the person's own exit does, or as a signal to the process does. */
+    async close(by: "person" | "signal") {
+      if (by === "person") {
+        setup.renderer.destroy()
+        await task
+        return
+      }
+      signal.abort()
+      await task.catch(() => undefined)
+    },
     async [Symbol.asyncDispose]() {
       try {
         if (!setup.renderer.isDestroyed) setup.renderer.destroy()
-        await task
+        await (signal.signal.aborted ? task.catch(() => undefined) : task)
       } finally {
-        await server.stop()
+        // With its connections: a request a test still holds would keep it open.
+        await server.stop(true)
         await root[Symbol.asyncDispose]()
       }
     },

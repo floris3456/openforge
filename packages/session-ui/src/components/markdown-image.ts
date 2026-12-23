@@ -3,6 +3,7 @@ import { isLineRangeHash, parsePathLineSuffix } from "@opencode/util/path"
 import type { ReadMarkdownImage } from "../context/markdown"
 import {
   INITIAL_MARKDOWN_IMAGES_STATE,
+  selectMarkdownImageStatus,
   selectMarkdownImageUrl,
   transitionMarkdownImages,
   type MarkdownImagesEffect,
@@ -70,7 +71,16 @@ function decodePath(value: string) {
   }
 }
 
-export function createMarkdownImages(read: ReadMarkdownImage) {
+/**
+ * Reads each local image of a container through `read` and shows it. Each image carries its read's state as
+ * `data-local-image-state` (`loading`, `loaded`, `failed`), so a picture still loading shows as an empty frame, not as a
+ * bare word of alt text in the reply; one that can't be read says so with its path (`notShown`), its own alt text kept in
+ * `data-local-image-alt`.
+ */
+export function createMarkdownImages(
+  read: ReadMarkdownImage,
+  notShown: (path: string) => string = (path) => `Picture not shown: ${path}`,
+) {
   let state = INITIAL_MARKDOWN_IMAGES_STATE
   let root: HTMLElement | undefined
   const pending = new Map<number, { controller?: AbortController; timer: ReturnType<typeof setTimeout> }>()
@@ -80,9 +90,17 @@ export function createMarkdownImages(read: ReadMarkdownImage) {
 
   const syncDom = (container: HTMLElement) =>
     images(container).forEach((image) => {
-      const url = selectMarkdownImageUrl(state, image.dataset.localImage ?? "")
+      const path = image.dataset.localImage ?? ""
+      const url = selectMarkdownImageUrl(state, path)
+      const status = selectMarkdownImageStatus(state, path) ?? "loading"
 
       if (url && image.getAttribute("src") !== url) image.src = url
+      if (image.dataset.localImageState !== status) image.dataset.localImageState = status
+      if (image.dataset.localImageAlt === undefined) image.dataset.localImageAlt = image.alt
+
+      const alt = status === "failed" ? notShown(path) : image.dataset.localImageAlt
+      if (image.alt !== alt) image.alt = alt
+      if (status === "failed" && image.title !== path) image.title = path
     })
 
   const dispatch = (event: MarkdownImagesEvent) => {

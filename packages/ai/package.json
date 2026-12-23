@@ -146,6 +146,7 @@
     "./providers/zai/images": "./src/providers/zai/images.ts",
     "./protocols": "./src/protocols.ts",
     "./protocols/alibaba-images": "./src/protocols/alibaba-images.ts",
+    "./protocols/claude-model": "./src/protocols/utils/claude-model.ts",
     "./protocols/cloudflare-run-decisions": "./src/protocols/cloudflare-run-decisions.ts",
     "./protocols/cloudflare-workers-ai-images": "./src/protocols/cloudflare-workers-ai-images.ts",
     "./protocols/deepgram-transcription": "./src/protocols/deepgram-transcription.ts",

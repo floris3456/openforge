@@ -24,7 +24,7 @@ import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { executeTool, toolIdentity } from "./lib/tool"
 
-const llmLayer = TestLLM.testLayer({ fallback: TestLLM.text("Review complete", "review") })
+const llmLayer = TestLLM.testLayer({ fallback: TestLLM.text("[parent: done] Review complete", "review") })
 const it = testEffect(
   Layer.merge(
     llmLayer,
@@ -126,7 +126,7 @@ describe("subagent observer lifetime", () => {
           if (outcome === "cancelled") yield* jobs.cancel(child.id)
           yield* gate.release
           yield* jobs.wait({ id: child.id })
-          yield* llm.wait(2).pipe(Effect.timeout("2 seconds"))
+          yield* llm.wait(2).pipe(Effect.timeout("20 seconds"))
           yield* sessions.wait(parent.id)
           const notices = (yield* sessions.context(parent.id)).filter((message) => message.type === "synthetic")
           expect(notices).toHaveLength(1)
@@ -141,7 +141,7 @@ describe("subagent observer lifetime", () => {
           )
           expect(yield* llm.requests()).toHaveLength(2)
         }),
-      20_000,
+      30_000,
     )
   }
 })

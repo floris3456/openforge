@@ -104,6 +104,24 @@ test("recognizes Claude version spellings and future models", () => {
   ])
 })
 
+test("reads a Claude snapshot's date as no minor version, whatever follows the version", () => {
+  for (const id of [
+    "claude-sonnet-4",
+    "claude-sonnet-4-20250514",
+    "claude-sonnet-4-20250514[1m]",
+    "claude-sonnet-4(high)",
+  ])
+    expect(resolve(model("@opencode/ai/providers/anthropic", id, 64_000), [{ type: "toggle" }])).toEqual([
+      { id: "none", settings: { thinking: { type: "disabled" } } },
+      { id: "thinking", settings: { thinking: { type: "enabled", budgetTokens: 16_000 } } },
+    ])
+  for (const id of ["claude-opus-5-6", "claude-opus-5-6-20261101", "claude-opus-5-6[1m]", "claude-opus-5-6(high)"])
+    expect(resolve(model("@opencode/ai/providers/anthropic", id, 64_000), [{ type: "toggle" }])).toEqual([
+      { id: "none", settings: { thinking: { type: "disabled" } } },
+      { id: "thinking", settings: { thinking: { type: "adaptive", display: "summarized" } } },
+    ])
+})
+
 test("spells Cloudflare AI Gateway variants for their upstream routes", () => {
   const pkg = "@opencode/ai/providers/cloudflare-ai-gateway"
   expect(resolve(model(pkg, "openai/gpt-5.4"), [{ type: "effort", values: ["low", "xhigh"] }])).toEqual([
@@ -567,9 +585,5 @@ test("reads models.dev v2 reasoning as variant support", () => {
   expect(Variant.supports({ supported: true })).toEqual([])
   expect(
     Variant.supports({ supported: true, toggle: true, effort: ["default", "low"], budget: { min: 1024, max: 8000 } }),
-  ).toEqual([
-    { type: "toggle" },
-    { type: "effort", values: ["low"] },
-    { type: "budget_tokens", min: 1024, max: 8000 },
-  ])
+  ).toEqual([{ type: "toggle" }, { type: "effort", values: ["low"] }, { type: "budget_tokens", min: 1024, max: 8000 }])
 })

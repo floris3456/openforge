@@ -1188,7 +1188,7 @@ describe("V2 mini transport", () => {
         agent: "review",
         model: { providerID: "test", modelID: "next" },
         variant: "high",
-        prompt: { messageID: "msg_next", text: "another", parts: [] },
+        prompt: { messageID: "msg_next", text: "another", parts: [], typed: true },
         files: [],
         includeFiles: false,
       },
@@ -1199,7 +1199,7 @@ describe("V2 mini transport", () => {
       { sessionID: "ses_1", model: { providerID: "test", id: "next", variant: "high" } },
       expect.anything(),
     )
-    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ delivery }), expect.anything())
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ delivery, sender: "person" }), expect.anything())
     expect(pending()).toEqual([["msg_next", delivery]])
     expect(ui.commits.some((commit) => commit.messageID === "msg_next")).toBe(false)
     events.push({
@@ -1741,6 +1741,37 @@ describe("V2 mini transport", () => {
       await Bun.sleep(0)
     idle.resolve()
     await turn
+    await transport.close()
+  })
+
+  test("says once why no service can be started, while it goes on trying", async () => {
+    const first = feed()
+    const second = feed()
+    first.push(connected("evt_connected_1"))
+    second.push(connected("evt_connected_2"))
+    const ended = [feed(), feed()]
+    ended.forEach((stream) => stream.close())
+    const replacement = sdk({ streams: [second] })
+    const reached = defer()
+    let attempts = 0
+    const ui = footer()
+    const transport = await createSessionTransport({
+      sdk: sdk({ streams: [first, ...ended] }),
+      reconnect: async () => {
+        attempts++
+        if (attempts < 3) throw new Error("the service can't start")
+        return replacement
+      },
+      onClient: () => reached.resolve(),
+      sessionID: "ses_1",
+      thinking: false,
+      footer: ui.api,
+    })
+    first.close()
+    await reached.promise
+    expect(ui.commits.filter((commit) => commit.kind === "error").map((commit) => commit.text)).toEqual([
+      "the service can't start",
+    ])
     await transport.close()
   })
 

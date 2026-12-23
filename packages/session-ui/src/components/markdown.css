@@ -609,6 +609,22 @@
     display: block;
   }
 
+  /* A local picture still being read: an empty frame, never its alt text as a bare word in the reply. */
+  img[data-local-image-state="loading"] {
+    color: transparent;
+    min-height: 3rem;
+    background: var(--surface-inset-base, rgb(127 127 127 / 0.08));
+  }
+
+  /* One that can't be read says so, with its path, as a missing picture. */
+  img[data-local-image-state="failed"] {
+    cursor: default;
+    padding: 0.75rem 1rem;
+    border: 1px dashed var(--border-base, rgb(127 127 127 / 0.4));
+    color: var(--text-weak, inherit);
+    font-size: 0.875em;
+  }
+
   /* Media keeps inside its message, whatever size the author gave it. */
   video,
   audio {

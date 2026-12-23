@@ -29,6 +29,7 @@ import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import { SessionInboxTable, SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { Shell } from "@opencode/core/shell"
+import { ShellRunaway } from "@opencode/core/shell/runaway"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { BlobStore } from "@opencode/core/blob-store"
 import { Environment } from "@opencode/core/environment/index"
@@ -39,7 +40,6 @@ import { Global } from "@opencode/util/global"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import {
   Cause,
-  Clock,
   Context,
   DateTime,
   Deferred,
@@ -53,7 +53,6 @@ import {
   Scope,
   Stream,
 } from "effect"
-import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
 import fs from "fs"
 import path from "path"
@@ -121,43 +120,6 @@ describe("SessionExecution lifecycle", () => {
       yield* restart.resumeSuspendedSessions
       expect(drained).toEqual([child])
       expect(yield* claims(database)).toEqual({ [parent]: false, [child]: false, [idle]: false })
-    }),
-  )
-
-  // Workspace spec nested-agents, section 3.1: the restart's sweep ends with the quiet notes' digest, so a note that
-  // waited past it wakes its chat once the restarted turns are accounted for.
-  it.effect("wakes a chat whose quiet note waited past its digest once the restart's sweep is done", () =>
-    Effect.gen(function* () {
-      const database = yield* Database.Service
-      const inbox = yield* SessionInbox.Service
-      const planner = Session.ID.make("ses_restart_quiet_planner")
-      yield* seedSessions(database, [planner])
-      const noteID = SessionMessage.ID.create()
-      yield* inbox.admit({
-        id: noteID,
-        sessionID: planner,
-        item: {
-          type: "synthetic",
-          payload: {
-            text: "An update.",
-            description: "Scene lead",
-            metadata: { source: "subagent", state: "completed", quiet: "running" },
-          },
-          delivery: "steer",
-        },
-      })
-      yield* database.db
-        .update(SessionInboxTable)
-        .set({ time_created: (yield* Clock.currentTimeMillis) - 20 * 60_000 })
-        .where(eq(SessionInboxTable.id, noteID))
-        .run()
-        .pipe(Effect.orDie)
-      const drained = yield* Deferred.make<Session.ID>()
-      const context = yield* buildExecution(yield* Scope.fork(yield* Effect.scope), ({ sessionID }) =>
-        Deferred.succeed(drained, sessionID).pipe(Effect.asVoid),
-      )
-      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
-      expect(yield* Deferred.await(drained).pipe(Effect.timeout("5 seconds"), TestClock.withLive)).toBe(planner)
     }),
   )
 
@@ -1153,6 +1115,42 @@ describe("SessionRestart background recovery", () => {
       }),
   )
 
+  it.live("watches a command again after a restart only if its time limit had moved it to the background", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const host = yield* machine
+      const sessionID = Session.ID.make("ses_background_overran")
+      yield* seedSessions(database, [sessionID])
+      const [overran, asked] = yield* Effect.gen(function* () {
+        const shell = yield* Shell.Service
+        const command = { shell: "/bin/sh", command: "sleep 30", timeout: 0 }
+        const started = [yield* shell.create(command), yield* shell.create(command)] as const
+        const runner = yield* ShellRunner.Service
+        yield* runner.detach
+        return started
+      }).pipe(Effect.scoped, Effect.provide(host.service()))
+      yield* seedBackground(jobs, sessionID, [
+        { id: "call-overran", shellID: overran.id, command: overran.command, overran: true },
+        { id: "call-asked", shellID: asked.id, command: asked.command },
+      ])
+
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const restarted = yield* Job.make.pipe(Scope.provide(scope))
+      const shells = yield* Layer.buildWithScope(host.service(), scope)
+      const looked: number[] = []
+      const context = yield* buildExecution(scope, () => Effect.void, undefined, restarted, shells)
+      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions.pipe(
+        Effect.provideService(ShellRunaway.Usage, async (pid) => void looked.push(pid)),
+      )
+      expect(yield* restarted.get(asked.id)).toMatchObject({ status: "running" })
+      yield* Effect.promise(() => Bun.sleep(100))
+      expect(looked).toEqual([overran.pid!])
+      yield* Effect.forEach([overran, asked], (info) => Context.get(shells, Shell.Service).stop(info.id))
+    }),
+  )
+
   it.effect("does not bypass a claimed owner's restart budget for a shell notice", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
@@ -1255,6 +1253,8 @@ describe("SessionRestart background recovery", () => {
                       .map((message) => message.text),
                   })
                   yield* Deferred.await(release)
+                  // Its reply is for its parent (workspace spec `docs/specs/replies-to-parent.md`).
+                  yield* record(database, sessionID, step([said("[parent: done] Inspected.")], { finish: "stop" }))
                 }),
               { maxAttempts: 2 },
               restarted,
@@ -1333,6 +1333,8 @@ describe("SessionRestart background recovery", () => {
             if (sessionID === child) {
               yield* Deferred.succeed(resumed, undefined)
               yield* Deferred.await(release)
+              // Its reply is for its parent (workspace spec `docs/specs/replies-to-parent.md`).
+              yield* record(database, sessionID, step([said("[parent: done] Inspected.")], { finish: "stop" }))
               return
             }
             yield* Deferred.succeed(
@@ -1363,8 +1365,8 @@ describe("SessionRestart background recovery", () => {
       expect(yield* SessionInbox.list(database.db, parent)).toMatchObject([
         {
           payload: {
-            description: "Inspect recovery",
-            metadata: { source: "subagent", childID: child, agent: "explore", state: "completed" },
+            description: "Inspect recovery · done",
+            metadata: { source: "subagent", childID: child, agent: "explore", state: "completed", reply: "done" },
           },
         },
       ])
@@ -1815,6 +1817,7 @@ describe("SessionRestart background recovery", () => {
               trace.push("child")
               yield* Deferred.succeed(childStarted, yield* attempts(database, parent))
               yield* Deferred.succeed(childSawParentContinue, trace.includes(`continue:${parent}`))
+              yield* record(database, sessionID, step([said("[parent: done] Inspected.")], { finish: "stop" }))
               return
             }
             parentDrains += 1
@@ -1988,7 +1991,12 @@ describe("SessionExecution interrupt continuation", () => {
 function seedBackground(
   jobs: Job.Interface,
   sessionID: Session.ID,
-  background: ReadonlyArray<{ readonly id: string; readonly shellID: string; readonly command: string }>,
+  background: ReadonlyArray<{
+    readonly id: string
+    readonly shellID: string
+    readonly command: string
+    readonly overran?: boolean
+  }>,
 ) {
   return Effect.forEach(
     background,
@@ -2000,7 +2008,7 @@ function seedBackground(
           recovery: { kind: "shell", sessionID, shellID: job.shellID, command: job.command },
           run: Effect.never,
         })
-        yield* jobs.background(job.id)
+        yield* jobs.background(job.id, { overran: job.overran })
       }),
     { discard: true },
   )

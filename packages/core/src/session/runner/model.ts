@@ -11,6 +11,7 @@ import { ModelResolver } from "../../model-resolver.js"
 import { PluginHooks } from "../../plugin/hooks.js"
 import { SessionSchema } from "../schema.js"
 import { SessionNamedModel } from "./named-model.js"
+import { SessionStore } from "../store.js"
 
 export class ModelNotSelectedError extends Schema.TaggedError<ModelNotSelectedError>()(
   "SessionRunnerModel.ModelNotSelectedError",
@@ -79,6 +80,23 @@ export const resolved = (
   transport: options.transport,
 })
 
+/**
+ * The model a chat names, without asking the catalog: its own, else its agent's, else, for a subagent, the one its parent
+ * names by the same order; none when none of them names one (the default's then). The run's selection and CPP's tool
+ * list read before a chat's first request both take it.
+ */
+export const named: (
+  session: SessionSchema.Info,
+) => Effect.Effect<Model.Ref | undefined, never, Agent.Service | SessionStore.Service> = Effect.fn(
+  "SessionRunnerModel.named",
+)(function* (session: SessionSchema.Info) {
+  if (session.model) return session.model
+  const agent = (yield* (yield* Agent.Service).select(session.agent)).info?.model
+  if (agent) return agent
+  const parent = session.parentID === undefined ? undefined : yield* (yield* SessionStore.Service).get(session.parentID)
+  return parent && (yield* named(parent))
+})
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -86,8 +104,22 @@ const layer = Layer.effect(
     const agents = yield* Agent.Service
     const hooks = yield* PluginHooks.Service
     const models = yield* Model.Service
-    const named = yield* SessionNamedModel.Service
+    const late = yield* SessionNamedModel.Service
+    const store = yield* SessionStore.Service
     // Location plugins populate and filter the catalog asynchronously during layer startup.
+    // openforge: a chat runs on the model it, its agent, its parent (a subagent) or the default names, in that order, and
+    // a named model that isn't there is an error, never a run on another provider's model: a home's free models once
+    // took the work of chats whose named model was missing. Only a chat that names none anywhere takes the first one
+    // available.
+    const asked = Effect.fnUntraced(function* (session: SessionSchema.Info) {
+      const ref = yield* named(session).pipe(
+        Effect.provideService(Agent.Service, agents),
+        Effect.provideService(SessionStore.Service, store),
+      )
+      if (ref) return ref
+      const requested = yield* models.requested()
+      return requested && Model.Ref.make({ providerID: requested.providerID, id: requested.modelID })
+    })
     const select = Effect.fn("SessionRunnerModel.select")(function* (
       session: SessionSchema.Info,
       available: () => Effect.Effect<ReadonlyArray<Model.Info>>,
@@ -96,28 +128,17 @@ const layer = Layer.effect(
         available().pipe(
           Effect.map((models) => models.find((model) => model.providerID === ref.providerID && model.id === ref.id)),
         )
-      if (session.model) {
-        const own = session.model
-        // openforge: a chat's own model waits as a named one does for a catalog read after the service starts, as at
-        // a restart's resume; only one still missing then fails.
-        const info = (yield* find(own)) ?? (yield* named.wait(session.id, own, () => find(own)))
-        if (info) return { info, variant: own.variant }
-        return yield* new ModelUnavailableError({ providerID: own.providerID, modelID: own.id })
+      const ref = yield* asked(session)
+      if (!ref) {
+        const info = yield* resolver.fallback()
+        if (info) return { info, variant: undefined }
+        return yield* new ModelNotSelectedError({ sessionID: session.id })
       }
-      const agent = (yield* agents.select(session.agent)).info?.model
-      const preferred = agent && (yield* find(agent))
-      if (preferred) return { info: preferred, variant: agent.variant }
-      // openforge: the model the agent or the default names may still come (`SessionNamedModel`), and a run on
-      // another one says so.
-      const requested = agent ? undefined : yield* models.requested()
-      const asked = agent ?? (requested && { providerID: requested.providerID, id: requested.modelID })
-      const waited = asked && (yield* named.wait(session.id, asked, () => find(asked)))
-      if (waited && agent) return { info: waited, variant: agent.variant }
-      const info = yield* resolver.fallback()
-      if (info && asked && (info.providerID !== asked.providerID || info.id !== asked.id))
-        yield* named.dropped(session.id, asked, info)
-      if (info) return { info, variant: undefined }
-      return yield* new ModelNotSelectedError({ sessionID: session.id })
+      // A named model may still come, as a CLIProxyPacer model does once CPP's catalog is read after the service starts
+      // (`SessionNamedModel`); only one still missing then fails.
+      const info = (yield* find(ref)) ?? (yield* late.wait(session.id, ref, () => find(ref)))
+      if (info) return { info, variant: ref.variant }
+      return yield* new ModelUnavailableError({ providerID: ref.providerID, modelID: ref.id })
     })
     return Service.of({
       select,
@@ -148,5 +169,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [ModelResolver.node, Agent.node, PluginHooks.node, Model.node, SessionNamedModel.node],
+  deps: [ModelResolver.node, Agent.node, PluginHooks.node, Model.node, SessionNamedModel.node, SessionStore.node],
 })

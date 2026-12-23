@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test"
+import { closeSync, openSync, renameSync, writeFileSync } from "node:fs"
+import { mkdir, symlink } from "node:fs/promises"
+import path from "node:path"
 import type { AutoUpdateFailure, AutoUpdateStatus } from "@opencode/client"
 import { settings } from "../src/component/dialog-config"
 import { createAppFixture } from "./fixture/app"
@@ -89,6 +92,39 @@ test("an automatic update that failed while attached is said once, whether read 
   setup.events.emit({ id: "evt_failed_2", created: 2, type: "installation.update-failed", data: { failure: second } })
   await shows(setup, (frame) => frame.includes("Automatic update to v0.0.3 failed"))
   expect(words(setup)).not.toContain("v0.0.2")
+})
+
+// The notices start once the theme files are read, and the client connects meanwhile: under load the connection came
+// first, and what is read as it connects was never read.
+test("a failure is said where the theme files are read only after the client connected", async () => {
+  let held = ""
+  await using setup = await createAppFixture({
+    width: 120,
+    height: 40,
+    // A theme behind a named pipe: reading it waits until the test lets it go.
+    prepare: async (config) => {
+      held = path.join(config, "themes", "held.json")
+      await mkdir(path.dirname(held), { recursive: true })
+      expect(Bun.spawnSync(["mkfifo", `${held}.pipe`]).exitCode).toBe(0)
+      await symlink(`${held}.pipe`, held)
+    },
+    fetch: (url) =>
+      url.pathname === "/api/experimental/update"
+        ? json({
+            data: { enabled: true, failure: { version: "0.0.2", message: "exited", at: Date.now() + 60_000 } },
+          })
+        : undefined,
+  })
+  await setup.events.connected
+  // Well past the connection's 10 ms until its event is passed on.
+  await Bun.sleep(300)
+  // Later reads find a plain file, and the ones that wait end. Synchronous: each read that waits holds one of Bun's file
+  // threads, and on two cores the two that read the themes at once hold them all, so an async call here never ran.
+  writeFileSync(`${held}.plain`, "{}")
+  renameSync(`${held}.plain`, held)
+  closeSync(openSync(`${held}.pipe`, "r+"))
+  await setup.ready
+  await shows(setup, (frame) => frame.includes("Automatic update to v0.0.2 failed: exited"))
 })
 
 test("a failure from before this TUI attached is not said", async () => {

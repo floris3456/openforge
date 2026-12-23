@@ -27,6 +27,7 @@ import { ConfigToolOutput } from "./config/tool-output.js"
 import { ConfigWatcher } from "./config/watcher.js"
 import { ConfigWarming } from "./config/warming.js"
 import { ConfigAdmission } from "./config/admission.js"
+import { ConfigCommandLimits } from "./config/command-limits.js"
 import { ConfigWorktree } from "./config/worktree.js"
 
 export class Info extends Schema.Class<Info>("Config.Info")({
@@ -141,9 +142,13 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     description:
       "An admission service asked before each shell command of an agent starts, which answers start, wait or refused. Without it, or when it doesn't answer, commands start at once.",
   }),
+  command_limits: ConfigCommandLimits.Info.pipe(optional).annotate({
+    description:
+      "What the shell commands of agents, and everything those start, may take of this computer, so that openforge and other programs keep room beside them (default: no limits). Commands on other machines have none.",
+  }),
   freeze_prompt: Schema.Boolean.pipe(optional).annotate({
     description:
-      "Keep a warm session's system prompt and tool definitions unchanged until its next cold point, such as a compaction (default: true). For sessions on CLIProxyPacer, its own setting decides.",
+      "Keep a session's system prompt and tool definitions unchanged until it is compacted; on a model that doesn't tie its reasoning to them, until its cache goes cold (default: true). For sessions on CLIProxyPacer, its own setting decides.",
   }),
   providers: Schema.Record(Schema.String, ConfigProvider.Info).pipe(optional),
   experimental: ConfigExperimental.Info.pipe(optional),

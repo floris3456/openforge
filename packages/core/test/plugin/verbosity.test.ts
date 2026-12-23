@@ -1,6 +1,7 @@
 import { expect } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { Agent } from "@opencode/core/agent"
+import { Flag } from "@opencode/core/flag"
 import { Model } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -12,7 +13,8 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
-const it = testEffect(PluginTestLayer)
+// openforge: a home whose free models are on (the `free_models` flag; off by default).
+const it = testEffect(PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "free_models"))))
 const ref = (providerID: string, id: string, variant?: string) =>
   Model.Ref.make({
     providerID: Provider.ID.make(providerID),

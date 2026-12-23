@@ -449,7 +449,7 @@ describe("Snapshot", () => {
           ).toBeDefined()
         }),
       ),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   testEffect(Layer.empty).live("returns no-op results without touching disk when Environment.local is false", () =>

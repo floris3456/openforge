@@ -21,6 +21,7 @@ import { ConfigWebSearchPlugin } from "@opencode/core/config/plugin/websearch"
 import { Credential } from "@opencode/core/credential"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { Integration } from "@opencode/core/integration"
+import { Flag } from "@opencode/core/flag"
 import { Model } from "@opencode/core/model"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { Plugin } from "@opencode/core/plugin"
@@ -39,6 +40,8 @@ import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
 const it = testEffect(PluginTestLayer)
+// openforge: a home whose free models are on (the `free_models` flag; off by default).
+const free = testEffect(PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "free_models"))))
 
 const addPlugin = Effect.fn(function* () {
   const plugin = yield* Plugin.Service
@@ -701,76 +704,78 @@ describe("OpencodePlugin", () => {
     ),
   )
 
-  it.live("offers only the voice and transcription models Console's config leaves on, at the URLs it gives them", () =>
-    Effect.acquireUseRelease(
-      Effect.sync(() =>
-        Bun.serve({
-          port: 0,
-          fetch: (request) => {
-            const origin = new URL(request.url).origin
-            return Response.json({
-              providers: {
-                opencode: {
-                  models: {
-                    "gpt-live-1": { disabled: true },
-                    "gpt-live-1.1": {
-                      type: "realtime",
-                      name: "GPT-Live 1.1",
-                      settings: { baseURL: `${origin}/inference/openai/v1` },
-                    },
-                    "gpt-transcribe": {
-                      type: "transcription",
-                      name: "GPT-Transcribe",
-                      package: "@opencode/ai/protocols/openai-transcription",
-                      settings: { baseURL: `${origin}/inference/openai/v1` },
+  free.live(
+    "offers only the voice and transcription models Console's config leaves on, at the URLs it gives them",
+    () =>
+      Effect.acquireUseRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            port: 0,
+            fetch: (request) => {
+              const origin = new URL(request.url).origin
+              return Response.json({
+                providers: {
+                  opencode: {
+                    models: {
+                      "gpt-live-1": { disabled: true },
+                      "gpt-live-1.1": {
+                        type: "realtime",
+                        name: "GPT-Live 1.1",
+                        settings: { baseURL: `${origin}/inference/openai/v1` },
+                      },
+                      "gpt-transcribe": {
+                        type: "transcription",
+                        name: "GPT-Transcribe",
+                        package: "@opencode/ai/protocols/openai-transcription",
+                        settings: { baseURL: `${origin}/inference/openai/v1` },
+                      },
                     },
                   },
                 },
-              },
-            })
-          },
-        }),
-      ),
-      (server) =>
-        Effect.gen(function* () {
-          const credentials = yield* Credential.Service
-          const providers = yield* Provider.Service
-          const models = yield* Model.Service
-          // The models.dev catalog lists both voice models, at production's inference.
-          yield* providers.transform((editor) => {
-            editor.update(Provider.ID.opencode, (provider) => {
-              provider.package = "@opencode/ai/providers/openai-compatible"
-            })
-            for (const id of ["gpt-live-1", "gpt-live-1.1"])
-              editor.models.update(Provider.ID.opencode, Model.ID.make(id), (model) => {
-                model.type = "realtime"
-                model.settings = { baseURL: "https://opencode.ai/inference/openai/v1" }
               })
-          })
-          yield* credentials.create({
-            integrationID: Integration.ID.make("opencode"),
-            value: Credential.Key.make({ type: "key", key: "secret", metadata: { server: server.url.origin } }),
-          })
+            },
+          }),
+        ),
+        (server) =>
+          Effect.gen(function* () {
+            const credentials = yield* Credential.Service
+            const providers = yield* Provider.Service
+            const models = yield* Model.Service
+            // The models.dev catalog lists both voice models, at production's inference.
+            yield* providers.transform((editor) => {
+              editor.update(Provider.ID.opencode, (provider) => {
+                provider.package = "@opencode/ai/providers/openai-compatible"
+              })
+              for (const id of ["gpt-live-1", "gpt-live-1.1"])
+                editor.models.update(Provider.ID.opencode, Model.ID.make(id), (model) => {
+                  model.type = "realtime"
+                  model.settings = { baseURL: "https://opencode.ai/inference/openai/v1" }
+                })
+            })
+            yield* credentials.create({
+              integrationID: Integration.ID.make("opencode"),
+              value: Credential.Key.make({ type: "key", key: "secret", metadata: { server: server.url.origin } }),
+            })
 
-          yield* addPlugin()
+            yield* addPlugin()
 
-          const offered = (type: Model.Type) =>
-            models
-              .available([type])
-              .pipe(
-                Effect.map((list) =>
-                  list
-                    .filter((model) => model.providerID === "opencode")
-                    .map((model) => [model.id, model.settings?.baseURL]),
-                ),
-              )
-          expect(yield* offered("realtime")).toEqual([["gpt-live-1.1", `${server.url.origin}/inference/openai/v1`]])
-          expect(yield* offered("transcription")).toEqual([
-            ["gpt-transcribe", `${server.url.origin}/inference/openai/v1`],
-          ])
-        }),
-      (server) => Effect.promise(() => server.stop(true)),
-    ),
+            const offered = (type: Model.Type) =>
+              models
+                .available([type])
+                .pipe(
+                  Effect.map((list) =>
+                    list
+                      .filter((model) => model.providerID === "opencode")
+                      .map((model) => [model.id, model.settings?.baseURL]),
+                  ),
+                )
+            expect(yield* offered("realtime")).toEqual([["gpt-live-1.1", `${server.url.origin}/inference/openai/v1`]])
+            expect(yield* offered("transcription")).toEqual([
+              ["gpt-transcribe", `${server.url.origin}/inference/openai/v1`],
+            ])
+          }),
+        (server) => Effect.promise(() => server.stop(true)),
+      ),
   )
 
   it.effect("refreshes hosted search with Console config, retains it on failure, and skips unchanged snapshots", () =>
@@ -2211,7 +2216,7 @@ describe("OpencodePlugin", () => {
       }),
     )
 
-  it.effect("defaults to gzip when Console config targets an opencode.ai host", () =>
+  free.effect("defaults to gzip when Console config targets an opencode.ai host", () =>
     Effect.gen(function* () {
       expect(
         yield* resolveFromConsole("https://dev.opencode.ai", {
@@ -2221,7 +2226,7 @@ describe("OpencodePlugin", () => {
     }),
   )
 
-  it.effect("honors Console remote encoding kill switch", () =>
+  free.effect("honors Console remote encoding kill switch", () =>
     Effect.gen(function* () {
       expect(
         yield* resolveFromConsole("https://dev.opencode.ai", {
@@ -2232,7 +2237,28 @@ describe("OpencodePlugin", () => {
     }),
   )
 
-  it.effect("uses a public key and disables paid models without credentials", () =>
+  // openforge: a home without credentials sent its chats to opencode.ai on the public key: none unless it opted in.
+  it.effect("uses no public key and offers no OpenCode model without credentials unless the home opted in", () =>
+    withEnv({ OPENCODE_API_KEY: undefined }, () =>
+      Effect.gen(function* () {
+        const catalog = yield* Provider.Service
+        const models = yield* Model.Service
+        yield* catalog.transform((catalog) => {
+          catalog.update(Provider.ID.opencode, () => {})
+          catalog.models.update(Provider.ID.opencode, Model.ID.make("free"), (draft) => {
+            draft.cost = cost(0)
+          })
+        })
+        yield* addPlugin()
+        expect(required(yield* catalog.get(Provider.ID.opencode)).settings?.apiKey).toBeUndefined()
+        expect((yield* catalog.available()).map((provider) => provider.id)).not.toContain(Provider.ID.opencode)
+        expect(yield* models.get(Provider.ID.opencode, Model.ID.make("free"))).toBeUndefined()
+        expect(yield* models.default()).toBeUndefined()
+      }),
+    ),
+  )
+
+  free.effect("uses a public key and disables paid models without credentials", () =>
     withEnv({ OPENCODE_API_KEY: undefined }, () =>
       Effect.gen(function* () {
         const catalog = yield* Provider.Service
@@ -2250,7 +2276,7 @@ describe("OpencodePlugin", () => {
     ),
   )
 
-  it.effect("keeps free models without credentials", () =>
+  free.effect("keeps free models without credentials", () =>
     withEnv({ OPENCODE_API_KEY: undefined }, () =>
       Effect.gen(function* () {
         const catalog = yield* Provider.Service
@@ -2270,7 +2296,7 @@ describe("OpencodePlugin", () => {
     ),
   )
 
-  it.effect("treats output-only cost as free without credentials", () =>
+  free.effect("treats output-only cost as free without credentials", () =>
     withEnv({ OPENCODE_API_KEY: undefined }, () =>
       Effect.gen(function* () {
         const catalog = yield* Provider.Service
@@ -2772,9 +2798,9 @@ describe("OpencodePlugin with a Console config", () => {
 
 for (const key of [undefined, "secret"]) {
   testEffect(Layer.empty).effect(
-    `disabled free models with ${key ? "an API key" : "a Console login after startup"}`,
+    `free models, off by default, with ${key ? "an API key" : "a Console login after startup"}`,
     () =>
-      withEnv({ OPENCODE_DISABLE_FREE_MODELS: "true", OPENCODE_API_KEY: key }, () =>
+      withEnv({ OPENCODE_API_KEY: key }, () =>
         Effect.gen(function* () {
           const catalog = yield* Provider.Service
           const models = yield* Model.Service

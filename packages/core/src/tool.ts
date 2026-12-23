@@ -130,6 +130,8 @@ export interface NormalizedResult extends Tool.Result {
 export interface Snapshot {
   readonly definitions: ReadonlyArray<ToolDefinition>
   readonly codeModeCatalog?: CodeModeCatalog.Inventory
+  /** openforge: the registered tools the policy denies, which a chat that was sent them keeps (`SessionPromptStart`). */
+  readonly denied?: ReadonlySet<string>
   readonly execute: (input: {
     readonly sessionID: SessionSchema.ID
     readonly agent: Agent.ID
@@ -400,10 +402,14 @@ const layer = Layer.effect(
           const variant = options?.variant
           const configured = options?.pins ?? {}
           const direct = new Map<string, Tool.Info>()
+          const denied = new Set<string>()
           const codemodeEntries: Array<[string, Tool.Info]> = []
           for (const [name, registered] of data.tools) {
             if (hidden?.has(name)) continue
-            if (!offeredUnder(policy, name, registered)) continue
+            if (!offeredUnder(policy, name, registered)) {
+              denied.add(name)
+              continue
+            }
             const tool = variant ? offered(data, variant, registered) : registered
             if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name)) {
               codemodeEntries.push([name, tool])
@@ -464,6 +470,7 @@ const layer = Layer.effect(
               })()
           return {
             ...(codemode === undefined ? {} : { codeModeCatalog: codemode.catalog }),
+            ...(denied.size === 0 ? {} : { denied }),
             definitions: [
               ...Array.from(direct)
                 .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))

@@ -125,6 +125,28 @@ describe("MachineTools", () => {
     }),
   )
 
+  // A machine reached by a command has no key to join with: it was listed `unpaired` whenever its link was down.
+  it.live("lists a machine reached by a command by its link, never as unpaired", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup("machines")
+      const machines = yield* Machines.Service
+      const commands = yield* MachineCommand.Service
+      const box = yield* machines.add("box")
+      yield* commands.set(box, ["sh", "-c", 'echo "docker: container box is not running" >&2; exit 1'])
+      expect(yield* list(registry)).toEqual({ machines: [{ id: "box", status: { type: "offline" } }] })
+      yield* commands.ready(box).pipe(Effect.flip)
+      expect(yield* list(registry)).toEqual({
+        machines: [
+          {
+            id: "box",
+            status: { type: "reconnecting", since: expect.any(Number), reason: "its container box is stopped" },
+          },
+        ],
+      })
+      yield* commands.remove(box)
+    }),
+  )
+
   on.effect("copies and moves a file between two machines over their peer link", () =>
     Effect.gen(function* () {
       const registry = yield* setup("machines")

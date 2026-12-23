@@ -7,6 +7,8 @@ import { Command } from "effect/cli"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { Product } from "@opencode/schema/product"
+import { databasePath } from "../src/database-path"
 import { Commands, PrintLogs, Server, Standalone } from "../src/commands/commands"
 import { Spec } from "../src/framework/spec"
 import { ServerConnection } from "../src/services/server-connection"
@@ -127,6 +129,72 @@ test("a reconnect while a release switch runs takes the service the switch start
     await fs.rm(root, { recursive: true, force: true })
   }
 }, 10_000)
+
+test("a client of a release that was left starts no service, and says how to go on", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-server-left-"))
+  const server = Bun.serve({
+    port: 0,
+    fetch: () => Response.json({ version: "99.0.0", pid: process.pid, urls: [] }),
+  })
+  const directories = {
+    data: path.join(root, "data"),
+    config: path.join(root, "config"),
+    state: path.join(root, "state"),
+  }
+  const registration = path.join(directories.state, ServiceConfig.filename())
+  const register = () =>
+    fs.writeFile(
+      registration,
+      JSON.stringify({ id: "server-left-test", version: "99.0.0", url: server.url.toString(), pid: process.pid }),
+    )
+  const runPromise = <A, E>(effect: Effect.Effect<A, E, Global.Service | FileSystem.FileSystem | Scope.Scope>) =>
+    Effect.runPromise(
+      effect.pipe(Effect.provide(Global.layerWith(directories)), Effect.provide(NodeFileSystem.layer), Effect.scoped),
+    )
+  try {
+    await fs.mkdir(directories.state, { recursive: true })
+    await register()
+    const resolved = await runPromise(ServerConnection.resolve())
+    if (!resolved.service) throw new Error("Expected managed service capabilities")
+
+    // A switch to 99.0.0 that could not put the database back: no service runs.
+    await fs.rm(registration)
+    const folder = path.join(directories.data, "releases", OPENCODE_VERSION)
+    const copy = path.join(folder, path.basename(databasePath(directories.data)))
+    await fs.mkdir(folder, { recursive: true })
+    await fs.symlink("releases/99.0.0", path.join(directories.data, "current"))
+    await fs.writeFile(`${copy}.partial`, "")
+    const steps = `${path.join(folder, Product.binary)} upgrade ${OPENCODE_VERSION} --restore-database`
+    const starts: string[] = []
+    const failure = (effect: Effect.Effect<unknown, Error, Global.Service | FileSystem.FileSystem | Scope.Scope>) =>
+      runPromise(Effect.flip(effect)).then((error) => error.message)
+    for (const effect of [
+      resolved.service.reconnect(),
+      resolved.service.restart(),
+      ServerConnection.resolve({ onStart: (reason) => starts.push(reason) }),
+      ServerConnection.resolve({ mismatch: "replace", onStart: (reason) => starts.push(reason) }),
+    ])
+      expect((await failure(effect)).split("\n")).toContain(steps)
+    expect(starts).toEqual([])
+    // A refused start leaves the service's log, where every process that was started writes.
+    expect(await fs.readdir(directories.state)).toEqual([])
+
+    // The same with the copy whole and in its place, which the new release's bad mark tells from a switch that went well.
+    await fs.rename(`${copy}.partial`, copy)
+    await fs.writeFile(
+      path.join(directories.data, "upgrade.json"),
+      JSON.stringify({ bad: { "99.0.0": { reason: "the disk is full", log: "", at: "2026-01-01T00:00:00Z" } } }),
+    )
+    expect(await failure(resolved.service.reconnect())).toContain("the disk is full")
+
+    // Once a service runs, whichever its release, the client takes it.
+    await register()
+    expect((await runPromise(resolved.service.reconnect())).url).toBe(server.url.toString())
+  } finally {
+    await server.stop(true)
+    await fs.rm(root, { recursive: true, force: true })
+  }
+}, 30_000)
 
 test("service options only require a matching version when requested", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-options-"))

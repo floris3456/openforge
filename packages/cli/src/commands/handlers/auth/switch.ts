@@ -3,7 +3,7 @@ import { Effect, Option } from "effect"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { handlePromptErrors, requireInteractive } from "../../../ui/prompt"
-import { createClient, loadIntegrations, request } from "./shared"
+import { connect, loadIntegrations, request } from "./shared"
 import { chooseCredential, chooseIntegration } from "./account"
 
 export default Runtime.handler(
@@ -16,17 +16,14 @@ export default Runtime.handler(
   ),
 )
 
-const switchAccount = Effect.fn("cli.auth.switch.run")(function* (input: {
-  target?: string
-  credential?: string
-}) {
+const switchAccount = Effect.fn("cli.auth.switch.run")(function* (input: { target?: string; credential?: string }) {
   if (!input.target)
     yield* requireInteractive("Pass an integration ID or name when running without an interactive terminal")
   if (!input.credential)
     yield* requireInteractive("Pass a credential ID or label when running without an interactive terminal")
   intro("Switch account")
-  const client = yield* createClient()
-  const integrations = yield* loadIntegrations(client)
+  const { client, location } = yield* connect()
+  const integrations = yield* loadIntegrations(client, location)
   const integration = yield* chooseIntegration(integrations, input.target)
   const credentialID = yield* chooseCredential(integration, "switch to", input.credential)
   const progress = spinner()

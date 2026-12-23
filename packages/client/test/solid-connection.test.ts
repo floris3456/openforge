@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test"
+import { expect, jest, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createClientConnection } from "../src/solid"
-import { OpenCode, type OpenCodeEvent } from "../src/promise"
+import { OpenCode, type OpenCodeClient, type OpenCodeEvent } from "../src/promise"
 
 const connected = { id: "evt_connected", created: 1, type: "server.connected", data: {} }
 
@@ -46,7 +46,11 @@ function server() {
   return { api, streams }
 }
 
-function setup(input: ReturnType<typeof server>, idleTimeout: number) {
+function setup(
+  input: ReturnType<typeof server>,
+  idleTimeout: number,
+  reconnect?: (signal: AbortSignal) => Promise<OpenCodeClient>,
+) {
   const events: OpenCodeEvent[] = []
   return createRoot((dispose) => ({
     events,
@@ -54,6 +58,7 @@ function setup(input: ReturnType<typeof server>, idleTimeout: number) {
     connection: createClientConnection(input.api, {
       idleTimeout,
       flushInterval: 0,
+      reconnect,
       onEvent: (event) => events.push(event),
     }),
   }))
@@ -65,6 +70,16 @@ async function until(check: () => boolean, timeout = 2_000) {
     if (Date.now() > deadline) throw new Error("Timed out waiting for condition")
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
+}
+
+// Lets the client's stream reads, which are promise turns and no timers, catch up while timers are fake.
+async function flushed(check: () => boolean) {
+  for (const _ of Array.from({ length: 50 })) {
+    if (check()) break
+    await Promise.resolve()
+  }
+  for (const _ of Array.from({ length: 50 })) await Promise.resolve()
+  expect(check()).toBe(true)
 }
 
 test("a stream that goes silent past the idle timeout is replaced", async () => {
@@ -91,24 +106,34 @@ test("a stream that goes silent past the idle timeout is replaced", async () => 
   }
 })
 
+// The stall watchdog runs on fake timers that only the test moves, each heartbeat read before time moves on: on real
+// timers a busy machine let 60 ms pass between two 20 ms heartbeats, the stream was replaced, and the next heartbeat
+// wrote into its closed stream, an error that failed the tests after it.
 test("keepalive comments hold a quiet stream open", async () => {
+  jest.useFakeTimers()
   const fake = server()
   const ctx = setup(fake, 60)
   try {
-    await until(() => fake.streams.length === 1)
+    await flushed(() => fake.streams.length === 1)
     fake.streams[0].write(`data: ${JSON.stringify(connected)}\n\n`)
-    await until(() => ctx.connection.status() === "connected")
+    await flushed(() => ctx.connection.status() === "connected")
 
-    const heartbeat = setInterval(() => fake.streams[0].write(": heartbeat\n\n"), 20)
-    await new Promise((resolve) => setTimeout(resolve, 250))
-    clearInterval(heartbeat)
+    for (const _ of Array.from({ length: 5 })) {
+      jest.advanceTimersByTime(40)
+      fake.streams[0].write(": heartbeat\n\n")
+      await flushed(() => true)
+    }
 
     expect(fake.streams).toHaveLength(1)
     expect(fake.streams[0].aborted).toBe(false)
     expect(ctx.connection.status()).toBe("connected")
     expect(ctx.events).toHaveLength(1)
+
+    jest.advanceTimersByTime(60)
+    expect(fake.streams[0].aborted).toBe(true)
   } finally {
     ctx.dispose()
+    jest.useRealTimers()
   }
 })
 
@@ -158,6 +183,38 @@ test.each([
     await until(() => ctx.connection.status() === "reconnecting")
     expect(ctx.connection.error()).toBe(message)
     await until(() => fake.streams.length === 2)
+  } finally {
+    ctx.dispose()
+  }
+})
+
+test("why no service could be found or started is kept while the client tries again, until it finds one", async () => {
+  const fake = server()
+  const answers: Array<(value: OpenCodeClient | Error) => void> = []
+  const ctx = setup(fake, 10_000, () =>
+    new Promise<OpenCodeClient | Error>((resolve) => answers.push(resolve)).then((answer) => {
+      if (answer instanceof Error) throw answer
+      return answer
+    }),
+  )
+  try {
+    await until(() => fake.streams.length === 1)
+    fake.streams[0].close()
+    await until(() => answers.length === 1)
+    expect(ctx.connection.failure()).toBeUndefined()
+    answers[0](new Error("the service can't start"))
+    await until(() => ctx.connection.failure() !== undefined)
+    expect(ctx.connection.failure()).toBe("the service can't start")
+
+    // The next attempt is under way: its stream fails, then it asks for a service again.
+    await until(() => fake.streams.length === 2)
+    expect(ctx.connection.failure()).toBe("the service can't start")
+    fake.streams[1].close()
+    await until(() => answers.length === 2)
+    expect(ctx.connection.failure()).toBe("the service can't start")
+
+    answers[1](fake.api)
+    await until(() => ctx.connection.failure() === undefined)
   } finally {
     ctx.dispose()
   }

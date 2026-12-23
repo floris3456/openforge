@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import type { OpenCodeEvent } from "@opencode/client"
 import { testRender } from "@opentui/solid"
 import { mkdirSync, watch } from "fs"
@@ -18,10 +18,16 @@ import { TestTuiContexts } from "../fixture/tui-environment"
 import { tmpdir } from "../fixture/fixture"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 
-async function wait(fn: () => boolean | Promise<boolean>, timeout = 2_000, label = "condition") {
-  const start = Date.now()
+let ended = 0
+afterEach(() => {
+  ended++
+})
+
+/** Resolves once `fn` holds; its test's time limit is the only one. */
+async function wait(fn: () => boolean | Promise<boolean>, label = "condition") {
+  const test = ended
   while (!(await fn())) {
-    if (Date.now() - start > timeout) throw new Error(`timed out waiting for ${label}`)
+    if (ended !== test) throw new Error(`the test ended waiting for ${label}`)
     await Bun.sleep(10)
   }
 }
@@ -348,6 +354,25 @@ test("lists closed tabs newest first and reopens a selected entry", async () => 
     await wait(() => setup.tabs.tabs().length === 3)
     expect(setup.tabs.current()).toBe("third")
     expect(setup.tabs.recentlyClosed()).toEqual([])
+  } finally {
+    await setup.destroy()
+  }
+})
+
+test("tabs reopened one right after another all come back, in their places", async () => {
+  const setup = await renderSessionTabs("first", { persisted: ["first", "second", "third", "fourth"] })
+  const ids = () => setup.tabs.tabs().map((tab) => tab.sessionID)
+  try {
+    await wait(() => ids().length === 4)
+    setup.tabs.close("second")
+    await setup.flush()
+    setup.tabs.close("third")
+    await setup.flush()
+    expect(ids()).toEqual(["first", "fourth"])
+    setup.tabs.reopen()
+    setup.tabs.reopen()
+    await setup.flush()
+    expect(ids()).toEqual(["first", "second", "third", "fourth"])
   } finally {
     await setup.destroy()
   }
@@ -697,32 +722,24 @@ test("closing a tab is not undone by another TUI viewing the same session", asyn
     clients.push(first)
     const second = await renderSessionTabs("shared", { state: temporary.path })
     clients.push(second)
-    await wait(() => first.tabs.tabs().some((tab) => tab.sessionID === "shared"), 2_000, "first tab to open")
-    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), 2_000, "second tab to open")
+    await wait(() => first.tabs.tabs().some((tab) => tab.sessionID === "shared"), "first tab to open")
+    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), "second tab to open")
     await Promise.all([first.flush(), second.flush()])
     first.tabs.close()
-    await wait(() => first.route.data.type === "home", 2_000, "first client to navigate home")
+    await wait(() => first.route.data.type === "home", "first client to navigate home")
     await first.flush()
-    await wait(
-      () => !second.tabs.tabs().some((tab) => tab.sessionID === "shared"),
-      2_000,
-      "second client to observe close",
-    )
+    await wait(() => !second.tabs.tabs().some((tab) => tab.sessionID === "shared"), "second client to observe close")
     await second.flush()
 
     const stored = await Bun.file(path.join(temporary.path, "test", "tui", "tabs.json")).json()
     expect(stored.cwd[directory].tabs).toEqual([])
 
     second.route.navigate({ type: "home" })
-    await wait(() => second.route.data.type === "home", 2_000, "second client to navigate home")
+    await wait(() => second.route.data.type === "home", "second client to navigate home")
     second.route.navigate({ type: "session", sessionID: "shared" })
-    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), 2_000, "second client to reopen tab")
+    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), "second client to reopen tab")
     await second.flush()
-    await wait(
-      () => first.tabs.tabs().some((tab) => tab.sessionID === "shared"),
-      2_000,
-      "first client to observe reopen",
-    )
+    await wait(() => first.tabs.tabs().some((tab) => tab.sessionID === "shared"), "first client to observe reopen")
   } finally {
     await Promise.allSettled(clients.map((client) => client.destroy()))
   }
@@ -740,15 +757,11 @@ test("closing a session whose tab another TUI closed selects its former neighbou
     clients.push(first)
     const second = await renderSessionTabs("three", { state: temporary.path })
     clients.push(second)
-    await wait(() => second.tabs.tabs().length === 5, 2_000, "second client to load tabs")
+    await wait(() => second.tabs.tabs().length === 5, "second client to load tabs")
 
     first.tabs.close("three")
     await first.flush()
-    await wait(
-      () => !second.tabs.tabs().some((tab) => tab.sessionID === "three"),
-      2_000,
-      "second client to observe close",
-    )
+    await wait(() => !second.tabs.tabs().some((tab) => tab.sessionID === "three"), "second client to observe close")
     // The other client's close leaves this view in place rather than switching sessions under the user.
     expect(second.route.data).toEqual({ type: "session", sessionID: "three" })
 
@@ -858,6 +871,32 @@ test("add inherits the current session location when configured", async () => {
     await wait(() => setup.tabs.current() === "first" && setup.data.session.get("first") !== undefined)
     setup.tabs.add()
     expect(setup.route.data).toEqual({ type: "home", location: { directory: worktree } })
+  } finally {
+    await setup.destroy()
+  }
+})
+
+// A chat whose agent is gone fails before it takes the message, which then waits for the next one (workspace task
+// 7pwdgarap303): its tab turned as if the chat was at work.
+test("a message left waiting by a failed run doesn't keep its tab busy, and the next one does", async () => {
+  const setup = await renderSessionTabs("background", { persisted: ["background"] })
+
+  try {
+    await wait(() => setup.tabs.tabs().some((tab) => tab.sessionID === "background"))
+    setup.emit(admitted("background", "msg_1"))
+    await wait(() => setup.tabs.status("background").busy)
+    await Bun.sleep(5)
+    setup.emit({
+      id: "evt_failed",
+      created: Date.now(),
+      type: "session.execution.failed",
+      durable: { aggregateID: "background", seq: 2, version: 1 },
+      data: { sessionID: "background", error: { type: "unknown", message: "Agent not found" } },
+    })
+    await wait(() => !setup.tabs.status("background").busy, "the tab to rest")
+    await Bun.sleep(5)
+    setup.emit(admitted("background", "msg_3"))
+    await wait(() => setup.tabs.status("background").busy, "the tab to work again")
   } finally {
     await setup.destroy()
   }

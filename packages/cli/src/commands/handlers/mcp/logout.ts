@@ -8,13 +8,12 @@ import { ServerConnection } from "../../../services/server-connection"
 import { resolveIntegration } from "./resolve"
 import { here } from "../../../util/here"
 
-const location = { directory: here() }
-
 export default Runtime.handler(
   Commands.commands.mcp.commands.logout,
   Effect.fn("cli.mcp.logout")(function* (input) {
-    const { endpoint } = yield* ServerConnection.resolve()
-    const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
+    const server = yield* ServerConnection.resolve()
+    const client = OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) })
+    const location = { directory: yield* here(server) }
 
     const integration = yield* resolveIntegration(client, input.name, location)
     if (!integration) {

@@ -21,9 +21,9 @@ import { endpointAt } from "./memory/fixture"
 import { location } from "./fixture/location"
 import { it } from "./lib/effect"
 
-// openforge: a run without a session model on a model the config or the agent names, which the catalog lacks. It
-// says so once per session ("asked X, running Y"), and for a CLIProxyPacer model whose catalog CPP hasn't answered yet,
-// it first waits up to a minute for it.
+// openforge: a run without a session model on a model the config or the agent names, which the catalog lacks, fails
+// with that model unavailable, never runs on another one; for a CLIProxyPacer model whose catalog CPP hasn't answered
+// yet, it first waits up to a minute for it.
 
 const ref = location({ directory: AbsolutePath.make("test") })
 const state: { endpoint: PacerEndpoint.Endpoint | undefined; catalog: PacerModels.Catalog | undefined } = {
@@ -91,9 +91,10 @@ const setup = (asked: { providerID: Provider.ID; modelID: Model.ID }) =>
     })
     yield* models.transform((editor) => editor.default.set(asked.providerID, asked.modelID))
     const resolve = (id: string) =>
-      runner
-        .resolve(session(id), models.available, { kind: "primary", agent: Agent.ID.make("build") })
-        .pipe(Effect.map((resolved) => `${resolved.ref.providerID}/${resolved.ref.id}`))
+      runner.resolve(session(id), models.available, { kind: "primary", agent: Agent.ID.make("build") }).pipe(
+        Effect.map((resolved) => `${resolved.ref.providerID}/${resolved.ref.id}`),
+        Effect.catch((error) => Effect.succeed(error.message)),
+      )
     /** What CLIProxyPacer's provider does once CPP's catalog is read: it lists the model. */
     const arrive = () =>
       Effect.gen(function* () {
@@ -116,15 +117,13 @@ const reset = (input: { endpoint: boolean; catalog?: PacerModels.Catalog }) =>
     state.catalog = input.catalog
   })
 
-it.effect("a dropped named default is told once per session: asked X, running Y", () =>
+it.effect("a named default the catalog lacks fails the run, which never takes another model", () =>
   Effect.gen(function* () {
     yield* reset({ endpoint: false })
     const chat = yield* setup({ providerID: other, modelID: Model.ID.make("missing") })
-    expect(yield* chat.resolve("ses_named_one")).toBe("other/local")
-    expect(yield* chat.resolve("ses_named_one")).toBe("other/local")
-    expect(chat.warnings()).toEqual(["Asked for other/missing, running other/local: other/missing is not available."])
-    expect(yield* chat.resolve("ses_named_two")).toBe("other/local")
-    expect(chat.warnings()).toHaveLength(2)
+    expect(yield* chat.resolve("ses_named_one")).toBe("Model unavailable: other/missing")
+    expect(yield* chat.resolve("ses_named_two")).toBe("Model unavailable: other/missing")
+    expect(chat.warnings()).toEqual([])
   }).pipe(Effect.provide(layer)),
 )
 
@@ -142,7 +141,7 @@ it.effect("a CLIProxyPacer model named before CPP's catalog is read is waited fo
   }).pipe(Effect.provide(layer)),
 )
 
-it.effect("a CLIProxyPacer catalog that never comes is waited for a minute, then the fallback is told", () =>
+it.effect("a CLIProxyPacer catalog that never comes is waited for a minute, then the run fails", () =>
   Effect.gen(function* () {
     yield* reset({ endpoint: true })
     const chat = yield* setup({ providerID: cpp, modelID: late })
@@ -150,12 +149,8 @@ it.effect("a CLIProxyPacer catalog that never comes is waited for a minute, then
     yield* TestClock.adjust("59 seconds")
     expect(run.pollUnsafe()).toBeUndefined()
     yield* TestClock.adjust("2 seconds")
-    expect(yield* Fiber.join(run)).toBe("other/local")
-    expect(chat.warnings()).toEqual([
-      `Asked for cliproxypacer/${late}, running other/local: cliproxypacer/${late} is not available.`,
-    ])
-    // The same chat's next step doesn't wait again.
-    expect(yield* chat.resolve("ses_named_never")).toBe("other/local")
+    expect(yield* Fiber.join(run)).toBe(`Model unavailable: cliproxypacer/${late}`)
+    expect(chat.warnings()).toEqual([])
   }).pipe(Effect.provide(layer)),
 )
 
@@ -163,7 +158,6 @@ it.effect("a CLIProxyPacer model CPP's read catalog lacks is not waited for", ()
   Effect.gen(function* () {
     yield* reset({ endpoint: true, catalog: { at: 0, pacer: null, models: [{ id: "other-model" }] } })
     const chat = yield* setup({ providerID: cpp, modelID: late })
-    expect(yield* chat.resolve("ses_named_absent")).toBe("other/local")
-    expect(chat.warnings()).toHaveLength(1)
+    expect(yield* chat.resolve("ses_named_absent")).toBe(`Model unavailable: cliproxypacer/${late}`)
   }).pipe(Effect.provide(layer)),
 )

@@ -8,7 +8,7 @@ import { tmpdir } from "./fixture/fixture"
 // Spec notice-view: a notice line opens to what its message gave the chat; memory's entries one block each.
 
 const MEMORY = "Memory close to the prompt"
-const REMINDER = "What changed in the chat's prompt, from its next cold point"
+const REMINDER = "What changed in the chat's prompt"
 const IMAGES = "The next image will compact this chat first."
 // The board's news for the chat after a prompt, never labelled memory (the workspace's task a42h1j187wqc).
 const NEWS = "Board news"
@@ -183,7 +183,11 @@ test.each([44, 120])("a notice opens to its text, memory's entries laid out, at 
 
     // The board's news reads as such, the one stored under memory's line before it had its own too; only the memory
     // notice has memory's line, and its count of entries.
-    const labelled = (label: string) => setup.captureCharFrame().split("\n").filter((row) => row.includes(label))
+    const labelled = (label: string) =>
+      setup
+        .captureCharFrame()
+        .split("\n")
+        .filter((row) => row.includes(label))
     expect(labelled(MEMORY)).toHaveLength(1)
     expect(labelled(NEWS)).toHaveLength(2)
     expect(labelled(NEWS).some((row) => row.includes("entr"))).toBe(false)

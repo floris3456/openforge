@@ -314,8 +314,10 @@ export function layer(options?: Config.Options) {
         }
         yield* lock.withPermit(
           Effect.gen(function* () {
-            if (home && (yield* SubscriptionRef.get(current))?.home !== undefined)
-              yield* SubscriptionRef.set(current, home)
+            const from = yield* SubscriptionRef.get(current)
+            if (!home || from?.home === undefined) return
+            yield* SubscriptionRef.set(current, home)
+            yield* Effect.logInfo("CLIProxyPacer is called at another address", { from: from.root, to: home.root })
           }),
         )
       })
@@ -354,16 +356,26 @@ export function layer(options?: Config.Options) {
           // Another outage moved it meanwhile.
           if (from && !same(from, now)) return true
           const time = yield* Clock.currentTimeMillis
-          if (moved !== undefined && time - moved < MOVE_HOLD) return false
+          const stays = (reason: string) =>
+            Effect.logWarning("CLIProxyPacer stays at its address after an outage", { address: now.root, reason })
+          if (list.length < 2) return false
+          if (moved !== undefined && time - moved < MOVE_HOLD) {
+            yield* stays(`moved less than ${MOVE_HOLD / 1000} s ago`)
+            return false
+          }
           const found = yield* Effect.findFirst(
             list.filter((item) => item.root !== now.root).toSorted((a, b) => rank(a) - rank(b)),
             (item) => healthy(item.root),
           )
           const target = Option.getOrUndefined(found)
           const next = target && at(target)
-          if (!next) return false
+          if (!next) {
+            yield* stays("no other address answers")
+            return false
+          }
           moved = time
           yield* SubscriptionRef.set(current, next)
+          yield* Effect.logInfo("CLIProxyPacer is called at another address", { from: now.root, to: next.root })
           if (next.home === undefined) yield* FiberHandle.clear(back)
           if (next.home !== undefined) yield* FiberHandle.run(back, watch, { onlyIfMissing: true })
           return true

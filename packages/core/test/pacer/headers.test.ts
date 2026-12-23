@@ -22,6 +22,14 @@ describe("PacerHeaders", () => {
       "X-Pacer-Session": chat,
       "X-Pacer-Compact": "before-cold",
     })
+    // A chat that keeps its start until a compaction asks CPP to keep its own parts of it too.
+    for (const [auto, compact] of [
+      [true, "auto, cold, before-cold, start"],
+      [false, "before-cold, start"],
+    ] as const)
+      expect(
+        PacerHeaders.make({ providerID: PacerEndpoint.id, kind: "primary", sessionID, auto, start: true }),
+      ).toMatchObject({ "X-Pacer-Compact": compact })
   })
 
   test("marks titles and one-off generations as title, summaries as compaction", () => {
@@ -32,6 +40,21 @@ describe("PacerHeaders", () => {
       expect(kind("generate")).toEqual({ "X-Pacer-Session": chat, "X-Pacer-Kind": "title" })
       expect(kind("compaction")).toEqual({ "X-Pacer-Session": chat, "X-Pacer-Kind": "compaction" })
     }
+  })
+
+  test("says who sent the turn's message on its steps alone, one word, and nothing when it can't be told", () => {
+    const make = (
+      kind: PacerHeaders.Input["kind"],
+      sender?: PacerHeaders.Input["sender"],
+      providerID = "cliproxypacer",
+    ) => PacerHeaders.make({ providerID, kind, sessionID, auto: true, sender })
+    for (const sender of ["person", "script", "agent"] as const) {
+      expect(make("primary", sender)).toMatchObject({ "X-Pacer-Sender": sender })
+      for (const kind of ["title", "generate", "compaction"] as const)
+        expect(make(kind, sender)).not.toHaveProperty("X-Pacer-Sender")
+      expect(make("primary", sender, "anthropic")).toEqual({})
+    }
+    expect(make("primary")).not.toHaveProperty("X-Pacer-Sender")
   })
 
   test("names a subagent's parent on each of its requests", () => {

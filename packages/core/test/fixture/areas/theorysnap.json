@@ -1,0 +1,57 @@
+{
+  "areas": [
+    {
+      "paths": [
+        "library/_kits/carlib/",
+        "library/_kits/vehicles/",
+        "library/_kits/tram/",
+        "library/cars/",
+        "library/vans/",
+        "library/lorries/",
+        "library/buses/",
+        "library/emergency-vehicles/",
+        "library/special-vehicles/",
+        "library/farm-vehicles/",
+        "library/quadricycles/",
+        "library/trains-and-trams/",
+        "library/vehicle-parts/"
+      ],
+      "reason": "Vehicle models (their bodies, cabs, seats, interiors and lamps) are the owner's own work: nobody else changes them.",
+      "ruling": "7czanc0sprdd"
+    },
+    {
+      "paths": [
+        "library/_kits/carlib/**/*lamp*",
+        "library/_kits/carlib/**/*light*",
+        "library/_kits/vehicles/**/*lamp*",
+        "library/_kits/vehicles/**/*light*",
+        "tools/stage/photo_lamp_cars.py",
+        "tools/stage/test/cue_lamps_test.py"
+      ],
+      "reason": "Vehicle lighting (lamp models, their glow and look) is the owner's own work: nobody else changes it; a staging may still switch a vehicle's existing lamps on or off.",
+      "ruling": "9wt8tttpd686"
+    },
+    {
+      "paths": [
+        "library/_kits/poses/",
+        "library/_kits/people/**/*pose*"
+      ],
+      "reason": "People's poses are the owner's own work: nobody else changes them.",
+      "ruling": "9wt8tttpd686"
+    },
+    {
+      "paths": [
+        "library/_kits/people/**/*seat*",
+        "library/_kits/people/**/*occupant*",
+        "library/_kits/carlib/build/driver_fit.py",
+        "tools/stage/drivers.*",
+        "tools/stage/test/drivers_*",
+        "tools/stage/test/vehicle_drivers_test.py",
+        "tools/stage/test/empty_cab_test.py",
+        "tools/stage/**/*seat*"
+      ],
+      "reason": "People's seating (seat fit, drivers and occupants in their seats, level_seat) is the owner's own work: nobody else changes it.",
+      "ruling": "7czanc0sprdd"
+    }
+  ]
+}

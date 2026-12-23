@@ -67,8 +67,18 @@ export function judge(tokens: number, came: Came | undefined): boolean | undefin
   return tokens < WRITTEN_PER_MS * (came.ended - came.opened) ? false : undefined
 }
 
-/** Whether a reasoning came whole or with a piece already written, whatever its route: it began before it opened. */
-export const already = (came: Came) => came.opening >= PIECE || came.ended - came.opened <= TOGETHER_MS
+/** On a route nothing is known of, a reasoning open for less than this part of the wait before it only arrived then. */
+const ARRIVING = 0.1
+
+/**
+ * Whether a reasoning began before it opened: on a late route always, on any other when it came whole or with a piece
+ * already written. `reached`: when the request reached the model.
+ */
+export function already(late: boolean | undefined, came: Came, reached: number) {
+  if (late || came.opening >= PIECE) return true
+  const open = came.ended - came.opened
+  return open <= TOGETHER_MS || (late === undefined && open < ARRIVING * (came.opened - reached))
+}
 
 const steps = new Map<string, { readonly assistantMessageID: SessionMessage.ID; readonly since: number }>()
 

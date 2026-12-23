@@ -34,7 +34,7 @@ type Input = {
   readonly responded?: () => number | undefined
   /** When the step's request reached the model (Unix ms), where the route tells (`SessionModelRequest`'s `reached`). */
   readonly reached?: () => number | undefined
-  /** The thinking of the step's route is late (`SessionThinkingRoute`). */
+  /** Whether the thinking of the step's route is late (`SessionThinkingRoute`); undefined when not known yet. */
   readonly lateThinking?: boolean
   /** Told how the step's first reasoning came, if any did, and the reasoning tokens its usage counted. */
   readonly sawThinking?: (tokens: number, came: SessionThinkingRoute.Came | undefined) => Effect.Effect<void>
@@ -307,8 +307,9 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
           const end = yield* now
           const came = open?.first && firstReasoning ? { ...firstReasoning, ended: end } : undefined
           if (came) firstReasoning = came
-          const late = came && (input.lateThinking || SessionThinkingRoute.already(came))
-          const reached = late ? input.reached?.() : undefined
+          const at = input.reached?.()
+          const before = came && at !== undefined && SessionThinkingRoute.already(input.lateThinking, came, at)
+          const reached = before ? at : undefined
           yield* bus.publish(events.Ended, {
             sessionID: input.sessionID,
             assistantMessageID: yield* currentAssistantMessageID(),

@@ -40,11 +40,11 @@ type Recorded = ReadonlyArray<readonly [number, LLMEvent]>
 
 /** Plays `stream` through a step's publisher into the store; the step's answer began at `responded`, and its request
  *  reached the model at `reached`. The reasoning parts' times, relative to the request's start. */
-const play = (sessionID: Session.ID, stream: Recorded, responded?: number, reached?: number, late = false) =>
+const play = (sessionID: Session.ID, stream: Recorded, responded?: number, reached?: number, late?: boolean) =>
   record(sessionID, stream, responded, reached, late).pipe(Effect.map((step) => step.times))
 
 /** The same with what else the step recorded: `late` for a route known to think after the fact. */
-const record = (sessionID: Session.ID, stream: Recorded, responded?: number, reached?: number, late = false) =>
+const record = (sessionID: Session.ID, stream: Recorded, responded?: number, reached?: number, late?: boolean) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     const bus = yield* Bus.Service
@@ -70,7 +70,7 @@ const record = (sessionID: Session.ID, stream: Recorded, responded?: number, rea
       started,
       ...(responded === undefined ? {} : { responded: () => started + responded }),
       ...(reached === undefined ? {} : { reached: () => started + reached }),
-      ...(late ? { lateThinking: true } : {}),
+      ...(late === undefined ? {} : { lateThinking: late }),
       sawThinking: (tokens, how) => Effect.sync(() => void came.push({ tokens, came: how })),
     })
     for (const [at, event] of stream) {
@@ -380,6 +380,28 @@ it.effect("thinking whose text comes in one piece at its end keeps its block's s
       running: 1_030,
       late: [false],
     })
+  }),
+)
+
+// It came at once after 4 s, but the busy computer took 90 ms to read it.
+const slowly: Recorded = [
+  [4_000, LLMEvent.reasoningStart({ id: "r" })],
+  [4_060, LLMEvent.reasoningDelta({ id: "r", text: "Two and two are four." })],
+  [4_090, LLMEvent.reasoningEnd({ id: "r" })],
+  [4_100, counted(400)],
+]
+
+it.effect("on a route nothing is known of, thinking that only arrived after a long wait counts the wait", () =>
+  Effect.gen(function* () {
+    const step = yield* record(Session.ID.make("ses_slowly_unknown"), slowly, 3_990, 10)
+    expect(step.times).toEqual([{ created: 10, completed: 4_090 }])
+  }),
+)
+
+it.effect("a short thought after a long wait stays short on a route that shows its thinking", () =>
+  Effect.gen(function* () {
+    const step = yield* record(Session.ID.make("ses_slowly_shown"), slowly, 3_990, 10, false)
+    expect(step.times).toEqual([{ created: 3_990, completed: 4_090 }])
   }),
 )
 

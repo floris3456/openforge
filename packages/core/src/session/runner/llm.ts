@@ -500,7 +500,7 @@ const layer = Layer.effect(
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
             // openforge: with a thinking level set, a route's first step is taken to think while nothing of it shows.
             thinksUnseen: late ?? loaded.model.ref.variant !== undefined,
-            lateThinking: late === true,
+            ...(late === undefined ? {} : { lateThinking: late }),
             sawThinking: (tokens, came) => routes.learn(loaded.model.ref, tokens, came),
             retryAttempt,
             retry: (cause, error, proposed) =>

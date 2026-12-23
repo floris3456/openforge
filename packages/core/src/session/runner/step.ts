@@ -63,7 +63,7 @@ interface Input {
   readonly prepared: Omit<SessionModelRequest.Prepared, "event">
   /** openforge: until something of the step shows, screens hear that it thinks. */
   readonly thinksUnseen?: boolean
-  /** The thinking of the model's route is late (`SessionThinkingRoute`). */
+  /** Whether the thinking of the model's route is late (`SessionThinkingRoute`); undefined when not known yet. */
   readonly lateThinking?: boolean
   /** Told how the step's first reasoning came, if any did, and the reasoning tokens its usage counted. */
   readonly sawThinking?: (tokens: number, came: SessionThinkingRoute.Came | undefined) => Effect.Effect<void>
@@ -147,7 +147,7 @@ export const make = Effect.gen(function* () {
       proxyRequestID: input.prepared.proxyRequestID,
       ...(input.prepared.responded ? { responded: input.prepared.responded } : {}),
       ...(input.prepared.reached ? { reached: input.prepared.reached } : {}),
-      ...(input.lateThinking ? { lateThinking: true } : {}),
+      ...(input.lateThinking === undefined ? {} : { lateThinking: input.lateThinking }),
       ...(input.sawThinking ? { sawThinking: input.sawThinking } : {}),
       ...(resume
         ? {

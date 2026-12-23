@@ -151,7 +151,8 @@ describe("AppProcess", () => {
             const script = settleOnSigterm(ready, settled)
             return Effect.gen(function* () {
               const svc = yield* AppProcess.Service
-              const exit = yield* Effect.exit(svc.run(cmd("-e", script), { timeout: "250 millis" }))
+              // Long enough for the child to write "ready" on a busy machine: one stopped before that never settles.
+              const exit = yield* Effect.exit(svc.run(cmd("-e", script), { timeout: "2 seconds" }))
               expect(Exit.isFailure(exit)).toBe(true)
               expect(yield* waitForFile(ready)).toMatch(/^\d+$/)
               expect(yield* waitForFile(settled)).toBe("settled")

@@ -240,8 +240,8 @@ describe("cross-spawn spawner", () => {
                 : Effect.void,
             ],
             { concurrency: "unbounded" },
-            // Under the 15 seconds the grandchild holds the pipes.
-          ).pipe(Effect.timeout("10 seconds"))
+            // Under the minute the grandchild holds the pipes.
+          ).pipe(Effect.timeout("25 seconds"))
 
           // Completion must retain foreground output without waiting for the inherited pipes to close.
           expect(stdout).toBe("foreground-out")

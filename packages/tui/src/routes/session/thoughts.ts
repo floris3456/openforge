@@ -7,7 +7,10 @@ import { useData } from "../../context/data"
 /** The part ID of a thought nothing came of but its time: on a route whose thinking comes after the fact. */
 export const UNSEEN_THOUGHT = "thinking"
 
-const words = (part: SessionMessageAssistantReasoning) => part.text.trim() !== ""
+export function reasoningContent(part: SessionMessageAssistantReasoning) {
+  // OpenRouter encrypts some reasoning blocks; drop the placeholder.
+  return part.text.replace("[REDACTED]", "").trim()
+}
 
 /**
  * The thought of a step whose route shows it after the fact, until its text comes, or for good when none does. `goes`:
@@ -25,7 +28,7 @@ export function unseenThought(
 
 /** Whether a reasoning part has a row. */
 export function thoughtShows(part: SessionMessageAssistantReasoning, message: SessionMessageAssistant, goes = true) {
-  if (words(part)) return true
+  if (reasoningContent(part)) return true
   if (part.time === undefined) return false
   if (!ended(message) && goes) return true
   return part.time.completed !== undefined && Boolean(message.tokens?.reasoning)
@@ -61,14 +64,13 @@ export function thinkingStep(
   }
 }
 
-/** Reads the chat's messages, the step that thinks before it has one among them. */
+/** Reads the chat's messages, the step that thinks before it has one among them: also a retried one, over its wait. */
 export function useStepMessage(sessionID: () => string) {
   const data = useData()
   return (messageID: string): SessionMessageInfo | undefined => {
-    const message = data.session.message.get(sessionID(), messageID)
-    if (message) return message
     const live = data.session.thinking(sessionID())
-    return live?.assistantMessageID === messageID ? thinkingStep(live) : undefined
+    if (live?.assistantMessageID === messageID) return thinkingStep(live)
+    return data.session.message.get(sessionID(), messageID)
   }
 }
 

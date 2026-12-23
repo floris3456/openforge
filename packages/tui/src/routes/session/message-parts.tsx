@@ -12,7 +12,7 @@ import { reasoningSummary } from "../../context/thinking"
 import { usePlugin } from "../../plugin/context"
 import { SplitBorder } from "../../ui/border"
 import { runTime } from "../../component/run-timer"
-import { useThoughtRuns } from "./thoughts"
+import { reasoningContent, useThoughtRuns } from "./thoughts"
 import { use } from "./render-context"
 import { generateThinkingSyntax } from "./thinking-syntax"
 import { canonicalToolName } from "../../util/tool-display"
@@ -147,11 +147,6 @@ export function ReasoningBody(props: { content: string; streaming: boolean; sour
       />
     </Show>
   )
-}
-
-export function reasoningContent(part: SessionMessageAssistantReasoning) {
-  // OpenRouter encrypts some reasoning blocks; drop the placeholder.
-  return part.text.replace("[REDACTED]", "").trim()
 }
 
 /** openforge: a thought that goes on: its time counts up from `since`, and only that and the spinner draw again. */

@@ -76,10 +76,9 @@ export function createSessionRows(
     )
     const visible = queued.size === 0 ? messages : messages.filter((message) => !queued.has(message.id))
     const boundary = revertBoundary()
-    const live = data.session.thinking(sessionID())
-    const step = live && !data.session.message.get(sessionID(), live.assistantMessageID) && thinkingStep(live)
-    const kept = boundary ? visible.filter((message) => message.id < boundary) : visible
-    const rows = reduceSessionRows(step ? [...kept, step] : kept, inputs, turnTokens(), verbosity(), goes)
+    const live = thinkingStep(data.session.thinking(sessionID()))
+    const kept = visible.filter((message) => message.id !== live?.id && !(boundary && message.id >= boundary))
+    const rows = reduceSessionRows(live ? [...kept, live] : kept, inputs, turnTokens(), verbosity(), goes)
     partitionPending(rows, pendingPermissions())
     const position = rows.findIndex((row) => row.type === "message" && inputs.has(row.messageID))
     rows.splice(

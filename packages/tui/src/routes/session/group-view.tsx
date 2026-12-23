@@ -17,8 +17,8 @@ import {
 } from "./grouping/session"
 import { explorationLabel, summarizeActivity } from "./activity-summary"
 import { toolPlace } from "../../util/tool-display"
-import { InlineToolRow, ReasoningBody, reasoningContent, RunningThought } from "./message-parts"
-import { useThoughtRuns } from "./thoughts"
+import { InlineToolRow, ReasoningBody, RunningThought } from "./message-parts"
+import { reasoningContent, useThoughtRuns } from "./thoughts"
 import { use } from "./render-context"
 import { resolvePart } from "./rows"
 

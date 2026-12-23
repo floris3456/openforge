@@ -43,7 +43,11 @@ export function summarizeActivity(
   const current = items.find((item) => isActive(item, closed))
   // openforge: when the thought that goes on began, which its time counts from.
   const since = current?.part.type === "reasoning" ? current.part.time?.created : undefined
-  return { ...summary, label: summary.label || (current ? busyLabel(current.part) : ""), since }
+  return {
+    ...summary,
+    label: summary.label || (current ? busyLabel(current.part) : ""),
+    ...(since === undefined ? {} : { since }),
+  }
 }
 
 /** Status for a running item, independent of its details, so it doesn't flicker as they arrive. */

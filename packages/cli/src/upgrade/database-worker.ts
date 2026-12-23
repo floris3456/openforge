@@ -158,7 +158,7 @@ async function copy(
     const copied = await duplicate(source, { ...request, beside: 3 * size(`${request.from}-wal`) }, on.dropped)
     log = openLog(`${request.from}-wal`, `${request.to}-wal`)
     // It also folds in what the log held when the transaction began. No commit can fold in more until that ends.
-    log.ahead(() => frames(writer))
+    await log.ahead(() => counted(writer))
     log.sync()
     syncFolder(path.dirname(request.to))
     await on.copied(copied)
@@ -212,9 +212,9 @@ function openLog(from: string, to: string) {
   }
   return {
     /** Copies the frames that `committed` counts, which stay as they are, while the service writes more. */
-    ahead(committed: () => number) {
+    async ahead(committed: () => Promise<number>) {
       head = header()
-      count = committed()
+      count = await committed()
       if (head.length) add(0, logHeader + count * frame())
       // The log can start over once, when all of it was in the database before the transaction began.
       if (head.length && header().equals(head)) return
@@ -369,7 +369,20 @@ function syncFolder(folder: string) {
   }
 }
 
-/** Folds the write-ahead log in as far as its readers allow, and says how many pages it holds. */
+/**
+ * `frames`, also when the service folds the log in at that moment. 0 when it doesn't get its turn within a second: none
+ * is copied ahead then, and the copy's second part takes them all.
+ */
+async function counted(db: Database) {
+  for (let tries = 0; tries < 50; tries++) {
+    const found = frames(db)
+    if (found >= 0) return found
+    await Bun.sleep(pause)
+  }
+  return 0
+}
+
+/** Folds the write-ahead log in as far as its readers allow, and says how many pages it holds; -1 while another does. */
 function frames(db: Database) {
   return one<{ log: number }>(db, "PRAGMA wal_checkpoint(PASSIVE)").log
 }

@@ -32,6 +32,17 @@ test("remembers the first startup failure and reports it once no attempt is left
   expect(pool.reap()?.message).toContain("first failure")
 })
 
+test("knows the failure of an attempt that ended since the last collection, with its reason, once released too", async () => {
+  const pool = contenderPool(defaultEnsureTiming)
+  const failed = failing("late failure")
+  pool.add(running())
+  pool.add(failed)
+  await finished(failed)
+
+  pool.releaseAll()
+  expect(pool.failure()?.message).toContain("late failure")
+})
+
 // Seen in 0.0.141's full suites (19 Dec 2026): the test above timed out when its survivor was killed before the
 // launcher had told its PID; the kill was dropped, and the survivor ran on.
 test("a service killed before its PID is known is signalled once it is", async () => {

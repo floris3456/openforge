@@ -11616,6 +11616,7 @@
                     "reference.updated",
                     "permission.asked",
                     "permission.replied",
+                    "permission.cancelled",
                     "plugin.updated",
                     "project.updated",
                     "worktree.updated",
@@ -11748,6 +11749,7 @@
                           "reference.updated",
                           "permission.asked",
                           "permission.replied",
+                          "permission.cancelled",
                           "plugin.updated",
                           "project.updated",
                           "worktree.updated",
@@ -39056,6 +39058,9 @@
             "$ref": "#/components/schemas/permission.replied"
           },
           {
+            "$ref": "#/components/schemas/permission.cancelled"
+          },
+          {
             "$ref": "#/components/schemas/plugin.updated"
           },
           {
@@ -41058,6 +41063,42 @@
               }
             },
             "required": ["id", "sessionID", "action", "resources"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "permission.cancelled": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["permission.cancelled"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "requestID": {
+                "$ref": "#/components/schemas/Permission.ID"
+              }
+            },
+            "required": ["sessionID", "requestID"],
             "additionalProperties": false
           }
         },

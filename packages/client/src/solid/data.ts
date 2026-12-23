@@ -875,13 +875,57 @@ export function createData(config: CreateDataInput) {
 
   // openforge (task 6aghfbm2zdq2): a tree's chats share one or a few locations, so a list per location replaces a
   // request per chat. `listing` keeps a chat out of a second list while the first is in flight; a failed list falls
-  // back to the chats' own syncs.
-  const listing = new Set<string>()
-  function syncByLocation(
+  // back to the chats' own syncs. Each list has a sign of its own: a chat invalidated meanwhile loses it, and what the
+  // list then says of it doesn't count as read.
+  const listing = new Map<string, symbol>()
+
+  function enlist(kind: "permission" | "form", sessionIDs: ReadonlyArray<string>) {
+    const sign = Symbol(kind)
+    const members = new Set<string>()
+    const holds = (sessionID: string) => listing.get(`${kind}:${sessionID}`) === sign
+    const add = (sessionID: string) => {
+      members.add(sessionID)
+      listing.set(`${kind}:${sessionID}`, sign)
+    }
+    sessionIDs.forEach(add)
+    return {
+      members,
+      add,
+      holds,
+      release: () => members.forEach((sessionID) => holds(sessionID) && listing.delete(`${kind}:${sessionID}`)),
+    }
+  }
+
+  /** Reads one list for many chats, and gives each that was neither removed nor read by itself meanwhile its part. */
+  function readList<Item extends { readonly sessionID: string }>(
+    kind: "permission" | "form",
+    sessionIDs: ReadonlyArray<string>,
+    listed: ReturnType<typeof enlist>,
+    put: (sessionID: string, items: Item[]) => void,
+    list: () => Promise<ReadonlyArray<Item>>,
+  ) {
+    const about = (sessionID: string) => `session.${kind}:${sessionID}`
+    const key = (sessionID: string) => (kind === "form" ? `${about(sessionID)}:` : about(sessionID))
+    return reads.during(sessionIDs.map(about), async (meanwhile) => {
+      const started = deletionEpoch
+      const items = await list()
+      batch(() => {
+        for (const sessionID of sessionIDs) {
+          if ((deletedAt.get(sessionID) ?? 0) > started || sync.has(key(sessionID))) continue
+          const own = items.filter((item) => item.sessionID === sessionID)
+          setRequests(() => put(sessionID, own), meanwhile(about(sessionID)))
+          if (listed.holds(sessionID)) sync.complete(key(sessionID))
+        }
+      })
+    })
+  }
+
+  function syncByLocation<Item extends { readonly sessionID: string }>(
     kind: "permission" | "form",
     sessionIDs: ReadonlyArray<string>,
     single: (sessionID: string) => Promise<void>,
-    list: (location: LocationRef, sessionIDs: ReadonlyArray<string>) => Promise<void>,
+    put: (sessionID: string, items: Item[]) => void,
+    list: (location: LocationRef) => Promise<ReadonlyArray<Item>>,
   ) {
     const fresh = sessionIDs.filter((sessionID) => !listing.has(`${kind}:${sessionID}`))
     // Not `Map.groupBy`: gui-plugins compiles this file against a library without it.
@@ -897,11 +941,10 @@ export function createData(config: CreateDataInput) {
       Array.from(groups, ([key, members]) => {
         const location = store.session.info[members[0]!]?.location
         if (!key || !location) return Promise.allSettled(members.map(single))
-        const keys = members.map((sessionID) => `${kind}:${sessionID}`)
-        keys.forEach((item) => listing.add(item))
-        return list(location, members)
+        const listed = enlist(kind, members)
+        return readList(kind, members, listed, put, () => list(location))
           .catch(() => Promise.allSettled(members.map(single)))
-          .finally(() => keys.forEach((item) => listing.delete(item)))
+          .finally(listed.release)
       }),
     )
   }
@@ -910,39 +953,43 @@ export function createData(config: CreateDataInput) {
   // waits in every location the service holds replaces the list per location. One read runs at a time per kind, and
   // the chats asked for while it runs share the one read behind it, so a burst of syncs costs at most two. A service
   // older than these lists answers 404: the lists per location take over until the client next connects.
-  const across: Record<"permission" | "form", { missing: boolean; running?: Promise<void>; next?: Set<string> }> = {
+  const across: Record<
+    "permission" | "form",
+    { missing: boolean; running?: Promise<void>; next?: ReturnType<typeof enlist> }
+  > = {
     permission: { missing: false },
     form: { missing: false },
   }
-  function syncAcross(
+  function syncAcross<Item extends { readonly sessionID: string }>(
     kind: "permission" | "form",
     sessionIDs: ReadonlyArray<string>,
     single: (sessionID: string) => Promise<void>,
-    everywhere: (members: ReadonlyArray<string>) => Promise<void>,
-    list: (location: LocationRef, sessionIDs: ReadonlyArray<string>) => Promise<void>,
+    put: (sessionID: string, items: Item[]) => void,
+    everywhere: () => Promise<ReadonlyArray<Item>>,
+    list: (location: LocationRef) => Promise<ReadonlyArray<Item>>,
   ): Promise<unknown> {
     const state = across[kind]
-    if (state.missing) return syncByLocation(kind, sessionIDs, single, list)
+    if (state.missing) return syncByLocation(kind, sessionIDs, single, put, list)
     const fresh = sessionIDs.filter((sessionID) => !listing.has(`${kind}:${sessionID}`))
     if (fresh.length === 0) return Promise.resolve()
-    fresh.forEach((sessionID) => listing.add(`${kind}:${sessionID}`))
     if (state.next) {
-      fresh.forEach((sessionID) => state.next!.add(sessionID))
+      fresh.forEach(state.next.add)
       return state.running!
     }
-    const members = new Set(fresh)
-    state.next = members
+    const listed = enlist(kind, fresh)
+    state.next = listed
     const start = () => {
       state.next = undefined
-      const ids = Array.from(members)
-      const release = () => ids.forEach((sessionID) => listing.delete(`${kind}:${sessionID}`))
+      const ids = Array.from(listed.members)
+      // One invalidated while it waited is read now.
+      ids.forEach(listed.add)
       const perLocation = () => {
-        release()
-        return syncByLocation(kind, ids, single, list).then(() => undefined)
+        listed.release()
+        return syncByLocation(kind, ids, single, put, list).then(() => undefined)
       }
       // The read before this one found the service without the list.
       if (state.missing) return perLocation()
-      return everywhere(ids).then(release, (error: unknown) => {
+      return readList(kind, ids, listed, put, everywhere).then(listed.release, (error: unknown) => {
         if (missingEndpoint(error)) state.missing = true
         return perLocation()
       })
@@ -992,26 +1039,25 @@ export function createData(config: CreateDataInput) {
     )
   }
 
-  // openforge: the events of a chat that came while its messages were being read, and what its last read held (reread.ts).
-  const whileReading = new Map<string, Parameters<typeof Reread.replay>[0]["events"][number][]>()
+  // openforge: the events that came while what they change was being read, and what a chat's last read held (reread.ts).
+  const reads = Reread.keeper()
   const lastRead = new Map<string, Reread.Held>()
   // Set while an event is handled whose change the messages hold already.
   let messagesHoldIt = false
 
-  /** Brings the messages just read up to the events that came meanwhile; `messages` are they, and `shown` the screen's. */
+  /** Brings messages just read up to the events that came meanwhile. */
   function catchUp(
     sessionID: string,
-    read: Pick<Parameters<typeof Reread.replay>[0], "seq" | "streamed">,
-    shown: ReadonlyMap<string, SessionMessageInfo>,
+    read: Pick<Parameters<typeof Reread.replay>[0], "seq" | "streamed" | "messages" | "shown"> & {
+      readonly events: readonly OpenCodeEvent[]
+    },
   ) {
     // What else these events changed is as the last of them left it.
     const { thinking, retry, compactingSince } = store.session
     const now = { thinking: thinking[sessionID], retry: retry[sessionID], since: compactingSince[sessionID] }
-    const { began, held } = Reread.replay({
-      events: whileReading.get(sessionID) ?? [],
+    const result = Reread.replay({
       ...read,
-      shown: (messageID) => shown.get(messageID),
-      messages: () => store.session.message[sessionID] ?? [],
+      events: read.events.filter(Reread.ofSession),
       edit: (change) => message.update(sessionID, change),
       revert: (to) => message.revert(sessionID, to),
       textAgain: () => message.textAgain(sessionID),
@@ -1021,8 +1067,15 @@ export function createData(config: CreateDataInput) {
     if (store.session.retry[sessionID] !== now.retry) setStore("session", "retry", sessionID, now.retry)
     if (store.session.compactingSince[sessionID] !== now.since)
       setStore("session", "compactingSince", sessionID, now.since)
-    lastRead.set(sessionID, held)
-    return began
+    return result
+  }
+
+  /** Puts a read of a chat's permissions or forms in place, and what came of them meanwhile over it. */
+  function setRequests(put: () => void, meanwhile: readonly OpenCodeEvent[]) {
+    batch(() => {
+      put()
+      meanwhile.forEach(handleEvent)
+    })
   }
 
   function handleEvent(event: OpenCodeEvent) {
@@ -1781,6 +1834,7 @@ export function createData(config: CreateDataInput) {
         ])
         return
       case "permission.replied":
+      case "permission.cancelled":
         removePermission(event.data.sessionID, event.data.requestID)
         return
       case "form.replied":
@@ -2458,94 +2512,102 @@ export function createData(config: CreateDataInput) {
           )
         },
         sync(sessionID: string) {
-          return sync.run(`session.message:${sessionID}`, async () => {
-            const started = deletionEpoch
-            whileReading.set(sessionID, [])
-            const streamed = Reread.unfinished(store.session.message[sessionID] ?? [])
-            // The loaded messages that are where the server has them, oldest first. An input's row sits where it was
-            // admitted until its delivery moves it, so it is not history.
-            const history = () => {
-              if (!anchored.has(sessionID)) return []
-              const inputs = new Set(result.session.input.list(sessionID))
-              return (store.session.message[sessionID] ?? []).filter(
-                (item) => !outbox.has(item.id) && !inputs.has(item.id) && !stranded.get(sessionID)?.has(item.id),
-              )
-            }
-            const newest = await api()
-              .message.list({
-                sessionID,
-                limit: config.initialMessageLimit?.() ?? messagePageLimit,
-                order: "desc",
-              })
-              .catch(evictMissing)
-            if ((deletedAt.get(sessionID) ?? 0) > started) return
-            const pages = [newest]
-            const read = () => pages.flatMap((page) => page.data).toReversed()
-            // More than one page arrived while its events were missed, so messages lie between the newest page and
-            // the loaded history. Older pages close the gap. After a longer absence only the newest messages stay,
-            // as on a first read: the transcript never skips messages.
-            for (const limit of bridgePageLimits) {
-              const next = pages.at(-1)?.cursor.next
-              if (!next || !apart(history(), read())) break
-              pages.push(await api().message.list({ sessionID, limit, cursor: next }).catch(evictMissing))
-              if ((deletedAt.get(sessionID) ?? 0) > started) return
-            }
-            const fetched = read().map(stored)
-            // A kept message that was still running may have changed while its events were missed.
-            const refreshed = new Map(
-              (
-                await Promise.all(
-                  (before(history(), fetched) ?? []).filter(unsettled).map((item) =>
-                    api()
-                      .session.message.get({ sessionID, messageID: item.id })
-                      .then(stored)
-                      .catch((error) => (isMessageNotFoundError(error) ? undefined : evictMissing(error))),
-                  ),
+          const key = `session.message:${sessionID}`
+          return sync.run(key, () =>
+            reads.during([key], async (meanwhile) => {
+              const started = deletionEpoch
+              const streamed = Reread.unfinished(store.session.message[sessionID] ?? [])
+              // The loaded messages that are where the server has them, oldest first. An input's row sits where it was
+              // admitted until its delivery moves it, so it is not history.
+              const history = () => {
+                if (!anchored.has(sessionID)) return []
+                const inputs = new Set(result.session.input.list(sessionID))
+                return (store.session.message[sessionID] ?? []).filter(
+                  (item) => !outbox.has(item.id) && !inputs.has(item.id) && !stranded.get(sessionID)?.has(item.id),
                 )
-              ).flatMap((item) => (item ? [[item.id, item] as const] : [])),
-            )
-            if ((deletedAt.get(sessionID) ?? 0) > started) return
-            // Same protection as the pending sync: a re-fetch racing an
-            // admission must not wipe its local transcript row.
-            const ids = new Set(fetched.map((item) => item.id))
-            const admitted = new Set(
-              (store.session.pending[sessionID] ?? []).flatMap((item) =>
-                item.type === "user" || item.type === "synthetic" ? [item.id] : [],
-              ),
-            )
-            const local = (store.session.message[sessionID] ?? []).filter(
-              (item) => !ids.has(item.id) && (outbox.has(item.id) || admitted.has(item.id)),
-            )
-            // The pages the reader loaded stay when the fetched messages start inside them: the messages before
-            // that point cannot have been removed, since a revert removes from its boundary to the end.
-            const kept = before(history(), fetched)?.map((item) => refreshed.get(item.id) ?? item)
-            const messages = [...(kept ?? []), ...fetched]
-            const shown = new Map((store.session.message[sessionID] ?? []).map((item) => [item.id, item]))
-            // The transcript only holds delivered input, so a pending row it contains missed its
-            // inbox.delivered event (and maybe its enqueued echo) while the event stream was down.
-            const delivered = [...admitted].filter((id) => ids.has(id))
-            batch(() => {
-              delivered.forEach((id) => {
-                outbox.delete(id)
-                removePending(sessionID, id)
+              }
+              const newest = await api()
+                .message.list({
+                  sessionID,
+                  limit: config.initialMessageLimit?.() ?? messagePageLimit,
+                  order: "desc",
+                })
+                .catch(evictMissing)
+              if ((deletedAt.get(sessionID) ?? 0) > started) return
+              const pages = [newest]
+              const read = () => pages.flatMap((page) => page.data).toReversed()
+              // More than one page arrived while its events were missed, so messages lie between the newest page and
+              // the loaded history. Older pages close the gap. After a longer absence only the newest messages stay,
+              // as on a first read: the transcript never skips messages.
+              for (const limit of bridgePageLimits) {
+                const next = pages.at(-1)?.cursor.next
+                if (!next || !apart(history(), read())) break
+                pages.push(await api().message.list({ sessionID, limit, cursor: next }).catch(evictMissing))
+                if ((deletedAt.get(sessionID) ?? 0) > started) return
+              }
+              const fetched = read().map(stored)
+              // A kept message that was still running may have changed while its events were missed.
+              const refreshed = new Map(
+                (
+                  await Promise.all(
+                    (before(history(), fetched) ?? []).filter(unsettled).map((item) =>
+                      api()
+                        .session.message.get({ sessionID, messageID: item.id })
+                        .then(stored)
+                        .catch((error) => (isMessageNotFoundError(error) ? undefined : evictMissing(error))),
+                    ),
+                  )
+                ).flatMap((item) => (item ? [[item.id, item] as const] : [])),
+              )
+              if ((deletedAt.get(sessionID) ?? 0) > started) return
+              // Same protection as the pending sync: a re-fetch racing an
+              // admission must not wipe its local transcript row.
+              const ids = new Set(fetched.map((item) => item.id))
+              const admitted = new Set(
+                (store.session.pending[sessionID] ?? []).flatMap((item) =>
+                  item.type === "user" || item.type === "synthetic" ? [item.id] : [],
+                ),
+              )
+              const local = (store.session.message[sessionID] ?? []).filter(
+                (item) => !ids.has(item.id) && (outbox.has(item.id) || admitted.has(item.id)),
+              )
+              // The pages the reader loaded stay when the fetched messages start inside them: the messages before
+              // that point cannot have been removed, since a revert removes from its boundary to the end.
+              const kept = before(history(), fetched)?.map((item) => refreshed.get(item.id) ?? item)
+              const messages = [...(kept ?? []), ...fetched]
+              const shown = new Map((store.session.message[sessionID] ?? []).map((item) => [item.id, item]))
+              // The transcript only holds delivered input, so a pending row it contains missed its
+              // inbox.delivered event (and maybe its enqueued echo) while the event stream was down.
+              const delivered = [...admitted].filter((id) => ids.has(id))
+              batch(() => {
+                delivered.forEach((id) => {
+                  outbox.delete(id)
+                  removePending(sessionID, id)
+                })
+                anchored.add(sessionID)
+                stranded.delete(sessionID)
+                messageIndex.set(sessionID, new Map(messages.map((message, index) => [message.id, index])))
+                setStore("session", "message", sessionID, reconcile(messages))
+                // Under Node this is Solid's server build, whose reconcile leaves holes where the list was longer.
+                message.update(sessionID, (draft) => {
+                  if (draft.length > messages.length) draft.length = messages.length
+                })
+                const { began, held } = catchUp(sessionID, {
+                  events: meanwhile(key),
+                  seq: newest.seq ?? undefined,
+                  streamed,
+                  messages: () => store.session.message[sessionID] ?? [],
+                  shown: (messageID) => shown.get(messageID),
+                })
+                lastRead.set(sessionID, held)
+                message.update(sessionID, (draft, index) => {
+                  for (const item of [...began, ...local]) message.append(draft, index, item)
+                })
+                // Kept pages keep the cursor to the page before them.
+                if (!kept) setStore("session", "messageCursor", sessionID, pages.at(-1)?.cursor.next ?? undefined)
               })
-              anchored.add(sessionID)
-              stranded.delete(sessionID)
-              messageIndex.set(sessionID, new Map(messages.map((message, index) => [message.id, index])))
-              setStore("session", "message", sessionID, reconcile(messages))
-              // Under Node this is Solid's server build, whose reconcile leaves holes where the list was longer.
-              message.update(sessionID, (draft) => {
-                if (draft.length > messages.length) draft.length = messages.length
-              })
-              const began = catchUp(sessionID, { seq: newest.seq ?? undefined, streamed }, shown)
-              whileReading.delete(sessionID)
-              message.update(sessionID, (draft, index) => {
-                for (const item of [...began, ...local]) message.append(draft, index, item)
-              })
-              // Kept pages keep the cursor to the page before them.
-              if (!kept) setStore("session", "messageCursor", sessionID, pages.at(-1)?.cursor.next ?? undefined)
-            })
-          })
+            }),
+          )
         },
         more(sessionID: string) {
           return store.session.messageCursor[sessionID] !== undefined
@@ -2605,37 +2667,52 @@ export function createData(config: CreateDataInput) {
           const cursor = store.session.messageCursor[sessionID]
           if (!cursor || signal?.aborted) return
           setStore("session", "messageLoading", sessionID, true)
-          const request = (async () => {
-            const fetched: SessionMessageInfo[] = []
-            let next: string | undefined = cursor
-            do {
-              const response = await api().message.list(
-                {
-                  sessionID,
-                  limit: options?.all ? 200 : messagePageLimit,
-                  cursor: next,
-                },
-                { signal },
-              )
-              if (signal?.aborted) return
-              fetched.push(...response.data.map(stored))
-              next = response.cursor.next ?? undefined
-              if (!options?.all) break
-            } while (next)
-            // A newer read replaced the transcript this page continues, so the page no longer adjoins it.
-            if (store.session.messageCursor[sessionID] !== cursor) return
-            // A jump through history publishes once, not once per page of offscreen messages.
-            const existing = store.session.message[sessionID] ?? []
-            const ids = new Set(existing.map((item) => item.id))
-            const messages = [...fetched.reverse().filter((item) => !ids.has(item.id)), ...existing]
-            batch(() => {
-              options?.beforePublish?.()
-              messageIndex.set(sessionID, new Map(messages.map((item, position) => [item.id, position])))
-              setStore("session", "message", sessionID, reconcile(messages))
-              setStore("session", "messageCursor", sessionID, next)
+          const key = `session.message:${sessionID}`
+          const request = reads
+            .during([key], async (meanwhile) => {
+              const pages: { seq: number | undefined; messages: SessionMessageInfo[] }[] = []
+              let next: string | undefined = cursor
+              do {
+                const response = await api().message.list(
+                  {
+                    sessionID,
+                    limit: options?.all ? 200 : messagePageLimit,
+                    cursor: next,
+                  },
+                  { signal },
+                )
+                if (signal?.aborted) return
+                pages.push({ seq: response.seq ?? undefined, messages: response.data.map(stored) })
+                next = response.cursor.next ?? undefined
+                if (!options?.all) break
+              } while (next)
+              // A newer read replaced the transcript this page continues, so the page no longer adjoins it.
+              if (store.session.messageCursor[sessionID] !== cursor) return
+              // A jump through history publishes once, not once per page of offscreen messages.
+              const existing = store.session.message[sessionID] ?? []
+              const ids = new Set(existing.map((item) => item.id))
+              const older = Reread.withoutReverted(pages.flatMap((page) => page.messages).toReversed(), meanwhile(key))
+              const messages = [...older.filter((item) => !ids.has(item.id)), ...existing]
+              batch(() => {
+                options?.beforePublish?.()
+                messageIndex.set(sessionID, new Map(messages.map((item, position) => [item.id, position])))
+                setStore("session", "message", sessionID, reconcile(messages))
+                setStore("session", "messageCursor", sessionID, next)
+                if (meanwhile(key).length === 0) return
+                for (const page of pages) {
+                  const read = new Set(page.messages.flatMap((item) => (ids.has(item.id) ? [] : [item.id])))
+                  catchUp(sessionID, {
+                    events: meanwhile(key).filter((event) => event.type !== "session.revert.committed"),
+                    seq: page.seq,
+                    streamed: new Map(),
+                    messages: () => (store.session.message[sessionID] ?? []).filter((item) => read.has(item.id)),
+                    // What began meanwhile is there already.
+                    shown: () => undefined,
+                  })
+                }
+              })
+              return true
             })
-            return true
-          })()
             .catch((error) => {
               if (!signal?.aborted) throw error
             })
@@ -2665,14 +2742,18 @@ export function createData(config: CreateDataInput) {
           )
         },
         sync(sessionID: string) {
-          return sync.run(`session.permission:${sessionID}`, async () => {
-            const started = deletionEpoch
-            const list = await api().permission.list({ sessionID }).catch(evictMissing)
-            if ((deletedAt.get(sessionID) ?? 0) > started) return
-            setStore("session", "permission", sessionID, list)
-          })
+          const key = `session.permission:${sessionID}`
+          return sync.run(key, () =>
+            reads.during([key], async (meanwhile) => {
+              const started = deletionEpoch
+              const list = await api().permission.list({ sessionID }).catch(evictMissing)
+              if ((deletedAt.get(sessionID) ?? 0) > started) return
+              setRequests(() => setStore("session", "permission", sessionID, list), meanwhile(key))
+            }),
+          )
         },
         invalidate(sessionID: string) {
+          listing.delete(`permission:${sessionID}`)
           sync.invalidate(`session.permission:${sessionID}`)
         },
         /**
@@ -2681,31 +2762,13 @@ export function createData(config: CreateDataInput) {
          * alone.
          */
         syncMany(sessionIDs: ReadonlyArray<string>) {
-          const apply = (members: ReadonlyArray<string>, requests: ReadonlyArray<PermissionRequest>, started: number) =>
-            batch(() => {
-              for (const sessionID of members) {
-                if ((deletedAt.get(sessionID) ?? 0) > started || sync.has(`session.permission:${sessionID}`)) continue
-                setStore(
-                  "session",
-                  "permission",
-                  sessionID,
-                  requests.filter((request) => request.sessionID === sessionID),
-                )
-                sync.complete(`session.permission:${sessionID}`)
-              }
-            })
-          return syncAcross(
+          return syncAcross<PermissionRequest>(
             "permission",
             sessionIDs.filter((sessionID) => !sync.has(`session.permission:${sessionID}`)),
             (sessionID) => result.session.permission.sync(sessionID),
-            async (members) => {
-              const started = deletionEpoch
-              apply(members, await api().experimental.permission.request.list(), started)
-            },
-            async (location, members) => {
-              const started = deletionEpoch
-              apply(members, (await api().permission.request.list({ location: locationQuery(location) })).data, started)
-            },
+            (sessionID, requests) => setStore("session", "permission", sessionID, requests),
+            () => api().experimental.permission.request.list(),
+            async (location) => (await api().permission.request.list({ location: locationQuery(location) })).data,
           )
         },
         async reply(input: PermissionReplyInput) {
@@ -2732,61 +2795,53 @@ export function createData(config: CreateDataInput) {
         },
         sync(sessionID: string, ref?: LocationRef) {
           const key = `session.form:${sessionID}:${sessionID === "global" ? locationKey(ref ?? defaultLocation()) : ""}`
-          return sync.run(key, async () => {
-            if (sessionID === "global") {
-              const response = await api().form.list({
-                location: locationQuery(ref ?? defaultLocation()),
-              })
-              const location = {
-                directory: response.location.directory,
+          const about = `session.form:${sessionID}`
+          return sync.run(key, () =>
+            reads.during([about], async (meanwhile) => {
+              if (sessionID === "global") {
+                const response = await api().form.list({
+                  location: locationQuery(ref ?? defaultLocation()),
+                })
+                const location = {
+                  directory: response.location.directory,
+                }
+                const locationID = locationKey(location)
+                setRequests(
+                  () =>
+                    setStore("session", "form", sessionID, [
+                      ...(store.session.form[sessionID] ?? []).filter(
+                        (form) => form.location && locationKey(form.location) !== locationID,
+                      ),
+                      ...response.data
+                        .filter((form) => form.sessionID === "global")
+                        .map((form) => ({ ...form, location })),
+                    ]),
+                  meanwhile(about),
+                )
+                return
               }
-              const locationID = locationKey(location)
-              setStore("session", "form", sessionID, [
-                ...(store.session.form[sessionID] ?? []).filter(
-                  (form) => form.location && locationKey(form.location) !== locationID,
-                ),
-                ...response.data.filter((form) => form.sessionID === "global").map((form) => ({ ...form, location })),
-              ])
-              return
-            }
-            const started = deletionEpoch
-            const list = await api().session.form.list({ sessionID }).catch(evictMissing)
-            if ((deletedAt.get(sessionID) ?? 0) > started) return
-            setStore("session", "form", sessionID, list)
-          })
+              const started = deletionEpoch
+              const list = await api().session.form.list({ sessionID }).catch(evictMissing)
+              if ((deletedAt.get(sessionID) ?? 0) > started) return
+              setRequests(() => setStore("session", "form", sessionID, list), meanwhile(about))
+            }),
+          )
         },
         invalidate(sessionID: string, ref?: LocationRef) {
+          listing.delete(`form:${sessionID}`)
           sync.invalidate(
             `session.form:${sessionID}:${sessionID === "global" ? locationKey(ref ?? defaultLocation()) : ""}`,
           )
         },
         /** {@link sync} for many chats (not `global`), in one request, as `permission.syncMany`. */
         syncMany(sessionIDs: ReadonlyArray<string>) {
-          const apply = (members: ReadonlyArray<string>, forms: ReadonlyArray<FormInfo>, started: number) =>
-            batch(() => {
-              for (const sessionID of members) {
-                if ((deletedAt.get(sessionID) ?? 0) > started || sync.has(`session.form:${sessionID}:`)) continue
-                setStore(
-                  "session",
-                  "form",
-                  sessionID,
-                  forms.filter((form) => form.sessionID === sessionID),
-                )
-                sync.complete(`session.form:${sessionID}:`)
-              }
-            })
-          return syncAcross(
+          return syncAcross<FormInfo>(
             "form",
             sessionIDs.filter((sessionID) => !sync.has(`session.form:${sessionID}:`)),
             (sessionID) => result.session.form.sync(sessionID),
-            async (members) => {
-              const started = deletionEpoch
-              apply(members, await api().experimental.form.list(), started)
-            },
-            async (location, members) => {
-              const started = deletionEpoch
-              apply(members, (await api().form.list({ location: locationQuery(location) })).data, started)
-            },
+            (sessionID, forms) => setStore("session", "form", sessionID, forms),
+            () => api().experimental.form.list(),
+            async (location) => (await api().form.list({ location: locationQuery(location) })).data,
           )
         },
         reply(input: SessionFormReplyInput, ref?: LocationRef) {
@@ -2985,15 +3040,14 @@ export function createData(config: CreateDataInput) {
 
   createEffect(() => {
     if (config.connection?.status() === "connected") return
+    listing.clear()
     sync.invalidate()
   })
 
   onCleanup(
     config.event.listen(({ details }) => {
+      reads.keep(details)
       if (!Reread.ofSession(details)) return handleEvent(details)
-      // A copy: the store takes over what an event holds, and laying the read over it changes that in place.
-      if (sync.pending(`session.message:${details.data.sessionID}`))
-        whileReading.get(details.data.sessionID)?.push(structuredClone(details))
       const held = lastRead.get(details.data.sessionID)
       const does = held ? Reread.late(details, held) : "all"
       if (does === "nothing") return

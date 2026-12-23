@@ -1929,6 +1929,148 @@ test("a newest page too far ahead of the loaded history replaces it, and the old
   }
 })
 
+// openforge (workspace task 9y963kyfz8c7): the older messages are asked for before the revert and arrive after it.
+test.each([
+  { name: "inside them", to: "msg_015", left: notes(1, 14), all: false },
+  { name: "before them", to: "msg_003", left: notes(1, 2), all: true },
+  { name: "after them", to: "msg_030", left: notes(1, 29), all: false },
+])("older messages that a revert took away while they were read stay away: $name", async (item) => {
+  const older = Promise.withResolvers<void>()
+  const setup = transcript(notes(1, 40))
+  try {
+    await setup.data.session.message.sync("ses_refresh")
+    setup.server.hold = (request) => (request.includes("cursor=") ? older.promise : undefined)
+    const paging = setup.data.session.message.loadMore("ses_refresh", { all: item.all })
+    await wait(() => setup.server.requests.length === 2)
+    setup.emit({
+      ...durable(41),
+      type: "session.revert.committed",
+      data: { sessionID: "ses_refresh", to: item.to },
+    } as OpenCodeEvent)
+    // What is sent after the revert is no part of it.
+    setup.emit({
+      ...durable(42),
+      type: "session.synthetic",
+      data: { sessionID: "ses_refresh", text: "Later" },
+    } as OpenCodeEvent)
+    const later = setup.ids().at(-1)!
+    older.resolve()
+    await paging
+    expect(setup.ids()).toEqual([...item.left.map((message) => message.id), later])
+  } finally {
+    older.resolve()
+    setup.dispose()
+  }
+})
+
+test.each([undefined, 40, 50])(
+  "a command that ends while its older page is read isn't shown running, page at %p",
+  async (seq) => {
+    const older = Promise.withResolvers<void>()
+    const shell = { id: "sh_1", command: "sleep 1", cwd: "/project", status: "running", time: { started: 1 } }
+    const running = {
+      id: "msg_010",
+      type: "shell",
+      shellID: "sh_1",
+      command: "sleep 1",
+      status: "running",
+      time: { created: 10 },
+    } as unknown as SessionMessageInfo
+    const ended = { ...running, status: "exited", exit: 0, time: { created: 10, completed: 60 } }
+    const setup = transcript([...notes(1, 9), running, ...notes(11, 40)])
+    try {
+      await setup.data.session.message.sync("ses_refresh")
+      setup.server.seq = seq
+      // The page at 50 holds the end already.
+      if (seq === 50) setup.server.messages = [...notes(1, 9), ended as SessionMessageInfo, ...notes(11, 40)]
+      setup.server.hold = () => older.promise
+      const paging = setup.data.session.message.loadMore("ses_refresh")
+      await wait(() => setup.server.requests.length === 2)
+      setup.emit({
+        ...durable(45),
+        created: 60,
+        type: "session.shell.ended",
+        data: {
+          sessionID: "ses_refresh",
+          shell: { ...shell, status: "exited", exit: 0 },
+          output: { output: "", cursor: 0, size: 0, truncated: false },
+        },
+      } as unknown as OpenCodeEvent)
+      older.resolve()
+      await paging
+      expect(setup.data.session.message.get("ses_refresh", "msg_010")).toMatchObject({
+        status: "exited",
+        exit: 0,
+        time: { completed: 60 },
+      })
+    } finally {
+      older.resolve()
+      setup.dispose()
+    }
+  },
+)
+
+// openforge (workspace task 9y963kyfz8c7): what waits on the person is read when a chat is opened. The answer is as old
+// as its question: a request asked meanwhile must not vanish with it, nor one that has ended come back.
+for (const read of ["alone", "with its tree", "by location"] as const)
+  for (const kind of ["permission", "form"] as const) {
+    const ends =
+      kind === "permission"
+        ? (["permission.replied", "permission.cancelled"] as const)
+        : (["form.replied", "form.cancelled"] as const)
+
+    test(`a ${kind} asked while a chat's are read ${read} stays`, async () => {
+      using setup = requests(kind, read)
+      const reading = await setup.read([setup.request("old")])
+      setup.ask("new")
+      expect(setup.ids()).toEqual(["new"])
+      reading.answer()
+      await reading.done
+      expect(setup.ids()).toEqual(["old", "new"])
+      // The answer can hold it already, and its event can come after the answer.
+      setup.ask("old")
+      expect(setup.ids()).toEqual(["old", "new"])
+      setup.end(ends[0], "new")
+      expect(setup.ids()).toEqual(["old"])
+    })
+
+    test.each(ends)(`a ${kind} that ends (%s) while a chat's are read ${read} doesn't come back`, async (end) => {
+      using setup = requests(kind, read)
+      setup.ask("known")
+      const reading = await setup.read([setup.request("known"), setup.request("unseen"), setup.request("open")])
+      setup.end(end, "known")
+      setup.end(end, "unseen")
+      setup.ask("brief")
+      setup.end(end, "brief")
+      reading.answer()
+      await reading.done
+      expect(setup.ids()).toEqual(["open"])
+    })
+
+    test(`a ${kind} asked while the connection was away shows, though a read ${read} from before it answers late`, async () => {
+      using setup = requests(kind, read)
+      const before = await setup.read([])
+      setup.stale()
+      const after = setup.read([setup.request("missed")])
+      before.answer()
+      const reading = await after
+      reading.answer()
+      await reading.done
+      await before.done
+      expect(setup.ids()).toEqual(["missed"])
+    })
+  }
+
+test("a form of a location asked or answered while they are read stays or goes, whichever the location", async () => {
+  using setup = requests("form", "global")
+  const reading = await setup.read([setup.request("answered"), setup.request("open")])
+  setup.ask("asked")
+  setup.end("form.replied", "answered")
+  reading.answer()
+  await reading.done
+  expect(setup.ids()).toEqual(["open", "asked"])
+})
+
 test("a kept message that was still running is read again", async () => {
   const tool = (state: object): SessionMessageInfo =>
     ({
@@ -2297,6 +2439,7 @@ function transcript(messages: SessionMessageInfo[]) {
   const server: {
     messages: SessionMessageInfo[]
     requests: string[]
+    seq?: number
     hold?: (request: string) => Promise<void> | undefined
   } = { messages, requests: [] }
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
@@ -2315,7 +2458,8 @@ function transcript(messages: SessionMessageInfo[]) {
       const cursor = url.searchParams.get("cursor")
       const end = cursor ? server.messages.findIndex((message) => message.id === cursor) : server.messages.length
       const page = server.messages.slice(Math.max(0, end - Number(url.searchParams.get("limit"))), end).toReversed()
-      return Response.json({ data: page, cursor: page.length > 0 ? { next: page.at(-1)?.id } : {} })
+      const { seq } = server
+      return Response.json({ data: page, cursor: page.length > 0 ? { next: page.at(-1)?.id } : {}, seq })
     },
   })
   return createRoot((dispose) => {
@@ -2338,6 +2482,83 @@ function transcript(messages: SessionMessageInfo[]) {
       dispose,
     }
   })
+}
+
+const durable = (seq: number) => ({
+  id: `evt_${seq}`,
+  created: seq,
+  durable: { aggregateID: "ses_refresh", seq, version: 1 },
+})
+
+/** One chat's permissions or forms, or a location's forms, over a service that answers each read when the test says. */
+function requests(kind: "permission" | "form", read: "alone" | "with its tree" | "by location" | "global") {
+  const sessionID = read === "global" ? "global" : "ses_refresh"
+  const location = { directory: "/project" }
+  const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+  const held: ((list: unknown[]) => void)[] = []
+  const lists = [
+    `/api/session/ses_refresh/${kind}`,
+    "/api/experimental/permission/request",
+    "/api/experimental/form",
+    "/api/permission/request",
+    "/api/form",
+  ]
+  const api = OpenCode.make({
+    baseUrl: "http://opencode.local",
+    fetch: async (input, init) => {
+      const { pathname } = new URL((input instanceof Request ? input : new Request(input, init)).url)
+      if (pathname === "/api/session/ses_refresh") return Response.json({ data: session(0) })
+      if (!lists.includes(pathname) || (read === "by location" && pathname.startsWith("/api/experimental/")))
+        return new Response(null, { status: 404 })
+      const list = Promise.withResolvers<unknown[]>()
+      held.push(list.resolve)
+      return Response.json({ location, data: await list.promise })
+    },
+  })
+  const root = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: "/project",
+      event: {
+        on: () => () => {},
+        listen(handler) {
+          listeners.add(handler)
+          return () => listeners.delete(handler)
+        },
+      },
+    }),
+    dispose,
+  }))
+  const emit = (type: string, data: object) => {
+    const details = { id: `evt_${type}`, created: 1, type, location, data } as unknown as OpenCodeEvent
+    listeners.forEach((listener) => listener({ name: details.type, details }))
+  }
+  const request = (id: string) =>
+    kind === "permission"
+      ? { id, sessionID, action: "shell", resources: ["x"] }
+      : { id, sessionID, title: "Pick one", fields: [{ key: "q", type: "string" }] }
+  const list = () => root.data.session[kind].list(sessionID, location)
+  return {
+    request,
+    /** What a lost connection does to all that was read or is being read. */
+    stale: () => root.data.session[kind].invalidate(sessionID),
+    ids: () => (list() ?? []).map((item) => item.id),
+    ask: (id: string) =>
+      kind === "permission" ? emit("permission.asked", request(id)) : emit("form.created", { form: request(id) }),
+    end: (type: string, id: string) => emit(type, { sessionID, id, requestID: id }),
+    /** Begins a read, which `answer` gives the list as it was when the service took the question. */
+    async read(answer: unknown[]) {
+      if (read === "by location") await root.data.session.sync(sessionID)
+      const nth = held.length
+      const done =
+        read === "alone" || read === "global"
+          ? root.data.session[kind].sync(sessionID, location)
+          : root.data.session[kind].syncMany([sessionID])
+      await wait(() => held.length > nth)
+      return { done, answer: () => held[nth]!(answer) }
+    },
+    [Symbol.dispose]: root.dispose,
+  }
 }
 
 async function wait(check: () => boolean) {

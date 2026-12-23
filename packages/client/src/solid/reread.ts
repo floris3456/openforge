@@ -8,7 +8,65 @@ import type { OpenCodeEvent, SessionMessageAssistant, SessionMessageInfo } from 
 // back. Until the answer is here, events change what the screen has, and the answer is older than the last of them. So the
 // events of that time are kept and those the answer doesn't hold are applied to it, as `data.ts` applies any event.
 
+// What waits on the person (workspace task 9y963kyfz8c7) is read the same way. Its events have no number and need none:
+// a request asked is there until its end is told, and one that ended never comes back.
+
 type SessionEvent = Extract<OpenCodeEvent, { type: `session.${string}` }>
+
+/** What an event changes, named as its read is; undefined for what no read keeps events for. */
+function subject(event: OpenCodeEvent) {
+  if (ofSession(event)) return `session.message:${event.data.sessionID}`
+  switch (event.type) {
+    case "permission.asked":
+    case "permission.replied":
+    case "permission.cancelled":
+      return `session.permission:${event.data.sessionID}`
+    case "form.created":
+      return `session.form:${event.data.form.sessionID}`
+    case "form.replied":
+    case "form.cancelled":
+      return `session.form:${event.data.sessionID}`
+  }
+}
+
+/** What came during a read of one or more subjects: each one's events, in their order. */
+type Meanwhile = (key: string) => readonly OpenCodeEvent[]
+
+/** Keeps the events that come while something is read, for each of the reads that run. */
+export function keeper() {
+  const reads = new Map<string, Set<OpenCodeEvent[]>>()
+  return {
+    async during<T>(keys: readonly string[], read: (meanwhile: Meanwhile) => Promise<T>) {
+      const kept = new Map(keys.map((key) => [key, [] as OpenCodeEvent[]]))
+      kept.forEach((events, key) => reads.set(key, (reads.get(key) ?? new Set()).add(events)))
+      try {
+        return await read((key) => kept.get(key) ?? [])
+      } finally {
+        kept.forEach((events, key) => {
+          const all = reads.get(key)
+          all?.delete(events)
+          if (all?.size === 0) reads.delete(key)
+        })
+      }
+    },
+    keep(event: OpenCodeEvent) {
+      if (reads.size === 0) return
+      const key = subject(event)
+      if (key === undefined) return
+      // A copy: the store takes over what an event holds, and laying the read over it changes that in place.
+      reads.get(key)?.forEach((events) => events.push(structuredClone(event)))
+    },
+  }
+}
+
+/** The older messages just read, without those that a revert took away meanwhile. */
+export function withoutReverted(messages: readonly SessionMessageInfo[], events: readonly OpenCodeEvent[]) {
+  return events.reduce((left, event) => {
+    if (event.type !== "session.revert.committed") return left
+    const position = left.findIndex((message) => message.id >= event.data.to)
+    return position === -1 ? left : left.slice(0, position)
+  }, messages)
+}
 
 /**
  * What each event does to a chat's messages: puts a new one at their end, changes one that is there, or neither. An event

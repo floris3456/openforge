@@ -34002,6 +34002,9 @@
           "by": {
             "type": "string"
           },
+          "notice": {
+            "type": "string"
+          },
           "comment": {
             "type": "string"
           },

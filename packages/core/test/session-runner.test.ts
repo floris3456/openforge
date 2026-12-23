@@ -44,6 +44,7 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionCompaction } from "@opencode/core/session/compaction"
 import { SessionSender } from "@opencode/core/session/sender"
 import { SessionInbox } from "@opencode/core/session/inbox"
+import { SessionKept } from "@opencode/core/session/kept-history"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { Money } from "@opencode/schema/money"
@@ -1438,6 +1439,26 @@ describe("SessionRunnerLLM", () => {
       },
     )
   }
+
+  // openforge (workspace task 22prhtnc2hy0): what is kept, and that it is right, is tried in session-kept-history.test.ts.
+  scenario("keeps the chat's history from step to step, and no longer than its turn", function* (s) {
+    yield* s.admit("Use echo twice")
+    const held: number[] = []
+    const hooks = yield* PluginHooks.Service
+    yield* hooks.register("session", "context", () => Effect.sync(() => held.push(SessionKept.held(s.db).chats)))
+    yield* s.llm.push(
+      TestLLM.toolCall("call-first", "echo", { text: "first" }),
+      TestLLM.toolCall("call-second", "echo", { text: "second" }),
+      TestLLM.text("Done", "text-done"),
+    )
+    const windows = SessionKept.checked.windows
+    yield* s.resume
+    expect(held).toEqual([1, 1, 1])
+    // Each step after the first took its history from what is kept, held against a full read (`test/isolation.ts`).
+    expect(SessionKept.checked.windows - windows).toBe(2)
+    expect(JSON.stringify(s.requests.at(-1)?.messages)).toContain("call-second")
+    expect(SessionKept.held(s.db)).toEqual({ chats: 0, chars: 0 })
+  })
 
   scenario("runs the session idle hook only once the session would go idle", function* (s) {
     const hooks = yield* PluginHooks.Service

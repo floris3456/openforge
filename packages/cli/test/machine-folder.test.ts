@@ -3,6 +3,7 @@ import { WorkerRecord } from "@opencode/server/worker-record"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { pidIn } from "../../core/test/fixture/pid-file"
 import { OPENCODE_VERSION } from "../src/version"
 import { isolatedEnv, stopLeftovers } from "./fixture/environment"
 
@@ -342,7 +343,7 @@ machineTest(
 /** Ends every worker of the stand-in machine and waits until they are gone: how many there were. */
 async function endWorkers(sockets: string) {
   const names = (await fs.readdir(sockets).catch(() => [])).filter((name) => name.endsWith(".pid"))
-  const pids = await Promise.all(names.map(async (name) => Number(await fs.readFile(path.join(sockets, name), "utf8"))))
+  const pids = await Promise.all(names.map((name) => pidIn(path.join(sockets, name))))
   for (const pid of pids) process.kill(pid, "SIGTERM")
   const deadline = Date.now() + 20_000
   while (pids.some(running)) {

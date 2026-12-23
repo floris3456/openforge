@@ -5,6 +5,7 @@ import { MachineCommand } from "@opencode/core/machine/command"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import type { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer } from "effect"
+import { pidIn } from "./pid-file"
 
 // A machine for tests: a container this test starts, reached by `docker exec`, as the spec's tests ask. It runs
 // openforge's worker from this checkout (mounted read-only, with the Bun running the tests), which the service brings
@@ -148,7 +149,7 @@ export const stopDaemons = (sockets: string) =>
     const names = await fs.readdir(sockets).catch(() => [])
     for (const name of names.filter((name) => name.endsWith(".pid"))) {
       try {
-        process.kill(Number(await fs.readFile(path.join(sockets, name), "utf8")), "SIGTERM")
+        process.kill(await pidIn(path.join(sockets, name)), "SIGTERM")
       } catch {}
     }
   })

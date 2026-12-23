@@ -125,3 +125,37 @@ test("CLI refuses to overwrite an invalid service.json on serve --service while 
   expect(await Bun.file(registration).exists()).toBe(false)
   expect(await Bun.file(file).text()).toBe(raw)
 })
+
+// Only Linux tells a process that started after the registration was written.
+test.skipIf(process.platform !== "linux")(
+  "service stop and restart leave a registered PID that is another process's by now alone, and say what to do",
+  async () => {
+    await using root = await tmpdir()
+    const registration = path.join(root.path, "state", "openforge", ServiceConfig.filename())
+    await fs.mkdir(path.dirname(registration), { recursive: true })
+    const other = Bun.spawn(["sleep", "600"])
+    try {
+      const text = JSON.stringify({ id: "ended", url: "http://127.0.0.1:1", pid: other.pid })
+      await fs.writeFile(registration, text)
+      const past = new Date(Date.now() - 3_600_000)
+      await fs.utimes(registration, past, past)
+
+      for (const command of ["stop", "restart"]) {
+        const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), "service", command], {
+          env: isolatedEnv(root.path),
+          stdout: "ignore",
+          stderr: "pipe",
+        })
+        expect(await new Response(child.stderr).text()).toContain(
+          `Process ${other.pid} is not the openforge server registered in ${registration}, so it was not stopped. Remove that file if the server is gone.`,
+        )
+        expect(await child.exited).toBe(1)
+        expect(await Bun.file(registration).text()).toBe(text)
+      }
+      expect([other.exitCode, other.signalCode]).toEqual([null, null])
+    } finally {
+      other.kill("SIGKILL")
+      await other.exited
+    }
+  },
+)

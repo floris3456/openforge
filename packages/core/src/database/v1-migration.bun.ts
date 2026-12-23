@@ -3,6 +3,7 @@ export * as V1Migration from "./v1-migration.bun.js"
 import { Cause, Effect, Fiber, Layer, Option, Schema, Semaphore } from "effect"
 import { Database } from "./database.js"
 import { storedAbsolutePath } from "./path.js"
+import { SessionKept } from "../session/kept-history.js"
 import { SessionMessageTable, SessionTable } from "../session/sql.js"
 import { SessionV1 } from "@opencode/schema/session-v1"
 import { SessionMessage } from "../session/message.js"
@@ -731,7 +732,7 @@ export function run(
                 .run()
             }),
           )
-          .pipe(Effect.orDie)
+          .pipe(Effect.orDie, (copy) => SessionKept.unrecorded(db, copy))
         if (owner && !projects.has(owner.project.id)) projects.set(owner.project.id, owner.project.canonical)
         if (runtimeState.status === "running")
           runtimeState = {
@@ -924,7 +925,7 @@ function importNextDatabase(
                 .run()
             }),
           )
-          .pipe(Effect.orDie)
+          .pipe(Effect.orDie, (copy) => SessionKept.unrecorded(db, copy))
         onProgress(index + 1)
         yield* Effect.yieldNow
       }

@@ -44,3 +44,16 @@ if (!process.env.OPENCODE_TEST_HOME || process.env.HOME !== process.env.OPENCODE
     } catch {}
   })
 }
+
+// openforge (workspace task 22prhtnc2hy0): a chat whose kept history wasn't the database's fails the test it ran in, also
+// where the test expects its turn to fail.
+if (process.env.NODE_ENV === "test") {
+  const { afterEach } = await import("bun:test")
+  afterEach(() => {
+    const checked = (globalThis as Record<symbol, unknown>)[Symbol.for("@openforge/SessionKept/checked")] as
+      | { differed: string[] }
+      | undefined
+    const differed = checked?.differed.splice(0) ?? []
+    if (differed.length > 0) throw new Error(`The history kept for ${differed.join(", ")} wasn't the database's`)
+  })
+}

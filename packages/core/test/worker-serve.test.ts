@@ -4,6 +4,7 @@ import fs from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { pidIn } from "./fixture/pid-file"
 import { MachineExtension } from "../src/machine/extension"
 import { createStdioFrameDecoder, encodeStdioFrame } from "../src/machine/worker-client"
 import { type Hello, ProcessID } from "../src/machine/wire"
@@ -864,10 +865,7 @@ describe("worker over its socket", () => {
     for (const service of ["service-a", "service-b"]) {
       const files = WorkerPaths.files("local", service)
       const socket = path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.socket))
-      process.kill(
-        Number(await fs.readFile(path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.pid)), "utf8")),
-        "SIGTERM",
-      )
+      process.kill(await pidIn(path.join(env.OPENFORGE_WORKER_DIR, path.basename(files.pid))), "SIGTERM")
       const deadline = Date.now() + 10_000
       while (Date.now() < deadline && (await fs.exists(socket))) await Bun.sleep(20)
       expect(await fs.exists(socket)).toBe(false)

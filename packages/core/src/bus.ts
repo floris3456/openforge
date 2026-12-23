@@ -11,6 +11,7 @@ import { EventCall } from "./event/store-call.js"
 import { StoredCommit } from "./event/stored-commit.js"
 import type { Location } from "@opencode/schema/location"
 import { KeyedMutex } from "./effect/keyed-mutex.js"
+import { SessionKept } from "./session/kept-history.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { isSqlError } from "effect/sql/SqlError"
 import { Durable } from "@opencode/schema/durable-event-manifest"
@@ -383,6 +384,7 @@ export function configured(options?: Options) {
                     )
                     .pipe(Effect.catchIf(isSqlError, Effect.die)))
                 if (committed) {
+                  yield* SessionKept.note(db, committed.aggregateID, committed.seq, committed.event)
                   committed.route()
                   yield* Effect.forEach(
                     pubsub.durable.get(committed.aggregateID) ?? [],
@@ -600,6 +602,8 @@ export function configured(options?: Options) {
                       { behavior: "immediate" },
                     )
                     .pipe(Effect.catchIf(isSqlError, Effect.die))
+                  for (const event of committed.events)
+                    yield* SessionKept.note(db, aggregateID, event.durable.seq, event as Event.Payload)
                   committed.route()
                   yield* Effect.forEach(
                     pubsub.durable.get(aggregateID) ?? [],

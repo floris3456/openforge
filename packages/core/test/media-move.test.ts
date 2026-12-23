@@ -309,12 +309,12 @@ describe("MediaMove", () => {
         yield* seed()
         const before = yield* reads
 
-        expect(yield* MediaMove.run(db, folder, MediaGate.here(Effect.void))).toEqual({ blobs: 2, rows: 4 })
+        expect(yield* MediaMove.run(db, folder, MediaGate.here(db, Effect.void))).toEqual({ blobs: 2, rows: 4 })
 
         yield* expectMoved(folder)
         expect(yield* reads).toEqual(before)
         // Nothing is left to move.
-        expect(yield* MediaMove.run(db, folder, MediaGate.here(Effect.void))).toEqual({ blobs: 0, rows: 0 })
+        expect(yield* MediaMove.run(db, folder, MediaGate.here(db, Effect.void))).toEqual({ blobs: 0, rows: 0 })
       }),
     ),
   )
@@ -338,11 +338,11 @@ describe("MediaMove", () => {
         const stopAt = (n: number) => Effect.suspend(() => (++calls.count === n ? Effect.interrupt : Effect.void))
         for (const n of [2, 4]) {
           calls.count = 0
-          const stopped = yield* MediaMove.run(db, folder, MediaGate.here(stopAt(n))).pipe(Effect.exit)
+          const stopped = yield* MediaMove.run(db, folder, MediaGate.here(db, stopAt(n))).pipe(Effect.exit)
           expect(Exit.hasInterrupts(stopped)).toBe(true)
           expect(yield* reads).toEqual(before)
         }
-        yield* MediaMove.run(db, folder, MediaGate.here(Effect.void))
+        yield* MediaMove.run(db, folder, MediaGate.here(db, Effect.void))
 
         yield* expectMoved(folder)
         expect(yield* reads).toEqual(before)
@@ -376,7 +376,7 @@ describe("MediaMove", () => {
         const before = yield* copy("before.db")
         expect(before.pictures).toBe(moved.length)
 
-        yield* MediaMove.run(db, folder, MediaGate.here(Effect.void))
+        yield* MediaMove.run(db, folder, MediaGate.here(db, Effect.void))
 
         const after = yield* copy("after.db")
         expect(after.pictures).toBe(0)
@@ -414,7 +414,7 @@ describe("what the model is sent", () => {
         const before = yield* body
         for (const data of [fitted, person, part]) expect(before).toContain(data.toString("base64"))
 
-        yield* MediaMove.run(db, folder, MediaGate.here(Effect.void))
+        yield* MediaMove.run(db, folder, MediaGate.here(db, Effect.void))
 
         expect(yield* body).toBe(before)
       }),
@@ -428,7 +428,7 @@ describe("what the model is sent", () => {
         const now = Date.now()
         yield* seed(now - 31 * DAY)
 
-        yield* MediaExpiry.run(db, folder, now, MediaGate.here(Effect.void))
+        yield* MediaExpiry.run(db, folder, now, MediaGate.here(db, Effect.void))
 
         const sent = yield* body
         for (const data of [fitted, person, part, ...originals]) expect(sent).not.toContain(data.toString("base64"))

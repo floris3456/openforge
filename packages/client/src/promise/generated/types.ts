@@ -3026,6 +3026,7 @@ export type PacerReviewRound = {
   round: number
   opened: number
   by?: string
+  notice?: string
   comment?: string
   verdict?: "pass" | "deny"
   closed?: { why?: string; task?: string; round?: number }

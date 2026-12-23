@@ -8,6 +8,7 @@ import { DatabaseBatch } from "../database/batch.js"
 import { Checkpoints } from "../database/checkpoints.js"
 import { Database } from "../database/database.js"
 import { KV } from "../kv.js"
+import { SessionKept } from "../session/kept-history.js"
 import { BlobTable } from "../session/sql.js"
 import { MediaExpiry } from "./expiry.js"
 import { MediaFiles } from "./files.js"
@@ -52,14 +53,17 @@ const layer = Layer.effect(
     // A round's work on the rows (task ze433w6fask0): on a worker thread over a connection of its own, so that it
     // never holds the service's thread; here when the database is no file or the worker can't start.
     const here: MediaWorker.Handle = {
-      expire: (now) => MediaExpiry.run(db, folder, now, MediaGate.here(between)),
-      move: () => (folder ? MediaMove.run(db, folder, MediaGate.here(between)) : Effect.succeed({ blobs: 0, rows: 0 })),
+      expire: (now) => MediaExpiry.run(db, folder, now, MediaGate.here(db, between)),
+      move: () =>
+        folder ? MediaMove.run(db, folder, MediaGate.here(db, between)) : Effect.succeed({ blobs: 0, rows: 0 }),
     }
     const rows = Effect.gen(function* () {
       if (!folder || !database) return here
       // Its writes hold the service's connection, the way a transaction of the service's holds it, and it makes the
       // checkpoints the service's connection would, off the service's thread, until the round ends.
-      return yield* MediaWorker.open({ database, folder }, db.$client.reserve).pipe(
+      // They have no event either, so what chats at work keep of their history goes first.
+      const hold = SessionKept.holdUnrecorded(db).pipe(Effect.andThen(db.$client.reserve))
+      return yield* MediaWorker.open({ database, folder }, hold).pipe(
         Effect.tap(() => Checkpoints.handOver(db)),
         Effect.catch((error) =>
           Effect.logWarning("the media keeper works on the service's thread: its worker didn't start", {

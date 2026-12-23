@@ -611,7 +611,7 @@ const harness = Effect.fnUntraced(function* (options: { readonly project?: boole
       scripts.set(worker, () =>
         Deferred.await(done).pipe(Effect.andThen(first), Effect.andThen(say(worker, answer(last)))),
       )
-      const row = yield* database.db.select().from(SessionTable).where(eq(SessionTable.id, worker)).get()
+      const row = yield* database.db.select().from(SessionTable).where(eq(SessionTable.id, worker)).get().pipe(Effect.orDie)
       yield* SubagentJob.start(jobs, execution, {
         kind: "subagent",
         parentSessionID: row?.parent_id ?? worker,

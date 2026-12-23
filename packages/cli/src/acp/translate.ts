@@ -119,7 +119,7 @@ export function fold(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): 
     }
   }
   const settledID =
-    event.type === "permission.replied"
+    event.type === "permission.replied" || event.type === "permission.cancelled"
       ? event.data.requestID
       : event.type === "form.replied" || event.type === "form.cancelled"
         ? event.data.id

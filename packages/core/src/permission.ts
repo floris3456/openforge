@@ -392,8 +392,14 @@ const layer = Layer.effect(
                 Effect.gen(function* () {
                   // A stop keeps the request, and any answer, for the next process.
                   if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && continuity.stopping()) return
-                  pending.delete(item.request.id)
+                  // openforge (workspace task 9y963kyfz8c7): still here when its wait ends means nobody answered it.
+                  const unanswered = pending.delete(item.request.id) && !closed
                   if (item.durable) yield* continuity.requests.remove(item.request.id)
+                  if (unanswered)
+                    yield* bus.publish(Permission.Event.Cancelled, {
+                      sessionID: item.request.sessionID,
+                      requestID: item.request.id,
+                    })
                 }),
               ),
             )
@@ -419,12 +425,23 @@ const layer = Layer.effect(
     })
 
     // The answer is stored before it reaches the tool, so a stop in between still delivers it to the rerun.
+    // openforge (workspace task 9y963kyfz8c7): no longer listed once its end is told, or a client that reads the list
+    // then would show it again, and nothing would take it away.
     const answer = (item: Pending, reply: typeof StoredReply.Type) =>
       Effect.gen(function* () {
-        if (item.durable) yield* continuity.requests.reply(item.request.id, reply)
-        yield* settle(item.deferred, reply)
+        const { id, sessionID } = item.request
+        pending.delete(id)
         remember(item.request)
-        pending.delete(item.request.id)
+        yield* bus.publish(Permission.Event.Replied, { sessionID, requestID: id, reply: reply.reply }).pipe(
+          Effect.andThen(item.durable ? continuity.requests.reply(id, reply) : Effect.void),
+          Effect.onError(() =>
+            Effect.sync(() => {
+              replied.delete(id)
+              pending.set(id, item)
+            }),
+          ),
+        )
+        yield* settle(item.deferred, reply)
       })
 
     // A request asked before a restart whose tool has not run again yet: the answer waits for the rerun.
@@ -469,11 +486,6 @@ const layer = Layer.effect(
             return yield* new NotFoundError({ requestID: input.requestID })
           // A client that resends an answer it already gave gets the same success.
           if (!existing) return
-          yield* bus.publish(Permission.Event.Replied, {
-            sessionID: existing.request.sessionID,
-            requestID: existing.request.id,
-            reply: input.reply,
-          })
 
           if (input.reply === "reject") {
             const stored = { reply: "reject" as const, ...(input.message ? { message: input.message } : {}) }
@@ -481,11 +493,6 @@ const layer = Layer.effect(
             for (const item of Array.from(pending.values())) {
               if (item.request.sessionID !== existing.request.sessionID) continue
               if (item.request.source?.messageID !== existing.request.source?.messageID) continue
-              yield* bus.publish(Permission.Event.Replied, {
-                sessionID: item.request.sessionID,
-                requestID: item.request.id,
-                reply: "reject",
-              })
               // Feedback applies to the whole batch, so parallel asks don't end the step.
               yield* answer(item, stored)
             }
@@ -507,11 +514,6 @@ const layer = Layer.effect(
               Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
             )
             if (result?.effect !== "allow") continue
-            yield* bus.publish(Permission.Event.Replied, {
-              sessionID: item.request.sessionID,
-              requestID: item.request.id,
-              reply: "always",
-            })
             yield* answer(item, { reply: "always" })
           }
         }),

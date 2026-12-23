@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Cause, Deferred, Effect, Fiber, Layer, Schema } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -846,6 +846,54 @@ describe("Permission", () => {
       const other = yield* ask("other", "msg_two")
       yield* service.reply({ requestID: first.id, reply: "reject" })
       expect((yield* service.list()).map((request) => request.id)).toEqual([other.id])
+    }),
+  )
+
+  // openforge (workspace task 9y963kyfz8c7): a client that shows the request learns of its end only from an event.
+  it.effect("says that a request ended unanswered with its turn, and only then", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const ends: unknown[] = []
+      const bus = yield* Bus.Service
+      const service = yield* Permission.Service
+      const unsubscribe = yield* bus.listen((event) =>
+        event.type === Permission.Event.Cancelled.type || event.type === Permission.Event.Replied.type
+          ? service.list().pipe(Effect.map((left) => void ends.push([event.type, event.data, left.length])))
+          : Effect.void,
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+
+      const interrupted = yield* waitForRequest()
+      yield* Fiber.interrupt(interrupted.fiber)
+      const { sessionID } = interrupted.request
+      expect(ends).toEqual([["permission.cancelled", { sessionID, requestID: interrupted.request.id }, 0]])
+
+      // An answer is told once, and by then no list has the request any more.
+      for (const reply of ["once", "always", "reject"] as const) {
+        ends.length = 0
+        const answered = yield* waitForRequest({ id: Permission.ID.create(`per_${reply}`), save: ["src/other/*"] })
+        yield* service.reply({ requestID: answered.request.id, reply })
+        yield* Fiber.await(answered.fiber)
+        expect(ends).toEqual([["permission.replied", { sessionID, requestID: answered.request.id, reply }, 0]])
+      }
+    }),
+  )
+
+  it.effect("keeps a request whose answer could not be told", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const bus = yield* Bus.Service
+      const asked = yield* waitForRequest()
+      const unsubscribe = yield* bus.listen((event) =>
+        event.type === Permission.Event.Replied.type ? Effect.die("reply listener failed") : Effect.void,
+      )
+      const reply = asked.service.reply({ requestID: asked.request.id, reply: "once" })
+      expect(Exit.isFailure(yield* Effect.exit(reply))).toBe(true)
+      expect(yield* asked.service.list()).toEqual([asked.request])
+      yield* unsubscribe
+      yield* reply
+      yield* Fiber.join(asked.fiber)
+      expect(yield* asked.service.list()).toEqual([])
     }),
   )
 

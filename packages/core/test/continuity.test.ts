@@ -533,6 +533,8 @@ describe("SessionContinuity", () => {
       yield* first.sessions.prompt({ sessionID: session.id, text: "deploy" })
       const before = yield* asked(first, session.id)
       yield* pausedAndStopped(first)
+      // It hasn't ended: the next process asks it again.
+      expect(first.events.of(Permission.Event.Cancelled)).toEqual([])
 
       const second = yield* start({ paused: true })
       yield* second.continuity.resume

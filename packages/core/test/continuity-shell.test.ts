@@ -33,6 +33,7 @@ import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionMessage } from "@opencode/core/session/message"
@@ -90,6 +91,7 @@ const plugins = makeLocationNode({
     Session.node,
     SessionOpenQuestions.node,
     Job.node,
+    SessionArrivals.node,
     Shell.node,
     ShellSelect.node,
     SessionContinuity.node,
@@ -137,7 +139,12 @@ type Host = Effect.Success<typeof machine>
  */
 const start = (
   host: Host,
-  options: { readonly paused?: boolean; readonly separate?: boolean; readonly version?: string } = {},
+  options: {
+    readonly paused?: boolean
+    readonly separate?: boolean
+    readonly version?: string
+    readonly flags?: string
+  } = {},
 ) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
@@ -158,7 +165,7 @@ const start = (
         PluginSupervisor.node.replace(plugins),
         offlineModels,
         fixedModel,
-      ]),
+      ]).pipe(Layer.provide(Layer.succeed(Flag.Overrides, options.flags))),
       scope,
     )
     const events = yield* record(Context.get(context, Bus.Service)).pipe(Scope.provide(scope))
@@ -262,6 +269,15 @@ const shellCalls = (generation: Generation, sessionID: Session.ID) =>
         ),
       ),
     )
+
+/** Resolves once the Session's execution has succeeded `count` times in this generation. */
+const succeededTimes = (generation: Generation, sessionID: Session.ID, count: number) =>
+  generation.events.waitFor(
+    SessionEvent.Execution.Succeeded,
+    () =>
+      generation.of(SessionEvent.Execution.Succeeded).filter((event) => event.data.sessionID === sessionID).length >=
+      count,
+  )
 
 const created = (generation: Generation) => generation.of(Shell.Event.Created).map((event) => event.data.info)
 
@@ -430,6 +446,84 @@ describe("a question while the chat's background command runs", () => {
         const after = (yield* llm.requests()).map((request) => JSON.stringify(request))
         expect(after).toHaveLength(4)
         expect(after[3]).toContain('The person answered your question \\"Continue?\\": Yes')
+      }),
+    { timeout: 30_000 },
+  )
+})
+
+// Messages reach busy agents (the workspace's spec docs/specs/messages-reach-busy-agents.md, section 3).
+describe("a message during a foreground command across a stop", () => {
+  it.live(
+    "one the first service left waiting moves the command in the next, which reports its end once",
+    () =>
+      Effect.gen(function* () {
+        const llm = yield* TestLLM.Test
+        const host = yield* machine
+        // As a release without the move, so the stop always comes before one.
+        const first = yield* start(host)
+        const chat = yield* setup(host, first)
+        yield* llm.push(
+          TestLLM.toolCall("call_shell", "shell", { command: `${chat.command.command}; exit 3` }),
+          TestLLM.text("heard it", "t1"),
+          TestLLM.text("read the end", "t2"),
+        )
+        yield* first.sessions.prompt({ sessionID: chat.session.id, text: "run it" })
+        yield* eventually(() => chat.command.runs() === 1, "the command's start")
+        yield* first.events.waitFor(Shell.Event.Created)
+        yield* first.sessions.prompt({ sessionID: chat.session.id, text: "hear me" })
+        expect(yield* first.continuity.pause()).toMatchObject({ paused: true })
+        yield* first.stop
+
+        const second = yield* start(host, { paused: true, version: "next", flags: "message_moves" })
+        yield* second.continuity.resume
+        yield* second.recovered
+        yield* succeeded(second.events, chat.session.id)
+        const heard = (yield* llm.requests()).map((request) => JSON.stringify(request))
+        expect(heard).toHaveLength(2)
+        expect(heard[1]).toContain("A message for you arrived while it ran")
+        expect(heard[1]).toContain("hear me")
+        expect(chat.command.runs()).toBe(1)
+
+        chat.command.release()
+        yield* succeededTimes(second, chat.session.id, 2)
+        const requests = (yield* llm.requests()).map((request) => JSON.stringify(request))
+        expect(requests).toHaveLength(3)
+        expect(requests[2]!.split("Exit code: 3")).toHaveLength(2)
+      }),
+    { timeout: 30_000 },
+  )
+
+  it.live(
+    "a command that moved before the stop is reported by the next service, with its own exit code",
+    () =>
+      Effect.gen(function* () {
+        const llm = yield* TestLLM.Test
+        const host = yield* machine
+        const first = yield* start(host, { flags: "message_moves" })
+        const chat = yield* setup(host, first)
+        yield* llm.push(
+          TestLLM.toolCall("call_shell", "shell", { command: `${chat.command.command}; exit 3` }),
+          TestLLM.text("heard it", "t1"),
+        )
+        yield* first.sessions.prompt({ sessionID: chat.session.id, text: "run it" })
+        yield* eventually(() => chat.command.runs() === 1, "the command's start")
+        yield* first.sessions.prompt({ sessionID: chat.session.id, text: "hear me" })
+        yield* succeeded(first.events, chat.session.id)
+        yield* first.stop
+
+        const second = yield* start(host, { flags: "message_moves" })
+        yield* second.recovered
+        chat.command.release()
+        yield* second.events.waitFor(
+          SessionEvent.InboxEnqueued,
+          (event) => event.data.item.type === "synthetic" && event.data.item.payload.metadata?.source === "shell",
+        )
+        const notices = second
+          .of(SessionEvent.InboxEnqueued)
+          .flatMap((event) => (event.data.item.type === "synthetic" ? [event.data.item.payload] : []))
+        expect(notices).toMatchObject([{ metadata: { source: "shell", state: "completed", exit: 3 } }])
+        expect(notices[0]!.text).toContain("done")
+        expect(chat.command.runs()).toBe(1)
       }),
     { timeout: 30_000 },
   )

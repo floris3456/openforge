@@ -33,6 +33,7 @@ import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
@@ -89,6 +90,7 @@ const plugins = makeLocationNode({
     Session.node,
     SessionOpenQuestions.node,
     Job.node,
+    SessionArrivals.node,
     SubagentJob.node,
     MemoryTask.node,
     MemoryHeld.node,

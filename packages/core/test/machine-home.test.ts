@@ -27,6 +27,7 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionInstructions } from "@opencode/core/session/instructions"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
@@ -85,6 +86,7 @@ const toolPlugins = makeLocationNode({
     Image.node,
     InstructionDiscovery.node,
     Job.node,
+    SessionArrivals.node,
     Location.node,
     Permission.node,
     PersistentPty.node,

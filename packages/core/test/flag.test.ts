@@ -30,7 +30,7 @@ const document = (experimental?: ConstructorParameters<typeof ConfigExperimental
     info: new Info(experimental === undefined ? {} : { experimental: new ConfigExperimental.Info(experimental) }),
   })
 
-// todo and free_models are opt-in only, so the build defaults and both wildcards leave them off.
+// todo, free_models and message_moves are opt-in only, so the build defaults and both wildcards leave them off.
 const every = (
   state: Flag.State,
   opencode_api: Flag.State = { enabled: false, source: "default" },
@@ -45,6 +45,7 @@ const every = (
   ),
   todo: { enabled: false, source: "default" },
   free_models: { enabled: false, source: "default" },
+  message_moves: { enabled: false, source: "default" },
   opencode_api,
 })
 
@@ -60,7 +61,7 @@ describe("Flag.resolve", () => {
     )
   })
 
-  test.each(["todo", "free_models"] as const)(
+  test.each(["todo", "free_models", "message_moves"] as const)(
     "%s is opt-in only: on only when named in OPENCODE_FLAGS or experimental.%s",
     (key) => {
       expect(Flag.resolve({ entries: [], channel: "dev", overrides: "all" })[key]).toEqual({

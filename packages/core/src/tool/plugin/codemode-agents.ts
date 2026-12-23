@@ -133,11 +133,9 @@ export const Plugin = {
       execution: Parameters<CodeModeAgents.Implementation["agent"]>[1],
     ): Effect.fn.Return<unknown, unknown> {
       const parent = yield* sessions.get(execution.sessionID)
-      const depth = yield* SubagentDepth.reached(parent, sessions, config, agents)
-      if (depth !== undefined)
-        return yield* fail(
-          `agent() cannot start agents this deep (limit ${depth}). Increase "experimental.subagent_depth" to allow nested agents.`,
-        )
+      const deep = yield* SubagentDepth.reached(parent, sessions, config, agents)
+      if (deep !== undefined)
+        return yield* fail(`agent() cannot start agents this deep (limit ${deep.limit}), as ${deep.reason}.`)
       const info = yield* agents.resolve(input.agent ?? DEFAULT_AGENT)
       // openforge: each refusal names the agents this caller may start, as the subagent tool's do.
       const offer = Effect.gen(function* () {

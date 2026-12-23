@@ -1,7 +1,7 @@
 /* oxlint-disable */
 import { EventLoop } from "@opencode/ai/route"
 import { StatementTime } from "../../statement-time.js"
-import { Effect } from "effect"
+import { Effect, Scheduler } from "effect"
 import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import type { EffectCacheShape } from "drizzle-orm/cache/core/cache-effect"
@@ -119,15 +119,17 @@ export class EffectSQLiteSession<TRelations extends AnyRelations> extends SQLite
 
   private execute(query: Query, params: unknown[], method: SQLiteExecuteMethod | "values") {
     const statement = this.client.unsafe(query.sql, params)
-    if (method === "values") return afterSlow(statement.values.pipe(Effect.withTracerEnabled(false)))
+    if (method === "values") return inOneGo(afterSlow(statement.values.pipe(Effect.withTracerEnabled(false))))
     if (method === "get")
-      return afterSlow(
-        statement.withoutTransform.pipe(
-          Effect.map((rows) => rows[0]),
-          Effect.withTracerEnabled(false),
+      return inOneGo(
+        afterSlow(
+          statement.withoutTransform.pipe(
+            Effect.map((rows) => rows[0]),
+            Effect.withTracerEnabled(false),
+          ),
         ),
       )
-    return afterSlow(statement.withoutTransform.pipe(Effect.withTracerEnabled(false)))
+    return inOneGo(afterSlow(statement.withoutTransform.pipe(Effect.withTracerEnabled(false))))
   }
 
   private isInTransaction() {
@@ -145,12 +147,18 @@ export class EffectSQLiteSession<TRelations extends AnyRelations> extends SQLite
     const body = Effect.suspend(() =>
       transaction(new EffectSQLiteTransaction(this.dialect, this, this.relations)),
     ).pipe(Effect.provideService(EventLoop.Holding, true))
+    // openforge (task 7vj4w2mryg37): nor does Effect put it aside after 2,048 operations (TRANSACTION_OPERATIONS).
     if (config?.behavior === undefined || managesTransactionsNatively(this.client)) {
-      return this.client.withTransaction(body)
+      return this.client
+        .withTransaction(body)
+        .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, TRANSACTION_OPERATIONS))
     }
     return this.client
       .withTransaction(Effect.provideService(body, BeginTransaction, undefined))
-      .pipe(Effect.provideService(BeginTransaction, `BEGIN ${config.behavior.toUpperCase()}`))
+      .pipe(
+        Effect.provideService(BeginTransaction, `BEGIN ${config.behavior.toUpperCase()}`),
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, TRANSACTION_OPERATIONS),
+      )
   }
 }
 
@@ -160,6 +168,33 @@ export class EffectSQLiteTransaction<TRelations extends AnyRelations> extends SQ
   TRelations
 > {
   static override readonly [entityKind]: string = "EffectSQLiteTransaction"
+}
+
+/**
+ * After how many operations in one go Effect puts a fiber aside inside a transaction. One begins with at most 2,048
+ * behind it, so one of up to 2,048 of its own runs through wherever it begins. Counted on 23 Dec 2026: the ordinary ones
+ * take 55 to 251, loading 5,000 messages for a step 1,084. Forking a chat of 5,000 messages takes 87,800, which without
+ * a limit held the main thread for 210 ms, so there is one.
+ */
+const TRANSACTION_OPERATIONS = 4_096
+
+/** More than the operations a statement takes from here until it gave the connection back: 23 to 27, counted 23 Dec 2026. */
+const STATEMENT_OPERATIONS = 128
+
+/**
+ * openforge (task 7vj4w2mryg37): Effect puts a fiber aside after 2,048 operations in one go. While it holds the one
+ * connection, every other chat then queues up for it, and that queue moves by one chat a turn of the event loop: each
+ * step on a busy service waited for all the others, and whether it did depended on how many operations a step happened to
+ * take before (0.0.161's load check: one more statement a step, tool turns 23 % slower). So a fiber that near its limit
+ * takes its turn before the statement, holding nothing. A transaction has a higher limit instead
+ * (TRANSACTION_OPERATIONS).
+ */
+function inOneGo<A, E, R>(statement: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+  return Effect.withFiber((fiber) =>
+    fiber.currentOpCount < fiber.cache.maxOpsBeforeYield - STATEMENT_OPERATIONS
+      ? statement
+      : Effect.andThen(Effect.yieldNow, statement),
+  )
 }
 
 /**

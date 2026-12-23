@@ -65,6 +65,39 @@ const execute = (snapshot: Tool.Snapshot, name: string) =>
     })
     .pipe(Effect.exit)
 
+// A reload is one batch, and a list it changes stays as it was for everyone outside it (`State.create`).
+it.live("a Promise plugin reads what its setup has just added, while others still read the list from before", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const agents = yield* Agent.Service
+    const seen: string[][] = []
+    const added = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    yield* plugins.activate([])
+    yield* agents.transform((editor) => editor.update(Agent.ID.make("known"), () => {}))
+    const names = (list: readonly { readonly id: string }[]) => list.map((agent) => agent.id)
+    const definition = PluginPromise.fromPromise({
+      id: "adds-agent",
+      async setup(context) {
+        await context.agent.transform((editor) => editor.update("added", () => {}))
+        seen.push(names((await context.agent.list()).data))
+        await new Promise((resolve) => setTimeout(resolve, 1))
+        seen.push(names((await context.agent.list()).data))
+        Effect.runSync(Deferred.succeed(added, undefined))
+        await Effect.runPromise(Deferred.await(release))
+      },
+    })
+    const reload = yield* plugins.activate([{ ...definition, revision: "1" }]).pipe(Effect.forkScoped)
+    yield* Deferred.await(added)
+    expect(seen).toEqual([expect.arrayContaining(["known", "added"]), expect.arrayContaining(["known", "added"])])
+    expect(names(yield* agents.list())).toContain("known")
+    expect(names(yield* agents.list())).not.toContain("added")
+    yield* Deferred.succeed(release, undefined)
+    yield* Fiber.join(reload)
+    expect(names(yield* agents.list())).toContain("added")
+  }),
+)
+
 it.live("Promise tool throws become tool failures", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service

@@ -875,3 +875,29 @@ test("add inherits the current session location when configured", async () => {
     await setup.destroy()
   }
 })
+
+// A chat whose agent is gone fails before it takes the message, which then waits for the next one (workspace task
+// 7pwdgarap303): its tab turned as if the chat was at work.
+test("a message left waiting by a failed run doesn't keep its tab busy, and the next one does", async () => {
+  const setup = await renderSessionTabs("background", { persisted: ["background"] })
+
+  try {
+    await wait(() => setup.tabs.tabs().some((tab) => tab.sessionID === "background"))
+    setup.emit(admitted("background", "msg_1"))
+    await wait(() => setup.tabs.status("background").busy)
+    await Bun.sleep(5)
+    setup.emit({
+      id: "evt_failed",
+      created: Date.now(),
+      type: "session.execution.failed",
+      durable: { aggregateID: "background", seq: 2, version: 1 },
+      data: { sessionID: "background", error: { type: "unknown", message: "Agent not found" } },
+    })
+    await wait(() => !setup.tabs.status("background").busy, "the tab to rest")
+    await Bun.sleep(5)
+    setup.emit(admitted("background", "msg_3"))
+    await wait(() => setup.tabs.status("background").busy, "the tab to work again")
+  } finally {
+    await setup.destroy()
+  }
+})

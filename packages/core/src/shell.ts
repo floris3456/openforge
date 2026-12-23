@@ -28,6 +28,7 @@ import { ShellRunner } from "./shell/runner.js"
 import { MachineShell } from "./machine/shell.js"
 import { MachinePlacePath } from "./machine/place-path.js"
 import { ShellAdmission } from "./shell/admission.js"
+import { CommandPath } from "./shell/command-path.js"
 import { ShellTools } from "./shell/tools.js"
 import { ShellWrap } from "./shell/wrap.js"
 
@@ -294,6 +295,37 @@ const layer = () =>
         })
       })
 
+      // openforge: what the config's `command_path` names, worked out once per change of the config, with a line in the log
+      // for each folder it leaves out.
+      let read: { readonly entries: unknown; readonly named: CommandPath.Named | undefined } | undefined
+      const toolFolders = Effect.fnUntraced(function* () {
+        const entries = yield* config.entries()
+        if (read?.entries === entries) return read.named
+        const found = CommandPath.named(entries, location)
+        const named = found?.folders.length ? found : undefined
+        read = { entries, named }
+        yield* Effect.forEach(found?.refused ?? [], (folder) =>
+          Effect.logWarning("command_path leaves out a folder: only one inside the project counts", { folder }),
+        )
+        return named
+      })
+
+      /**
+       * The project's folders for a command on `machine`: with the chat's project there, or in a copy of the project the
+       * chat has entered. In any other folder there, none.
+       */
+      const foldersOn = Effect.fnUntraced(function* (
+        machine: string,
+        named: CommandPath.Named,
+        sessionID: unknown,
+      ): Effect.fn.Return<CommandPath.Asked | undefined> {
+        if (location.machine === machine) return { base: named.base, folders: named.folders }
+        if (location.machine !== undefined || !Schema.is(SessionSchema.ID)(sessionID)) return undefined
+        const inside = (yield* sessions.get(sessionID))?.inside
+        if (inside?.machine !== machine || inside.project?.id !== location.project.id) return undefined
+        return { within: CommandPath.within(named.base), folders: named.folders }
+      })
+
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(
         input: CreateInput,
         before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
@@ -340,17 +372,30 @@ const layer = () =>
             : undefined
         const file = watched && (onMachine ? yield* machineShell.noteFile(target.id, id) : noteFile(id))
         const script = watched && file ? ShellPipe.wrap(invocation.command, watched.shell, file) : invocation.command
+        // openforge: the project's own tools, for an agent's commands alone; the process tools stay before them. A machine's
+        // worker does both for the commands it starts.
+        const tools = input.agent === undefined ? undefined : yield* toolFolders()
+        const folders =
+          tools && here && location.machine === undefined
+            ? CommandPath.resolve({ base: tools.base, folders: tools.folders, cwd: invocation.cwd })
+            : []
+        // A shell still picks a tool it can't read or run, so a sandbox that hides them gets the others alone.
+        const environment = (hidden: readonly string[]) => {
+          const own = CommandPath.first(
+            env,
+            folders.filter((folder) => !MachinePlacePath.inside(hidden, folder)),
+          )
+          return here && !MachinePlacePath.inside(hidden, toolsDir) ? withTools(own) : own
+        }
         const unwrapped: ShellWrap.Wrapped = {
           argv: [invocation.shell, ...ShellSelect.args(invocation.shell, script)],
           cwd: invocation.cwd,
-          // openforge: a machine's worker does this for the commands it starts.
-          env: here ? withTools(env) : env,
+          env: environment([]),
         }
         const wrapped = target.local
           ? yield* wrap.wrap(unwrapped, { agent: input.agent, unsandboxed: input.unsandboxed })
           : unwrapped
-        // A shell still picks a tool it can't read or run, so a sandbox that hides them gets the system's own alone.
-        const command = MachinePlacePath.inside(wrapped.denyRead ?? [], toolsDir) ? { ...wrapped, env } : wrapped
+        const command = wrapped.denyRead ? { ...wrapped, env: environment(wrapped.denyRead) } : wrapped
         // Wall-clock time: the runner holds the deadline as a point in time, outside this service's clock.
         const started = Date.now()
         const info: Shell.Info = {
@@ -377,6 +422,7 @@ const layer = () =>
             { info, location: ref, command, deadline, sandboxNote: command.sandboxNote },
             target,
             admission,
+            tools && (yield* foldersOn(target.id, tools, sessionID)),
           )
         // openforge: a command a chat on a machine runs on this server (`local:`) is the tool runner's, as a local chat's.
         if (!here || process.platform === "win32" || target.id !== Environment.localID)

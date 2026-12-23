@@ -25,6 +25,7 @@ import {
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Environment } from "../environment/index.js"
 import { KV } from "../kv.js"
+import type { CommandPath } from "../shell/command-path.js"
 import { ShellInProcess } from "../shell/in-process.js"
 import { ShellRunner } from "../shell/runner.js"
 import { MachineCommand } from "./command.js"
@@ -67,6 +68,8 @@ export interface Interface {
     environment: Environment.Interface,
     /** The admission service, at its path on the machine, that the worker asks before the command runs. */
     admission?: RunnerProtocol.Admission,
+    /** The project's folders that come first on its PATH, where they are on the machine. */
+    folders?: CommandPath.Asked,
   ) => Effect.Effect<Shell.Info, AppProcess.AppProcessError>
 }
 
@@ -85,6 +88,7 @@ const layer = Layer.effect(
       record: Record,
       mode: "start" | "resume",
       admission?: RunnerProtocol.Admission,
+      folders?: CommandPath.Asked,
     ) =>
       ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
@@ -104,6 +108,7 @@ const layer = Layer.effect(
             if (!ChildProcess.isStandardCommand(command)) return fail(new Error("a pipeline cannot run on a machine"))
             if (record.info.copy) send({ type: "x-output", id, path: record.info.copy.file })
             if (admission) send({ type: "x-admission", id, ...admission })
+            if (folders) send({ type: "x-path", id, ...folders })
             send({
               type: "start",
               id,
@@ -236,6 +241,7 @@ const layer = Layer.effect(
       environment: Environment.Interface,
       mode: "start" | "resume",
       admission?: RunnerProtocol.Admission,
+      folders?: CommandPath.Asked,
     ) =>
       ShellInProcess.start(input).pipe(
         Effect.provideService(Environment.Service, {
@@ -251,6 +257,7 @@ const layer = Layer.effect(
             },
             mode,
             admission,
+            folders,
           ),
         }),
         Effect.provideService(ShellRunner.Service, runner),
@@ -299,7 +306,7 @@ const layer = Layer.effect(
         Effect.timeout(NOTE_WAIT),
         Effect.orElseSucceed(() => undefined),
       ),
-      start: (input, environment, admission) =>
+      start: (input, environment, admission, folders) =>
         commands.ready(environment.id).pipe(
           Effect.mapError(
             (error) => new AppProcess.AppProcessError({ command: input.info.command, cause: platform("spawn", error) }),
@@ -316,6 +323,7 @@ const layer = Layer.effect(
               environment,
               "start",
               admission,
+              folders,
             ),
           ),
         ),

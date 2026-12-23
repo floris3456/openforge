@@ -119,6 +119,17 @@ export const ToWorkerExtension = Schema.Union([
     agent: Schema.optional(Schema.String),
   }),
   /**
+   * Sent just before the `start` of `id`: the project's folders that come first on that process's PATH, where they are on
+   * this machine (`CommandPath.resolve`). Nothing is answered.
+   */
+  Schema.Struct({
+    type: Schema.Literal("x-path"),
+    id: ProcessID,
+    base: Schema.optional(Schema.String),
+    within: Schema.optional(Schema.String),
+    folders: Schema.Array(Schema.String),
+  }),
+  /**
    * Takes up `ids` from the daemons an earlier release's worker left on this machine for the same service, or one of a
    * release before workers were per service: the worker relays each it finds, and the daemon that runs it serves it
    * until it ends. Answered by one `x-adopted` with the same `req`.

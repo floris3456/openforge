@@ -7,6 +7,7 @@ import { Product } from "@opencode/schema/product"
 import { renderUnicodeCompact } from "@opencode/util/qr"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
+import { ChatService } from "../../services/chat-service"
 import { RemoteTunnel } from "../../services/remote-tunnel"
 import { ServiceConfig } from "../../services/service-config"
 import { isLoopback, serverURLs } from "../../services/service-urls"
@@ -14,6 +15,8 @@ import { isLoopback, serverURLs } from "../../services/service-urls"
 export default Runtime.handler(
   Commands.commands.pair,
   Effect.fn("cli.pair")(function* (input: Runtime.Input<typeof Commands.commands.pair>) {
+    // Its link signs in as the password does, and may name the remote address.
+    yield* ChatService.refuse("pair a device with")
     const config = yield* ServiceConfig.read()
     if (config.disabled === true)
       return yield* Effect.fail(

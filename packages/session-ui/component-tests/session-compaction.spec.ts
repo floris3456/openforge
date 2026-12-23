@@ -257,7 +257,7 @@ for (const timeline of ["current", "next"])
   for (const reason of ["manual", "auto"])
     story(`lists the earlier messages kept after a summary: ${reason}, ${timeline} timeline`, async ({ mount }) => {
       const shown = async (lists: string) => {
-        const component = await mount(`${rows}--compaction-earlier-messages`, { args: { lists, reason, timeline } })
+        const component = await mount("timeline-earlier-messages--after-summary", { args: { lists, reason, timeline } })
         const message = component.locator('[data-component="session-compaction-message"]')
 
         if (reason === "auto") await message.locator('[data-slot="session-compaction-divider"]').click()

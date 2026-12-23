@@ -5,7 +5,6 @@ import { EventLoop } from "@opencode/ai/route"
 import { Effect, Option, Schema } from "effect"
 import type { Model } from "@opencode/schema/model"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
-import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { DatabaseBatch } from "../database/batch.js"
 import { MessageDecodeError } from "./error.js"
@@ -362,15 +361,16 @@ const readChanged = Effect.fnUntraced(function* (
 const charsOf = (rows: ReadonlyArray<TextRow>) =>
   rows.reduce((sum, row) => sum + row.data.length + row.parts.reduce((chars, part) => chars + part.length, 0), 0)
 
-/** {@link readText}, which for a chat at work reads only what changed since its last step. */
+/** {@link readText}, which for a chat at work reads only what changed since its last step; `seq` is its latest number. */
 const readTextOnce = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   boundary: Boundary,
+  seq: number,
 ) {
   if (!SessionKept.keeps(db, sessionID)) return yield* readText(db, sessionID, boundary)
   const key = typeof boundary === "string" ? boundary : JSON.stringify([boundary.providerID, boundary.id])
-  const reading = SessionKept.reading<TextWindow>(db, sessionID, key, yield* Bus.latestSequence(db, sessionID))
+  const reading = SessionKept.reading<TextWindow>(db, sessionID, key, seq)
   const changed = reading?.since && (yield* readChanged(db, sessionID, reading.since))
   if (changed && SessionKept.checks()) {
     SessionKept.checked.windows++
@@ -385,11 +385,14 @@ const readTextOnce = Effect.fnUntraced(function* (
 })
 
 /** The window from its text, with its media and the chat's instruction state, read in the same transaction. */
-const fillWindow = Effect.fnUntraced(function* (db: DatabaseService, sessionID: SessionSchema.ID, text: TextWindow) {
+const fillWindow = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  text: TextWindow,
+  instruction: InstructionState.Row | undefined,
+) {
   const rows = yield* SessionBlob.hydrate(db, fromText(text.rows))
   const kept = text.recent && fromText(text.recent.rows)
   const unsent = kept ? kept.findIndex((row) => row.id === text.recent?.unsentID) : -1
-  const instruction = yield* InstructionState.row(db, sessionID)
   return {
     skipped: text.skipped.map((seq) => rows.filter((row) => row.seq >= seq)),
     rows,
@@ -409,7 +412,7 @@ const fillWindow = Effect.fnUntraced(function* (db: DatabaseService, sessionID: 
 })
 
 const readWindow = Effect.fnUntraced(function* (db: DatabaseService, sessionID: SessionSchema.ID, boundary: Boundary) {
-  return yield* fillWindow(db, sessionID, yield* readText(db, sessionID, boundary))
+  return yield* fillWindow(db, yield* readText(db, sessionID, boundary), yield* InstructionState.row(db, sessionID))
 })
 
 /**
@@ -525,7 +528,8 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
     .transaction(() =>
       Effect.gen(function* () {
         // openforge (task 30sr9bzsn6xm): the window read the instruction state in this transaction already.
-        const window = yield* fillWindow(db, sessionID, yield* readTextOnce(db, sessionID, boundary))
+        const { seq, state } = yield* InstructionState.rowAt(db, sessionID)
+        const window = yield* fillWindow(db, yield* readTextOnce(db, sessionID, boundary, seq), state)
         return {
           window,
           initial: yield* InstructionState.initialOf(db, sessionID, window.instruction, instructions),

@@ -1,6 +1,7 @@
 export * as ServiceRegistration from "./service-registration"
 
 import { Service, type Info } from "@opencode/client/effect/service"
+import { ServiceProcess } from "@opencode/client/service-process"
 import { unregister } from "@opencode/client/service-unregister"
 import path from "node:path"
 import { Effect, FileSystem, Schedule, Schema } from "effect"
@@ -22,11 +23,14 @@ export const register = Effect.fnUntraced(function* (options: {
   const fs = yield* FileSystem.FileSystem
   const temp = options.file + "." + options.id + ".tmp"
   yield* fs.makeDirectory(path.dirname(options.file), { recursive: true })
+  // openforge: a client that stops this service knows its process by it. Without it, it goes by times and by the address.
+  const started = yield* Effect.promise(() => ServiceProcess.self())
   const info = {
     id: options.id,
     version: OPENCODE_VERSION,
     url: HttpServer.formatAddress(options.address),
     pid: process.pid,
+    ...(started === undefined ? {} : { started }),
     password: options.password,
   }
   const encoded = yield* encodeInfo(info)

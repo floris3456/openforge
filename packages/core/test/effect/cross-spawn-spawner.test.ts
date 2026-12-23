@@ -8,6 +8,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Teardown } from "@opencode/util/teardown"
+import { pidIn } from "../fixture/pid-file"
 import { appExecutionAlias } from "../fixture/app-execution-alias"
 import { testEffect } from "../lib/effect"
 
@@ -219,9 +220,7 @@ describe("cross-spawn spawner", () => {
           )
           const pidFile = path.join(tmp.path, "child.pid")
           yield* Effect.addFinalizer(() =>
-            Effect.tryPromise(async () => process.kill(Number(await fs.readFile(pidFile, "utf8")), "SIGKILL")).pipe(
-              Effect.ignore,
-            ),
+            Effect.tryPromise(async () => process.kill(await pidIn(pidFile), "SIGKILL")).pipe(Effect.ignore),
           )
           const ready = yield* Deferred.make<void>()
           // The grandchild keeps both pipes open independently of the foreground process.
@@ -264,9 +263,7 @@ describe("cross-spawn spawner", () => {
         )
         const pidFile = path.join(tmp.path, "child.pid")
         yield* Effect.addFinalizer(() =>
-          Effect.tryPromise(async () => process.kill(Number(await fs.readFile(pidFile, "utf8")), "SIGKILL")).pipe(
-            Effect.ignore,
-          ),
+          Effect.tryPromise(async () => process.kill(await pidIn(pidFile), "SIGKILL")).pipe(Effect.ignore),
         )
         const label = yield* Effect.scoped(
           Effect.gen(function* () {

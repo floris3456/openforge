@@ -1,16 +1,19 @@
-# O89: `service stop` checks the registered process before signalling it
+# O89: `service stop` in Rust doesn't know the start a service registered, and looks at the process only once
 
-**TypeScript.** `Service.stop` reads the registration and `terminate` sends SIGTERM, then SIGKILL, to its `pid`
-after only comparing the file with a second read of the same file (`packages/client/src/effect/service.ts:129-197`).
-A registration left behind by a crash or reboot names a pid that another process may own now, and `service stop`,
-`restart`, or a config edit that stops the service signals that process.
+Both clients signal a registered pid only when they take it for the registered process; otherwise they signal nothing,
+leave the file and say so (`packages/client/src/service-process.ts`, `crates/service/src/stop.rs`).
 
-**Rust.** `stop::stop` signals a live registered pid only when it is the registered process. On Linux the process
-must have started no later than the registration file was last written (one second of slack for `/proc` clock
-ticks). Elsewhere, or when `/proc` cannot be read, the URL must answer `/api/info` with the registered pid, or accept
-the connection and not answer in time (a hung service). Otherwise the command fails with "Process N is not the
-OpenCode server registered in FILE, so it was not stopped. Remove that file if the server is gone." and leaves the
-file. A dead pid is handled as before: the stale file is removed. `ensure` still stops only a process it started
-itself, which it holds a handle to.
+**TypeScript.** A service on Linux registers `started`: its boot's id, its pid namespace and its start in clock ticks since
+that boot. Only the process with exactly that start is the service, whatever the clock or the file's time say, and a client
+in another pid namespace signals nothing and keeps the file, also when nobody has the pid there. Without the field, a
+process that started no later than the file was last written is the service (one second of slack), and a younger one only
+when the URL answers `/api/info` with the registered pid. Where the times can't be told, the URL must answer, or accept
+the connection and not answer in time. Before SIGKILL, `terminate` compares when the process started with what it was
+before SIGTERM. The message names openforge, and says that a server that still runs stops by itself once the file is gone.
 
-**Reason.** Defects the TS client shares are fixed in Rust and recorded as deviations.
+**Rust.** `Registration` ignores `started`, so the times alone decide on Linux. A service whose clock was set forward since
+is refused, also when it answers. From a container that shares the home but not the pids, a stranger older than the file is
+signalled, and when nobody has the pid there, the file is removed, which ends the service. `terminate` sends SIGKILL without looking again: a pid that changes hands within the grace period of
+5 s gets it. The message names the OpenCode server and lacks the last sentence.
+
+**Reason.** Not ported yet.

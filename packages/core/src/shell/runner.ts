@@ -844,8 +844,10 @@ async function count(file: string) {
   return { size: info.size, lines }
 }
 
-// SIGTERM to the group now and SIGKILL a moment later, as the runner itself would. A group already gone is fine.
-function stop(pgid: number) {
+// SIGTERM to the group now and SIGKILL a moment later, as the runner itself would. A group already gone is fine. The
+// number comes from the runner: a signal to group 0 would go to this service's own, and one to 1 to every process.
+export function stop(pgid: number) {
+  if (!Number.isInteger(pgid) || pgid <= 1) return
   const kill = (signal: NodeJS.Signals) => {
     try {
       process.kill(-pgid, signal)

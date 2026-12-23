@@ -525,7 +525,7 @@ it.effect("times a reasoning that came whole from when the step's request reache
 )
 
 for (const how of ["answered", "stopped"] as const)
-  it.live(`a step on a route with late thinking says it thinks as its request goes, until it is ${how}`, () =>
+  it.live(`a step whose thinking wouldn't show says it thinks as its request goes, until it is ${how}`, () =>
     Effect.gen(function* () {
       const db = (yield* Database.Service).db
       const bus = yield* Bus.Service
@@ -592,6 +592,7 @@ for (const how of ["answered", "stopped"] as const)
           step: 1,
           agent: Agent.defaultID,
           model,
+          thinksUnseen: true,
           lateThinking: true,
           prepared: {
             retry: () => Effect.void,

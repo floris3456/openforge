@@ -34,16 +34,31 @@ describe("SessionThinkingRoute.judge", () => {
 
 it.effect("a route is learned from its last step, kept in the store, and each variant for itself", () =>
   Effect.gen(function* () {
+    const whole = { opened: 4_000, opening: 300, ended: 4_002 }
+    const shown = { opened: 1_000, opening: 0, ended: 20_000 }
     const routes = yield* SessionThinkingRoute.make
-    expect(yield* routes.late(model("neon", "high"))).toBe(false)
-    yield* routes.learn(model("neon", "high"), true)
+    expect(yield* routes.late(model("neon", "high"))).toBeUndefined()
+    yield* routes.learn(model("neon", "high"), 1_800, whole)
     // Another process reads it too; a variant not used yet goes by the others.
     const next = yield* SessionThinkingRoute.make
     expect(yield* next.late(model("neon", "high"))).toBe(true)
     expect(yield* next.late(model("neon", "low"))).toBe(true)
-    expect(yield* next.late(model("opus", "high"))).toBe(false)
-    yield* next.learn(model("neon", "low"), false)
+    expect(yield* next.late(model("opus", "high"))).toBeUndefined()
+    yield* next.learn(model("neon", "low"), 1_800, shown)
     expect(yield* next.late(model("neon", "low"))).toBe(false)
     expect(yield* next.late(model("neon", "high"))).toBe(true)
+  }),
+)
+
+it.effect("a step that doesn't think settles a route nothing is known of, and changes no other", () =>
+  Effect.gen(function* () {
+    const routes = yield* SessionThinkingRoute.make
+    yield* routes.learn(model("plain", "high"), 40, { opened: 4_000, opening: 300, ended: 4_002 })
+    expect(yield* routes.late(model("plain", "high"))).toBeUndefined()
+    yield* routes.learn(model("plain", "high"), 0, undefined)
+    expect(yield* routes.late(model("plain", "high"))).toBe(false)
+    yield* routes.learn(model("plain", "low"), 900, undefined)
+    yield* routes.learn(model("plain", "low"), 0, undefined)
+    expect(yield* routes.late(model("plain", "low"))).toBe(true)
   }),
 )

@@ -28,15 +28,24 @@ export const make = Effect.gen(function* () {
   /** By the model's variant: whether its thinking is late. */
   const read = (model: Model.Ref) => kv.get(key(model)).pipe(Effect.map((value) => (isRecord(value) ? value : {})))
   return {
-    /** Whether `model`'s thinking is late; a variant without a step yet goes by the model's others. */
+    /**
+     * Whether `model`'s thinking is late; undefined while no step has told. A variant without a step yet goes by the
+     * model's others.
+     */
     late: Effect.fn("SessionThinkingRoute.late")(function* (model: Model.Ref) {
       const variants = yield* read(model)
-      return (variants[model.variant ?? "default"] ?? Object.values(variants).includes(true)) === true
+      const known = variants[model.variant ?? "default"]
+      if (typeof known === "boolean") return known
+      const others = Object.values(variants)
+      return others.length === 0 ? undefined : others.includes(true)
     }),
-    learn: Effect.fn("SessionThinkingRoute.learn")(function* (model: Model.Ref, late: boolean) {
+    /** Takes from a step's reasoning tokens, and how its first reasoning came, what they say of `model`. */
+    learn: Effect.fn("SessionThinkingRoute.learn")(function* (model: Model.Ref, tokens: number, came: Came | undefined) {
       const variants = yield* read(model)
       const variant = model.variant ?? "default"
-      if (variants[variant] === late) return
+      // A route's first step that didn't think at all: the next isn't taken to think unseen.
+      const late = judge(tokens, came) ?? (variants[variant] === undefined && tokens === 0 ? false : undefined)
+      if (late === undefined || variants[variant] === late) return
       yield* kv.set(key(model), { ...variants, [variant]: late } as KV.Value)
     }),
   }

@@ -61,7 +61,9 @@ interface Input {
   readonly agent: Agent.ID
   readonly model: SessionRunnerModel.Resolved
   readonly prepared: Omit<SessionModelRequest.Prepared, "event">
-  /** openforge: the thinking of the model's route is late (`SessionThinkingRoute`). */
+  /** openforge: until something of the step shows, screens hear that it thinks. */
+  readonly thinksUnseen?: boolean
+  /** The thinking of the model's route is late (`SessionThinkingRoute`). */
   readonly lateThinking?: boolean
   /** Told how the step's first reasoning came, if any did, and the reasoning tokens its usage counted. */
   readonly sawThinking?: (tokens: number, came: SessionThinkingRoute.Came | undefined) => Effect.Effect<void>
@@ -163,7 +165,7 @@ export const make = Effect.gen(function* () {
     })
     // openforge: such a step has no message for its first seconds of thinking, or for all of it; screens hear that it
     // thinks as its request goes.
-    if (input.lateThinking && !resume) {
+    if (input.thinksUnseen && !resume) {
       input.prepared.sending?.((since) =>
         Effect.suspend(() => {
           SessionThinkingRoute.begin(input.sessionID, input.assistantMessageID, since)

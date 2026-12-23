@@ -482,6 +482,7 @@ const layer = Layer.effect(
           CodeModeAgents.sessionMarker(loaded.session.id, loaded.session.metadata)?.structured === true
             ? CodeModeAgents.OUTPUT_TOOL
             : undefined
+        const late = yield* routes.late(loaded.model.ref)
         const outcome = yield* steps
           .attempt({
             isLocationClosed: lifecycle.isClosed,
@@ -497,11 +498,10 @@ const layer = Layer.effect(
                 plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call)), SessionPlace.mark(activeCwd)),
             },
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
-            lateThinking: yield* routes.late(loaded.model.ref),
-            sawThinking: (tokens, came) => {
-              const late = SessionThinkingRoute.judge(tokens, came)
-              return late === undefined ? Effect.void : routes.learn(loaded.model.ref, late)
-            },
+            // openforge: with a thinking level set, a route's first step is taken to think while nothing of it shows.
+            thinksUnseen: late ?? loaded.model.ref.variant !== undefined,
+            lateThinking: late === true,
+            sawThinking: (tokens, came) => routes.learn(loaded.model.ref, tokens, came),
             retryAttempt,
             retry: (cause, error, proposed) =>
               retry.decide({

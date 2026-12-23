@@ -1,0 +1,29 @@
+id: test-limit
+language: TypeScript
+severity: error
+message: >-
+  A time limit under the suite's 30 s (packages/core/script/test.ts) fails a test on a busy machine for nothing. Leave it
+  out; when the limit is what the test checks, say why in a comment and add ast-grep-ignore.
+rule:
+  kind: number
+  regex: '^([1-9]|[12]\d)_?\d{3}$'
+  any:
+    - inside: &last
+        kind: arguments
+        has:
+          nthChild: 1
+          any:
+            - kind: string
+            - kind: template_string
+        inside:
+          kind: call_expression
+          inside:
+            kind: expression_statement
+    - inside:
+        kind: pair
+        has:
+          field: key
+          regex: "^timeout$"
+        inside:
+          kind: object
+          inside: *last

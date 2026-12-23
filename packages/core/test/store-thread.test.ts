@@ -123,7 +123,7 @@ it.live(
         expect(yield* client`SELECT value FROM probe ORDER BY id`).toEqual([{ value: "one" }, { value: "two" }])
       }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)
     }),
-  10_000,
+  30_000,
 )
 
 it.live("many chats' writes commit in the order each sent them", () =>

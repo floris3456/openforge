@@ -227,7 +227,7 @@ describe("Session.move", () => {
           expect((yield* session.get(created.id)).location.directory).toBe(destination)
           expect(yield* session.inbox(created.id)).toEqual([])
         }),
-      { timeout: 15_000 },
+      { timeout: 30_000 },
     )
   }
 
@@ -259,7 +259,7 @@ describe("Session.move", () => {
         expect((yield* session.get(created.id)).location.directory).toBe(destination)
         expect(yield* session.inbox(created.id)).toEqual([])
       }),
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   )
 
   for (const broken of [false, true]) {
@@ -336,7 +336,7 @@ describe("Session.move", () => {
           if (broken) expect(inbox).toEqual([pending])
           if (!broken) expect(inbox.slice(1)).toMatchObject([{ type: "move", delivery: "queue" }])
         }),
-      { timeout: 15_000 },
+      { timeout: 30_000 },
     )
   }
 

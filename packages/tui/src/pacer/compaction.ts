@@ -1,6 +1,7 @@
 import type { SessionMessageCompactionWriter, SessionMessageInfo } from "@opencode/client"
 import { EarlierMessages } from "@opencode/util/earlier-messages"
 import { Locale } from "../util/locale"
+import { modelName } from "../util/model"
 import { stringWidth } from "../util/string-width"
 
 // openforge: what the screen says of a compaction (workspace task g68n6rva4atw): while it runs, who writes the summary,
@@ -23,6 +24,10 @@ const NAMES = {
 } satisfies Record<SessionMessageCompactionWriter["by"], string>
 const PROVIDER = "the provider"
 const nameOf = (writer: SessionMessageCompactionWriter) => (writer.provider ? PROVIDER : NAMES[writer.by])
+
+type Models = Parameters<typeof modelName>[1]
+/** The model as the line under an answer names it; its id where it has no name here, as one only the server knows. */
+const modelOf = (model: NonNullable<Running["model"]>, models: Models) => modelName(model, models) ?? model.id
 
 /** A part of a line, with its rank: in a narrow window the lowest goes first. A `cut` one is shortened before it goes. */
 interface Part {
@@ -60,15 +65,19 @@ function fit(parts: Part[], width: number) {
  * model tries again (its next login), ` · again after: <reason>`. A narrow window drops the reason, `cold` and the
  * writer, in this order; the model is cut last.
  */
-export function compactionRunning(message: Pick<Running, "writer" | "model" | "after">, width: number) {
+export function compactionRunning(
+  message: Pick<Running, "writer" | "model" | "after">,
+  width: number,
+  models?: Models,
+) {
   const { writer, model, after } = message
   const same = after && after.model.id === model?.id && after.model.providerID === model?.providerID
   const parts = known([
     writer && { text: ` by ${nameOf(writer)}`, rank: 3 },
-    model && { text: ` on ${model.id}`, rank: 4 },
+    model && { text: ` on ${modelOf(model, models)}`, rank: 4 },
     writer?.cold && { text: " · cold", rank: 2 },
     reason(1, " · CLIProxyPacer couldn't: ", writer?.fallback),
-    after && reason(0, same ? " · again after: " : ` · after ${after.model.id} failed: `, after.reason),
+    after && reason(0, same ? " · again after: " : ` · after ${modelOf(after.model, models)} failed: `, after.reason),
   ])
   return parts.length && width > 2 ? " ·" + fit(parts, width - 2) : ""
 }
@@ -81,13 +90,14 @@ export function compactionDone(
   message: Pick<Completed, "writer" | "model" | "native">,
   time: string | undefined,
   width: number,
+  models?: Models,
 ) {
   const by = message.native?.messages ? PROVIDER : message.writer && nameOf(message.writer)
   return fit(
     known([
       { text: time ? `Compacted in ${time}` : "Compacted", rank: 5 },
       by && { text: ` by ${by}`, rank: 2 },
-      message.model && { text: ` on ${message.model.id}`, rank: 3 },
+      message.model && { text: ` on ${modelOf(message.model, models)}`, rank: 3 },
       message.writer?.cold && { text: " · cold", rank: 1 },
       reason(0, " · CLIProxyPacer couldn't: ", message.writer?.fallback),
     ]),

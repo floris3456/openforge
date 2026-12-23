@@ -64,5 +64,7 @@ test.each([
       await child.exited
     }
   },
+  // Just past the two watchdogs above, which say what was late: the conversion's 3 s are what this test checks.
+  // ast-grep-ignore: test-limit
   15_000,
 )

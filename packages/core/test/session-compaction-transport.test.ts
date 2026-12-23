@@ -126,6 +126,6 @@ for (const recovery of ["reconnect", "http-fallback", "ambiguous-send"] as const
           expect(sockets).toHaveLength(recovery === "reconnect" ? 2 : 1)
         }).pipe(Effect.provide(Layer.merge(transport, client)))
       }),
-    10000,
+    30_000,
   )
 }

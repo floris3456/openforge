@@ -13,7 +13,7 @@ import { Shell } from "@opencode/core/shell"
 import { ShellInProcess } from "@opencode/core/shell/in-process"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { Workspace } from "@opencode/core/workspace"
-import type { Shell as ShellSchema } from "@opencode/schema/shell"
+import { Shell as ShellSchema } from "@opencode/schema/shell"
 import { AppProcess } from "@opencode/util/process"
 import { hostEnvironmentLayer } from "./fixture/environment"
 import { alive, eventually, machine } from "./fixture/runner"
@@ -320,6 +320,135 @@ describe("Shell through the tool runner", () => {
           expect(yield* shell.result(info).pipe(Effect.flip)).toBeInstanceOf(Shell.RunnerStoppedError)
         }).pipe(Effect.scoped, Effect.provide(host.service({ separate: true })))
       }),
+  )
+
+  // A runner whose start the test holds: it goes on once `gate` is done, and `launched` says that it began.
+  const held = (then: ShellRunner.Options["launch"]) =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>()
+      const launched = yield* Deferred.make<void>()
+      const made = { count: 0 }
+      const launch = (directory: string) =>
+        Effect.sync(() => void made.count++).pipe(
+          Effect.andThen(Deferred.succeed(launched, undefined)),
+          Effect.andThen(Deferred.await(gate)),
+          Effect.andThen(then!(directory)),
+        )
+      return { gate, launched, made, launch }
+    })
+
+  const asked = (
+    host: { readonly project: string; readonly tmp: string; readonly ref: Location.Ref },
+    text: string,
+  ) => {
+    const id = ShellSchema.ID.create()
+    const argv = ["/bin/sh", "-c", `printf ${text}`] as const
+    return {
+      info: {
+        id,
+        status: "running" as const,
+        command: argv[2],
+        cwd: host.project,
+        shell: argv[0],
+        file: path.join(host.tmp, `${id}.out`),
+        metadata: {},
+        time: { started: Date.now() },
+      },
+      location: host.ref,
+      argv: [...argv] as [string, ...string[]],
+      cwd: host.project,
+      env: { PATH: process.env.PATH ?? "" },
+      deadline: undefined,
+    }
+  }
+
+  it.live("commands sent while the runner starts share that start, and its failure", () =>
+    Effect.gen(function* () {
+      const host = yield* machine
+      const outcome = Effect.fnUntraced(function* (version: string, then: ShellRunner.Options["launch"]) {
+        const start = yield* held(then)
+        return yield* Effect.gen(function* () {
+          const runner = yield* ShellRunner.Service
+          // Started immediately, each runs until it waits for the runner.
+          const commands = yield* Effect.forEach(["a", "b", "c"], (text) =>
+            runner.start(asked(host, text)).pipe(
+              Effect.flatMap((info) => runner.wait(info.id)),
+              Effect.exit,
+              Effect.forkScoped({ startImmediately: true }),
+            ),
+          )
+          yield* Deferred.await(start.launched)
+          yield* Deferred.succeed(start.gate, undefined)
+          const exits = yield* Effect.forEach(commands, Fiber.join)
+          return { launches: start.made.count, exits }
+        }).pipe(Effect.scoped, Effect.provide(host.service({ version, launch: start.launch })))
+      })
+      const up = yield* outcome("up", host.launch)
+      expect(up.launches).toBe(1)
+      expect(up.exits.every(Exit.isSuccess)).toBe(true)
+      const down = yield* outcome("down", () =>
+        Effect.fail(new RunnerClient.RunnerError({ reason: "unavailable", message: "no runner today" })),
+      )
+      expect(down.exits.every(Exit.isFailure)).toBe(true)
+      expect(down.launches).toBe(1)
+    }),
+  )
+
+  it.live("a caller stopped while the runner starts leaves at once, and the runner then takes others' commands", () =>
+    Effect.gen(function* () {
+      const host = yield* machine
+      const start = yield* held(host.launch)
+      yield* Effect.gen(function* () {
+        const shell = yield* Shell.Service
+        const never = path.join(host.tmp, "never")
+        // As the shell tool starts a command: uninterruptible, so that no started one is orphaned.
+        const caller = yield* shell
+          .create({ shell: "/bin/sh", command: `: > ${never}`, timeout: 0 })
+          .pipe(Effect.uninterruptible, Effect.forkScoped({ startImmediately: true }))
+        const stop = yield* Deferred.make<void>()
+        const told = yield* shell
+          .create(
+            { shell: "/bin/sh", command: `: > ${never}`, timeout: 0 },
+            undefined,
+            Deferred.await(stop).pipe(Effect.andThen(Effect.fail("stopped" as const))),
+          )
+          .pipe(Effect.flip, Effect.uninterruptible, Effect.forkScoped({ startImmediately: true }))
+        yield* Deferred.await(start.launched)
+        yield* Fiber.interrupt(caller).pipe(Effect.timeout("10 seconds"))
+        yield* Deferred.succeed(stop, undefined)
+        expect(yield* Fiber.join(told).pipe(Effect.timeout("10 seconds"))).toBe("stopped")
+
+        const other = yield* shell
+          .create({ shell: "/bin/sh", command: "printf ran", timeout: 0 })
+          .pipe(Effect.forkScoped({ startImmediately: true }))
+        yield* Deferred.succeed(start.gate, undefined)
+        const info = yield* Fiber.join(other)
+        expect(yield* shell.wait(info.id)).toMatchObject({ status: "exited", exit: 0 })
+        expect(start.made.count).toBe(1)
+        expect(fs.existsSync(never)).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(host.service({ launch: start.launch })))
+    }),
+  )
+
+  it.live("a runner that comes up after everyone has left exits by itself, and the next command starts another", () =>
+    Effect.gen(function* () {
+      const host = yield* machine
+      const start = yield* held(host.launch)
+      yield* Effect.gen(function* () {
+        const shell = yield* Shell.Service
+        const caller = yield* shell
+          .create({ shell: "/bin/sh", command: "printf never", timeout: 0 })
+          .pipe(Effect.forkScoped({ startImmediately: true }))
+        yield* Deferred.await(start.launched)
+        yield* Fiber.interrupt(caller).pipe(Effect.timeout("10 seconds"))
+        yield* Deferred.succeed(start.gate, undefined)
+        yield* eventually(() => host.runners.length === 1)
+        yield* Effect.promise(() => host.runners[0]!.closed)
+        const info = yield* shell.create({ shell: "/bin/sh", command: "printf ran", timeout: 0 })
+        expect(yield* shell.wait(info.id)).toMatchObject({ status: "exited", exit: 0 })
+        expect(host.runners).toHaveLength(2)
+      }).pipe(Effect.scoped, Effect.provide(host.service({ launch: start.launch })))
+    }),
   )
 
   // Upstream d432a06b9c: a page never splits a character, while the command runs and after it ended.

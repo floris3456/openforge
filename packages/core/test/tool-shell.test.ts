@@ -42,6 +42,7 @@ import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellResult } from "@opencode/core/shell/result"
+import { ShellRunner } from "@opencode/core/shell/runner"
 import { ShellRunaway } from "@opencode/core/shell/runaway"
 import { ID } from "@opencode/schema/shell"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
@@ -2752,6 +2753,42 @@ describe("ShellTool stopped", () => {
       )
     }),
   )
+
+  // The tool runner may take long to come up on a busy machine; here it never does.
+  const launching = Deferred.makeUnsafe<void>()
+  const stuckRunnerIt = testEffect(
+    AppNodeBuilder.build(nodes, [
+      ...replacements,
+      PluginSupervisor.node.replace(shellPluginSupervisor),
+      ShellRunner.node.replace(
+        ShellRunner.configured({
+          launch: () => Deferred.succeed(launching, undefined).pipe(Effect.andThen(Effect.never)),
+        }),
+      ),
+    ]).pipe(Layer.provide(noFlagOverrides)),
+  )
+
+  if (process.platform !== "win32")
+    stuckRunnerIt.live("ends a call the user stopped while the tool runner starts, without starting its command", () =>
+      withTempDir((tmp) => {
+        reset()
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const shell = yield* Shell.Service
+            const cancel = yield* Deferred.make<void>()
+            const fiber = yield* executeTool(registry, {
+              ...call({ command: "echo started > started" }, "call-stop-launching"),
+              cancel: Deferred.await(cancel),
+            }).pipe(Effect.forkChild({ startImmediately: true }))
+            yield* Deferred.await(launching)
+            yield* Deferred.succeed(cancel, undefined)
+            const result = yield* Fiber.join(fiber)
+            expect(result.error?.message).toContain("Command interrupted by the user before it started.")
+            expect(yield* shell.list()).toEqual([])
+          }),
+        )
+      }),
+    )
 
   parity.live("says once that a stopped command wrote nothing", () =>
     withTempDir((tmp) => {

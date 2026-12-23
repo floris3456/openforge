@@ -13,7 +13,7 @@ import { Shell } from "@opencode/schema/shell"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
-import { Context, Deferred, Effect, Exit, Layer, Option, Queue, Schema, Scope, Semaphore, Stream } from "effect"
+import { Context, Deferred, Effect, Exit, Layer, Option, Queue, Schema, Scope, Stream } from "effect"
 import { App } from "../app.js"
 import { Bus } from "../bus.js"
 import { ShellPage } from "./page.js"
@@ -22,6 +22,8 @@ export const DIRECTORY = "shell"
 const STOPPED = "the tool runner stopped unexpectedly"
 // Recent exited commands stay observable in memory per Location, including their file-backed output.
 const EXITED_LIMIT = 25
+// A runner is up within a tenth of a second; one that took this long is logged, as every command waits for it.
+const SLOW_START = 5_000
 // A live view never falls further behind than one page; it skips ahead instead.
 const LAG = RunnerOutput.CHUNK
 
@@ -81,8 +83,14 @@ export type StartInput = {
 }
 
 export interface Interface {
-  /** Starts a command in this release's runner, starting the runner first when none runs. */
-  readonly start: (input: StartInput) => Effect.Effect<Shell.Info, AppProcess.AppProcessError>
+  /**
+   * Starts a command in this release's runner, starting the runner first when none runs. Until the runner is up the
+   * command hasn't started: the call can then be interrupted, also in an uninterruptible region, and `stopped` ends it.
+   */
+  readonly start: <E = never>(
+    input: StartInput,
+    stopped?: Effect.Effect<never, E>,
+  ) => Effect.Effect<Shell.Info, AppProcess.AppProcessError | E>
   /**
    * Registers a command this service runs itself (see `ShellInProcess`). The returned effect reports its end and,
    * as a runner would, writes its exit file, or removes its files once it has been removed.
@@ -132,7 +140,7 @@ export type Options = {
    * Starts the runner of a folder detached, for example `openforge runner <folder>`. Without it the runner runs
    * inside this process, and its commands end with it.
    */
-  readonly launch?: (directory: string) => Effect.Effect<void, RunnerClient.RunnerError>
+  readonly launch?: (directory: string) => Effect.Effect<RunnerClient.Launched | void, RunnerClient.RunnerError>
 }
 
 /** Starts runners as `command <folder>`, detached from this process. */
@@ -187,7 +195,7 @@ const layer = (options: Options) =>
       const listed = new Map<Shell.ID, Listed>()
       const exited = new Map<string, Shell.ID[]>()
       const remotes = new Map<string, Remote>()
-      const starting = Semaphore.makeUnsafe(1)
+      let starting: Deferred.Deferred<Remote, RunnerClient.RunnerError> | undefined
       const adopted = yield* Deferred.make<void>()
       const runFork = Effect.runForkWith(yield* Effect.context())
       let detaching = false
@@ -413,7 +421,7 @@ const layer = (options: Options) =>
 
       const connectTo = Effect.fnUntraced(function* (
         directory: string,
-        start?: Effect.Effect<void, RunnerClient.RunnerError>,
+        start?: Effect.Effect<RunnerClient.Launched | void, RunnerClient.RunnerError>,
       ): Effect.fn.Return<Remote, RunnerClient.RunnerError> {
         const remoteScope = yield* Scope.fork(scope)
         const connection = yield* (
@@ -432,12 +440,29 @@ const layer = (options: Options) =>
         return remote
       })
 
-      const runner = starting.withPermit(
-        Effect.suspend(() => {
-          const existing = remotes.get(current)
-          return existing && !existing.closed ? Effect.succeed(existing) : connectTo(current, launch)
-        }),
-      )
+      // The commands sent while the runner starts share that start and what comes of it. It belongs to the service, not
+      // to the command that asked first: one that is stopped meanwhile only leaves.
+      const runner = Effect.suspend(() => {
+        if (starting) return Deferred.await(starting)
+        const existing = remotes.get(current)
+        if (existing && !existing.closed) return Effect.succeed(existing)
+        const started = Deferred.makeUnsafe<Remote, RunnerClient.RunnerError>()
+        starting = started
+        const began = performance.now()
+        return connectTo(current, launch).pipe(
+          Effect.onExit((exit) =>
+            Effect.suspend(() => {
+              starting = undefined
+              Deferred.doneUnsafe(started, exit)
+              const ms = Math.round(performance.now() - began)
+              if (ms < SLOW_START) return Effect.void
+              return Effect.logWarning("the tool runner took long to start", { ms, started: Exit.isSuccess(exit) })
+            }),
+          ),
+          Effect.forkIn(scope, { startImmediately: true }),
+          Effect.andThen(Deferred.await(started)),
+        )
+      })
 
       // Commands still running in a runner of this or an earlier release, from before this service started. A folder
       // with no runner, or one closing because nothing runs in it, holds no commands; any other failure is reported.
@@ -495,7 +520,10 @@ const layer = (options: Options) =>
         return entry
       })
 
-      const start = Effect.fn("ShellRunner.start")(function* (input: StartInput) {
+      const start = Effect.fn("ShellRunner.start")(function* <E = never>(
+        input: StartInput,
+        stopped?: Effect.Effect<never, E>,
+      ) {
         const failure = (cause: unknown) => new AppProcess.AppProcessError({ command: input.info.command, cause })
         const request: RunnerProtocol.Start = {
           id: input.info.id,
@@ -508,7 +536,8 @@ const layer = (options: Options) =>
           ...(input.admission ? { admission: input.admission } : {}),
           ...(input.limits ? { limits: input.limits } : {}),
         }
-        const attempt = runner.pipe(
+        const up = Effect.interruptible(stopped ? Effect.raceFirst(runner, stopped) : runner)
+        const attempt = up.pipe(
           Effect.flatMap((remote) =>
             remote.connection.start(request).pipe(
               Effect.map((started) => ({ remote, started })),
@@ -525,7 +554,7 @@ const layer = (options: Options) =>
         // A runner that is exiting because its last command ended refuses new ones; the next one takes them.
         const { remote, started } = yield* attempt.pipe(
           Effect.catchIf(exiting, () => attempt),
-          Effect.mapError(failure),
+          Effect.mapError((error) => (error instanceof RunnerClient.RunnerError ? failure(error) : error)),
         )
         const entry = yield* register({
           info: { ...input.info, pid: started.command.pid },
@@ -782,7 +811,8 @@ function exitOf(entry: Entry, ended: Ended): RunnerProtocol.Exit {
 }
 
 /** The runner is exiting, or its connection dropped: another attempt reaches the runner that takes over. */
-const exiting = (error: RunnerClient.RunnerError) => error.reason === "closing" || error.reason === "lost"
+const exiting = (error: unknown) =>
+  error instanceof RunnerClient.RunnerError && (error.reason === "closing" || error.reason === "lost")
 
 // How a command's end reads as Shell.Info. A timed-out or killed command keeps its status and still records how its
 // process ended, as upstream's shell does.

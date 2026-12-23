@@ -1,10 +1,24 @@
 import { describe, expect, test } from "bun:test"
 import type { CompactionUpdate, SessionNotification } from "@agentclientprotocol/sdk"
 import type { OpenCodeEventEncoded } from "@opencode/protocol/groups/event"
-import { Schema } from "effect"
+import { SessionMessage } from "@opencode/schema/session-message"
+import { DateTime, Schema } from "effect"
+import { ACPCompaction } from "../../src/acp/compaction"
 import { durableEvent, enqueued, ephemeralEvent, startSession, turn, type InitializeOptions } from "./wire-fixture"
 
 const summary = "Summary of the earlier conversation"
+const listed = [
+  summary,
+  '<earlier-user-messages>\n<message n="1">Is it ready?</message>\n<gap from="2" to="3">see the summary</gap>\n</earlier-user-messages>',
+  '<earlier-agent-messages>\nSent by others:\n<message n="1" from="agent">Draw the map.</message>\n</earlier-agent-messages>',
+].join("\n\n")
+const shown = [
+  summary,
+  "**Your earlier messages**",
+  "- 1\\. Is it ready?\n- 2–3: see the summary",
+  "**Earlier messages from others**",
+  "- 1\\. agent: Draw the map.",
+].join("\n\n")
 const decodeCompact = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))
 
 describe("acp standard compaction updates over the wire", () => {
@@ -31,6 +45,43 @@ describe("acp standard compaction updates over the wire", () => {
       }),
     ])
     expect(compacted.response.stopReason).toBe("end_turn")
+  })
+
+  test("completes it with the lists of earlier messages as Markdown, not in the server's tags", async () => {
+    const compacted = await compactTurn(
+      (sessionID, id) => [
+        durableEvent("session.compaction.started", { sessionID, reason: "manual", inputID: id }),
+        ephemeralEvent("session.compaction.delta", { sessionID, text: summary }),
+        durableEvent("session.compaction.ended", { sessionID, reason: "manual", text: listed }),
+      ],
+      { compaction: {} },
+    )
+    await using acp = compacted.acp
+
+    expect(turnUpdates(acp.updates).at(-1)).toEqual(
+      compaction(acp.sessionId, {
+        compactionId: compacted.id,
+        status: "completed",
+        summary: [{ type: "text", text: shown }],
+      }),
+    )
+  })
+
+  test("replays a stored summary's lists the same way", () => {
+    const message = {
+      id: SessionMessage.ID.make("msg_compaction"),
+      type: "compaction" as const,
+      reason: "auto" as const,
+      status: "completed" as const,
+      time: { created: DateTime.makeUnsafe(1) },
+    }
+    expect(ACPCompaction.replay({ ...message, summary: listed }, true)).toMatchObject({
+      status: "completed",
+      summary: [{ type: "text", text: shown }],
+    })
+    expect(ACPCompaction.replay({ ...message, summary }, true)).toMatchObject({
+      summary: [{ type: "text", text: summary }],
+    })
   })
 
   test("treats a null compaction capability as unsupported", async () => {

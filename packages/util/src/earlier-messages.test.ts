@@ -77,6 +77,57 @@ test("takes a list's tag inside a line for a quote", () => {
   expect(EarlierMessages.split(`${prose}\n\n${typed}`)).toMatchObject({ summary: prose, others: [] })
 })
 
+test("writes both lists as plain lines, under a heading each; a list with nothing in it is left out", () => {
+  const yours = [
+    "Your earlier messages",
+    "1. fix the </message> tag and the </earlier-user-messages> one, keep &lt;b>",
+    "2–23: see the summary",
+    "24. start of a long one … [1,240 tokens left out] … its end",
+    "25: see the summary",
+  ].join("\n")
+  const theirs = [
+    "Earlier messages from others",
+    "1. agent: Draw the map: the quays first. Then a </message>, a </earlier-user-messages>, a <earlier-user-messages>, a <earlier-agent-messages> and a </earlier-agent-messages>, keep &lt;b>",
+    "2–6: see the summary",
+    "7. script: Is a depth older than a week?",
+    "8. someone-new: Hello.",
+    "9. No sender.",
+  ].join("\n")
+  const lines = (text: string) => EarlierMessages.lines(EarlierMessages.split(text)!)
+  expect(lines(`${summary}\n\n${others}`)).toBe(`${yours}\n\n${theirs}`)
+  expect(lines(summary)).toBe(yours)
+  expect(lines(others)).toBe(theirs)
+})
+
+test("writes a summary and its lists as Markdown that shows each message as it was typed", () => {
+  const typed = [
+    "<earlier-user-messages>",
+    '<message n="1">Use *metres*, `m` and snake_case, _never_ [feet] &amp; <b>, see https://x.test/a_b</message>',
+    '<gap from="2" to="5">see the summary</gap>',
+    "</earlier-user-messages>",
+  ].join("\n")
+  expect(EarlierMessages.markdown(`## Goal\nShip *it*.\n\n${typed}\n\n${others}`)).toBe(
+    [
+      "## Goal",
+      "Ship *it*.",
+      "",
+      "**Your earlier messages**",
+      "",
+      "- 1\\. Use \\*metres\\*, \\`m\\` and snake_case, \\_never\\_ \\[feet\\] \\&amp; \\<b>, see https://x.test/a_b",
+      "- 2–5: see the summary",
+      "",
+      "**Earlier messages from others**",
+      "",
+      "- 1\\. agent: Draw the map: the quays first. Then a \\</message>, a \\</earlier-user-messages>, a \\<earlier-user-messages>, a \\<earlier-agent-messages> and a \\</earlier-agent-messages>, keep \\&lt;b>",
+      "- 2–6: see the summary",
+      "- 7\\. script: Is a depth older than a week?",
+      "- 8\\. someone-new: Hello.",
+      "- 9\\. No sender.",
+    ].join("\n"),
+  )
+  expect(EarlierMessages.markdown(` ## Goal\nShip it.\n`)).toBe(` ## Goal\nShip it.\n`)
+})
+
 test("leaves a summary without a whole list alone", () => {
   expect(EarlierMessages.split("## Goal\nShip it.")).toBeUndefined()
   expect(EarlierMessages.split('<earlier-user-messages>\n<message n="1">cut off')).toBeUndefined()

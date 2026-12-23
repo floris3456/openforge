@@ -473,7 +473,8 @@ describe("ModelsDev Service", () => {
               input: {
                 price: 2,
                 cache: { read: 0.2, write },
-                overrides: tier === undefined ? [] : [{ when: { context: { gt: 100 } }, price: 4, cache: { write: tier } }],
+                overrides:
+                  tier === undefined ? [] : [{ when: { context: { gt: 100 } }, price: 4, cache: { write: tier } }],
               },
               output: { price: 10 },
             },
@@ -499,7 +500,9 @@ describe("ModelsDev Service", () => {
         true,
       )
       const price = Money.USDPerMillionTokens.make
-      const caches = Object.fromEntries((acme?.models ?? []).map((item) => [item.id, item.cost.map((row) => row.cache)]))
+      const caches = Object.fromEntries(
+        (acme?.models ?? []).map((item) => [item.id, item.cost.map((row) => row.cache)]),
+      )
       const base = { read: price(0.2), write: price(2.5), write1h: price(4) }
       expect(caches).toEqual({
         "hour-first": [base],

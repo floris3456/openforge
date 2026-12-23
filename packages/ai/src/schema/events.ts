@@ -32,6 +32,7 @@ export type FinishReason = Schema.Schema.Type<typeof FinishReason>
  * - `nonCachedInputTokens` — the "fresh" portion of the prompt.
  * - `cacheReadInputTokens` — input tokens served from cache.
  * - `cacheWriteInputTokens` — input tokens written to cache.
+ * - `cacheWrite1hInputTokens` — subset of `cacheWriteInputTokens` kept for an hour, which costs more.
  * - `reasoningTokens` — subset of `outputTokens` spent on hidden reasoning.
  *
  * **Invariant**: `nonCachedInputTokens + cacheReadInputTokens +
@@ -69,6 +70,8 @@ export class Usage extends Schema.Class<Usage>("AI.Usage")({
   nonCachedInputTokens: Schema.optional(Schema.Number),
   cacheReadInputTokens: Schema.optional(Schema.Number),
   cacheWriteInputTokens: Schema.optional(Schema.Number),
+  /** Absent where the provider doesn't say how long it keeps what it wrote. */
+  cacheWrite1hInputTokens: Schema.optional(Schema.Number),
   reasoningTokens: Schema.optional(Schema.Number),
   totalTokens: Schema.optional(Schema.Number),
   /**

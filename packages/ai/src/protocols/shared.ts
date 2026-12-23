@@ -80,6 +80,15 @@ export const reportedBilling = (usage: unknown, ...frames: ReadonlyArray<unknown
   return nanoAiu === undefined ? {} : { cost: nanoAiu / 100_000_000_000 }
 }
 
+const CacheCreation = Schema.Struct({
+  cache_creation: Schema.Struct({ ephemeral_1h_input_tokens: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)) }),
+})
+const decodeCacheCreation = Schema.decodeUnknownOption(CacheCreation)
+
+/** The cache writes kept for an hour, from Anthropic's `cache_creation` beside a usage's counts; undefined without it. */
+export const cacheWrite1h = (usage: unknown) =>
+  Option.getOrUndefined(decodeCacheCreation(usage))?.cache_creation.ephemeral_1h_input_tokens
+
 /**
  * The filter that blocked a response, from maps keyed by filter name: Azure's `content_filter_results`
  * (`{ hate: { filtered: true } }`) or GitHub Copilot's `copilot_annotations` (`{ TextCopyright: [...] }`).

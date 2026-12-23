@@ -27926,6 +27926,9 @@
               },
               "write": {
                 "$ref": "#/components/schemas/Money.USDPerMillionTokens"
+              },
+              "write1h": {
+                "$ref": "#/components/schemas/Money.USDPerMillionTokens"
               }
             },
             "additionalProperties": false
@@ -32478,6 +32481,9 @@
                 "$ref": "#/components/schemas/Money.USDPerMillionTokens"
               },
               "write": {
+                "$ref": "#/components/schemas/Money.USDPerMillionTokens"
+              },
+              "write1h": {
                 "$ref": "#/components/schemas/Money.USDPerMillionTokens"
               }
             },

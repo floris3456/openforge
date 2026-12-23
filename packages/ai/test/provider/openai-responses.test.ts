@@ -2308,7 +2308,10 @@ describe("OpenAI Responses route", () => {
             fixedResponse(
               sseEvents({
                 type: "response.completed",
-                response: { id: "resp_1", usage: { input_tokens: 40, output_tokens: 2, input_tokens_details: details } },
+                response: {
+                  id: "resp_1",
+                  usage: { input_tokens: 40, output_tokens: 2, input_tokens_details: details },
+                },
               }),
             ),
           ),

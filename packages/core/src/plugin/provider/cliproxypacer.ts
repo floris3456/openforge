@@ -149,7 +149,7 @@ function info(model: PacerModels.Model, endpoint: PacerEndpoint.Endpoint): Model
     },
     variants: [],
     time: { released: 0 },
-    cost: cost(model.price),
+    cost: cost(model.price, isClaude(model)),
     status: "active",
     enabled: true,
     limit: {
@@ -180,7 +180,7 @@ function image(model: PacerModels.Model, endpoint: PacerEndpoint.Endpoint): Mode
     },
     variants: [],
     time: { released: 0 },
-    cost: cost(model.price),
+    cost: cost(model.price, isClaude(model)),
     status: "active",
     enabled: true,
     limit: { context: model.context ?? 0, output: model.maxOutput ?? 0 },
@@ -215,25 +215,33 @@ const zero = Money.USDPerMillionTokens.zero
  * subscription providers give their models): pickers show no price, and a step costs 0 unless its answer says what it
  * cost. An all-zero row would read as free, and a model on CPP runs on an account.
  */
-function cost(price: PacerModels.Price | undefined): Model.Info["cost"] {
+function cost(price: PacerModels.Price | undefined, claude: boolean): Model.Info["cost"] {
   if (price?.rates.input === undefined || price.rates.output === undefined) return []
-  const base = row(price.rates, undefined)
   // A tier sets only the rates that change; CPP lays it over the base rates.
   return [
-    base,
+    row(price.rates, claude),
     ...price.context.map((tier) => ({
-      ...row(tier.rates, base),
+      ...row({ ...price.rates, ...tier.rates }, claude),
       tier: { type: "context" as const, size: Math.floor(tier.above) },
     })),
   ]
 }
 
-function row(rates: PacerModels.Rates, base: Model.Info["cost"][number] | undefined): Model.Info["cost"][number] {
-  const usd = (value: number | undefined, fallback: Money.USDPerMillionTokens | undefined) =>
-    value === undefined ? (fallback ?? zero) : Money.USDPerMillionTokens.make(value)
+/**
+ * CPP's list has one price for cache writes, the one for five minutes. For a Claude model it counts those kept for an
+ * hour at twice the input price (`api_cost` in its `prices.rs`), as Anthropic charges them for every model and prompt
+ * length (its "Prompt caching" page, "Pricing", read 23 Dec 2026). A price of the list's own for an hour wins.
+ */
+function row(rates: PacerModels.Rates, claude: boolean): Model.Info["cost"][number] {
+  const usd = (value: number | undefined) => (value === undefined ? zero : Money.USDPerMillionTokens.make(value))
+  const write1h = rates.cacheWrite1h ?? (claude && rates.input !== undefined ? rates.input * 2 : undefined)
   return {
-    input: usd(rates.input, base?.input),
-    output: usd(rates.output, base?.output),
-    cache: { read: usd(rates.cacheRead, base?.cache.read), write: usd(rates.cacheWrite, base?.cache.write) },
+    input: usd(rates.input),
+    output: usd(rates.output),
+    cache: {
+      read: usd(rates.cacheRead),
+      write: usd(rates.cacheWrite),
+      ...(write1h === undefined ? {} : { write1h: usd(write1h) }),
+    },
   }
 }

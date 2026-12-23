@@ -92,6 +92,7 @@ export const addUsage = (total: Usage | undefined, step: Usage | undefined) => {
       | "nonCachedInputTokens"
       | "cacheReadInputTokens"
       | "cacheWriteInputTokens"
+      | "cacheWrite1hInputTokens"
       | "reasoningTokens"
       | "totalTokens"
       | "cost",
@@ -104,6 +105,7 @@ export const addUsage = (total: Usage | undefined, step: Usage | undefined) => {
     nonCachedInputTokens: sum("nonCachedInputTokens"),
     cacheReadInputTokens: sum("cacheReadInputTokens"),
     cacheWriteInputTokens: sum("cacheWriteInputTokens"),
+    cacheWrite1hInputTokens: sum("cacheWrite1hInputTokens"),
     reasoningTokens: sum("reasoningTokens"),
     totalTokens: sum("totalTokens"),
     cost: sum("cost"),

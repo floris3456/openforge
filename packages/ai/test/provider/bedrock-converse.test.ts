@@ -984,7 +984,15 @@ describe("Bedrock Converse route", () => {
                 ["messageStop", { stopReason: "end_turn" }],
                 [
                   "metadata",
-                  { usage: { inputTokens: 5, outputTokens: 2, totalTokens: 37, cacheWriteInputTokens: 30, cacheDetails } },
+                  {
+                    usage: {
+                      inputTokens: 5,
+                      outputTokens: 2,
+                      totalTokens: 37,
+                      cacheWriteInputTokens: 30,
+                      cacheDetails,
+                    },
+                  },
                 ],
               ),
             ),

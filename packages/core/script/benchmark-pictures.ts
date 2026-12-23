@@ -195,7 +195,7 @@ const moved = await Effect.runPromise(
       const folder = MediaFiles.folder(db)
       if (!folder) throw new Error("no media folder")
       const started = performance.now()
-      const result = yield* MediaMove.run(db, folder, MediaGate.here(Effect.void))
+      const result = yield* MediaMove.run(db, folder, MediaGate.here(db, Effect.void))
       return { ...result, ms: Math.round(performance.now() - started) }
     }).pipe(Effect.provide(Database.layer({ path: database }))),
   ).pipe(Effect.provideService(Global.Service, global)),

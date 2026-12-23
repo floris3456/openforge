@@ -4,6 +4,7 @@ import type { PacerReview } from "@opencode/client"
 import { useToast, type ToastContext } from "../../src/ui/toast"
 import { openReview } from "../../src/review/open"
 import { ReviewKeys, SidebarReview } from "../../src/review/sidebar"
+import { AFTER_STEP_MS, AHEAD_AGAIN_MS } from "../../src/review/store"
 import { until } from "../fixture/wait"
 import { CHAT, NOW, pacerFake, renderPacer, status } from "../pacer/fixture"
 import { diffImageFixture } from "../fixture/diff-image"
@@ -393,6 +394,32 @@ describe("the review screen", () => {
     setup.dispatch("pacer.review.open")
     const frame = await setup.frame((frame) => frame.includes("Review 1 of 2"))
     expect(frame).toContain("Draw the counter on the badge card")
+  })
+
+  test("a review that can't be read ahead is not asked for again after every step, only once a while has passed", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Review 2 waiting"))
+    const asked = (path: string) => fake.calls.filter((call) => call.path.endsWith(path)).length
+    // CPP knows no review of OTHER.
+    await until(() => asked(`/review/task/${OTHER}`) === 1, 5_000, "the first read ahead")
+    const step = async (wait: number) => {
+      const lists = asked("/review/waiting")
+      setup.emit({ type: "session.step.ended", data: { sessionID: CHAT } })
+      await until(
+        () => {
+          setup.clock.advance(wait)
+          return asked("/review/waiting") > lists
+        },
+        5_000,
+        "the list read again",
+      )
+      await setup.app.renderOnce()
+    }
+    for (let n = 0; n < 5; n++) await step(AFTER_STEP_MS)
+    expect(asked(`/review/task/${OTHER}`)).toBe(1)
+    await step(AHEAD_AGAIN_MS)
+    await until(() => asked(`/review/task/${OTHER}`) === 2, 5_000, "the read ahead tried again")
   })
 
   test("opened again, a review shows what CLIProxyPacer keeps now: a note made elsewhere and a round handed in since", async () => {

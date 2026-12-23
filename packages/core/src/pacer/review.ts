@@ -146,7 +146,9 @@ const WireReview = Schema.Struct({
       opened: Schema.Finite,
       by: Schema.optional(Actor),
       comment: Schema.optional(Schema.NullOr(Schema.String)),
-      verdict: Schema.optional(Schema.NullOr(Schema.Literals(["pass", "deny"]))),
+      // Besides these, "closed": the round ended without one. Any word not known here reads as none too, as a refused
+      // one would make the whole review unreadable.
+      verdict: Schema.optional(Schema.NullOr(Schema.String)),
       decided: Schema.optional(Schema.NullOr(Schema.Finite)),
       items: Schema.Array(WireItem),
       notes: Schema.Array(WireNote),
@@ -445,7 +447,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
         opened: round.opened - skew,
         ...(by === undefined ? {} : { by }),
         ...(round.comment ? { comment: round.comment } : {}),
-        ...(round.verdict ? { verdict: round.verdict } : {}),
+        ...(round.verdict === "pass" || round.verdict === "deny" ? { verdict: round.verdict } : {}),
         ...(round.decided == null ? {} : { decided: round.decided - skew }),
         items: round.items.map((item) => {
           const file = fileOf(item.file)

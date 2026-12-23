@@ -268,6 +268,31 @@ describe("PacerReview", () => {
     }),
   )
 
+  // CPP ends a round without a verdict when its task ended, its lead took it back or another round has its items: one such
+  // round made the whole review unreadable, so a word not known here must not either.
+  it.live("reads a review with a round that closed without a verdict, or with one not known here", () =>
+    Effect.gen(function* () {
+      const [round] = wireReview.rounds
+      const cpp = yield* serve(() =>
+        Response.json({
+          ...wireReview,
+          rounds: [
+            { ...round, verdict: "closed", decided: 2_000, closed: { why: "replaced", task: "t2", round: 1 } },
+            { ...round, round: 2, verdict: "later" },
+            { ...round, round: 3, verdict: "deny" },
+          ],
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      const { rounds } = yield* review.read(chat, TASK)
+      expect(rounds.map((one) => [one.round, one.verdict, one.items.length])).toEqual([
+        [1, undefined, 2],
+        [2, undefined, 2],
+        [3, "deny", 2],
+      ])
+    }),
+  )
+
   it.live("sends the person's writes with the chat's headers, and gives CPP's refusal in its words", () =>
     Effect.gen(function* () {
       const cpp = yield* serve((seen) =>

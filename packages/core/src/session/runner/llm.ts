@@ -29,6 +29,8 @@ import { SessionSender } from "../sender.js"
 import { SessionStore } from "../store.js"
 import { SessionMessageTable } from "../sql.js"
 import { SessionThinkingBudget } from "../thinking-budget.js"
+import { SessionThinkingRoute } from "../thinking-route.js"
+import { KV } from "../../kv.js"
 import { SessionTitle } from "../title.js"
 import { toSessionError } from "../to-session-error.js"
 import { DrainResult, reach, Service, type Interface, type Position } from "./index.js"
@@ -82,6 +84,7 @@ const layer = Layer.effect(
     const news = yield* PacerNews.Service
     const homes = yield* SessionHomeRefresh.Service
     const steps = yield* SessionStep.make
+    const routes = yield* SessionThinkingRoute.make
     const cwd = yield* SessionPlace.make
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
@@ -457,6 +460,7 @@ const layer = Layer.effect(
               proxyRequestID: prepared.proxyRequestID,
               responded: prepared.responded,
               reached: prepared.reached,
+              sending: prepared.sending,
               refused: prepared.refused,
               toolsRefused: prepared.toolsRefused,
               crowded: prepared.crowded,
@@ -478,6 +482,7 @@ const layer = Layer.effect(
           CodeModeAgents.sessionMarker(loaded.session.id, loaded.session.metadata)?.structured === true
             ? CodeModeAgents.OUTPUT_TOOL
             : undefined
+        const late = yield* routes.late(loaded.model.ref)
         const outcome = yield* steps
           .attempt({
             isLocationClosed: lifecycle.isClosed,
@@ -493,6 +498,10 @@ const layer = Layer.effect(
                 plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call)), SessionPlace.mark(activeCwd)),
             },
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
+            // openforge: with a thinking level set, a route's first step is taken to think while nothing of it shows.
+            thinksUnseen: late ?? loaded.model.ref.variant !== undefined,
+            ...(late === undefined ? {} : { lateThinking: late }),
+            sawThinking: (tokens, came) => routes.learn(loaded.model.ref, tokens, came),
             retryAttempt,
             retry: (cause, error, proposed) =>
               retry.decide({
@@ -738,6 +747,7 @@ export const node = makeLocationNode({
     Snapshot.node,
     ToolOutput.node,
     Database.node,
+    KV.node,
     SessionContinuity.node,
     MemoryStart.node,
     PacerEndpoint.node,

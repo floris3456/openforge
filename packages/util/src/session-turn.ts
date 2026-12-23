@@ -6,12 +6,18 @@ export interface Message {
   readonly type: string
   readonly time: {
     readonly created: number
+    /** When its thinking could begin, on a route whose thinking comes after the fact. */
+    readonly thinking?: number
     /** When the provider streamed the first output token; steps recorded before this existed leave it unset. */
     readonly firstToken?: number
     readonly streamed?: number
     readonly completed?: number
   }
   readonly tokens?: { readonly output: number; readonly reasoning: number }
+  readonly content?: ReadonlyArray<{
+    readonly type: string
+    readonly time?: { readonly created: number; readonly completed?: number }
+  }>
 }
 
 export interface Options {
@@ -39,13 +45,14 @@ export function duration(messages: readonly Message[], message: Message, options
  * Each step counts from its first streamed token to the end of the response body, so the wait for that first token
  * (time to first token) is not divided into the output rate. Steps recorded before `time.firstToken` existed count
  * from request dispatch instead, which is what this measured for them before the field existed.
+ *
+ * openforge: tokens written before the first one came need their time too, or the rate is many times the model's: a step
+ * whose thinking came after the fact counts from that thinking's start, and a reply that was held back from its request.
  */
 export function tokensPerSecond(messages: readonly Message[], message: Message, options: Options = {}) {
   const steps = turnSteps(messages, message, options)
   const durations = steps.flatMap((step) =>
-    step.time.streamed === undefined
-      ? []
-      : [Math.max(0, step.time.streamed - (step.time.firstToken ?? step.time.created))],
+    step.time.streamed === undefined ? [] : [Math.max(0, step.time.streamed - writingSince(step))],
   )
   if (steps.length === 0 || durations.length !== steps.length) return
   const output = steps.reduce((total, step) => total + (step.tokens?.output ?? 0) + (step.tokens?.reasoning ?? 0), 0)
@@ -53,6 +60,42 @@ export function tokensPerSecond(messages: readonly Message[], message: Message, 
   if (output <= 0 || total <= 0) return
   // Aggregate before dividing so each step is weighted by its provider-active duration.
   return output / (total / 1_000)
+}
+
+/** More reasoning tokens a millisecond than any model writes: they were written before they came. */
+const TOKENS_PER_MS = 5
+
+/** Whether `tokens` that came within `ms` were written before they came. */
+export function burst(tokens: number, ms: number) {
+  return tokens > TOKENS_PER_MS * Math.max(1, ms)
+}
+
+/** Tokens a millisecond past which a reply that waited longer than it streamed was held back, not written so fast. */
+const HELD_TOKENS_PER_MS = 0.5
+
+/** When the model began to write what the step's tokens count. */
+function writingSince(step: Message) {
+  const { created, firstToken, streamed } = step.time
+  if (firstToken === undefined) return created
+  const since = thinkingSince(step)
+  if (since !== undefined) return Math.min(firstToken, since)
+  const stream = (streamed ?? firstToken) - firstToken
+  const tokens = (step.tokens?.output ?? 0) + (step.tokens?.reasoning ?? 0)
+  return firstToken - created > stream && tokens > HELD_TOKENS_PER_MS * stream ? created : firstToken
+}
+
+/** When thinking began that was over before the first token came; undefined for thinking that streamed, or none. */
+function thinkingSince(step: Message) {
+  const { created, firstToken, thinking } = step.time
+  const tokens = step.tokens?.reasoning ?? 0
+  if (firstToken === undefined || tokens === 0 || !step.content) return
+  if (!step.content.some((part) => part.type === "reasoning")) return thinking ?? created
+  const first = step.content[0]
+  if (first?.type !== "reasoning" || first.time?.completed === undefined) return
+  if (thinking !== undefined) return first.time.created
+  if (!burst(tokens, first.time.completed - firstToken)) return
+  // Steps recorded before the start was corrected say their thinking began as it came.
+  return burst(tokens, firstToken - first.time.created) ? created : first.time.created
 }
 
 export function legacy(messages: readonly Message[]) {

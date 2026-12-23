@@ -251,6 +251,17 @@ test("restores durable agents even when the agent selector is hidden", () => {
   expect(selection(local)).toEqual({ agent: "plan", model: "b", variant: "high" })
 })
 
+test("a chat keeps its agent while the list lacks it, and only the person's pick changes it", () => {
+  const f = fixture({ session: durable("b", "high", "planner"), agents: [agent("build"), agent("planner")] })
+  const { local } = f.mount()
+  f.set("agents", [agent("build")])
+  expect(selection(local)).toEqual({ agent: "planner", model: "b", variant: "high" })
+  local.agent.set("planner")
+  expect(selection(local).agent).toBe("planner")
+  local.agent.set("build")
+  expect(selection(local).agent).toBe("build")
+})
+
 test("waits for initial configuration and reloads it after reconnecting", () => {
   const f = fixture({ config: "provider/b" })
   f.set("configLoaded", false)

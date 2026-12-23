@@ -1450,12 +1450,14 @@ export function Prompt(props: PromptProps) {
     }
 
     const target = sessionID
+    const chosen = local.agent.chosen(target)
     const prepareAgent = async () => {
       if (!session) {
         await data.session.sync(target)
         session = data.session.get(target)
       }
-      if (session?.agent !== agent.id) {
+      // openforge: only the person switches a chat's agent, never what this window made of its list.
+      if (session?.agent !== agent.id && (chosen || !session?.agent)) {
         await client.api.session.switchAgent({ sessionID: target, agent: agent.id })
       }
     }
@@ -1734,7 +1736,7 @@ export function Prompt(props: PromptProps) {
       const agent = local.agent.current()
       const model = local.model.parsed()
       return {
-        agentLabel: agent ? Locale.titlecase(agent.id) : undefined,
+        agentLabel: agent && `${Locale.titlecase(agent.id)}${local.agent.available(agent.id) ? "" : " (unavailable)"}`,
         agentColor: agent ? local.agent.color(agent.id) : undefined,
         modelLabel: model.model,
         providerLabel: model.provider,

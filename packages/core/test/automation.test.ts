@@ -1694,7 +1694,9 @@ describe("Automation", () => {
             runCount: 1,
             state: "before",
           })
-        expect((yield* automations.get(deep.id)).lastOutput).toBe("Subagent depth limit reached (1)")
+        expect((yield* automations.get(deep.id)).lastOutput).toBe(
+          "Subagent depth limit reached (1), as the top chat's agent build sets no `subagents.depth`, so the default, 1, counts",
+        )
         expect((yield* automations.get(blocked.id)).lastOutput).toBe(
           "Cannot start subagent helper: Permission denied: subagent `helper`. The rule `subagent helper: deny` refuses it. Other subagent targets are allowed.",
         )

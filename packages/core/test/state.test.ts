@@ -570,6 +570,145 @@ describe("State notification boundaries", () => {
     }),
   )
 
+  it.effect("gives readers outside a batch the value from before it, until it ends", () =>
+    Effect.gen(function* () {
+      const published: string[][] = []
+      const state = State.create({
+        initial: () => ({ values: [] as string[] }),
+        editor: (editor) => ({ add: (item: string) => editor.values.push(item) }),
+        notify: State.changes(
+          (value: { values: string[] }) => value.values,
+          (value) => Effect.sync(() => published.push(value.values)),
+        ),
+      })
+      const scope = yield* Scope.make()
+      yield* state.transform((editor) => editor.add("builtin"))
+      yield* state.transform((editor) => editor.add("project")).pipe(Scope.provide(scope))
+      const removed = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const reload = yield* State.batch(
+        Effect.gen(function* () {
+          yield* Scope.close(scope, Exit.void)
+          expect(state.get().values).toEqual(["builtin"])
+          yield* Deferred.succeed(removed, undefined)
+          yield* Deferred.await(release)
+          yield* state.transform((editor) => editor.add("project"))
+          expect(state.get().values).toEqual(["builtin", "outside", "project"])
+        }),
+      ).pipe(Effect.forkChild)
+      yield* Deferred.await(removed)
+      expect(state.get().values).toEqual(["builtin", "project"])
+      // A change from outside waits for the batch's end too, as a value with it would lack what the batch took out.
+      yield* state.transform((editor) => editor.add("outside"))
+      expect(state.get().values).toEqual(["builtin", "project"])
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(reload)
+      expect(state.get().values).toEqual(["builtin", "outside", "project"])
+      expect(published).toEqual([["builtin"], ["builtin", "project"], ["builtin", "outside", "project"]])
+    }),
+  )
+
+  const announcing = () => {
+    const published: string[][] = []
+    const state = State.create({
+      initial: () => ({ values: [] as string[] }),
+      editor: (editor) => ({ add: (item: string) => editor.values.push(item) }),
+      notify: State.changes(
+        (value: { values: string[] }) => value.values,
+        (value) => Effect.sync(() => published.push(value.values)),
+      ),
+    })
+    return { state, published }
+  }
+
+  it.effect("keeps the value from before two batches that change a State at once until both end", () =>
+    Effect.gen(function* () {
+      const { state, published } = announcing()
+      const scope = yield* Scope.make()
+      yield* state.transform((editor) => editor.add("builtin"))
+      yield* state.transform((editor) => editor.add("project")).pipe(Scope.provide(scope))
+      const first = { changed: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() }
+      const second = { changed: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() }
+      const policy = yield* State.batch(
+        Effect.gen(function* () {
+          yield* state.reload()
+          yield* Deferred.succeed(first.changed, undefined)
+          yield* Deferred.await(first.release)
+        }),
+      ).pipe(Effect.forkChild)
+      yield* Deferred.await(first.changed)
+      const plugins = yield* State.batch(
+        Effect.gen(function* () {
+          yield* Scope.close(scope, Exit.void)
+          yield* Deferred.succeed(second.changed, undefined)
+          yield* Deferred.await(second.release)
+          yield* state.transform((editor) => editor.add("project"))
+        }),
+      ).pipe(Effect.forkChild)
+      yield* Deferred.await(second.changed)
+      yield* Deferred.succeed(first.release, undefined)
+      yield* Fiber.join(policy)
+      expect(state.get().values).toEqual(["builtin", "project"])
+      expect(published).toEqual([["builtin"], ["builtin", "project"]])
+      yield* Deferred.succeed(second.release, undefined)
+      yield* Fiber.join(plugins)
+      expect(state.get().values).toEqual(["builtin", "project"])
+      expect(published).toEqual([["builtin"], ["builtin", "project"]])
+    }),
+  )
+
+  it.effect("gives each of two batches that change a State at once what it has just changed", () =>
+    Effect.gen(function* () {
+      const { state, published } = announcing()
+      yield* state.transform((editor) => editor.add("builtin"))
+      const changed = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const first = yield* State.batch(
+        Effect.gen(function* () {
+          yield* state.transform((editor) => editor.add("first"))
+          yield* Deferred.succeed(changed, undefined)
+          yield* Deferred.await(release)
+        }),
+      ).pipe(Effect.forkChild)
+      yield* Deferred.await(changed)
+      yield* State.batch(
+        Effect.gen(function* () {
+          expect(state.get().values).toEqual(["builtin"])
+          yield* state.transform((editor) => editor.add("second"))
+          expect(state.get().values).toEqual(["builtin", "first", "second"])
+        }),
+      )
+      expect(state.get().values).toEqual(["builtin"])
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(first)
+      expect(published).toEqual([["builtin"], ["builtin", "first", "second"]])
+    }),
+  )
+
+  it.effect("announces a change made while a batch only disposed what was gone already", () =>
+    Effect.gen(function* () {
+      const { state, published } = announcing()
+      yield* state.transform((editor) => editor.add("builtin"))
+      const gone = yield* state.transform((editor) => editor.add("gone"))
+      yield* gone.dispose
+      const disposed = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const batch = yield* State.batch(
+        Effect.gen(function* () {
+          yield* gone.dispose
+          yield* Deferred.succeed(disposed, undefined)
+          yield* Deferred.await(release)
+        }),
+      ).pipe(Effect.forkChild)
+      yield* Deferred.await(disposed)
+      yield* state.transform((editor) => editor.add("outside"))
+      expect(state.get().values).toEqual(["builtin", "outside"])
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(batch)
+      expect(published.at(-1)).toEqual(["builtin", "outside"])
+    }),
+  )
+
   it.effect("lets observers read other pending domains and register more edits", () =>
     Effect.gen(function* () {
       const scope = yield* Scope.Scope

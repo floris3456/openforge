@@ -510,7 +510,22 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
 
         return agents.visible && agents.options.length > 0
           ? {
-              options: () => adapter.controls().agents.options.map((name) => ({ id: name, label: name })),
+              options: () => {
+                const { options, available, current } = adapter.controls().agents
+                const items = options.map((name) => ({ id: name, label: name }))
+
+                if (!current || options.includes(current)) return items
+
+                return [
+                  ...items,
+                  {
+                    id: current,
+                    label: available.some((item) => item.name === current)
+                      ? current
+                      : language.t("dialog.model.unavailable", { model: current }),
+                  },
+                ]
+              },
               current: () => adapter.controls().agents.current,
               onSelect: (value: string) => adapter.controls().agents.select(value),
               keybind: () => command.keybindParts("agent.cycle"),

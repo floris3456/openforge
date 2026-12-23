@@ -165,7 +165,12 @@ export type SessionCreateInput = {
 export type SessionCreateOutput = Session.Info
 export type SessionCreateOperation<E = never> = (input?: SessionCreateInput) => Effect.Effect<SessionCreateOutput, E>
 
-export type SessionActiveOutput = { readonly [x: Session.ID]: { readonly type: "running" } }
+export type SessionActiveOutput = {
+  readonly [x: Session.ID]: {
+    readonly type: "running"
+    readonly thinking?: { readonly assistantMessageID: SessionMessage.ID; readonly since: number } | undefined
+  }
+}
 export type SessionActiveOperation<E = never> = () => Effect.Effect<SessionActiveOutput, E>
 
 export type SessionGetInput = { readonly sessionID: Session.ID }
@@ -1075,6 +1080,7 @@ export type ExperimentalSessionLogOutput =
             readonly snapshot?: Snapshot.ID | undefined
             readonly started: number
             readonly proxyRequestID?: string | undefined
+            readonly thinking?: number | undefined
           }
         }
       | {
@@ -2247,6 +2253,7 @@ export type EventSubscribeInput = {
         | "session.shell.started"
         | "session.shell.ended"
         | "session.step.started"
+        | "session.step.thinking"
         | "session.step.first-token"
         | "session.step.streamed"
         | "session.step.ended"

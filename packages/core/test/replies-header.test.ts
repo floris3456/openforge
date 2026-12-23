@@ -1,4 +1,5 @@
 import type { FileSystem } from "@opencode/core/filesystem"
+import { Database as Sqlite } from "bun:sqlite"
 import { describe, expect } from "bun:test"
 import { AIError, TransportError } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
@@ -303,6 +304,60 @@ describe("replies to the parent: an end without a header that nobody else would 
       yield* settle
       expect(h.wakes(t.lead)).toBe(1)
       expect((yield* SessionInbox.list(h.db, t.lead)).map(text)).toEqual([IDLE("Door kit")])
+    }),
+  )
+
+  // A second harness on the same store is the service after a restart: what the first held in memory is gone.
+  it.effect("still knows after a restart that a lead waits, and which note it hasn't read", () =>
+    Effect.gen(function* () {
+      const before = yield* harness()
+      const waits = yield* tree(before, "restart_waits")
+      const tests = yield* before.shell(waits.worker)
+      yield* Deferred.succeed(yield* before.work(waits.worker, "Started the tests."), undefined)
+      yield* before.jobs.wait({ id: waits.worker })
+      yield* before.idle(waits.worker)
+      const noted = yield* tree(before, "restart_noted")
+      const other = id("ses_restart_noted_other")
+      yield* seed(before, [other], { parent_id: noted.lead, agent: "worker", title: "Window kit" })
+      const command = yield* before.shell(noted.lead)
+      yield* Deferred.succeed(yield* before.work(noted.worker, "Doors done."), undefined)
+      yield* before.jobs.wait({ id: noted.worker })
+      yield* before.idle(noted.worker)
+      yield* settle
+      expect([before.wakes(waits.lead), before.wakes(noted.lead)]).toEqual([0, 0])
+      yield* tests
+      yield* command
+
+      const h = yield* harness()
+      yield* h.turn(waits.worker, () => h.say(waits.worker, answer("The tests pass.")))
+      yield* h.idle(waits.lead)
+      expect(h.wakes(waits.lead)).toBe(1)
+      expect(text((yield* h.read(waits.lead)).at(-1))).toContain("The tests pass.")
+      yield* h.turn(other, () => h.say(other, answer("The windows are blue.")))
+      yield* h.idle(noted.lead)
+      expect(h.wakes(noted.lead)).toBe(1)
+      expect((yield* h.read(noted.lead)).map((message) => message.metadata?.childID)).toContain(noted.worker)
+    }),
+  )
+
+  it.effect("costs a turn no statement, but for one look into the database after a start", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const t = yield* tree(h, "statements")
+      const alone = id("ses_statements_alone")
+      yield* seed(h, [alone], { agent: "build" })
+      const asked = yield* statements
+      /** Those that look for a mark or for notes, since the last look. */
+      const looks = () =>
+        asked.splice(0).filter((sql) => sql.includes('"kv"') || /json_extract\([^)]*"payload"/.test(sql)).length
+      yield* h.turn(alone, () => h.say(alone, answer("First.")))
+      expect(looks()).toBe(2)
+      yield* h.turn(alone, () => h.say(alone, answer("Second.")))
+      expect(looks()).toBe(0)
+      yield* h.turn(t.worker, () => h.say(t.worker, answer("[parent: done] Doors done.")))
+      yield* h.idle(t.lead)
+      yield* h.turn(t.worker, () => h.say(t.worker, answer("Noted.")))
+      expect(looks()).toBe(0)
     }),
   )
 
@@ -611,7 +666,12 @@ const harness = Effect.fnUntraced(function* (options: { readonly project?: boole
       scripts.set(worker, () =>
         Deferred.await(done).pipe(Effect.andThen(first), Effect.andThen(say(worker, answer(last)))),
       )
-      const row = yield* database.db.select().from(SessionTable).where(eq(SessionTable.id, worker)).get().pipe(Effect.orDie)
+      const row = yield* database.db
+        .select()
+        .from(SessionTable)
+        .where(eq(SessionTable.id, worker))
+        .get()
+        .pipe(Effect.orDie)
       yield* SubagentJob.start(jobs, execution, {
         kind: "subagent",
         parentSessionID: row?.parent_id ?? worker,
@@ -664,6 +724,20 @@ const harness = Effect.fnUntraced(function* (options: { readonly project?: boole
     }),
   }
 })
+
+/** The statements made from here to the test's end, as they are made. */
+const statements = Effect.acquireRelease(
+  Effect.sync(() => {
+    const original = Sqlite.prototype.query
+    const asked: string[] = []
+    Sqlite.prototype.query = function (this: Sqlite, sql: string) {
+      asked.push(sql)
+      return original.call(this, sql)
+    } as typeof original
+    return { asked, original }
+  }),
+  ({ original }) => Effect.sync(() => void (Sqlite.prototype.query = original)),
+).pipe(Effect.map(({ asked }) => asked))
 
 type Harness = Effect.Success<ReturnType<typeof harness>>
 

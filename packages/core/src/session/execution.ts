@@ -124,11 +124,7 @@ export const layer = Layer.effect(
       inbox,
       wake,
       draining,
-      owed: {
-        open: (child) => SubagentOwed.open(db, child),
-        set: (child, owes) => SubagentOwed.set(db, child, owes),
-        unread: (parent) => SubagentOwed.unread(db, parent),
-      },
+      owed: SubagentOwed.make(db),
       ...(Option.isSome(subagentEnded) ? { ended: subagentEnded.value.apply } : {}),
       ...(Option.isSome(project) ? { inProject: project.value.holds, recalls: project.value.recalls } : {}),
     })

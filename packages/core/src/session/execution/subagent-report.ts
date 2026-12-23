@@ -9,6 +9,7 @@ import { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
+import type { SubagentOwed } from "./subagent-owed.js"
 import { SubagentReply } from "./subagent-reply.js"
 import { StoredCommit } from "../../event/stored-commit.js"
 import { SessionStoreCommits } from "../store-commits.js"
@@ -40,11 +41,7 @@ export type Deps = {
   /** openforge: whether the chat can look a reply up in the log of all replies (`SubagentProject`). */
   readonly recalls?: (sessionID: SessionSchema.ID) => boolean
   /** openforge: what a parent still waits to hear of its subagents (`SubagentOwed`); without it, only of a job's turn. */
-  readonly owed?: {
-    readonly open: (child: SessionSchema.ID) => Effect.Effect<boolean>
-    readonly set: (child: SessionSchema.ID, owes: boolean) => Effect.Effect<void>
-    readonly unread: (parent: SessionSchema.ID) => Effect.Effect<ReadonlyArray<SessionMessage.ID>>
-  }
+  readonly owed?: SubagentOwed.Interface
 }
 
 /** Narrow inbox admission so delivery does not depend on the full lifecycle service shape. */
@@ -191,6 +188,7 @@ export const make = (deps: Deps) => {
           ),
       ),
     )
+    if (delivered && owed && !lone) deps.owed?.noted(parentID, report.notificationID)
     // A silent note waits for the parent's next request.
     if (!delivered || (report.recovery.silent && !lone)) return
     const parent = yield* deps.store.get(parentID)
@@ -296,6 +294,7 @@ export const make = (deps: Deps) => {
 
     const deliver = Effect.uninterruptible(
       Effect.gen(function* () {
+        deps.owed?.settled(sessionID, owes)
         const current = box.postCommit
         if (current.type === "cleanup") yield* deps.jobs.completeBackground(current.notificationID)
         if (current.type === "deliver") yield* deliverReport(current.report, current.owed)

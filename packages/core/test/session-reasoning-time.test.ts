@@ -43,8 +43,16 @@ type Recorded = ReadonlyArray<readonly [number, LLMEvent]>
 const play = (sessionID: Session.ID, stream: Recorded, responded?: number, reached?: number, late?: boolean) =>
   record(sessionID, stream, responded, reached, late).pipe(Effect.map((step) => step.times))
 
-/** The same with what else the step recorded: `late` for a route known to think after the fact. */
-const record = (sessionID: Session.ID, stream: Recorded, responded?: number, reached?: number, late?: boolean) =>
+/** The same with what else the step recorded: `late` for a route known to think after the fact, `shown` when screens
+ *  heard that it thinks as its request went. */
+const record = (
+  sessionID: Session.ID,
+  stream: Recorded,
+  responded?: number,
+  reached?: number,
+  late?: boolean,
+  shown?: boolean,
+) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     const bus = yield* Bus.Service
@@ -73,9 +81,12 @@ const record = (sessionID: Session.ID, stream: Recorded, responded?: number, rea
       ...(late === undefined ? {} : { lateThinking: late }),
       sawThinking: (tokens, how) => Effect.sync(() => void came.push({ tokens, came: how })),
     })
+    if (shown) SessionThinkingRoute.begin(sessionID, assistantMessageID, started)
     for (const [at, event] of stream) {
       yield* TestClock.setTime(started + at)
       yield* publisher.publish(event)
+      // As the step does once it has a message.
+      if (publisher.hasStarted()) SessionThinkingRoute.end(sessionID, assistantMessageID)
     }
     const [message] = yield* SessionHistory.withParts(
       database.db,
@@ -341,6 +352,25 @@ for (const [how, stream, end] of [
     Effect.gen(function* () {
       const step = yield* record(Session.ID.make(`ses_first_${end}`), stream, 3_900, 600)
       expect(step).toMatchObject({ times: [{ created: 600, completed: end }], thinking: undefined, late: [true] })
+    }),
+  )
+}
+
+for (const [how, stream, responded, reached, times] of [
+  ["came after the fact", pieces, 3_900, 600, { created: 600, completed: 15_000 }],
+  ["showed as it was thought", streamed, 1_190, 300, { created: 1_190, completed: 6_000 }],
+] as const) {
+  it.effect(`a route's first thinking, on a screen since its request went, runs on; its end says that it ${how}`, () =>
+    Effect.gen(function* () {
+      const step = yield* record(
+        Session.ID.make(`ses_first_shown_${responded}`),
+        stream,
+        responded,
+        reached,
+        undefined,
+        true,
+      )
+      expect(step).toMatchObject({ running: reached, times: [times] })
     }),
   )
 }

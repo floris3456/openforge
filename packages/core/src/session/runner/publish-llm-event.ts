@@ -157,9 +157,11 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
   // thinking, at the end of the part before it, else when the step's answer began, else when its request went; it ends
   // at the reasoning's end or at the first other output, whichever comes first. A step's first reasoning that comes
   // after the fact (`SessionThinkingRoute`) was thought before any of it came: it began when the request reached the
-  // model, where the route tells.
+  // model, where the route tells. On a route nothing is known of, only its end tells: a first thought that screens
+  // show since its request went runs on from there (`told`), and its end puts right one that began later.
   let partEnded: number | undefined
-  const thinking = new Map<string, { otherOutput?: number; since: number; first: boolean }>()
+  let shown = false
+  const thinking = new Map<string, { otherOutput?: number; since: number; told: number; first: boolean }>()
   let firstReasoning: { opened: number; opening: number; ended?: number } | undefined
   const now = Clock.currentTimeMillis
   const partEnd = Effect.fnUntraced(function* () {
@@ -177,6 +179,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     // Check again after the await, so the check and the mark below never straddle a yield.
     if (stepStarted) return assistantMessageID
     stepStarted = true
+    shown = SessionThinkingRoute.live(input.sessionID)?.assistantMessageID === assistantMessageID
     yield* bus.publish(SessionEvent.Step.Started, {
       sessionID: input.sessionID,
       agent: input.agent,
@@ -317,7 +320,9 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
             text: value,
             native,
             ...(open?.otherOutput === undefined ? {} : { completed: open.otherOutput }),
-            ...(reached === undefined || open === undefined ? {} : { since: Math.min(open.since, reached) }),
+            ...(open === undefined || (reached === undefined && open.told === open.since)
+              ? {}
+              : { since: Math.min(open.since, reached ?? open.since) }),
           })
         }),
       (_id, value, ordinal) =>
@@ -544,14 +549,17 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
           partEnded ?? input.responded?.() ?? input.started,
           (first && input.lateThinking ? input.reached?.() : undefined) ?? opened,
         )
-        thinking.set(event.id, { since, first })
+        const assistant = yield* startAssistant()
+        const told =
+          first && shown && input.lateThinking === undefined ? Math.min(since, input.reached?.() ?? since) : since
+        thinking.set(event.id, { since, told, first })
         if (first) firstReasoning = { opened, opening: 0 }
         yield* bus.publish(SessionEvent.Reasoning.Started, {
           sessionID: input.sessionID,
-          assistantMessageID: yield* startAssistant(),
+          assistantMessageID: assistant,
           ordinal: startedReasoningOrdinal,
           native: native(event.providerMetadata),
-          since,
+          since: told,
         })
         return
       case "reasoning-delta": {

@@ -10,6 +10,7 @@ import { instructionPaths, type PartRef, type SessionEntry, type SessionNode } f
 import { webTool } from "../../pacer/web-tools"
 import { toolDisplay } from "./message-parts"
 import { resolvePart } from "./rows"
+import type { useThoughtSince } from "./thoughts"
 
 type Item = {
   message: SessionMessageAssistant
@@ -25,6 +26,7 @@ export function summarizeActivity(
   message: (messageID: string) => SessionMessageInfo | undefined,
   pending: readonly PartRef[],
   closed: boolean,
+  thoughtSince: ReturnType<typeof useThoughtSince> = (part) => part.time?.created,
 ) {
   const entries: SessionEntry[] = []
   visitEntries(node.children, (entry) => entries.push(entry))
@@ -41,8 +43,8 @@ export function summarizeActivity(
   )
   const summary = activitySummary(items, files.size, closed)
   const current = items.find((item) => isActive(item, closed))
-  // openforge: when the thought that goes on began, which its time counts from.
-  const since = current?.part.type === "reasoning" ? current.part.time?.created : undefined
+  // openforge: since when the thought that goes on counts.
+  const since = current?.part.type === "reasoning" ? thoughtSince(current.part, current.message) : undefined
   return {
     ...summary,
     label: summary.label || (current ? busyLabel(current.part) : ""),

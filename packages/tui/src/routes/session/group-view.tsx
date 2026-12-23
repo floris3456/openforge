@@ -18,7 +18,7 @@ import {
 import { explorationLabel, summarizeActivity } from "./activity-summary"
 import { toolPlace } from "../../util/tool-display"
 import { InlineToolRow, ReasoningBody, RunningThought } from "./message-parts"
-import { reasoningContent, useThoughtRuns } from "./thoughts"
+import { reasoningContent, useThoughtRuns, useThoughtSince } from "./thoughts"
 import { use } from "./render-context"
 import { resolvePart } from "./rows"
 
@@ -79,6 +79,7 @@ function GroupContent(props: GroupProps) {
     entries().flatMap((entry) => (entry.type === "part" && !isPending(entry, props.pending) ? [entry.ref] : [])),
   )
   const runs = useThoughtRuns(() => ctx.sessionID)
+  const since = useThoughtSince(() => ctx.sessionID)
   const thoughts = createMemo(() =>
     props.node.kind !== "reasoning"
       ? []
@@ -119,7 +120,7 @@ function GroupContent(props: GroupProps) {
   /** openforge: the thought that goes on, whose time counts up. */
   const running = createMemo(() => {
     const item = props.completed ? undefined : thoughts().at(-1)
-    return item && runs(item.part, item.message) ? item.part : undefined
+    return item && runs(item.part, item.message) ? item : undefined
   })
   const grouped = () => (props.node.kind === "reasoning" ? ctx.thinkingMode() === "hide" : ctx.groupExploration())
   const completed = () =>
@@ -188,7 +189,13 @@ function GroupContent(props: GroupProps) {
               pending="Thinking"
               running={
                 <Show when={running()}>
-                  {(part) => <RunningThought title={latest()} since={part().time?.created} color={theme.text.base} />}
+                  {(thought) => (
+                    <RunningThought
+                      title={latest()}
+                      since={since(thought().part, thought().message)}
+                      color={theme.text.base}
+                    />
+                  )}
                 </Show>
               }
               onMouseOver={() => setHover(true)}
@@ -213,11 +220,13 @@ function GroupContent(props: GroupProps) {
 
 /** Low verbosity: one summary for a run of tools, thoughts and instruction loads. */
 function ActivityGroup(props: GroupProps) {
+  const ctx = use()
   const theme = useTheme()
   const disclosure = useDisclosure(props)
   const [hover, setHover] = createSignal(false)
   const entries = createMemo(() => descendants(props.node))
-  const summary = createMemo(() => summarizeActivity(props.node, props.message, props.pending, props.completed))
+  const since = useThoughtSince(() => ctx.sessionID)
+  const summary = createMemo(() => summarizeActivity(props.node, props.message, props.pending, props.completed, since))
   return (
     <GroupAnchor groupID={disclosure.id()} active={summary().label !== ""}>
       <Show when={summary().label}>

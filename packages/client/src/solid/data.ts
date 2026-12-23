@@ -156,6 +156,8 @@ type Store = {
     compactingSince: Record<string, number | undefined>
     // openforge: the step of each session that thinks before it has a message (`session.step.thinking`).
     thinking: Record<string, { assistantMessageID: string; since: number } | undefined>
+    // openforge: the last such step of each session, kept once it has a message.
+    thought: Record<string, { assistantMessageID: string; since: number } | undefined>
     message: Record<string, SessionMessageInfo[]>
     messageCursor: Record<string, string | undefined>
     messageLoading: Record<string, boolean>
@@ -427,6 +429,7 @@ export function createData(config: CreateDataInput) {
       retry: {},
       compactingSince: {},
       thinking: {},
+      thought: {},
       message: {},
       messageCursor: {},
       messageLoading: {},
@@ -466,6 +469,7 @@ export function createData(config: CreateDataInput) {
   function setThinking(sessionID: string, step: Store["session"]["thinking"][string]) {
     thinkingUpdates.add(sessionID)
     if (step || store.session.thinking[sessionID]) setStore("session", "thinking", sessionID, step)
+    if (step) setStore("session", "thought", sessionID, step)
   }
 
   // Job events that arrive while a tree's list is in flight, applied over its response: the latest info, or undefined
@@ -977,6 +981,7 @@ export function createData(config: CreateDataInput) {
         delete draft.active[sessionID]
         delete draft.compactingSince[sessionID]
         delete draft.thinking[sessionID]
+        delete draft.thought[sessionID]
         delete draft.message[sessionID]
         delete draft.messageCursor[sessionID]
         delete draft.messageLoading[sessionID]
@@ -1064,13 +1069,11 @@ export function createData(config: CreateDataInput) {
                 if (store.session.thinking[id])
                   steps.push([id, { type: "running", thinking: store.session.thinking[id] }])
               })
-              setStore(
-                "session",
-                "thinking",
-                reconcile(
-                  Object.fromEntries(steps.flatMap(([id, state]) => (state.thinking ? [[id, state.thinking]] : []))),
-                ),
+              const live = Object.fromEntries(
+                steps.flatMap(([id, state]) => (state.thinking ? [[id, state.thinking]] : [])),
               )
+              setStore("session", "thinking", reconcile(live))
+              for (const [id, step] of Object.entries(live)) setStore("session", "thought", id, { ...step })
               // Sessions created before this connection (while disconnected, or before the client started)
               // never delivered `session.created`; without their info a running child never joins its root's family.
               snapshot.forEach((status, id) => {
@@ -2126,6 +2129,10 @@ export function createData(config: CreateDataInput) {
       /** openforge: the session's step that thinks before it has a message, on a route whose thinking comes later. */
       thinking(sessionID: string) {
         return store.session.thinking[sessionID]
+      },
+      /** openforge: the last such step, also once it has a message: since when a screen counts its first thought. */
+      thought(sessionID: string) {
+        return store.session.thought[sessionID]
       },
       active() {
         return Object.entries(store.session.active).flatMap(([sessionID, status]) =>

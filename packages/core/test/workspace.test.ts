@@ -649,7 +649,12 @@ bareIt.effect("re-provisions when a warm connection is destroyed and recreated b
           )
         // The idle driver still holds the lock and the warm connection is still cached.
         expect(yield* workspace.connected(id)).toBe(true)
-        const op = yield* files.mkdir("/after-race").pipe(Effect.forkScoped({ startImmediately: true }))
+        // Between the two the workspace is absent, and an operation whose turn comes then says so: it is asked again.
+        const op = yield* files.mkdir("/after-race").pipe(
+          Effect.tapError(() => Effect.yieldNow),
+          Effect.retry({ while: (error) => error instanceof Failed && error.cause instanceof Workspace.NotFound }),
+          Effect.forkScoped({ startImmediately: true }),
+        )
 
         yield* Deferred.succeed(gate.release, undefined)
         yield* Fiber.join(idle)

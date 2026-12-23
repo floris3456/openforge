@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { describe, expect } from "bun:test"
 import { type LanguageModel, ToolDefinition } from "@opencode/ai/effect"
 import { AnthropicMessages, OpenAICompatibleChat, OpenAICompatibleResponses } from "@opencode/ai/protocols"
@@ -1094,11 +1095,16 @@ describe("SessionModelRequest telling CPP who sent each text", () => {
           const plain = (yield* request(without)).request
           const told = (yield* request({ ...without, stored })).request
           const { "X-Pacer-Senders": listed, ...headers } = told.headers ?? {}
-          expect(listed).toMatch(/^v1, person:[0-9a-f]{16}, agent:[0-9a-f]{16}, unknown:[0-9a-f]{16}$/)
+          const body = (yield* compileRequest(told)).body as Record<string, Array<{ role: string; content: unknown }>>
+          expect(JSON.stringify(body)).toBe(JSON.stringify((yield* compileRequest(plain)).body))
           expect(headers).toEqual({ ...plain.headers })
-          expect(JSON.stringify((yield* compileRequest(told)).body)).toBe(
-            JSON.stringify((yield* compileRequest(plain)).body),
+          // Each is found by the text as the body holds it.
+          const texts = (body.messages ?? body.input ?? []).flatMap((item) =>
+            item.role === "user" && Array.isArray(item.content) ? item.content.map((part) => String(part.text)) : [],
           )
+          expect(texts).toHaveLength(3)
+          const prints = texts.map((text) => createHash("sha256").update(text, "utf8").digest("hex").slice(0, 16))
+          expect(listed).toBe(`v1, person:${prints[0]}, agent:${prints[1]}, unknown:${prints[2]}`)
         }
       }
     }),

@@ -57,6 +57,7 @@ import {
   type SessionPromptInput,
 } from "../promise"
 import { createStore, produce, reconcile } from "solid-js/store"
+import { Reread } from "./reread"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
 import { batch, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 
@@ -672,6 +673,7 @@ export function createData(config: CreateDataInput) {
 
   const message = {
     update(sessionID: string, fn: (messages: SessionMessageInfo[], index: Map<string, number>) => void) {
+      if (messagesHoldIt) return
       setStore(
         "session",
         "message",
@@ -687,6 +689,13 @@ export function createData(config: CreateDataInput) {
     },
     insert(sessionID: string, item: SessionMessageInfo) {
       message.update(sessionID, (draft, index) => message.append(draft, index, item))
+    },
+    revert(sessionID: string, to: string) {
+      message.update(sessionID, (draft, index) => {
+        const position = draft.findIndex((item) => item.id >= to)
+        if (position === -1) return
+        for (const item of draft.splice(position)) index.delete(item.id)
+      })
     },
     // Streaming events target one assistant message and, within it, the latest part of a kind.
     // A missing target means the row was never loaded or was evicted; the event is dropped.
@@ -809,6 +818,7 @@ export function createData(config: CreateDataInput) {
     messageLoads.delete(sessionID)
     anchored.delete(sessionID)
     stranded.delete(sessionID)
+    lastRead.delete(sessionID)
     // Keep unacknowledged submissions until their echo or rollback settles them.
     const pending = store.session.pending[sessionID]?.filter((item) => outbox.has(item.id)) ?? []
     const messages = store.session.message[sessionID]?.filter((item) => outbox.has(item.id)) ?? []
@@ -947,6 +957,7 @@ export function createData(config: CreateDataInput) {
     messageIndex.delete(sessionID)
     anchored.delete(sessionID)
     stranded.delete(sessionID)
+    lastRead.delete(sessionID)
     sync.invalidate(`session:${sessionID}`)
     sync.invalidate(`session.family:${sessionID}`)
     sync.invalidate(`session.pending:${sessionID}`)
@@ -975,21 +986,36 @@ export function createData(config: CreateDataInput) {
     )
   }
 
-  // openforge: the compaction events that came while a chat's messages were being read. The read can be older than they
-  // are, and it never holds the text streamed so far, which only events bring.
-  type CompactionEvent = Extract<OpenCodeEvent, { type: `session.compaction.${string}` }>
-  const compactionsWhileReading = new Map<string, CompactionEvent[]>()
+  // openforge: the events of a chat that came while its messages were being read, and what its last read held (reread.ts).
+  const whileReading = new Map<string, Parameters<typeof Reread.replay>[0]["events"][number][]>()
+  const lastRead = new Map<string, Reread.Held>()
+  // Set while an event is handled whose change the messages hold already.
+  let messagesHoldIt = false
 
-  /** Applies them again, over the messages read. `text` is what a running summary had when the read began. */
-  function replayCompactions(sessionID: string, text: string | undefined, events: CompactionEvent[]) {
-    const running = () => message.compaction(store.session.message[sessionID] ?? []) !== undefined
-    if (text)
-      message.update(sessionID, (draft) => {
-        const current = message.compaction(draft)
-        if (current?.status === "running") current.summary = text
-      })
-    // Without a running one, the read already holds its end.
-    for (const event of events) if (event.type === "session.compaction.started" || running()) handleEvent(event)
+  /** Brings the messages just read up to the events that came meanwhile; `messages` are they, and `shown` the screen's. */
+  function catchUp(
+    sessionID: string,
+    read: Pick<Parameters<typeof Reread.replay>[0], "seq" | "streamed">,
+    shown: ReadonlyMap<string, SessionMessageInfo>,
+  ) {
+    // What else these events changed is as the last of them left it.
+    const { thinking, retry, compactingSince } = store.session
+    const now = { thinking: thinking[sessionID], retry: retry[sessionID], since: compactingSince[sessionID] }
+    const { began, held } = Reread.replay({
+      events: whileReading.get(sessionID) ?? [],
+      ...read,
+      shown: (messageID) => shown.get(messageID),
+      messages: () => store.session.message[sessionID] ?? [],
+      edit: (change) => message.update(sessionID, change),
+      revert: (to) => message.revert(sessionID, to),
+      apply: handleEvent,
+    })
+    if (store.session.thinking[sessionID] !== now.thinking) setStore("session", "thinking", sessionID, now.thinking)
+    if (store.session.retry[sessionID] !== now.retry) setStore("session", "retry", sessionID, now.retry)
+    if (store.session.compactingSince[sessionID] !== now.since)
+      setStore("session", "compactingSince", sessionID, now.since)
+    lastRead.set(sessionID, held)
+    return began
   }
 
   function handleEvent(event: OpenCodeEvent) {
@@ -1012,6 +1038,7 @@ export function createData(config: CreateDataInput) {
         const updates = new Map<string, DataSessionStatus | undefined>()
         activeUpdates = updates
         thinkingUpdates.clear()
+        lastRead.clear()
         refresh(() =>
           api()
             .session.active()
@@ -1649,11 +1676,7 @@ export function createData(config: CreateDataInput) {
           event.data.sessionID,
           (store.session.pending[event.data.sessionID] ?? []).filter((item) => item.id < event.data.to),
         )
-        message.update(event.data.sessionID, (draft, index) => {
-          const position = draft.findIndex((item) => item.id >= event.data.to)
-          if (position === -1) return
-          for (const item of draft.splice(position)) index.delete(item.id)
-        })
+        message.revert(event.data.sessionID, event.data.to)
         return
       case "session.compaction.writing":
         if (!store.session.message[event.data.sessionID]) return
@@ -2425,10 +2448,8 @@ export function createData(config: CreateDataInput) {
         sync(sessionID: string) {
           return sync.run(`session.message:${sessionID}`, async () => {
             const started = deletionEpoch
-            const compactions: CompactionEvent[] = []
-            compactionsWhileReading.set(sessionID, compactions)
-            const summarizing = message.compaction(store.session.message[sessionID] ?? [])
-            const summary = summarizing?.status === "running" ? summarizing.summary : undefined
+            whileReading.set(sessionID, [])
+            const streamed = Reread.unfinished(store.session.message[sessionID] ?? [])
             // The loaded messages that are where the server has them, oldest first. An input's row sits where it was
             // admitted until its delivery moves it, so it is not history.
             const history = () => {
@@ -2486,7 +2507,8 @@ export function createData(config: CreateDataInput) {
             // The pages the reader loaded stay when the fetched messages start inside them: the messages before
             // that point cannot have been removed, since a revert removes from its boundary to the end.
             const kept = before(history(), fetched)?.map((item) => refreshed.get(item.id) ?? item)
-            const messages = [...(kept ?? []), ...fetched, ...local]
+            const messages = [...(kept ?? []), ...fetched]
+            const shown = new Map((store.session.message[sessionID] ?? []).map((item) => [item.id, item]))
             // The transcript only holds delivered input, so a pending row it contains missed its
             // inbox.delivered event (and maybe its enqueued echo) while the event stream was down.
             const delivered = [...admitted].filter((id) => ids.has(id))
@@ -2499,8 +2521,15 @@ export function createData(config: CreateDataInput) {
               stranded.delete(sessionID)
               messageIndex.set(sessionID, new Map(messages.map((message, index) => [message.id, index])))
               setStore("session", "message", sessionID, reconcile(messages))
-              compactionsWhileReading.delete(sessionID)
-              replayCompactions(sessionID, summary, compactions)
+              // Under Node this is Solid's server build, whose reconcile leaves holes where the list was longer.
+              message.update(sessionID, (draft) => {
+                if (draft.length > messages.length) draft.length = messages.length
+              })
+              const began = catchUp(sessionID, { seq: newest.seq ?? undefined, streamed }, shown)
+              whileReading.delete(sessionID)
+              message.update(sessionID, (draft, index) => {
+                for (const item of [...began, ...local]) message.append(draft, index, item)
+              })
               // Kept pages keep the cursor to the page before them.
               if (!kept) setStore("session", "messageCursor", sessionID, pages.at(-1)?.cursor.next ?? undefined)
             })
@@ -2949,15 +2978,21 @@ export function createData(config: CreateDataInput) {
 
   onCleanup(
     config.event.listen(({ details }) => {
-      if (
-        details.type === "session.compaction.started" ||
-        details.type === "session.compaction.writing" ||
-        details.type === "session.compaction.delta" ||
-        details.type === "session.compaction.ended" ||
-        details.type === "session.compaction.failed"
-      )
-        compactionsWhileReading.get(details.data.sessionID)?.push(details)
-      handleEvent(details)
+      if (!Reread.ofSession(details)) return handleEvent(details)
+      // A copy: the store takes over what an event holds, and laying the read over it changes that in place.
+      if (sync.pending(`session.message:${details.data.sessionID}`))
+        whileReading.get(details.data.sessionID)?.push(structuredClone(details))
+      const held = lastRead.get(details.data.sessionID)
+      const does = held ? Reread.late(details, held) : "all"
+      if (does === "nothing") return
+      if (does === "taken back" && details.type === "session.inbox.delivered")
+        retractLocal(details.data.sessionID, details.data.inboxID)
+      messagesHoldIt = does !== "all"
+      try {
+        handleEvent(details)
+      } finally {
+        messagesHoldIt = false
+      }
     }),
   )
 

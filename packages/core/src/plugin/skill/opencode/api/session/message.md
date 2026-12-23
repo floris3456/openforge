@@ -44,5 +44,5 @@ Returns: `SessionMessagesResponse`
 - `Session.Message.System`: `{ id: string; metadata?: Record<string, unknown>; time: { created }; type: "system"; text: string; description?: string }`
 - `Session.Message.User`: `{ id: string; metadata?: Record<string, unknown>; time: { created }; text: string; files?: Prompt.FileAttachment[]; agents?: Prompt.AgentAttachment[]; skills?: Prompt.SkillAttachment[]; pastes?: Prompt.Paste[]; type: "user" }`
 - `Session.StructuredError`: `{ type: string; message: string; status?: number; response?: { body }; retryAfterMs?: number }`
-- `SessionMessagesResponse`: `{ data: Session.Message.Info[]; cursor: { previous, next } }`
+- `SessionMessagesResponse`: `{ data: Session.Message.Info[]; cursor: { previous, next }; seq?: number }`
 - `TokenUsage.Info`: `{ input: number; output: number; reasoning: number; cache: { read, write } }`

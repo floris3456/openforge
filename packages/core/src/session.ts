@@ -139,6 +139,12 @@ type InboxItemRef = { readonly sessionID: SessionSchema.ID; readonly inboxID: Se
 export { DestinationNotFoundError, DestinationNotDirectoryError, DestinationUnavailableError }
 export { TurnRangeError }
 
+/** What a read gives, with the chat's newest event it holds. */
+export interface AsOf<A> {
+  readonly value: A
+  readonly seq?: number
+}
+
 export interface Interface {
   /** A cursor carries the filters of the request that produced it, so filters passed with a cursor are ignored. */
   readonly list: (input?: ListFilter & { readonly limit?: number; readonly cursor?: ListCursor }) => Effect.Effect<
@@ -168,6 +174,11 @@ export interface Interface {
     sessionID: SessionSchema.ID
     messageID: SessionMessage.ID
   }) => Effect.Effect<SessionMessage.Info | undefined>
+  /**
+   * openforge: what `read` gives of the chat, and the number of its newest event (`durable.seq`) that this holds. Without
+   * the number when events kept coming while it was read: some of it may then be older than the rest.
+   */
+  readonly asOf: <A, E>(sessionID: SessionSchema.ID, read: Effect.Effect<A, E>) => Effect.Effect<AsOf<A>, E>
   /** Experimental: {@link Interface.messages} with files stored in `blob` left as `media:` refs. */
   readonly messagesWithRefs: (
     input: SessionStore.MessagesInput,
@@ -519,6 +530,16 @@ const layer = Layer.effect(
         return yield* store.messages(input)
       }),
       message: (input) => sessions.forSession(input.sessionID).message(input.messageID),
+      // An event and what it changes are committed together, so the same number before and after says nothing came between.
+      asOf: Effect.fnUntraced(function* (sessionID, read) {
+        const attempt = Effect.gen(function* () {
+          const seq = yield* Bus.latestSequence(db, sessionID)
+          const value = yield* read
+          return (yield* Bus.latestSequence(db, sessionID)) === seq ? { value, seq } : { value }
+        })
+        const first = yield* attempt
+        return first.seq === undefined ? yield* attempt : first
+      }),
       messagesWithRefs: Effect.fn("Session.messagesWithRefs")(function* (input) {
         yield* result.get(input.sessionID)
         return yield* store.messagesWithRefs(input)

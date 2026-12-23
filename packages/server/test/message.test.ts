@@ -73,7 +73,7 @@ it.live("filters message types before paginating in either direction through the
         const previous = await fixture.api.message.list({ ...input, cursor: second.cursor.previous })
         expect(previous.data).toEqual(first.data)
         const end = await fixture.api.message.list({ ...input, cursor: second.cursor.next })
-        expect(end).toEqual({ data: [], cursor: { previous: null, next: null } })
+        expect(end).toEqual({ data: [], cursor: { previous: null, next: null }, seq: first.seq })
       }
       expect((await fixture.api.message.list({ sessionID: fixture.sessionID, type: "compaction" })).data).toEqual([
         messages[4],
@@ -85,6 +85,30 @@ it.live("filters message types before paginating in either direction through the
         messages[8],
       ])
       expect((await fixture.api.message.list({ sessionID: fixture.sessionID, type: "shell" })).data).toEqual([])
+    })
+  }),
+)
+
+// openforge (workspace task j0taphhk2bt3)
+it.live("a page says up to which event of the chat it holds, with and without media references", () =>
+  Effect.gen(function* () {
+    const { api, handler } = yield* setup
+    yield* Effect.promise(async () => {
+      const { id: sessionID } = await api.session.create({ title: "Numbered" })
+      const page = async (capabilities?: string) => {
+        const response = await handler(
+          new Request(`http://opencode.local/api/session/${sessionID}/message`, {
+            headers: capabilities ? { "X-OpenCode-Capabilities": capabilities } : {},
+          }),
+        )
+        return (await response.json()) as { data: unknown[]; seq?: number }
+      }
+      const before = await page()
+      expect(before.data).toEqual([])
+      expect(before.seq).toBeNumber()
+      await api.session.update({ sessionID, title: "One more event" })
+      expect(await page()).toMatchObject({ data: [], seq: before.seq! + 1 })
+      expect(await page("experimental-media-uri")).toMatchObject({ data: [], seq: before.seq! + 1 })
     })
   }),
 )

@@ -435,6 +435,7 @@ describe("PacerInspect", () => {
         output: { lines: [text(PacerInspect.HIDDEN), 3, null] },
         content: [{ type: "text", text: text(PacerInspect.HIDDEN) }],
       })
+      expect(PacerInspect.hide(`cut ${token.slice(0, -20)}`)).toBe(`cut ${PacerInspect.HIDDEN}`)
       const plain = { output: "nothing of the kind", content: [{ type: "text", text: "ses_lead" }] }
       expect(PacerInspect.hide(plain)).toBe(plain)
     }),

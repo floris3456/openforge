@@ -163,7 +163,7 @@ it.live("relays each route to CPP's inspection path with the key and its own fie
     const svc = yield* service(stand.origin)
     expect(svc.env).toEqual({
       [PacerInspect.URL_VARIABLE]: svc.address,
-      [PacerInspect.TOKEN_VARIABLE]: expect.stringMatching(/^ofcpp\.ses_none\.0\.[\w-]{43}$/),
+      [PacerInspect.TOKEN_VARIABLE]: expect.stringMatching(/^ofcpp_ses_none_0_[\w-]{43}$/),
     })
     const routes = [
       ["projects?all=1&cursor=c1&format=text&bogus=1", "/pacer/v1/inspect/projects?all=1&cursor=c1&format=text"],

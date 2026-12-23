@@ -35,8 +35,11 @@ export const PREFIX = "/api/experimental/pacer/inspect/"
 export const URL_VARIABLE = "OPENFORGE_CPP_URL"
 export const TOKEN_VARIABLE = "OPENFORGE_CPP_TOKEN"
 
-/** How every command's token begins. */
-export const PREFIX_OF_TOKENS = "ofcpp."
+/**
+ * How every command's token begins. Its parts are joined by `_`: with dots or colons CLIProxyPacer's secret redaction
+ * doesn't find one that stands without its variable's name (tried on 23 Dec 2026).
+ */
+export const PREFIX_OF_TOKENS = "ofcpp_"
 /** What a tool's result shows in a token's place. */
 export const HIDDEN = "[hidden]"
 
@@ -229,10 +232,10 @@ export const layer = (options: Options = {}) =>
           const url = options.url?.()
           if (!url) return { env: {}, ended: () => {} }
           const number = (commands++).toString(36)
-          const named = `${sessionID}.${number}`
+          const named = `${sessionID}_${number}`
           running.add(number)
           return {
-            env: { [URL_VARIABLE]: url, [TOKEN_VARIABLE]: `${PREFIX_OF_TOKENS}${named}.${sign(named)}` },
+            env: { [URL_VARIABLE]: url, [TOKEN_VARIABLE]: `${PREFIX_OF_TOKENS}${named}_${sign(named)}` },
             ended: () => void running.delete(number),
           }
         },
@@ -265,8 +268,9 @@ export const node = configured()
 /** The token an `Authorization` header carries. */
 export const bearer = (header: string | undefined) => /^Bearer\s+(\S+)$/i.exec(header ?? "")?.[1]
 
-const TOKEN = /^ofcpp\.((ses[\w-]*)\.([0-9a-z]+))\.([\w-]{43})$/
-const TOKENS = /ofcpp\.ses[\w-]*\.[0-9a-z]+\.[\w-]{43}/g
+const TOKEN = /^ofcpp_((ses[\w-]*)_([0-9a-z]+))_([\w-]{43})$/
+// Also one cut short by a preview.
+const TOKENS = /ofcpp_ses[\w-]*/g
 
 /** `value` with every command's token in its texts replaced, those of earlier starts too; itself when it has none. */
 export function hide<A>(value: A): A {

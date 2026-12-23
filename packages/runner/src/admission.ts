@@ -10,7 +10,9 @@ import path from "node:path"
 // its shell's first act is to read one line from fd 3. Once the service has started it, it is told the command's pid
 // (`place`) and moves it, still alone, into the job's group (`placed`); then the line is written and the command runs.
 // A service that is absent, down, slow or answers what isn't understood lets the command run as without one, and the
-// runner warns once.
+// runner warns once. One that goes once it has a command's job (a restart) keeps that job for its client a while: the
+// runner connects again and takes it back (`resume`, `resumed`), so a waiting command waits on and a running one's end is
+// still told.
 
 /** What the service is asked, beside the socket it is asked through. */
 export type Ask = {
@@ -37,9 +39,13 @@ export type Timeouts = {
   readonly answer: number
   /** How long it gets to place the command once it has started it. */
   readonly placed: number
+  /** How long a service that went is waited for while it has a command's job. */
+  readonly back: number
 }
 
-export const TIMEOUTS: Timeouts = { answer: 1_000, placed: 500 }
+export const TIMEOUTS: Timeouts = { answer: 1_000, placed: 500, back: 120_000 }
+// How often it is looked for meanwhile.
+const RETRY = 250
 
 // Reads the line, closes fd 3 and ends with the code it names, if any. One line, so a script's line numbers stay.
 const GATE =
@@ -94,12 +100,16 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
   }
 
   return (ask: Ask, command: Command): Admitted => {
-    const state: { job?: number; phase: "asking" | "waiting" | "placing" | "running" | "done"; since: number } = {
-      phase: "asking",
-      since: Date.now(),
-    }
-    const socket = net.createConnection({ path: ask.socket })
-    let timer = setTimeout(() => without("did not answer in time"), timeouts.answer)
+    const state: {
+      job?: number
+      phase: "asking" | "waiting" | "placing" | "running" | "done"
+      since: number
+      /** The service went and is waited for until then. */
+      away?: number
+      /** The command's end, not told yet. */
+      end?: object
+    } = { phase: "asking", since: Date.now() }
+    let timer: ReturnType<typeof setTimeout> = setTimeout(() => without("did not answer in time"), timeouts.answer)
     const opened = { done: false }
     const open = (code?: number) => {
       if (opened.done) return
@@ -116,44 +126,81 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
       open()
     }
     const send = (value: object) => void (socket.destroyed || socket.write(JSON.stringify(value) + "\n"))
-
-    socket.setEncoding("utf8")
-    socket.on("error", (cause) => without(describe(cause)))
-    socket.on("close", () => {
-      if (state.phase === "running" || state.phase === "done") return
-      without("closed the connection")
-    })
-    socket.once("connect", () =>
-      send({
-        op: "ask",
-        ask: {
-          cmd: ask.command,
-          cwd: ask.cwd,
-          ...(ask.session ? { session: ask.session } : {}),
-          ...(ask.chat ? { chat: ask.chat } : {}),
-          ...(ask.project ? { project: ask.project } : {}),
-          ...(ask.track ? { track: ask.track } : {}),
-          ...(ask.task ? { task: ask.task } : {}),
-          ...(ask.agent ? { agent: ask.agent } : {}),
-          lock: "auto",
-          place: "later",
-        },
-      }),
-    )
-    let pending = ""
-    socket.on("data", (chunk: string) => {
-      pending += chunk
-      for (let index = pending.indexOf("\n"); index !== -1; index = pending.indexOf("\n")) {
-        const line = pending.slice(0, index)
-        pending = pending.slice(index + 1)
-        if (line) receive(line)
-      }
+    const dial = (hello: object) => {
+      const next = net.createConnection({ path: ask.socket })
+      let pending = ""
+      let failure = "closed the connection"
+      next.setEncoding("utf8")
+      next.once("connect", () => next.write(JSON.stringify(hello) + "\n"))
+      next.on("error", (cause) => void (failure = describe(cause)))
+      next.on("close", () => lost(failure))
+      next.on("data", (chunk: string) => {
+        pending += chunk
+        for (let index = pending.indexOf("\n"); index !== -1; index = pending.indexOf("\n")) {
+          const line = pending.slice(0, index)
+          pending = pending.slice(index + 1)
+          if (line) receive(line)
+        }
+      })
+      return next
+    }
+    // The connection went: with the command's job, the service is waited for and asked for it.
+    const lost = (why: string) => {
+      if (state.phase === "done") return
+      if (state.job === undefined) return without(why)
+      clearTimeout(timer)
+      state.away ??= Date.now() + timeouts.back
+      if (Date.now() >= state.away) return gone("did not come back")
+      timer = setTimeout(() => void (socket = dial({ op: "resume", job: state.job })), RETRY)
+    }
+    // It is back without the job, or not back at all: a command that runs goes on as it is.
+    const gone = (why: string) => {
+      if (state.phase !== "running") return without(why)
+      state.phase = "done"
+      socket.destroy()
+    }
+    const place = () => {
+      state.phase = "placing"
+      send({ op: "place", job: state.job, pid: command.pid })
+      timer = setTimeout(() => {
+        warn(ask.socket, "did not place a command in time")
+        state.phase = "running"
+        open()
+      }, timeouts.placed)
+    }
+    const finish = (end: object) => {
+      state.phase = "done"
+      send(end)
+      socket.end()
+      setTimeout(() => socket.destroy(), timeouts.answer).unref()
+    }
+    let socket = dial({
+      op: "ask",
+      ask: {
+        cmd: ask.command,
+        cwd: ask.cwd,
+        ...(ask.session ? { session: ask.session } : {}),
+        ...(ask.chat ? { chat: ask.chat } : {}),
+        ...(ask.project ? { project: ask.project } : {}),
+        ...(ask.track ? { track: ask.track } : {}),
+        ...(ask.task ? { task: ask.task } : {}),
+        ...(ask.agent ? { agent: ask.agent } : {}),
+        lock: "auto",
+        place: "later",
+      },
     })
 
     const receive = (line: string) => {
       const answer = parse(line)
       if (!answer) return without(`answered what isn't understood: ${line.slice(0, 200)}`)
+      if (state.away !== undefined && answer.op === "error") return gone(`answered an error: ${answer.why}`)
       if (answer.op === "error") return without(`answered an error: ${answer.why}`)
+      if (answer.op === "resumed") {
+        state.away = undefined
+        if (state.end) return finish(state.end)
+        if (state.phase === "placing") place()
+        return
+      }
       if (state.phase === "asking" || state.phase === "waiting") {
         if (answer.op === "wait") {
           clearTimeout(timer)
@@ -179,14 +226,7 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
           if (state.phase === "waiting")
             command.notice(`[admitted after ${((Date.now() - state.since) / 1000).toFixed(1)} s]`)
           state.job = answer.job
-          state.phase = "placing"
-          send({ op: "place", job: answer.job, pid: command.pid })
-          timer = setTimeout(() => {
-            warn(ask.socket, "did not place a command in time")
-            state.phase = "running"
-            open()
-          }, timeouts.placed)
-          return
+          return place()
         }
       }
       if (answer.op === "placed" && state.phase === "placing") {
@@ -204,20 +244,26 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
 
     return {
       end: (status) => {
-        clearTimeout(timer)
         const job = state.job
-        const was = state.phase
-        state.phase = "done"
         // A command that ended parked never ran, and nothing reads its gate any more.
         opened.done = true
-        if (job === undefined || (was !== "running" && was !== "placing")) return void socket.destroy()
-        send({
+        if (job === undefined || (state.phase !== "running" && state.phase !== "placing")) {
+          clearTimeout(timer)
+          state.phase = "done"
+          return void socket.destroy()
+        }
+        const end = {
           op: "end",
           job,
           exit: status.code ?? 128 + (os.constants.signals[status.signal as NodeJS.Signals] ?? 0),
-        })
-        socket.end()
-        setTimeout(() => socket.destroy(), timeouts.answer).unref()
+        }
+        if (state.away === undefined) {
+          clearTimeout(timer)
+          return finish(end)
+        }
+        // Told once the service is back; until then the look for it goes on.
+        state.phase = "running"
+        state.end = end
       },
     }
   }
@@ -231,6 +277,7 @@ type Answer =
   | { op: "refused"; job: number; code: number; why: string }
   | { op: "placed"; job: number }
   | { op: "ended"; job: number }
+  | { op: "resumed"; job: number }
   | { op: "error"; why: string }
   | { op: "ignored" }
 
@@ -251,7 +298,8 @@ function parse(line: string): Answer | undefined {
   if (job === undefined) return undefined
   if (record.op === "wait")
     return { op: "wait", job, why: text("why"), ahead: number("ahead") ?? 0, moves_to: text("moves_to") || undefined }
-  if (record.op === "start" || record.op === "placed" || record.op === "ended") return { op: record.op, job }
+  if (record.op === "start" || record.op === "placed" || record.op === "ended" || record.op === "resumed")
+    return { op: record.op, job }
   if (record.op === "moved") return { op: "moved", job, place: text("place") }
   // The GPU phases are a command's own asking, which a runner's command doesn't do.
   if (record.op === "gpu_wait" || record.op === "gpu_go") return { op: "ignored" }

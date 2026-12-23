@@ -15,6 +15,8 @@ export async function service(
   handlers: {
     readonly onAsk: (asked: Asked) => void
     readonly onPlace?: (pid: number, asked: Asked) => boolean
+    /** A client that takes its job back; answered `resumed` unless this says otherwise. */
+    readonly onResume?: (job: number, reply: (value: object) => void) => boolean
   },
 ) {
   const heard: Array<Record<string, unknown>> = []
@@ -27,13 +29,18 @@ export async function service(
       wait.resolve()
     }
   }
+  const connections = new Set<net.Socket>()
   const server = net.createServer((connection) => {
+    connections.add(connection)
     connection.setEncoding("utf8")
     const reply = (value: object) => void (connection.destroyed || connection.write(JSON.stringify(value) + "\n"))
     let pending = ""
     let asked: Asked | undefined
     connection.on("error", () => {})
-    connection.on("close", () => hear({ op: "closed" }))
+    connection.on("close", () => {
+      connections.delete(connection)
+      hear({ op: "closed" })
+    })
     connection.on("data", (chunk: string) => {
       pending += chunk
       for (let index = pending.indexOf("\n"); index !== -1; index = pending.indexOf("\n")) {
@@ -44,10 +51,12 @@ export async function service(
           asked = { ask: request.ask as Record<string, unknown>, reply, socket: connection }
           handlers.onAsk(asked)
         }
-        if (request.op === "place" && asked) {
+        if (request.op === "place") {
           const pid = request.pid as number
-          if (handlers.onPlace?.(pid, asked) ?? true) reply({ op: "placed", job: request.job, pid })
+          if (!asked || (handlers.onPlace?.(pid, asked) ?? true)) reply({ op: "placed", job: request.job, pid })
         }
+        if (request.op === "resume" && (handlers.onResume?.(request.job as number, reply) ?? true))
+          reply({ op: "resumed", job: request.job })
         if (request.op === "end") reply({ op: "ended", job: request.job })
       }
     })
@@ -60,6 +69,12 @@ export async function service(
       heard.some((request) => request.op === op)
         ? Promise.resolve()
         : new Promise<void>((resolve) => void waiting.push({ op, resolve })),
+    /** It goes as a service that restarts does: every connection closes at once. */
+    stop: () => {
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+      for (const connection of connections) connection.destroy()
+      return closed
+    },
     [Symbol.asyncDispose]: () => new Promise<void>((resolve) => server.close(() => resolve())),
   }
 }

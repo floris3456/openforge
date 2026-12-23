@@ -29,6 +29,7 @@ describe("acp error boundary over the wire", () => {
     "reports an unavailable server when the event stream %s mid-turn and once the server stops",
     async (_, lose, logs) => {
       await using acp = await startSession({
+        eventRetry: "1 minute",
         onPrompt: ({ sessionID, id }) => [delivered(sessionID, id), textDelta(sessionID, "msg_held", "working")],
       })
       const unavailable = {

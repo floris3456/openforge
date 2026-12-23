@@ -3,6 +3,7 @@ export * as SubagentCompletion from "./subagent-completion.js"
 import { Effect } from "effect"
 import { BackgroundResult } from "./background-result.js"
 import type { Job } from "../job.js"
+import { SubagentOwed } from "./execution/subagent-owed.js"
 import { SubagentReply } from "./execution/subagent-reply.js"
 import type { SessionBackground } from "./background.js"
 import type { SessionMessage } from "./message.js"
@@ -79,6 +80,8 @@ export const deliver = Effect.fnUntraced(function* <E>(
     recovery: Extract<Job.Recovery, { kind: "subagent" }>
     /** openforge: a silent note whose parent has nothing else running wakes it, with the reply (`SubagentReply.unheaded`). */
     lone?: boolean
+    /** openforge: the parent waits for word of this end (`SubagentOwed`), so its silent note mustn't stay unread. */
+    owed?: boolean
     /** openforge: the parent has the `recall` tool, by which a silent note names the reply (`SubagentReply.idle`). */
     recalls?: boolean
   },
@@ -111,7 +114,13 @@ export const deliver = Effect.fnUntraced(function* <E>(
       sessionID: recovery.parentSessionID,
       description: SubagentReply.description(recovery.description, "idle"),
       text: SubagentReply.idle(recovery.description, input.recalls ? recovery.childSessionID : undefined),
-      metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, silent: true },
+      metadata: {
+        source: "subagent",
+        childID: recovery.childSessionID,
+        agent: recovery.agent,
+        silent: true,
+        ...(input.owed ? { [SubagentOwed.NOTE]: true } : {}),
+      },
       resume: false,
     })
     if (input.notificationID) yield* jobs.completeBackground(input.notificationID)

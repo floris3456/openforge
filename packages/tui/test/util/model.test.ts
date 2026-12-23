@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { formatRef, parse, switchLabel } from "../../src/util/model"
+import { formatRef, modelName, parse, switchLabel } from "../../src/util/model"
 
 describe("util.model", () => {
   test("splits provider from a nested model identifier", () => {
@@ -10,6 +10,17 @@ describe("util.model", () => {
   test("includes the selected variant in model refs", () => {
     expect(formatRef({ providerID: "anthropic", id: "sonnet", variant: "thinking" })).toBe("anthropic/sonnet/thinking")
     expect(formatRef({ providerID: "anthropic", id: "sonnet" })).toBe("anthropic/sonnet")
+  })
+
+  test("names a model by its provider and id together; one unknown or without a name has none", () => {
+    const models = [
+      { providerID: "openai", id: "gpt-5.5", name: "GPT-5.5" },
+      { providerID: "openai", id: "nameless", name: "" },
+    ]
+    expect(modelName({ providerID: "openai", id: "gpt-5.5" }, models)).toBe("GPT-5.5")
+    expect(modelName({ providerID: "other", id: "gpt-5.5" }, models)).toBeUndefined()
+    expect(modelName({ providerID: "openai", id: "nameless" }, models)).toBeUndefined()
+    expect(modelName({ providerID: "openai", id: "gpt-5.5" }, undefined)).toBeUndefined()
   })
 
   test("includes the selected variant in model switch notices", () => {

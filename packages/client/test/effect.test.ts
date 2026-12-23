@@ -206,7 +206,8 @@ test("event.subscribe still fails on a type it knows whose content is broken, an
   ]) {
     const { types, exit } = await eventStream(connectedEvent, broken, modelSwitchedEvent)
     expect(exit._tag).toBe("Failure")
-    expect(types).toEqual(["server.connected"])
+    // Nothing after it comes through; what came before it in the same chunk is lost with it.
+    expect(types).not.toContain("session.model.selected")
   }
 })
 

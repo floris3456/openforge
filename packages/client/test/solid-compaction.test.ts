@@ -130,6 +130,47 @@ test.each(["started", "cancelled", "failed"])(
   },
 )
 
+// openforge (workspace task g68n6rva4atw): a chat is read again whenever it is opened or its connection comes back. What
+// that read says of a compaction is older than an event that came while it ran.
+test.each(["started", "started and ended", "ended"] as const)(
+  "a compaction that %s while the chat was being read stays as the events say",
+  async (kind) => {
+    const page = Promise.withResolvers<Response>()
+    using fixture = setup(async (request) =>
+      new URL(request.url).pathname.endsWith("/message") ? page.promise : undefined,
+    )
+    const earlier = { id: "msg_1", type: "user" as const, text: "Look at the checks", time: { created: 1 } }
+    const running = {
+      id: "msg_compact",
+      type: "compaction" as const,
+      status: "running" as const,
+      reason: "auto" as const,
+      summary: "",
+      time: { created: 10 },
+    }
+    const reading = fixture.data.session.message.sync(sessionID)
+    if (kind !== "ended")
+      fixture.emit({ ...event, type: "session.compaction.started", data: { sessionID, reason: "auto" } })
+    if (kind !== "started")
+      fixture.emit({
+        ...event,
+        id: "evt_ended",
+        created: 40,
+        type: "session.compaction.ended",
+        data: { sessionID, reason: "auto", text: "Summary" },
+      })
+    page.resolve(Response.json({ data: kind === "ended" ? [running, earlier] : [earlier], cursor: {} }))
+    await reading
+    expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+      earlier,
+      kind === "started"
+        ? running
+        : { id: "msg_compact", type: "compaction", status: "completed", summary: "Summary", time: { created: 10 } },
+    ])
+    expect(fixture.data.session.message.list(sessionID)).toHaveLength(2)
+  },
+)
+
 test.each(["model", "compact"])("rolls back a rejected %s RPC and releases the following prompt", async (rpc) => {
   using fixture = setup()
   const request = fixture.data.session.compact({ sessionID, model: { providerID: "demo", id: "model" } })

@@ -5,6 +5,7 @@ import { defaultEnsureTiming, ensureTiming, withChanges, type EnsureTiming } fro
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
 import { ServiceEnvironment } from "../service-environment.js"
+import { ServiceProcess } from "../service-process.js"
 import { ServiceRecord } from "../service-record.js"
 import { unregister } from "../service-unregister.js"
 import {
@@ -133,7 +134,9 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
         if (service.state !== "ready")
           yield* Effect.logWarning("Background service is not ready; replacement cannot preserve persistent terminals")
         yield* stop({ file: options.file, pty: decision.pty, reason: `another release (${service.version})` }).pipe(
-          Effect.ignore,
+          Effect.catch((error) =>
+            error instanceof ServiceProcess.NotTheServiceError ? Effect.fail(error) : Effect.void,
+          ),
         )
         replaced = `replaces ${service.info.pid} (${service.version}), another release`
         pool.evict(service.info.pid)
@@ -186,6 +189,7 @@ export const launch = Effect.fn("service.launch")(function* (options: {
 /** Stop the registered local service. */
 export const stop = Effect.fn("service.stop")(function* (options: StopOptions = {}) {
   const info = yield* read(options.file)
+  if (info !== undefined) yield* claim(options.file ?? fallback(), info, ensureTiming(options))
   const replacing = options.pty === "handoff" && info !== undefined
   const environment = Effect.promise(async () =>
     replacing
@@ -263,6 +267,12 @@ const stopped = Effect.fnUntraced(function* (pid: number) {
   return yield* Effect.fail(new Error(`Server process ${pid} is still running`))
 })
 
+const claim = (file: string, info: Info, timing: EnsureTiming) =>
+  Effect.tryPromise({
+    try: () => ServiceProcess.claim(file, info, timing.requestTimeout),
+    catch: (cause) => (cause instanceof Error ? cause : new Error("Failed to look at the server process", { cause })),
+  })
+
 const terminate = Effect.fnUntraced(function* (
   info: Info,
   options: { readonly file?: string },
@@ -272,19 +282,25 @@ const terminate = Effect.fnUntraced(function* (
   const current = yield* read(options.file)
   if (current === undefined || !same(current, info)) return
   const registration = options.file ?? fallback()
+  const claimed = yield* claim(registration, info, timing)
   ServiceRecord.write(registration, info.pid, "stopping", `${why}; SIGTERM from ${ServiceRecord.caller()}`)
+  if (claimed === undefined) return yield* Effect.tryPromise(() => unregister(registration, info)).pipe(Effect.ignore)
   yield* signal(info.pid, "SIGTERM")
   const done = yield* stopped(info.pid).pipe(Effect.retry(poll(timing, timing.stopTimeout)), Effect.option)
   // The registration can disappear or change hands before this process exits. Only the PID we
   // signalled can tell us whether it has stopped, so escalate based on that process.
-  if (Option.isNone(done)) {
-    ServiceRecord.write(
-      registration,
-      info.pid,
-      "killing",
-      `still running ${timing.stopTimeout / 1000} s after SIGTERM; SIGKILL from ${ServiceRecord.caller()}`,
-    )
-    yield* signal(info.pid, "SIGKILL")
+  // By then the PID can be another process's, and the service gone.
+  const holder = Option.isSome(done) ? "gone" : yield* Effect.promise(() => ServiceProcess.holder(claimed))
+  if (holder !== "gone") {
+    if (holder === "service") {
+      ServiceRecord.write(
+        registration,
+        info.pid,
+        "killing",
+        `still running ${timing.stopTimeout / 1000} s after SIGTERM; SIGKILL from ${ServiceRecord.caller()}`,
+      )
+      yield* signal(info.pid, "SIGKILL")
+    }
 
     yield* stopped(info.pid).pipe(Effect.retry(poll(timing, timing.killTimeout)))
   }

@@ -5,6 +5,7 @@ import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
 import { ServiceEnvironment } from "../service-environment.js"
+import { ServiceProcess } from "../service-process.js"
 import { ServiceRecord } from "../service-record.js"
 import { unregister } from "../service-unregister.js"
 import {
@@ -105,7 +106,9 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
           if (service.state !== "ready")
             console.warn("Background service is not ready; replacement cannot preserve persistent terminals")
           await stop({ file: options.file, pty: decision.pty, reason: `another release (${service.version})` }).catch(
-            () => undefined,
+            (error: unknown) => {
+              if (error instanceof ServiceProcess.NotTheServiceError) throw error
+            },
           )
           replaced = `replaces ${service.info.pid} (${service.version}), another release`
           pool.evict(service.info.pid)
@@ -135,6 +138,8 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
 /** Stop the registered local service. */
 export async function stop(options: StopOptions = {}) {
   const info = await read(options.file)
+  if (info !== undefined)
+    await ServiceProcess.claim(options.file ?? fallback(), info, ensureTiming(options).requestTimeout)
   const replacing = options.pty === "handoff" && info !== undefined
   const environment = replacing
     ? ServiceEnvironment.keep(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
@@ -153,7 +158,8 @@ async function read(file?: string) {
   const text = await readFile(file ?? fallback(), "utf8").catch(() => undefined)
   if (text === undefined) return undefined
   try {
-    return JSON.parse(text) as Info
+    const info = JSON.parse(text) as Info
+    return Number.isInteger(info.pid) && info.pid > 0 ? info : undefined
   } catch {
     return undefined
   }
@@ -198,18 +204,26 @@ async function terminate(info: Info, options: { readonly file?: string }, timing
   const current = await read(options.file)
   if (current === undefined || !same(current, info)) return
   const registration = options.file ?? fallback()
+  const claimed = await ServiceProcess.claim(registration, info, timing.requestTimeout)
   ServiceRecord.write(registration, info.pid, "stopping", `${why}; SIGTERM from ${ServiceRecord.caller()}`)
+  if (claimed === undefined) return unregister(registration, info)
   signal(info.pid, "SIGTERM")
   // The registration can disappear or change hands before this process exits. Only the PID we
   // signalled can tell us whether it has stopped, so escalate based on that process.
-  if (!(await waitUntilStopped(info.pid, timing, timing.stopTimeout))) {
-    ServiceRecord.write(
-      registration,
-      info.pid,
-      "killing",
-      `still running ${timing.stopTimeout / 1000} s after SIGTERM; SIGKILL from ${ServiceRecord.caller()}`,
-    )
-    signal(info.pid, "SIGKILL")
+  // By then the PID can be another process's, and the service gone.
+  const holder = (await waitUntilStopped(info.pid, timing, timing.stopTimeout))
+    ? "gone"
+    : await ServiceProcess.holder(claimed)
+  if (holder !== "gone") {
+    if (holder === "service") {
+      ServiceRecord.write(
+        registration,
+        info.pid,
+        "killing",
+        `still running ${timing.stopTimeout / 1000} s after SIGTERM; SIGKILL from ${ServiceRecord.caller()}`,
+      )
+      signal(info.pid, "SIGKILL")
+    }
 
     if (!(await waitUntilStopped(info.pid, timing, timing.killTimeout)))
       throw new Error(`Server process ${info.pid} is still running`)

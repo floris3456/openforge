@@ -31,16 +31,18 @@ export async function leftovers() {
   })
 }
 
-/** The pids of the fixture services started for `registration`, each recorded by the service itself. */
+/**
+ * The pids of the fixture services started for `registration`, each recorded by the service itself. A line still being
+ * written has no end yet, and what is there of it would be another process's PID.
+ */
 const recorded = async (registration: string) =>
   (
     await Bun.file(registration + ".pids")
       .text()
       .catch(() => "")
   )
-    .trim()
     .split("\n")
-    .filter(Boolean)
+    .slice(0, -1)
     .map(Number)
 
 export async function serviceFixture() {
@@ -58,9 +60,8 @@ export async function serviceFixture() {
         .text()
         .catch(() => "")
     )
-      .trim()
       .split("\n")
-      .filter(Boolean)
+      .slice(0, -1)
       .map(Number)
   const command = (mode: string, ...args: string[]) => [
     process.execPath,
@@ -118,7 +119,7 @@ export async function serviceFixture() {
     async waitForFile(file = registration) {
       while (!(await Bun.file(file).exists())) await Bun.sleep(5)
     },
-    /** Has the registered service count as running for long, not as starting: a client goes by its registration's time. */
+    /** Dates the registration back, to before its process started, as the clock being set does. */
     async age() {
       const past = new Date(Date.now() - 600_000)
       await utimes(registration, past, past)

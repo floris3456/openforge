@@ -1,7 +1,7 @@
 import fs from "fs/promises"
 import { existsSync, realpathSync, watch } from "node:fs"
 import path from "path"
-import { describe, expect } from "bun:test"
+import { describe, expect, spyOn } from "bun:test"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import { Money } from "@opencode/schema/money"
@@ -1195,6 +1195,41 @@ describe("ShellTool", () => {
             })
             expect(inspect.caller(token)).toEqual({ sessionID, running: false })
           }),
+        )
+      }),
+    { timeout: 30_000 },
+  )
+
+  inspectIt.live(
+    "counts a command that never started as ended",
+    () =>
+      withTempDir((tmp) => {
+        reset()
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const inspect = yield* PacerInspect.Service
+            const given = spyOn(inspect, "command")
+            yield* Effect.addFinalizer(() => Effect.sync(() => given.mockRestore()))
+            const tokens = () =>
+              given.mock.results.map((result) => (result.value as PacerInspect.Command).env.OPENFORGE_CPP_TOKEN ?? "")
+
+            denyAction = "shell"
+            const refused = yield* executeTool(registry, call({ command: helloCommand }, "call-refused"))
+            expect(refused.status).toBe("error")
+            expect(tokens().map((token) => inspect.caller(token))).toEqual([{ sessionID, running: false }])
+
+            // Its folder goes between the approval and the start.
+            reset()
+            const gone = path.join(tmp.path, "gone")
+            yield* Effect.promise(() => fs.mkdir(gone))
+            afterPermission = () => Effect.promise(() => fs.rm(gone, { recursive: true, force: true }))
+            const failed = yield* executeTool(registry, call({ command: helloCommand, workdir: gone }, "call-gone"))
+            expect(failed.status).toBe("error")
+            expect(tokens().map((token) => inspect.caller(token))).toEqual([
+              { sessionID, running: false },
+              { sessionID, running: false },
+            ])
+          }).pipe(Effect.scoped),
         )
       }),
     { timeout: 30_000 },

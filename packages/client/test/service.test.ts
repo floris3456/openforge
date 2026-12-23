@@ -13,6 +13,7 @@ import {
   stoppedExitCode,
 } from "./fixture/service-fixture"
 import { accelerate, serviceTestLimit, waitForExit } from "./fixture/service-timing"
+import { standIn } from "./fixture/stand-in"
 import { until } from "./fixture/wait"
 import { defaultEnsureTiming, withEnsureTiming } from "../src/service-timing"
 
@@ -20,6 +21,15 @@ setDefaultTimeout(serviceTestLimit)
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
+
+// Service.ensure without a command starts `openforge` from PATH: a test that did would start the installed release.
+test.skipIf(process.platform === "win32")("no test here reaches an installed openforge", () => {
+  const found = Bun.spawnSync(["sh", "-c", "command -v openforge"], { env: process.env }).stdout.toString().trim()
+  expect(found).toBe(join(standIn, "openforge"))
+  const ran = Bun.spawnSync([found, "serve", "--service"])
+  expect(ran.exitCode).toBe(1)
+  expect(ran.stderr.toString()).toContain("a client test ran openforge from PATH: serve --service")
+})
 
 test("a concurrent same-version start cannot invalidate a resolved endpoint", async () => {
   await using fixture = await serviceFixture()
@@ -39,7 +49,7 @@ test("a concurrent same-version start cannot invalidate a resolved endpoint", as
   )
   await fixture.waitForFile(registration + ".first-request")
 
-  const resolved = await run(ensure({ file: registration, version: "test" }))
+  const resolved = await run(ensure({ file: registration, version: "test", command: [] }))
   expect(resolved.url).toBe(original.url)
 
   await writeFile(registration + ".release", "")

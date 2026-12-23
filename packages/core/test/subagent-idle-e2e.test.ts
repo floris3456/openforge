@@ -675,6 +675,57 @@ describe("subagent idle reports end to end", () => {
     30_000,
   )
 
+  // On 23 Dec 2026 a top chat went from an agent with a depth of 2 to one without, and its leads could no longer write to
+  // the workers they had (workspace task t1ze533rtfta).
+  e2e.live(
+    "a lead's messages reach its worker, idle or at work, whatever agent the top chat is switched to",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* Agent.Service.use((agents) =>
+          agents.transform((editor) =>
+            editor.update(toolIdentity.agent, (agent) => {
+              agent.subagents = { depth: 2 }
+            }),
+          ),
+        ).pipe(Effect.provide(h.locations.get(h.location)))
+        yield* h.llm.serve((request) => TestLLM.text(`${request.model.id} works`, `${request.model.id}-turn`))
+        const asked = (text: string) =>
+          Effect.map(h.llm.requests(), (all) =>
+            all.some((request) => request.model.id === "fallback" && JSON.stringify(request.messages).includes(text)),
+          )
+        const reached = (text: string) =>
+          asked(text).pipe(
+            Effect.repeat({ until: (done) => done, times: 250, schedule: Schedule.spaced(20) }),
+            Effect.tap((done) => Effect.sync(() => expect(done).toBe(true))),
+          )
+        const lead = outputSessionID((yield* h.call("call-lead", { description: "lead" })).metadata)
+        yield* h.sessions.wait(lead)
+        const write = (id: string, prompt: string, sessionID?: Session.ID) =>
+          h.call(id, { agent: "fallback", description: "worker", prompt, ...(sessionID ? { sessionID } : {}) }, lead)
+        const worker = outputSessionID((yield* write("call-worker", "Lay the first stone.")).metadata)
+        yield* reached("Lay the first stone.")
+
+        for (const agent of ["plan", "build"]) {
+          yield* h.sessions.wait(worker)
+          yield* h.jobs.wait({ id: worker })
+          yield* h.sessions.switchAgent({ sessionID: h.parent.id, agent: Agent.ID.make(agent) })
+
+          const gate = yield* h.llm.gate()
+          const idle = yield* write(`call-idle-${agent}`, `Idle under ${agent}.`, worker)
+          expect(idle).toMatchObject({ status: "completed", metadata: { sessionID: worker, status: "running" } })
+          yield* gate.started
+          const working = yield* write(`call-working-${agent}`, `At work under ${agent}.`, worker)
+          expect(working).toMatchObject({ status: "completed", metadata: { sessionID: worker, status: "running" } })
+          yield* gate.release
+          yield* reached(`Idle under ${agent}.`)
+          yield* reached(`At work under ${agent}.`)
+        }
+        expect((yield* h.sessions.list({ parentID: lead })).data).toHaveLength(1)
+      }),
+    30_000,
+  )
+
   e2e.live(
     "replays the report committed before a crash without running the child again",
     () =>

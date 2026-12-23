@@ -197,11 +197,18 @@ export const Plugin = {
                         (error) => new ToolFailure({ message: `Parent session not found: ${error.sessionID}`, error }),
                       ),
                     )
-              if (deep !== undefined)
+              if (deep !== undefined) {
+                const own = yield* sessions.list({ parentID: parent.id, limit: 1 }).pipe(
+                  Effect.map((page) => page.data),
+                  Effect.orElseSucceed(() => []),
+                )
+                const still =
+                  own.length > 0 ? " The subagents you have still take messages: name one by its sessionID." : ""
                 return yield* new ToolFailure({
-                  message: `Subagent depth limit reached (${deep.limit}): a subagent can't start its own subagents here, as ${deep.reason}. Do this work yourself, or tell your lead what needs another helper.`,
+                  message: `Subagent depth limit reached (${deep.limit}): a subagent can't start its own subagents here, as ${deep.reason}. Do this work yourself, or tell your lead what needs another helper.${still}`,
                   metadata: ToolRefusal.metadata("depth limit"),
                 })
+              }
               // openforge: inside a folder, a subagent of the folder's is started by its name (workspace spec
               // `docs/specs/enter-remote-folder.md`, section 4); the child starts inside it too.
               const agent =

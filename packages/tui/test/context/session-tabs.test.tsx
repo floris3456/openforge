@@ -359,6 +359,25 @@ test("lists closed tabs newest first and reopens a selected entry", async () => 
   }
 })
 
+test("tabs reopened one right after another all come back, in their places", async () => {
+  const setup = await renderSessionTabs("first", { persisted: ["first", "second", "third", "fourth"] })
+  const ids = () => setup.tabs.tabs().map((tab) => tab.sessionID)
+  try {
+    await wait(() => ids().length === 4)
+    setup.tabs.close("second")
+    await setup.flush()
+    setup.tabs.close("third")
+    await setup.flush()
+    expect(ids()).toEqual(["first", "fourth"])
+    setup.tabs.reopen()
+    setup.tabs.reopen()
+    await setup.flush()
+    expect(ids()).toEqual(["first", "second", "third", "fourth"])
+  } finally {
+    await setup.destroy()
+  }
+})
+
 test("keeps scroll anchors for open session tabs", async () => {
   const setup = await renderSessionTabs("first")
 

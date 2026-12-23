@@ -47,8 +47,14 @@ export function delivered(input: {
 export const description = (title: string, kind: Kind | "idle" | "no header" | undefined) =>
   kind ? `${title} · ${kind}` : title
 
-/** The silent note an idle subagent's reply without a header leaves its parent. */
-export const idle = (title: string) => `${title} is idle; its last reply is in its log.`
+/**
+ * The silent note an idle subagent's reply without a header leaves its parent: with `logged`, its chat's ID, the call
+ * that reads the reply, for a parent that has the tool.
+ */
+export const idle = (title: string, logged?: string) =>
+  logged === undefined
+    ? `${title} is idle; its last reply is in its log.`
+    : `${title} is idle and sent no report. Its last reply: recall({query: "", kinds: ["replies"], session: "${logged}"}).`
 
 /** What wakes a parent with nothing else running when its subagent ends without a header, before that reply. */
 export const unheaded = (title: string) =>

@@ -313,7 +313,7 @@ export const layer = Layer.effect(
         now: input.definitions,
         ...(tied ? { tied } : {}),
       })
-      const previous = text === undefined ? {} : earlier(told, input.definitions)
+      const previous = text === undefined ? {} : earlier(told, input.definitions, places)
       const marks = places ? (row.marks ?? SessionMessage.ID.create()) : null
       const changes = places ? placed(told, input.definitions) : undefined
       const add = changes?.add.length ? json(changes.add) : undefined
@@ -588,8 +588,9 @@ const TIED_HEADER =
 
 /**
  * The reminder's text: each system part that changed as a diff of the passages that changed, or its whole new text
- * when that is shorter, each that came and each that went; each tool whose description or input changed, with both;
- * each that went; each that comes. Undefined when none of that changed (only the tools' order, say).
+ * when that is shorter, each that came and each that went; each tool whose description or input changed, with both, or
+ * with what changed in them where its definition goes along as a tool (`tied.tools`); each that went; each that comes.
+ * Undefined when none of that changed (only the tools' order, say).
  */
 export function reminder(input: {
   readonly before: ReadonlyArray<SystemPart>
@@ -604,12 +605,14 @@ export function reminder(input: {
   const tools = toolChanges(input.told, input.now)
   const parts = [
     ...systemChanges(input.before, input.after, input.prompt),
-    ...tools.changed.map(({ current }) =>
-      [
-        `The tool ${current.name} changed; its calls follow this from now on:`,
-        `Description: ${current.description}`,
-        `Input: ${JSON.stringify(current.inputSchema)}`,
-      ].join("\n"),
+    ...tools.changed.map(({ previous, current }) =>
+      input.tied?.tools
+        ? redefined(previous, current)
+        : [
+            `The tool ${current.name} changed; its calls follow this from now on:`,
+            `Description: ${current.description}`,
+            `Input: ${JSON.stringify(current.inputSchema)}`,
+          ].join("\n"),
     ),
     ...tools.removed.map((tool) => `The tool ${tool.name} is gone: its calls answer that it is unavailable.`),
     ...tools.added.map((tool) => {
@@ -620,6 +623,45 @@ export function reminder(input: {
   ]
   if (parts.length === 0) return undefined
   return [input.tied ? TIED_HEADER : HEADER, ...parts].join("\n\n")
+}
+
+/** What changed in a tool whose new definition goes along: its input fields by name, its description's sentences. */
+function redefined(previous: ToolDefinition, current: ToolDefinition) {
+  const heading = `The tool ${current.name} changed; its calls follow its new definition from now on.`
+  const input = equal(previous.inputSchema, current.inputSchema) ? [] : [inputChanges(previous, current)]
+  if (previous.description === current.description) return [heading, ...input].join(" ")
+  const sentences = diffArrays(previous.description.split(SENTENCES), current.description.split(SENTENCES))
+    .flatMap((change) =>
+      change.added || change.removed ? change.value.map((text) => `${change.added ? "+" : "-"}${text}`) : [],
+    )
+    .join("\n")
+  // Nothing but its line breaks changed, or most of it did: the definition says it shorter.
+  if (sentences.length === 0 || sentences.length >= current.description.length)
+    return [heading, ...input, "Its description is new."].join(" ")
+  return `${[heading, ...input, "In its description:"].join(" ")}\n\`\`\`diff\n${sentences}\n\`\`\``
+}
+
+const SENTENCES = /(?<=[.!?])\s+|\n+/
+
+/** The input fields that came, went or read otherwise now, by name. */
+function inputChanges(previous: ToolDefinition, current: ToolDefinition) {
+  const before = properties(previous)
+  const after = properties(current)
+  const named = (label: string, names: ReadonlyArray<string>) =>
+    names.length === 0 ? [] : [`${label} ${names.map((name) => `\`${name}\``).join(", ")}`]
+  const changes = [
+    ...named("new", Object.keys(after).filter((name) => !(name in before))),
+    ...named("gone", Object.keys(before).filter((name) => !(name in after))),
+    ...named("changed", Object.keys(after).filter((name) => name in before && !equal(before[name], after[name]))),
+  ]
+  return changes.length === 0
+    ? "Its input changed; its fields are the same."
+    : `Its input fields: ${changes.join("; ")}.`
+}
+
+function properties(tool: ToolDefinition): Readonly<Record<string, unknown>> {
+  const found = tool.inputSchema.properties
+  return typeof found === "object" && found !== null ? (found as Record<string, unknown>) : {}
 }
 
 /** What a tool message brings: the definitions that came or changed, and the names that went; none for neither. */
@@ -653,20 +695,15 @@ export const toolsRefused = (failure: unknown, fresh: boolean) =>
 /**
  * Each changed tool's description and input fields as the chat was told them, kept in the reminder's metadata for the
  * person's view of it (the workspace's spec `docs/specs/change-notices.md`): its text holds only the new ones, which
- * the view compares them with. The model gets the text alone.
+ * the view compares them with. With `placed`, the definition going along as a tool, the text holds neither, and the new
+ * ones are kept here too (`now`). The model gets the text alone.
  */
-export function earlier(told: ReadonlyArray<ToolDefinition>, now: ReadonlyArray<ToolDefinition>) {
+export function earlier(told: ReadonlyArray<ToolDefinition>, now: ReadonlyArray<ToolDefinition>, placed = false) {
+  const kept = (tool: ToolDefinition) => ({ description: tool.description, fields: Object.keys(properties(tool)) })
   return Object.fromEntries(
-    toolChanges(told, now).changed.map(({ previous }) => [
+    toolChanges(told, now).changed.map(({ previous, current }) => [
       previous.name,
-      {
-        description: previous.description,
-        fields: Object.keys(
-          typeof previous.inputSchema.properties === "object" && previous.inputSchema.properties !== null
-            ? previous.inputSchema.properties
-            : {},
-        ),
-      },
+      { ...kept(previous), ...(placed ? { now: kept(current) } : {}) },
     ]),
   )
 }

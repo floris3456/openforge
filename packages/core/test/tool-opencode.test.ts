@@ -1,7 +1,6 @@
 import { expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Agent } from "@opencode/core/agent"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { Database } from "@opencode/core/database/database"
 import { Location } from "@opencode/core/location"
@@ -275,70 +274,21 @@ worktreeIt.live("creates, lists, and removes worktrees for the plugin's project"
   }),
 )
 
-it.effect("adapts the worktree session_move hint to execute, direct tools, or neither", () =>
+it.effect("adds nothing to a chat's system prompt", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
     const hooks = yield* PluginHooks.Service
     yield* OpenCodeTools.Plugin.effect(yield* PluginHost.make(plugins, "test"))
-    const model = Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("alpha") })
-    const trigger = (tools: Record<string, { description: string; input: Record<string, never> }>) =>
-      hooks
-        .trigger("session", "context", {
-          sessionID: Session.ID.make("ses_opencode_hint"),
-          agent: toolIdentity.agent,
-          model,
-          system: [],
-          messages: [],
-          tools,
-          options: {},
-        })
-        .pipe(Effect.map((event) => event.system.map((part) => part.text)))
-
-    expect(yield* trigger({ execute: { description: "execute", input: {} } })).toEqual([
-      "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.openforge.session.move` and make the worktree the session's working directory.",
-    ])
-    expect(yield* trigger({ openforge_session_move: { description: "move", input: {} } })).toEqual([
-      "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider calling `openforge_session_move` to make the worktree the session's working directory.",
-    ])
-    expect(yield* trigger({ read: { description: "read", input: {} } })).toEqual([])
-  }),
-)
-
-// Workspace spec `docs/specs/standing-text.md`, rule 6: a role sees only what it may use. Rules that deny the openforge
-// group take its tools out of Code Mode's catalog (`Tool.snapshot`), and with them the hint that names one.
-it.effect("gives no worktree hint to a chat whose agent or own rules deny session.move", () =>
-  Effect.gen(function* () {
-    const plugins = yield* Plugin.Service
-    const hooks = yield* PluginHooks.Service
-    const agents = yield* Agent.Service
-    const location = yield* Location.Service
-    const sessions = yield* Session.Service
-    yield* OpenCodeTools.Plugin.effect(yield* PluginHost.make(plugins, "test"))
-    const model = Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("alpha") })
-    const execute = { execute: { description: "execute", input: {} } }
-    const trigger = (sessionID: Session.ID, agent: Agent.ID) =>
-      hooks
-        .trigger("session", "context", { sessionID, agent, model, system: [], messages: [], tools: execute, options: {} })
-        .pipe(Effect.map((event) => event.system.map((part) => part.text)))
-    const create = (permissions?: Permission.Ruleset) =>
-      sessions.create({
-        location: Location.Ref.make({ directory: location.directory }),
-        ...(permissions === undefined ? {} : { permissions }),
-      })
-
-    const open = yield* create()
-    expect(yield* trigger(open.id, toolIdentity.agent)).toHaveLength(1)
-    const closed = yield* create([{ action: "openforge_session_move", resource: "*", effect: "deny" }])
-    expect(yield* trigger(closed.id, toolIdentity.agent)).toEqual([])
-
-    // A role file that denies the whole group.
-    const stager = Agent.ID.make("stager")
-    yield* agents.transform((editor) =>
-      editor.update(stager, (agent) => {
-        agent.permissions.push({ action: "openforge_*", resource: "*", effect: "deny" })
-      }),
-    )
-    expect(yield* trigger(open.id, stager)).toEqual([])
+    const event = yield* hooks.trigger("session", "context", {
+      sessionID: Session.ID.make("ses_opencode_hint"),
+      agent: toolIdentity.agent,
+      model: Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("alpha") }),
+      system: [],
+      messages: [],
+      tools: { execute: { description: "execute", input: {} } },
+      options: {},
+    })
+    expect(event.system).toEqual([])
   }),
 )
 

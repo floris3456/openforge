@@ -12,7 +12,7 @@ export type OpaqueReason =
   | "unterminated-escape"
   | "unterminated-quote"
 
-type Command = {
+export type Command = {
   resource: string
   words: string[]
   rawWords: string[]
@@ -144,7 +144,11 @@ const BASH_ANSI_ESCAPES: Record<string, string> = {
 
 type Opaque = { kind: "opaque"; reason: OpaqueReason }
 
-type BashResult = { kind: "scanned"; commands: Command[]; end: number } | Opaque
+/** A pipe's parts in order, undefined for one that is a group or a compound command. */
+export type Pipe = ReadonlyArray<Command | undefined>
+
+type ListResult = { kind: "scanned"; commands: Command[]; end: number } | Opaque
+type BashResult = { kind: "scanned"; commands: Command[]; end: number; pipe: Pipe } | Opaque
 
 // Shared across one scan: the work budget, the shell dialect, and whether a bound expansion reaches a variable sink.
 type BashContext = {
@@ -210,6 +214,9 @@ type BashState = {
   compoundEnd: boolean
   // A list operator (&&, ||, |, |&) still awaits its right-hand command.
   dangling: boolean
+  // The list's last pipe so far, and whether the next command is another part of it.
+  pipe: Pipe
+  piped: boolean
   // Receives each word's literal text when the list is a command substitution, whose output it stands in for.
   outer: BashText | undefined
 }
@@ -237,6 +244,16 @@ export function scan(input: string, dialect: Dialect = "posix"): Result {
   )
     return { kind: "opaque", reason: "dynamic-execution" }
   return { kind: "scanned", commands: result.commands }
+}
+
+/**
+ * The parts of the pipe a script ends with, one for a single command. Undefined when it can't be read, or when the
+ * script ends with a command it leaves running.
+ */
+export function lastPipe(input: string, dialect: Dialect): Pipe | undefined {
+  if (input.length > MAX_INPUT_LENGTH) return undefined
+  const result = scanBash(input, 0, 0, { remaining: MAX_INPUT_LENGTH * MAX_SUBSTITUTION_DEPTH, dialect })
+  return result.kind === "opaque" || result.pipe.length === 0 ? undefined : result.pipe
 }
 
 function bashStatement(state: BashState) {
@@ -267,7 +284,7 @@ function closeBashList(state: BashState, end: number): BashResult {
   if (!endBashList(state)) return { kind: "opaque", reason: "invalid-structure" }
   if (state.invalid) return { kind: "opaque", reason: state.invalid }
   if (state.structures.length) return { kind: "opaque", reason: "compound-command" }
-  return { kind: "scanned", commands: state.commands, end }
+  return { kind: "scanned", commands: state.commands, end, pipe: state.pipe }
 }
 
 function finishBashWord(state: BashState) {
@@ -475,6 +492,12 @@ function finishBashCommand(state: BashState, boundary = false, newline = false) 
   if (state.words.length > (state.ampersandRedirectWords ?? Infinity)) state.invalid ??= "invalid-redirect"
   state.commands.push(...state.nestedCommands.splice(0))
   if (!inHeader && (state.words.length > 0 || state.hasRedirect)) bashStatement(state)
+  // Inside a compound command nothing is a part; the whole of it is one, once it ends.
+  if (!state.structures.length && (state.words.length > 0 || state.hasRedirect || state.compoundEnd)) {
+    const part = state.compoundEnd || owner?.redirectPrefixEnd !== undefined ? undefined : owner
+    state.pipe = state.piped ? [...state.pipe, part] : [part]
+    state.piped = false
+  }
   state.words.length = 0
   state.rawWords.length = 0
   state.commandWordIndex = -1
@@ -530,6 +553,8 @@ function scanBash(
     hasFileRedirect: false,
     compoundEnd: false,
     dangling: false,
+    pipe: [],
+    piped: false,
     outer,
   }
   for (let index = start; index < input.length; index++) {
@@ -793,6 +818,8 @@ function scanBashOperatorOrSeparator(
   if (separator === ";" && context.dialect === "zsh" && !pending(state) && !state.dangling) return index
   finishBashCommand(state, true, separator === "\n")
   if (structure?.kind === "for" && structure.phase === "header") structure.phase = "do"
+  state.piped = separator === "|" || separator === "|&"
+  if (separator !== "&&" && !state.piped && separator.startsWith("&")) state.pipe = []
   state.dangling = !(separator === ";" || separator === "\n" || (separator.startsWith("&") && separator !== "&&"))
   // Reprocess the newline to read pending heredoc bodies.
   if (separator === "\n" && state.heredocs.length) return index - 1
@@ -1854,7 +1881,7 @@ function scanPowerShellList(
   close?: ")" | "}" | "]",
   hash: boolean | "clause" | "switch" = false,
   skipped?: ReadonlySet<number>,
-): BashResult {
+): ListResult {
   if (depth >= MAX_SUBSTITUTION_DEPTH || budget.remaining < 0) return { kind: "opaque", reason: "invalid-structure" }
   const commands: Command[] = []
   const nestedCommands: Command[] = []

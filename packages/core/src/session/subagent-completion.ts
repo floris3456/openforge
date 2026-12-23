@@ -79,6 +79,8 @@ export const deliver = Effect.fnUntraced(function* <E>(
     recovery: Extract<Job.Recovery, { kind: "subagent" }>
     /** openforge: a silent note whose parent has nothing else running wakes it, with the reply (`SubagentReply.unheaded`). */
     lone?: boolean
+    /** openforge: the parent has the `recall` tool, by which a silent note names the reply (`SubagentReply.idle`). */
+    recalls?: boolean
   },
 ) {
   if (input.status === "running") return
@@ -108,7 +110,7 @@ export const deliver = Effect.fnUntraced(function* <E>(
       ...(input.notificationID ? { id: input.notificationID } : {}),
       sessionID: recovery.parentSessionID,
       description: SubagentReply.description(recovery.description, "idle"),
-      text: SubagentReply.idle(recovery.description),
+      text: SubagentReply.idle(recovery.description, input.recalls ? recovery.childSessionID : undefined),
       metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, silent: true },
       resume: false,
     })

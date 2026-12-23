@@ -88,7 +88,7 @@ export const layer = Layer.effect(
           config.changes().pipe(
             Stream.filterEffect((update) =>
               Effect.map(config.entries(), (entries) =>
-                ConfigEntryObserver.isDirectorySource(entries, update.path, PluginSourceDirectory.names),
+                ConfigEntryObserver.isSourceChange(entries, update.path, PluginSourceDirectory.names),
               ),
             ),
             Stream.map(() => undefined),

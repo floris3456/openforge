@@ -46,7 +46,7 @@ import type { SessionMessage } from "./message.js"
 import { SessionModelRequest } from "./model-request.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionRunnerRetry } from "./runner/retry.js"
-import { toLLMMessages } from "./runner/to-llm-message.js"
+import { toLLMMessages, UNVERIFIED } from "./runner/to-llm-message.js"
 import { SessionRecentText } from "./recent-text.js"
 import { SessionThinkingBudget } from "./thinking-budget.js"
 import { SessionStore } from "./store.js"
@@ -290,6 +290,7 @@ const SUMMARY_RULES = `Rules:
 - Keep each section concise. Use terse, single-line bullets, not prose paragraphs or nested lists.
 - Prefer short references over detailed restatement. It is fine to leave out information the next agent can recover from the code or the files listed above.
 - Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers.
+- Say of each fact whether it was checked, and how, or assumed.
 - Carry forward only user questions or requests that remain unanswered or require further action. Do not repeat ones that newer history has answered or resolved.
 - Preserve consequential workflow state, including whether changes are uncommitted, committed, pushed, under review, or merged.
 - Do not mention the summary process or that context was compacted.`
@@ -1320,7 +1321,11 @@ export const layer = Layer.effect(
       const listed = Object.fromEntries(
         Object.entries({ ...lists, [SessionCompactionSkills.KEY]: cores }).filter(([, items]) => items.length > 0),
       )
-      const metadata = Object.keys(listed).length > 0 ? { ...listed, ...outcome.metadata } : outcome.metadata
+      const metadata: Record<string, unknown> = {
+        ...listed,
+        ...outcome.metadata,
+        ...(outcome.native === undefined ? { [UNVERIFIED]: true } : {}),
+      }
 
       yield* bus.publish(
         SessionEvent.Compaction.Ended,
@@ -1336,7 +1341,7 @@ export const layer = Layer.effect(
         {
           // History rebuilds a summary's recent part from `keepID` at every load, so whether it cuts tool inputs is
           // recorded here, once, when the compaction is written.
-          metadata: metadata?.keepID ? { ...metadata, [SessionRecentText.CUT_INPUTS]: "cut" } : metadata,
+          metadata: metadata.keepID ? { ...metadata, [SessionRecentText.CUT_INPUTS]: "cut" } : metadata,
         },
       )
       return { status: "completed" }

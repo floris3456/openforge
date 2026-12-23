@@ -1471,7 +1471,9 @@ on.effect("refuses search on a machine instead of searching this server's disk",
       ] as const) {
         const result = yield* executeTool(registry, call(name, input))
         expect(result.status).toBe("error")
-        expect(result.error?.message).toBe("Search is not available on gpu yet.")
+        expect(result.error?.message).toBe(
+          "Search is not available on gpu yet: run a search command there with the shell tool.",
+        )
       }
     }).pipe(Effect.provide(graph(tools)))
   }),

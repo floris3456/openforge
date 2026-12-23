@@ -24,8 +24,9 @@ export const TIMEOUT = "5 seconds"
 export const CHATS = 1_000
 /** Calls a chat keeps between two sends; past it the oldest go. */
 export const CALLS = 200
-/** How many characters of a call's command go with it. */
-export const COMMAND = 500
+/** How many characters of a call's command go with it: whole but for a script written into it, as CPP names a chained
+ * command by the command in it that took the time, wherever it stands. CPP keeps only its beginning. */
+export const COMMAND = 16_000
 
 /** A call as CPP takes it. */
 export interface Call {
@@ -61,9 +62,11 @@ export const ended = (
   ...(running.command === undefined ? {} : { command: running.command }),
 })
 
-/** The command a call runs, when its input has one (a shell's). */
-export const commandOf = (input: Record<string, unknown>): string | undefined =>
-  typeof input.command === "string" ? input.command.slice(0, COMMAND) : undefined
+/** The command a call runs, when its input has one (a shell's); a cut one ends in `…`. */
+export const commandOf = (input: Record<string, unknown>): string | undefined => {
+  if (typeof input.command !== "string") return undefined
+  return input.command.length > COMMAND ? `${input.command.slice(0, COMMAND - 1)}…` : input.command
+}
 
 export const layer = Layer.effect(
   Service,

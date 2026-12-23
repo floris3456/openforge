@@ -63,9 +63,7 @@ describe("the list of earlier messages below a summary", () => {
       },
     })
     await using _ = setup
-    const frame = await waitForHighlightedFrame(setup, (frame) => frame.includes("Your earlier messages"), {
-      maxPasses: 200,
-    })
+    const frame = await waitForHighlightedFrame(setup, (frame) => frame.includes("Your earlier messages"))
     const lines = frame.split("\n").map((line) => line.trim())
     const start = lines.indexOf("Your earlier messages")
     expect(lines.slice(start, start + 4)).toEqual([

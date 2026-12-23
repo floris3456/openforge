@@ -715,10 +715,22 @@ describe("ShellTool conditional process substitution", () => {
             const location = yield* Location.Service
             yield* saved.add({ projectID: location.project.id, action: "shell", resources: ["wait *"] })
             const marker = path.join(directory.active, "marker")
-            const command = '[[ -n <(printf reached > marker) ]]; wait "$!"'
+            // Bash before 4.4, macOS's own, can't wait for a process substitution by its ID: there the marker may come
+            // just after the command's end.
+            const command = '[[ -n <(printf reached > marker) ]]; wait "$!" || wait'
+            const written = Effect.promise(async () => {
+              const deadline = Date.now() + 5_000
+              const read = () => fs.readFile(marker, "utf8").catch(() => "")
+              while ((await read()) === "" && Date.now() < deadline) await Bun.sleep(10)
+              return read()
+            })
             const result = yield* runPermissionCommand(registry, command, marker, [reply])
             expect(result.requests).toMatchObject([
-              { action: "shell", resources: ["printf reached > marker", 'wait "$!"'], save: ["printf *", "wait *"] },
+              {
+                action: "shell",
+                resources: ["printf reached > marker", 'wait "$!"', "wait"],
+                save: ["printf *", "wait *", "wait *"],
+              },
             ])
             if (reply === "reject") {
               expect(Exit.isFailure(result.exit)).toBe(true)
@@ -729,11 +741,11 @@ describe("ShellTool conditional process substitution", () => {
               _tag: "Success",
               value: { status: "completed", metadata: { exit: 0 } },
             })
-            expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("reached")
+            expect(yield* written).toBe("reached")
             yield* Effect.promise(() => fs.unlink(marker))
             const repeat = yield* runPermissionCommand(registry, command, marker, reply === "always" ? [] : ["reject"])
             expect(repeat.requests).toHaveLength(reply === "always" ? 0 : 1)
-            expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(reply === "always")
+            expect(yield* written).toBe(reply === "always" ? "reached" : "")
           }),
         "bash",
       ))
@@ -2141,6 +2153,75 @@ describe("ShellTool", () => {
       )
     }),
   )
+
+  // A shell's exit code is its last command's, so `check | tail` ends with 0 whatever the check did (`ShellPipe`).
+  describe("a failure the last pipe hides", () => {
+    const live = isWindows || !Bun.which("bash") ? it.live.skip : it.live
+    const command = "sh ./check.sh | cat"
+    const note = "Exit code: 0, but `sh check.sh` in the pipe ended with 3."
+
+    const withCheck = <A, E, R>(
+      shell: string,
+      body: (registry: Tool.Interface, script: (text: string) => Effect.Effect<void>) => Effect.Effect<A, E, R>,
+    ) =>
+      withTempDir((tmp) => {
+        reset()
+        const script = (text: string) => Effect.promise(() => fs.writeFile(path.join(tmp.path, "check.sh"), text))
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const selection = yield* ShellSelect.Service
+            yield* selection.transform((editor) => editor.configure(shell))
+            yield* script("echo body; exit 3")
+            return yield* body(registry, script)
+          }),
+        )
+      })
+
+    live("is told with the result, whose exit code stays the shell's", () =>
+      withCheck("bash", (registry, script) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command }))
+          expect(settled.content).toEqual([
+            { type: "text", text: "body\n" },
+            { type: "text", text: note },
+          ])
+          expect(settled.metadata).toMatchObject({ exit: 0 })
+          expect(settled.output).toMatchObject({ exitCode: 0, pipeNote: note, output: "body\n" })
+
+          yield* script("echo body")
+          const passed = yield* executeTool(registry, call({ command }, "call-passed"))
+          expect(passed.content).toEqual([{ type: "text", text: "body\n" }])
+          expect(passed.output).not.toHaveProperty("pipeNote")
+        }),
+      ),
+    )
+
+    live("is told when a background command ends, under the command as it was given", () =>
+      withCheck("bash", (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const settled = yield* executeTool(registry, call({ command, background: true }, "call-hidden-background"))
+          expect((yield* Fiber.join(admitted)).valueOrUndefined?.data.item.payload).toMatchObject({
+            text: `<background-result kind="shell" id="${settled.metadata?.shellID}" state="completed" command="${command}">\nbody\n\n\n${note}\n</background-result>`,
+          })
+        }),
+      ),
+    )
+
+    live("is not looked for in a shell that can't tell", () =>
+      withCheck("sh", (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command }))
+          expect(settled.content).toEqual([{ type: "text", text: "body\n" }])
+        }),
+      ),
+    )
+  })
 
   it.live("persists a silent command that finishes before backgrounding", () =>
     withTempDir((tmp) => {

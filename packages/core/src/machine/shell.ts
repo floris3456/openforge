@@ -52,10 +52,15 @@ const encodeRecord = Schema.encodeSync(Record)
 const KEPT = 8 * 1024 * 1024
 const KILL_AFTER = Duration.seconds(3)
 const START_WAIT = Duration.minutes(2)
+const NOTE_WAIT = Duration.seconds(5)
 
 export interface Interface {
   /** Whether commands in `environment` are this module's: those of a machine reached by a command. */
   readonly handles: (environment: Environment.ID) => boolean
+  /** Where the command `id` on the machine may leave a note for its result, beside the copy of its output. */
+  readonly noteFile: (machine: Environment.ID, id: Shell.ID) => Effect.Effect<string | undefined>
+  /** That note, once the command has ended; undefined when it left none or the machine doesn't answer. */
+  readonly note: (info: Shell.Info) => Effect.Effect<string | undefined>
   /** Starts a command on the machine, as `ShellInProcess.start` does, so it outlives the link and the service. */
   readonly start: (
     input: ShellInProcess.Input,
@@ -279,6 +284,21 @@ const layer = Layer.effect(
 
     return Service.of({
       handles: (environment) => commands.get(environment) !== undefined,
+      noteFile: (machine, id) =>
+        commands.ready(machine).pipe(
+          Effect.map((hello) => MachinePlacePath.note(MachinePlacePath.output(hello.home, id))),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      note: Effect.fnUntraced(
+        function* (info) {
+          if (!info.copy) return undefined
+          const environment = yield* commands.environment(Environment.ID.make(info.copy.machine))
+          if (!environment) return undefined
+          return new TextDecoder().decode((yield* environment.files.read(MachinePlacePath.note(info.copy.file))).bytes)
+        },
+        Effect.timeout(NOTE_WAIT),
+        Effect.orElseSucceed(() => undefined),
+      ),
       start: (input, environment, admission) =>
         commands.ready(environment.id).pipe(
           Effect.mapError(

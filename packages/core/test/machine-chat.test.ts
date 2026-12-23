@@ -720,6 +720,25 @@ describe.skipIf(!TestMachine.available)("a background command of a chat on a mac
     180_000,
   )
 
+  it.live(
+    "tells of a failure its last pipe hides",
+    () =>
+      onBox(
+        Effect.gen(function* () {
+          yield* Effect.promise(() => box!.sh("printf 'echo body; exit 3' > /work/app/check.sh"))
+          const ran = yield* tool("shell", { command: "sh ./check.sh | cat" })
+          expect(ran.output).toMatchObject({
+            exitCode: 0,
+            output: "body\n",
+            pipeNote: "Exit code: 0, but `sh check.sh` in the pipe ended with 3.",
+          })
+          const passed = yield* tool("shell", { command: "sh ./check.sh | cat; true | cat" })
+          expect(passed.output).not.toHaveProperty("pipeNote")
+        }),
+      ).pipe(Effect.provide(services())),
+    180_000,
+  )
+
   // The PID its result reports is the command's on the machine: `kill <PID>` there ends the rest of a pipeline too,
   // which otherwise runs on orphaned under the machine's init.
   it.live(

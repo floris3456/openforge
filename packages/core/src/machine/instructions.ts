@@ -31,7 +31,7 @@ const render = (entries: ReadonlyArray<Entry>) => {
       ? []
       : [
           `Other machines are available: ${usable.join(", ")}.`,
-          `Name one in a path, as in ${usable[0]}:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there. A machine path is absolute or starts with ~/ for that machine's home. grep and glob search a machine that has ripgrep; where they say search is unavailable, run a search command there with the shell tool instead. A machine may be offline; the tool says so when it is.`,
+          `Name one in a path, as in ${usable[0]}:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there.`,
         ]),
     ...(blocked.length === 0 ? [] : [`These machines ${NEEDS_YOU}: ${blocked.join(", ")}.`]),
   ].join("\n")

@@ -392,7 +392,10 @@ describe("Environments", () => {
 
         const wrkID = yield* workspaces.create({ provider: "fake" })
         // The sandbox is cold: its instructions are not read, and nothing wakes or provisions it.
-        const cold = yield* placeInstructions.load({ machine: wrkID, folder: AbsolutePath.make("/workspace") }, sessionID)
+        const cold = yield* placeInstructions.load(
+          { machine: wrkID, folder: AbsolutePath.make("/workspace") },
+          sessionID,
+        )
         const observed = yield* InstructionState.observe(db, cold, sessionID)
         expect(observed.current["core/place-instructions"]).toBeUndefined()
         expect(calls).toEqual([])
@@ -571,7 +574,9 @@ describe("Environments", () => {
 
         expect(sandbox.rg).toBeUndefined()
         const unavailable = yield* ToolSearch.available(sandbox).pipe(Effect.flip)
-        expect(unavailable.message).toBe(`Search is not available on ${wrkID} yet.`)
+        expect(unavailable.message).toBe(
+          `Search is not available on ${wrkID} yet: run a search command there with the shell tool.`,
+        )
         expect(calls).toEqual([])
       }).pipe(Effect.provide(layer))
     }),

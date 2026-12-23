@@ -634,7 +634,7 @@ export const layer = Layer.effect(
               if (current) current.text = true
               return bus.publish(SessionEvent.Compaction.Delta, { sessionID, text: event.text })
             }
-            const by = event.writer === "provider" ? "provider" : "cliproxypacer"
+            const provider = event.writer === "provider"
             const cold = trigger.reason === "cold" || event.cold === true
             const model = sameRef(refOf(event.model), context.model.ref) ? context.model.ref : refOf(event.model)
             const after = event.after
@@ -643,13 +643,18 @@ export const layer = Layer.effect(
             // The first try is mostly the one already said, when the request went out.
             if (
               !event.after &&
-              current?.said.writer?.by === by &&
+              current?.said.writer?.by === "cliproxypacer" &&
+              (current.said.writer.provider === true) === provider &&
               (current.said.writer.cold === true) === cold &&
               current.said.model &&
               sameRef(current.said.model, model)
             )
               return Effect.void
-            return announce(sessionID, { model, writer: { by, ...(cold ? { cold } : {}) }, after })
+            return announce(sessionID, {
+              model,
+              writer: { by: "cliproxypacer", ...(provider ? { provider } : {}), ...(cold ? { cold } : {}) },
+              after,
+            })
           }),
       )
       const answer = yield* llm
@@ -679,7 +684,8 @@ export const layer = Layer.effect(
         text,
         ...(split.keepID ? { metadata: { keepID: split.keepID, ...split.metadata } } : {}),
         writer: {
-          by: provider ? "provider" : "cliproxypacer",
+          by: "cliproxypacer",
+          ...(provider ? { provider } : {}),
           ...(cold !== undefined ? { cold } : {}),
           ...(header?.userMessages !== undefined ? { userMessages: header.userMessages } : {}),
         },

@@ -1317,7 +1317,7 @@ it.effect(
       ] as const) {
         for (const [compact, reason] of [
           ["501", "it answered 501"],
-          ["500", "it answered 500"],
+          ["500", "it answered 500 (server error)"],
           ["capsule", "no readable summary"],
         ] as const) {
           reset()
@@ -1457,7 +1457,7 @@ it.effect(
           models: [mini, pacerRef("kimi-e2e")],
         }),
       ).toEqual({ status: "completed" })
-      const fallback = "it answered 500"
+      const fallback = "it answered 500 (server error)"
       const after = { model: mini, reason: "synthetic refusal" }
       expect((yield* writings(session.id)).map(({ sessionID: _, ...said }) => said)).toEqual([
         { model: mini, writer: { by: "cliproxypacer", cold: true } },
@@ -1589,7 +1589,11 @@ it.effect("a try that fails on the server drops its text, and says which one goe
     expect(tries).toEqual([
       { model: kimi.ref, writer: { by: "cliproxypacer" } },
       { model: mini, writer: { by: "cliproxypacer", cold: true } },
-      { model: mini, writer: { by: "cliproxypacer", cold: true }, after: { model: mini, reason: "error 403" } },
+      {
+        model: mini,
+        writer: { by: "cliproxypacer", cold: true },
+        after: { model: mini, reason: "error 403 (not allowed)" },
+      },
       { model: kimi.ref, writer: { by: "cliproxypacer" }, after: { model: mini, reason: "no answer in time" } },
     ])
     expect(texts).toEqual(["", "half a te", "", "The text."])
@@ -1606,8 +1610,8 @@ it.effect("the route's own compaction at the end names the provider and has no s
       whole("The provider's.", { model: "kimi-e2e", cold: false, writer: "provider" }),
     ])
     const { tries, record } = yield* run.told
-    expect(tries.at(-1)).toEqual({ model: kimi.ref, writer: { by: "provider" } })
-    expect(record.writer).toMatchObject({ by: "provider" })
+    expect(tries.at(-1)).toEqual({ model: kimi.ref, writer: { by: "cliproxypacer", provider: true } })
+    expect(record.writer).toMatchObject({ by: "cliproxypacer", provider: true })
     expect(record.size).toBeUndefined()
   }),
 )

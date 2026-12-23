@@ -273,7 +273,10 @@ const CompactionUsage = {
 /** Who wrote the summary of a chat on CLIProxyPacer: CLIProxyPacer (`POST /v1/responses/compact`), or openforge. */
 export interface CompactionWriter extends Schema.Schema.Type<typeof CompactionWriter> {}
 export const CompactionWriter = Schema.Struct({
-  by: Schema.Literals(["cliproxypacer", "openforge", "provider"]),
+  by: Schema.Literals(["cliproxypacer", "openforge"]),
+  /** The provider's own compaction wrote it, on CLIProxyPacer's route. Not a third `by`: 0.0.161 and older, which a
+   *  machine can go back to, load no chat holding a writer they don't know, and pass over a field they don't know. */
+  provider: Schema.Boolean.pipe(optional),
   /** CLIProxyPacer wrote it for a cold chat (`X-Pacer-Compaction`, or openforge's own cold ask). */
   cold: Schema.Boolean.pipe(optional),
   /** How many of the user's own earlier messages CLIProxyPacer kept after it (`X-Pacer-Compaction`). */

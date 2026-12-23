@@ -20,8 +20,9 @@ export function compacting(messages: readonly SessionMessageInfo[]) {
 const NAMES = {
   cliproxypacer: "CLIProxyPacer",
   openforge: "openforge",
-  provider: "the provider",
 } satisfies Record<SessionMessageCompactionWriter["by"], string>
+const PROVIDER = "the provider"
+const nameOf = (writer: SessionMessageCompactionWriter) => (writer.provider ? PROVIDER : NAMES[writer.by])
 
 /** A part of a line, with its rank: in a narrow window the lowest goes first. A `cut` one is shortened before it goes. */
 interface Part {
@@ -63,7 +64,7 @@ export function compactionRunning(message: Pick<Running, "writer" | "model" | "a
   const { writer, model, after } = message
   const same = after && after.model.id === model?.id && after.model.providerID === model?.providerID
   const parts = known([
-    writer && { text: ` by ${NAMES[writer.by]}`, rank: 3 },
+    writer && { text: ` by ${nameOf(writer)}`, rank: 3 },
     model && { text: ` on ${model.id}`, rank: 4 },
     writer?.cold && { text: " · cold", rank: 2 },
     reason(1, " · CLIProxyPacer couldn't: ", writer?.fallback),
@@ -81,11 +82,11 @@ export function compactionDone(
   time: string | undefined,
   width: number,
 ) {
-  const by = message.native?.messages ? "provider" : message.writer?.by
+  const by = message.native?.messages ? PROVIDER : message.writer && nameOf(message.writer)
   return fit(
     known([
       { text: time ? `Compacted in ${time}` : "Compacted", rank: 5 },
-      by && { text: ` by ${NAMES[by]}`, rank: 2 },
+      by && { text: ` by ${by}`, rank: 2 },
       message.model && { text: ` on ${message.model.id}`, rank: 3 },
       message.writer?.cold && { text: " · cold", rank: 1 },
       reason(0, " · CLIProxyPacer couldn't: ", message.writer?.fallback),

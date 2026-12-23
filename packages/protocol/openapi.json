@@ -36989,7 +36989,10 @@
         "properties": {
           "by": {
             "type": "string",
-            "enum": ["cliproxypacer", "openforge", "provider"]
+            "enum": ["cliproxypacer", "openforge"]
+          },
+          "provider": {
+            "type": "boolean"
           },
           "cold": {
             "type": "boolean"

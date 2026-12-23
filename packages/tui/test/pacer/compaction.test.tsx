@@ -18,7 +18,7 @@ describe("the running line, after its time", () => {
     expect(compactionRunning({ writer: { by: "cliproxypacer" }, model: opus }, 200)).toBe(
       " · by CLIProxyPacer on claude-opus-5-6",
     )
-    expect(compactionRunning({ writer: { by: "provider" }, model: opus }, 200)).toBe(
+    expect(compactionRunning({ writer: { by: "cliproxypacer", provider: true }, model: opus }, 200)).toBe(
       " · by the provider on claude-opus-5-6",
     )
     // A chat on another provider: openforge writes every summary there, so no writer is named.

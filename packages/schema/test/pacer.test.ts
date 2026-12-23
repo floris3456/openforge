@@ -314,7 +314,9 @@ describe("a miss's cause in words", () => {
     expect(full(undefined)).toBe("The prompt changed since the step before.")
     expect(full("messages[3]", "openforge")).toBe("openforge changed message 4 of the prompt.")
     expect(full("tools[2]", "openforge")).toBe("openforge changed the tool list.")
-    expect(full("system[0]", "cliproxypacer")).toBe("CLIProxyPacer's redaction changed the system prompt.")
+    expect(full("system[0]", "cliproxypacer")).toBe("CLIProxyPacer changed the system prompt.")
+    // A part no redaction touches: a tool CLIProxyPacer added itself.
+    expect(full("tools[0]", "cliproxypacer")).toBe("CLIProxyPacer changed the tool list.")
     // Who changed it says nothing for another cause.
     expect(words("provider", { changedBy: "openforge" }).full).toBe(words("provider").full)
   })

@@ -661,8 +661,8 @@ export const Request = Schema.Struct({
   /** The first part of the prompt that changed, as the verdict names it: `system[0]`, `tools`, `messages[3]`, … */
   changedPart: Schema.String.pipe(optional),
   /**
-   * Who changed the prompt of a `prefix-changed` miss, when CPP could tell: openforge, or CLIProxyPacer, whose secret
-   * hiding made every change.
+   * Who made the first change in the prompt of a `prefix-changed` miss, when CPP could tell: openforge, or CLIProxyPacer
+   * itself (its hiding of secrets, its short links, a tool of its own).
    */
   changedBy: Schema.Literals(["openforge", "cliproxypacer"]).pipe(optional),
   /**
@@ -746,7 +746,7 @@ const CAUSES = new Map([
 function changeWords(changedPart: string | undefined, by: Request["changedBy"]) {
   const part = partWords(changedPart)
   if (by === "openforge") return { short: part.short, full: `openforge changed ${part.noun}.` }
-  if (by === "cliproxypacer") return { short: part.short, full: `CLIProxyPacer's redaction changed ${part.noun}.` }
+  if (by === "cliproxypacer") return { short: part.short, full: `CLIProxyPacer changed ${part.noun}.` }
   return {
     short: part.short,
     full: `${part.noun[0]!.toUpperCase()}${part.noun.slice(1)} changed since the step before.`,

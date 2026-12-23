@@ -62,7 +62,12 @@ export const machine = Effect.gen(function* () {
   })
   const ref = Location.Ref.make({ directory: AbsolutePath.make(project) })
   const service = (
-    options: { readonly version?: string; readonly separate?: boolean; readonly location?: Location.Ref } = {},
+    options: {
+      readonly version?: string
+      readonly separate?: boolean
+      readonly location?: Location.Ref
+      readonly launch?: ShellRunner.Options["launch"]
+    } = {},
   ) =>
     AppNodeBuilder.build(LayerNode.group([Shell.node, ShellRunner.node, Global.node]), [
       Location.node.replace(Layer.succeed(Location.Service, Location.Service.of(location(options.location ?? ref)))),
@@ -70,7 +75,9 @@ export const machine = Effect.gen(function* () {
       Config.node.replace(Config.testLayer()),
       Environment.node.replace(hostEnvironmentLayer),
       App.node.replace(App.configured({ version: options.version ?? "test" })),
-      ShellRunner.node.replace(ShellRunner.configured({ launch: options.separate ? process_ : hosted })),
+      ShellRunner.node.replace(
+        ShellRunner.configured({ launch: options.launch ?? (options.separate ? process_ : hosted) }),
+      ),
     ])
   return {
     tmp: tmp.path,

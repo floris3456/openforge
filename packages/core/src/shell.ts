@@ -65,6 +65,8 @@ export interface Interface {
   readonly create: <E = never, R = never>(
     input: CreateInput,
     before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
+    /** Ends the call while the command waits for the tool runner to come up; a command that started is not stopped. */
+    stopped?: Effect.Effect<never, E>,
   ) => Effect.Effect<Shell.Info, E | AppProcess.AppProcessError, R>
   // Currently running commands only; exited shells are retained for get/output but excluded here.
   readonly list: () => Effect.Effect<Shell.Info[]>
@@ -295,6 +297,7 @@ const layer = () =>
       const create = Effect.fn("Shell.create")(function* <E = never, R = never>(
         input: CreateInput,
         before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
+        stopped?: Effect.Effect<never, E>,
       ) {
         const sessionID = input.metadata?.sessionID
         const workingDirectory = yield* currentWorkingDirectory
@@ -387,7 +390,7 @@ const layer = () =>
             Effect.provideService(Environment.Service, target),
             Effect.provideService(ShellRunner.Service, runner),
           )
-        return yield* runner.start({
+        const request: ShellRunner.StartInput = {
           info,
           location: ref,
           sandboxNote: command.sandboxNote,
@@ -397,7 +400,8 @@ const layer = () =>
           deadline,
           admission,
           limits: Config.latest(yield* config.entries(), "command_limits"),
-        })
+        }
+        return yield* runner.start(request, stopped)
       })
 
       return Service.of({

@@ -634,6 +634,7 @@ export const Plugin = {
                             // A foreground timeout moves the command to the background instead of stopping it.
                             if (timeoutBackgrounds) invocation.timeout = 0
                           }),
+                        stoppedBeforeStart,
                       )
                   yield* context.progress({ shellID: info.id })
 

@@ -4,7 +4,9 @@ import { spawn } from "node:child_process"
 import fs from "node:fs"
 import { readFile } from "node:fs/promises"
 import net from "node:net"
+import os from "node:os"
 import { Cause, Deferred, Duration, Effect, Exit, Queue, Schedule, Schema, Scope, Stream } from "effect"
+import { RunnerLock } from "./lock.js"
 import { RunnerPaths } from "./paths.js"
 import { RunnerProtocol } from "./protocol.js"
 
@@ -266,46 +268,131 @@ export const read = Effect.fn("RunnerClient.read")(function* (
   )
 })
 
-/** Connects to the runner of `directory`, starting one with `launch` when none runs there. */
+/** A runner that was launched, until it is up. */
+export interface Launched {
+  /** How it ended, once it has. */
+  readonly ended: Effect.Effect<Ended>
+  /** Stops looking after it: a runner that is up belongs to nobody. */
+  readonly release: Effect.Effect<void>
+}
+
+export interface Ended {
+  readonly code: number
+  /** In words: its exit code, or the signal that ended it. */
+  readonly how: string
+  /** The last line it wrote to the folder's log since it was launched. */
+  readonly said?: string
+}
+
+/** How long a launched runner that lives may take to come up: a guard against one that hangs, not a measure of it. */
+const HANG = "2 minutes"
+
+/** How many runners are launched for one start, each after one that ended without a failure. */
+const LAUNCHES = 5
+
+/** How often the runner is tried while it comes up, and its folder's lock while another one holds it. */
+const TRY = "20 millis"
+
+/**
+ * Connects to the runner of `directory`, starting one with `launch` when none runs there. A launched runner is waited
+ * for while its process lives, however slow the machine: the service itself may stand still for longer than a runner
+ * needs. One that ends as it starts fails at once with how it ended, but for two ends that are no failure: it came up
+ * and rested before it was reached (0), or another runner holds the folder (`RunnerLock.LOCKED`), which is waited for
+ * as long as it does. Then another one is launched. `launch` may give nothing to look after when its runner is up.
+ */
 export const connectOrStart = Effect.fn("RunnerClient.connectOrStart")(function* (
   directory: string,
-  launch: Effect.Effect<void, RunnerError>,
-  timeout: Duration.Input = "10 seconds",
+  launch: Effect.Effect<Launched | void, RunnerError>,
+  hang: Duration.Input = HANG,
 ) {
   const attempt = connect(directory)
+  const up = attempt.pipe(Effect.retry({ while: absent, schedule: Schedule.spaced(TRY) }))
+  const start = Effect.gen(function* () {
+    for (let launches = 1; ; launches++) {
+      const runner = yield* launch
+      if (!runner) return yield* up
+      const first = yield* Effect.raceFirst(up, runner.ended).pipe(Effect.ensuring(runner.release))
+      if (!("code" in first)) return first
+      const locked = first.code === RunnerLock.LOCKED
+      if (launches === LAUNCHES || (first.code !== 0 && !locked)) {
+        const said = first.said ? `: ${first.said}` : ""
+        return yield* failure("unavailable", `the runner in ${directory} ended as it started (${first.how})${said}`)
+      }
+      const other = locked ? yield* Effect.raceFirst(up, unlocked(directory)) : undefined
+      if (other) return other
+    }
+  })
   return yield* attempt.pipe(
     Effect.catchIf(absent, () =>
-      launch.pipe(
-        Effect.andThen(
-          attempt.pipe(
-            Effect.retry({ while: absent, schedule: Schedule.spaced("20 millis") }),
-            Effect.timeoutOrElse({
-              duration: timeout,
-              orElse: () => Effect.fail(failure("unavailable", `the runner in ${directory} did not start`)),
-            }),
-          ),
-        ),
+      start.pipe(
+        Effect.timeoutOrElse({
+          duration: hang,
+          orElse: () =>
+            Effect.fail(
+              failure(
+                "unavailable",
+                `the runner in ${directory} did not start within ${Duration.format(Duration.fromInputUnsafe(hang))}`,
+              ),
+            ),
+        }),
       ),
     ),
   )
 })
 
+const unlocked = (directory: string) =>
+  Effect.promise(() => RunnerLock.held(RunnerPaths.lock(directory))).pipe(
+    Effect.repeat({ while: (held) => held, schedule: Schedule.spaced(TRY) }),
+    Effect.as(undefined),
+  )
+
 /**
  * Starts the runner `argv` (`openforge runner <directory>`) detached, so it belongs to neither this process nor its
- * group and outlives it. Its stderr goes to the folder's log.
+ * group and outlives it. Its stderr goes to the folder's log. The shell that starts it waits for it and ends as it did,
+ * so that its end is known here; `release` ends that shell, and the runner goes on without a parent.
  */
-export const launch = (argv: ReadonlyArray<string>, directory: string, env: NodeJS.ProcessEnv = process.env) =>
+export const launch = (
+  argv: ReadonlyArray<string>,
+  directory: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Effect.Effect<Launched, RunnerError> =>
   Effect.try({
     try: () => {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
       const log = RunnerPaths.log(directory)
-      if ((fs.statSync(log, { throwIfNoEntry: false })?.size ?? 0) > LOG_LIMIT) fs.rmSync(log, { force: true })
-      const child = spawn("/bin/sh", ["-c", '"$@" </dev/null >/dev/null 2>>"$RUNNER_LOG" &', "sh", ...argv], {
+      if (sizeOf(log) > LOG_LIMIT) fs.rmSync(log, { force: true })
+      const from = sizeOf(log)
+      const ended = Deferred.makeUnsafe<Ended>()
+      const child = spawn("/bin/sh", ["-c", '"$@" </dev/null >/dev/null 2>>"$RUNNER_LOG" & wait "$!"', "sh", ...argv], {
         detached: true,
         stdio: "ignore",
         env: { ...env, RUNNER_LOG: log },
       })
+      const end = (code: number, how: string) => {
+        const said = lastLine(log, from)
+        Deferred.doneUnsafe(ended, Exit.succeed({ code, how, ...(said ? { said } : {}) }))
+      }
+      child.once("error", (cause) => end(127, RunnerProtocol.messageOf(cause)))
+      // A shell that was itself killed says nothing about its runner, which may live on.
+      child.once("exit", (code) => {
+        if (code !== null) end(code, signalOf(code) ?? `exit ${code}`)
+      })
       child.unref()
+      return { ended: Deferred.await(ended), release: Effect.sync(() => void child.kill("SIGKILL")) }
     },
     catch: (cause) => failure("spawn", RunnerProtocol.messageOf(cause)),
   })
+
+const sizeOf = (file: string) => fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0
+
+/** The signal a shell's exit code stands for: 128 and the signal's number. */
+const signalOf = (code: number) => Object.entries(os.constants.signals).find(([, number]) => number === code - 128)?.[0]
+
+/** The last line written to `file` past `from`, cut to a length that fits an error. */
+function lastLine(file: string, from: number) {
+  try {
+    return fs.readFileSync(file).subarray(from).toString("utf8").trim().split("\n").at(-1)?.slice(0, 300)
+  } catch {
+    return undefined
+  }
+}

@@ -6,6 +6,7 @@ import { AIError, ai, LLMClient } from "@opencode/ai/effect"
 import { OpenAICompatibleResponses } from "@opencode/ai/providers"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
+import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { llmClient } from "@opencode/core/effect/app-node-platform"
@@ -33,7 +34,7 @@ import { toSessionError } from "@opencode/core/session/to-session-error"
 import { WellKnown } from "@opencode/core/wellknown"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
-import { DateTime, Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
+import { DateTime, Effect, Fiber, Layer, Logger, Option, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { emptyWellknownNode } from "../fixture/config-nodes"
 import { testEffect } from "../lib/effect"
@@ -76,6 +77,8 @@ const instance = () => {
   const state = {
     answer: undefined as ((model: string) => Response | undefined) | undefined,
     requests: 0,
+    /** Whether `/healthz` answers that it isn't ready. */
+    away: false,
     health: 0,
     /** Each model request's path and model, in order. */
     seen: [] as string[],
@@ -87,7 +90,7 @@ const instance = () => {
       const url = new URL(request.url)
       if (url.pathname === "/healthz") {
         state.health++
-        return new Response("ok")
+        return new Response("ok", { status: state.away ? 503 : 200 })
       }
       if (url.pathname !== "/v1/responses" && url.pathname !== "/v1/responses/compact")
         return new Response("not found", { status: 404 })
@@ -145,7 +148,8 @@ afterAll(() => {
 /** Who writes a summary of the chat: openforge, as the cold ask's `writer: client` had it, unless a test says. */
 const writer: { current: PacerSummaries.Decision } = { current: { by: "openforge" } }
 afterEach(() => {
-  for (const item of [a, b]) Object.assign(item.state, { answer: undefined, requests: 0, health: 0, seen: [] })
+  for (const item of [a, b])
+    Object.assign(item.state, { answer: undefined, requests: 0, away: false, health: 0, seen: [] })
   writer.current = { by: "openforge" }
 })
 
@@ -310,6 +314,122 @@ describe("an answered 503 of CPP's pair", () => {
       expect(yield* decide(input(yield* step))).toMatchObject({ retry: true })
       expect(pair.moves).toEqual([b.root, a.root])
     }),
+  )
+})
+
+/** What `body` writes to the log at a warning or an info, each a message with its fields. */
+const logged = <A, E, R>(body: (lines: Array<ReadonlyArray<unknown>>) => Effect.Effect<A, E, R>) => {
+  const lines: Array<ReadonlyArray<unknown>> = []
+  const logger = Logger.make(({ message }) => {
+    if (Array.isArray(message)) lines.push(message)
+  })
+  return body(lines).pipe(Effect.provide(Logger.layer([logger])))
+}
+const fields = (lines: Array<ReadonlyArray<unknown>>, message: string) =>
+  lines.filter((line) => line[0] === message).map((line) => line[1])
+
+const settle = Effect.gen(function* () {
+  for (let i = 0; i < 20; i++) yield* Effect.yieldNow
+})
+
+// The deploy of 23 Dec 2026: one side stopped while a step began, another call moved the endpoint, and the step waited
+// out the stopped side's `Retry-After` of 30 s, though the side it would have gone to was answering (task fhkbdsx0jmhd).
+describe("a step whose side of the pair stops as it begins", () => {
+  it.effect("goes to the other side at once when another call moved the endpoint before its failure was read", () =>
+    logged((lines) =>
+      Effect.gen(function* () {
+        const pair = yield* paired
+        a.state.answer = down
+        const failure = yield* step
+        // Another chat's call, a read or a step, met the stopped side first.
+        const home = yield* pair.endpoints.get()
+        expect(yield* pair.endpoints.failover?.(home) ?? Effect.succeed(false)).toBe(true)
+        const decide = yield* SessionRunnerRetry.policy(Session.ID.make("ses_moved"), undefined, pair.endpoints)
+        expect(yield* decide(input(failure))).toMatchObject({ retry: true, delay: 0 })
+        expect(yield* at(pair.endpoints)).toBe(b.root)
+        expect(pair.moves).toEqual([b.root])
+        expect(fields(lines, "CLIProxyPacer is called at another address")).toMatchObject([
+          { from: a.root, to: b.root },
+        ])
+        expect(fields(lines, "a model request failed and is sent again")).toMatchObject([
+          { sessionID: "ses_moved", sent: a.root, now: b.root, waitMs: 0 },
+        ])
+      }),
+    ),
+  )
+
+  it.effect("and so does one of two that fail together", () =>
+    Effect.gen(function* () {
+      const pair = yield* paired
+      a.state.answer = down
+      const failures = [yield* step, yield* step, yield* step]
+      const decisions = yield* Effect.forEach(
+        failures,
+        (failure, index) =>
+          Effect.gen(function* () {
+            const id = Session.ID.make(`ses_together_${index}`)
+            return yield* (yield* SessionRunnerRetry.policy(id, undefined, pair.endpoints))(input(failure))
+          }),
+        { concurrency: "unbounded" },
+      )
+      expect(decisions.map((decision) => decision.retry && decision.delay)).toEqual([0, 0, 0])
+      expect(pair.moves).toEqual([b.root])
+    }),
+  )
+
+  it.effect("says in the log why it waits, when the side it moved to is down too", () =>
+    logged((lines) =>
+      Effect.gen(function* () {
+        const pair = yield* paired
+        a.state.answer = down
+        b.state.answer = down
+        const decide = yield* SessionRunnerRetry.policy(Session.ID.make("ses_stays"), undefined, pair.endpoints)
+        expect(yield* decide(input(yield* step))).toMatchObject({ retry: true, delay: 0 })
+        const decision = yield* decide(input(yield* step))
+        expect(decision).toMatchObject({ retry: true, outageAt: b.root })
+        expect(decision.retry && decision.delay).toBeGreaterThanOrEqual(retryAfter)
+        expect(fields(lines, "a model request failed and is sent again").at(-1)).toMatchObject({
+          sent: b.root,
+          now: b.root,
+          waitMs: retryAfter,
+          reason: "Retry-After",
+          status: 503,
+          error: "CPP is down: the active instance cannot be reached",
+        })
+        expect(fields(lines, "CLIProxyPacer stays at its address after an outage")).toEqual([
+          { address: b.root, reason: "moved less than 30 s ago" },
+        ])
+      }),
+    ),
+  )
+
+  it.effect("ends its wait once another call finds the other side answering", () =>
+    logged((lines) =>
+      Effect.gen(function* () {
+        const pair = yield* paired
+        a.state.answer = down
+        b.state.away = true
+        const continuity = yield* SessionContinuity.Service.pipe(Effect.provide(SessionContinuity.noopLayer))
+        const id = Session.ID.make("ses_waits")
+        const retry = yield* SessionRunnerRetry.make(yield* Bus.Service, continuity, id, 1, undefined, pair.endpoints)
+        const failure = yield* step
+        const decision = yield* retry.decide(input(failure))
+        if (!decision.retry) return yield* Effect.die(new Error("no retry"))
+        expect(decision).toMatchObject({ delay: retryAfter, outageAt: a.root })
+        expect(fields(lines, "CLIProxyPacer stays at its address after an outage")).toEqual([
+          { address: a.root, reason: "no other address answers" },
+        ])
+        const fiber = yield* retry
+          .wait({ decision, assistantMessageID: SessionMessage.ID.create(), error: toSessionError(failure) })
+          .pipe(Effect.forkChild({ startImmediately: true }))
+        yield* settle
+        yield* TestClock.adjust(5_000)
+        expect(fiber.pollUnsafe()).toBeUndefined()
+        b.state.away = false
+        expect(yield* pair.endpoints.failover?.() ?? Effect.succeed(false)).toBe(true)
+        yield* Fiber.join(fiber).pipe(Effect.timeoutOrElse({ duration: 1, orElse: () => Effect.die("still waits") }))
+      }),
+    ),
   )
 })
 

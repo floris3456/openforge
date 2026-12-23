@@ -101,7 +101,7 @@ const guarded = <Self extends Effect.Effect<unknown, unknown, unknown> | Stream.
 ): Self => (watch === undefined ? self : RequestExecutor.withMiddleware(watch)(self))
 
 /** The longest root of `addresses` that holds `base`, should one address's path lie under another's. */
-const rootOf = (addresses: ReadonlyArray<PacerEndpoint.Address>, base: string) =>
+export const rootOf = (addresses: ReadonlyArray<PacerEndpoint.Address>, base: string) =>
   addresses
     .filter((address) => base === address.root || base.startsWith(`${address.root}/`))
     .reduce<

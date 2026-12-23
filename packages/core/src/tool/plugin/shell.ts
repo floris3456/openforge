@@ -579,6 +579,8 @@ export const Plugin = {
                 // command and fails the call, and the command gets no job the session could move to the background or
                 // be told about.
                 const timeoutBackgrounds = !background && context.automation === undefined
+                // openforge: the token of a command that hasn't started; one that never does ends with the call.
+                let unstarted: PacerInspect.Command | undefined
                 return yield* Effect.gen(function* () {
                   const workingDirectory = yield* currentWorkingDirectory
                   // The same default `Shell.create` gives the hooks, so `prepare` can tell whether one moved it.
@@ -605,6 +607,7 @@ export const Plugin = {
                     location.workspaceID === undefined
                       ? inspect.value.command(context.sessionID)
                       : undefined
+                  unstarted = cpp
                   const info = attached
                     ? yield* shell.get(attached.shellID)
                     : yield* shell.create(
@@ -644,6 +647,7 @@ export const Plugin = {
                           }),
                         stoppedBeforeStart,
                       )
+                  unstarted = undefined
                   if (cpp)
                     yield* shell
                       .wait(info.id)
@@ -739,7 +743,10 @@ export const Plugin = {
                   if (result?.info.status === "cancelled") return yield* Effect.fail(new Error("Command cancelled"))
 
                   return yield* Deferred.await(settled)
-                }).pipe(Effect.ensuring(listener ? Fiber.interrupt(listener) : Effect.void))
+                }).pipe(
+                  Effect.ensuring(Effect.sync(() => unstarted?.ended())),
+                  Effect.ensuring(listener ? Fiber.interrupt(listener) : Effect.void),
+                )
               }),
             ).pipe(
               // Shell spans, including the job that waits for a backgrounded command, name the call that started them.

@@ -47,7 +47,7 @@ export const HIDDEN = "[hidden]"
 export interface Command {
   /** {@link URL_VARIABLE} and {@link TOKEN_VARIABLE}; none when the service has no address of its own. */
   readonly env: Readonly<Record<string, string>>
-  /** Its command has ended: the token no longer opens the admin switch. */
+  /** Its command has ended, or never started: the token no longer opens the admin switch. */
   readonly ended: () => void
 }
 

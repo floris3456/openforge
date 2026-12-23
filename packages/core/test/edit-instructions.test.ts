@@ -28,7 +28,6 @@ import { WriteTool } from "@opencode/core/tool/plugin/write"
 import { ReadTool } from "@opencode/core/tool/plugin/read"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
-import { SessionHistory } from "@opencode/core/session/history"
 import { SessionInstructions } from "@opencode/core/session/instructions"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionProjector } from "@opencode/core/session/projector"
@@ -40,6 +39,7 @@ import { Tool } from "@opencode/core/tool"
 import { tempLocationLayer } from "./fixture/location"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { testEffect } from "./lib/effect"
+import { recordedSql } from "./fixture/recorded-sql"
 import { permissionLayer } from "./lib/permission"
 import { globalProjectNode } from "./lib/project"
 import { executeTool, registerToolPlugin } from "./lib/tool"
@@ -82,6 +82,7 @@ const permission = permissionLayer({ assert: () => Effect.void, allows: () => Ef
 const config = Config.testLayer()
 const imageLayer = AppNodeBuilder.build(Image.node, [Config.node.replace(config)])
 
+const recorded = recordedSql()
 const testLayer = AppNodeBuilder.build(
   LayerNode.group([
     Database.node,
@@ -101,6 +102,7 @@ const testLayer = AppNodeBuilder.build(
     Image.node,
   ]),
   [
+    Database.node.replace(Database.configuredClient(recorded.layer)),
     Project.node.replace(globalProjectNode),
     SessionExecution.node.replace(SessionExecution.noopLayer),
     Location.node.replace(tempLocationLayer),
@@ -137,10 +139,9 @@ const chat = Effect.gen(function* () {
     }
   })
   const sessionID = (yield* (yield* Session.Service).create({ location: Location.Ref.make({ directory: dir }) })).id
-  const { db } = yield* Database.Service
-  const given = SessionHistory.synthetics(db, sessionID).pipe(
-    Effect.map((messages) => messages.flatMap((message) => (message.type === "synthetic" ? [message.text] : []))),
-  )
+  const given = (yield* SessionStore.Service)
+    .context(sessionID)
+    .pipe(Effect.map((messages) => messages.flatMap((message) => (message.type === "synthetic" ? [message.text] : []))))
   return {
     dir,
     sessionID,
@@ -196,6 +197,47 @@ describe("EditInstructionsPlugin", () => {
       yield* call(sessionID, "write", { path: "a/src/file.txt", content: "y\n" })
       yield* call(sessionID, "write", { path: "a/src/file.txt", content: "z\n" })
       expect(yield* given).toEqual([rules("a")])
+    }),
+  )
+
+  // Every edit asks what the chat was given, in its longest chats too (workspace evidence 3p35m0g75q4q/14).
+  it.live("an edit where the rules were given asks the database once, whatever the chat's history", () =>
+    Effect.gen(function* () {
+      const { sessionID, given, rules } = yield* chat
+      const bus = yield* Bus.Service
+      const during = (file: string) =>
+        Effect.gen(function* () {
+          const before = recorded.statements.length
+          yield* call(sessionID, "write", { path: file, content: `${++calls}\n` })
+          return recorded.statements.length - before
+        })
+      const elsewhere = yield* during("top.txt")
+      const first = yield* during("a/src/file.txt")
+      for (let n = 2; n < 10; n++) yield* during("a/src/file.txt")
+      const tenth = yield* during("a/src/file.txt")
+      yield* bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "manual" })
+      yield* bus.publish(SessionEvent.Compaction.Ended, { sessionID, reason: "manual", text: "summary" })
+      yield* during("a/src/file.txt")
+      const compacted = yield* during("a/src/file.txt")
+      expect({ elsewhere, tenth, compacted }).toEqual({ elsewhere: 0, tenth: 1, compacted: 1 })
+      expect(first).toBeGreaterThan(1)
+      expect(yield* given).toEqual([rules("a")])
+    }),
+  )
+
+  it.live("after a revert that took them back, the next edit brings them again", () =>
+    Effect.gen(function* () {
+      const { sessionID, given, rules } = yield* chat
+      const bus = yield* Bus.Service
+      const store = yield* SessionStore.Service
+      yield* call(sessionID, "write", { path: "a/src/file.txt", content: "x\n" })
+      yield* call(sessionID, "write", { path: "b/src/file.txt", content: "x\n" })
+      const second = (yield* store.context(sessionID)).at(-1)!
+      yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: second.id })
+      expect(yield* given).toEqual([rules("a")])
+      yield* call(sessionID, "write", { path: "a/src/file.txt", content: "y\n" })
+      yield* call(sessionID, "write", { path: "b/src/file.txt", content: "y\n" })
+      expect(yield* given).toEqual([rules("a"), rules("b")])
     }),
   )
 

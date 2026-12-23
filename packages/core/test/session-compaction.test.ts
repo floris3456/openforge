@@ -26,6 +26,7 @@ import { SessionCompactionSubagents } from "@opencode/core/session/compaction-su
 import type { SessionContext } from "@opencode/core/session/context"
 import { MessageDecodeError } from "@opencode/core/session/error"
 import { SessionEvent } from "@opencode/core/session/event"
+import { GivenInstructions } from "@opencode/core/session/given-instructions"
 import { SessionHistory } from "@opencode/core/session/history"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionModelRequest } from "@opencode/core/session/model-request"
@@ -417,6 +418,7 @@ it.effect("history sends what a compaction kept after the last reply as itself, 
           id: SessionMessage.ID.create(),
           type: "synthetic",
           text: "Memory close to the prompt",
+          metadata: { instruction: { paths: ["/repo/sub/AGENTS.md"] } },
           time: { created: DateTime.makeUnsafe(0) },
         })
         // An instruction update, which the instructions after the compaction hold, and a step the provider turned down.
@@ -452,7 +454,7 @@ it.effect("history sends what a compaction kept after the last reply as itself, 
         return {
           ids: { compaction: compaction.id, prompt: prompt.id, entries: entries.id, after: after.id },
           history: yield* SessionHistory.load(db, id, resolved.ref),
-          synthetics: yield* SessionHistory.synthetics(db, id),
+          given: yield* GivenInstructions.given(db, id),
         }
       })
 
@@ -469,7 +471,7 @@ it.effect("history sends what a compaction kept after the last reply as itself, 
         ].join("\n\n"),
       },
     })
-    expect(unmarked.synthetics).toEqual([])
+    expect(unmarked.given).toEqual([])
 
     const marked = yield* run(true)
     expect(marked.history.map((message) => message.id)).toEqual([
@@ -489,8 +491,8 @@ it.effect("history sends what a compaction kept after the last reply as itself, 
       [{ type: "text", text: "Memory close to the prompt" }],
       [{ type: "text", text: "Go on" }],
     ])
-    // The synthetic messages history sends, as instruction files' reminders are deduplicated against.
-    expect(marked.synthetics.map((message) => message.id)).toEqual([marked.ids.entries])
+    // The instruction files history sends, against which their reminders are deduplicated.
+    expect(marked.given).toEqual([{ id: marked.ids.entries, paths: ["/repo/sub/AGENTS.md"] }])
   }),
 )
 

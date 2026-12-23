@@ -24,6 +24,8 @@ export function Header(props: {
   readonly width: number
   readonly counter: string
   readonly title: string
+  /** A step's task. */
+  readonly parent?: string
   readonly project: string
   readonly goal?: string
   /** Who passed or denied the item before the person, in words. */
@@ -35,12 +37,14 @@ export function Header(props: {
 }) {
   const theme = useTheme().surface("dialog")
   const buttonsWidth = () => props.buttons.reduce((sum, button) => sum + button.word.length + 3, 0) + 3
-  // What fits left of the buttons, dropped in order: who answered before, the project, then the goal and title cut.
+  // What fits left of the buttons, dropped in order: who answered before, the project, then the goal, a step's task and
+  // the title cut.
   const left = createMemo(() => {
     const room = props.width - buttonsWidth() - 1
     const parts = {
       counter: props.counter,
       title: props.title,
+      parent: props.parent,
       project: props.project as string | undefined,
       goal: props.goal,
       judged: props.judged,
@@ -50,6 +54,7 @@ export function Header(props: {
       2 +
       parts.title.length +
       2 +
+      (parts.parent ? parts.parent.length + 5 : 0) +
       (parts.project ? parts.project.length + 4 : 0) +
       (parts.goal ? parts.goal.length + 6 : 0) +
       (parts.judged ? parts.judged.length + 2 : 0)
@@ -57,6 +62,9 @@ export function Header(props: {
     if (width() > room && parts.goal) parts.goal = cut(parts.goal, Math.max(8, parts.goal.length - (width() - room)))
     if (width() > room) parts.project = undefined
     if (width() > room && parts.goal) parts.goal = undefined
+    if (width() > room && parts.parent)
+      parts.parent = cut(parts.parent, Math.max(8, parts.parent.length - (width() - room)))
+    if (width() > room) parts.parent = undefined
     if (width() > room) parts.title = cut(parts.title, Math.max(8, parts.title.length - (width() - room)))
     return parts
   })
@@ -66,6 +74,9 @@ export function Header(props: {
         <span style={{ fg: theme.text.muted }}>{left().counter}</span>
         {"  "}
         <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{left().title}</span>
+        <Show when={left().parent}>
+          <span style={{ fg: theme.text.muted }}>{`  in ${left().parent}`}</span>
+        </Show>
         <Show when={left().project}>
           <span style={{ fg: theme.text.muted }}>{`  ● ${left().project}`}</span>
         </Show>
@@ -126,19 +137,20 @@ export function figures(text: string) {
 /** The columns the large count of `at` of `of` takes, its words and its gap to the strip included. */
 // The item on show by the board's number, as the strip and the comment box name it, with its place among the round's
 // items beside: "item 5 · 2 of 4" (the owner, reviewing the live test: one numbering everywhere).
-const countLines = (n: number, at: number, of: number, answered: number) => [
+// `answered` is left out for a closed round, which has nothing to answer.
+const countLines = (n: number, at: number, of: number, answered: number | undefined) => [
   `item ${n} · ${at} of ${of}`,
-  `${answered} answered · ${of - answered} to go`,
+  answered === undefined ? "closed" : `${answered} answered · ${of - answered} to go`,
 ]
 
-export const countWidth = (n: number, at: number, of: number, answered: number) =>
+export const countWidth = (n: number, at: number, of: number, answered: number | undefined) =>
   Math.max(figures(String(n))[0]!.length, ...countLines(n, at, of, answered).map((line) => line.length)) + 2
 
 export function Count(props: {
   readonly n: number
   readonly at: number
   readonly of: number
-  readonly answered: number
+  readonly answered: number | undefined
 }) {
   const theme = useTheme().surface("dialog")
   const rows = () => figures(String(props.n))
@@ -277,6 +289,8 @@ export function Comment(props: {
   readonly width: number
   readonly title: string
   readonly warn: boolean
+  /** The key that opens it; none when nothing does. */
+  readonly cap?: string
   readonly text: string
   readonly placeholder: string
   readonly open: boolean
@@ -288,11 +302,11 @@ export function Comment(props: {
     <box width={props.width} flexShrink={0} paddingLeft={1}>
       <text wrapMode="none" height={1}>
         <span style={{ fg: props.warn ? theme.text.feedback.warning.base : theme.text.base, attributes: TextAttributes.BOLD }}>
-          {cut(props.title, props.width - 5)}
+          {cut(props.title, props.width - (props.cap?.length ?? 0) - 4)}
         </span>
-        <Show when={!props.open}>
+        <Show when={!props.open && props.cap}>
           {" "}
-          <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}> C </span>
+          <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}>{` ${props.cap} `}</span>
         </Show>
       </text>
       <box

@@ -3018,6 +3018,7 @@ export type PacerReviewRound = {
   by?: string
   comment?: string
   verdict?: "pass" | "deny"
+  closed?: { why?: string; task?: string; round?: number }
   decided?: number
   items: Array<PacerReviewItem>
   notes: Array<PacerReviewNote>
@@ -3543,6 +3544,7 @@ export type PacerReview = {
   project: { id: string; name: string }
   goal?: { id: string; title: string }
   rounds: Array<PacerReviewRound>
+  waiting?: Array<{ task: string; title: string; round: number; items: Array<number> }>
   summary?: string
 }
 

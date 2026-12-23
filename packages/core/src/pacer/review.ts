@@ -146,15 +146,37 @@ const WireReview = Schema.Struct({
       opened: Schema.Finite,
       by: Schema.optional(Actor),
       comment: Schema.optional(Schema.NullOr(Schema.String)),
-      // Besides these, "closed": the round ended without one. Any word not known here reads as none too, as a refused
-      // one would make the whole review unreadable.
+      // "pass", "deny" or "closed", and any word a newer CPP says: one refused would make the whole review unreadable.
       verdict: Schema.optional(Schema.NullOr(Schema.String)),
+      closed: Schema.optional(
+        Schema.NullOr(
+          Schema.Struct({
+            why: Schema.optional(Schema.NullOr(Schema.String)),
+            task: Schema.optional(Schema.NullOr(Schema.String)),
+            round: Schema.optional(Schema.NullOr(Schema.Finite)),
+          }),
+        ),
+      ),
       decided: Schema.optional(Schema.NullOr(Schema.Finite)),
       items: Schema.Array(WireItem),
       notes: Schema.Array(WireNote),
     }),
   ),
   summary: Schema.optional(Schema.NullOr(Schema.String)),
+  stream: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        parts: Schema.Array(
+          Schema.Struct({
+            task: Schema.String,
+            title: Schema.String,
+            round: Schema.Finite,
+            items: Schema.Array(Schema.Struct({ n: Schema.Finite })),
+          }),
+        ),
+      }),
+    ),
+  ),
 })
 
 const WireKnown = Schema.Struct({
@@ -430,6 +452,19 @@ function placeOf(note: typeof WireNote.Type) {
   return { x: note.x, y: note.y, w: note.w, h: note.h, ...(points && points.length >= 3 ? { points } : {}) }
 }
 
+/** How a round ended: the person's verdict, or closed without one, as every word not known here is; nothing while open. */
+function endOf(round: (typeof WireReview.Type)["rounds"][number]): Pick<Pacer.ReviewRound, "verdict" | "closed"> {
+  if (!round.verdict) return {}
+  if (round.verdict === "pass" || round.verdict === "deny") return { verdict: round.verdict }
+  return {
+    closed: {
+      ...(round.closed?.why ? { why: round.closed.why } : {}),
+      ...(round.closed?.task ? { task: round.closed.task } : {}),
+      ...(round.closed?.round == null ? {} : { round: round.closed.round }),
+    },
+  }
+}
+
 export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
   return {
     task: {
@@ -447,7 +482,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
         opened: round.opened - skew,
         ...(by === undefined ? {} : { by }),
         ...(round.comment ? { comment: round.comment } : {}),
-        ...(round.verdict === "pass" || round.verdict === "deny" ? { verdict: round.verdict } : {}),
+        ...endOf(round),
         ...(round.decided == null ? {} : { decided: round.decided - skew }),
         items: round.items.map((item) => {
           const file = fileOf(item.file)
@@ -492,6 +527,16 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
         }),
       }
     }),
+    ...(wire.stream?.parts.length
+      ? {
+          waiting: wire.stream.parts.map((part) => ({
+            task: part.task,
+            title: part.title,
+            round: part.round,
+            items: part.items.map((item) => item.n),
+          })),
+        }
+      : {}),
     ...(wire.summary ? { summary: wire.summary } : {}),
   }
 }

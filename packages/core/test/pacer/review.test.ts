@@ -207,6 +207,7 @@ describe("PacerReview", () => {
       expect(read.project).toEqual({ id: "proj_1", name: "QuettaForge" })
       expect(read.goal).toEqual({ id: "g1", title: "Badges on every card" })
       expect(read.summary).toBeUndefined()
+      expect(read.waiting).toBeUndefined()
       const round = read.rounds[0]!
       expect(round.by).toBe("Main")
       expect(round.items[0]).toEqual({
@@ -285,10 +286,34 @@ describe("PacerReview", () => {
       )
       const review = yield* setup(cpp.origin, true)
       const { rounds } = yield* review.read(chat, TASK)
-      expect(rounds.map((one) => [one.round, one.verdict, one.items.length])).toEqual([
-        [1, undefined, 2],
-        [2, undefined, 2],
-        [3, "deny", 2],
+      expect(rounds.map((one) => [one.round, one.verdict, one.closed, one.items.length])).toEqual([
+        [1, undefined, { why: "replaced", task: "t2", round: 1 }, 2],
+        [2, undefined, {}, 2],
+        [3, "deny", undefined, 2],
+      ])
+    }),
+  )
+
+  // A top-level task's items may wait on its steps' rounds: CPP adds them as its stream, a part for each.
+  it.live("reads which parts of a task wait for the person, with their items' numbers", () =>
+    Effect.gen(function* () {
+      const part = { title: "Pilots", state: "review", handed: false, notes: [], proposals: [] }
+      const [{ items }] = wireReview.rounds as [(typeof wireReview.rounds)[number]]
+      const cpp = yield* serve(() =>
+        Response.json({
+          ...wireReview,
+          stream: {
+            parts: [
+              { ...part, task: "s1", step: true, round: 2, items },
+              { ...part, task: TASK, title: "Draw the counter", step: false, round: 1, items: [items[1]] },
+            ],
+          },
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      expect((yield* review.read(chat, TASK)).waiting).toEqual([
+        { task: "s1", title: "Pilots", round: 2, items: [1, 2] },
+        { task: TASK, title: "Draw the counter", round: 1, items: [2] },
       ])
     }),
   )

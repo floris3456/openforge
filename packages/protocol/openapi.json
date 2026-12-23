@@ -33472,6 +33472,31 @@
               "$ref": "#/components/schemas/Pacer.ReviewRound"
             }
           },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "round": {
+                  "type": "number"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "required": ["task", "title", "round", "items"],
+              "additionalProperties": false
+            }
+          },
           "summary": {
             "type": "string"
           }
@@ -33784,6 +33809,21 @@
           "verdict": {
             "type": "string",
             "enum": ["pass", "deny"]
+          },
+          "closed": {
+            "type": "object",
+            "properties": {
+              "why": {
+                "type": "string"
+              },
+              "task": {
+                "type": "string"
+              },
+              "round": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
           },
           "decided": {
             "type": "number",

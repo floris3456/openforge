@@ -12,6 +12,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
 import { advance, drain } from "./lib/clock"
 import { testEffect } from "./lib/effect"
+import { waitUntil } from "./lib/eventually"
 
 interface Call {
   readonly path: string
@@ -214,6 +215,46 @@ describe("PushSender", () => {
         ["ok", true],
       ])
       expect(open(ok, calls[1]!.box)).toEqual({ v: 1, type: "clear", ids: [sessionID], time: 2_000 })
+    }),
+  )
+
+  it.effect("a clear asked right after its send still reaches the phone, by its id or by its session", () =>
+    Effect.gen(function* () {
+      const sender = yield* PushSender.Service
+      const ok = yield* phone(ids.ok, "ok")
+
+      yield* sender.send(question)
+      yield* sender.clear([question.id], 2_000)
+      yield* advance(() => calls.length === 2)
+      yield* sender.send(finished)
+      yield* sender.clearSession(sessionID, 3_000)
+      yield* advance(() => calls.length === 4)
+
+      expect(calls.map((call) => call.silent)).toEqual([undefined, true, undefined, true])
+      expect(open(ok, calls[1]!.box)).toEqual({ v: 1, type: "clear", ids: [question.id], time: 2_000 })
+      expect(open(ok, calls[3]!.box)).toEqual({ v: 1, type: "clear", ids: [sessionID], time: 3_000 })
+    }),
+  )
+
+  it.effect("a clear waits for its notification while that is tried again, and holds up no other phone or id", () =>
+    Effect.gen(function* () {
+      const sender = yield* PushSender.Service
+      yield* phone(ids.ok, "ok")
+      yield* phone(ids.broken, "broken")
+      const seen = (path: string) => calls.filter((call) => call.path.endsWith(path)).map((call) => call.silent)
+
+      yield* sender.send(question)
+      yield* sender.clear([question.id], 2_000)
+      yield* sender.send(finished)
+      // No time passes yet, so the broken relay's first tries are all it got.
+      yield* waitUntil(Effect.sync(() => seen("/ok").length === 3 && seen("/broken").length === 2))
+      expect(seen("/ok").toSorted()).toEqual([true, undefined, undefined])
+      expect(seen("/broken")).toEqual([undefined, undefined])
+
+      yield* advance(() => seen("/broken").length === 9)
+      // Three tries of each notification, and the clear's three after those of its own.
+      expect(seen("/broken").filter((silent) => silent)).toHaveLength(3)
+      expect(seen("/broken").slice(0, 3)).toEqual([undefined, undefined, undefined])
     }),
   )
 

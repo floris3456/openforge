@@ -390,10 +390,13 @@ describe("PushWatcher", () => {
       const cancelled = yield* bus.publish(Form.Event.Cancelled, { id: Form.ID.make("frm_1"), sessionID: childID })
       yield* waitUntil(Effect.sync(() => boxes.length === 4))
 
-      // An interrupted request gets no reply.
+      // An interrupted request gets no reply, and ends as soon as it was asked: both are heard in their order.
       yield* ask("per_2")
-      yield* waitUntil(Effect.sync(() => boxes.length === 5))
-      const interrupted = yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: childID, reason: "user" })
+      const interrupted = yield* bus.publish(Permission.Event.Cancelled, {
+        sessionID: childID,
+        requestID: Permission.ID.make("per_2"),
+      })
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: childID, reason: "user" })
       yield* waitUntil(Effect.sync(() => boxes.length === 6))
 
       yield* step(parentID)
@@ -430,6 +433,41 @@ describe("PushWatcher", () => {
     }),
   )
 
+  it.live("a request the stopping service keeps stays on the phone, and so does one its turn's end leaves open", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const key = yield* phone()
+      yield* bus.publish(Permission.Event.Asked, {
+        id: Permission.ID.make("per_1"),
+        sessionID: parentID,
+        action: "bash",
+        resources: ["git push"],
+      })
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: parentID, reason: "shutdown" })
+      // The turn after it: whatever the stop had cleared would have come before this.
+      yield* step(parentID)
+      yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID })
+      yield* waitUntil(Effect.sync(() => boxes.length >= 2))
+      expect(boxes.map((box) => open(key, box).type)).toEqual(["permission", "turn"])
+    }),
+  )
+
+  it.live("a prompt right after a finished turn clears its notification", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const key = yield* phone()
+      yield* step(parentID)
+      yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID })
+      yield* bus.publish(SessionEvent.InboxEnqueued, {
+        sessionID: parentID,
+        inboxID: SessionMessage.ID.create(),
+        item: { type: "user", payload: { text: "Next" }, delivery: "steer" },
+      })
+      yield* waitUntil(Effect.sync(() => boxes.length === 2))
+      expect(boxes.map((box) => open(key, box).type)).toEqual(["turn", "clear"])
+    }),
+  )
+
   it.live("clears a finished turn once it is viewed, but not by a view reported as the turn ends", () =>
     Effect.gen(function* () {
       const bus = yield* Bus.Service
@@ -441,9 +479,8 @@ describe("PushWatcher", () => {
         action: "bash",
         resources: ["git push"],
       })
-      // Requests and turns' ends are heard by two listeners, so the turn ends once the request is out.
-      yield* waitUntil(Effect.sync(() => boxes.length === 1))
       yield* step(parentID)
+      yield* bus.publish(Permission.Event.Cancelled, { sessionID: parentID, requestID: Permission.ID.make("per_1") })
       yield* bus.publish(SessionEvent.Execution.Failed, {
         sessionID: parentID,
         error: { type: "unknown", message: "x" },

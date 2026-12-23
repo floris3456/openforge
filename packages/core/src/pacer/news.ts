@@ -2,7 +2,7 @@ export * as PacerNews from "./news.js"
 
 import { createHash } from "node:crypto"
 import { and, eq, sql } from "drizzle-orm"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Context, Effect, Layer, Option, PubSub, Schema, Stream } from "effect"
 import { SessionID } from "@opencode/schema/session-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
@@ -67,6 +67,8 @@ export const Told = Schema.Struct({ told: Schema.Number })
 export const ACKED = 100
 /** How long the claim before a step may take before the step goes on without it. */
 export const TIMEOUT = "2 seconds"
+/** What a message with news says it is from (`metadata.source`). */
+export const SOURCE = "pacer.news"
 /** Chats held at most; past it the one held longest goes. */
 export const CHATS = 1_000
 
@@ -141,8 +143,14 @@ export interface Interface {
   /**
    * The connection's: CPP named a chat with news that can't wake it now (it is at work, or CPP keeps them back), from a
    * CPP with `memory.news_steps`. Its next step takes the news in with its rule news ({@link Interface.between}).
+   * `wakes`: only its being at work keeps them from waking it, as CPP names a chat only while its news would. A chat that
+   * waits in a call to a subagent then hears of them at once (`SessionArrivals`).
    */
-  readonly defer: (sessionID: SessionID) => Effect.Effect<void>
+  readonly defer: (sessionID: SessionID, wakes?: boolean) => Effect.Effect<void>
+  /** Whether the chat is marked with news that would wake it. */
+  readonly waking: (sessionID: SessionID) => Effect.Effect<boolean>
+  /** Each chat as it is marked so. */
+  readonly marked: Stream.Stream<SessionID>
   /**
    * The connection's, once a chat's run ended: whether it was still marked by {@link Interface.defer}, no step having
    * taken its news; the mark goes. The connection then wakes it with its news as an idle chat.
@@ -174,16 +182,20 @@ export const layer = Layer.effect(
     // Oldest first: the chats with rule news, and those marked with news a step takes in.
     const held = new Set<SessionID>()
     const due = new Set<SessionID>()
+    // Those of `due` whose news would wake them.
+    const waking = new Set<SessionID>()
+    const marked = yield* PubSub.unbounded<SessionID>()
 
     const between = Effect.fnUntraced(function* (sessionID: SessionID) {
       const news = due.delete(sessionID)
+      const wakes = waking.delete(sessionID)
       if (!held.delete(sessionID) && !news) return
       const endpoint = yield* endpoints.get()
       if (endpoint === undefined) return
       const path = `/pacer/v1/sessions/${encodeURIComponent(PacerSessionID.make(sessionID))}/news`
       const items = (yield* http
         .post(path, news ? { working: true, news: true } : { working: true }, Claimed, { endpoint, timeout: TIMEOUT })
-        .pipe(Effect.onError(() => (news ? Effect.sync(() => add(due, sessionID)) : Effect.void)))).body.items
+        .pipe(Effect.onError(() => (news ? defer(sessionID, wakes) : Effect.void)))).body.items
       if (items.length === 0) return
       // A claim answered again after a lost ack holds items the chat already has.
       const known = yield* delivered(db, sessionID)
@@ -201,10 +213,23 @@ export const layer = Layer.effect(
         })
     })
 
+    const defer = Effect.fnUntraced(function* (sessionID: SessionID, wakes = false) {
+      add(due, sessionID)
+      if (!wakes) return
+      add(waking, sessionID)
+      yield* PubSub.publish(marked, sessionID)
+    })
+
     return Service.of({
       hold: (sessionID) => Effect.sync(() => add(held, sessionID)),
-      defer: (sessionID) => Effect.sync(() => add(due, sessionID)),
-      take: (sessionID) => Effect.sync(() => due.delete(sessionID)),
+      defer,
+      waking: (sessionID) => Effect.sync(() => waking.has(sessionID)),
+      marked: Stream.fromPubSub(marked),
+      take: (sessionID) =>
+        Effect.sync(() => {
+          waking.delete(sessionID)
+          return due.delete(sessionID)
+        }),
       known: (sessionID) => delivered(db, sessionID),
       // A help, never a condition of the step: a failure is logged and the step goes on.
       between: (sessionID) =>
@@ -252,7 +277,7 @@ function textOf(items: ReadonlyArray<Item>) {
 
 function metadataOf(items: ReadonlyArray<Item>) {
   return {
-    source: "pacer.news",
+    source: SOURCE,
     ids: items.map((item) => item.id),
     kinds: items.map((item) => item.kind),
     tasks: items.map((item) => item.task),

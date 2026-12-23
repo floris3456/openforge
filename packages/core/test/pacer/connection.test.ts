@@ -4473,9 +4473,12 @@ describe("PacerConnection news", () => {
       expect(claims(h, uuid)).toEqual([])
       expect(yield* h.sessions.inbox(sessionID)).toEqual([])
       expect(h.execution.woken).toEqual([])
+      // Only its being at work keeps them from waking it: a call to a subagent it waits in moves for them.
+      expect(yield* h.news.waking(sessionID)).toBe(true)
 
       // The tool under way answered: the next step claims the news with the rules, and puts them in before its request.
       yield* h.news.between(sessionID)
+      expect(yield* h.news.waking(sessionID)).toBe(false)
       expect(bodies(h, uuid)).toEqual([{ working: true, news: true }])
       expect(acks(h, uuid)).toEqual([["news-1", "news-2"]])
       expect((yield* between(h, sessionID)).map((told) => told.metadata)).toEqual([
@@ -4524,6 +4527,7 @@ describe("PacerConnection news", () => {
 
       // Something else starts the chat.
       h.execution.active.add(sessionID)
+      expect(yield* h.news.waking(sessionID)).toBe(false)
       yield* h.news.between(sessionID)
       expect(bodies(h, uuid)).toEqual([{}, { working: true, news: true }])
       expect(acks(h, uuid)).toEqual([["news-1"]])
@@ -4662,6 +4666,7 @@ describe("PacerConnection news", () => {
       notice(h, { session: uuid, chat: sessionID })
       yield* until("the person's verdict acked", () => acks(h, uuid).length === 1)
       expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_verdict-2"])
+      expect(yield* h.news.waking(sessionID)).toBe(false)
 
       // The verdict woke the chat: its first step has the note too.
       h.execution.active.add(sessionID)

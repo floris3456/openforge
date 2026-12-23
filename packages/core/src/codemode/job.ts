@@ -97,7 +97,7 @@ export const make = Effect.fnUntraced(function* (
           .pipe(Effect.timeoutOption(options?.timeout === undefined ? BLOCK_TIMEOUT : Duration.millis(options.timeout)))
         const blocked = options?.background
           ? Option.none()
-          : yield* restore(arrivals ? arrivals.during(sessionID, waiting) : waiting).pipe(
+          : yield* restore(arrivals ? arrivals.during(sessionID, "codemode", waiting) : waiting).pipe(
               Effect.onInterrupt(() => jobs.cancel(id)),
             )
         if (Option.isSome(blocked) && blocked.value?.type === "finished") return yield* Deferred.await(result)

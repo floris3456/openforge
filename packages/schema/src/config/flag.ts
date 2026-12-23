@@ -36,7 +36,7 @@ export const registry = {
   session_move:
     "Let `openforge session move <id> --to <service>` move a session to another openforge service, archiving the original here once that service holds it, with where it went.",
   message_moves:
-    "Move the command, subagent call or script a chat waits for to the background when a message for the chat arrives, so the agent reads it. Off by default in every build; opt in with OPENCODE_FLAGS=message_moves or experimental.message_moves: true.",
+    "Move the command or script a chat waits for to the background when a message for the chat arrives, so the agent reads it, and say of a waiting message which calls it waits for. Calls to subagents move without it. Off by default in every build; opt in with OPENCODE_FLAGS=message_moves or experimental.message_moves: true.",
   browser_stream_tunnel:
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
 } as const satisfies Record<string, string>

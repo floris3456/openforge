@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs"
 import path from "path"
-import { Clock, Context, DateTime, Deferred, Effect, Fiber, Layer, Schema, Scope, Stream } from "effect"
+import { Clock, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { LanguageModel, type LLMEvent, type LLMRequest } from "@opencode/ai/effect"
+import { LanguageModel, LLMEvent, type LLMRequest } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { LLMClient } from "@opencode/ai/route"
 import { TestLLM } from "@opencode/ai/testing"
 import { SessionArrival } from "@opencode/schema/session-arrival"
-import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { Agent } from "@opencode/core/agent"
@@ -28,7 +28,10 @@ import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { MemoryHeld } from "@opencode/core/memory/held"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { Model } from "@opencode/core/model"
+import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
+import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
+import { PacerNews } from "@opencode/core/pacer/news"
 import { Permission } from "@opencode/core/permission"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
@@ -38,6 +41,7 @@ import { Session } from "@opencode/core/session"
 import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SubagentProject } from "@opencode/core/session/execution/subagent-project"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionMessage } from "@opencode/core/session/message"
@@ -61,8 +65,8 @@ import { testEffect } from "./lib/effect"
 import { noToolCalls, registerToolPlugin } from "./lib/tool"
 
 // Messages reach busy agents (the workspace's spec docs/specs/messages-reach-busy-agents.md). The grace a call gets is
-// held on the test's clock, never waited for. A restart in between is in continuity-shell.test.ts, a chat on a machine
-// in machine-path.test.ts.
+// held on the test's clock, never waited for. A command's restart in between is in continuity-shell.test.ts, a chat on a
+// machine in machine-path.test.ts.
 
 const model = Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.ID.make("test") })
 
@@ -103,10 +107,11 @@ const plugins = makeLocationNode({
       yield* registerToolPlugin(ShellTool.Plugin)
       yield* registerToolPlugin(HoldTool)
       yield* agents.transform((editor) => {
-        for (const id of ["build", "reviewer"])
+        for (const id of ["build", "reviewer", "helper"])
           editor.update(Agent.ID.make(id), (agent) => {
             agent.mode = id === "build" ? "primary" : "subagent"
             agent.permissions.push({ action: "*", resource: "*", effect: "allow" })
+            if (id === "build") agent.subagents = { depth: 2 }
           })
       })
     }),
@@ -141,13 +146,17 @@ const plugins = makeLocationNode({
 const fixedModel = SessionRunnerModel.node.replace(
   Layer.succeed(SessionRunnerModel.Service, {
     select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
-    resolve: () =>
+    // Each request says by its model whose it is.
+    resolve: (_session, _available, request) =>
       Effect.succeed(
-        SessionRunnerModel.resolved(LanguageModel.make({ id: "model", provider: "test", route: OpenAIChat.route }), {
-          capabilities: { tools: true, input: ["text"], output: ["text"] },
-          cost: [],
-          limit: { context: 200_000, output: 32_000 },
-        }),
+        SessionRunnerModel.resolved(
+          LanguageModel.make({ id: request.agent, provider: "test", route: OpenAIChat.route }),
+          {
+            capabilities: { tools: true, input: ["text"], output: ["text"] },
+            cost: [],
+            limit: { context: 200_000, output: 32_000 },
+          },
+        ),
       ),
   }),
 )
@@ -160,13 +169,58 @@ const nodes = LayerNode.group([
   SessionArrivals.node,
   SessionInbox.node,
   SessionExecution.node,
+  SessionRestart.node,
+  PacerNews.node,
   LocationServiceMap.node,
 ])
+
+/** The board's side of a chat's news: what a claim answers, and what was claimed and told. */
+const board = () => {
+  const claims: unknown[] = []
+  const told: string[] = []
+  const items: PacerNews.Item[] = []
+  const endpoint: PacerEndpoint.Endpoint = {
+    origin: "http://127.0.0.1:1",
+    root: "http://127.0.0.1:1",
+    baseURL: "http://127.0.0.1:1/v1",
+    key: "test",
+    keyFrom: "config",
+  }
+  const http = Layer.mock(PacerHttp.Service, {
+    post: (path: string, body: unknown) =>
+      Effect.sync(() => {
+        if (!path.endsWith("/told")) claims.push(body)
+        else told.push(...(body as { ids: string[] }).ids)
+        return { body: path.endsWith("/told") ? { told: 1 } : { items: items.splice(0) } } as never
+      }),
+  })
+  const layer = PacerNews.layer.pipe(
+    Layer.provide(http),
+    Layer.provide(
+      Layer.succeed(PacerEndpoint.Service, { get: () => Effect.succeed(endpoint), changes: () => Stream.never }),
+    ),
+  )
+  return {
+    claims,
+    told,
+    items,
+    replacement: PacerNews.node.replace(
+      makeGlobalNode({ service: PacerNews.Service, layer, deps: [Bus.node, Database.node] }),
+    ),
+  }
+}
 
 const it = testEffect(Layer.mergeAll(TestLLM.testLayer(), tempGlobalLayer))
 
 /** A service and a chat in a folder of its own. In a project, where a reply's header decides what reaches the parent. */
-const setup = (flags = "message_moves") =>
+const setup = (
+  flags = "message_moves",
+  options: {
+    readonly board?: ReturnType<typeof board>
+    /** A service that starts again on its store, in the folder of the one before it. */
+    readonly service?: { readonly database: string; readonly directory: string; readonly scope: Scope.Scope }
+  } = {},
+) =>
   Effect.gen(function* () {
     const llm = yield* TestLLM.Test
     const global = yield* Global.Service
@@ -178,10 +232,12 @@ const setup = (flags = "message_moves") =>
         SubagentProject.node.replace(Layer.succeed(SubagentProject.Service, SubagentProject.fixed(true))),
         offlineModels,
         fixedModel,
+        ...(options.board ? [options.board.replacement] : []),
+        ...(options.service ? [Database.node.replace(Database.configured({ path: options.service.database }))] : []),
       ]).pipe(Layer.provide(Layer.succeed(Flag.Overrides, flags))),
-      yield* Effect.scope,
+      options.service?.scope ?? (yield* Effect.scope),
     )
-    const dir = yield* tmpdirScoped()
+    const dir = options.service ? { path: options.service.directory } : yield* tmpdirScoped()
     const sessions = Context.get(context, Session.Service)
     const events = yield* record(Context.get(context, Bus.Service))
     const session = yield* sessions.create({
@@ -198,6 +254,8 @@ const setup = (flags = "message_moves") =>
       jobs: Context.get(context, Job.Service),
       inbox: Context.get(context, SessionInbox.Service),
       arrivals: Context.get(context, SessionArrivals.Service),
+      news: Context.get(context, PacerNews.Service),
+      restart: Context.get(context, SessionRestart.Service),
     }
   })
 
@@ -321,7 +379,7 @@ describe("a message during a foreground call", () => {
       yield* advance(() => seen.count() === 2)
       yield* succeeded(app, 1)
       expect(seen.text(1)).toContain(
-        "A message for you arrived while it ran; it follows. The subagent goes on: don't start it again.",
+        "Something for you arrived while it ran: it follows, unless it no longer holds. The subagent goes on: don't start it again.",
       )
       expect(seen.text(1)).toContain("one more thing")
 
@@ -417,6 +475,287 @@ describe("a message during a foreground call", () => {
   )
 })
 
+type Said = TestLLM.Response | (() => TestLLM.Response)
+
+/** What each agent's model answers, in turn, then a word that ends its turn; and what each was asked. */
+const team = Effect.fnUntraced(function* (app: App, said: Record<string, Said[]>) {
+  const asked: { readonly agent: string; readonly text: string }[] = []
+  yield* app.llm.serve((request) => {
+    const agent = request.model.id
+    asked.push({ agent, text: json(request) })
+    const next = said[agent]?.shift()
+    if (next === undefined) return TestLLM.text("noted", `${agent}-${asked.length}`)
+    return typeof next === "function" ? next() : next
+  })
+  const of = (agent: string) => asked.filter((request) => request.agent === agent).map((request) => request.text)
+  return { count: (agent: string) => of(agent).length, text: (agent: string, index: number) => of(agent)[index] ?? "" }
+})
+
+const helperCall = (id: string, input: Record<string, unknown> = {}) =>
+  TestLLM.toolCall(id, "subagent", { agent: "reviewer", description: "review", prompt: "check it", ...input })
+const child = (app: App, parentID: Session.ID) =>
+  app.sessions.list({ parentID }).pipe(Effect.map((page) => page.data[0]!.id))
+/** The answers of its subagents that reached the chat with `text` in them. */
+const answers = (app: App, sessionID: Session.ID, text: string) =>
+  app.sessions
+    .messages({ sessionID })
+    .pipe(
+      Effect.map((messages) =>
+        messages.filter(
+          (message) =>
+            message.type === "synthetic" && message.metadata?.source === "subagent" && message.text.includes(text),
+        ),
+      ),
+    )
+/** The chats whose subagent's answer is still to come as a message. */
+const moved = (app: App) => app.jobs.pendingBackground.pipe(Effect.map((rows) => rows.map((row) => row.id)))
+/** A minute on the test's clock, with time for what is under way to answer it. */
+const minute = Effect.gen(function* () {
+  for (let round = 0; round < 12; round++) {
+    yield* settle
+    yield* TestClock.adjust("5 seconds")
+  }
+  yield* settle
+})
+const HEARD = quoted(SessionArrivals.HEARD)
+
+// Workspace task 8akz9ekpk2a9: on 23 Dec 2026 a lead sat 24 minutes in a call to its helper while its planner's go
+// waited. Such a call moves without the flag, which is off in all of these.
+describe("a call to a subagent, with the flag off", () => {
+  for (const [name, header] of [
+    ["with a header", "[parent: done] "],
+    ["without one", ""],
+  ] as const)
+    it.effect(
+      `each lead hears its own message at once; the helper's answer ${name} wakes the sleeping lead, once`,
+      () =>
+        Effect.gen(function* () {
+          const app = yield* setup("-message_moves")
+          const release = yield* Deferred.make<void>()
+          const ids: { lead?: Session.ID; helper?: Session.ID } = {}
+          const seen = yield* team(app, {
+            build: [
+              helperCall("call_lead", { description: "lead" }),
+              () => helperCall("call_tell", { prompt: "builds are open", sessionID: ids.lead, background: true }),
+            ],
+            reviewer: [
+              helperCall("call_first", { agent: "helper", prompt: "the first part" }),
+              () => helperCall("call_second", { agent: "helper", prompt: "the second part", sessionID: ids.helper }),
+              TestLLM.text("building; the helper still works", "l3"),
+              TestLLM.text("[parent: done] all parts are in", "l4"),
+            ],
+            helper: [
+              () => TestLLM.text("one", "h1"),
+              later(release, TestLLM.text(`${header}the second part is ready`, "h2")),
+            ],
+          })
+          yield* app.sessions.prompt({ sessionID: app.session.id, text: "lead the team" })
+          yield* real(() => seen.count("helper") === 1)
+          ids.lead = yield* child(app, app.session.id)
+          ids.helper = yield* child(app, ids.lead)
+          yield* real(() => seen.count("helper") === 2)
+          expect(yield* moved(app)).toEqual([])
+
+          // The person's word to the planner moves the planner's call only.
+          yield* app.sessions.prompt({ sessionID: app.session.id, text: "mind the costs" })
+          yield* settle
+          expect(seen.count("build")).toBe(1)
+          yield* advance(() => seen.count("build") >= 2)
+          expect(seen.text("build", 1)).toContain(HEARD)
+          expect(seen.text("build", 1).indexOf("mind the costs")).toBeGreaterThan(seen.text("build", 1).indexOf(HEARD))
+          expect(seen.text("build", 1)).not.toContain("still works")
+
+          // The planner's word to its lead moves the lead's.
+          yield* advance(() => seen.count("reviewer") >= 3)
+          expect(seen.text("reviewer", 2)).toContain(HEARD)
+          expect(seen.text("reviewer", 2).indexOf("builds are open")).toBeGreaterThan(
+            seen.text("reviewer", 2).indexOf(HEARD),
+          )
+          expect((yield* app.jobs.get(ids.helper))?.status).toBe("running")
+          yield* app.sessions.wait(ids.lead)
+          expect(seen.count("reviewer")).toBe(3)
+
+          yield* Deferred.succeed(release, undefined)
+          yield* real(() => seen.count("reviewer") === 4)
+          expect(seen.text("reviewer", 3)).toContain("the second part is ready")
+          yield* app.sessions.wait(ids.lead)
+          yield* minute
+          expect(yield* answers(app, ids.lead, "the second part is ready")).toHaveLength(1)
+          expect(seen.count("reviewer")).toBe(4)
+          expect(seen.count("helper")).toBe(2)
+          // The lead's own ends reached the planner, whose call had moved: the first without a header.
+          expect(yield* answers(app, app.session.id, "the helper still works")).toHaveLength(1)
+          expect(yield* answers(app, app.session.id, "all parts are in")).toHaveLength(1)
+          expect(yield* moved(app)).toEqual([])
+        }),
+    )
+
+  const news = (id: string): PacerNews.Item => ({
+    id,
+    kind: "item",
+    task: "task-f",
+    summary: "Item 3 was denied",
+    text: "The board's news for this chat (CLIProxyPacer, not the person):\n- Item 3 was denied.",
+  })
+  for (const [name, before] of [
+    ["named during the call", false],
+    ["marked before the call began", true],
+  ] as const)
+    it.effect(`the board's news moves it: ${name}`, () =>
+      Effect.gen(function* () {
+        const its = board()
+        const app = yield* setup("-message_moves", { board: its })
+        const release = yield* Deferred.make<void>()
+        const named = Effect.suspend(() => {
+          its.items.push(news("news-1"))
+          return app.news.defer(app.session.id, true)
+        })
+        const seen = yield* team(app, {
+          build: [
+            () => {
+              // The step under way has taken what there was by now.
+              if (before) Effect.runSync(named)
+              return helperCall("call_sub")
+            },
+          ],
+          reviewer: [later(release, TestLLM.text("the plain answer", "c1"))],
+        })
+        yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate" })
+        yield* real(() => seen.count("reviewer") === 1)
+        expect(its.claims).toEqual([])
+        if (!before) yield* named
+        yield* advance(() => seen.count("build") >= 2)
+        expect(seen.text("build", 1)).toContain(HEARD)
+        expect(seen.text("build", 1).indexOf("Item 3 was denied")).toBeGreaterThan(seen.text("build", 1).indexOf(HEARD))
+        expect(its.claims).toEqual([{ working: true, news: true }])
+        expect(its.told).toEqual(["news-1"])
+
+        yield* succeeded(app, 1)
+        yield* Deferred.succeed(release, undefined)
+        yield* real(() => seen.count("build") === 3)
+        yield* succeeded(app, 2)
+        expect(yield* answers(app, app.session.id, "the plain answer")).toHaveLength(1)
+      }),
+    )
+
+  it.effect("the board's news an older server had claimed at once moves it too", () =>
+    Effect.gen(function* () {
+      const app = yield* setup("-message_moves")
+      const seen = yield* team(app, { build: [helperCall("call_sub")], reviewer: [TestLLM.hangAfter()] })
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate" })
+      yield* real(() => seen.count("reviewer") === 1)
+      yield* PacerNews.admit(app.sessions, app.session.id, [news("news-1")])
+      yield* advance(() => seen.count("build") >= 2)
+      expect(seen.text("build", 1)).toContain(HEARD)
+      expect(seen.text("build", 1)).toContain("Item 3 was denied")
+    }),
+  )
+
+  it.effect("news held back, a scheduled prompt, a silent note and a command's end move nothing", () =>
+    Effect.gen(function* () {
+      const its = board()
+      const app = yield* setup("-message_moves", { board: its })
+      const release = yield* Deferred.make<void>()
+      const seen = yield* team(app, {
+        build: [helperCall("call_sub")],
+        reviewer: [later(release, TestLLM.text("the plain answer", "c1"))],
+      })
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate" })
+      yield* real(() => seen.count("reviewer") === 1)
+
+      its.items.push(news("news-1"))
+      yield* app.news.defer(app.session.id)
+      const admit = (item: SessionInbox.Item) =>
+        app.inbox.admit({ id: SessionMessage.ID.create(), sessionID: app.session.id, item })
+      yield* admit({
+        type: "user",
+        delivery: "steer",
+        payload: SessionInbox.UserPayload.make({ text: "the hourly look", metadata: { automation: { id: "aut_1" } } }),
+      })
+      for (const metadata of [
+        { source: "subagent", childID: "ses_1", silent: true },
+        { source: "shell", shellID: "sh_1", state: "completed" },
+      ])
+        yield* admit({
+          type: "synthetic",
+          delivery: "steer",
+          payload: SessionInbox.SyntheticPayload.make({ text: `a note of ${metadata.source}`, metadata }),
+        })
+      yield* minute
+      expect(seen.count("build")).toBe(1)
+      expect(yield* moved(app)).toEqual([])
+
+      yield* Deferred.succeed(release, undefined)
+      yield* real(() => seen.count("build") === 2)
+      expect(seen.text("build", 1)).toContain("the plain answer")
+      expect(seen.text("build", 1)).not.toContain("moved to the background")
+      for (const text of ["Item 3 was denied", "the hourly look", "a note of subagent", "a note of shell"])
+        expect(seen.text("build", 1)).toContain(text)
+    }),
+  )
+
+  it.effect("the service stops right after the move: the answer arrives after its restart, once", () =>
+    Effect.gen(function* () {
+      const dir = (yield* tmpdirScoped()).path
+      const service = { database: path.join(dir, "store.sqlite"), directory: dir }
+      const first = yield* Scope.make()
+      const app = yield* setup("-message_moves", { service: { ...service, scope: first } })
+      const seen = yield* team(app, {
+        build: [helperCall("call_sub"), TestLLM.text("on the message", "p2")],
+        reviewer: [TestLLM.hangAfter(), TestLLM.text("the plain answer", "c2")],
+      })
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate" })
+      yield* real(() => seen.count("reviewer") === 1)
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "one more thing" })
+      yield* advance(() => seen.count("build") >= 2)
+      expect(seen.text("build", 1)).toContain(HEARD)
+      yield* succeeded(app, 1)
+      yield* Scope.close(first, Exit.void)
+
+      const again = yield* setup("-message_moves", { service: { ...service, scope: yield* Effect.scope } })
+      yield* again.restart.resumeSuspendedSessions
+      yield* real(() => seen.count("build") === 3)
+      expect(seen.text("build", 2)).toContain("the plain answer")
+      yield* again.sessions.wait(app.session.id)
+      yield* again.restart.resumeSuspendedSessions
+      yield* minute
+      expect(yield* answers(again, app.session.id, "the plain answer")).toHaveLength(1)
+      expect(seen.count("build")).toBe(3)
+    }),
+  )
+
+  it.effect("beside a command it moves alone, and the step waits for the command", () =>
+    Effect.gen(function* () {
+      const app = yield* setup("-message_moves")
+      const command = gated(app.dir, 0)
+      const seen = yield* team(app, {
+        build: [
+          TestLLM.toolCalls(
+            LLMEvent.toolCall({
+              id: "call_sub",
+              name: "subagent",
+              input: { agent: "reviewer", description: "review", prompt: "check it" },
+            }),
+            LLMEvent.toolCall({ id: "call_shell", name: "shell", input: { command: command.command, timeout: LIMIT } }),
+          ),
+        ],
+        reviewer: [TestLLM.hangAfter()],
+      })
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate and run" })
+      yield* advance(() => command.started() && seen.count("reviewer") === 1)
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "one more thing" })
+      yield* minute
+      expect(yield* moved(app)).toEqual([yield* child(app, app.session.id)])
+      expect(seen.count("build")).toBe(1)
+      command.release()
+      yield* real(() => seen.count("build") === 2)
+      expect(seen.text("build", 1)).toContain(HEARD)
+      expect(seen.text("build", 1)).toContain(quoted("before\nafter\n"))
+      expect(seen.text("build", 1)).toContain("one more thing")
+    }),
+  )
+})
+
 const GRACE = `${SessionArrival.GRACE} millis` as const
 
 /** Calls that wait for jobs the test ends, their watch on the test's clock with its sleeps counted. */
@@ -435,7 +774,7 @@ const waits = Effect.gen(function* () {
       run: Deferred.await(release),
     })
     const waiting = yield* app.arrivals
-      .during(chat, app.jobs.block({ id, sessionID: chat }))
+      .during(chat, "shell", app.jobs.block({ id, sessionID: chat }))
       .pipe(
         Effect.provide(flags),
         Effect.provideService(Clock.Clock, sleeps.clock),

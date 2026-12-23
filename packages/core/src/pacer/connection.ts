@@ -1274,7 +1274,7 @@ export const layer = Layer.effect(
     })
     const deliverNews = Effect.fnUntraced(function* (uuid: string, sessionID: SessionID) {
       if ((yield* models.get())?.pacer?.memory?.newsSteps === true && (yield* sessions.active).has(sessionID))
-        return yield* news.defer(sessionID)
+        return yield* news.defer(sessionID, true)
       const admit = (room: boolean) =>
         claimNews(uuid, sessionID, room).pipe(
           Effect.catchCause((cause) => Effect.logWarning("CLIProxyPacer: waking a chat with its news failed", cause)),

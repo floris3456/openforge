@@ -733,7 +733,7 @@ export const Plugin = {
                   const outcome = yield* restore(
                     Effect.raceFirst(
                       // A command inside a script is the script's to move.
-                      (context.codemode ? blocked : arrivals.during(context.sessionID, blocked)).pipe(
+                      (context.codemode ? blocked : arrivals.during(context.sessionID, "shell", blocked)).pipe(
                         Effect.map((result) => ({ type: "settled" as const, result })),
                       ),
                       Deferred.await(stopped).pipe(Effect.as({ type: "cancelled" as const })),

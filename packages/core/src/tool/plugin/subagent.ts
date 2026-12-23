@@ -34,7 +34,7 @@ const backgroundResult = (sessionID: SessionSchema.ID, moved = false, busy?: str
   output: [
     ...(moved
       ? [
-          `This call moved to the background. ${SessionArrivals.MOVED} The subagent goes on: don't start it again. Its answer to this call will reach you as a message, marked for you or not.`,
+          `This call moved to the background. ${SessionArrivals.HEARD} The subagent goes on: don't start it again. Its answer to this call will reach you as a message, marked for you or not.`,
         ]
       : []),
     ...(busy === undefined ? [] : [busy]),
@@ -131,6 +131,7 @@ export const Plugin = {
       const result = yield* arrivals
         .during(
           sessionID,
+          "subagent",
           continuity.wait(callID, jobs.block({ id: child, sessionID }), {
             childSessionID: child,
             agent: recovery.agent,

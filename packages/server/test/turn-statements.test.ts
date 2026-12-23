@@ -3,6 +3,7 @@ import path from "node:path"
 import { Worker } from "node:worker_threads"
 import { Database } from "bun:sqlite"
 import { afterAll, beforeAll, expect } from "bun:test"
+import { VideoGeneration } from "@opencode/core/video-generation"
 import { Effect, type Scope } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
@@ -140,12 +141,16 @@ const perTurn = (
         }),
       ),
     )
-    const server = yield* serveRoutes({
-      database: { path: store(tmp.path) },
-      config: { directory: tmp.path },
-      fs: { filewatcher: false },
-      models: { fetch: false },
-    })
+    const server = yield* serveRoutes(
+      {
+        database: { path: store(tmp.path) },
+        config: { directory: tmp.path },
+        fs: { filewatcher: false },
+        models: { fetch: false },
+      },
+      // It looks for running videos every 5 seconds, whatever the chats do: on a busy machine that fell into a turn.
+      [VideoGeneration.node.replace(VideoGeneration.unsupportedLayer)],
+    )
     yield* server.pluginsLoaded(tmp.path)
     yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "notes.txt"), "a note\n".repeat(500)))
     const post = (route: string, body: unknown) =>
@@ -197,13 +202,25 @@ const perTurn = (
         await Effect.runPromise(post(`/api/session/${session.data.id}/prompt`, { text }))
         await done
       })
+    // A turn's last statements can come after its end is told: the count starts and stops once the chat has settled.
+    const settled = Effect.promise(async () => {
+      const response = await server.fetch(`http://opencode.local/api/experimental/session/${session.data.id}/wait`, {
+        method: "POST",
+      })
+      expect(response.ok).toBe(true)
+    })
     // The first turn starts what a chat starts once; the next ones are counted.
     yield* turn("first")
+    yield* settled
     const { count } = yield* counter
     const turns = 3
     const before = count.statements
     for (let n = 0; n < turns; n++) yield* turn(prompt(n))
-    return (count.statements - before) / turns
+    yield* settled
+    const after = count.statements
+    // What asking whether it has settled takes itself.
+    yield* settled
+    return (after - (count.statements - after) - before) / turns
   }).pipe(Effect.scoped)
 
 it.live(

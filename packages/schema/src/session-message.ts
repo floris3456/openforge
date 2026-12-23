@@ -270,14 +270,6 @@ const CompactionUsage = {
   tokens: TokenUsage.Info.pipe(optional),
 }
 
-export interface CompactionRunning extends Schema.Schema.Type<typeof CompactionRunning> {}
-export const CompactionRunning = Schema.Struct({
-  ...CompactionBase,
-  status: Schema.tag("running"),
-  reason: Schema.Literals(["auto", "manual"]),
-  summary: Schema.String,
-}).annotate({ identifier: "Session.Message.Compaction.Running" })
-
 /** Who wrote the summary of a chat on CLIProxyPacer: CLIProxyPacer (`POST /v1/responses/compact`), or openforge. */
 export interface CompactionWriter extends Schema.Schema.Type<typeof CompactionWriter> {}
 export const CompactionWriter = Schema.Struct({
@@ -289,6 +281,48 @@ export const CompactionWriter = Schema.Struct({
   /** Why CLIProxyPacer couldn't write it, when openforge wrote it instead. */
   fallback: Schema.String.pipe(optional),
 }).annotate({ identifier: "Session.Message.Compaction.Writer" })
+
+/** The try before the one now writing, which failed: its model, and why, in a few words. */
+export interface CompactionAfter extends Schema.Schema.Type<typeof CompactionAfter> {}
+export const CompactionAfter = Schema.Struct({
+  model: Model.Ref,
+  reason: Schema.String,
+}).annotate({ identifier: "Session.Message.Compaction.After" })
+
+/**
+ * What a summary puts into the chat, in tokens, and what its model put out to write it. Not the kept recent messages,
+ * nor memory's start block, which is a message of its own.
+ */
+export interface CompactionSize extends Schema.Schema.Type<typeof CompactionSize> {}
+export const CompactionSize = Schema.Struct({
+  /** The output of the request that wrote it, thinking included, as the provider counted it. */
+  output: NonNegativeInt.pipe(optional),
+  /** The summary's own text. */
+  summary: NonNegativeInt,
+  /** What CLIProxyPacer added beside it: the line before it, the earlier user messages. */
+  added: NonNegativeInt,
+  /** Which of the two are estimates; the others are the provider's count. */
+  estimated: Schema.Array(Schema.Literals(["summary", "added"])),
+}).annotate({ identifier: "Session.Message.Compaction.Size" })
+
+export interface CompactionRunning extends Schema.Schema.Type<typeof CompactionRunning> {}
+export const CompactionRunning = Schema.Struct({
+  ...CompactionBase,
+  status: Schema.tag("running"),
+  reason: Schema.Literals(["auto", "manual"]),
+  /** The model writing it now; undefined until one is chosen. */
+  model: Model.Ref.pipe(optional),
+  /** Who writes it now, for a chat on CLIProxyPacer. */
+  writer: CompactionWriter.pipe(optional),
+  after: CompactionAfter.pipe(optional),
+  summary: Schema.String,
+}).annotate({ identifier: "Session.Message.Compaction.Running" })
+
+const CompactionTime = Schema.Struct({
+  created: DateTimeUtcFromMillis,
+  /** When it ended; undefined on one stored before openforge kept it. */
+  completed: DateTimeUtcFromMillis.pipe(optional),
+})
 
 export interface CompactionCompleted extends Schema.Schema.Type<typeof CompactionCompleted> {}
 export const CompactionCompleted = Schema.Struct({
@@ -302,7 +336,9 @@ export const CompactionCompleted = Schema.Struct({
   summary: Schema.String,
   /** Who wrote `summary`, for a chat on CLIProxyPacer; `model` is then the model that wrote it. */
   writer: CompactionWriter.pipe(optional),
+  size: CompactionSize.pipe(optional),
   ...CompactionUsage,
+  time: CompactionTime,
 }).annotate({ identifier: "Session.Message.Compaction.Completed" })
 
 export interface CompactionFailed extends Schema.Schema.Type<typeof CompactionFailed> {}
@@ -312,6 +348,7 @@ export const CompactionFailed = Schema.Struct({
   reason: Schema.Literals(["auto", "manual"]),
   error: SessionError.Error,
   ...CompactionUsage,
+  time: CompactionTime,
 }).annotate({ identifier: "Session.Message.Compaction.Failed" })
 
 export const Compaction = Schema.Union([CompactionRunning, CompactionCompleted, CompactionFailed]).pipe(

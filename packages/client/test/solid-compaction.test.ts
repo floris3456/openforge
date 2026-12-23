@@ -130,6 +130,83 @@ test.each(["started", "cancelled", "failed"])(
   },
 )
 
+// openforge (workspace task g68n6rva4atw): who writes the summary, on which model and after what, belongs to the running
+// message; each new try drops the text of the one before.
+test("a running compaction holds its writer, its model and its text, and a new try starts the text again", () => {
+  using fixture = setup()
+  const model = { providerID: "cliproxypacer", id: "claude-opus-5-6" }
+  const writing = (data: Partial<Extract<OpenCodeEvent, { type: "session.compaction.writing" }>["data"]>) =>
+    fixture.emit({ ...event, type: "session.compaction.writing", data: { sessionID, model, ...data } })
+  const delta = (text: string) => fixture.emit({ type: "session.compaction.delta", data: { sessionID, text } })
+  const shown = () => fixture.data.session.message.list(sessionID)
+
+  fixture.emit({ ...event, type: "session.compaction.started", data: { sessionID, reason: "auto" } })
+  writing({ writer: { by: "cliproxypacer" } })
+  delta("## Half")
+  expect(shown()).toMatchObject([
+    { status: "running", model, writer: { by: "cliproxypacer" }, summary: "## Half", time: { created: 10 } },
+  ])
+  writing({ writer: { by: "openforge", fallback: "it answered 501" }, after: { model, reason: "cut" } })
+  delta("## Whole")
+  expect(shown()).toMatchObject([
+    {
+      status: "running",
+      writer: { by: "openforge", fallback: "it answered 501" },
+      after: { model, reason: "cut" },
+      summary: "## Whole",
+      time: { created: 10 },
+    },
+  ])
+  const size = { output: 6, summary: 5, added: 7, estimated: ["added" as const] }
+  fixture.emit({
+    ...event,
+    created: 40,
+    type: "session.compaction.ended",
+    data: { sessionID, reason: "auto", text: "## Whole", model, writer: { by: "openforge" }, size },
+  })
+  expect(shown()).toMatchObject([
+    {
+      status: "completed",
+      summary: "## Whole",
+      writer: { by: "openforge" },
+      size,
+      after: undefined,
+      time: { created: 10, completed: 40 },
+    },
+  ])
+})
+
+test("the text streamed so far outlives a new read of the chat, with what came meanwhile", async () => {
+  const page = Promise.withResolvers<Response>()
+  using fixture = setup(async (request) =>
+    new URL(request.url).pathname.endsWith("/message") ? page.promise : undefined,
+  )
+  fixture.emit({ ...event, type: "session.compaction.started", data: { sessionID, reason: "auto" } })
+  fixture.emit({ type: "session.compaction.delta", data: { sessionID, text: "One, " } })
+  const reading = fixture.data.session.message.sync(sessionID)
+  fixture.emit({ type: "session.compaction.delta", data: { sessionID, text: "two" } })
+  page.resolve(
+    Response.json({
+      data: [
+        {
+          id: "msg_compact",
+          type: "compaction",
+          status: "running",
+          reason: "auto",
+          summary: "",
+          time: { created: 10 },
+        },
+      ],
+      cursor: {},
+    }),
+  )
+  await reading
+  fixture.emit({ type: "session.compaction.delta", data: { sessionID, text: ", three" } })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: "msg_compact", status: "running", summary: "One, two, three" },
+  ])
+})
+
 // openforge (workspace task g68n6rva4atw): a chat is read again whenever it is opened or its connection comes back. What
 // that read says of a compaction is older than an event that came while it ran.
 test.each(["started", "started and ended", "ended"] as const)(

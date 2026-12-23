@@ -959,6 +959,23 @@ export function createData(config: CreateDataInput) {
     )
   }
 
+  // openforge: the compaction events that came while a chat's messages were being read. The read can be older than they
+  // are, and it never holds the text streamed so far, which only events bring.
+  type CompactionEvent = Extract<OpenCodeEvent, { type: `session.compaction.${string}` }>
+  const compactionsWhileReading = new Map<string, CompactionEvent[]>()
+
+  /** Applies them again, over the messages read. `text` is what a running summary had when the read began. */
+  function replayCompactions(sessionID: string, text: string | undefined, events: CompactionEvent[]) {
+    const running = () => message.compaction(store.session.message[sessionID] ?? []) !== undefined
+    if (text)
+      message.update(sessionID, (draft) => {
+        const current = message.compaction(draft)
+        if (current?.status === "running") current.summary = text
+      })
+    // Without a running one, the read already holds its end.
+    for (const event of events) if (event.type === "session.compaction.started" || running()) handleEvent(event)
+  }
+
   function handleEvent(event: OpenCodeEvent) {
     switch (event.type) {
       case "service.pausing":
@@ -1592,6 +1609,17 @@ export function createData(config: CreateDataInput) {
           for (const item of draft.splice(position)) index.delete(item.id)
         })
         return
+      case "session.compaction.writing":
+        if (!store.session.message[event.data.sessionID]) return
+        message.update(event.data.sessionID, (draft) => {
+          const current = message.compaction(draft)
+          if (current?.status !== "running") return
+          current.model = event.data.model
+          current.writer = event.data.writer
+          current.after = event.data.after
+          current.summary = ""
+        })
+        return
       case "session.compaction.delta":
         if (!store.session.message[event.data.sessionID]) return
         message.update(event.data.sessionID, (draft) => {
@@ -1611,8 +1639,11 @@ export function createData(config: CreateDataInput) {
               native: event.data.native,
               summary: event.data.text,
               writer: event.data.writer,
+              size: event.data.size,
               cost: event.data.cost,
               tokens: event.data.tokens,
+              after: undefined,
+              time: { ...current.time, completed: event.created },
             })
             return
           }
@@ -1625,6 +1656,7 @@ export function createData(config: CreateDataInput) {
             native: event.data.native,
             summary: event.data.text,
             writer: event.data.writer,
+            size: event.data.size,
             cost: event.data.cost,
             tokens: event.data.tokens,
             time: { created: event.created },
@@ -1645,7 +1677,10 @@ export function createData(config: CreateDataInput) {
             metadata: current?.type === "compaction" ? current.metadata : event.metadata,
             cost: event.data.cost,
             tokens: event.data.tokens,
-            time: current?.type === "compaction" ? current.time : { created: event.created },
+            time:
+              current?.type === "compaction"
+                ? { ...current.time, completed: event.created }
+                : { created: event.created },
           }
           if (current?.type === "compaction") {
             draft[position] = failed
@@ -2320,6 +2355,10 @@ export function createData(config: CreateDataInput) {
         sync(sessionID: string) {
           return sync.run(`session.message:${sessionID}`, async () => {
             const started = deletionEpoch
+            const compactions: CompactionEvent[] = []
+            compactionsWhileReading.set(sessionID, compactions)
+            const summarizing = message.compaction(store.session.message[sessionID] ?? [])
+            const summary = summarizing?.status === "running" ? summarizing.summary : undefined
             // The loaded messages that are where the server has them, oldest first. An input's row sits where it was
             // admitted until its delivery moves it, so it is not history.
             const history = () => {
@@ -2390,6 +2429,8 @@ export function createData(config: CreateDataInput) {
               stranded.delete(sessionID)
               messageIndex.set(sessionID, new Map(messages.map((message, index) => [message.id, index])))
               setStore("session", "message", sessionID, reconcile(messages))
+              compactionsWhileReading.delete(sessionID)
+              replayCompactions(sessionID, summary, compactions)
               // Kept pages keep the cursor to the page before them.
               if (!kept) setStore("session", "messageCursor", sessionID, pages.at(-1)?.cursor.next ?? undefined)
             })
@@ -2838,6 +2879,14 @@ export function createData(config: CreateDataInput) {
 
   onCleanup(
     config.event.listen(({ details }) => {
+      if (
+        details.type === "session.compaction.started" ||
+        details.type === "session.compaction.writing" ||
+        details.type === "session.compaction.delta" ||
+        details.type === "session.compaction.ended" ||
+        details.type === "session.compaction.failed"
+      )
+        compactionsWhileReading.get(details.data.sessionID)?.push(details)
       handleEvent(details)
     }),
   )

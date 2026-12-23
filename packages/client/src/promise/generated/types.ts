@@ -147,6 +147,13 @@ export type SessionMessageCompactionWriter = {
   fallback?: string
 }
 
+export type SessionMessageCompactionSize = {
+  output?: number
+  summary: number
+  added: number
+  estimated: Array<"summary" | "added">
+}
+
 export type SessionInterruptResponse = { interrupted: boolean }
 
 export type FormID = string
@@ -685,16 +692,6 @@ export type SessionMessageSystem = {
   description?: string
 }
 
-export type SessionMessageCompactionRunning = {
-  type: "compaction"
-  id: SessionMessageID
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number }
-  status: "running"
-  reason: "auto" | "manual"
-  summary: string
-}
-
 export type PacerNotice = {
   requestID: string
   sessionID: SessionID
@@ -828,7 +825,7 @@ export type SessionMessageCompactionFailed = {
   type: "compaction"
   id: SessionMessageID
   metadata?: { [x: string]: JsonValue }
-  time: { created: number }
+  time: { created: number; completed?: number }
   status: "failed"
   reason: "auto" | "manual"
   error: SessionStructuredError
@@ -1452,17 +1449,20 @@ export type SessionMessageModelSelected = {
   previous?: ModelRef
 }
 
+export type SessionMessageCompactionAfter = { model: ModelRef; reason: string }
+
 export type SessionMessageCompactionCompleted = {
   type: "compaction"
   id: SessionMessageID
   metadata?: { [x: string]: JsonValue }
-  time: { created: number }
+  time: { created: number; completed?: number }
   status: "completed"
   reason: "auto" | "manual"
   model?: ModelRef
   native?: SessionMessageNative
   summary: string
   writer?: SessionMessageCompactionWriter
+  size?: SessionMessageCompactionSize
   cost?: MoneyUSD
   tokens?: TokenUsageInfo
 }
@@ -2103,6 +2103,7 @@ export type SessionCompactionEnded = {
     native?: SessionMessageNative1
     text: string
     writer?: SessionMessageCompactionWriter
+    size?: SessionMessageCompactionSize
     cost?: MoneyUSD
     tokens?: TokenUsageInfo
   }
@@ -3038,10 +3039,33 @@ export type SessionInboxCompaction = {
   delivery: SessionInboxDelivery
 }
 
-export type SessionMessageCompaction =
-  | SessionMessageCompactionRunning
-  | SessionMessageCompactionCompleted
-  | SessionMessageCompactionFailed
+export type SessionMessageCompactionRunning = {
+  type: "compaction"
+  id: SessionMessageID
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number }
+  status: "running"
+  reason: "auto" | "manual"
+  model?: ModelRef
+  writer?: SessionMessageCompactionWriter
+  after?: SessionMessageCompactionAfter
+  summary: string
+}
+
+export type SessionCompactionWriting = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.compaction.writing"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    model?: ModelRef
+    writer?: SessionMessageCompactionWriter
+    after?: SessionMessageCompactionAfter
+  }
+}
 
 export type SessionStatsInfo = {
   range: { from: number; to: number }
@@ -3510,6 +3534,11 @@ export type PacerReview = {
 
 export type PushInfo = { settings: PushSettings; devices: Array<PushDevice>; sessions: { [x: string]: PushBell } }
 
+export type SessionMessageCompaction =
+  | SessionMessageCompactionRunning
+  | SessionMessageCompactionCompleted
+  | SessionMessageCompactionFailed
+
 export type AgentInfo = {
   id: AgentID
   name: string
@@ -3719,6 +3748,7 @@ export type SessionEventDurable =
   | SessionToolFailed
   | SessionRetryScheduled
   | SessionCompactionStarted
+  | SessionCompactionWriting
   | SessionCompactionEnded
   | SessionCompactionFailed
   | SessionRevertStaged
@@ -3784,6 +3814,7 @@ export type V2Event =
   | SessionToolFailed
   | SessionRetryScheduled
   | SessionCompactionStarted
+  | SessionCompactionWriting
   | SessionCompactionDelta
   | SessionCompactionEnded
   | SessionCompactionFailed
@@ -5430,6 +5461,7 @@ export type EventSubscribeInput = {
         | "session.tool.failed"
         | "session.retry.scheduled"
         | "session.compaction.started"
+        | "session.compaction.writing"
         | "session.compaction.delta"
         | "session.compaction.ended"
         | "session.compaction.failed"

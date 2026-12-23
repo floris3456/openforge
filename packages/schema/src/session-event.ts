@@ -657,6 +657,22 @@ export namespace Compaction {
   })
   export type Started = typeof Started.Type
 
+  /**
+   * openforge: a model starts to write the summary, before its request goes out: the first, and each one after a try
+   * that failed. The text so far is void. Stored, so that a screen opened midway says it too.
+   */
+  export const Writing = Event.durable({
+    type: "session.compaction.writing",
+    ...options,
+    schema: {
+      ...Base,
+      model: SessionMessage.CompactionRunning.fields.model,
+      writer: SessionMessage.CompactionRunning.fields.writer,
+      after: SessionMessage.CompactionRunning.fields.after,
+    },
+  })
+  export type Writing = typeof Writing.Type
+
   export const Delta = Event.ephemeral({
     type: "session.compaction.delta",
     schema: {
@@ -676,6 +692,7 @@ export namespace Compaction {
       native: SessionMessage.CompactionCompleted.fields.native,
       text: Schema.String,
       writer: SessionMessage.CompactionCompleted.fields.writer,
+      size: SessionMessage.CompactionCompleted.fields.size,
       // Repeats the internal `session.usage.recorded` figures: that event never reaches clients, and it
       // stays the accounting source for session totals and stats.
       cost: SessionMessage.CompactionCompleted.fields.cost,
@@ -762,6 +779,7 @@ export const Definitions = Event.inventory(
   Tool.Failed,
   RetryScheduled,
   Compaction.Started,
+  Compaction.Writing,
   Compaction.Delta,
   Compaction.Ended,
   Compaction.Failed,

@@ -1,6 +1,7 @@
 import type { SessionMessageCompaction } from "@opencode/client/promise"
 import { Card } from "@opencode/ui/card"
 import { useI18n } from "@opencode/ui/context/i18n"
+import { EarlierMessages } from "@opencode/util/earlier-messages"
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js"
 import { BasicTool } from "../components/basic-tool"
 import { LinkedText } from "../components/linked-text"
@@ -13,6 +14,7 @@ import {
   type CompactionEntranceEffect,
   type CompactionEntranceEvent,
 } from "../message/compaction-entrance-machine"
+import { EarlierMessageLists } from "../message/earlier-messages"
 import { PacedMarkdown } from "../message/message-content"
 import { Separator } from "./separator"
 
@@ -33,7 +35,13 @@ export function CompactionQueued() {
  */
 export function CompactionMessage(props: { message: SessionMessageCompaction; error: string }) {
   const i18n = useI18n()
-  const summary = () => (props.message.status === "failed" ? "" : props.message.summary)
+
+  // The earlier messages CLIProxyPacer keeps after its summary show as lists below it (spec checkpoint, section 5).
+  const earlier = createMemo(() =>
+    props.message.status === "completed" ? EarlierMessages.split(props.message.summary) : undefined,
+  )
+
+  const summary = () => (props.message.status === "failed" ? "" : (earlier()?.summary ?? props.message.summary))
 
   const error = () => {
     if (props.message.status !== "failed") return ""
@@ -86,6 +94,7 @@ export function CompactionMessage(props: { message: SessionMessageCompaction; er
           created={props.message.time.created}
           running={props.message.status === "running"}
           summary={summary()}
+          earlier={earlier()}
           usage={usage()}
         />
       }
@@ -103,6 +112,7 @@ export function CompactionMessage(props: { message: SessionMessageCompaction; er
             </div>
           </div>
         </Show>
+        <EarlierMessageLists earlier={earlier()} />
         <Show when={props.message.status === "running"}>
           <div role="status">
             <BasicTool
@@ -131,7 +141,14 @@ export function CompactionMessage(props: { message: SessionMessageCompaction; er
  * An automatic compaction, drawn as one divider that reads Compacting, then Compacted. Its height never changes, and
  * clicking it opens the summary.
  */
-function QuietCompaction(props: { id: string; created: number; running: boolean; summary: string; usage: string }) {
+function QuietCompaction(props: {
+  id: string
+  created: number
+  running: boolean
+  summary: string
+  earlier: ReturnType<typeof EarlierMessages.split>
+  usage: string
+}) {
   const i18n = useI18n()
   const [open, setOpen] = createSignal(false)
   // A new one waits out the grace before showing Compacting; one that ends inside it, as a precomputed summary does,
@@ -212,6 +229,7 @@ function QuietCompaction(props: { id: string; created: number; running: boolean;
               <PacedMarkdown text={props.summary} cacheKey={props.id} streaming={false} />
             </div>
           </div>
+          <EarlierMessageLists earlier={props.earlier} />
           <Show when={props.usage}>
             <div class="mt-2 text-[13px] leading-text-compact text-v2-text-text-faint tabular-nums">{props.usage}</div>
           </Show>

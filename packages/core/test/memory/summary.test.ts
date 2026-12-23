@@ -32,12 +32,16 @@ describe("MemorySummary.parts", () => {
     expect(parts("The user asked for a plan.\n\nIt was made.")).toEqual(["The user asked for a plan.\n\nIt was made."])
   })
 
-  test("without the person's earlier messages that CLIProxyPacer keeps after it, and the blank line before them", () => {
+  test("without the earlier messages that CLIProxyPacer keeps after it, the person's and those of others", () => {
     const earlier =
       "\n\n<earlier-user-messages>\n1. Plan a dark mode.\n## Not a heading of the summary\n</earlier-user-messages>"
     expect(parts(`## Goal\nDark mode.${earlier}`)).toEqual(["## Goal\nDark mode."])
     expect(parts(`Summary.${earlier}`)).toEqual(["Summary."])
     expect(parts(earlier)).toEqual([])
+    const others =
+      '\n\n<earlier-agent-messages>\nSent by others:\n<message n="1" from="agent">## Task\nDraw a map.</message>\n</earlier-agent-messages>'
+    expect(parts(`## Goal\nDark mode.${earlier}${others}`)).toEqual(["## Goal\nDark mode."])
+    expect(parts(`## Goal\nDark mode.${others}`)).toEqual(["## Goal\nDark mode."])
   })
 
   test("a part longer than 2,000 is cut at its blank lines, its paragraphs packed in order", () => {

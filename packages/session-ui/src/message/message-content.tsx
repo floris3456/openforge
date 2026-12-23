@@ -33,6 +33,7 @@ import type { TurnSources } from "../sources/sources"
 import { ImagePreview } from "@opencode/ui/image-preview"
 import { getFilename } from "@opencode/util/path"
 import { EarlierMessages } from "@opencode/util/earlier-messages"
+import { EarlierMessageLists } from "./earlier-messages"
 import { AttachmentCard } from "./attachment-card"
 import { UserMessageQuotes } from "./user-message-quotes"
 import { TimelineSeparator } from "../components/timeline-separator"
@@ -606,11 +607,7 @@ export function CurrentUserMessageDisplay(props: {
               </Tooltip>
             </div>
           </Show>
-          <div
-            data-slot="user-message-text"
-            dir="auto"
-            onCopy={copySessionReferences}
-          >
+          <div data-slot="user-message-text" dir="auto" onCopy={copySessionReferences}>
             <Show when={props.fold} fallback={renderBody()}>
               <UserMessageFold
                 id={`${props.message.id}-text`}
@@ -862,7 +859,7 @@ function CompactionDivider(props: { label: string }) {
 export function SessionCompactionMessage(props: { message: SessionMessageCompaction; error: string }) {
   const i18n = useI18n()
 
-  // CLIProxyPacer's list of the person's earlier messages shows as a list below the summary (spec checkpoint, section 5).
+  // The earlier messages CLIProxyPacer keeps after its summary show as lists below it (spec checkpoint, section 5).
   const earlier = createMemo(() =>
     props.message.status === "completed" ? EarlierMessages.split(props.message.summary) : undefined,
   )
@@ -920,7 +917,7 @@ export function SessionCompactionMessage(props: { message: SessionMessageCompact
           created={props.message.time.created}
           running={props.message.status === "running"}
           summary={summary()}
-          earlier={earlier()?.entries ?? []}
+          earlier={earlier()}
           usage={usage()}
         />
       }
@@ -938,7 +935,7 @@ export function SessionCompactionMessage(props: { message: SessionMessageCompact
             </div>
           </div>
         </Show>
-        <EarlierMessageList entries={earlier()?.entries ?? []} />
+        <EarlierMessageLists earlier={earlier()} />
         <Show when={props.message.status === "running"}>
           <div role="status" class="py-2">
             <BasicTool
@@ -974,7 +971,7 @@ function QuietCompaction(props: {
   created: number
   running: boolean
   summary: string
-  earlier: ReadonlyArray<EarlierMessages.Entry>
+  earlier: ReturnType<typeof EarlierMessages.split>
   usage: string
 }) {
   const i18n = useI18n()
@@ -1054,51 +1051,13 @@ function QuietCompaction(props: {
               <PacedMarkdown text={props.summary} cacheKey={props.id} streaming={false} />
             </div>
           </div>
-          <EarlierMessageList entries={props.earlier} />
+          <EarlierMessageLists earlier={props.earlier} />
           <Show when={props.usage}>
             <div class="mt-2 text-[13px] leading-text-compact text-v2-text-text-faint tabular-nums">{props.usage}</div>
           </Show>
         </div>
       </Show>
     </div>
-  )
-}
-
-/** "Your earlier messages": one line per message, `n. text`, and per gap, `n–m: see the summary`. */
-function EarlierMessageList(props: { entries: ReadonlyArray<EarlierMessages.Entry> }) {
-  const i18n = useI18n()
-
-  return (
-    <Show when={props.entries.length > 0}>
-      <div data-slot="session-compaction-earlier" class="mt-3 text-[13px] leading-text-compact">
-        <div class="text-v2-text-text-base">{i18n.t("ui.messagePart.compaction.earlier")}</div>
-        <ol class="mt-1 flex flex-col gap-1">
-          <For each={props.entries}>
-            {(entry) => (
-              <li class="flex gap-2">
-                <span class="shrink-0 tabular-nums text-v2-text-text-faint">
-                  {entry.type === "message"
-                    ? i18n.t("ui.messagePart.compaction.earlier.message", { n: entry.n })
-                    : i18n.t(
-                        entry.from === entry.to
-                          ? "ui.messagePart.compaction.earlier.gapOne"
-                          : "ui.messagePart.compaction.earlier.gap",
-                        { from: entry.from, to: entry.to },
-                      )}
-                </span>
-                <span
-                  class={
-                    entry.type === "message" ? "min-w-0 break-words text-v2-text-text-base" : "text-v2-text-text-faint"
-                  }
-                >
-                  {entry.type === "message" ? entry.text : i18n.t("ui.messagePart.compaction.earlier.gapText")}
-                </span>
-              </li>
-            )}
-          </For>
-        </ol>
-      </div>
-    </Show>
   )
 }
 

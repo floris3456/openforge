@@ -2682,6 +2682,8 @@ describe("SessionRunnerLLM", () => {
       _tag: "Session.AgentNotFoundError",
       sessionID,
       agent: "explore",
+      message:
+        'Agent not found: "explore". Choose another agent for this chat, or bring back the file that defines this one. Then send a message to go on.',
     })
     expect(s.requests).toHaveLength(0)
   })

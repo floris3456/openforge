@@ -295,6 +295,45 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     ),
   )
 
+  /**
+   * openforge: takes the silence off those of `ids` still waiting silently, before the chat is woken for them: from then
+   * on each starts a turn as any message does, also after a restart (`plan`). `metadata` goes on them with it. Gives
+   * whether there was one. A note keeps its ID and goes behind what waits already.
+   */
+  const rouse = Effect.fn("SessionInbox.rouse")(function* (
+    sessionID: SessionSchema.ID,
+    ids: ReadonlyArray<SessionMessage.ID>,
+    metadata: Readonly<Record<string, Schema.Json>>,
+  ) {
+    return yield* serialized(
+      sessionID,
+      Effect.gen(function* () {
+        const events = (yield* list(db, sessionID)).flatMap((item) => {
+          if (item.type !== "synthetic" || item.payload.metadata?.silent !== true || !ids.includes(item.id)) return []
+          const { silent: _, ...rest } = item.payload.metadata
+          return [
+            [SessionEvent.InboxCancelled, { sessionID, inboxID: item.id }] as const,
+            [
+              SessionEvent.InboxEnqueued,
+              {
+                sessionID,
+                inboxID: item.id,
+                item: {
+                  type: item.type,
+                  payload: SyntheticPayload.make({ ...item.payload, metadata: { ...rest, ...metadata } }),
+                  delivery: item.delivery,
+                },
+              },
+            ] as const,
+          ]
+        })
+        if (!Array.isReadonlyArrayNonEmpty(events)) return false
+        yield* bus.publishAll(events)
+        return true
+      }),
+    )
+  })
+
   const steer = Effect.fn("SessionInbox.steer")((input: PendingRef) =>
     publishMutation(
       input,
@@ -342,6 +381,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     admit,
     admitCompaction,
     cancel,
+    rouse,
     steer,
     queue,
   }

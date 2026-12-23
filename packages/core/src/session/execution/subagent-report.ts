@@ -51,6 +51,7 @@ export type Inbox = {
     readonly sessionID: SessionSchema.ID
     readonly item: SessionInbox.Item
   }) => Effect.Effect<unknown, SessionInbox.LifecycleConflict>
+  readonly rouse: SessionInbox.Interface["rouse"]
 }
 
 type PostCommit =
@@ -65,8 +66,6 @@ type PostCommit =
 
 export const make = (deps: Deps) => {
   const periods = new Map<SessionSchema.ID, Period>()
-  // openforge: the unread notes a chat was last woken for, so that no note wakes it twice.
-  const woken = new Map<SessionSchema.ID, ReadonlyArray<SessionMessage.ID>>()
 
   const started = (sessionID: SessionSchema.ID, period: Period) => {
     periods.set(sessionID, period)
@@ -108,22 +107,18 @@ export const make = (deps: Deps) => {
   })
 
   /** The notes the chat waits for and hasn't read, none of which has woken it. */
-  const untold = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-    const before = woken.get(sessionID)
-    const notes = deps.owed ? yield* deps.owed.unread(sessionID) : []
-    if (notes.length === 0) woken.delete(sessionID)
-    return notes.filter((id) => !before?.includes(id))
-  })
+  const untold = (sessionID: SessionSchema.ID) => deps.owed?.unread(sessionID) ?? Effect.succeed([])
 
   /**
    * Wakes the chat for a note it waits for, if it would sleep on it: the note came during its last step, or while
-   * another subagent ran that then ended without a word for it.
+   * another subagent ran that then ended without a word for it. That they start a turn is written on the notes first
+   * (`SessionInbox.rouse`): the runner takes no silent one for a reason to, and no note wakes a chat twice.
    */
   const wakeUntold = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
     const notes = yield* untold(sessionID)
     if (notes.length === 0 || !(yield* asleep(sessionID))) return
-    woken.set(sessionID, [...(woken.get(sessionID) ?? []), ...notes])
-    yield* deps.wake(sessionID)
+    // As the report of an end without a header that woke the chat at once reads (`SubagentCompletion.deliver`).
+    if (yield* deps.inbox.rouse(sessionID, notes, { state: "completed", reply: "none" })) yield* deps.wake(sessionID)
   })
 
   const deliverReport = Effect.fnUntraced(function* (settled: Job.SubagentOutboxReport, awaited: boolean) {

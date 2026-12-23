@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { writeSync } from "node:fs"
-import { chmod, mkdir, readdir, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, rename, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Attention } from "@opencode/schema/attention"
 import { SessionID } from "@opencode/schema/session-id"
@@ -552,7 +552,9 @@ describe("following", () => {
     await Bun.sleep(400)
     expect(looked.count).toBe(1)
     looked.next = Promise.withResolvers()
-    await writeFile(registration, "{}")
+    // Moved in whole, one change: written in place, it is made and then filled, and a slow disk shows both.
+    await writeFile(path.join(dir.path, "written"), "{}")
+    await rename(path.join(dir.path, "written"), registration)
     await looked.next.promise
     expect(looked.count).toBe(2)
     stop.abort()

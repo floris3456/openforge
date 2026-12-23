@@ -27,7 +27,7 @@ if (mode === "record-start") {
 // registration ensure had already answered with, when a busy machine's slow start had ensure start a second one.
 // Both registering at once also crossed over: one published the other's registration, the other then crashed, and
 // ensure waited for the first, which nothing named.
-if ((mode === "compatible" || mode === "environment") && !(await place())) process.exit(0)
+if (["compatible", "delayed-compatible", "environment"].includes(mode) && !(await place())) process.exit(0)
 if (mode === "environment") {
   await writeFile(registration + ".environment", process.env.OPENCODE_SERVICE_ENV_TEST ?? "")
   await writeFile(registration + ".handoff", process.env.OPENCODE_PTY_HANDOFF ?? "null")

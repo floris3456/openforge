@@ -7594,8 +7594,8 @@ describe("SessionRunnerLLM", () => {
     cache: { read: Money.USDPerMillionTokens.make(1_000), write: Money.USDPerMillionTokens.make(10_000) },
   }
   const promptCost = expect.closeTo(1.906, 9)
-  const cutOff = (id: string) => [
-    LLMEvent.stepStart({ index: 0, usage: promptUsage }),
+  const cutOff = (id: string, usage: Parameters<typeof LLMEvent.stepStart>[0]["usage"] = promptUsage) => [
+    LLMEvent.stepStart({ index: 0, usage }),
     LLMEvent.textStart({ id }),
     LLMEvent.textDelta({ id, text: "Partial" }),
   ]
@@ -7630,6 +7630,24 @@ describe("SessionRunnerLLM", () => {
       cost: expect.closeTo(2.006, 9),
       tokens: { ...promptTokens, input: 102 },
     })
+  })
+
+  scenario("counts a failed step's cache writes kept for an hour at their own price", function* (s) {
+    s.cost = [{ ...promptPrice, cache: { ...promptPrice.cache, write1h: Money.USDPerMillionTokens.make(20_000) } }]
+    yield* s.admit("Fail after an hour's cache write")
+    yield* s.llm.push(
+      TestLLM.failAfter(
+        providerRejected({ message: "Rejected midway" }),
+        ...cutOff("hour-before-failure", { ...promptUsage, cacheWrite1hInputTokens: 60 }),
+      ),
+    )
+    yield* s.resume.pipe(Effect.exit)
+
+    // Of the 100 written, 60 cost twice as much: 0.6 above the 1.906 of the same step without the split.
+    expect(yield* s.context).toMatchObject([
+      { type: "user" },
+      { type: "assistant", finish: "error", cost: expect.closeTo(2.506, 9), tokens: promptTokens },
+    ])
   })
 
   scenario("records what a step used before it was stopped", function* (s) {

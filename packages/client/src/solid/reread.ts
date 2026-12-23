@@ -175,11 +175,16 @@ function holds(event: PartEvent, held: Held) {
   return /\.(delta|ended)$/.test(event.type) && held.whole.has(key)
 }
 
+/** Whether the summary's text begins with `event`: what came before is an earlier try's, or an earlier compaction's. */
+const beginsText = (event: SessionEvent) =>
+  event.type === "session.compaction.started" || event.type === "session.compaction.writing"
+
 /**
  * What an event that comes after the read may still do: all; all but change the messages, which hold it; the same, and
- * its input's row goes, since a revert the read holds took it back; or nothing.
+ * its input's row goes, since a revert the read holds took it back, or the running summary's text starts again; or
+ * nothing.
  */
-export function late(event: SessionEvent, held: Held): "all" | "no messages" | "taken back" | "nothing" {
+export function late(event: SessionEvent, held: Held): "all" | "no messages" | "taken back" | "text again" | "nothing" {
   if (ofPart(event) && holds(event, held)) return "nothing"
   const seq = seqOf(event)
   if (seq === undefined || held.seq === undefined || seq > held.seq) return "all"
@@ -187,6 +192,7 @@ export function late(event: SessionEvent, held: Held): "all" | "no messages" | "
   if (event.type === "session.inbox.enqueued") return held.messages.has(event.data.inboxID) ? "no messages" : "all"
   if (event.type === "session.inbox.delivered")
     return held.messages.has(event.data.inboxID) ? "no messages" : "taken back"
+  if (beginsText(event)) return "text again"
   return changes(event) === "neither" ? "all" : "no messages"
 }
 
@@ -208,6 +214,8 @@ export function replay(input: {
   readonly edit: (change: (messages: SessionMessageInfo[]) => void) => void
   /** Takes the messages from this one on away, and nothing else: what waits by now was sent after the revert. */
   readonly revert: (to: string) => void
+  /** Empties the running summary's text, and nothing else: who writes it, and since when, the messages say. */
+  readonly textAgain: () => void
   readonly apply: (event: SessionEvent) => void
 }): { readonly began: readonly SessionMessageInfo[]; readonly held: Held } {
   const read = new Set(input.messages().map((message) => message.id))
@@ -249,7 +257,11 @@ export function replay(input: {
     const row = input.shown(messageID)
     if (row && !began.includes(row)) began.push(row)
   }
+  // Until its own start, what the events say of a compaction is an earlier one's.
+  const running = input.messages().find((message) => message.type === "compaction" && message.status === "running")?.id
+  let started = !input.events.some((event) => event.type === "session.compaction.started" && added(event) === running)
   const compacting = () =>
+    started &&
     !began.some((message) => message.type === "compaction") &&
     input.messages().some((message) => message.type === "compaction" && message.status === "running")
 
@@ -269,14 +281,24 @@ export function replay(input: {
       if (!read.has(id)) {
         if (!inRead) begin(id)
       } else if (event.type === "session.step.started" && !inRead) input.apply(event)
+      if (id === running) started = true
       continue
     }
-    if (event.type.startsWith("session.compaction.")) {
-      // Said anew by each try, it also makes the text before it void.
+    if (event.type === "session.compaction.delta" || event.type === "session.compaction.writing") {
+      if (!compacting()) continue
+      if (inRead) input.textAgain()
+      else input.apply(event)
+      continue
+    }
+    if (event.type === "session.compaction.ended" || event.type === "session.compaction.failed") {
+      if (inRead || endedAt(event.created)) {
+        // The running one is a later one: the text so far wasn't its own.
+        if (compacting()) input.textAgain()
+        continue
+      }
       if (compacting()) input.apply(event)
       // The end of one whose start this client never got.
-      else if (!inRead && event.type !== "session.compaction.delta" && !endedAt(event.created))
-        begin(SessionMessage.ID.fromEvent(event.id))
+      else begin(SessionMessage.ID.fromEvent(event.id))
       continue
     }
     if (inRead) continue

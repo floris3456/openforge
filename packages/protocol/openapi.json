@@ -21514,7 +21514,7 @@
             }
           }
         },
-        "description": "`on`, until when, what it may change and what stays the owner's, and the changes its key's chats made as admin. Relayed to CLIProxyPacer's `/pacer/v1/admin` with the install's client key and the project, role and chat the call comes from. A chat holds admin only where the owner turned it on (a project's settings for a role or one of its chats, or a client key), for a day, a week or until he turns it off; no client can give it. Admin itself, money, sign-ins, deleting, Your verdict is final and secret hiding stay his. Every change needs a reason and is logged for him with Undo. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "`on`, until when, what it may change and what stays the owner's, and the changes its key's chats made as admin. Relayed to CLIProxyPacer's `/pacer/v1/admin` with the install's client key and the project, role and chat the call comes from. A chat holds admin only where the owner turned it on (a project's settings for a role or one of its chats, or a client key), for a day, a week or until he turns it off; no client can give it. Admin itself, money, sign-ins, deleting, Your verdict is final and secret hiding stay his. Every change needs a reason and is logged for him with Undo. Only the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, while that command runs, and the service takes the chat from it; the server's password alone doesn't. Experimental: may change without compatibility guarantees.",
         "summary": "Whether this chat holds admin"
       }
     },
@@ -21582,7 +21582,7 @@
             }
           }
         },
-        "description": "Owner-only settings changed, the server's without `key` or `project`; every name is checked before anything is written. Relayed to CLIProxyPacer's `/pacer/v1/admin` with the install's client key and the project, role and chat the call comes from. A chat holds admin only where the owner turned it on (a project's settings for a role or one of its chats, or a client key), for a day, a week or until he turns it off; no client can give it. Admin itself, money, sign-ins, deleting, Your verdict is final and secret hiding stay his. Every change needs a reason and is logged for him with Undo. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "Owner-only settings changed, the server's without `key` or `project`; every name is checked before anything is written. Relayed to CLIProxyPacer's `/pacer/v1/admin` with the install's client key and the project, role and chat the call comes from. A chat holds admin only where the owner turned it on (a project's settings for a role or one of its chats, or a client key), for a day, a week or until he turns it off; no client can give it. Admin itself, money, sign-ins, deleting, Your verdict is final and secret hiding stay his. Every change needs a reason and is logged for him with Undo. Only the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, while that command runs, and the service takes the chat from it; the server's password alone doesn't. Experimental: may change without compatibility guarantees.",
         "summary": "Change the owner's settings as admin",
         "requestBody": {
           "content": {
@@ -36251,7 +36251,7 @@
       "Session.ID_1": {
         "type": "string",
         "pattern": "^ses",
-        "description": "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+        "description": "The chat that asks (its `OPENCODE_SESSION_ID`): the service names its project to CLIProxyPacer as where the call comes from, and passes this field on no further. A chat command's token names its chat by itself: with it, another chat here is refused."
       },
       "Session.Inbox.Compaction": {
         "type": "object",

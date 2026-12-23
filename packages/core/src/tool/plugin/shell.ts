@@ -293,7 +293,7 @@ const finished = Effect.fnUntraced(function* (
   const completed = result.info.time.completed ?? (yield* Clock.currentTimeMillis)
   const sandboxNote = ShellResult.sandboxNote(result)
   return {
-    ...ShellResult.output(result),
+    ...PacerInspect.hide(ShellResult.output(result)),
     status: "completed" as const,
     wallTimeSeconds: wallTimeSeconds(result.info.time, completed),
     ...(result.capture.truncated ? { outputPath: ShellResult.file(result.info, machine) } : {}),
@@ -529,6 +529,18 @@ export const Plugin = {
       Stream.runForEach(() => ctx.tool.reload()),
       Effect.forkScoped({ startImmediately: true }),
     )
+    // openforge: whatever tool reads a command's token (`env`, a saved output, `/proc`), no result shows it.
+    yield* ctx.tool.hook("execute.after", (event) =>
+      Effect.sync(() => {
+        if (event.status === "completed") event.result = PacerInspect.hide(event.result)
+        else if (PacerInspect.hide(event.error.message) !== event.error.message)
+          event.error = new ToolFailure({
+            message: PacerInspect.hide(event.error.message),
+            error: event.error.error,
+            metadata: event.error.metadata,
+          })
+      }),
+    )
     const runSync = Effect.runSyncWith(yield* Effect.context())
     yield* ctx.tool
       .transform((editor) => {
@@ -597,45 +609,59 @@ export const Plugin = {
                   const attached = Option.getOrUndefined(decodeAttached(yield* continuity.resumed(context.id)))
                   if (attached) finalTimeout = attached.timeout
                   const unsandboxed = input.sandbox === false
+                  // openforge: the command's own token of `openforge cpp` (`PacerInspect`), on this computer alone.
+                  const cpp =
+                    !attached &&
+                    Option.isSome(inspect) &&
+                    target.environment.local &&
+                    location.workspaceID === undefined
+                      ? inspect.value.command(context.sessionID)
+                      : undefined
                   const info = attached
                     ? yield* shell.get(attached.shellID)
-                    : yield* shell.create(
-                        {
-                          command: input.command,
-                          cwd,
-                          // The environment a command runs in is settled from the requested working directory, before
-                          // hooks run. A hook may move the directory; today that cannot change the environment.
-                          environment: target.environment,
-                          timeout,
-                          shell: yield* compatibleShell,
-                          // The call in the transcript that started the command, so clients can tell whose it is.
-                          metadata: {
-                            sessionID: context.sessionID,
-                            callID: (yield* CodeModeTool.Parent) ?? context.id,
+                    : yield* shell
+                        .create(
+                          {
+                            command: input.command,
+                            cwd,
+                            // The environment a command runs in is settled from the requested working directory, before
+                            // hooks run. A hook may move the directory; today that cannot change the environment.
+                            environment: target.environment,
+                            timeout,
+                            shell: yield* compatibleShell,
+                            // The call in the transcript that started the command, so clients can tell whose it is.
+                            metadata: {
+                              sessionID: context.sessionID,
+                              callID: (yield* CodeModeTool.Parent) ?? context.id,
+                            },
+                            agent: context.agent,
+                            unsandboxed,
                           },
-                          agent: context.agent,
-                          unsandboxed,
-                        },
-                        (invocation) =>
-                          Effect.gen(function* () {
-                            invocation.env.AGENT = "1"
-                            invocation.env.OPENCODE = "1"
-                            invocation.env.AI_AGENT ||= "opencode"
-                            invocation.env.OPENCODE_SESSION_ID = context.sessionID
-                            if (Option.isSome(inspect)) Object.assign(invocation.env, inspect.value.env())
-                            // Asking for permission can take a while; a stop then ends the call before any command
-                            // starts.
-                            finalTimeout = yield* restore(
-                              Effect.raceFirst(
-                                prepare(invocation, context, { cwd, target }, unsandboxed),
-                                stoppedBeforeStart,
-                              ),
-                            )
-                            // A foreground timeout moves the command to the background instead of stopping it.
-                            if (timeoutBackgrounds) invocation.timeout = 0
-                          }),
-                        stoppedBeforeStart,
-                      )
+                          (invocation) =>
+                            Effect.gen(function* () {
+                              invocation.env.AGENT = "1"
+                              invocation.env.OPENCODE = "1"
+                              invocation.env.AI_AGENT ||= "opencode"
+                              invocation.env.OPENCODE_SESSION_ID = context.sessionID
+                              Object.assign(invocation.env, cpp?.env)
+                              // Asking for permission can take a while; a stop then ends the call before any command
+                              // starts.
+                              finalTimeout = yield* restore(
+                                Effect.raceFirst(
+                                  prepare(invocation, context, { cwd, target }, unsandboxed),
+                                  stoppedBeforeStart,
+                                ),
+                              )
+                              // A foreground timeout moves the command to the background instead of stopping it.
+                              if (timeoutBackgrounds) invocation.timeout = 0
+                            }),
+                          stoppedBeforeStart,
+                        )
+                        .pipe(Effect.onError(() => Effect.sync(() => cpp?.ended())))
+                  if (cpp)
+                    yield* shell
+                      .wait(info.id)
+                      .pipe(Effect.ignore, Effect.ensuring(Effect.sync(cpp.ended)), Effect.forkIn(scope))
                   yield* context.progress({ shellID: info.id })
 
                   if (context.automation) {

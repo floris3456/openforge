@@ -1,17 +1,25 @@
 export * as PacerInspect from "./inspect.js"
 
-import { randomBytes, timingSafeEqual } from "node:crypto"
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { Context, Effect, Layer, Schema } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { PacerEndpoint } from "./endpoint.js"
 import { PacerHttp } from "./http.js"
 import { PacerModels } from "./models.js"
+import { SessionSchema } from "../session/schema.js"
 
 /**
  * Reading other projects on CPP from an agent's shell (workspace spec `docs/specs/cpp-inspect-cli.md`): `openforge
  * cpp` asks the service, which asks CPP with the install's client key, so the key never enters the shell. A chat's
- * command gets the service's address and a token made at each start of the service and held only in its memory; the
- * token opens the inspection routes alone. Their writes are a standing rule posted into another project (workspace
+ * command gets the service's address and a token of its own; the token opens the inspection routes alone.
+ *
+ * **The token says which chat calls** (workspace spec admin-switch.md, "How a chat proves who it is"): it names its
+ * chat and command, signed with a secret made at each start of the service and held only in its memory, so the service
+ * takes the chat from it and never from what a command says of itself. It opens the admin switch only while its command
+ * runs. A command on another machine gets none: the service's address is no use there, and the token would lie readable
+ * on a computer that isn't this one. No tool's result shows one ({@link hide}).
+ *
+ * Their writes are a standing rule posted into another project (workspace
  * spec `docs/specs/standing-rules.md`, section 6), and tasks and goals filed there (the spec's change of 2026-12-12).
  * Every call carries the headers of the project it comes from, which CPP judges it by: what that project may read of
  * other projects and post into them, as the owner sets it in its settings (the spec's second change of 2026-12-12).
@@ -27,6 +35,25 @@ export const PREFIX = "/api/experimental/pacer/inspect/"
 export const URL_VARIABLE = "OPENFORGE_CPP_URL"
 export const TOKEN_VARIABLE = "OPENFORGE_CPP_TOKEN"
 
+/** How every command's token begins. */
+export const PREFIX_OF_TOKENS = "ofcpp."
+/** What a tool's result shows in a token's place. */
+export const HIDDEN = "[hidden]"
+
+/** What a chat's command gets. */
+export interface Command {
+  /** {@link URL_VARIABLE} and {@link TOKEN_VARIABLE}; none when the service has no address of its own. */
+  readonly env: Readonly<Record<string, string>>
+  /** Its command has ended: the token no longer opens the admin switch. */
+  readonly ended: () => void
+}
+
+/** Whose token a call carries: its chat, and whether the command it was given to still runs. */
+export interface Caller {
+  readonly sessionID: SessionSchema.ID
+  readonly running: boolean
+}
+
 /** CPP's answer to pass on, or the service's own refusal in CPP's shape (`{error: {type, message}}`). */
 export interface Answer {
   readonly status: number
@@ -39,10 +66,10 @@ export interface Answer {
 }
 
 export interface Interface {
-  /** {@link URL_VARIABLE} and {@link TOKEN_VARIABLE}; none when the service has no address of its own. */
-  readonly env: () => Readonly<Record<string, string>>
-  /** Whether `token` is this start's. */
-  readonly accepts: (token: string) => boolean
+  /** The variables of a new command of the chat. */
+  readonly command: (sessionID: SessionSchema.ID) => Command
+  /** Whose token this is; none when this start of the service gave no such token. */
+  readonly caller: (token: string) => Caller | undefined
   /**
    * One read under CPP's `/pacer/v1/inspect/` (`path` with its query), with the key and `headers` naming the project
    * the call comes from; CPP's answer unchanged.
@@ -144,8 +171,11 @@ export const layer = (options: Options = {}) =>
       const http = yield* PacerHttp.Service
       const endpoints = yield* PacerEndpoint.Service
       const models = yield* PacerModels.Service
-      const token = randomBytes(32)
-      const said = token.toString("base64url")
+      const secret = randomBytes(32)
+      const sign = (named: string) => createHmac("sha256", secret).update(named).digest("base64url")
+      // The commands that run now, by the number their token names.
+      const running = new Set<string>()
+      let commands = 0
 
       const relay = Effect.fn("PacerInspect.relay")(function* (
         path: string,
@@ -195,13 +225,22 @@ export const layer = (options: Options = {}) =>
       })
 
       return Service.of({
-        env: (): Readonly<Record<string, string>> => {
+        command: (sessionID): Command => {
           const url = options.url?.()
-          return url ? { [URL_VARIABLE]: url, [TOKEN_VARIABLE]: said } : {}
+          if (!url) return { env: {}, ended: () => {} }
+          const number = (commands++).toString(36)
+          const named = `${sessionID}.${number}`
+          running.add(number)
+          return {
+            env: { [URL_VARIABLE]: url, [TOKEN_VARIABLE]: `${PREFIX_OF_TOKENS}${named}.${sign(named)}` },
+            ended: () => void running.delete(number),
+          }
         },
-        accepts: (given) => {
-          const bytes = Buffer.from(given, "base64url")
-          return given === bytes.toString("base64url") && bytes.length === token.length && timingSafeEqual(bytes, token)
+        caller: (token) => {
+          const [, named, sessionID, number, signature] = TOKEN.exec(token) ?? []
+          if (named === undefined) return undefined
+          if (!timingSafeEqual(Buffer.from(signature), Buffer.from(sign(named)))) return undefined
+          return { sessionID: SessionSchema.ID.make(sessionID), running: running.has(number) }
         },
         relay: (path, headers) => relay(path, "inspect", undefined, headers),
         rules: (path, write, headers) => relay(path, "rules", write, headers),
@@ -222,6 +261,26 @@ export function configured(options: Options = {}) {
 }
 
 export const node = configured()
+
+/** The token an `Authorization` header carries. */
+export const bearer = (header: string | undefined) => /^Bearer\s+(\S+)$/i.exec(header ?? "")?.[1]
+
+const TOKEN = /^ofcpp\.((ses[\w-]*)\.([0-9a-z]+))\.([\w-]{43})$/
+const TOKENS = /ofcpp\.ses[\w-]*\.[0-9a-z]+\.[\w-]{43}/g
+
+/** `value` with every command's token in its texts replaced, those of earlier starts too; itself when it has none. */
+export function hide<A>(value: A): A {
+  if (typeof value === "string") return (value.includes(PREFIX_OF_TOKENS) ? value.replace(TOKENS, HIDDEN) : value) as A
+  if (Array.isArray(value)) {
+    const items = value.map((item) => hide(item))
+    return items.some((item, index) => item !== value[index]) ? (items as A) : value
+  }
+  if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value
+  const fields = Object.entries(value).map(([name, field]) => [name, field, hide(field)] as const)
+  return fields.some(([, field, hidden]) => field !== hidden)
+    ? (Object.fromEntries(fields.map(([name, , hidden]) => [name, hidden])) as A)
+    : value
+}
 
 /** The 404 kinds CPP's cloud routes give; any other 404 is of a CPP that has no such routes. */
 const CLOUD_404 = new Set(["unknown_account", "unknown_session"])

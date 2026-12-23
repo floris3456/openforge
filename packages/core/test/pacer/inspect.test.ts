@@ -5,6 +5,7 @@ import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
+import { Session } from "@opencode/core/session"
 import { catalogOf } from "../memory/fixture"
 import { testEffect } from "../lib/effect"
 
@@ -388,31 +389,54 @@ describe("PacerInspect", () => {
     }),
   )
 
-  it.live("gives commands the service's address and a token of this start, which it alone accepts", () =>
+  it.live(
+    "gives each command the service's address and a token that names its chat, which this start alone knows",
+    () =>
+      Effect.gen(function* () {
+        const inspect = yield* withInspect(inspector(undefined, inspecting), Effect.succeed)
+        const [lead, worker] = [Session.ID.make("ses_lead"), Session.ID.make("ses_worker")]
+        const given = inspect.command(lead)
+        expect(Object.keys(given.env)).toEqual([PacerInspect.URL_VARIABLE, PacerInspect.TOKEN_VARIABLE])
+        expect(given.env[PacerInspect.URL_VARIABLE]).toBe("http://127.0.0.1:47321")
+        const token = given.env[PacerInspect.TOKEN_VARIABLE] ?? ""
+        expect(inspect.caller(token)).toEqual({ sessionID: lead, running: true })
+        // Another command's is another one, also of the same chat, and no part of one makes another chat's.
+        const other = inspect.command(worker).env[PacerInspect.TOKEN_VARIABLE] ?? ""
+        expect(inspect.command(lead).env[PacerInspect.TOKEN_VARIABLE]).not.toBe(token)
+        expect(inspect.caller(other)).toEqual({ sessionID: worker, running: true })
+        for (const made of [
+          "",
+          `${token}A`,
+          token.slice(1),
+          token.slice(0, -1),
+          other.replace(worker, lead),
+          "A".repeat(43),
+        ])
+          expect(inspect.caller(made)).toBeUndefined()
+        // Once its command has ended it still names the chat, whose processes may go on, but as no running command.
+        given.ended()
+        expect(inspect.caller(token)).toEqual({ sessionID: lead, running: false })
+        // Another start knows none of them.
+        const next = yield* withInspect(inspector(undefined, inspecting), Effect.succeed)
+        expect(next.caller(token)).toBeUndefined()
+        // A service that doesn't listen yet gives none.
+        const silent = yield* withInspect(inspector(undefined, inspecting, false), Effect.succeed)
+        expect(silent.command(lead).env).toEqual({})
+      }),
+  )
+
+  it.live("takes every command's token out of a tool's result, wherever it stands, and leaves the rest", () =>
     Effect.gen(function* () {
-      const [env, accepts] = yield* withInspect(inspector(undefined, inspecting), (inspect) =>
-        Effect.succeed([inspect.env(), inspect.accepts] as const),
-      )
-      expect(Object.keys(env)).toEqual([PacerInspect.URL_VARIABLE, PacerInspect.TOKEN_VARIABLE])
-      expect(env[PacerInspect.URL_VARIABLE]).toBe("http://127.0.0.1:47321")
-      const token = env[PacerInspect.TOKEN_VARIABLE] ?? ""
-      expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
-      expect(accepts(token)).toBe(true)
-      expect([accepts(""), accepts(`${token}A`), accepts(token.slice(1)), accepts(`${token.slice(0, 42)}=`)]).toEqual([
-        false,
-        false,
-        false,
-        false,
-      ])
-      // Another start makes another token, and the one before opens nothing.
-      const next = yield* withInspect(inspector(undefined, inspecting), (inspect) => Effect.succeed(inspect))
-      expect(next.env()[PacerInspect.TOKEN_VARIABLE]).not.toBe(token)
-      expect(next.accepts(token)).toBe(false)
-      // A service that doesn't listen yet gives none.
-      const silent = yield* withInspect(inspector(undefined, inspecting, false), (inspect) =>
-        Effect.succeed(inspect.env()),
-      )
-      expect(silent).toEqual({})
+      const inspect = yield* withInspect(inspector(undefined, inspecting), Effect.succeed)
+      const token = inspect.command(Session.ID.make("ses_lead")).env[PacerInspect.TOKEN_VARIABLE] ?? ""
+      const text = (token: string) => `PATH=/bin\nOPENFORGE_CPP_TOKEN=${token}\nHOME=/root "${token}"`
+      const found = { output: { lines: [text(token), 3, null] }, content: [{ type: "text", text: text(token) }] }
+      expect(PacerInspect.hide(found)).toEqual({
+        output: { lines: [text(PacerInspect.HIDDEN), 3, null] },
+        content: [{ type: "text", text: text(PacerInspect.HIDDEN) }],
+      })
+      const plain = { output: "nothing of the kind", content: [{ type: "text", text: "ses_lead" }] }
+      expect(PacerInspect.hide(plain)).toBe(plain)
     }),
   )
 })

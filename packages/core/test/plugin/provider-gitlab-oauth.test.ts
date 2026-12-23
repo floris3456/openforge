@@ -9,9 +9,11 @@ import { GitLabPlugin } from "@opencode/core/plugin/provider/gitlab"
 import { ProviderPlugins } from "@opencode/core/plugin/provider"
 import { withEnv } from "../fixture/env"
 import { testEffect } from "../lib/effect"
+import { ownPort } from "../lib/own-port"
 import { PluginTestLayer } from "./fixture"
 
 const it = testEffect(PluginTestLayer)
+const answered = ownPort(8080)
 const integrationID = Integration.ID.make("gitlab")
 const methodID = Integration.MethodID.make("pkce")
 const bundledClientID = "fd180700a8f9c5d5557aca231632dd0611a1135a3bb510a741d5a988a3394fa7"
@@ -143,7 +145,7 @@ describe("GitLabPlugin OAuth", () => {
         test.replies.push(
           Response.json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 7200 }),
         )
-        const page = yield* Effect.promise(() => fetch(login.callback, { headers: { Connection: "close" } }))
+        const page = yield* Effect.promise(() => fetch(answered(login.callback), { headers: { Connection: "close" } }))
         expect(page.status).toBe(200)
         expect(yield* Effect.promise(() => page.text())).toContain("Authorization successful")
         expect((yield* test.status(login.attempt.attemptID)).status).toBe("complete")
@@ -194,7 +196,7 @@ describe("GitLabPlugin OAuth", () => {
         test.replies.push(
           Response.json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 3600 }),
         )
-        yield* Effect.promise(() => fetch(callback, { headers: { Connection: "close" } }))
+        yield* Effect.promise(() => fetch(answered(callback), { headers: { Connection: "close" } }))
         expect((yield* test.status(attempt.attemptID)).status).toBe("complete")
         expect(test.requests[0]?.url).toBe("https://example.com/gitlab/oauth/token")
         const saved = (yield* test.credentials.list(integrationID))[0]
@@ -332,7 +334,9 @@ describe("GitLabPlugin OAuth", () => {
         const test = yield* fixture()
         const login = yield* test.connect
         Object.entries(invalid.params).forEach(([key, value]) => login.callback.searchParams.set(key, value))
-        const response = yield* Effect.promise(() => fetch(login.callback, { headers: { Connection: "close" } }))
+        const response = yield* Effect.promise(() =>
+          fetch(answered(login.callback), { headers: { Connection: "close" } }),
+        )
         expect(response.status).toBe(400)
         expect(yield* Effect.promise(() => response.text())).toContain("Authorization failed")
         expect(yield* test.status(login.attempt.attemptID)).toMatchObject({
@@ -366,7 +370,7 @@ describe("GitLabPlugin OAuth", () => {
         const saved = yield* test.credentials.list(integrationID)
         const login = yield* test.connect
         test.replies.push(new Response(response.body, { status: response.status }))
-        const page = yield* Effect.promise(() => fetch(login.callback, { headers: { Connection: "close" } }))
+        const page = yield* Effect.promise(() => fetch(answered(login.callback), { headers: { Connection: "close" } }))
         expect(page.status).toBe(400)
         const text = yield* Effect.promise(() => page.text())
         expect(text).toContain(response.contains)
@@ -397,7 +401,7 @@ describe("GitLabPlugin OAuth", () => {
         const login = yield* test.connect
         expect(login.url.searchParams.get("client_id")).toBe("custom-client-id")
         test.replies.push(Response.json({ access_token: "a", refresh_token: "r", expires_in: 3600 }))
-        yield* Effect.promise(() => fetch(login.callback, { headers: { Connection: "close" } }))
+        yield* Effect.promise(() => fetch(answered(login.callback), { headers: { Connection: "close" } }))
         expect((yield* test.status(login.attempt.attemptID)).status).toBe("complete")
         const form = new URLSearchParams(yield* Effect.promise(() => test.requests[0]?.text() ?? Promise.resolve("")))
         expect(form.get("client_id")).toBe("custom-client-id")

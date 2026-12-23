@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { chmod, copyFile } from "node:fs/promises"
 import path from "node:path"
 import { Duration, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
@@ -106,12 +107,13 @@ describe.skipIf(process.platform !== "linux")("ShellRunaway.usage", () => {
       Effect.promise(async () => {
         const file = path.join(tmp.path, "written")
         const child = spawned(
-          `sh -c 'i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done; head -c 5000 /dev/zero > ${file}'; sleep 60 & wait`,
+          `sh -c 'i=0; while [ $i -lt 1000000 ]; do i=$((i+1)); done; head -c 5000 /dev/zero > ${file}'; sleep 60 & wait`,
         )
         try {
           const usage = await settled(child.pid, (usage) => usage.written >= 5_000)
           expect(usage.written).toBeLessThan(6_000)
-          expect(usage.processor).toBeGreaterThan(0)
+          // The loop's process has ended by now.
+          expect(usage.processor).toBeGreaterThanOrEqual(100)
           const later = await ShellRunaway.usage(child.pid)
           expect(later).toEqual(usage)
         } finally {
@@ -120,6 +122,19 @@ describe.skipIf(process.platform !== "linux")("ShellRunaway.usage", () => {
         }
       }),
     ),
+  )
+
+  it.live("counts a process whose parent has ended", () =>
+    Effect.promise(async () => {
+      const child = spawned("(sh -c 'while :; do :; done' &); sleep 60")
+      try {
+        const usage = await settled(child.pid, (usage) => usage.processor >= 200)
+        expect(usage.written).toBe(0)
+      } finally {
+        process.kill(-child.pid, "SIGKILL")
+        await child.exited
+      }
+    }),
   )
 
   it.live("counts a process that left the command's session", () =>
@@ -138,12 +153,32 @@ describe.skipIf(process.platform !== "linux")("ShellRunaway.usage", () => {
     }),
   )
 
-  it.live("doesn't know a process that is gone, or one it may not read", () =>
+  it.live("doesn't know a process that is gone", () =>
     Effect.promise(async () => {
       const child = spawned("exit 0")
       await child.exited
       expect(await ShellRunaway.usage(child.pid)).toBeUndefined()
-      if (process.getuid?.() !== 0) expect(await ShellRunaway.usage(1)).toBeUndefined()
     }),
+  )
+
+  // Linux keeps what a program its user may run but not read has done from that user, as it does another user's.
+  const other = process.getuid?.() === 0 ? it.live.skip : it.live
+  other("doesn't know a command with a process it may not read", () =>
+    withTempDir((tmp) =>
+      Effect.promise(async () => {
+        const program = path.join(tmp.path, "sleep")
+        await copyFile(Bun.which("sleep")!, program)
+        await chmod(program, 0o111)
+        const child = spawned(`${program} 60 & wait`)
+        try {
+          for (let tries = 0; tries < 400 && (await ShellRunaway.usage(child.pid)); tries++) await Bun.sleep(25)
+          expect(await ShellRunaway.usage(child.pid)).toBeUndefined()
+          expect(child.exitCode).toBeNull()
+        } finally {
+          process.kill(-child.pid, "SIGKILL")
+          await child.exited
+        }
+      }),
+    ),
   )
 })

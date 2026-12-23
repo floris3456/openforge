@@ -1695,7 +1695,7 @@ describe("ShellTool", () => {
   const toldWhileComputing = (
     directory: string,
     input: Omit<typeof ShellTool.Input.Type, "command">,
-    options: { readonly move?: boolean } = {},
+    options: { readonly move?: boolean; readonly end?: boolean } = {},
   ) =>
     withSession(directory, (registry) =>
       Effect.gen(function* () {
@@ -1725,16 +1725,22 @@ describe("ShellTool", () => {
         if (options.move) {
           while ((yield* jobs.background(info.id)) === undefined) yield* Effect.promise(() => Bun.sleep(20))
         }
+        const release = Effect.promise(() => Bun.write(path.join(directory, "release"), ""))
+        let kept: unknown
         for (let step = 0; step < 130; step++) {
+          if (step === 6) {
+            kept = (yield* jobs.runningBackground).map((job) => "overran" in job)
+            if (options.end) yield* release.pipe(Effect.andThen(shells.wait(info.id)))
+          }
           yield* TestClock.adjust("30 seconds")
           yield* Effect.promise(() => Bun.sleep(5))
         }
-        const result = yield* Fiber.join(running)
-        yield* Effect.promise(() => Bun.write(path.join(directory, "release"), ""))
+        yield* Fiber.join(running)
+        yield* release
         yield* shells.wait(info.id)
         while (!notices.some((notice) => notice.metadata?.state === "completed"))
           yield* Effect.promise(() => Bun.sleep(20))
-        return { info, looks, result, told: notices.filter((notice) => notice.metadata?.source === "shell.runaway") }
+        return { info, looks, kept, told: notices.filter((notice) => notice.metadata?.source === "shell.runaway") }
       }),
     )
 
@@ -1743,7 +1749,9 @@ describe("ShellTool", () => {
       withTempDir((tmp) =>
         Effect.gen(function* () {
           reset()
-          const { info, told } = yield* toldWhileComputing(tmp.path, { timeout: 60_000 })
+          const { info, kept, told } = yield* toldWhileComputing(tmp.path, { timeout: 60_000 })
+          // So that a service after a restart goes on watching it.
+          expect(kept).toEqual([true])
           expect(told).toHaveLength(1)
           expect(told[0]?.metadata).toEqual({ source: "shell.runaway", shellID: info.id })
           expect(told[0]?.text).toBe(
@@ -1808,7 +1816,7 @@ describe("ShellTool", () => {
       Effect.gen(function* () {
         reset()
         const asked = yield* toldWhileComputing(tmp.path, { background: true })
-        expect(asked).toMatchObject({ looks: 0, told: [] })
+        expect(asked).toMatchObject({ looks: 0, kept: [false], told: [] })
       }),
     ),
   )
@@ -1818,7 +1826,16 @@ describe("ShellTool", () => {
       Effect.gen(function* () {
         reset()
         const moved = yield* toldWhileComputing(tmp.path, { timeout: 60_000 }, { move: true })
-        expect(moved).toMatchObject({ looks: 0, told: [] })
+        expect(moved).toMatchObject({ looks: 0, kept: [false], told: [] })
+      }),
+    ),
+  )
+
+  it.effect("tells nothing of a command that has ended", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        reset()
+        expect((yield* toldWhileComputing(tmp.path, { timeout: 60_000 }, { end: true })).told).toEqual([])
       }),
     ),
   )

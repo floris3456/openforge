@@ -5,7 +5,7 @@ import { readdir, readFile, realpath } from "node:fs/promises"
 import { statSync, type Stats } from "node:fs"
 import path from "path"
 import type { HttpMiddleware } from "@opencode/ai/route"
-import { Context, Deferred, Effect, Layer, Option, Schema, Semaphore } from "effect"
+import { Context, Deferred, Effect, Layer, Option, Schema } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -210,7 +210,10 @@ interface Mark {
 }
 
 interface State {
-  readonly lock: Semaphore.Semaphore
+  /** The look that began last. They go one after another, as each changes what is kept here. */
+  last: Promise<unknown>
+  /** The look that begins once that one ends: whoever asks before then shares it. */
+  next?: Promise<ReadonlyArray<string>>
   /** The place's root as its real path, which a linked .env file must lie within; undefined until the first read. */
   root?: string
   /** The .env files whose values are handed over, with what their read saw. */
@@ -242,7 +245,7 @@ export const layer = Layer.effect(
     const stateOf = (place: Place) => {
       const found = states.get(keyOf(place))
       if (found) return found
-      const made: State = { lock: Semaphore.makeUnsafe(1), files: new Map(), folders: new Map(), set: [] }
+      const made: State = { last: Promise.resolve(), files: new Map(), folders: new Map(), set: [] }
       if (states.size >= KEPT) states.clear()
       states.set(keyOf(place), made)
       return made
@@ -253,9 +256,7 @@ export const layer = Layer.effect(
         // The home folder holds every project's .env files, and others' (workspace spec, section 2).
         if (FSUtil.contains(place.root, Global.Path.home)) return Effect.succeed<ReadonlyArray<string>>([])
         const state = stateOf(place)
-        return state.lock.withPermit(
-          Effect.promise(() => (state.root === undefined ? read(place, state) : look(state, state.root))),
-        )
+        return Effect.promise(() => (state.next ??= state.last.then(() => begin(place, state))))
       })
 
     const digestOf = (key: string, set: ReadonlyArray<string>) => {
@@ -463,6 +464,18 @@ function statOrUndefined(file: string): Stats | undefined {
 }
 
 const same = (a: Mark, b: Mark) => a.size === b.size && a.mtime === b.mtime && a.ino === b.ino
+
+/**
+ * Begins the look that was next. Chats that ask at once share one: when each took its turn at a lock, every look waited
+ * a whole turn of the event loop for the one before, so on a busy service 200 chats' requests left one by one.
+ */
+function begin(place: Place, state: State) {
+  state.next = undefined
+  const looked = state.root === undefined ? read(place, state) : look(state, state.root)
+  // One that failed fails for those who shared it, not for the next.
+  state.last = looked.catch(() => undefined)
+  return looked
+}
 
 /** The first read of a place: its repository walked whole, or its own folder listed. */
 async function read(place: Place, state: State) {

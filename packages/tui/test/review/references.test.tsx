@@ -205,6 +205,43 @@ describe("a reference in an agent's text", () => {
     }
   })
 
+  test("names that come late stand whole where the paragraph keeps its lines, and are cut only where it wouldn't", async () => {
+    const third = to("TheorySnap", AWAY, "/round-2/item-3")
+    const first = to("TheorySnap", AWAY, "/round-2/item-1")
+    const whole = (item: number) => `▣ TheorySnap · Draw the kerb · round 2, item ${item}`
+    const cut = (item: number) => `▣ Theo… · Draw the kerb · round 2, item ${item}`
+    for (const Text of [Reply, Message])
+      for (const [width, text, names, lines] of [
+        [60, `Look at ${third}.`, [whole(3)], 1],
+        // As written it fills the line, and the whole names are a cell wider.
+        [54, `Look at ${third}.`, [cut(3)], 1],
+        // Room in the line for one of the two.
+        [96, `${third} and ${first}`, [whole(3), cut(1)], 1],
+        [97, `${third} and ${first}`, [whole(3), whole(1)], 1],
+        // Room in the paragraph's last line.
+        [54, `Look at ${third}, and tell me what you think of it.`, [whole(3)], 2],
+      ] as const) {
+        const answer = Promise.withResolvers<void>()
+        const { setup, linked, plain, drawnUntil } = await mounted(() => <Text text={text} />, {
+          answered: answer.promise,
+          width,
+        })
+        await using _ = setup
+        await drawnUntil(() => plain().includes("BELOW") && plain().includes("review:"))
+        const row = () =>
+          plain()
+            .split("\n")
+            .findIndex((line) => line.includes("BELOW"))
+        expect([Text.name, width, text, row()]).toEqual([Text.name, width, text, lines])
+        answer.resolve()
+        await drawnUntil(() => linked().length > 0)
+        await setup.app.renderOnce()
+        expect([Text.name, width, text, row()]).toEqual([Text.name, width, text, lines])
+        const flat = plain().replace(/\s+/g, " ")
+        for (const shown of names) expect(flat).toContain(shown)
+      }
+  })
+
   test("with too little room the project's name gives way first, then the title; with enough both stand whole", () => {
     const task = (title: string) => ({ title, project: { name: "TheorySnap" } })
     const names = (title: string, more: { round?: number; item?: number }, replaces: boolean) => {
@@ -435,6 +472,11 @@ describe("what a reference opens", () => {
     expect(plain()).toContain("There is nothing to comment on yet.")
     for (const words of ["Pass P", "to go", "0 of 0", "What you think"]) expect(plain()).not.toContain(words)
     expect(plain()).not.toMatch(/ C +comment/)
+    // Nothing to go through either, and the box stands under its title.
+    expect(plain()).not.toContain("items")
+    const rows = plain().split("\n")
+    const title = rows.findIndex((line) => /^ *Comment *$/.test(line))
+    expect(rows[title + 1]!.indexOf("┌")).toBe(rows[title]!.indexOf("Comment"))
     const reads = fake.calls.length
     for (const key of ["c", "h", "i", "p", "d"]) setup.app.mockInput.pressKey(key)
     setup.app.mockInput.pressEnter()

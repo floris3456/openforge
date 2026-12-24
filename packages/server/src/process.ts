@@ -42,6 +42,8 @@ export interface Lifecycle<E = never, R = never> {
     address: NetAddress.SocketAddress,
     shutdown: Effect.Effect<void>,
   ) => Effect.Effect<Effect.Effect<void>, E, R>
+  /** openforge: runs beside the service once it is open, never while it is paused, and ends with it. */
+  readonly beside?: (status: SessionContinuity.Interface["status"]) => Effect.Effect<void, never, R>
 }
 
 type App = Effect.Effect<
@@ -166,6 +168,11 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       continuity.awaitOpen.pipe(Effect.andThen(Context.get(context, AutoUpdate.Service).run)),
       applicationScope,
     )
+    if (lifecycle?.beside)
+      yield* Effect.forkIn(
+        continuity.awaitOpen.pipe(Effect.andThen(lifecycle.beside(continuity.status))),
+        applicationScope,
+      )
     // openforge: machines not known to have answered are tried, as a chat is told of one only once it has. A service that
     // stays does it; one that runs for a command would leave its tries half done.
     if (lifecycle) {

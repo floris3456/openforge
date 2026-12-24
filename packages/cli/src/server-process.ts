@@ -10,6 +10,7 @@ import { OomRank } from "@opencode/util/oom-rank"
 import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version"
 import { AppProcess } from "@opencode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
+import path from "node:path"
 import { Effect, Option, Redacted, Schema } from "effect"
 import { PersistentPty } from "@opencode/schema/persistent-pty"
 import { HttpServer } from "effect/http"
@@ -26,6 +27,7 @@ import { ReleaseLayout } from "./upgrade/layout"
 import { ReleaseMachineBuilds } from "./upgrade/machine-builds"
 import { Release, UpgradeError } from "./upgrade/release"
 import { ReleaseSwitch } from "./upgrade/switch"
+import { ReleaseRemoval } from "./upgrade/removal"
 import { SwitchLock } from "./upgrade/switch-lock"
 import { AutoUpdateDriver } from "./upgrade/auto-update"
 import { Updater } from "./upgrade/updater"
@@ -219,6 +221,12 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                       Effect.sync(() => ServiceRecorder.begin(registrationFile, OPENCODE_VERSION, startReason)),
                     ),
                   )
+                }),
+              beside: (status) =>
+                ReleaseRemoval.run(ReleaseLayout.at(global.data), {
+                  waits: Effect.map(status, (now) => now.waiting.some((work) => work.name === "reply")),
+                  log: (message) =>
+                    ReleaseSwitch.append(path.join(global.log, "upgrade.log"), `${OPENCODE_VERSION}: ${message}`),
                 }),
             },
         transform,

@@ -1991,7 +1991,7 @@ describe("Code Mode scripts across a graceful restart", () => {
             return typeof data?.runID === "string" ? [data.runID] : []
           })[0]
           if (parentRun === undefined) return yield* Effect.die(new Error("execute saved no run ID"))
-          expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+          yield* handOff(one)
           expect(yield* suspendRun(store, parentRun)).toBe(true)
           yield* Scope.close(first, Exit.void)
 

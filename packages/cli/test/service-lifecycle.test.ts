@@ -258,8 +258,13 @@ function isSettled(home: Home, state: Snapshot, version: string) {
   )
 }
 
+// openforge: with `--define` Bun translates the whole source anew at each start, about 3 s of processor time. Two copies of
+// this file on four cores left such a start a tenth of one: it registered after 24 to 30 s, and where the other starts
+// had nothing translated yet either, it was half through after 20 s (measured 24 Dec 2026). A built program takes 0.4 s.
+const SETTLE = 60_000
+
 async function observe(home: Home, accept: (state: Snapshot) => boolean) {
-  const deadline = Date.now() + 30_000
+  const deadline = Date.now() + SETTLE
   while (true) {
     const state = await snapshot(home)
     if (accept(state)) return state

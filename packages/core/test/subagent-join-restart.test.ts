@@ -12,6 +12,7 @@ import { KV } from "@opencode/core/kv"
 import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { CodeModeRepl } from "@opencode/core/codemode/repl"
 import { CodeModeSnapshotFile } from "@opencode/core/codemode/snapshot-file"
+import { CodeModeSnapshots } from "@opencode/core/codemode/snapshots"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { makeLocationServiceMap } from "./fixture/location-service-map"
@@ -57,6 +58,7 @@ const it = testEffect(
       SessionContinuity.node,
       ShellRunner.node,
     ]),
+    [CodeModeSnapshotFile.node.replace(CodeModeSnapshots.memoryLayer)],
   ),
 )
 
@@ -760,6 +762,11 @@ function seedAssistant(database: Database.Service["Service"], sessionID: Session
 
 function seedRunningExecute(bus: Bus.Interface, sessionID: SessionID, callID: string, runID: string) {
   return Effect.gen(function* () {
+    // openforge: a restart opens the chat's folder only for a script that left a snapshot.
+    const snapshots = yield* CodeModeSnapshots.Service
+    yield* snapshots
+      .write(runID, { fingerprint: "test", runID, sessionID, state: {} }, new Uint8Array())
+      .pipe(Effect.orDie)
     const assistantMessageID = SessionMessage.ID.create()
     yield* bus.publish(SessionEvent.Step.Started, {
       sessionID,

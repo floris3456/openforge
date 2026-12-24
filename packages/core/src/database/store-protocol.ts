@@ -27,12 +27,19 @@ export type Start = {
  * whole (EventCall) runs its own transaction; its answer's rows are its sequence, or none when nothing was committed.
  * A unit (StoreUnit) runs whole in a transaction that only reads; its answer's one row is its result, none when it was
  * declined or failed.
- * With `ahead` the thread runs those reads once the event is committed, before its next message, and answers them too.
+ * With `ahead` the thread runs those reads after the event or the statement, before its next message, and answers them
+ * too.
  */
 export type Request =
   | { readonly unit: StoreUnit.Call }
   | { readonly event: EventCall.Call; readonly ahead?: ReadonlyArray<ReadAhead.Read> }
-  | readonly [sql: string, params: ReadonlyArray<unknown>, flags: number, begin?: string]
+  | readonly [
+      sql: string,
+      params: ReadonlyArray<unknown>,
+      flags: number,
+      begin?: string,
+      ahead?: ReadonlyArray<ReadAhead.Read>,
+    ]
   | null
 
 export const VALUES = 1
@@ -49,7 +56,7 @@ export type Failure = {
 
 /**
  * A statement's answer: its rows or its failure, and whether the connection is in a transaction after it. An event's
- * also names what it wrote, and holds the rows of each read that went with it, null for one that failed.
+ * also names what it wrote; `ahead` are the rows of each read that went with it, null for one that failed.
  */
 export type Answer =
   | readonly [

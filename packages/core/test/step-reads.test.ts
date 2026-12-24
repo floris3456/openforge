@@ -133,6 +133,36 @@ it.live("work a turn leaves behind reads for itself once the turn ended", () =>
   ),
 )
 
+it.live(
+  "a request's first read takes along what such requests asked for before, and shows what was written since",
+  () =>
+    withStore((s) =>
+      Effect.gen(function* () {
+        const request = StepReads.request("test", ["c1"], Effect.all([s.chat, s.credential, s.chat]))
+        const count = (work: typeof request) =>
+          Effect.suspend(() => {
+            const before = s.sent.count
+            return Effect.map(work, (rows) => ({ rows, sent: s.sent.count - before }))
+          })
+        expect((yield* count(request)).sent).toBe(2)
+        expect((yield* count(request)).sent).toBe(2)
+        expect(yield* count(request)).toEqual({ rows: ["/here", "one", "/here"], sent: 1 })
+        yield* s.client`UPDATE credential SET value = ${"two"} WHERE id = ${"k1"}`
+        expect(yield* count(request)).toEqual({ rows: ["/here", "two", "/here"], sent: 1 })
+        const between = StepReads.request(
+          "test",
+          ["c1"],
+          Effect.gen(function* () {
+            const chat = yield* s.chat
+            yield* s.client`UPDATE credential SET value = ${"three"} WHERE id = ${"k1"}`
+            return [chat, yield* s.credential, yield* s.chat]
+          }),
+        )
+        expect(yield* count(between)).toEqual({ rows: ["/here", "three", "/here"], sent: 3 })
+      }),
+    ),
+)
+
 it.live("a read older than its limit goes to the store again", () =>
   withStore((s) =>
     Effect.gen(function* () {

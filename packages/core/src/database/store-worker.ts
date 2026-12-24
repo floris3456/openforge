@@ -44,6 +44,11 @@ if (port) {
       const ahead = answer[0].length === 0 ? undefined : request.ahead?.map(readAhead)
       return [answer[0], answer[1], undefined, written, ahead]
     }
+    const ranWith = (request: Extract<Request, ReadonlyArray<unknown>>): Answer => {
+      const answer = run(db, request)
+      if (answer[0] === null || !request[4]) return answer
+      return [answer[0], answer[1], undefined, undefined, request[4].map(readAhead)]
+    }
     const readAhead = ([sql, params, flags]: ReadAhead.Read) => {
       try {
         return execute(db, sql, params, flags)
@@ -63,7 +68,7 @@ if (port) {
           ? events.loaded!.unit(request.unit)
           : "event" in request
             ? ranWhole(request)
-            : run(db, request)
+            : ranWith(request)
       start.answers.postMessage(answer)
       Atomics.add(start.answered, 0, 1)
       Atomics.notify(start.answered, 0)
@@ -105,7 +110,7 @@ function execute(db: Database, sql: string, params: ReadonlyArray<unknown>, flag
   )
 }
 
-function run(db: Database, request: readonly [string, ReadonlyArray<unknown>, number, string?]): Answer {
+function run(db: Database, request: Extract<Request, ReadonlyArray<unknown>>): Answer {
   try {
     if (request[3] !== undefined) db.run(request[3])
     return [execute(db, request[0], request[1], request[2]), db.inTransaction]

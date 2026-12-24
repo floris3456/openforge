@@ -47,9 +47,19 @@ export interface Turn {
   over?: true
 }
 
+/** A request whose first read takes along those that such requests made before. */
+export interface Request {
+  readonly names: ReadonlyArray<string>
+  readonly asked: Asked
+  begun?: true
+  learn?: () => void
+  over?: true
+}
+
 export interface Interface {
   readonly entries: Map<string, Entry>
   readonly turn?: Turn
+  readonly request?: Request
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/StepReads") {}
@@ -76,6 +86,25 @@ export const ended = (sessionID: string) =>
     found.entries.clear()
   })
 
+/**
+ * Runs `effect` as one request about `names`, such as its chat and its message: a read is reused within it, by the same
+ * rules as a step's, and its first one takes along the others that requests of this `place` made before.
+ */
+export const request = <A, E, R>(place: string, names: ReadonlyArray<string>, effect: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => {
+    const request: Request = { names, asked: { place, reads: new Map() } }
+    const within: Interface = { entries: new Map(), request }
+    return Effect.provideService(effect, Service, within).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          request.learn?.()
+          request.over = true
+          within.entries.clear()
+        }),
+      ),
+    )
+  })
+
 /** Runs `effect` as one step: its reads may be reused within it, and none of its own after it. */
 export const step = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.flatMap(Effect.serviceOption(Service), (outer) => {
@@ -85,10 +114,10 @@ export const step = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return effect
   })
 
-/** The reads kept for a fiber's work; undefined outside a step and once its turn ended. */
+/** The reads kept for a fiber's work; undefined outside a step and once its turn or request ended. */
 export const of = (context: Context.Context<never>) => {
   const found = Option.getOrUndefined(Context.getOption(context, Service))
-  return found?.turn?.over ? undefined : found
+  return found?.turn?.over || found?.request?.over ? undefined : found
 }
 
 export { readsOf, readTables, writtenBy, writtenTable } from "./statement-tables.js"

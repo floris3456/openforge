@@ -9,6 +9,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Bus } from "../bus.js"
 import { CodeModeAgents } from "../codemode/agents.js"
 import { Database } from "../database/database.js"
+import { StepReads } from "../database/step-reads.js"
 import { Instance } from "../instance/service.js"
 import { KV } from "../kv.js"
 import { ShellResult } from "../shell/result.js"
@@ -183,10 +184,11 @@ export const make = Effect.fn("Session.make")(function* () {
     (sessionID: SessionSchema.ID, input: PromptRequest, onAccepted?: Effect.Effect<void>) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const session = yield* get(sessionID)
-          yield* requireOpen(session)
           const messageID = input.id ?? SessionMessage.ID.create()
+          // openforge (task hwhy5dzpn3xr): the chat's row and whether the message is there are asked for several times.
           const admitted = yield* Effect.gen(function* () {
+            const session = yield* get(sessionID)
+            yield* requireOpen(session)
             const existing = yield* admission.reconcile({
               id: messageID,
               sessionID: session.id,
@@ -213,6 +215,7 @@ export const make = Effect.fn("Session.make")(function* () {
             )
           }).pipe(
             Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
+            (admission) => StepReads.request("session.prompt", [sessionID, messageID], admission),
           )
           if (input.resume !== false) yield* execution.poke(sessionID)
           // Checkpoint an accepted handoff before observing cancellation. Prompt preparation above stays interruptible.

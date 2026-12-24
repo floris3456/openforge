@@ -111,6 +111,8 @@ interface Cpp {
   /** Path prefixes whose answers wait until `release`. */
   readonly holds: Set<string>
   readonly release: () => void
+  /** The requests it has yet to answer, but for those `holds` holds. */
+  readonly owed: () => number
   /** View reads in flight now, and at most. */
   readonly inflight: { now: number; most: number }
   /** How long each `wake` event waits for its answer, in real ms (a CPP slow to answer). */
@@ -136,6 +138,7 @@ const fakeCpp = (now: () => number) =>
     Effect.sync(() => {
       const controllers = new Set<ReadableStreamDefaultController<Uint8Array>>()
       const waiting: Array<() => void> = []
+      let owed = 0
       const time = () => now() + cpp.offset
       const answer = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
         Response.json(body, { status, headers: { date: new Date(time()).toUTCString(), ...headers } })
@@ -144,6 +147,8 @@ const fakeCpp = (now: () => number) =>
         hostname: "127.0.0.1",
         idleTimeout: 0,
         fetch: async (request) => {
+          owed++
+          using _ = { [Symbol.dispose]: () => void owed-- }
           const url = new URL(request.url)
           const path = url.pathname
           const text = request.method === "GET" ? "" : await request.text()
@@ -155,12 +160,15 @@ const fakeCpp = (now: () => number) =>
             at: now(),
           })
           // Decided as the request arrives, answered after any hold: a slow answer says what was so when asked.
-          const failure = cpp.failure
+          const { failure, claimFails, ackFails } = cpp
           const view = path.match(/^\/pacer\/v1\/sessions\/([^/]+)$/)?.[1]
           const counted = failure === undefined && view !== undefined && request.method === "GET"
           if (counted) cpp.inflight.most = Math.max(cpp.inflight.most, ++cpp.inflight.now)
-          if ([...cpp.holds].some((prefix) => path.startsWith(prefix)))
+          if ([...cpp.holds].some((prefix) => path.startsWith(prefix))) {
+            owed--
             await new Promise<void>((resolve) => waiting.push(resolve))
+            owed++
+          }
           if (counted) cpp.inflight.now--
           if (cpp.wakeDelay > 0 && text.includes('"type":"wake"')) await Bun.sleep(cpp.wakeDelay)
           if (cpp.answerDelay > 0) await Bun.sleep(cpp.answerDelay)
@@ -171,10 +179,24 @@ const fakeCpp = (now: () => number) =>
               failure.status,
               failure.retryAfter ? { "retry-after": String(failure.retryAfter) } : {},
             )
-          return route(request.method, path, url.searchParams, text ? JSON.parse(text) : undefined)
+          return route(
+            request.method,
+            path,
+            url.searchParams,
+            text ? JSON.parse(text) : undefined,
+            claimFails,
+            ackFails,
+          )
         },
       })
-      const route = (method: string, path: string, query: URLSearchParams, body: unknown): Response => {
+      const route = (
+        method: string,
+        path: string,
+        query: URLSearchParams,
+        body: unknown,
+        claimFails: number | undefined,
+        ackFails: boolean,
+      ): Response => {
         if (path === "/pacer/v1/stream") {
           const opened: { controller?: ReadableStreamDefaultController<Uint8Array> } = {}
           return new Response(
@@ -229,8 +251,8 @@ const fakeCpp = (now: () => number) =>
           // `agents: false` (`memory.news_held`): only the news no agent caused, which a test's item marks with
           // `agent: true`; CPP keeps that flag on its row and doesn't send it.
           const agents = (body as Json | undefined)?.agents !== false
-          if (!news[2] && cpp.claimFails)
-            return answer({ error: { type: "internal", message: `synthetic ${cpp.claimFails}` } }, cpp.claimFails)
+          if (!news[2] && claimFails)
+            return answer({ error: { type: "internal", message: `synthetic ${claimFails}` } }, claimFails)
           if (!news[2])
             return answer({
               items: untold(items).filter(
@@ -240,7 +262,7 @@ const fakeCpp = (now: () => number) =>
                   (working || !cpp.spent.has(news[1])),
               ),
             })
-          if (cpp.ackFails) return answer({ error: { type: "internal", message: "synthetic 500" } }, 500)
+          if (ackFails) return answer({ error: { type: "internal", message: "synthetic 500" } }, 500)
           const ids = ((body as Json).ids as string[]).filter((id) => untold(items).some((item) => item.id === id))
           for (const id of ids) cpp.told.add(id)
           return answer({ told: ids.length })
@@ -373,6 +395,7 @@ const fakeCpp = (now: () => number) =>
           cpp.holds.clear()
           for (const resolve of waiting.splice(0)) resolve()
         },
+        owed: () => owed,
         inflight: { now: 0, most: 0 },
         wakeDelay: 0,
         answerDelay: 0,
@@ -795,11 +818,11 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
 })
 
 /** Waits, on the real clock, until `ok` holds: the fake CPP and the database answer in real time. */
-const until = Effect.fnUntraced(function* (what: string, ok: () => boolean) {
+const until = Effect.fnUntraced(function* (what: string, ok: () => boolean, pause = 2) {
   const deadline = performance.now() + 5_000
   while (!ok()) {
     if (performance.now() > deadline) return yield* Effect.die(new Error(`never happened: ${what}`))
-    yield* TestClock.withLive(Effect.sleep("2 millis"))
+    yield* TestClock.withLive(Effect.sleep(pause))
   }
 })
 /**
@@ -835,8 +858,15 @@ const elapse = Effect.fnUntraced(function* (h: Harness, ms: number, beat = 20_00
   }
   yield* idle(h)
 })
-/** Lets real work already under way finish. */
-const settle = TestClock.withLive(Effect.sleep("30 millis"))
+/**
+ * Lets work already under way finish, where nothing tells its end, as before a look that nothing happened: until the fake
+ * CPP owed no answer for 30 turns of the event loop in a row. The program, the fake CPP and the test share that loop, so
+ * it's counted in its turns: on a busy machine 30 ms can pass in one, in which no answer got through.
+ */
+const settle = Effect.fnUntraced(function* (h: Harness) {
+  let turns = 0
+  yield* until("the fake CPP owes no answer", () => (turns = h.cpp.owed() === 0 ? turns + 1 : 0) >= 30, 1)
+})
 
 const status = (h: Harness) => Effect.runSync(h.connection.status())
 const seen = (h: Harness, path: string, method = "GET") =>
@@ -848,11 +878,23 @@ const toldChat = (h: Harness, sessionID: SessionID) =>
     .flatMap((event) => (event.type === "pacer.chat.updated" ? [(event.data as { chat: Pacer.Chat }).chat] : []))
     .findLast((item) => item.sessionID === sessionID)
 
-/** Sends CPP's heartbeat and waits until the connection heard it. */
+/** Sends CPP's heartbeat and waits until the connection heard it, which tells only once the test clock moved on. */
 const heartbeat = Effect.fnUntraced(function* (h: Harness) {
   const now = yield* Clock.currentTimeMillis
   h.cpp.heartbeat()
   yield* until("the heartbeat heard", () => status(h).asOf === now)
+})
+
+/**
+ * Until the connection has taken in all the fake CPP told it so far: a heartbeat sent after it is heard, and what it
+ * started is done, a claim's failure noted too.
+ */
+const taken = Effect.fnUntraced(function* (h: Harness) {
+  yield* idle(h)
+  yield* TestClock.adjust("1 millis")
+  yield* heartbeat(h)
+  yield* idle(h)
+  yield* settle(h)
 })
 
 /** Connects and waits until the pacer is on and the stream is open. */
@@ -897,7 +939,7 @@ const ask = Effect.fnUntraced(function* (h: Harness, sessionID: SessionID) {
   const reads = seen(h, viewPath(sessionID)).length
   const answer = yield* h.connection.chat(sessionID)
   yield* until("the read asked for", () => seen(h, viewPath(sessionID)).length > reads)
-  yield* settle
+  yield* settle(h)
   return answer
 })
 
@@ -977,7 +1019,7 @@ describe("PacerConnection states", () => {
   it.effect("is not set up without an endpoint, and on once CPP answers", () =>
     Effect.gen(function* () {
       const h = yield* harness()
-      yield* settle
+      yield* settle(h)
       expect(status(h)).toMatchObject({ state: "unset", refused: false })
       expect(h.cpp.seen).toEqual([])
       expect(
@@ -1008,7 +1050,7 @@ describe("PacerConnection states", () => {
       const asked = h.cpp.seen.length
 
       for (let second = 0; second < 120; second++) yield* TestClock.adjust("1 second")
-      yield* settle
+      yield* settle(h)
       expect(h.cpp.seen).toHaveLength(asked)
 
       h.cpp.failure = undefined
@@ -1026,7 +1068,7 @@ describe("PacerConnection states", () => {
       yield* until("no pacer", () => status(h).state === "no-pacer")
       const asked = h.cpp.seen.length
       for (let second = 0; second < 120; second++) yield* TestClock.adjust("1 second")
-      yield* settle
+      yield* settle(h)
       // No polling while there is no pacer.
       expect(h.cpp.seen).toHaveLength(asked)
 
@@ -1062,7 +1104,7 @@ describe("PacerConnection states", () => {
     Effect.gen(function* () {
       const h = yield* harness()
       const shared = () => Effect.runSync(h.shared.get())
-      yield* settle
+      yield* settle(h)
       expect(shared()).toEqual(status(h))
       expect(shared().state).toBe("unset")
       h.cpp.failure = "plain"
@@ -1108,11 +1150,11 @@ describe("PacerConnection states", () => {
 
         // The stream ends: the status stays on, and the state is read again a second later.
         h.cpp.end()
-        yield* settle
+        yield* settle(h)
         expect(status(h).state).toBe("on")
         const ended = seen(h, "/pacer/v1/state").length
         yield* TestClock.adjust("999 millis")
-        yield* settle
+        yield* settle(h)
         expect(seen(h, "/pacer/v1/state")).toHaveLength(ended)
         yield* TestClock.adjust("1 millis")
         yield* until("read again", () => seen(h, "/pacer/v1/state").length === ended + 1)
@@ -1124,23 +1166,23 @@ describe("PacerConnection states", () => {
           yield* TestClock.adjust("1 second")
           if (second % 25 === 0) yield* heartbeat(h)
         }
-        yield* settle
+        yield* settle(h)
         h.cpp.failure = { status: 503 }
         const lastContact = status(h).asOf
         const endedAt = yield* Clock.currentTimeMillis
         h.cpp.end()
-        yield* settle
+        yield* settle(h)
         const failing = seen(h, "/pacer/v1/state").length
         // Each wait is stepped to its last millisecond, then past it, and the try awaited on the real clock: the
         // clock never runs ahead of a try a busy machine is slow to send (0.0.137's gate: 300 ms late twice).
         const waits = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]
         for (const [index, wait] of waits.entries()) {
           yield* TestClock.adjust(`${wait - 1} millis`)
-          yield* settle
+          yield* settle(h)
           expect(seen(h, "/pacer/v1/state")).toHaveLength(failing + index)
           yield* TestClock.adjust("1 millis")
           yield* until(`try ${index + 1}`, () => seen(h, "/pacer/v1/state").length === failing + index + 1)
-          yield* settle
+          yield* settle(h)
         }
         yield* until("unreachable", () => status(h).state === "unreachable")
         expect(status(h)).toMatchObject({ state: "unreachable", refused: false })
@@ -1221,12 +1263,12 @@ describe("PacerConnection states", () => {
           yield* TestClock.adjust("1 second")
           expect(status(h).state).toBe("on")
         }
-        yield* settle
+        yield* settle(h)
         // A notice before it is the stream's first bytes: followed as ever.
         h.cpp.notice("request", { keys: [1], at: 1 })
         yield* until("the notice heard", () => seen(h, "/pacer/v1/monitor/requests").length === 1)
         h.cpp.heartbeat()
-        yield* settle
+        yield* settle(h)
         expect(status(h).state).toBe("on")
         expect(seen(h, "/pacer/v1/stream")).toHaveLength(1)
         expect(h.published.filter((event) => event.type === "pacer.status")).toHaveLength(1)
@@ -1243,7 +1285,7 @@ describe("PacerConnection states", () => {
       // No headers for 60 s: as gone as a silent stream.
       for (let second = 0; second < 61 && status(h).state === "on"; second++) {
         yield* TestClock.adjust("1 second")
-        yield* settle
+        yield* settle(h)
       }
       yield* until("unreachable", () => status(h).state === "unreachable")
       h.cpp.release()
@@ -1264,7 +1306,7 @@ describe("PacerConnection states", () => {
       h.cpp.notice("capabilities", { at: 1 })
       yield* until("the notice read", () => h.refreshes.count === refreshes + 1)
       for (let second = 0; second < 59; second++) yield* TestClock.adjust("1 second")
-      yield* settle
+      yield* settle(h)
       expect(seen(h, "/pacer/v1/stream")).toHaveLength(1)
       expect(h.cpp.streams()).toBe(1)
       // Silent 60 s: the connection hangs up, and reads the state again a second later to connect again.
@@ -1289,7 +1331,7 @@ describe("PacerConnection states", () => {
         yield* TestClock.adjust("1 second")
         if (second % 25 === 0) yield* heartbeat(h)
       }
-      yield* settle
+      yield* settle(h)
       expect(h.cpp.seen.map((item) => item.path)).toEqual(asked)
       expect(h.cpp.streams()).toBe(1)
     }),
@@ -1311,7 +1353,7 @@ describe("PacerConnection notices", () => {
 
       h.cpp.notice("request", { keys: [1], at: 1 })
       yield* until("requests updated", () => h.published.some((event) => event.type === "pacer.requests.updated"))
-      yield* settle
+      yield* settle(h)
       expect(seen(h, "/pacer/v1/monitor/requests").map((item) => item.query.toString())).toEqual([
         "limit=50&from=0&totals=0",
       ])
@@ -1341,6 +1383,7 @@ describe("PacerConnection notices", () => {
         // A first read, so that the next takes up to 500 new rows.
         h.cpp.notice("request", { keys: [1], at: 1 })
         yield* until("read", () => seen(h, "/pacer/v1/monitor/requests").length === 1)
+        yield* settle(h)
         // The subagent's first request reached CPP before its step's start was published here; another client's 200
         // chats come after the early chat's request.
         h.cpp.rows = [
@@ -1356,7 +1399,7 @@ describe("PacerConnection notices", () => {
         h.cpp.notice("request", { keys: [1], at: 2 })
         yield* until("read again", () => seen(h, "/pacer/v1/monitor/requests").length === 2)
         yield* idle(h)
-        yield* settle
+        yield* settle(h)
         expect(seen(h, "/pacer/v1/monitor/requests")[1].query.get("limit")).toBe("500")
         expect(told()).toEqual([])
 
@@ -1365,7 +1408,7 @@ describe("PacerConnection notices", () => {
         expect(told()).toEqual([{ sessionID: child }, { sessionID: parent }])
         // Pushed out by the newer ones.
         yield* step(h, early)
-        yield* settle
+        yield* settle(h)
         expect(told()).toHaveLength(2)
       }),
   )
@@ -1388,7 +1431,7 @@ describe("PacerConnection notices", () => {
       h.cpp.notice("request", { keys: [1], at: 1 })
       yield* until("read", () => seen(h, "/pacer/v1/monitor/requests").length === 1)
       yield* idle(h)
-      yield* settle
+      yield* settle(h)
       expect(told()).toStrictEqual([{ sessionID: named }])
 
       // 501 new ones, one more than a read takes: the other chat's, the oldest, is past the page read.
@@ -1402,7 +1445,7 @@ describe("PacerConnection notices", () => {
       h.cpp.notice("request", { keys: [1], at: 2 })
       yield* until("read again", () => seen(h, "/pacer/v1/monitor/requests").length === 2)
       yield* idle(h)
-      yield* settle
+      yield* settle(h)
       expect(seen(h, "/pacer/v1/monitor/requests")[1].query.toString()).toBe("after=1&limit=500&from=0&totals=0")
       expect(told()).toStrictEqual([{ sessionID: named }, {}])
     }),
@@ -1561,7 +1604,7 @@ describe("PacerConnection notices", () => {
       listed({ model: "model-a", account: "auth-a", warm_until: h.cpp.time() + 360_000 })
       yield* until("merged", () => h.published.some((event) => event.type === "pacer.chat.updated"))
       expect(yield* h.connection.chat(id)).toMatchObject({ nextUse: { account: "auth-b" }, forceUse: { when: "soon" } })
-      yield* settle
+      yield* settle(h)
       expect(seen(h, viewPath(id))).toHaveLength(1)
       // Another model: they were the old model's; the view is read again when asked.
       h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { model: "model-c" }))
@@ -1630,7 +1673,7 @@ describe("PacerConnection notices", () => {
         // Listed again before anyone asks: still nothing read.
         h.cpp.notice("session", { keys: [1], at: 2 })
         yield* until("listed twice", () => seen(h, "/pacer/v1/sessions").length === 2)
-        yield* settle
+        yield* settle(h)
         expect(ids.map((id) => seen(h, viewPath(id)).length)).toEqual([1, 1])
         // Asked for, the first is answered as held, then read once, however often asked.
         expect((yield* h.connection.chat(ids[0]))?.compactAt).toBeDefined()
@@ -1638,12 +1681,12 @@ describe("PacerConnection notices", () => {
         yield* until("read again", () => seen(h, viewPath(ids[0])).length === 2)
         yield* until("told", () => toldChat(h, ids[0]) !== undefined && toldChat(h, ids[0])?.compactAt === undefined)
         yield* h.connection.chat(ids[0])
-        yield* settle
+        yield* settle(h)
         expect(seen(h, viewPath(ids[0]))).toHaveLength(2)
         expect((yield* h.connection.chat(ids[0]))?.compactAt).toBeUndefined()
         // The second, listed as it was read, is neither read again nor told.
         expect((yield* h.connection.chat(ids[1]))?.compactAt).toBeDefined()
-        yield* settle
+        yield* settle(h)
         expect(seen(h, viewPath(ids[1]))).toHaveLength(1)
         expect(toldChat(h, ids[1])).toBeUndefined()
 
@@ -1652,7 +1695,7 @@ describe("PacerConnection notices", () => {
         h.published.length = 0
         h.cpp.notice("session", { keys: [1], at: 3 })
         yield* until("listed three times", () => seen(h, "/pacer/v1/sessions").length === 3)
-        yield* settle
+        yield* settle(h)
         expect(h.published.filter((event) => event.type === "pacer.chat.updated")).toEqual([])
         expect(seen(h, viewPath(ids[0]))).toHaveLength(2)
         expect((yield* h.connection.chat(ids[0]))?.warm).toBe(true)
@@ -1673,14 +1716,14 @@ describe("PacerConnection notices", () => {
       h.cpp.listed = [{ id: first, session_id: 7, warm: true, warm_until: h.cpp.time() + 300_000 }]
       h.cpp.notice("session", { keys: [1], at: 1 })
       yield* until("listed", () => seen(h, "/pacer/v1/sessions").length === 1)
-      yield* settle
+      yield* settle(h)
       h.cpp.views.set(second, chatView(second, h.cpp.time(), { warm: false, warm_until: null }))
       expect((yield* h.connection.chat(ids[1]))?.warm).toBe(true)
       yield* until("read again", () => seen(h, viewPath(ids[1])).length === 2)
       yield* until("told", () => toldChat(h, ids[1])?.warm === false)
       // The listed one is as listed.
       yield* h.connection.chat(ids[0])
-      yield* settle
+      yield* settle(h)
       expect(seen(h, viewPath(ids[0]))).toHaveLength(1)
     }),
   )
@@ -1724,7 +1767,7 @@ describe("PacerConnection notices", () => {
         h.cpp.listed = newer(3)
         h.cpp.notice("compact", { sessions: [], many: true, at: 2 })
         yield* until("listed again", () => seen(h, "/pacer/v1/sessions").length === 2)
-        yield* settle
+        yield* settle(h)
         expect(seen(h, viewPath(id))).toHaveLength(2)
       }),
   )
@@ -1764,7 +1807,7 @@ describe("PacerConnection notices", () => {
           h.cpp.notice("compact", { sessions: [], many: true, at })
           yield* until("the one left out compacted", () => h.execution.woken.includes(left))
           yield* idle(h)
-          yield* settle
+          yield* settle(h)
         }
         // The sessions were looked through for the short list and the first full one, not for the second.
         expect(h.lists.count).toBe(2)
@@ -1799,13 +1842,13 @@ describe("PacerConnection notices", () => {
       const reads = seen(h, viewPath(id)).length
       yield* compaction(cppModel)
       yield* until("cleared", cleared)
-      yield* settle
+      yield* settle(h)
       expect(seen(h, viewPath(id))).toHaveLength(reads)
       h.cpp.holds.add(viewPath(id))
       expect((yield* h.connection.chat(id))?.compactAt).toBeUndefined()
       yield* until("read asked", () => seen(h, viewPath(id)).length === reads + 1 && h.cpp.inflight.now === 1)
       h.cpp.release()
-      yield* settle
+      yield* settle(h)
       expect((yield* h.connection.chat(id))?.compactAt).toBeUndefined()
 
       // Through another provider: told to CPP, with "compacts at" gone at once too; read when asked for.
@@ -1820,7 +1863,7 @@ describe("PacerConnection notices", () => {
       yield* until("cleared again", cleared)
       yield* until("told", () => seen(h, `${viewPath(id)}/events`, "POST").length === 1)
       expect(seen(h, `${viewPath(id)}/events`, "POST").map((item) => item.body)).toEqual([{ type: "compacted" }])
-      yield* settle
+      yield* settle(h)
       expect(seen(h, viewPath(id))).toHaveLength(before)
       yield* ask(h, id)
       expect(seen(h, viewPath(id))).toHaveLength(before + 1)
@@ -1838,18 +1881,18 @@ describe("PacerConnection notices", () => {
       const updates = () => h.published.filter((event) => event.type === "pacer.accounts.updated").length
       // Held (after the state's at connect): the 10 s rest starts now.
       yield* until("read", () => updates() === 2)
-      yield* settle
+      yield* settle(h)
       expect(seen(h, "/pacer/v1/meters")).toHaveLength(1)
       for (let notice = 0; notice < 5; notice++) {
         h.cpp.notice("reading", { at: 2 })
         yield* TestClock.adjust("1 second")
-        yield* settle
+        yield* taken(h)
       }
       expect(seen(h, "/pacer/v1/meters")).toHaveLength(1)
       yield* TestClock.adjust("5 seconds")
       yield* until("read once more", () => seen(h, "/pacer/v1/meters").length === 2)
       yield* TestClock.adjust("20 seconds")
-      yield* settle
+      yield* settle(h)
       expect(seen(h, "/pacer/v1/meters")).toHaveLength(2)
       expect(h.published.filter((event) => event.type === "pacer.accounts.updated")).toHaveLength(2)
 
@@ -1876,7 +1919,7 @@ describe("PacerConnection notices", () => {
         yield* until("asked at connect", () => asked() === 1)
         // Refused: no notice of it reads it again, until the owner may have allowed it.
         h.cpp.notice("attention", { at: 1 })
-        yield* settle
+        yield* settle(h)
         expect(asked()).toBe(1)
         h.cpp.attention = [
           {
@@ -1889,12 +1932,12 @@ describe("PacerConnection notices", () => {
           },
         ]
         h.cpp.notice("settings", { at: 2 })
-        yield* settle
+        yield* settle(h)
         expect(asked()).toBe(1)
         // The owner turned it on for the key: CPP tells its streams `capabilities`.
         h.cpp.notice("capabilities", { at: 2 })
         yield* until("asked after capabilities", () => asked() === 2)
-        yield* settle
+        yield* settle(h)
         // The first list from this CPP and key tells nothing.
         expect(raised()).toHaveLength(0)
         h.cpp.attention = [
@@ -1925,13 +1968,15 @@ describe("PacerConnection notices", () => {
         h.refreshes.hold = yield* Deferred.make<void>()
         h.cpp.notice("ready", { providers: ["claude"], models: ["claude-opus-5-5"], at: 1 })
         yield* until("the models read", () => h.refreshes.count === before + 1)
-        yield* settle
+        yield* settle(h)
         // Told only once the catalog is read again: a server before 2026-11-19 left a resting login's model out of it.
         expect(ready()).toHaveLength(0)
         h.cpp.notice("ready", { providers: ["claude"], models: ["claude-haiku-5-5"], at: 2 })
         yield* TestClock.adjust("1 second")
         h.cpp.notice("ready", { providers: ["codex"], at: 3 })
-        yield* settle
+        yield* TestClock.adjust("1 millis")
+        yield* heartbeat(h)
+        yield* settle(h)
         const hold = h.refreshes.hold
         h.refreshes.hold = undefined
         yield* Deferred.succeed(hold, undefined)
@@ -1940,7 +1985,7 @@ describe("PacerConnection notices", () => {
         // The two that came during the read: one more read, one event, any model as the second named none.
         expect(ready()[1]?.data).toEqual({ providers: ["claude", "codex"], models: [] })
         expect(h.refreshes.count).toBe(before + 2)
-        yield* settle
+        yield* settle(h)
         expect(ready()).toHaveLength(2)
         expect(h.cpp.seen.length).toBe(reads)
       }),
@@ -1989,7 +2034,7 @@ describe("PacerConnection chats", () => {
 
       // A step reads nothing; asked for, the chat is answered at once, as nothing is held yet, and read beside it.
       yield* step(h, id)
-      yield* settle
+      yield* settle(h)
       expect(seen(h, viewPath(id))).toHaveLength(0)
       expect(yield* h.connection.chat(id)).toBeUndefined()
       yield* until("read", () => h.published.some((event) => event.type === "pacer.chat.updated"))
@@ -2047,12 +2092,12 @@ describe("PacerConnection chats", () => {
         // less. The times shown stay where they were.
         yield* TestClock.adjust("900 millis")
         h.cpp.end()
-        yield* settle
+        yield* settle(h)
         yield* TestClock.adjust("1 second")
         yield* until("connected again", () => seen(h, "/pacer/v1/state").length === 2 && h.cpp.streams() === 1)
         expect((yield* h.connection.chat(id))?.warmUntil).toBe(shown)
         yield* until("read again after the reconnect", () => seen(h, viewPath(id)).length === 2)
-        yield* settle
+        yield* settle(h)
         expect((yield* h.connection.chat(id))?.warmUntil).toBe(shown)
 
         // CPP's clock jumps a minute ahead: the next answer doesn't meet the bounds held, which start over from it.
@@ -2090,7 +2135,7 @@ describe("PacerConnection chats", () => {
         })
         yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: id })
       }
-      yield* settle
+      yield* settle(h)
       expect(h.cpp.seen).toHaveLength(asked)
       expect(h.lookups.count).toBe(lookups)
     }),
@@ -2112,13 +2157,13 @@ describe("PacerConnection chats", () => {
         started: 0,
       })
       // Nothing goes to CPP for it while the step's own request does.
-      yield* settle
+      yield* settle(h)
       expect(labels()).toEqual([])
       yield* h.bus.publish(SessionEvent.Step.Streamed, { sessionID: id, assistantMessageID })
       yield* until("labelled", () => labels().length === 1)
       yield* step(h, id)
       yield* step(h, id)
-      yield* settle
+      yield* settle(h)
       expect(labels()).toEqual([{ type: "label", label: "A titled chat" }])
       expect(seen(h, viewPath(id))).toEqual([])
     }),
@@ -2131,7 +2176,7 @@ describe("PacerConnection chats", () => {
       const ids = yield* Effect.forEach(Array.from({ length: 200 }), () => chat(h))
       for (const id of ids) h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), h.cpp.time()))
       for (let round = 0; round < 5; round++) for (const id of ids) yield* step(h, id)
-      yield* settle
+      yield* settle(h)
       expect(ids.reduce((sum, id) => sum + seen(h, viewPath(id)).length, 0)).toBe(0)
       expect(h.published.filter((event) => event.type === "pacer.chat.updated")).toEqual([])
     }),
@@ -2172,7 +2217,7 @@ describe("PacerConnection chats", () => {
         h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { warm_until: warmAt(round) }))
         const before = (yield* h.connection.chat(id))!.warmUntil
         yield* step(h, id)
-        yield* settle
+        yield* settle(h)
         expect(seen(h, viewPath(id))).toHaveLength(round)
         // At its step's end the TUI asks, twice here, while CPP is slow: the held view at once, and one read.
         h.cpp.holds.add(viewPath(id))
@@ -2182,7 +2227,7 @@ describe("PacerConnection chats", () => {
         h.cpp.release()
         yield* until("the new view", () => toldChat(h, id)?.warmUntil !== before)
         yield* h.connection.chat(id)
-        yield* settle
+        yield* settle(h)
         expect(seen(h, viewPath(id))).toHaveLength(round + 1)
       }
     }),
@@ -2213,7 +2258,7 @@ describe("PacerConnection chats", () => {
       h.cpp.holds.delete(viewPath(id))
       h.cpp.release()
       yield* until("read again once the read under way ended", () => seen(h, viewPath(id)).length === 3)
-      yield* settle
+      yield* settle(h)
       expect(seen(h, viewPath(id))).toHaveLength(3)
     }),
   )
@@ -2238,7 +2283,7 @@ describe("PacerConnection chats", () => {
       expect((yield* ask(h, id))?.account).toBeUndefined()
       yield* until("the view held", () => toldChat(h, id) !== undefined)
       expect(yield* h.connection.chat(id)).toMatchObject({ sessionID: id })
-      yield* settle
+      yield* settle(h)
       expect(seen(h, viewPath(id))).toHaveLength(1)
       // The step went out: CPP routed it. Asked as it starts, the view is read again.
       h.cpp.views.set(uuid, chatView(uuid, h.cpp.time()))
@@ -2249,7 +2294,7 @@ describe("PacerConnection chats", () => {
       // With an account held, a step's start makes it no older: asking reads nothing.
       yield* started
       yield* h.connection.chat(id)
-      yield* settle
+      yield* settle(h)
       expect(seen(h, viewPath(id))).toHaveLength(2)
     }),
   )
@@ -2270,7 +2315,7 @@ describe("PacerConnection chats", () => {
       yield* until("read", () => seen(h, viewPath(id)).length === 2)
       yield* step(h, id)
       h.cpp.release()
-      yield* settle
+      yield* settle(h)
       yield* h.connection.chat(id)
       yield* until("read again", () => seen(h, viewPath(id)).length === 3)
     }),
@@ -2288,11 +2333,11 @@ describe("PacerConnection chats", () => {
       for (const id of ids) yield* h.connection.chat(id)
       yield* until("4 reads in flight", () => h.cpp.inflight.now === 4)
       for (let round = 0; round < 2; round++) for (const id of ids) yield* h.connection.chat(id)
-      yield* settle
+      yield* settle(h)
       expect(h.cpp.inflight.now).toBe(4)
       h.cpp.release()
       yield* until("every chat read", () => ids.every((id) => seen(h, viewPath(id)).length >= 1))
-      yield* settle
+      yield* settle(h)
       expect(h.cpp.inflight.most).toBe(4)
       expect(ids.map((id) => seen(h, viewPath(id)).length)).toEqual(ids.map(() => 1))
     }),
@@ -2336,9 +2381,9 @@ describe("PacerConnection chats", () => {
       const other = yield* chat(h)
       expect(yield* h.connection.chat(other)).toBeUndefined()
       yield* until("looked up", () => seen(h, viewPath(other)).length === 1)
-      yield* settle
+      yield* settle(h)
       expect(yield* h.connection.chat(other)).toBeUndefined()
-      yield* settle
+      yield* settle(h)
       expect(seen(h, viewPath(other))).toHaveLength(1)
     }),
   )
@@ -2406,7 +2451,7 @@ describe("PacerConnection chats", () => {
       expect(seen(h, "/pacer/v1/settings")).toHaveLength(4)
 
       // A chat without its own switch follows the key's: a view held from before is read again when asked for.
-      yield* settle
+      yield* settle(h)
       expect(seen(h, viewPath(id))).toHaveLength(reads)
       yield* ask(h, id)
       expect(seen(h, viewPath(id))).toHaveLength(reads + 1)
@@ -2539,7 +2584,7 @@ describe("PacerConnection chats", () => {
         yield* call("agent", "subagent", { prompt: "look" })
         yield* done("sleep")
         yield* done("agent")
-        yield* settle
+        yield* settle(h)
         expect(activity()).toEqual(["active"])
         // The command ended: its notice wakes the chat, and the end of that run ends the chat's work.
         yield* stopServer
@@ -2580,7 +2625,7 @@ describe("PacerConnection chats", () => {
         yield* stopImage
         yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: id })
         yield* until("inactive after the image", () => activity().length === 8)
-        yield* settle
+        yield* settle(h)
         expect(activity()).toEqual([
           "active",
           "inactive",
@@ -2625,14 +2670,14 @@ describe("PacerConnection chats", () => {
         // Its run ends with the landing still waiting: active, and not closed.
         yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
         yield* until("active", () => activities(h, child).length === 1)
-        yield* settle
+        yield* settle(h)
         expect(events().filter((type) => type !== "label")).toEqual(["active"])
 
         // The landing ends: its notice wakes the subagent, and the end of that run closes its chat.
         yield* stop
         yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
         yield* until("closed", () => events().includes("closed"))
-        yield* settle
+        yield* settle(h)
         expect(events().filter((type) => type !== "label")).toEqual(["active", "closed"])
       }),
   )
@@ -2815,7 +2860,7 @@ describe("PacerConnection chats", () => {
       // lease of 45 minutes after the last never runs out.
       yield* elapse(h, 70 * 60_000)
       yield* until("renewed three times", () => activities(h, child).length === 4)
-      yield* settle
+      yield* settle(h)
       expect(events().filter((type) => type !== "label")).toEqual(["active", "active", "active", "active"])
       expect(signals(h, child).map((item) => item.at - start)).toEqual(
         [0, 1, 2, 3].map((n) => n * PacerConnection.RENEW_MS),
@@ -2850,7 +2895,7 @@ describe("PacerConnection chats", () => {
       }
       yield* heartbeat(h)
       h.cpp.release()
-      yield* settle
+      yield* settle(h)
       expect(signals(h, id)).toHaveLength(1)
       // Told again within half a minute of its timeout, not at a renewal 20 minutes on.
       yield* elapse(h, PacerConnection.RETRY_MS)
@@ -2882,7 +2927,7 @@ describe("PacerConnection chats", () => {
 
         // Not before 20 minutes, then at 20 and 40.
         yield* elapse(h, PacerConnection.RENEW_MS - 20_000)
-        yield* settle
+        yield* settle(h)
         expect(signals(h, id)).toHaveLength(1)
         yield* elapse(h, 20_000)
         yield* until("renewed", () => signals(h, id).length === 2)
@@ -2890,13 +2935,13 @@ describe("PacerConnection chats", () => {
         yield* until("renewed again", () => signals(h, id).length === 3)
         // The job ends without waking the chat: the next renewal counts it out.
         yield* stop
-        yield* settle
+        yield* settle(h)
         expect(signals(h, id)).toHaveLength(3)
         yield* elapse(h, PacerConnection.RENEW_MS)
         yield* until("inactive", () => signals(h, id).length === 4)
         // Nothing more once the work ended.
         yield* elapse(h, PacerConnection.RENEW_MS)
-        yield* settle
+        yield* settle(h)
         expect(seen(h, "/pacer/v1/stream")).toHaveLength(1)
         expect(signals(h, id)).toEqual(
           [0, 1, 2, 3].map((renewals, index) => ({
@@ -2965,7 +3010,7 @@ describe("PacerConnection chats", () => {
           () =>
             durations(h, worker).length === 2 && durations(h, unread).length === 3 && durations(h, read).length === 2,
         )
-        yield* settle
+        yield* settle(h)
         expect(durations(h, worker)).toEqual([240, null])
         expect(durations(h, unread)).toEqual([240, 300, null])
         expect(durations(h, read)).toEqual([300, null])
@@ -3026,7 +3071,7 @@ describe("PacerConnection chats", () => {
         for (const sessionID of all) yield* h.connection.chat(sessionID)
         const cleared = [idle, working, waited, normal, waiting]
         yield* until("all five cleared", () => cleared.every((sessionID) => durations(h, sessionID).length === 1))
-        yield* settle
+        yield* settle(h)
         for (const sessionID of cleared) expect(durations(h, sessionID)).toEqual([null])
         expect(seen(h, viewPath(own), "PATCH")).toEqual([])
         expect(activities(h, waiting)).toEqual(["active"])
@@ -3081,7 +3126,7 @@ describe("PacerConnection chats", () => {
             activities(h, waiting).length === 2 &&
             activities(h, ended).length === 2,
         )
-        yield* settle
+        yield* settle(h)
         expect(activities(h, restarted)).toEqual(["active", "active"])
         expect(activities(h, waiting)).toEqual(["active", "active"])
         expect(activities(h, ended)).toEqual(["active", "inactive"])
@@ -3103,7 +3148,7 @@ describe("PacerConnection chats", () => {
         // a shell running across 0.0.146 -> 0.0.147 came back 3 s after the service started, and its chat told no
         // `active` for 66 minutes).
         yield* online(h)
-        yield* settle
+        yield* settle(h)
         expect(activities(h, restarted)).toEqual([])
         const end = yield* Deferred.make<string>()
         yield* h.jobs.start({
@@ -3122,7 +3167,7 @@ describe("PacerConnection chats", () => {
           command: "bun run dev",
         })
         yield* until("active for the job moved", () => activities(h, moved).length === 1)
-        yield* settle
+        yield* settle(h)
         expect(activities(h, restarted)).toEqual(["active"])
         expect(activities(h, moved)).toEqual(["active"])
         // Its renewal goes on while the job runs.
@@ -3176,7 +3221,7 @@ describe("PacerConnection chats", () => {
         stops.push(yield* background(h, "sh_foreign_2", shell(foreign, "sh_foreign_2")))
         yield* until("the one taken back told", () => activities(h, back).length === 1)
         yield* idle(h)
-        yield* settle
+        yield* settle(h)
         expect(activities(h, waiting)).toEqual(["active"])
         expect(activities(h, parent)).toEqual(["active"])
         // Each was asked for once, however many jobs it has; the subagent's own chat has none.
@@ -3281,7 +3326,7 @@ describe("PacerConnection chats", () => {
         yield* spent("title")
         yield* compaction(idler, cppModel)
         yield* idle(h)
-        yield* settle
+        yield* settle(h)
         expect(events(id)).toEqual([
           "active",
           "active",
@@ -3339,7 +3384,7 @@ describe("PacerConnection chats", () => {
           [renamed, remodelled, switched, reverted, compacted, deleted].every((id) => types(id).length === 1),
         )
         yield* idle(h)
-        yield* settle
+        yield* settle(h)
         expect([renamed, remodelled, switched, reverted, compacted, deleted].map((id) => types(id))).toEqual([
           ["label"],
           ["model_changed"],
@@ -3380,7 +3425,7 @@ describe("PacerConnection chats", () => {
       // Its close answered and taken in first: one unanswered when the clock jumps is told again.
       yield* idle(h)
       for (let minute = 0; minute < 3; minute++) yield* TestClock.adjust(PacerConnection.RENEW_MS)
-      yield* settle
+      yield* settle(h)
       expect(events()).toEqual(["active", "closed"])
     }),
   )
@@ -3405,7 +3450,7 @@ describe("PacerConnection chats", () => {
         at: 1,
       })
       yield* until("compacted", () => h.execution.woken.slice(woken).includes(idle))
-      yield* settle
+      yield* settle(h)
       expect(h.execution.woken.slice(woken)).toEqual([idle])
       expect((yield* h.sessions.inbox(idle)).map((item) => item.type)).toEqual(["compaction"])
       expect((yield* h.sessions.inbox(running)).map((item) => item.type)).toEqual([])
@@ -3430,7 +3475,7 @@ describe("PacerConnection chats", () => {
         at: 1,
       })
       yield* until("compacted", () => h.execution.woken.slice(woken).length === 2)
-      yield* settle
+      yield* settle(h)
       const payloads = (id: SessionID) =>
         Effect.map(h.sessions.inbox(id), (items) => items.map((item) => item.type === "compaction" && item.payload))
       // The model of its last answer, whose cache is warm, then the one selected since; never the compaction agent's.
@@ -3460,7 +3505,7 @@ describe("PacerConnection chats", () => {
       // A notice behind it, handled after it: the catalog is read for this one only.
       h.cpp.notice("capabilities", { at: 2 })
       yield* until("capabilities", () => h.refreshes.count === refreshes + 1)
-      yield* settle
+      yield* settle(h)
       expect(h.refreshes.count).toBe(refreshes + 1)
       expect(h.cpp.seen).toHaveLength(asked)
       // Asked for, the held view is answered at once and read again beside it.
@@ -3510,7 +3555,7 @@ describe("PacerConnection chats", () => {
         h.published.length = 0
         h.cpp.notice("session", { keys: [1], at: 1 })
         yield* until("listed", () => seen(h, "/pacer/v1/sessions").length === 1)
-        yield* settle
+        yield* settle(h)
         // The notice read only the list.
         expect(seen(h, viewPath(id))).toHaveLength(1)
         // Asked for, the held view is answered at once and read again beside it, once however often asked.
@@ -3519,7 +3564,7 @@ describe("PacerConnection chats", () => {
         yield* until("read again", () => seen(h, viewPath(id)).length === 2)
         yield* until("told", () => toldChat(h, id)?.switches.warming === false)
         yield* h.connection.chat(id)
-        yield* settle
+        yield* settle(h)
         expect(seen(h, viewPath(id))).toHaveLength(2)
 
         // The TUI turns it on again: the write's answer is the view, with the time CPP stamped, so the notice that
@@ -3532,9 +3577,9 @@ describe("PacerConnection chats", () => {
         h.cpp.listed = [listed(stamped as number)]
         h.cpp.notice("session", { keys: [1], at: 2 })
         yield* until("listed twice", () => seen(h, "/pacer/v1/sessions").length === 2)
-        yield* settle
+        yield* settle(h)
         yield* h.connection.chat(id)
-        yield* settle
+        yield* settle(h)
         expect(seen(h, viewPath(id))).toHaveLength(2)
         expect(seen(h, viewPath(id), "PATCH")).toHaveLength(1)
       }),
@@ -3554,7 +3599,7 @@ describe("PacerConnection chats", () => {
       yield* until("the first change told", () => events(parent).length === 1)
       // Another provider's model again: CPP already knows the chat's model is none of its own.
       yield* h.sessions.switchModel({ sessionID: parent, model: { ...otherModel, id: Model.ID.make("model-c") } })
-      yield* settle
+      yield* settle(h)
       expect(events(parent)).toHaveLength(1)
       yield* h.sessions.switchModel({ sessionID: parent, model: cppModel })
       yield* h.sessions.switchAgent({ sessionID: parent, agent: Agent.ID.make("plan") })
@@ -3583,11 +3628,11 @@ describe("PacerConnection chats", () => {
         })
       // CPP saw a compaction that went through it; one through another provider is told.
       yield* compaction(cppModel)
-      yield* settle
+      yield* settle(h)
       expect(events(parent)).toHaveLength(5)
       yield* compaction(otherModel)
       yield* until("told", () => events(parent).length === 6)
-      yield* settle
+      yield* settle(h)
       expect(events(parent)).toEqual([
         { type: "model_changed", model: null },
         { type: "model_changed", model: "model-a" },
@@ -3602,7 +3647,7 @@ describe("PacerConnection chats", () => {
       yield* until("closed", () => events(child).length === 1)
       yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child })
       yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parent })
-      yield* settle
+      yield* settle(h)
       expect(events(child)).toEqual([{ type: "closed" }])
       expect(events(parent)).toHaveLength(6)
       yield* step(h, child)
@@ -3623,13 +3668,13 @@ describe("PacerConnection chats", () => {
       const id = yield* chat(h)
       yield* step(h, id)
       const events = () => seen(h, `${viewPath(id)}/events`, "POST").map((item) => item.body as Json)
-      yield* settle
+      yield* settle(h)
       const before = events().length
       h.cpp.holds.add(`${viewPath(id)}/events`)
       yield* h.sessions.rename({ sessionID: id, title: "First" })
       yield* until("the first label on its way", () => events().length === before + 1)
       yield* h.sessions.rename({ sessionID: id, title: "Second" })
-      yield* settle
+      yield* settle(h)
       h.cpp.release()
       yield* until("the second label told", () => events().length === before + 2)
       expect(events().slice(before)).toEqual([
@@ -3694,7 +3739,7 @@ describe("PacerConnection chats", () => {
         yield* until("the first on its way", () => events().length === 1)
         yield* program("call_b", [running], { ends: "failed" })
         yield* program("call_c", [image])
-        yield* settle
+        yield* settle(h)
         h.cpp.release()
         yield* until("all three told", () => events().length === 3)
         expect(events()).toEqual([
@@ -3708,7 +3753,7 @@ describe("PacerConnection chats", () => {
         yield* program("call_shell", [image], { name: "shell" })
         const other = yield* step(h, id, otherModel)
         yield* program("call_other", [image], { message: other })
-        yield* settle
+        yield* settle(h)
         expect(events()).toHaveLength(3)
 
         // At most what CPP takes in one event, the first in the order they started.
@@ -3759,11 +3804,11 @@ describe("PacerConnection reads", () => {
           ...catalog(2),
           models: [model("claude-opus-5-5", ["claude"]), model("gpt-6-luna", ["codex", "commandcode"]), model("plain")],
         })
-        yield* settle
+        yield* settle(h)
         expect(told()).toHaveLength(2)
         // Without the pacer: none held, nothing told.
         yield* SubscriptionRef.set(h.catalog, catalog(3, false))
-        yield* settle
+        yield* settle(h)
         expect(yield* h.connection.models()).toBeUndefined()
         expect(told()).toHaveLength(2)
       }),
@@ -4281,7 +4326,7 @@ describe("PacerConnection cache notices", () => {
         ]
         h.cpp.notice("request", { keys: [1], at: 1 })
         yield* until("noticed", () => added.length === 2)
-        yield* settle
+        yield* settle(h)
 
         // The read the connection makes anyway: none more.
         expect(seen(h, "/pacer/v1/monitor/requests").map((item) => item.query.toString())).toEqual([
@@ -4336,6 +4381,7 @@ describe("PacerConnection cache notices", () => {
       h.cpp.rows = [row(1, { session_ext: uuid })]
       h.cpp.notice("request", { keys: [1], at: 1 })
       yield* until("read", () => seen(h, "/pacer/v1/monitor/requests").length === 1)
+      yield* settle(h)
       // The next notice's rows: a hit, and a miss that read the first row's prompt, which none of them is.
       h.cpp.rows = [
         ...h.cpp.rows,
@@ -4344,7 +4390,7 @@ describe("PacerConnection cache notices", () => {
       ]
       h.cpp.notice("request", { keys: [1], at: 2 })
       yield* until("noticed", () => added.length === 1)
-      yield* settle
+      yield* settle(h)
 
       expect(seen(h, "/pacer/v1/monitor/requests").map((item) => item.query.toString())).toEqual([
         "limit=50&from=0&totals=0",
@@ -4387,7 +4433,7 @@ describe("PacerConnection cache notices", () => {
       h.cpp.notice("request", { keys: [1], at: 2 })
       yield* until("read again", () => seen(h, "/pacer/v1/monitor/requests").length === 2)
       yield* until("noticed", () => added.length === 1)
-      yield* settle
+      yield* settle(h)
       expect(seen(h, "/pacer/v1/monitor/requests")[1].query.toString()).toBe("after=1&limit=500&from=0&totals=0")
       expect(added.map((notice) => notice.requestID)).toEqual(["req-3"])
       expect((yield* h.notices.list()).map((notice) => notice.requestID)).toEqual(["req-3"])
@@ -4404,7 +4450,7 @@ describe("PacerConnection cache notices", () => {
       h.cpp.notice("request", { keys: [1], at: 1 })
       yield* until("read", () => seen(h, "/pacer/v1/monitor/requests").length === 1)
       yield* idle(h)
-      yield* settle
+      yield* settle(h)
       expect(added).toEqual([])
 
       yield* step(h, early)
@@ -4432,7 +4478,7 @@ describe("PacerConnection cache notices", () => {
         h.cpp.notice("request", { keys: [1], at: 1 })
         yield* until("read", () => seen(h, "/pacer/v1/monitor/requests").length === 1)
         yield* until("noticed", () => added.length === 1)
-        yield* settle
+        yield* settle(h)
         expect(added.map((notice) => notice.requestID)).toEqual(["req-2"])
       }),
   )
@@ -4573,8 +4619,7 @@ describe("PacerConnection news", () => {
       // Every install of the key hears the notice.
       notice(h, { session: uuids.mine, chat: mine }, { session: uuids.theirs, chat: null })
       yield* until("both acked", () => h.cpp.told.size === 2)
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(claims(h, uuids.mine)).toHaveLength(1)
       expect(claims(h, uuids.theirs)).toHaveLength(1)
       expect(h.execution.woken).toEqual([mine])
@@ -4599,8 +4644,7 @@ describe("PacerConnection news", () => {
 
       notice(h, { session: uuid, chat: sessionID })
       notice(h, { session: uuid, chat: null })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(claims(h, uuid)).toHaveLength(0)
       expect(yield* admitted(h, sessionID)).toEqual([])
       expect(h.execution.woken).not.toContain(sessionID)
@@ -4667,8 +4711,7 @@ describe("PacerConnection news", () => {
       h.cpp.news.set(uuid, { chat: sessionID, items: [item("note-1", { kind: "note", agent: true })] })
       notice(h, { session: uuid, chat: sessionID })
       yield* until("the wake held", () => caps.waiting.length === 1)
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(claims(h, uuid)).toEqual([])
       expect(h.execution.woken).toEqual([])
 
@@ -4687,8 +4730,7 @@ describe("PacerConnection news", () => {
       h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
       yield* online(h)
       notice(h, { session: uuid, chat: sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(seen(h, "/pacer/v1/news")).toEqual([])
       expect(claims(h, uuid)).toEqual([])
       expect(yield* h.sessions.inbox(sessionID)).toEqual([])
@@ -4745,8 +4787,7 @@ describe("PacerConnection news", () => {
       // A second rule while the same tool still runs: CPP names the chat again.
       h.cpp.news.set(uuid, { chat: sessionID, items: [rule("news-1"), rule("news-2", "ended")] })
       rules(h, { session: uuid, chat: sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(claims(h, uuid)).toEqual([])
       expect(yield* h.sessions.inbox(sessionID)).toEqual([])
       expect(h.execution.woken).toEqual([])
@@ -4794,8 +4835,7 @@ describe("PacerConnection news", () => {
       h.execution.active.add(sessionID)
       h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1", { kind: "item" }), rule("news-2")] })
       notice(h, { session: uuid, chat: sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(claims(h, uuid)).toEqual([])
       expect(yield* h.sessions.inbox(sessionID)).toEqual([])
       expect(h.execution.woken).toEqual([])
@@ -4824,8 +4864,7 @@ describe("PacerConnection news", () => {
       expect(claims(h, uuid)).toHaveLength(1)
       h.execution.active.delete(sessionID)
       yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(claims(h, uuid)).toHaveLength(1)
       expect(h.execution.woken).toEqual([])
     }),
@@ -4845,8 +4884,7 @@ describe("PacerConnection news", () => {
       h.cpp.spent.add(uuid)
       notice(h, { session: uuid, chat: sessionID })
       yield* until("claimed", () => claims(h, uuid).length === 1)
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(bodies(h, uuid)).toEqual([{}])
       expect(yield* h.sessions.inbox(sessionID)).toEqual([])
       expect(h.execution.woken).toEqual([])
@@ -4862,8 +4900,7 @@ describe("PacerConnection news", () => {
       yield* h.news.between(sessionID)
       h.execution.active.delete(sessionID)
       yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(claims(h, uuid)).toHaveLength(2)
       expect(h.execution.woken).toEqual([])
     }),
@@ -4882,8 +4919,7 @@ describe("PacerConnection news", () => {
       h.cpp.told.add("news-1")
       notice(h, { session: uuid, chat: sessionID })
       yield* until("claimed", () => claims(h, uuid).length === 1)
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
 
       h.execution.active.add(sessionID)
       yield* h.news.between(sessionID)
@@ -4893,8 +4929,7 @@ describe("PacerConnection news", () => {
       yield* h.news.between(sessionID)
       h.execution.active.delete(sessionID)
       yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(claims(h, uuid)).toHaveLength(2)
       expect(yield* between(h, sessionID)).toEqual([])
       expect(yield* h.sessions.inbox(sessionID)).toEqual([])
@@ -4914,15 +4949,13 @@ describe("PacerConnection news", () => {
       h.cpp.spent.add(uuid)
       notice(h, { session: uuid, chat: sessionID })
       yield* until("claimed", () => claims(h, uuid).length === 1)
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
 
       // Two runs that end before any step: each asks once more, is answered nothing, and leaves the chat marked.
       for (const asked of [2, 3]) {
         yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
         yield* until("asked again", () => claims(h, uuid).length === asked)
-        yield* heartbeat(h)
-        yield* settle
+        yield* taken(h)
         expect(claims(h, uuid)).toHaveLength(asked)
       }
       expect(bodies(h, uuid)).toEqual([{}, {}, {}])
@@ -4955,14 +4988,12 @@ describe("PacerConnection news", () => {
         h.cpp.claimFails = status
         notice(h, { session: uuid, chat: sessionID })
         yield* until("claimed", () => claims(h, uuid).length === 1)
-        yield* heartbeat(h)
-        yield* settle
+        yield* taken(h)
 
         // A run that ends before any step asks once more, and fails again: the chat stays marked.
         yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
         yield* until("asked again", () => claims(h, uuid).length === 2)
-        yield* heartbeat(h)
-        yield* settle
+        yield* taken(h)
         expect(bodies(h, uuid)).toEqual([{}, {}])
         expect(yield* h.sessions.inbox(sessionID)).toEqual([])
 
@@ -5014,8 +5045,7 @@ describe("PacerConnection news", () => {
       h.execution.active.add(sessionID)
       h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
       notice(h, { session: uuid, chat: sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       expect(claims(h, uuid)).toEqual([])
 
       // Its last step was under way: the run ends, and the chat is woken as an idle one.
@@ -5045,8 +5075,7 @@ describe("PacerConnection news", () => {
       h.execution.active.add(sessionID)
       h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
       notice(h, { session: uuid, chat: sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       h.cpp.failure = { status: 500 }
       yield* h.news.between(sessionID)
       h.cpp.failure = undefined
@@ -5071,8 +5100,7 @@ describe("PacerConnection news", () => {
       h.execution.active.add(sessionID)
       h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
       notice(h, { session: uuid, chat: sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       // The step's ack is lost: CPP still holds news-1 untold.
       h.cpp.ackFails = true
       yield* h.news.between(sessionID)
@@ -5134,15 +5162,13 @@ describe("PacerConnection news", () => {
       // The ack is lost: CPP keeps the rule untold, and the next claim answers it again.
       h.cpp.ackFails = true
       rules(h, { session: uuid, chat: sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       yield* h.news.between(sessionID)
       expect(acks(h, uuid)).toEqual([["news-1"]])
       h.cpp.ackFails = false
       h.cpp.news.set(uuid, { chat: sessionID, items: [rule("news-1"), rule("news-2", "changed")] })
       rules(h, { session: uuid, chat: sessionID })
-      yield* heartbeat(h)
-      yield* settle
+      yield* taken(h)
       yield* h.news.between(sessionID)
       expect(claims(h, uuid)).toHaveLength(2)
       // Both acked, the one already in included; only the new one goes in.
@@ -5166,9 +5192,8 @@ describe("PacerConnection news", () => {
       const uuid = PacerSessionID.make(theirs)
       h.cpp.news.set(uuid, { chat: null, items: [rule("news-1")] })
       rules(h, { session: uuid, chat: null })
-      yield* heartbeat(h)
-      yield* heartbeat(other)
-      yield* settle
+      yield* taken(h)
+      yield* taken(other)
       // Only the install holding the chat holds it, and only its step claims.
       yield* h.news.between(theirs)
       expect(claims(h, uuid)).toEqual([])
@@ -5180,7 +5205,7 @@ describe("PacerConnection news", () => {
       h.cpp.news.set(uuid, { chat: null, items: [rule("news-3")] })
       h.cpp.end()
       yield* ahead(h, "connected again", () => seen(h, "/pacer/v1/news").length >= 4 && h.cpp.streams() === 2)
-      yield* settle
+      yield* settle(h)
       expect(claims(h, uuid)).toHaveLength(1)
       expect(h.execution.woken).toEqual([])
       expect(other.execution.woken).toEqual([])
@@ -5271,7 +5296,7 @@ describe("PacerConnection and the chats' .env values", () => {
       expect((yield* request(h, place)).sent).toEqual([""])
       h.cpp.end()
       yield* ahead(h, "the stream open again", () => h.cpp.streams() === 1)
-      yield* settle
+      yield* settle(h)
       expect(puts(h)).toBe(0)
     }),
   )

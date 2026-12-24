@@ -83,6 +83,7 @@ describe("CodeModeInstructions", () => {
 
       const added = yield* readUpdate(CodeModeInstructions.make({ tools: [bulk, notes(), orders] }), initialized)
       expect(added.text).toBe(
+        // openforge: the group has a description, since a group of one tool would show that tool's.
         "Code Mode catalog updated.\n\nAdded or updated namespaces (replaces any earlier entry):\n- orders // Orders.",
       )
 

@@ -12,7 +12,7 @@ test("accepts only the fixed openforge username, and opencode, which clients bef
   expect(ServerAuth.authorized({ username: "opencode", password: Redacted.make("wrong") }, config)).toBe(false)
 })
 
-// openforge: a paired device's token ends after 30 days (the owner's rule); upstream's has no end since v2.6.7.
+// openforge: a paired device's token ends after 30 days (the owner's rule); upstream's has no end since v2.5.1.
 test("session tokens expire, resist tampering, and are revoked by changing the password", () => {
   const config = { password: Option.some("secret"), username: ServerAuth.USERNAME }
   const now = Date.now()

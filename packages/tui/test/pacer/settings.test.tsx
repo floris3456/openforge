@@ -22,7 +22,7 @@ async function settings(
     dialog = useDialog()
     return null
   }
-  // openforge: since v2.6.7 Settings has a section more, for the shortcut hints under the prompt.
+  // openforge: since v2.5.1 Settings has a section more, for the shortcut hints under the prompt.
   // Tall enough for every row of Settings at once.
   const setup = await renderPacer({
     fake,

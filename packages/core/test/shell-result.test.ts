@@ -44,7 +44,7 @@ describe("a ! command's notice", () => {
     )
     expect(notice.metadata.state).toBe("error")
     expect(notice.text).toContain(
-      // openforge: since v2.6.7 a command that wrote nothing says so, also when it failed.
+      // openforge: since v2.5.1 a command that wrote nothing says so, also when it failed.
       'state="error" command="make test">\n(no output)\n\nFailed: the tool runner stopped unexpectedly\n</background-result>',
     )
     expect(notice.text).not.toContain("Cancelled")

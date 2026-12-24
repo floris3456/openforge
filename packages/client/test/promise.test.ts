@@ -136,6 +136,8 @@ test("exposes every standard HTTP API group", () => {
     "enter",
     "leave",
     "wait",
+    // openforge: since v2.5.1 also upstream's `contextUsage` and `contextRaw`, and since v2.6.7 its `asset`, beside our
+    // own routes.
     "contextUsage",
     "contextRaw",
     "asset",

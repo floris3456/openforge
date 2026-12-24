@@ -415,6 +415,8 @@ describe("Config", () => {
     ),
   )
 
+  // openforge: since v2.5.1 Windows' folder is found from the Windows directory, never the environment; the test below
+  // holds that.
   test("resolves the system configuration directory per platform", () => {
     expect(ConfigDiscovery.systemDirectory("darwin")).toBe(AbsolutePath.make("/Library/Application Support/openforge"))
     expect(ConfigDiscovery.systemDirectory("linux")).toBe(AbsolutePath.make("/etc/openforge"))

@@ -4460,6 +4460,8 @@ describe("ShellTool persistent shells", () => {
             )
             expect(pinned.map(CodeModeCatalog.key)).toEqual(["tool:shell"])
             expect(pinned[0]!.text).toContain("persistent?:")
+            // openforge: a script's command has its timeout with this switch off too: it moves the command to the
+            // background.
             expect(pinned[0]!.text).toContain("(default 600000)")
             expect(pinned[0]!.text).not.toContain("background?:")
 

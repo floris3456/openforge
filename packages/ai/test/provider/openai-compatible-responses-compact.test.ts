@@ -162,7 +162,7 @@ it.effect("a Messages model: the system parts as a first system item, one input_
   }),
 )
 
-// openforge: since v2.6.7 a model holds an API, not a route: one whose address compacts is made by `compacting`.
+// openforge: since v2.5.1 a model holds an API, not a route: one whose address compacts is made by `compacting`.
 it.effect("the API itself has no compact endpoint: `compacting` gives it to a model whose address does", () =>
   Effect.sync(() => {
     expect(ai.canCompact(request)).toBe(false)

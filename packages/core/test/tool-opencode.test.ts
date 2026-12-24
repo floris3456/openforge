@@ -225,6 +225,7 @@ worktreeIt.live("creates, lists, and removes worktrees for the plugin's project"
     expect(yield* Effect.promise(() => fs.stat(directory).then((stat) => stat.isDirectory()))).toBe(true)
     expect((yield* run("worktree_list", {})).worktrees).toContainEqual({ directory, strategy: "git" })
 
+    // openforge: since v2.5.1 a script's error also names its place in the program, so the model finds the call.
     // The project checkout is not a removable worktree.
     expect(yield* call("worktree_remove", { directory: location.directory })).toMatchObject({
       content: [

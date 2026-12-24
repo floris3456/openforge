@@ -246,7 +246,7 @@ describe("a catalog listed whole", () => {
     })
     expect(listed(CodeModeCatalog.build({ tools: [namespace("bulk", tools)] }, { whole: 100 }))).toEqual([])
     expect(rendered.size).toBeGreaterThan(0)
-    expect(rendered.size).toBeLessThan(20)
+    expect(rendered.size).toBeLessThan(10)
   })
 })
 
@@ -292,6 +292,8 @@ describe("CodeModeInstructions.update", () => {
           "  id: string,",
           "}): Promise<string> // List models.",
         ].join("\n"),
+        // openforge: a group of one tool that has no description of its own shows that tool's: its line says what is in
+        // it.
         "Added or updated namespaces (replaces any earlier entry):\n- linear // Get an issue.\n- opencode // Manage OpenCode.",
         "Other tools (look up the signature with `search(...)` before calling):\n- tools.cd // Change directory.\n- tools.generate_image // Generate or edit an image.",
       ].join("\n\n"),

@@ -2300,7 +2300,7 @@ describe("Anthropic Messages route", () => {
   it.effect("tells what the prompt used when the answer breaks off after its first output", () =>
     Effect.gen(function* () {
       const events: StreamEvent[] = []
-      // openforge: since v2.6.7 no event opens a step, so what the prompt used is told beside the events.
+      // openforge: since v2.5.1 no event opens a step, so what the prompt used is told beside the events.
       const told: Usage[] = []
       const error = yield* protocolStream(request, { told: (usage) => told.push(usage) }).pipe(
         Stream.runForEach((event) => Effect.sync(() => events.push(event))),

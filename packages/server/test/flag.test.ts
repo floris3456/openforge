@@ -108,6 +108,7 @@ it.live("lets OPENCODE_FLAGS override config", () =>
 
 it.live("only reports allowlisted flags", () =>
   Effect.gen(function* () {
+    // openforge: since v2.6.7 clients are told of three of upstream's switches, beside our `session_move`.
     const result = yield* request({ channel: "dev", overrides: "all" })
     expect(Object.keys(result.body.data)).toEqual([
       "full_codemode",

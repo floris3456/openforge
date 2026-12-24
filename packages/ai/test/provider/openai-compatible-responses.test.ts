@@ -142,7 +142,7 @@ describe("Open Responses-compatible route", () => {
           role: "user",
           content: [{ type: "input_file", filename: "input.pdf", file_data: pdf }],
         },
-        // openforge: a replayed call has no `status`, as before v2.6.7: a running chat's bytes stay the same.
+        // openforge: a replayed call has no `status`, as before v2.5.1: a running chat's bytes stay the same.
         { type: "function_call", call_id: "call_1", name: "read", arguments: "{}" },
         {
           type: "function_call_output",

@@ -1705,6 +1705,8 @@ describe("SessionTransfer", () => {
         const second = Session.ID.create()
 
         expect(yield* copy(second).pipe(Effect.flip)).toMatchObject({
+          // openforge: since v2.5.1 a message another chat has is an error of its own, no longer the one of a chat that
+          // exists.
           _tag: "SessionTransfer.MessageConflictError",
           sessionID: second,
           messageID: message.id,

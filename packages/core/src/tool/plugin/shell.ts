@@ -673,6 +673,7 @@ export const Plugin = {
                     )
                     if (output.timeout)
                       return yield* new ToolFailure({ message: resultMessages(output, finalTimeout).join("\n\n") })
+                    if (!output.truncated) yield* shell.told(info.id)
                     return output
                   }
 
@@ -764,7 +765,11 @@ export const Plugin = {
                     return yield* Effect.fail(new Error(result.info.error ?? "Command failed"))
                   if (result?.info.status === "cancelled") return yield* Effect.fail(new Error("Command cancelled"))
 
-                  return yield* Deferred.await(settled)
+                  // A command that ended in the call and whose output fits is told in full. Every other result names the
+                  // file: cut output, a command in the background, a stopped one.
+                  const output = yield* Deferred.await(settled)
+                  if (!output.truncated) yield* shell.told(info.id)
+                  return output
                 }).pipe(
                   Effect.ensuring(Effect.sync(() => unstarted?.ended())),
                   Effect.ensuring(listener ? Fiber.interrupt(listener) : Effect.void),

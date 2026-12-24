@@ -199,6 +199,12 @@ const inspectIt = testEffect(
 )
 const shellLayer = AppNodeBuilder.build(nodes, [...replacements, PluginSupervisor.node.replace(shellPluginSupervisor)])
 const it = testEffect(shellLayer.pipe(Layer.provideMerge(noFlagOverrides)))
+// Of the commands told in full, none past the newest 25 keeps its files.
+const forgetfulIt = testEffect(
+  AppNodeBuilder.build(nodes, [...replacements, ShellRunner.node.replace(ShellRunner.configured({ told: 0 }))]).pipe(
+    Layer.provide(noFlagOverrides),
+  ),
+)
 const codeModeIt = testEffect(shellLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "full_codemode"))))
 // The tool runner runs every command; upstream's process daemon is not part of openforge.
 const parity = {
@@ -1684,6 +1690,42 @@ describe("ShellTool", () => {
           })
           expect(yield* Queue.size(notices)).toBe(0)
           expect(yield* shell.list()).toEqual([])
+        }),
+      )
+    }),
+  )
+
+  forgetfulIt.live("a file whose path the chat was given stays; one told in full goes", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const shell = yield* Shell.Service
+          const run = (id: string, input: Parameters<typeof call>[0]) =>
+            Effect.gen(function* () {
+              let file = ""
+              const result = yield* executeTool(registry, {
+                ...call(input, id),
+                progress: (update) =>
+                  shell.get(ID.make(String(update.shellID))).pipe(
+                    Effect.map((info) => void (file = info.file)),
+                    Effect.ignore,
+                  ),
+              })
+              return { file, named: JSON.stringify(result).includes(file) }
+            })
+          const told = yield* run("call-told", { command: "printf told; exit 1" })
+          const cut = yield* run("call-cut", { command: "seq 1 5000" })
+          const background = yield* run("call-background", { command: "printf later", background: true })
+          expect([told.named, cut.named, background.named]).toEqual([false, true, true])
+
+          for (let i = 0; i < 30; i++)
+            yield* shell.create({ command: "printf x", timeout: 0 }).pipe(Effect.flatMap((info) => shell.wait(info.id)))
+          expect([existsSync(told.file), existsSync(cut.file), existsSync(background.file)]).toEqual([
+            false,
+            true,
+            true,
+          ])
         }),
       )
     }),

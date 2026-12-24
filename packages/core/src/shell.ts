@@ -10,6 +10,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import type { ShellCreateBefore } from "@opencode/plugin/effect/shell"
 import type { Agent } from "./agent.js"
+import { EnvironmentHost } from "./environment/host.js"
 import { Environment } from "./environment/index.js"
 import { FileRetention } from "./file-retention.js"
 import { Location } from "./location.js"
@@ -21,6 +22,7 @@ import { SessionStore } from "./session/store.js"
 import { Project } from "./project.js"
 import { Config } from "./config.js"
 import { ToolOutput } from "./tool-output.js"
+import { ShellFiles } from "./shell/files.js"
 import { ShellInProcess } from "./shell/in-process.js"
 import { ShellPipe } from "./shell/pipe.js"
 import { ShellResult } from "./shell/result.js"
@@ -39,6 +41,9 @@ export type Info = Shell.Info
 export const Event = Shell.Event
 
 export const RETENTION = Duration.days(7)
+// All commands' files together. Measured in the busiest hour of a home with dozens of agents (24 Dec 2026): 50 commands a
+// minute, 4 KB each, one in ten with its path given; a week of nothing but such hours takes about 600 MB.
+const SPACE = 2 * 1024 ** 3
 const SPAN_COMMAND_LIMIT = 200
 /** How far back from the end a single cut-off line's start is looked for. */
 const LINE_START_SCAN_LIMIT = 1024 * 1024
@@ -89,13 +94,19 @@ export interface Interface {
   // Stops a running command (SIGTERM, then SIGKILL) without forgetting it: it stays observable, file included. Returns
   // at once; `wait` observes the exit. Ignored once the command has ended.
   readonly stop: (id: Shell.ID) => Effect.Effect<Shell.Info, ShellRunner.NotFoundError>
+  // The chat was told all the command printed and not where its file is (`ShellRunner`).
+  readonly told: (id: Shell.ID) => Effect.Effect<void>
   // How the commands of an agent are confined here, worked out once per change of the config or the agent.
   readonly confinement: (agent: Agent.ID) => Effect.Effect<ShellWrap.Confinement>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Shell") {}
 
-export const cleanup = Effect.fn("Shell.cleanup")(function* () {
+/** Removes old output files; `keep` are those of commands still known. */
+export const cleanup = Effect.fn("Shell.cleanup")(function* (options?: {
+  readonly keep?: ReadonlySet<string>
+  readonly space?: number
+}) {
   const fs = yield* FSUtil.Service
   const global = yield* Global.Service
   const directory = path.join(global.data, DIRECTORY)
@@ -128,17 +139,37 @@ export const cleanup = Effect.fn("Shell.cleanup")(function* () {
     ),
     Effect.orElseSucceed(() => []),
   )
-  yield* FileRetention.cleanup(fs, [...files.flat(), ...notes], RETENTION)
+  yield* FileRetention.cleanup(fs, notes, RETENTION)
+  const began = performance.now()
+  const left = yield* Effect.promise(() =>
+    ShellFiles.clean(files.flat(), {
+      keep: options?.keep ?? new Set(),
+      retention: Duration.toMillis(RETENTION),
+      space: options?.space ?? SPACE,
+    }),
+  )
+  yield* Effect.logDebug("cleaned up shell output files", { ...left, ms: Math.round(performance.now() - began) })
 })
 
 const cleanupLayer = Layer.effectDiscard(
-  cleanup().pipe(Effect.repeat(Schedule.spaced(Duration.hours(1))), Effect.forkScoped),
+  Effect.gen(function* () {
+    // Runtimes without a local execution plane (such as workerd) have no host output directory and must not hold an
+    // idle periodic timer open.
+    const host = yield* EnvironmentHost.Service
+    if (!host.available) return
+    const runner = yield* ShellRunner.Service
+    yield* runner.files.pipe(
+      Effect.flatMap((keep) => cleanup({ keep })),
+      Effect.repeat(Schedule.spaced(Duration.hours(1))),
+      Effect.forkScoped,
+    )
+  }),
 )
 
 const cleanupNode = makeGlobalNode({
   name: "shell-output-cleanup",
   layer: cleanupLayer,
-  deps: [FSUtil.node, Global.node],
+  deps: [EnvironmentHost.node, FSUtil.node, Global.node, ShellRunner.node],
 })
 
 const layer = () =>
@@ -415,6 +446,7 @@ const layer = () =>
         watch: runner.watch,
         remove: runner.remove,
         stop: runner.stop,
+        told: runner.told,
         confinement: wrap.confinement,
       })
     }),

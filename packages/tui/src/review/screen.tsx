@@ -14,7 +14,7 @@ import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
-import { besideWidth, BAR, reviewLayout } from "./layout"
+import { linesFrom, reviewLayout } from "./layout"
 import {
   cellPoint,
   dragBox,
@@ -36,9 +36,10 @@ import {
 } from "./marks"
 import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
 import { openReview } from "./open"
-import { DecisionPane, PicturePane, TextPane, type MouseKind, type Words } from "./panes"
-import { ago, Comment, Count, countWidth, cut, Header, KeysLine, Strip, type Button, type Ended, type Key } from "./parts"
+import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
+import { ago, Comment, Count, cut, Header, KeysLine, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
 import { useReview } from "./store"
+import { textLines, wordsSize, type Words } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed
 // on 2026-12-19): the person's review of a task's round over the whole window, in the theme's colours, laid out and
@@ -85,6 +86,9 @@ type Draft =
   | Outline
   | { readonly kind: "grid"; readonly pane: "result" | "compare"; readonly box: Box }
   | { readonly kind: "lines"; readonly pane: Pane; readonly from: number; readonly to: number; readonly keys: boolean }
+
+/** The small copy's longest side, in pixels. */
+const SMALL_COPY = 320
 
 const WORD = { picture: "picture", text: "text", decision: "decision" } as const
 
@@ -218,7 +222,6 @@ export function DialogReview(props: {
     const asked = part()?.round ?? target().round
     return (asked === undefined ? undefined : read.rounds.find((one) => one.round === asked)) ?? roundOf(read)
   })
-  const layout = createMemo(() => reviewLayout(dimensions().width, dimensions().height, round()?.notice))
   /** What the round says to the person, where the layout has it: a hint, so in the colour of one. */
   const notice = () => {
     const said = layout().notice
@@ -283,6 +286,26 @@ export function DialogReview(props: {
     const shown = round()
     return shown ? waitingOf(shown) : []
   })
+  /** A text's lines, split once however often the layout asks for them; one that can't be read is a line that says so. */
+  const read = new WeakMap<Uint8Array, readonly string[]>()
+  const readLines = (bytes: Uint8Array | "failed" | undefined) => {
+    if (!(bytes instanceof Uint8Array)) return bytes && [bytes]
+    const lines = read.get(bytes) ?? textLines(new TextDecoder().decode(bytes))
+    read.set(bytes, lines)
+    return lines
+  }
+  // By the round, not the item on show: stepping through the items moves nothing.
+  const layoutAt = (zoomed: boolean) =>
+    reviewLayout(dimensions().width, dimensions().height, {
+      notice: round()?.notice,
+      items: items(),
+      cell: terminal.cell(),
+      words: (one, pane) => wordsFor(one, pane, true),
+      text: (file) => readLines(files[file.sha256]),
+      single: single() !== undefined,
+      zoomed,
+    })
+  const layout = createMemo(() => layoutAt(zoom() > 1))
   const item = (): PacerReviewItem | undefined => items()[index()]
   const answered = () => items().filter((one) => answers[one.n]?.verdict).length
   createEffect(on(index, () => resetView(), { defer: true }))
@@ -295,25 +318,39 @@ export function DialogReview(props: {
   })
   const visible = (pane: Pane) => (draft() ? [] : marks().filter((one) => one.note.pane === pane))
 
-  // Pictures and texts are read once shown: the item on show and the next; every picture's small copy for the strip.
+  /** The copy an item's small picture is drawn from: the large one where the strip draws it larger than the small copy. */
+  const copyKey = (one: PacerReviewItem, at: number) => {
+    const { widths, height } = layout().bar.tiles
+    const cell = terminal.cell()
+    const small = Math.max((widths[at] ?? 0) * cell.width, height * cell.height) <= SMALL_COPY
+    return small ? `${one.file!.sha256}:320` : one.file!.sha256
+  }
+
+  // Pictures are read once shown: the item on show and the next; every picture's small copy for the strip.
+  // Each is asked for once, whichever items share it: every answer is new bytes, which all of them would decode again.
+  const asked = new Set<string>()
+  const ask = (key: string, sha256: string, size?: "2560" | "320") => {
+    if (asked.has(key)) return
+    asked.add(key)
+    store.file(sha256, size).then(
+      (bytes) => setFiles(key, bytes),
+      () => setFiles(key, "failed"),
+    )
+  }
   createEffect(() => {
     const shown = [item(), items()[index() + 1]].flatMap((one) => [one?.file, one?.compare])
     shown.forEach((file) => {
-      if (!file || files[file.sha256] !== undefined) return
+      if (!file) return
       const picture = file.mime.startsWith("image/") && file.mime !== "image/svg+xml"
-      store.file(file.sha256, picture ? "2560" : undefined).then(
-        (bytes) => setFiles(file.sha256, bytes),
-        () => setFiles(file.sha256, "failed"),
-      )
+      ask(file.sha256, file.sha256, picture ? "2560" : undefined)
     })
-    items().forEach((one) => {
-      const file = one.kind === "picture" ? one.file : undefined
-      const key = file && `${file.sha256}:320`
-      if (!file || !key || files[key] !== undefined) return
-      store.file(file.sha256, "320").then(
-        (bytes) => setFiles(key, bytes),
-        () => setFiles(key, "failed"),
-      )
+    items().forEach((one, at) => {
+      // Every text of the round: how high the panel is hangs on them all.
+      for (const file of [one.file, one.compare])
+        if (file?.mime.startsWith("text/")) ask(file.sha256, file.sha256)
+      if (one.kind !== "picture" || !one.file) return
+      const key = copyKey(one, at)
+      ask(key, one.file.sha256, key === one.file.sha256 ? "2560" : "320")
     })
   })
 
@@ -788,7 +825,7 @@ export function DialogReview(props: {
     if (!hasCompare || single() === "result") return { result: inner.width, compare: 0 }
     if (single() === "compare") return { result: 0, compare: inner.width }
     if (layout().beside) {
-      const half = besideWidth(layout())
+      const half = Math.floor((inner.width - 1) / 2)
       return { result: half, compare: inner.width - half - 1 }
     }
     return { result: inner.width, compare: 0 }
@@ -799,9 +836,9 @@ export function DialogReview(props: {
     const file = fileOf(pane)
     return { width: file?.width ?? 1, height: file?.height ?? 1 }
   }
-  const roomOf = (pane: "result" | "compare") => {
+  const roomOf = (pane: "result" | "compare", at = layout()) => {
     const cell = terminal.cell()
-    return { width: panes()[pane] * cell.width, height: layout().inner.height * cell.height }
+    return { width: panes()[pane] * cell.width, height: at.inner.height * cell.height }
   }
   const isPicture = (file: PacerReviewFile | undefined) => !!file && !file.mime.startsWith("text/")
 
@@ -814,7 +851,7 @@ export function DialogReview(props: {
       const next = zoomed(zoom() * (kind === "wheel-up" ? ZOOM_STEP : 1 / ZOOM_STEP))
       const pointer: Point = [(at[0] + 0.5) * cell.width, (at[1] + 0.5) * cell.height]
       return batch(() => {
-        setPlace(zoomAt(picture, roomOf(pane), view, next, pointer))
+        setPlace(zoomAt(picture, roomOf(pane, layoutAt(next > 1)), view, next, pointer))
         setZoom(next)
       })
     }
@@ -1193,19 +1230,18 @@ export function DialogReview(props: {
 
   onCleanup(() => textarea?.blur())
 
-  // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item.
-  const wordsOf = (pane: "result" | "compare"): Words | undefined => {
-    const shown = item()
-    if (!shown || !texts()) return
-    const file = fileOf(pane)
+  // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item. The layout leaves
+  // room for `all` of them, so that hiding the agents' notes (A) moves nothing.
+  function wordsFor(shown: PacerReviewItem, pane: "result" | "compare", all = false): Words {
+    const file = pane === "compare" ? shown.compare : shown.file
     const size = file?.width && file.height ? ` ${file.width}×${file.height}` : file?.lines ? ` ${file.lines} lines` : ""
     if (pane === "compare")
       return {
         title: `Compared with · ${shown.compareName ?? "comparison"}${size}`,
-        ...(shown.compare && panes().result > 0 ? { key: "F" } : {}),
+        ...(shown.compare && single() !== "compare" ? { key: "F" } : {}),
         lines: shown.compareComment ? [shown.compareComment] : [],
       }
-    const onWhole = notes().filter((note) => note.item === shown.n && !placed(note) && (agents() || !note.by))
+    const onWhole = notes().filter((note) => note.item === shown.n && !placed(note) && (all || agents() || !note.by))
     return {
       title: `${shown.kind === "text" ? "Text" : "Result"} · ${shown.name}${size}`,
       ...(shown.compare ? { key: "F" } : {}),
@@ -1219,6 +1255,10 @@ export function DialogReview(props: {
           : []),
       ],
     }
+  }
+  const wordsOf = (pane: "result" | "compare") => {
+    const shown = item()
+    return shown && texts() ? wordsFor(shown, pane) : undefined
   }
 
   const header = () => {
@@ -1416,7 +1456,7 @@ export function DialogReview(props: {
       item: one,
       verdict: answers[one.n]?.verdict,
       notes: notes().filter((note) => note.item === one.n && note.by === undefined).length,
-      thumb: one.kind === "picture" && one.file ? files[`${one.file.sha256}:320`] : undefined,
+      thumb: one.kind === "picture" && one.file ? (files[copyKey(one, at)] ?? files[`${one.file.sha256}:320`]) : undefined,
     }))
 
   const about = () => {
@@ -1452,6 +1492,17 @@ export function DialogReview(props: {
     const shape = dragBox(view, pictureOf(pane), terminal.cell(), current.from, current.to)
     return shape ? { shape } : undefined
   }
+
+  /** The rows of the words over the pictures on show, the longer ones of two side by side. */
+  const clear = createMemo(() =>
+    Math.max(
+      0,
+      ...(["result", "compare"] as const).map((pane) => {
+        const words = panes()[pane] > 0 && isPicture(fileOf(pane)) ? wordsOf(pane) : undefined
+        return words ? wordsSize(words, panes()[pane], layout().words).height : 0
+      }),
+    ),
+  )
 
   const PaneOf = (paneProps: { side: "result" | "compare"; width: number }) => {
     const shown = () => item()!
@@ -1490,6 +1541,7 @@ export function DialogReview(props: {
               })()}
               labels={!draft()}
               words={wordsOf(paneProps.side)}
+              most={layout().words}
               editing={editing()}
               onTextarea={(value) => (textarea = value)}
               onLine={(kind, line, moved) => onLine(textPane(), kind, line, moved)}
@@ -1510,6 +1562,8 @@ export function DialogReview(props: {
             draft={pictureDraft(paneProps.side)}
             labels={!draft()}
             words={wordsOf(paneProps.side)}
+            most={layout().words}
+            clear={clear()}
             editing={editing()}
             menu={menu()?.pane === paneProps.side ? menu() : undefined}
             onTextarea={(value) => (textarea = value)}
@@ -1522,6 +1576,16 @@ export function DialogReview(props: {
       </Show>
     )
   }
+
+  /** How many small pictures there are before and after those in view. */
+  const hidden = createMemo(() => {
+    const { tiles } = layout().bar
+    const from = linesFrom(tiles, index())
+    return {
+      before: tiles.lines.slice(0, from).flat().length,
+      after: tiles.lines.slice(from + tiles.shown).flat().length,
+    }
+  })
 
   return (
     <box id="review" height={Math.max(4, dimensions().height - 1)}>
@@ -1601,33 +1665,47 @@ export function DialogReview(props: {
               <Show when={layout().gap > 0}>
                 <box height={layout().gap} flexShrink={0} />
               </Show>
-              <box flexDirection="row" height={BAR} flexShrink={0}>
-                <Count n={item()?.n ?? 0} at={Math.min(index() + 1, items().length)} of={items().length} answered={closed() ? undefined : answered()} />
-                <Strip
-                  width={
-                    layout().width -
-                    layout().comment -
-                    countWidth(item()?.n ?? 0, Math.min(index() + 1, items().length), items().length, closed() ? undefined : answered())
-                  }
-                  index={index()}
-                  tiles={tiles()}
+              {/* Its parts keep their places in the tree wherever the layout puts them: a comment being typed stays whole. */}
+              <box height={layout().bar.rows} flexShrink={0}>
+                <StripLine
+                  width={layout().bar.line}
+                  whole={layout().width}
                   name={item()?.name ?? ""}
                   about={about()}
                   refusal={refusal()}
                   dropped={dropped() && !draft()}
                   ended={justEnded()}
+                  before={hidden().before}
+                  after={hidden().after}
+                  colourOf={colourOf}
+                />
+                <Strip
+                  bar={layout().bar}
+                  index={index()}
+                  tiles={tiles()}
                   clock={store.clock}
                   colourOf={colourOf}
                   sign={sign}
                   onItem={showItem}
                 />
+                <Count
+                  place={layout().bar.count}
+                  n={item()?.n ?? 0}
+                  at={Math.min(index() + 1, items().length)}
+                  of={items().length}
+                  answered={closed() ? undefined : answered()}
+                />
                 <Comment
-                  width={layout().comment}
+                  place={layout().bar.comment}
                   title={commentTitle()}
                   warn={why() !== undefined || closed() !== undefined}
                   cap={closed() ? (moved() ? "Enter" : undefined) : "C"}
                   text={commentText()}
-                  placeholder={ending() ? "What you think of the whole review" : `What you think of this ${item() ? WORD[item()!.kind] : "review"}`}
+                  placeholder={
+                    ending()
+                      ? "What you think of the whole review"
+                      : `What you think of this ${item() ? WORD[item()!.kind] : "review"}`
+                  }
                   open={field() === "item" || field() === "whole"}
                   onOpen={openComment}
                   onTextarea={(value) => (textarea = value)}

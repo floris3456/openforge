@@ -406,6 +406,8 @@ test.each([
           id: "session.tab.close",
           title: changing.command ? title() : "Close",
           bind: false,
+          // As the program's own has: with a condition to ask, the keymap looks its commands up anew each time.
+          enabled: () => true,
           run: () => void calls.push("close"),
         },
       ],

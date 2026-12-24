@@ -156,29 +156,8 @@ export const each = Effect.fn("RestartFamilies.each")(function* (
     }
   }
 
-  /** What of the chat's folder taking it up waits for: its plugins too for what a script or a `!` command left. */
-  const waitsFor = Effect.fnUntraced(function* (
-    sessionID: SessionSchema.ID,
-    rows: ReadonlyArray<Job.Background>,
-    commands: ReadonlyArray<Command>,
-  ) {
-    if (commands.some((shell) => shell.sessionID === sessionID)) return "plugins" as const
-    const own = rows.filter((background) => workerOf(background) === sessionID)
-    if (own.some(({ recovery }) => recovery.kind === "codemode")) return "plugins" as const
-    if (
-      own.some(({ recovery, status }) =>
-        recovery.kind === "subagent"
-          ? // Its folder says how a subagent at rest, or a report naming work still running, is taken up.
-            (recovery.outstanding?.length ?? 0) > 0 || (status === "running" && !claimed.has(sessionID))
-          : recovery.kind !== "image",
-      )
-    )
-      return "folder" as const
-    const session = yield* store.get(sessionID)
-    return session && (yield* mayRun(deps.runner, session)) ? ("folder" as const) : undefined
-  })
-
   const scripted = new Map<SessionSchema.ID, boolean>()
+  /** Whether a script of the chat was cut off. One in the foreground has no job row, only its call. */
   const runsScript = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
     const cached = scripted.get(sessionID)
     if (cached !== undefined) return cached
@@ -193,6 +172,28 @@ export const each = Effect.fn("RestartFamilies.each")(function* (
       )
     scripted.set(sessionID, runs)
     return runs
+  })
+
+  /** What of the chat's folder taking it up waits for: its plugins too for what a script or a `!` command left. */
+  const waitsFor = Effect.fnUntraced(function* (
+    sessionID: SessionSchema.ID,
+    rows: ReadonlyArray<Job.Background>,
+    commands: ReadonlyArray<Command>,
+  ) {
+    if (commands.some((shell) => shell.sessionID === sessionID)) return "plugins" as const
+    if (yield* runsScript(sessionID)) return "plugins" as const
+    const own = rows.filter((background) => workerOf(background) === sessionID)
+    if (
+      own.some(({ recovery, status }) =>
+        recovery.kind === "subagent"
+          ? // Its folder says how a subagent at rest, or a report naming work still running, is taken up.
+            (recovery.outstanding?.length ?? 0) > 0 || (status === "running" && !claimed.has(sessionID))
+          : recovery.kind !== "image",
+      )
+    )
+      return "folder" as const
+    const session = yield* store.get(sessionID)
+    return session && (yield* mayRun(deps.runner, session)) ? ("folder" as const) : undefined
   })
 
   /** Whether the chat is an agent a script waits for, or works for one: only that script says if it lives on. */

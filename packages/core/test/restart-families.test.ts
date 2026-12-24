@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { CodeModeRepl } from "@opencode/core/codemode/repl"
@@ -16,7 +17,9 @@ import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
+import { Model } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
+import { Provider } from "@opencode/core/provider"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -29,12 +32,12 @@ import { SessionMessage } from "@opencode/core/session/message"
 import { SessionRunner } from "@opencode/core/session/runner/index"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionShell } from "@opencode/core/session/shell"
-import { SessionTable } from "@opencode/core/session/sql"
+import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { Shell } from "@opencode/core/shell"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Clock, Context, Deferred, Effect, Exit, Layer, Scope } from "effect"
+import { Clock, Context, DateTime, Deferred, Effect, Exit, Layer, Schema, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { makeLocationServiceMap } from "./fixture/location-service-map"
 import { testEffect } from "./lib/effect"
@@ -421,6 +424,49 @@ describe("a restart with a folder that doesn't open", () => {
       yield* Deferred.succeed(open, undefined)
       expect(yield* went).toEqual([stuck, lead, middle])
       expect((yield* jobs.get(middle))?.status).not.toBe("running")
+    }),
+  )
+
+  it.effect("lets a lead go on when its helper there was in the middle of a script", () =>
+    Effect.gen(function* () {
+      const lead = second
+      yield* seed(lead)
+      yield* seed(stuck, { directory: STUCK, parent: lead })
+      yield* helper(lead, stuck)
+      const runID = "run_family"
+      const snapshots = yield* CodeModeSnapshots.Service
+      yield* snapshots.write(runID, { fingerprint: "test", runID, sessionID: stuck, state: null }, new Uint8Array())
+      const { db } = yield* Database.Service
+      const { id, type, ...data } = Schema.encodeSync(SessionMessage.Info)(
+        SessionMessage.Assistant.make({
+          id: SessionMessage.ID.create(),
+          type: "assistant",
+          agent: Agent.ID.make("general"),
+          model: Model.Ref.make({ id: Model.ID.make("test"), providerID: Provider.ID.make("test") }),
+          content: [
+            SessionMessage.AssistantTool.make({
+              type: "tool",
+              id: "call_script",
+              name: "execute",
+              state: { status: "running", input: { code: "1" }, metadata: {}, data: { runID } },
+              time: { created: DateTime.makeUnsafe(1) },
+            }),
+          ],
+          time: { created: DateTime.makeUnsafe(1) },
+        }),
+      )
+      yield* Bus.reserveSequence(db, stuck, 1)
+      yield* db
+        .insert(SessionMessageTable)
+        .values({ id: SessionMessage.ID.make(id), session_id: stuck, type, seq: 1, time_created: 1, data })
+        .run()
+        .pipe(Effect.orDie)
+      const { open, went } = yield* restarted()
+      yield* went
+      yield* TestClock.adjust("5 seconds")
+      expect(yield* went).toEqual([lead])
+      yield* Deferred.succeed(open, undefined)
+      expect(yield* went).toEqual([stuck, lead])
     }),
   )
 

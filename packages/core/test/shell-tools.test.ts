@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs"
+import os from "os"
 import path from "path"
 import { Effect } from "effect"
 import { Shell } from "@opencode/core/shell"
@@ -256,6 +257,7 @@ describe("the process tools' folder", () => {
       ...ShellTools.make(path.join(folder, "tools"), "linux")({ PATH: `${real}:/usr/bin:/bin`, LISTED: listed }),
       OUTSIDE: "1 11",
       MATCHES: "4242 4243",
+      TMPDIR: fs.realpathSync(os.tmpdir()),
     }
     const pkill = (args: string[], matches: Record<string, string> = {}) => {
       fs.rmSync(listed, { force: true })

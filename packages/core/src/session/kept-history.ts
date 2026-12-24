@@ -56,7 +56,10 @@ type Change =
   | "start"
   | {
       readonly messages?: ReadonlyArray<SessionMessage.ID>
-      /** The assistant messages that aren't complete as well: a new step or the turn's end settles the last of them. */
+      /**
+       * The assistant messages that aren't complete as well, and the latest one: a new step or the turn's end settles the
+       * last of them, and clears a retry noted on the latest, complete or not.
+       */
       readonly open?: true
       readonly shell?: string
     }

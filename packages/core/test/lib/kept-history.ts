@@ -297,6 +297,7 @@ export const changes = (db: Database.Interface["db"], bus: Bus.Interface, random
     "session.tool.called": onCall((base) =>
       bus.publish(SessionEvent.Tool.Called, { ...base, input: { path: name() }, executed: false }),
     ),
+    "session.tool.durable": onCall((base) => bus.publish(SessionEvent.Tool.Durable, { ...base, data: name() })),
     "session.tool.success": onCall((base) =>
       bus.publish(SessionEvent.Tool.Success, {
         ...base,

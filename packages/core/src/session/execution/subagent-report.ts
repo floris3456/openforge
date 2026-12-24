@@ -310,7 +310,7 @@ export const make = (deps: Deps) => {
             ...recovery,
             outstanding: running,
             ...(reply ? { reply } : {}),
-            ...(silent ? { silent: true as const } : {}),
+            ...(silent ? { silent: true as const, ...(owed ? { owed: true as const } : {}) } : {}),
           },
           status: resolved.status,
           ...(resolved.status === "completed" ? { output: resolved.body } : { error: resolved.body }),

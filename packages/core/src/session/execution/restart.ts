@@ -888,10 +888,16 @@ export const layer = (options?: Options) =>
         recovery: Extract<Job.Recovery, { kind: "subagent" }>,
         result: Pick<Job.Background, "status" | "output" | "error">,
       ) {
+        // openforge: nothing of the parent's runs again yet, so what it waits to hear wakes it (`SubagentReport`), unless
+        // the person stopped it.
+        const owed = recovery.silent === true && recovery.owed === true
+        const parent = owed ? yield* store.get(recovery.parentSessionID) : undefined
         yield* SubagentCompletion.deliver(notices, jobs, {
           ...result,
           recovery,
           notificationID,
+          owed,
+          lone: parent !== undefined && !parent.revert && parent.outcome !== "interrupted",
         }).pipe(
           // A deleted parent owes nothing to the report; clear its row.
           Effect.catchTag("Session.NotFoundError", () => jobs.completeBackground(notificationID)),

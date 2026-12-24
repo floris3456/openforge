@@ -102,9 +102,9 @@ A **general** subagent handles longer searches and tasks; mention it with `@gene
 
 ## Documentation
 
-openforge's own documentation is in [`services/www/src/docs/content`](services/www/src/docs/content), among it
-[CLIProxyPacer in the TUI](services/www/src/docs/content/cli/cliproxypacer.mdx) and
-[providers](services/www/src/docs/content/providers.mdx). For what openforge shares with opencode,
+openforge's own documentation is in [`services/site/src/docs/content`](services/site/src/docs/content), among it
+[CLIProxyPacer in the TUI](services/site/src/docs/content/cli/cliproxypacer.mdx) and
+[providers](services/site/src/docs/content/providers.mdx). For what openforge shares with opencode,
 [opencode's documentation](https://opencode.ai/v2/docs) applies, with `openforge` in place of `opencode`.
 
 ## About

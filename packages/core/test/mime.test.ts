@@ -93,3 +93,32 @@ describe("Mime.detect", () => {
     expect(Mime.detect(ftyp("0000001c667479704d344120000002004d34412069736f6d69736f3200000008"))).toBe("audio/mp4")
   })
 })
+
+describe("Mime.isValidBase64", () => {
+  // Longer than one slice of what is decoded at once.
+  const long = Buffer.alloc(150_001, 7).toString("base64")
+  test.each([
+    ["AAAA", true],
+    ["AA==", true],
+    ["AAA=", true],
+    ["AA", true],
+    ["AA\n==", true],
+    [" AAAA ", true],
+    [long, true],
+    [long.replace(/.{76}/g, "$&\n"), true],
+    ["", false],
+    [" ", false],
+    ["A", false],
+    ["AAAAA", false],
+    ["AA=", false],
+    ["AA=A", false],
+    ["AA==AA==", false],
+    ["-_-_", false],
+    ["not base64!", false],
+    [`${long.slice(0, 65_536)}!${long.slice(65_537)}`, false],
+    [`${long.slice(0, 65_534)}==${long.slice(65_536)}`, false],
+    [`${long}AAAA`, false],
+  ])("%#", (value, valid) => {
+    expect(Mime.isValidBase64(value)).toBe(valid)
+  })
+})

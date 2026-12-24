@@ -13,18 +13,39 @@ import fs from "node:fs"
 export const COMMAND = 500
 
 function change(pid: number | "self", rank: number, when: (now: number) => boolean) {
-  if (process.platform !== "linux") return
+  if (process.platform !== "linux") return false
   const file = `/proc/${pid}/oom_score_adj`
   try {
-    if (when(Number(fs.readFileSync(file, "utf8")))) fs.writeFileSync(file, String(rank))
-  } catch {}
+    if (!when(Number(fs.readFileSync(file, "utf8")))) return false
+    fs.writeFileSync(file, String(rank))
+    return true
+  } catch {
+    return false
+  }
 }
 
-/** Ranks a process above the service. One that ranks higher already keeps its rank. */
-export const raise = (pid: number) => change(pid, COMMAND, (now) => now < COMMAND)
+function children(pid: number) {
+  try {
+    return fs
+      .readdirSync(`/proc/${pid}/task`)
+      .flatMap((thread) => fs.readFileSync(`/proc/${pid}/task/${thread}/children`, "utf8").split(" "))
+      .filter(Boolean)
+      .map(Number)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Ranks a process above the service. One that ranks higher already keeps its rank. What it starts from now on gets the
+ * same rank by itself; what it had started before, in the moment since its own start, is raised here.
+ */
+export function raise(pid: number) {
+  if (change(pid, COMMAND, (now) => now < COMMAND)) children(pid).forEach(raise)
+}
 
 /** Gives up the rank of a command, for a service, a runner or a notifier that one started. One set on purpose stays. */
-export const takeBack = () => change("self", 0, (now) => now === COMMAND)
+export const takeBack = () => void change("self", 0, (now) => now === COMMAND)
 
 let raising = false
 

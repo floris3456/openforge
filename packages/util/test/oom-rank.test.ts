@@ -27,6 +27,24 @@ describe.skipIf(!linux)("ranks by the kernel's own files", () => {
     expect(rank(pid)).toBe(900)
   })
 
+  test("what it had already started ranks with it, and what that one had started", async () => {
+    const child = Bun.spawn(["sh", "-c", `sh -c "sleep 60; :"; :`])
+    const started = (pid: number) =>
+      fs.readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").split(" ").filter(Boolean).map(Number)
+    const first = async (pid: number) => {
+      while (started(pid).length === 0) await Bun.sleep(2)
+      return started(pid)[0]!
+    }
+    const inner = await first(child.pid)
+    const last = await first(inner)
+    try {
+      OomRank.raise(child.pid)
+      expect([child.pid, inner, last].map(rank)).toEqual(Array(3).fill(Math.max(own, OomRank.COMMAND)))
+    } finally {
+      for (const pid of [last, inner, child.pid]) process.kill(pid, "SIGKILL")
+    }
+  })
+
   // A process may always go back to where it was, so this holds wherever the tests may rank below a command.
   test.skipIf(own >= OomRank.COMMAND)("a service gives up a command's rank, never one set on purpose", () => {
     for (const [before, after] of [

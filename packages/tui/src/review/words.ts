@@ -84,7 +84,8 @@ export function textColumns(width: number, lines: number) {
 
 /**
  * A decision in a pane: its question, the agent's words and its options, an empty row before each. Where they need more
- * than `rows`, its words are shortened to `most` lines unless `open`; `over` when even so not all of it shows at once.
+ * than `rows`, its words are shortened to those left, `most` at least, unless `open`; `over` when even so not all of it
+ * shows at once.
  */
 export function decisionLines(
   item: { readonly question?: string; readonly name: string; readonly comment?: string; readonly options?: readonly string[] },
@@ -94,7 +95,8 @@ export function decisionLines(
   const all = item.comment ? wrap(item.comment, width, "break") : []
   const others = [item.question ?? item.name, ...(item.options ?? []).map((option) => `○ 1. ${option}  (recommended)`)]
   const rest = others.reduce((sum, part) => sum + 1 + wrap(part, width, "break").length, 0) + (all.length > 0 ? 1 : 0)
-  const longer = all.length > pane.most && rest + all.length > pane.rows
-  const lines = longer && !pane.open ? shortened(all, width, pane.most) : all
+  const most = Math.max(pane.most, pane.rows - rest)
+  const longer = all.length > most
+  const lines = longer && !pane.open ? shortened(all, width, most) : all
   return { lines, longer, over: rest + lines.length > pane.rows }
 }

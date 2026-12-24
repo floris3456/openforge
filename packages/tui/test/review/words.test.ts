@@ -56,8 +56,13 @@ describe("the words over a pane", () => {
     const pane = { width: 78, rows: 40, most: 4, open: false }
     expect(decisionLines(item, pane)).toMatchObject({ longer: false, over: false })
     const low = decisionLines(item, { ...pane, rows: 13, most: 1 })
+    // Its question and options take 7 rows: the words have the 6 left.
     expect(low).toMatchObject({ longer: true, over: false })
-    expect(low.lines).toHaveLength(1)
+    expect(low.lines).toHaveLength(6)
+    expect(low.lines[5]).toMatch(/^↓ \d+ more lines$/)
+    const full = decisionLines(item, { ...pane, rows: 5, most: 1 })
+    expect(full).toMatchObject({ longer: true, over: true })
+    expect(full.lines).toHaveLength(1)
     const open = decisionLines(item, { ...pane, rows: 13, most: 1, open: true })
     expect(open).toMatchObject({ longer: true, over: true })
     expect(bare(open.lines.join(""))).toBe(bare(LONG))

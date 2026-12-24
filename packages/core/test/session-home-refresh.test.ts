@@ -1,26 +1,33 @@
 import path from "node:path"
 import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
-import { Effect, Fiber, Layer } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Layer } from "effect"
 import { LanguageModel } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
+import { Config } from "@opencode/core/config"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { Watcher } from "@opencode/core/filesystem/watcher"
+import { Git } from "@opencode/core/git"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Machines } from "@opencode/core/machine/machines"
 import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
 import { Provider } from "@opencode/core/provider"
+import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionHomeRefresh } from "@opencode/core/session/home-refresh"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { SessionStore } from "@opencode/core/session/store"
+import { Document, Info } from "@opencode/schema/config"
+import { ConfigMachines } from "@opencode/schema/config/machines"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { tempGlobalLayer } from "./fixture/global"
+import { locationNode } from "./fixture/location"
 import { connected, git, sparseHome } from "./fixture/machine-home"
 import { offlineModels } from "./fixture/models"
 import { it } from "./lib/effect"
@@ -124,13 +131,15 @@ const atHome = Effect.gen(function* () {
     ),
     /** The lines the chat was told about its home, as the person sees them. */
     told: (sessionID: Session.ID) =>
-      sessions.messages({ sessionID }).pipe(
-        Effect.map((messages) =>
-          messages.flatMap((message) =>
-            message.type === "synthetic" && message.metadata?.source === "home" ? [message.text] : [],
+      sessions
+        .messages({ sessionID })
+        .pipe(
+          Effect.map((messages) =>
+            messages.flatMap((message) =>
+              message.type === "synthetic" && message.metadata?.source === "home" ? [message.text] : [],
+            ),
           ),
         ),
-      ),
   }
 })
 
@@ -139,7 +148,81 @@ const soon = (check: Effect.Effect<boolean>) =>
     while (!(yield* check)) yield* Effect.promise(() => Bun.sleep(5))
   }).pipe(Effect.timeout("15 seconds"), Effect.orDie)
 
+/** A home whose remote answers when `answer` is done, and how often it was asked. */
+const remote = Effect.gen(function* () {
+  const directory = AbsolutePath.make("/home/person/app")
+  const answer = yield* Deferred.make<void, Git.OperationError>()
+  const repository: Git.Repository = { worktree: directory, gitDirectory: directory, commonDirectory: directory }
+  const asked = { count: 0 }
+  const created = DateTime.makeUnsafe(Date.now())
+  const layer = AppNodeBuilder.build(SessionHomeRefresh.node, [
+    locationNode(directory),
+    Global.node.replace(tempGlobalLayer),
+    Config.node.replace(
+      Config.testLayer([
+        new Document({
+          type: "document",
+          info: new Info({ machines: new ConfigMachines.Info({ homes: { [directory]: "devbox:/root/app" } }) }),
+        }),
+      ]),
+    ),
+    SessionStore.node.replace(
+      Layer.mock(SessionStore.Service, {
+        get: (id) => Effect.succeed({ id, time: { created, updated: created } } as Session.Info),
+      }),
+    ),
+    Git.node.replace(
+      Layer.effect(
+        Git.Service,
+        Effect.gen(function* () {
+          const real = yield* Git.Service
+          return Git.Service.of({
+            ...real,
+            repo: { ...real.repo, discover: () => Effect.succeed(repository) },
+            history: {
+              ...real.history,
+              branch: () => Effect.succeed("main"),
+              head: () => Effect.succeed("first"),
+            },
+            sync: {
+              ...real.sync,
+              fetchBranch: () =>
+                Effect.suspend(() => {
+                  asked.count++
+                  return Deferred.await(answer)
+                }),
+              fastForward: () => Effect.void,
+            },
+          })
+        }),
+      ).pipe(Layer.provide(AppNodeBuilder.build(LayerNode.group([Git.node])))),
+    ),
+  ])
+  return { layer, answer, asked }
+})
+
 describe("a chat that starts at the home of a machine's folder", () => {
+  it.live("shares the refresh under way at whatever moment of its start that one ends", () =>
+    Effect.gen(function* () {
+      const counts: number[] = []
+      for (let moment = 0; moment < 40; moment++) {
+        const home = yield* remote
+        yield* Effect.gen(function* () {
+          const refresh = yield* SessionHomeRefresh.Service
+          const first = yield* refresh.start(Session.ID.make("ses_first")).pipe(Effect.forkChild)
+          while (home.asked.count === 0) yield* Effect.yieldNow
+          const second = yield* refresh.start(Session.ID.make("ses_second")).pipe(Effect.forkChild)
+          for (let turn = 0; turn < moment; turn++) yield* Effect.yieldNow
+          yield* Deferred.succeed(home.answer, undefined)
+          yield* Fiber.join(first)
+          yield* Fiber.join(second)
+        }).pipe(Effect.provide(home.layer))
+        counts.push(home.asked.count)
+      }
+      expect(counts).toEqual(counts.map(() => 1))
+    }),
+  )
+
   for (const watch of [true, false])
     it.live(`sends the remote's newest agent, instructions and skills in its first request, watcher ${watch}`, () =>
       Effect.gen(function* () {
@@ -225,9 +308,7 @@ describe("a chat that starts at the home of a machine's folder", () => {
       yield* home.say(chat.id, "again")
       const told = yield* home.told(chat.id)
       expect(told).toHaveLength(1)
-      expect(told[0]).toMatch(
-        /^This home's own files couldn't be fetched again \([^\n]+\); they stay as they were\.$/,
-      )
+      expect(told[0]).toMatch(/^This home's own files couldn't be fetched again \([^\n]+\); they stay as they were\.$/)
       const [first, next] = yield* home.sent
       expect(first!.start).toContain("lead-first")
       expect(first!.messages).toContain("This home's own files couldn't be fetched again")

@@ -103,35 +103,40 @@ const layer = (options: Options) =>
         return undefined
       })
 
-      /** The refresh under way, or a new one: it runs in the Location, whoever stops waiting for it. */
-      const refresh = Effect.uninterruptibleMask((restore) =>
-        Effect.suspend(() => {
-          if (state.running) return restore(Deferred.await(state.running))
-          const running = Deferred.makeUnsafe<Failure | undefined>()
-          state.running = running
-          return Effect.interruptible(update).pipe(
-            Effect.onExit((exit) =>
-              Clock.currentTimeMillis.pipe(
-                Effect.tap((at) =>
-                  Effect.sync(() => {
-                    state.running = undefined
-                    if (exit._tag === "Success") state.last = { at, ...(exit.value ? { failure: exit.value } : {}) }
-                  }),
+      /**
+       * The refresh under way, the last one when `shares` takes it, or a new one: it runs in the Location, whoever stops
+       * waiting for it. All three are looked at in one go, so that one which ends meanwhile isn't missed by both.
+       */
+      const refresh = (shares: (last: { readonly at: number }) => boolean) =>
+        Effect.uninterruptibleMask((restore) =>
+          Effect.suspend(() => {
+            if (state.running) return restore(Deferred.await(state.running))
+            if (state.last && shares(state.last)) return Effect.succeed(state.last.failure)
+            const running = Deferred.makeUnsafe<Failure | undefined>()
+            state.running = running
+            return Effect.interruptible(update).pipe(
+              Effect.onExit((exit) =>
+                Clock.currentTimeMillis.pipe(
+                  Effect.tap((at) =>
+                    Effect.sync(() => {
+                      state.running = undefined
+                      if (exit._tag === "Success") state.last = { at, ...(exit.value ? { failure: exit.value } : {}) }
+                    }),
+                  ),
+                  Effect.andThen(Deferred.done(running, exit)),
                 ),
-                Effect.andThen(Deferred.done(running, exit)),
               ),
-            ),
-            Effect.forkIn(scope),
-            Effect.andThen(restore(Deferred.await(running))),
-          )
-        }),
-      )
+              Effect.forkIn(scope),
+              Effect.andThen(restore(Deferred.await(running))),
+            )
+          }),
+        )
 
       return Service.of({
         enter: Effect.fn("SessionHomeRefresh.enter")(function* (machine, sessionID) {
           if ((yield* home)?.machine !== machine) return undefined
           started.add(sessionID)
-          const failure = yield* refresh
+          const failure = yield* refresh(() => false)
           return failure && said("Its home's", failure)
         }),
         start: Effect.fn("SessionHomeRefresh.start")(function* (sessionID) {
@@ -142,9 +147,8 @@ const layer = (options: Options) =>
           if (!session) return
           // Chats that start together get to their first steps one after another: one refresh is all of theirs.
           const now = yield* Clock.currentTimeMillis
-          const last = state.last
-          const shared = last && last.at >= DateTime.toEpochMillis(session.time.created) && now - last.at < RECENT
-          const waiting = yield* (shared ? Effect.succeed(last.failure) : refresh).pipe(
+          const created = DateTime.toEpochMillis(session.time.created)
+          const waiting = yield* refresh((last) => last.at >= created && now - last.at < RECENT).pipe(
             Effect.tap((failure) =>
               Effect.sync(() => {
                 if (failure) failures.set(sessionID, failure)

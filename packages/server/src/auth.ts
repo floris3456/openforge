@@ -1,7 +1,7 @@
 export * as ServerAuth from "./auth"
 
 import { Context, Layer, Option, Redacted } from "effect"
-import { createHmac, timingSafeEqual } from "node:crypto"
+import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 
 export type DecodedCredentials = {
   readonly username: string
@@ -30,32 +30,44 @@ export class Config extends Context.Service<Config, Info>()("@opencode/ServerAut
   }
 }
 
+function passwordOf(config: Info) {
+  if (Option.isNone(config.password) || config.password.value === "") return undefined
+  return config.password.value
+}
+
+function equalSecret(actual: string, expected: string) {
+  return timingSafeEqual(createHash("sha256").update(actual).digest(), createHash("sha256").update(expected).digest())
+}
+
 export function required(config: Info) {
-  return Option.isSome(config.password) && config.password.value !== ""
+  return passwordOf(config) !== undefined
 }
 
 // Session tokens issued by pairing links are accepted anywhere the password is.
 export function authorized(credentials: DecodedCredentials, config: Info) {
-  if (Option.isNone(config.password)) return false
+  const expected = passwordOf(config)
+  if (expected === undefined) return false
   if (credentials.username !== config.username && credentials.username !== LEGACY_USERNAME) return false
   const password = Redacted.value(credentials.password)
-  return password === config.password.value || verifySession(password, config)
+  return equalSecret(password, expected) || verifySession(password, config)
 }
 
 // Sessions are signed with a key derived from the server password, so rotating the password revokes every session.
 export function issueSession(config: Info, now = Date.now()) {
-  if (Option.isNone(config.password)) return
+  const password = passwordOf(config)
+  if (password === undefined) return
   const expires = String(Math.floor(now / 1000) + SESSION_TTL_SECONDS)
-  return `${expires}.${sign(config.password.value, expires)}`
+  return `${expires}.${sign(password, expires)}`
 }
 
 export function verifySession(token: string, config: Info, now = Date.now()) {
-  if (Option.isNone(config.password)) return false
+  const password = passwordOf(config)
+  if (password === undefined) return false
   const parts = token.split(".")
-  if (parts.length !== 2) return false
+  if (parts.length !== 2 || !/^\d+$/.test(parts[0])) return false
   const expires = Number(parts[0])
   if (!Number.isSafeInteger(expires) || expires * 1000 <= now) return false
-  const expected = Buffer.from(sign(config.password.value, parts[0]))
+  const expected = Buffer.from(sign(password, parts[0]))
   const actual = Buffer.from(parts[1])
   return actual.length === expected.length && timingSafeEqual(actual, expected)
 }

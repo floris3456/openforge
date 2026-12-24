@@ -1,9 +1,12 @@
 import path from "path"
-import { onMount } from "solid-js"
-import { createStore, produce, unwrap } from "solid-js/store"
+import { isDeepStrictEqual } from "node:util"
+import { Flock } from "@opencode/util/flock"
+import { createSignal, onCleanup, onMount } from "solid-js"
+import { unwrap } from "solid-js/store"
 import { createSimpleContext } from "../context/helper"
 import { useTuiPaths } from "../context/runtime"
-import { appendText, readText, writeText } from "../util/persistence"
+import { safeWatch } from "../util/watch"
+import { readText, writeText } from "../util/persistence"
 import { parsePromptInfo, type PromptInfo } from "./history"
 
 export type StashEntry = {
@@ -38,55 +41,72 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
   init: () => {
     const paths = useTuiPaths()
     const stashPath = path.join(paths.state, "prompt-stash.jsonl")
-    onMount(async () => {
-      const lines = parsePromptStash(await readText(stashPath).catch(() => ""))
-      setStore("entries", lines)
-      if (lines.length > 0)
-        writeText(stashPath, lines.map((line) => JSON.stringify(line)).join("\n") + "\n").catch(() => {})
+    const [list, setList] = createSignal<StashEntry[]>([], { equals: isDeepStrictEqual })
+    const locks = path.join(paths.state, "locks")
+    let pending = Promise.resolve()
+
+    function read() {
+      return readText(stashPath).catch((error) => {
+        if (error.code === "ENOENT") return ""
+        throw error
+      })
+    }
+
+    // Never write a terminal's cached list back.
+    function update<T>(edit: (entries: StashEntry[]) => T) {
+      const result = pending.then(() =>
+        Flock.withLock(
+          stashPath,
+          async () => {
+            const text = await read()
+            const entries = parsePromptStash(text)
+            const value = edit(entries)
+            const kept = entries.slice(-MAX_STASH_ENTRIES)
+            const next = kept.map((line) => JSON.stringify(line) + "\n").join("")
+            if (next !== text) await writeText(stashPath, next)
+            // Compare selections with what JSONL retains, including omitted optional fields.
+            setList(parsePromptStash(next))
+            return value
+          },
+          { dir: locks },
+        ),
+      )
+      pending = result.then(
+        () => undefined,
+        () => undefined,
+      )
+      return result
+    }
+
+    const loaded = update(() => undefined).catch(console.error)
+    onMount(() => {
+      const watcher = safeWatch(paths.state, (_, file) => {
+        if (file && file !== path.basename(stashPath)) return
+        pending = pending
+          .then(async () => {
+            setList(parsePromptStash(await read()))
+          })
+          .catch(console.error)
+      })
+      onCleanup(() => watcher?.close())
     })
 
-    const [store, setStore] = createStore({ entries: [] as StashEntry[] })
-
     return {
-      list() {
-        return store.entries
-      },
-      push(entry: Omit<StashEntry, "timestamp">) {
+      loaded,
+      list,
+      async push(entry: Omit<StashEntry, "timestamp">) {
         const stash = structuredClone(unwrap({ ...entry, timestamp: Date.now() }))
-        let trimmed = false
-        setStore(
-          produce((draft) => {
-            draft.entries.push(stash)
-            if (draft.entries.length > MAX_STASH_ENTRIES) {
-              draft.entries = draft.entries.slice(-MAX_STASH_ENTRIES)
-              trimmed = true
-            }
-          }),
-        )
-
-        if (trimmed) {
-          writeText(stashPath, store.entries.map((line) => JSON.stringify(line)).join("\n") + "\n").catch(() => {})
-          return
-        }
-        appendText(stashPath, JSON.stringify(stash) + "\n").catch(() => {})
+        await update((entries) => entries.push(stash))
       },
       pop() {
-        if (store.entries.length === 0) return undefined
-        const entry = store.entries[store.entries.length - 1]
-        setStore(produce((draft) => void draft.entries.pop()))
-        writeText(
-          stashPath,
-          store.entries.length > 0 ? store.entries.map((line) => JSON.stringify(line)).join("\n") + "\n" : "",
-        ).catch(() => {})
-        return entry
+        return update((entries) => entries.pop())
       },
-      remove(index: number) {
-        if (index < 0 || index >= store.entries.length) return
-        setStore(produce((draft) => void draft.entries.splice(index, 1)))
-        writeText(
-          stashPath,
-          store.entries.length > 0 ? store.entries.map((line) => JSON.stringify(line)).join("\n") + "\n" : "",
-        ).catch(() => {})
+      remove(entry: StashEntry) {
+        // Another terminal may have moved or removed this row since the dialog opened.
+        return update((entries) => {
+          const index = entries.findLastIndex((item) => isDeepStrictEqual(item, entry))
+          if (index !== -1) return entries.splice(index, 1)[0]
+        })
       },
     }
   },

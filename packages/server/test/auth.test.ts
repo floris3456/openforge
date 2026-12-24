@@ -26,3 +26,20 @@ test("session tokens expire, resist tampering, and are revoked by changing the p
   expect(ServerAuth.verifySession(token, { ...config, password: Option.some("rotated") }, now)).toBe(false)
   expect(ServerAuth.issueSession({ ...config, password: Option.none() })).toBeUndefined()
 })
+
+test("empty passwords disable auth consistently and non-canonical expiry strings are rejected", () => {
+  const empty = { password: Option.some(""), username: "opencode" }
+  expect(ServerAuth.required(empty)).toBe(false)
+  expect(ServerAuth.authorized({ username: "opencode", password: Redacted.make("") }, empty)).toBe(false)
+  expect(ServerAuth.issueSession(empty)).toBeUndefined()
+  expect(ServerAuth.verifySession("1.abc", empty)).toBe(false)
+
+  const config = { password: Option.some("secret"), username: "opencode" }
+  const now = Date.now()
+  const session = ServerAuth.issueSession(config, now)
+  if (!session) throw new Error("Expected a session token")
+  const [sessionExp, sessionMac] = session.split(".")
+  expect(ServerAuth.verifySession(` ${sessionExp}.${sessionMac}`, config, now)).toBe(false)
+  expect(ServerAuth.verifySession(`+${sessionExp}.${sessionMac}`, config, now)).toBe(false)
+  expect(ServerAuth.verifySession(`0x${Number(sessionExp).toString(16)}.${sessionMac}`, config, now)).toBe(false)
+})

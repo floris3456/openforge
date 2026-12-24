@@ -31,6 +31,7 @@ import {
 import * as NodeChildProcess from "node:child_process"
 import { PassThrough } from "node:stream"
 import launch from "cross-spawn"
+import { OomRank } from "./oom-rank.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 import { filesystem, path } from "./effect/app-node-platform.js"
 import { Teardown } from "./teardown.js"
@@ -397,6 +398,7 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
         return
       }
       const proc = launched.success
+      if (proc.pid !== undefined) OomRank.started(proc.pid)
       let settle = () => {}
       let end = false
       let exit: readonly [code: number | null, signal: NodeJS.Signals | null] | undefined

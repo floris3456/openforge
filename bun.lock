@@ -727,6 +727,7 @@
       "name": "@opencode/runner",
       "version": "2.2.5",
       "dependencies": {
+        "@opencode/util": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {

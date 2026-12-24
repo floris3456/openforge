@@ -336,6 +336,26 @@ describe("a chat deleted, imported and forked", () => {
     }).pipe(Effect.provide(layer)),
   )
 
+  it.effect("one made again under the same id starts without what the old one held", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const sessions = yield* Session.Service
+      const info = yield* sessions.create({ location })
+      yield* reply("first", info.id)
+      yield* SessionKept.during(
+        db,
+        info.id,
+        Effect.gen(function* () {
+          yield* step(db, model, info.id)
+          expect(SessionKept.held(db).chats).toBe(1)
+          yield* sessions.remove(info.id)
+          yield* sessions.create({ id: info.id, location })
+          expect(yield* expectWhole(db, info.id)).not.toContain("text of first")
+        }),
+      )
+    }).pipe(Effect.provide(layer)),
+  )
+
   it.effect("a fork reads its copy, and its parent's steps go on", () =>
     Effect.gen(function* () {
       const db = (yield* Database.Service).db

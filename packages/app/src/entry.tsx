@@ -12,6 +12,7 @@ import { KeyboardInsets } from "@/runtime/platform/keyboard"
 import en from "@/runtime/i18n/en"
 import zh from "@/runtime/i18n/zh"
 import { authFromToken } from "@/runtime/server/api"
+import { SessionTokenKeeper } from "@/servers/connect/session-token"
 import pkg from "../package.json"
 import { ServerConnection } from "@/runtime/server/registry"
 
@@ -108,6 +109,7 @@ if (root instanceof HTMLElement && root.dataset.opencodeMounted === undefined) {
               servers={server ? [server] : []}
             >
               <KeyboardInsets />
+              <SessionTokenKeeper />
               {standalone && <PwaRoutePersistence />}
             </AppInterface>
           </AppBaseProviders>

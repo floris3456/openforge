@@ -21,7 +21,11 @@ export type ServiceProcess = {
 // counts as running. On Unix `sh` starts the service from a subshell that prints its PID, waits for it and prints its
 // exit status; `sh` itself exits at once, so the subshell and the service belong to init (or the nearest subreaper),
 // which reaps them. The command comes in the environment, so that only the service's own command line names it.
+// Started from a chat's command, as an upgrade may be, they give up its rank, so that memory running out ends the
+// command and not them (`OomRank` in @opencode/util, which this package does without).
 const script = String.raw`
+{ read -r __rank </proc/self/oom_score_adj && [ "$__rank" = 500 ] && echo 0 >/proc/self/oom_score_adj; } 2>/dev/null
+unset __rank
 set --
 i=0
 while [ "$i" -lt "$SERVICE_LAUNCH_ARGC" ]; do

@@ -1045,6 +1045,24 @@ test.describe("touch keyboard", () => {
       .toEqual(["first line\nsecond line", "from the iPad keyboard"])
   })
 
+  test("a Return pressed before Send leaves no empty line under the message", async ({ page }) => {
+    const prompts: Parameters<NonNullable<MockServerConfig["onPrompt"]>>[0]["body"][] = []
+
+    const view = await openSession(page, {
+      name: "ComposerTouchTrailingReturn",
+      onPrompt: (input) => void prompts.push(input.body),
+    })
+
+    await view.editor.fill("first line")
+    await view.editor.press("Enter")
+    await view.editor.pressSequentially("second line")
+    await view.editor.press("Enter")
+    await page.locator('[data-slot="composer-touch-bar"]').getByRole("button", { name: "Send", exact: true }).tap()
+    await expect
+      .poll(() => prompts)
+      .toMatchObject([{ text: "first line\nsecond line", metadata: { displayText: "first line\nsecond line" } }])
+  })
+
   test("the / and @ keys toggle their lists, and Backspace or typing in the editor closes them", async ({ page }) => {
     const view = await openSession(page, { name: "ComposerTouchSlash" })
     const suggestions = page.locator('[data-component="composer-suggestions"]')

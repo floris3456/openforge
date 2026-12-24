@@ -20,7 +20,7 @@ import type {
   ComposerSession,
   ComposerSubmissionHandle,
 } from "./adapter"
-import { buildPromptRequest, commentMentions, noteComment, quoteComment } from "./request"
+import { buildPromptRequest, commentMentions, noteComment, quoteComment, trimEndingBreaks } from "./request"
 import { getDirectory, getFilename } from "@opencode/util/path"
 import { setCursorPosition } from "./editor/dom"
 import { blobDataUrl, resolveBlobUrl } from "@/runtime/persistence/drafts"
@@ -631,7 +631,7 @@ function handoffMessage(
   value: Pick<ComposerSubmission, "id" | "prompt" | "context" | "images"> & { selection?: ComposerSelection },
 ): SessionMessageUser {
   const serialized = serializePrompt(value.prompt)
-  const text = submissionText(serialized)
+  const text = trimEndingBreaks(submissionText(serialized))
   const attachmentMentions = collectAttachmentMentions(serialized)
   const attached = capturedSecrets.get(value.id)
 

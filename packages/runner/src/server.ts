@@ -4,9 +4,11 @@ import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import net from "node:net"
 import path from "node:path"
+import { OomRank } from "@opencode/util/oom-rank"
 import { RunnerAdmission } from "./admission.js"
 import { RunnerLimits } from "./limits.js"
 import { RunnerLock } from "./lock.js"
+import { RunnerMemory } from "./memory.js"
 import { RunnerOutput } from "./output.js"
 import { RunnerPaths } from "./paths.js"
 import { RunnerProtocol } from "./protocol.js"
@@ -31,6 +33,8 @@ export type Options = {
   readonly log?: (line: string) => void
   /** How long an admission service gets to answer (`RunnerAdmission.TIMEOUTS` by default). */
   readonly admission?: Partial<RunnerAdmission.Timeouts>
+  /** Where the kernel's count of processes ended for memory is read (`RunnerMemory`). */
+  readonly memory?: Partial<RunnerMemory.Where>
 }
 
 export type Runner = {
@@ -76,6 +80,10 @@ type Entry = {
   reason?: "timeout" | "killed"
   /** The exit code an admission service that stopped it gave; it ends with this code. */
   stopped?: number
+  /** The kernel's count of processes ended for memory as it began to run. */
+  memory?: RunnerMemory.Before
+  /** Whether what it printed so far ends a line. */
+  line: boolean
   removed: boolean
   /** Its pipes have closed; `exit` follows once the exit file is written. */
   ended: boolean
@@ -232,28 +240,34 @@ export async function serve(options: Options): Promise<Runner> {
     let writer: RunnerOutput.Writer | undefined
     let child: Bun.Subprocess<"ignore", "pipe", "pipe">
     const asked = input.admission
+    // On Linux every command is parked for its rank (`OomRank`), so that nothing it runs is without it.
+    const parked = asked !== undefined || input.limits !== undefined || process.platform === "linux"
     try {
+      // Parked, a program that isn't there would start all the same: the shell that parks it does.
+      const program = input.argv[0]
+      if (parked && !Bun.which(program, { PATH: input.env.PATH ?? process.env.PATH, cwd: input.cwd }))
+        throw new Error(`Executable not found in $PATH: "${program}"`)
       fs.mkdirSync(path.dirname(input.output), { recursive: true })
       writer = new RunnerOutput.Writer(input.output, options.bounds)
       // Not node:child_process: in Bun it backs every chunk read from a pipe with a fresh 256 KiB buffer, and an
       // ended command leaves several times the garbage.
-      child =
-        asked || input.limits
-          ? Bun.spawn(RunnerAdmission.gated(input.argv), {
-              cwd: input.cwd,
-              env: input.env,
-              detached: true,
-              stdio: ["ignore", "pipe", "pipe", "pipe"],
-            })
-          : Bun.spawn([...input.argv], {
-              cwd: input.cwd,
-              env: input.env,
-              detached: true,
-              stdio: ["ignore", "pipe", "pipe"],
-            })
+      child = parked
+        ? Bun.spawn(RunnerAdmission.gated(input.argv), {
+            cwd: input.cwd,
+            env: input.env,
+            detached: true,
+            stdio: ["ignore", "pipe", "pipe", "pipe"],
+          })
+        : Bun.spawn([...input.argv], {
+            cwd: input.cwd,
+            env: input.env,
+            detached: true,
+            stdio: ["ignore", "pipe", "pipe"],
+          })
     } catch (cause) {
       return failed(cause)
     }
+    OomRank.raise(child.pid)
     const output = writer
     const entry: Entry = {
       id: input.id,
@@ -264,6 +278,7 @@ export async function serve(options: Options): Promise<Runner> {
       writer: output,
       watches: new Set(),
       deadline: null,
+      line: true,
       removed: false,
       ended: false,
       lost: false,
@@ -272,6 +287,7 @@ export async function serve(options: Options): Promise<Runner> {
     arm(entry, input.deadline)
     const append = (chunk: Uint8Array) => {
       if (entry.ended) return
+      if (chunk.length > 0) entry.line = chunk[chunk.length - 1] === 10
       // A full disk loses output, not the runner.
       try {
         output.append(chunk)
@@ -297,6 +313,7 @@ export async function serve(options: Options): Promise<Runner> {
     const openGate = (code?: number) =>
       guarded(`cannot let ${input.id} run`, () => {
         if (!gate?.open) return
+        if (code === undefined) entry.memory = RunnerMemory.before(child.pid, options.memory)
         try {
           fs.writeSync(gate.fd, code === undefined ? "\n" : `${code}\n`)
         } finally {
@@ -319,7 +336,7 @@ export async function serve(options: Options): Promise<Runner> {
         },
       )
     if (input.limits) limit(child.pid, input.limits)
-    // Without an admission service to wait for, the command runs as soon as it has its limits.
+    // Without an admission service to wait for, the command runs as soon as it has its rank and its limits.
     if (!asked) openGate()
     const readers = [child.stdout.getReader(), child.stderr.getReader()]
     const drained = readers.map(async (reader) => {
@@ -356,6 +373,10 @@ export async function serve(options: Options): Promise<Runner> {
     void Promise.all([child.exited, ...drained]).then(() => {
       clearTimeout(drain)
       const status = { code: child.exitCode, signal: child.signalCode === null ? null : String(child.signalCode) }
+      // Not one that was stopped from here, and before its group may go with its job.
+      const killed = entry.reason ?? entry.stopped
+      const note = killed === undefined ? RunnerMemory.note(entry.memory, status) : undefined
+      if (note) append(Buffer.from(`${entry.line ? "" : "\n"}${note}\n`))
       if (admitted) admitted.end(status)
       closeGate()
       end(entry, status)

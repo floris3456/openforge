@@ -420,6 +420,20 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
     })
   })
 
+  // The page asks its own server for a code of its own once it is signed in without a password.
+  await page.route(`${server}/api/pair`, (route) => {
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: corsHeaders })
+
+    if (config.pairing)
+      return route.fulfill({ headers: corsHeaders, json: { code: config.pairing.code, expires_in: 300 } })
+
+    return route.fulfill({
+      status: 401,
+      headers: corsHeaders,
+      json: Schema.encodeSync(MockUnauthorized)(new MockUnauthorized({ message: "Authentication required" })),
+    })
+  })
+
   if (config.pairing) {
     const pairing = { ...config.pairing, redeemed: false }
 

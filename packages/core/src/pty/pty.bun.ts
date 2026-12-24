@@ -1,5 +1,6 @@
 import { dlopen } from "bun:ffi"
 import { spawn } from "bun-pty"
+import { OomRank } from "@opencode/util/oom-rank"
 import type { Opts, Proc } from "./pty.js"
 
 export type { Disp, Exit, Opts, Proc } from "./pty.js"
@@ -21,6 +22,7 @@ if (process.platform === "win32") {
 
 function spawnPty(file: string, args: string[], opts: Opts): Proc {
   const pty = spawn(file, args, opts)
+  OomRank.raise(pty.pid)
   return {
     pid: pty.pid,
     onData(listener) {

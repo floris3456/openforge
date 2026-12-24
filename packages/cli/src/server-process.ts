@@ -6,6 +6,7 @@ import { ServiceEnvironment } from "@opencode/client/service-environment"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { EffectFlock } from "@opencode/util/effect-flock"
 import { Global } from "@opencode/util/global"
+import { OomRank } from "@opencode/util/oom-rank"
 import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version"
 import { AppProcess } from "@opencode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
@@ -41,6 +42,9 @@ export type Options = {
 
 // The process effect lives until server shutdown; tracing it would parent every request to one process-lifetime trace.
 export const run = Effect.fnUntraced(function* (options: Options) {
+  // Memory running out ends what this service starts before it, and a service started from a chat's command isn't one.
+  if (options.mode === "service") OomRank.takeBack()
+  OomRank.raiseChildren()
   return yield* processEffect(options).pipe(
     Effect.provide(
       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node, EffectFlock.node]), {

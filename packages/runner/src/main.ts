@@ -1,5 +1,6 @@
 export * as RunnerMain from "./main.js"
 
+import { OomRank } from "@opencode/util/oom-rank"
 import { RunnerLock } from "./lock.js"
 import { RunnerServer } from "./server.js"
 
@@ -8,6 +9,7 @@ import { RunnerServer } from "./server.js"
  * nothing ran any more, `RunnerLock.LOCKED` when another runner already serves the folder.
  */
 export async function main(options: RunnerServer.Options) {
+  OomRank.takeBack()
   const runner = await RunnerServer.serve(options).catch((cause: unknown) => {
     if (cause instanceof RunnerServer.LockedError) return undefined
     throw cause

@@ -204,13 +204,14 @@ it.live(
           expect(response.status).toBe(200)
           expect(yield* Effect.promise<unknown>(() => response.json())).toEqual({ data: [] })
         }
-      }
-      // Reading permissions or forms builds the Session's Instance and starts its plugin activation at once; the
-      // ordering assertion after the prompts is what proves each Session boots exactly once.
-
-      for (const config of configs) {
+        // Reading permissions or forms builds the Session's Instance and starts its plugin activation in the background:
+        // the next Session's would run beside it, in either order.
         const session = yield* sessions.get(config.id)
         yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(instances.provide(session))
+      }
+      // The ordering assertion after the prompts is what proves each Session boots exactly once.
+
+      for (const config of configs) {
         const admitted = yield* sessions.prompt({ sessionID: config.id, text: "run", resume: false })
         expect(admitted.payload.text).toBe(`run [${config.tool}]`)
       }

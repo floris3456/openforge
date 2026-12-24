@@ -175,7 +175,11 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       )
     },
   }
-  const parcelWatcherPackage = `@parcel/watcher-${item.os}-${item.arch}${item.os === "linux" ? `-${item.abi ?? "glibc"}` : ""}`
+  // openforge: Linux has our own build of the watch library (packages/core/src/filesystem/watcher-binding.ts).
+  const parcelWatcherPackage =
+    item.os === "linux"
+      ? path.resolve(dir, `../core/native/watcher/linux-${item.arch}-${item.abi ?? "glibc"}/watcher.node`)
+      : `@parcel/watcher-${item.os}-${item.arch}`
   const parcelWatcherPlugin: BunPlugin = {
     name: "parcel-watcher-binding",
     setup(build) {

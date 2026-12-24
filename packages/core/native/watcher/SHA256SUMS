@@ -1,0 +1,4 @@
+e4a8f7959a2002f9cc1943b59bceb7b39cdfcb6e02d1f6f2bab3734fa5f2126c  linux-arm64-glibc/watcher.node
+a5365628cdd770c551aac312ef1427ad7f209844715765c9f1c7d1f591e0e4a3  linux-arm64-musl/watcher.node
+659d36bfd5ebd0f026af33d2b59d00aa86fb6b6fde52ddeb051e3f4375c1096c  linux-x64-glibc/watcher.node
+76bc46789bfb0188f7db74ef9a4d149782571ec30e77b01167696afbc3ae5302  linux-x64-musl/watcher.node

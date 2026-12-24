@@ -232,6 +232,8 @@ export const droppedWords = (width: number) => {
 }
 /** The columns the shortest words of both need. */
 const SAID_LEAST = 26
+/** The columns below which a name, or the words beside it, say nothing. */
+const ABOUT_LEAST = 10
 
 /**
  * The line over the small pictures: the item's name and who answered it, else who sent it, and at its end what there is
@@ -243,6 +245,8 @@ export function StripLine(props: {
   readonly whole: number
   readonly name: string
   readonly about: string
+  /** The answer that the words beside the name tell. */
+  readonly judged: PacerReviewAnswer | undefined
   readonly refusal?: string
   readonly dropped: boolean
   readonly ended?: Ended
@@ -266,6 +270,13 @@ export function StripLine(props: {
     return props.name.length + props.about.length + whole.length + 4 <= width() ? whole : signs("‹", "›")
   }
   const room = () => width() - (more() ? more().length + 2 : 0)
+  // The name gives way to who answered it; who only sent it gives way to the name.
+  const words = () => {
+    const beside = Math.max(ABOUT_LEAST, props.judged ? props.about.length : 0)
+    const name = cut(props.name, props.judged && room() - beside - 2 >= ABOUT_LEAST ? room() - beside - 2 : room())
+    const left = room() - name.length - 2
+    return { name, about: left >= Math.min(ABOUT_LEAST, props.about.length) ? cut(props.about, left) : "" }
+  }
   return (
     <box
       position="absolute"
@@ -280,8 +291,8 @@ export function StripLine(props: {
       <Switch
         fallback={
           <text wrapMode="none" height={1} flexGrow={1}>
-            <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{cut(props.name, room())}</span>
-            <span style={{ fg: theme.text.muted }}>{`  ${cut(props.about, room() - props.name.length - 2)}`}</span>
+            <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{words().name}</span>
+            <span style={{ fg: props.judged ? props.colourOf(props.judged) : theme.text.muted }}>{`  ${words().about}`}</span>
           </text>
         }
       >

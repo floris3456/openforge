@@ -1410,7 +1410,7 @@ export function DialogReview(props: {
     if (ending() || field() === "whole") {
       const one = why()
       if (one) return [`Why is ${WORD[one.kind]} ${one.n} denied? Enter sends it anyway.`, `Why is ${WORD[one.kind]} ${one.n} denied?`]
-      return [`Comment on the whole review: ${endWords()}`, `The whole review: ${endWords()}`, endWords()]
+      return [`Comment on the whole review: ${endWords()}`, `Whole review: ${endWords()}`, endWords()]
     }
     const shown = item()
     return [shown ? `Comment on ${WORD[shown.kind]} ${shown.n}` : "Comment"]
@@ -1822,6 +1822,7 @@ export function DialogReview(props: {
                   whole={layout().width - layout().bar.row.left}
                   name={item()?.name ?? ""}
                   about={about()}
+                  judged={item()?.judged?.answer}
                   refusal={refusal()}
                   dropped={dropped() && !draft()}
                   ended={justEnded()}

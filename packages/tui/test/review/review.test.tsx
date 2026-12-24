@@ -313,7 +313,7 @@ describe("the review screen", () => {
     setup.app.mockInput.pressKey("2")
     await setup.frame((frame) => frame.includes("The counter is drawn."))
     setup.app.mockInput.pressKey("d")
-    await setup.frame((frame) => frame.includes("The whole review: Enter denies it (1 of 3 denied)"))
+    await setup.frame((frame) => frame.includes("Whole review: Enter denies it (1 of 3 denied)"))
     setup.app.mockInput.pressEnter()
     await setup.frame((frame) => frame.includes("Why is text 3 denied?"))
     expect(writes(fake).some(([, path]) => path.endsWith("/verdict"))).toBe(false)
@@ -768,7 +768,7 @@ describe("whatever is in hand, an answer and a move do what they say", () => {
     for (const [key, next] of [
       ["p", "Which size should the counter be?"],
       ["2", "The counter is drawn."],
-      [last, "he whole review"],
+      [last, "hole review"],
     ] as const) {
       setup.app.mockInput.pressKey(key)
       await setup.frame((frame) => frame.includes(next))
@@ -1096,7 +1096,7 @@ describe("the room of a round of pictures", () => {
     })
     openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
     const frame = await made.setup.frame(
-      (frame) => frame.includes(`view-${on}.png  sent by`) && (on > 1 || frame.includes("make this bold")),
+      (frame) => frame.includes(` view-${on}.png `) && (on > 1 || frame.includes("make this bold")),
     )
     return { ...made, frame }
   }
@@ -1193,15 +1193,18 @@ describe("the room of a round of pictures", () => {
     expect(ground()).toEqual([second!, first!, third!])
   })
 
-  test("the signs stand on the small picture: its number, its answer, how many notes are his", async () => {
+  test("the signs stand on the small picture: its number, its answer, how many notes are on show", async () => {
     const { setup } = await pictures(3)
     await using _ = setup
     await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
-    await setup.frame((frame) => barOf(frame).signs(1)?.notes === "1")
+    await setup.frame((frame) => barOf(frame).signs(1)?.notes === "2")
     setup.app.mockInput.pressEscape()
     setup.app.mockInput.pressKey("d")
     const frame = await setup.frame((frame) => barOf(frame).counts(2, 3) && frame.includes("1 answered"))
-    expect(barOf(frame).signs(1)).toEqual({ answer: "✕", notes: "1" })
+    expect(barOf(frame).signs(1)).toEqual({ answer: "✕", notes: "2" })
+    // Without the agents' notes, his alone.
+    setup.app.mockInput.pressKey("a")
+    await setup.frame((frame) => barOf(frame).signs(1)?.notes === "1")
     expect(barOf(frame).signs(2)).toEqual({ answer: undefined, notes: undefined })
     expect(frame).toContain("2 to go")
   })
@@ -1922,7 +1925,7 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     const { setup, fake } = made
     await using _ = setup
     await look(made, { task: TASK })
-    for (const answered of ["1 answered", "Comment on the whole"]) {
+    for (const answered of ["1 answered", "Whole review: Enter"]) {
       await setup.frame((frame) => frame.includes("street-") && !frame.includes(answered))
       setup.app.mockInput.pressKey("p")
       await setup.frame((frame) => frame.includes(answered))
@@ -1932,7 +1935,7 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     const next = await setup.frame((frame) => frame.includes("Ctrl+Z") && frame.includes("1 text"))
     expect(next).toContain("Passed: Street cards. Ctrl+Z takes it back.")
     setup.app.mockInput.pressKey("p")
-    const after = await setup.frame((frame) => frame.includes("Comment on the whole"))
+    const after = await setup.frame((frame) => frame.includes("Whole review: Enter"))
     expect(after).not.toContain("undoes it")
   })
 
@@ -2040,7 +2043,7 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     fake.review.known[FIRST] = { id: FIRST, title: "Street cards", state: "review", parent, waiting: 2 }
     await look(made, { task: TASK, round: 1 })
     const frame = await setup.frame(
-      (frame) => frame.includes("old-one.md") && frame.includes("Closed round") && frame.includes("Street cards"),
+      (frame) => frame.includes("old-one.md") && frame.includes("Closed round") && boxed(frame).includes("Street cards"),
     )
     // CPP names one round for them all: said so that it is true of each.
     expect(boxed(frame)).toContain("A newer round replaced it: round 2 of Street cards.")

@@ -237,12 +237,21 @@ export const url = (
 export const ref = (provider: string | ProviderID, id: string, mediaType?: string, options?: AssetOptions) =>
   from({ type: "ref", provider: ProviderID.make(provider), id, mediaType }, options)
 
-const DATA_URL = /^data:([^;,]+)(?:;[^,]*)*;base64,(.*)$/is
+const DATA_URL = /^data:([^;,]+)(?:;[^,]*)*;base64,$/i
+
+// openforge: only the header is matched. The data after its comma is anything, and a long chat's requests hold tens of
+// megabytes of it, which a pattern would go through a character at a time.
+const splitDataUrl = (value: string) => {
+  if (!/^data:/i.test(value)) return undefined
+  const start = value.indexOf(",") + 1
+  const match = DATA_URL.exec(value.slice(0, start))
+  return match === null ? undefined : { mediaType: match[1], data: value.slice(start) }
+}
 
 /** Parse a `data:<mime>;base64,<data>` URL, or `undefined` when the value is not a base64 data URL. */
 export const parseDataUrl = (value: string, options?: AssetOptions) => {
-  const match = DATA_URL.exec(value)
-  return match === null ? undefined : base64(match[2], match[1], options)
+  const parts = splitDataUrl(value)
+  return parts && base64(parts.data, parts.mediaType, options)
 }
 
 /**
@@ -286,9 +295,9 @@ export const make = (input: Input, mediaType?: string): Asset => {
   if (input instanceof Uint8Array) return bytes(input, mediaType ?? requireMediaType(detectMediaType(input)))
   const value = input instanceof URL ? input.href : input
   if (/^data:/i.test(value)) {
-    const match = DATA_URL.exec(value)
-    if (match === null) throw invalid("Media data URLs must contain a MIME type and base64 data")
-    return base64(match[2], mediaType ?? match[1])
+    const parts = splitDataUrl(value)
+    if (parts === undefined) throw invalid("Media data URLs must contain a MIME type and base64 data")
+    return base64(parts.data, mediaType ?? parts.mediaType)
   }
   if (input instanceof URL || /^https?:\/\//i.test(value)) return url(value, { mediaType })
   if (!BASE64.test(value))

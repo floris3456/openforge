@@ -971,8 +971,15 @@ export const catalogPath = `/experimental/v2.0/api.json?type=${TYPES.join(",")}&
  * One cached catalog serves every view: with `speeds`, a provider's models are the list that offers its service tiers
  * as speeds of a model; without `promotions`, no model says it is on offer.
  */
-export const view = (snapshots: readonly Snapshot[], speeds: boolean, promotions = false): readonly Snapshot[] =>
-  snapshots.map(({ speeds: models, ...snapshot }) => {
+export const view = (snapshots: readonly Snapshot[], speeds: boolean, promotions = false): readonly Snapshot[] => {
+  // openforge: one list for every Location. What is prepared from it (the filtered list, the provider index) is kept by
+  // its identity, so with a list of its own each folder prepared all of the catalog's models again.
+  const made = views.get(snapshots) ?? new Map<string, readonly Snapshot[]>()
+  views.set(snapshots, made)
+  const key = `${speeds} ${promotions}`
+  const known = made.get(key)
+  if (known) return known
+  const result = snapshots.map(({ speeds: models, ...snapshot }) => {
     const listed = speeds && models ? models : snapshot.models
 
     return {
@@ -980,6 +987,11 @@ export const view = (snapshots: readonly Snapshot[], speeds: boolean, promotions
       models: promotions ? listed : listed.map((model) => (model.experimental?.promotion ? unpromoted(model) : model)),
     }
   })
+  made.set(key, result)
+  return result
+}
+
+const views = new WeakMap<readonly Snapshot[], Map<string, readonly Snapshot[]>>()
 
 const unpromoted = (model: Model.Info): Model.Info => {
   const experimental = promoted(model.experimental, undefined)
@@ -1038,7 +1050,51 @@ function promoted(experimental: Model.Info["experimental"], promotion: Model.Pro
   return Object.keys(next).length > 0 ? next : undefined
 }
 
-function applyDateCosts(snapshots: readonly Snapshot[], overrides: readonly DateCost[], today: string) {
+const applyDateCosts = (snapshots: readonly Snapshot[], overrides: readonly DateCost[], today: string) =>
+  Effect.suspend(() => shared(priceDates(snapshots, overrides, today)))
+
+/**
+ * openforge: read back from JSON, everything the catalog repeats is an object of its own, megabytes for as long as the
+ * service runs. So `speeds` takes the models it repeats from `models` (an ID two models have there says nothing about
+ * which one this is), and models alike in one of `ALIKE` have one object for it. A model is only ever changed in a copy
+ * of its own, so they are frozen here as `normalize` does, with turns for the event loop between them.
+ */
+export const shared = Effect.fnUntraced(function* (snapshots: readonly Snapshot[]) {
+  const turn = EventLoop.turnsFor(
+    snapshots.reduce((count, item) => count + item.models.length + (item.speeds?.length ?? 0), 0),
+  )
+  const known = new Map<string, unknown>()
+  const alike = (model: Model.Info) => {
+    const next: Record<string, unknown> = { ...model }
+    for (const key of ALIKE) {
+      const text = JSON.stringify(model[key])
+      if (!known.has(text)) known.set(text, model[key])
+      next[key] = known.get(text)
+    }
+    return freeze(next as Model.Info, true)
+  }
+  const each = (list: readonly Model.Info[], change: (model: Model.Info) => Model.Info) =>
+    Effect.forEach(list, (model) => Effect.sync(() => change(model)).pipe(Effect.tap(() => turn)))
+
+  return yield* Effect.forEach(
+    snapshots,
+    Effect.fnUntraced(function* (snapshot) {
+      const models = yield* each(snapshot.models, alike)
+      if (!snapshot.speeds) return { ...snapshot, models }
+      const plain = new Map<Model.ID, Model.Info | undefined>()
+      for (const model of models) plain.set(model.id, plain.has(model.id) ? undefined : model)
+      const speeds = yield* each(
+        snapshot.speeds,
+        (model) => (model.experimental?.speed ? undefined : plain.get(model.id)) ?? alike(model),
+      )
+      return { ...snapshot, models, speeds }
+    }),
+  )
+})
+
+const ALIKE = ["variants", "capabilities", "cost"] as const
+
+function priceDates(snapshots: readonly Snapshot[], overrides: readonly DateCost[], today: string) {
   if (overrides.length === 0) return snapshots
   const byProvider = new Map<string, Map<string, DateCost["cases"][number]>>()
   for (const override of overrides) {
@@ -1067,8 +1123,8 @@ function applyDateCosts(snapshots: readonly Snapshot[], overrides: readonly Date
 }
 
 export const decodeCompiledSnapshot = (compiled: CompiledSnapshot, today = utcDay()) =>
-  Effect.promise(async () =>
-    applyDateCosts((await gunzipJson(compiled.base)) as readonly Snapshot[], compiled.dateCosts, today),
+  Effect.promise(() => gunzipJson(compiled.base)).pipe(
+    Effect.flatMap((base) => applyDateCosts(base as readonly Snapshot[], compiled.dateCosts, today)),
   )
 
 // Bundled snapshot of the catalog at `catalogPath`, committed at
@@ -1151,12 +1207,18 @@ export const layer = (options?: Options) =>
         meta?: typeof CacheMeta.Type
       } = {}
 
-      const consumePending = () => {
+      const consumePending = Effect.suspend(() => {
         const pending = memory.pending
-        if (!pending) return
-        memory.pending = undefined
-        return applyDateCosts(pending.snapshots, pending.dateCosts, utcDay())
-      }
+        if (!pending) return Effect.undefined
+        // Given up only once it is ready: an interrupted reader leaves it to the next one.
+        return applyDateCosts(pending.snapshots, pending.dateCosts, utcDay()).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (memory.pending === pending) memory.pending = undefined
+            }),
+          ),
+        )
+      })
 
       const evictCache = () => Effect.andThen(kv.remove(key), kv.remove(metaKey))
 
@@ -1184,7 +1246,7 @@ export const layer = (options?: Options) =>
           yield* evictCache()
           return
         }
-        return applyDateCosts(parsed, cached.value.dateCosts, utcDay())
+        return yield* applyDateCosts(parsed, cached.value.dateCosts, utcDay())
       })
 
       const fetchApi = Effect.fn("ModelsDev.fetchApi")(function* (etag?: string) {
@@ -1251,7 +1313,7 @@ export const layer = (options?: Options) =>
             )
           : undefined
         if (fromFile) return yield* normalize(fromFile)
-        const pending = useKV ? consumePending() : undefined
+        const pending = useKV ? yield* consumePending : undefined
         if (pending) return pending
         const cached = yield* loadFromCache()
         if (cached) return cached
@@ -1260,7 +1322,7 @@ export const layer = (options?: Options) =>
         if (!fetch) return []
         return yield* lock.withPermit(
           Effect.gen(function* () {
-            const stored = (useKV ? consumePending() : undefined) ?? (yield* loadFromCache())
+            const stored = (useKV ? yield* consumePending : undefined) ?? (yield* loadFromCache())
             if (stored) return stored
             const response = yield* fetchApi()
             if (!response) return []
@@ -1269,7 +1331,7 @@ export const layer = (options?: Options) =>
             const snapshots = yield* normalize(catalog, dateCosts)
             if (snapshots.length === 0) return []
             yield* writeCache(snapshots, dateCosts, response.etag, bodyDigest(response.text))
-            return applyDateCosts(snapshots, dateCosts, utcDay())
+            return yield* applyDateCosts(snapshots, dateCosts, utcDay())
           }),
         )
       }, Effect.orDie)

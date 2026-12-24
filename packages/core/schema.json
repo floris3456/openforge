@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "ff090f8f-3524-4281-a8e9-42df08fa52e7",
-  "prevIds": ["84cdee43-fdf1-4e5d-a919-5e126244029f"],
+  "id": "4288eb81-54e7-4c82-be76-06f3cb69eaa4",
+  "prevIds": ["ff090f8f-3524-4281-a8e9-42df08fa52e7"],
   "ddl": [
     {
       "name": "memory_held",
@@ -4667,16 +4667,12 @@
         {
           "value": "parent_id",
           "isExpression": false
-        },
-        {
-          "value": "time_updated",
-          "isExpression": false
         }
       ],
       "isUnique": false,
       "where": null,
       "origin": "manual",
-      "name": "session_v2_parent_time_updated_idx",
+      "name": "session_v2_parent_idx",
       "entityType": "indexes",
       "table": "session_v2"
     },
@@ -4691,20 +4687,6 @@
       "where": "\"session_v2\".\"time_suspended\" is not null",
       "origin": "manual",
       "name": "session_v2_time_suspended_idx",
-      "entityType": "indexes",
-      "table": "session_v2"
-    },
-    {
-      "columns": [
-        {
-          "value": "id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": "\"session_v2\".\"doorbell\" = 1",
-      "origin": "manual",
-      "name": "session_v2_doorbell_idx",
       "entityType": "indexes",
       "table": "session_v2"
     },

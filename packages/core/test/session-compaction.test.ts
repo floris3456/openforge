@@ -821,7 +821,14 @@ it.effect("sizes what came after the count at the characters a token held in the
         time: { created: DateTime.makeUnsafe(0) },
       })
     // The request the count measured held `system` and the user's message, `chars` characters in all.
-    const chat = (input: { chars: number; prompt: number; result: number; image?: boolean; compact?: number }) => ({
+    const chat = (input: {
+      chars: number
+      prompt: number
+      result: number
+      image?: boolean
+      data?: string
+      compact?: number
+    }) => ({
       session,
       model: SessionRunnerModel.resolved(model, {
         capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
@@ -833,7 +840,9 @@ it.effect("sizes what came after the count at the characters a token held in the
           id: SessionMessage.ID.create(),
           type: "user",
           text: "x".repeat(input.chars - system.length),
-          ...(input.image ? { files: [{ mime: "image/png", data: "a".repeat(100), source: { type: "inline" } }] } : {}),
+          ...(input.image
+            ? { files: [{ mime: "image/png", data: input.data ?? "a".repeat(100), source: { type: "inline" } }] }
+            : {}),
           time: { created: 0 },
         }),
         {
@@ -862,6 +871,18 @@ it.effect("sizes what came after the count at the characters a token held in the
     // The media the request held is taken off its count first, at what it is estimated at.
     expect(
       SessionCompaction.estimatePrompt(chat({ chars: 40_000, prompt: 21_500, result: 10_000, image: true })).estimated,
+    ).toBe(5_000)
+    // Its type is what counts: this one holds a PDF, which is found when the request is made, not here.
+    expect(
+      SessionCompaction.estimatePrompt(
+        chat({
+          chars: 40_000,
+          prompt: 21_500,
+          result: 10_000,
+          image: true,
+          data: Buffer.from("%PDF-1.4 ".repeat(8)).toString("base64"),
+        }),
+      ).estimated,
     ).toBe(5_000)
     // Never looser than 4 characters a token, nor denser than 1.
     expect(SessionCompaction.estimatePrompt(chat({ chars: 40_000, prompt: 5_000, result: 10_000 })).estimated).toBe(

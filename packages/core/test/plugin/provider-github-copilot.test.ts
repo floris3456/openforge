@@ -624,6 +624,49 @@ describe("GithubCopilotPlugin", () => {
     }),
   )
 
+  it.effect("works out the routes of one models.dev list once, and keeps later edits out of it", () =>
+    Effect.gen(function* () {
+      const providers = yield* Provider.Service
+      const id = Model.ID.make("gpt-5")
+      const listed = (name: string) => [
+        {
+          ...Model.Info.default(Provider.ID.githubCopilot, id),
+          name,
+          package: "@opencode/ai/providers/openai-compatible",
+        },
+      ]
+      const current = { models: listed("first") }
+      yield* providers.transform((editor) =>
+        editor.add({
+          info: { ...Provider.Info.empty(Provider.ID.githubCopilot), activation: "enabled" },
+          models: current.models,
+        }),
+      )
+      yield* addPlugin()
+      const read = Effect.fnUntraced(function* () {
+        yield* providers.reload()
+        return required((yield* providers.snapshot()).records.get(Provider.ID.githubCopilot)?.models.get(id))
+      })
+
+      const first = yield* read()
+      expect(first.package).toBe("@opencode/ai/providers/openai-compatible-responses")
+      expect(yield* read()).toBe(first)
+
+      const edit = yield* providers.transform((editor) =>
+        editor.models.update(Provider.ID.githubCopilot, id, (model) => {
+          model.name = "edited"
+        }),
+      )
+      expect((yield* read()).name).toBe("edited")
+      yield* edit.dispose
+      expect(yield* read()).toBe(first)
+      expect(first.name).toBe("first")
+
+      current.models = listed("second")
+      expect(yield* read()).toMatchObject({ name: "second", package: first.package })
+    }),
+  )
+
   it.effect("routes models.dev fallback models to native Copilot APIs", () =>
     Effect.gen(function* () {
       const providers = yield* Provider.Service

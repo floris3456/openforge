@@ -165,6 +165,10 @@ const oauth = (app: App.Info) =>
       }),
   }) satisfies IntegrationOAuthMethodRegistration
 
+// openforge: the models with their Copilot routes, by the catalog's list they come from. Starting in a folder puts the
+// providers together some twenty times, and copying these each time was two fifths of that work.
+const routed = new WeakMap<object, Map<string, readonly Model.Info[]>>()
+
 export const GithubCopilotPlugin = define({
   id: "opencode.provider.github.copilot",
   effect: Effect.fn(function* (ctx) {
@@ -332,6 +336,15 @@ export const GithubCopilotPlugin = define({
       // Without the live model list, the models.dev type and package say which Copilot API serves
       // each model: image means Images, Anthropic means Messages, OpenAI means Responses, and anything else
       // falls back to the model ID.
+      const from = item.models
+      const made = routed.get(from) ?? new Map<string, readonly Model.Info[]>()
+      routed.set(from, made)
+      const key = JSON.stringify([url, item.provider.canonical, imageHeaders])
+      const known = made.get(key)
+      if (known) {
+        evt.models.set(item.provider.id, known)
+        return
+      }
       for (const id of item.models.keys()) {
         evt.models.update(item.provider.id, id, (model) => {
           const route = CopilotModels.routeFor(
@@ -354,6 +367,9 @@ export const GithubCopilotPlugin = define({
             model.capabilities.input = model.capabilities.input.filter((item) => item !== "pdf")
         })
       }
+      const models = Array.from(item.models.values())
+      made.set(key, models)
+      evt.models.set(item.provider.id, models)
     })
     yield* ctx.model.transform((models) => {
       if (models.get(Provider.ID.githubCopilot, Model.ID.make("gpt-5-chat-latest"))) {

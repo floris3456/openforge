@@ -2066,6 +2066,77 @@ describe("ModelsDev Service", () => {
     }),
   )
 
+  it.effect("the list with speeds holds the plain list's own models beside its speeds, and says the same", () =>
+    Effect.gen(function* () {
+      const catalog = JSON.stringify({
+        acme: {
+          ...fixture.acme,
+          models: {
+            ...fixture.acme.models,
+            "acme-tiers": sourceModel("acme-tiers", {
+              capabilities: {
+                tools: { supported: true },
+                reasoning: { supported: false },
+                temperature: true,
+                service_tier: ["priority"],
+              },
+              cost: {
+                text: { input: { price: 2 }, output: { price: 10 } },
+                multipliers: [{ when: { service_tier: { equals: "priority" } }, factor: { text: 2 } }],
+              },
+              experimental: { modes: { pro: { body: { mode: "pro" } }, fast: { body: { service_tier: "priority" } } } },
+            }),
+            // A model of its own under the ID that the mode of the one above has too.
+            "acme-tiers-pro": sourceModel("acme-tiers-pro"),
+          },
+        },
+      })
+      const { snapshots } = yield* ModelsDev.decodeSnapshotForCompile(catalog)
+      const [acme] = yield* ModelsDev.decodeCompiledSnapshot(
+        yield* Effect.promise(() => compileModelsSnapshot(catalog)),
+      )
+      expect(acme?.speeds).toEqual(JSON.parse(JSON.stringify(snapshots[0]?.speeds)))
+      const plain = new Set(acme?.models)
+      const ids = (own: boolean) =>
+        acme?.speeds?.filter((model) => plain.has(model) === own).map((model) => String(model.id))
+      expect(ids(true)).toEqual(["acme-1", "acme-tiers"])
+      expect(new Set(ids(false))).toEqual(new Set(["acme-tiers-fast", "acme-tiers-pro"]))
+    }),
+  )
+
+  it.effect("every reader of one catalog gets the same list, so what is prepared from it is prepared once", () =>
+    Effect.gen(function* () {
+      const cache = makeCache()
+      writeCache(cache, fixture, 0)
+      const state = yield* Ref.make<MockState>(initialState)
+      yield* Effect.gen(function* () {
+        const svc = yield* ModelsDev.Service
+        for (const speeds of [false, true])
+          for (const promotions of [false, true])
+            expect(yield* svc.get(speeds, promotions)).toBe(yield* svc.get(speeds, promotions))
+      }).pipe(Effect.provide(buildLayer(state, cache)))
+    }),
+  )
+
+  it.effect("models alike in their variants, capabilities or prices have one object for them", () =>
+    Effect.gen(function* () {
+      const catalog = JSON.stringify({
+        acme: { ...fixture.acme, models: { one: sourceModel("one"), two: sourceModel("two") } },
+        other: { ...fixture.acme, id: "other", models: { three: sourceModel("three") } },
+      })
+      const { snapshots } = yield* ModelsDev.decodeSnapshotForCompile(catalog)
+      const read = yield* ModelsDev.decodeCompiledSnapshot(yield* Effect.promise(() => compileModelsSnapshot(catalog)))
+      expect(read).toEqual(JSON.parse(JSON.stringify(snapshots)))
+      const [one, ...rest] = read.flatMap((provider) => provider.models)
+      expect(rest.map((model) => String(model.id))).toEqual(["two", "three"])
+      for (const model of rest) {
+        expect(model.variants).toBe(one!.variants)
+        expect(model.capabilities).toBe(one!.capabilities)
+        expect(model.cost).toBe(one!.cost)
+      }
+    }),
+  )
+
   it.effect("refresh() ignores an empty catalog and skips If-None-Match without a digest", () =>
     Effect.gen(function* () {
       const cache = makeCache()

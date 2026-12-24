@@ -155,17 +155,20 @@ export const ToolResultPart = withStatics(decodesProviderMetadata(toolResultPart
         readonly result: unknown
         readonly resultType?: ToolResultValue["type"]
       },
-  ): ToolResultPart => ({
-    type: "tool-result",
-    id: input.id,
-    name: input.name,
-    namespace: input.namespace,
-    result: ToolResultValue.make(input.result, input.resultType),
-    ...(input.running ? { running: true } : {}),
-    providerExecuted: input.providerExecuted,
-    cache: input.cache,
-    native: input.native ?? input.providerMetadata,
-  }),
+  ): ToolResultPart => {
+    const native = input.native ?? input.providerMetadata
+    return {
+      type: "tool-result",
+      id: input.id,
+      name: input.name,
+      namespace: input.namespace,
+      result: ToolResultValue.make(input.result, input.resultType),
+      ...(input.running ? { running: true } : {}),
+      providerExecuted: input.providerExecuted,
+      cache: input.cache,
+      ...(native === undefined ? {} : { native }),
+    }
+  },
 })
 
 const reasoningPartSchema = Schema.Struct({

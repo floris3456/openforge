@@ -57,7 +57,17 @@ export const OpenAIContextCapsPlugin = define({
 
 // Metered GPT models can be sold through any provider. Use that listing's first price increase.
 const gpt = /(^|[/.])gpt-/
+// openforge: every Location goes through all of the catalog's models. It shares them frozen, so each is read once.
+const inputs = new WeakMap<Model.Info, { readonly input: number | undefined }>()
 function standardInput(model: Model.Info) {
+  const known = inputs.get(model)
+  if (known) return known.input
+  const input = firstIncrease(model)
+  if (Object.isFrozen(model)) inputs.set(model, { input })
+  return input
+}
+
+function firstIncrease(model: Model.Info) {
   if (!/^gpt(?:-|$)/.test(model.family ?? "") && !gpt.test(model.id) && !gpt.test(model.modelID ?? "")) return
   const base = model.cost.find((cost) => !cost.tier)
   if (!base) return

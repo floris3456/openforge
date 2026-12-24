@@ -96,6 +96,34 @@ describe("Media", () => {
     }),
   )
 
+  it.effect("reads a data URL by its header, however long its data", () =>
+    Effect.sync(() => {
+      const whole = /^data:([^;,]+)(?:;[^,]*)*;base64,(.*)$/is
+      for (const value of [
+        "data:image/png;base64,AQID",
+        "DATA:Image/PNG;name=a.png;BASE64,AQID,more\nlines",
+        "data:image/png;base64,",
+        "data:;base64,AQID",
+        "data:image/png;base64",
+        "data:image/png,;base64,AQID",
+        " data:image/png;base64,AQID",
+        "AQID",
+        "",
+      ]) {
+        const match = whole.exec(value)
+        expect(Media.parseDataUrl(value)?.source).toEqual(
+          match ? { type: "base64", data: match[2]!, mediaType: match[1]! } : undefined,
+        )
+      }
+      // 200 MB in all, which a pattern over the data takes most of a second for.
+      const long = `data:image/png;base64,${"A".repeat(20_000_000)}`
+      expect(long.startsWith("data:")).toBe(true)
+      const start = performance.now()
+      for (let index = 0; index < 10; index++) expect(Media.parseDataUrl(long)?.source.type).toBe("base64")
+      expect(performance.now() - start).toBeLessThan(50)
+    }),
+  )
+
   it.effect("detects media types from magic bytes", () =>
     Effect.sync(() => {
       expect(Media.detectMediaType(PNG)).toBe("image/png")

@@ -145,6 +145,29 @@ describe("OpenAIContextCapsPlugin", () => {
     }),
   )
 
+  it.effect("reads a shared model's prices once, however often the models are put together", () =>
+    Effect.gen(function* () {
+      const catalog = yield* Provider.Service
+      const providerID = Provider.ID.make("openrouter")
+      const read = { count: 0 }
+      const prices = Object.assign([base], {
+        find: (test: (cost: typeof base) => boolean) => (read.count++, test(base) ? base : undefined),
+      })
+      const model = {
+        ...Model.Info.default(providerID, Model.ID.make("openai/gpt-4.1-mini")),
+        cost: prices as unknown as Model.Info["cost"],
+        limit: full,
+      }
+      yield* catalog.transform((catalog) => catalog.add({ info: Provider.Info.empty(providerID), models: [model] }))
+      yield* OpenAIContextCapsPlugin.effect(yield* PluginHost.make(yield* Plugin.Service, "test"))
+      const registry = yield* Model.Service
+      expect((yield* registry.get(providerID, model.id))?.limit).toEqual(full)
+      yield* registry.reload()
+      expect((yield* registry.get(providerID, model.id))?.limit).toEqual(full)
+      expect(read.count).toBe(1)
+    }),
+  )
+
   it.effect("does not restore a removed model or clone untouched models", () =>
     Effect.gen(function* () {
       const catalog = yield* Provider.Service

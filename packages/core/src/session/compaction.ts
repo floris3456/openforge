@@ -1832,6 +1832,7 @@ const sentFor = (context: SessionContext.Loaded, messages: ReadonlyArray<Session
       context.model.capabilities,
       context.model.model.provider,
       context.model.model.api.name,
+      { content: false },
     ),
   )
   return {

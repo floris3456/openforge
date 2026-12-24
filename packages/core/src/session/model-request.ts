@@ -238,20 +238,19 @@ const AUDIO_APIS = new Set(["generate-content", "interactions", "responses"])
 const VIDEO_APIS = new Set(["generate-content", "interactions"])
 
 type MediaUpdate = string | { readonly mime: string } | undefined
+type Inline = { readonly kind: "base64"; readonly data: string } | { readonly kind: "bytes"; readonly data: Uint8Array }
 
 const unsupportedMedia = (
   media: {
     readonly mime: string
     readonly name: string | undefined
-    readonly inline:
-      | { readonly kind: "base64"; readonly data: string }
-      | { readonly kind: "bytes"; readonly data: Uint8Array }
-      | undefined
+    readonly inline: () => Inline | undefined
     readonly data: () => Uint8Array | undefined
   },
   capabilities: Model.Capabilities,
   provider: string | undefined,
   api: string | undefined,
+  content: boolean,
 ): MediaUpdate => {
   // Stored media can carry any case or parameters (MCP servers report them as-is), so classify the bare type.
   const declared = Mime.essence(media.mime)
@@ -259,14 +258,12 @@ const unsupportedMedia = (
   if (!modality) return
   const label = media.name ? `"${media.name}"` : modality
   let mime = declared
-  if (modality === "image" && media.inline !== undefined) {
-    const valid =
-      media.inline.kind === "base64" ? Mime.isValidBase64(media.inline.data) : media.inline.data.byteLength > 0
+  const inline = content && modality === "image" ? media.inline() : undefined
+  if (inline !== undefined) {
+    const valid = inline.kind === "base64" ? Mime.isValidBase64(inline.data) : inline.data.byteLength > 0
     if (!valid) return `ERROR: Cannot read ${label} (the image data is empty or not valid base64). Inform the user.`
     const detected =
-      media.inline.kind === "base64"
-        ? Mime.detectMediaFromBase64(media.inline.data)
-        : Mime.detectMedia(media.inline.data.subarray(0, 64))
+      inline.kind === "base64" ? Mime.detectMediaFromBase64(inline.data) : Mime.detectMedia(inline.data.subarray(0, 64))
     if (detected !== undefined && !detected.startsWith("image/"))
       return `ERROR: Cannot read ${label} (unsupported image format: ${detected}). Inform the user.`
     if (detected !== undefined) mime = detected
@@ -282,7 +279,7 @@ const unsupportedMedia = (
   if (unsupported)
     return `ERROR: Cannot read ${label} (this model does not support ${unsupported} input). Inform the user.`
   // Providers reject a PDF that needs a password, and the stored one would fail every later turn.
-  const bytes = modality === "pdf" ? media.data() : undefined
+  const bytes = content && modality === "pdf" ? media.data() : undefined
   if (bytes && Pdf.needsPassword(bytes))
     return `ERROR: Cannot read ${media.name ? `"${media.name}"` : "pdf"} (the PDF is password protected). Inform the user and ask for a copy without a password.`
   if (mime !== declared) return { mime }
@@ -315,26 +312,20 @@ const replaceMedia = (
     mime: string
     name: string | undefined
     bytes: () => number
-    inline:
-      | { readonly kind: "base64"; readonly data: string }
-      | { readonly kind: "bytes"; readonly data: Uint8Array }
-      | undefined
+    inline: () => Inline | undefined
     data: () => Uint8Array | undefined
   }) => MediaUpdate,
 ) => {
   const media = (part: MediaPart) => {
     const source = part.media.source
-    const inline =
-      source.type === "bytes"
-        ? ({ kind: "bytes", data: source.data } as const)
-        : source.type === "base64"
-          ? ({ kind: "base64", data: source.data } as const)
-          : undefined
     const update = replace({
       mime: part.media.mediaType,
       name: part.filename,
       bytes: () => mediaBytes(part.media),
-      inline,
+      inline: () =>
+        source.type === "bytes" || source.type === "base64"
+          ? ({ kind: source.type, data: source.data } as Inline)
+          : undefined,
       data: () =>
         source.type === "bytes"
           ? source.data
@@ -352,16 +343,23 @@ const replaceMedia = (
     const result = part.result
     const value = mapChanged(result.value, (item): Content => {
       if (item.type !== "file") return item
-      const base64 = /^data:[^,]*;base64,/i.test(item.uri) ? item.uri.slice(item.uri.indexOf(",") + 1) : undefined
+      const read = () => (/^data:[^,]*;base64,/i.test(item.uri) ? item.uri.slice(item.uri.indexOf(",") + 1) : undefined)
       const update = replace({
         mime: item.mime,
         name: item.name,
         bytes: () => item.uri.length,
-        inline: base64 === undefined ? undefined : { kind: "base64", data: base64 },
-        data: () => (base64 === undefined ? undefined : Buffer.from(base64, "base64")),
+        inline: () => {
+          const data = read()
+          return data === undefined ? undefined : { kind: "base64", data }
+        },
+        data: () => {
+          const data = read()
+          return data === undefined ? undefined : Buffer.from(data, "base64")
+        },
       })
       if (update === undefined) return item
       if (typeof update === "string") return { type: "text", text: update }
+      const base64 = read()
       if (base64 === undefined) return { ...item, mime: update.mime }
       return { ...item, mime: update.mime, uri: `data:${update.mime};base64,${base64}` }
     })
@@ -390,12 +388,17 @@ const replaceMedia = (
   })
 }
 
+/**
+ * `content: false` (openforge) goes by the media's types alone: an estimate of the prompt's size, made before every step,
+ * needs no look into each picture the chat holds.
+ */
 export const unsupportedParts = (
   messages: LLMRequest["messages"],
   capabilities: Model.Capabilities,
   provider?: string,
   api?: string,
-) => replaceMedia(messages, (media) => unsupportedMedia(media, capabilities, provider, api))
+  options?: { readonly content?: boolean },
+) => replaceMedia(messages, (media) => unsupportedMedia(media, capabilities, provider, api, options?.content !== false))
 
 const mediaKind = (mime: string): MediaLimit.MediaKind | undefined => mimeToModality(Mime.essence(mime))
 
@@ -406,16 +409,17 @@ const removedNote = (media: { mime: string; name: string | undefined }) => {
   return `[This ${label} was removed to reduce the request size and is no longer available. Do not make claims about its contents from memory. If needed, read ${media.name ?? "the file"} again or ask the user to attach it again.]`
 }
 
-const forEachMedia = (messages: LLMRequest["messages"], visit: (mime: string, size: number) => void) => {
+// openforge: a size is asked for only where it counts, as finding it goes into the picture itself.
+const forEachMedia = (messages: LLMRequest["messages"], visit: (mime: string, size: () => number) => void) => {
   for (const message of messages) {
     for (const part of message.content) {
       if (part.type === "media") {
-        visit(part.media.mediaType, mediaBytes(part.media))
+        visit(part.media.mediaType, () => mediaBytes(part.media))
         continue
       }
       if (part.type !== "tool-result" || part.result.type !== "content") continue
       for (const item of part.result.value) {
-        if (item.type === "file") visit(item.mime, item.uri.startsWith("data:") ? item.uri.length : 0)
+        if (item.type === "file") visit(item.mime, () => (item.uri.startsWith("data:") ? item.uri.length : 0))
       }
     }
   }
@@ -429,7 +433,7 @@ export const measureMedia = (messages: LLMRequest["messages"]) => {
     const kind = mediaKind(mime)
     if (kind === undefined) return
     counts[kind]++
-    bytes += size
+    bytes += size()
   })
   return { counts, bytes }
 }
@@ -485,7 +489,7 @@ const bound = (
 ) => {
   const sizes: Array<number> = []
   forEachMedia(messages, (mime, size) => {
-    if (matches(mime)) sizes.push(size)
+    if (matches(mime)) sizes.push(size())
   })
   if (sizes.length === 0) return messages
   // Replay the media in order, dropping the oldest down to the target whenever the kept payload passes the trigger.

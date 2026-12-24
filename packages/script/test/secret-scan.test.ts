@@ -50,6 +50,50 @@ describe.skipIf(process.platform === "win32")("secret-scan.sh", () => {
     expect(result.code).toBe(0)
   })
 
+  test("stops a push that adds a file over 5 MB, also when a later commit deletes it", async () => {
+    const repository = await create()
+    const added = await repository.commit({ "packages/cli/dist walk/bin/openforge": big(5_000_001) }, "a fix")
+    await repository.git(["rm", "-q", "-r", "packages"])
+    await repository.commit({ "config.txt": "name = next\n" }, "next")
+
+    const result = await scan(repository.directory, "refs/heads/main", await standIn())
+    expect(result.stderr).toContain(`packages/cli/dist walk/bin/openforge, 5.0 MB, in commit ${added}`)
+    expect(result.stderr).toContain("push stopped")
+    expect(result.code).toBe(1)
+  })
+
+  test("names each file over 5 MB, one that only a merge adds too", async () => {
+    const repository = await create()
+    await repository.git(["switch", "-q", "-c", "side"])
+    const side = await repository.commit({ "side.bin": big(6_000_000) }, "side")
+    await repository.git(["switch", "-q", "main"])
+    await repository.commit({ "config.txt": "name = main\n" }, "main")
+    await repository.git(["merge", "-q", "--no-commit", "--no-ff", "side"])
+    const merge = await repository.commit({ "merged.bin": big(12_340_000) }, "merge side")
+
+    const result = await scan(repository.directory, "refs/heads/main", await standIn())
+    expect(result.stderr).toContain(`side.bin, 6.0 MB, in commit ${side}`)
+    expect(result.stderr).toContain(`merged.bin, 12.3 MB, in commit ${merge}`)
+    expect(result.code).toBe(1)
+  })
+
+  test("lets through 5 MB, the generated catalog, and a big file a remote already has", async () => {
+    const repository = await create()
+    const there = await repository.commit({ "there.bin": big(6_000_000) }, "there")
+    await repository.git(["update-ref", "refs/remotes/origin/main", there])
+    await repository.commit(
+      {
+        "packages/protocol/openapi.json": big(5_000_000),
+        "packages/core/src/models-dev/snapshot.txt": big(11_000_000),
+      },
+      "generated",
+    )
+
+    const result = await scan(repository.directory, "refs/heads/main", await standIn())
+    expect(result.stderr).toBe("")
+    expect(result.code).toBe(0)
+  })
+
   test("stops on a git older than 2.36, which can't show what a merge changes itself", async () => {
     const repository = await create()
     await repository.commit({ "config.txt": "name = next\n" }, "next")
@@ -84,6 +128,17 @@ async function create() {
   const base = await commit({ ".gitleaks.toml": await Bun.file(config).text(), "config.txt": "name = base\n" }, "base")
   await git(["update-ref", "refs/remotes/origin/main", base])
   return { directory, base, git, commit }
+}
+
+const big = (bytes: number) => "0123456789abcde\n".repeat(Math.ceil(bytes / 16)).slice(0, bytes)
+
+/** A PATH whose gitleaks finds nothing: these tests are about the files' sizes, and CI has no gitleaks. */
+async function standIn() {
+  const bin = await mkdtemp(path.join(tmpdir(), "opencode-secret-scan-bin-"))
+  cleanup.push(bin)
+  await Bun.write(path.join(bin, "gitleaks"), "#!/bin/sh\necho 'no leaks found'\n")
+  await chmod(path.join(bin, "gitleaks"), 0o755)
+  return { PATH: `${bin}:${process.env.PATH}` }
 }
 
 // Runs the hook as git does, with the pushed ref's line on stdin.

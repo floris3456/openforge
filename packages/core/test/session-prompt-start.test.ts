@@ -1564,7 +1564,7 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
           // A chat that starts now has them in its start.
           const fresh = yield* setup({ model })
           yield* ask(fresh, "one")
-          expect((yield* all(fresh))[0]!.start).toContain("- team:release: release")
+          expect(startOf(fresh.requests()[0])).toContain("- team:release: release")
         }),
     )
 

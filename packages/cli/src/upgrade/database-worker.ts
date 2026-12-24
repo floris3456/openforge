@@ -33,7 +33,7 @@ export type Request =
   /** Folds the copy `file` that was cut off after its second part; replies `folded` whether there is one. */
   | { readonly type: "fold"; readonly file: string }
   /** Removes `file`. */
-  | { readonly type: "discard"; readonly file: string; readonly asks?: boolean }
+  | { readonly type: "discard"; readonly file: string }
 
 export type Options = {
   /** Free bytes to count on instead of the disk's own, and false never clones: for tests. */
@@ -43,9 +43,9 @@ export type Options = {
 
 /**
  * Sent to a `copy`: `finish` after `copied`, once the service has stopped; `fold` after `finished`, once the next one
- * runs. To a `discard` that `asks`: `step` after each `step`. To any: `drop` to give up, at any time.
+ * runs. To any: `drop` to give up, at any time.
  */
-export type Go = "finish" | "fold" | "step" | "drop"
+export type Go = "finish" | "fold" | "drop"
 
 /** The first part of a copy: how the file was copied. */
 export type Copied = { readonly cloned: boolean; readonly bytes: number }
@@ -57,18 +57,20 @@ export type Reply =
   | ({ readonly type: "copied" } & Copied)
   | ({ readonly type: "finished" } & Finished)
   | { readonly type: "folded"; readonly whole: boolean }
-  | { readonly type: "step" }
   | { readonly type: "failed"; readonly error: string; readonly full?: boolean }
 
 // A step's size follows the time the one before took, as what holds up everything else on the disk is a file's pieces,
-// not its bytes: a database cloned at every switch lies in hundreds of thousands, 64 MB of it in thousands. The flush,
-// whose time a busy disk sets, comes once per `flush` bytes. After each step comes a rest of `share` times as long as it
-// took with its flush, so a busy disk is left alone longer. Times in milliseconds.
+// not its bytes: a database cloned at every switch lies in hundreds of thousands, 64 MB of it in thousands. After every
+// `flush` steps what they did goes to the disk (`flusher`), so that no large part of it is written at once. After each
+// step comes a rest of `share` times as long as it took, its flush included: a busy disk is left alone longer. Times in
+// milliseconds. Measured with 570,000 pieces on a disk with the pace of a busy PC's, beside other programs: 64 s for
+// the whole file, in which none of them waited over 0.2 s; in steps of 64 MB, each with an fsync, one waited 4.7 s
+// (workspace task ds393szv547t).
 const steps = {
   least: 64 * 1024,
   first: 1024 * 1024,
   most: 64 * 1024 * 1024,
-  flush: 64 * 1024 * 1024,
+  flush: 16,
   aim: 5,
   share: 3,
   rest: 5,
@@ -117,14 +119,7 @@ if (port) {
   const send = (reply: Reply) => port.postMessage(reply)
   const work = async () => {
     if (request.type === "statement") return void statement(request.file, request.sql, request.params)
-    if (request.type === "discard")
-      return discard(request.file, async (time) => {
-        await rest(time)
-        if (!request.asks) return
-        heard.go = undefined
-        send({ type: "step" })
-        await until("step")
-      })
+    if (request.type === "discard") return discard(request.file, rest)
     if (request.type === "file") {
       await duplicate(fs.openSync(request.from, "r"), request, rest)
       return
@@ -439,18 +434,13 @@ export async function paced(
   on: { readonly work: (at: number, length: number) => void; readonly flush: () => void; readonly rest: Rest },
 ) {
   let step = steps.first
-  let unflushed = 0
-  for (let at = 0; at < bytes; ) {
+  for (let at = 0, done = 1; at < bytes; done++) {
     const length = Math.min(step, bytes - at)
     const from = performance.now()
     on.work(at, length)
     const worked = performance.now() - from
     at += length
-    unflushed += length
-    if (unflushed >= steps.flush || at === bytes) {
-      on.flush()
-      unflushed = 0
-    }
+    if (done % steps.flush === 0 || at === bytes) on.flush()
     const next = step * Math.min(2, Math.max(0.25, steps.aim / worked))
     // Whole 64 KB, as a clone takes only whole blocks.
     step = Math.min(steps.most, Math.max(1, Math.round(next / steps.least)) * steps.least)
@@ -470,7 +460,8 @@ async function duplicate(source: number, request: { from: string; to: string; be
   }
   const target = fs.openSync(request.to, "wx", 0o600)
   try {
-    const clone = clones && process.platform === "linux" ? await cloneRange() : undefined
+    const system = process.platform === "linux" ? await linux() : undefined
+    const clone = clones ? system?.clone : undefined
     // The first block says whether this file system clones; the steps then clone it once more with the rest.
     const cloned = clone?.(target, source, 0, Math.min(steps.least, bytes)) ?? false
     room(request, cloned ? 0 : bytes)
@@ -486,7 +477,7 @@ async function duplicate(source: number, request: { from: string; to: string; be
           at += read
         }
       },
-      flush: () => fs.fsyncSync(target),
+      flush: flusher(target, cloned ? system : undefined),
       rest,
     })
     return { cloned, bytes }
@@ -527,23 +518,48 @@ function cloneWhole(from: string, to: string) {
   }
 }
 
-// FICLONERANGE of <linux/fs.h>, the same number on x64 and arm64.
+// Of <linux/fs.h> and <linux/btrfs.h>, the same numbers on x64 and arm64.
 const FICLONERANGE = 0x4020940dn
+const BTRFS_IOC_START_SYNC = 0x80089418n
+const BTRFS_IOC_WAIT_SYNC = 0x40089416n
 
-async function cloneRange() {
+type Linux = NonNullable<Awaited<ReturnType<typeof linux>>>
+
+/**
+ * Puts on the disk what was done to `target`, whose data is there already. On btrfs that is a commit of the file
+ * system: its fsync of a file that was cloned or cut writes down all the pieces the file has, and every other fsync
+ * waits for that, for seconds with hundreds of thousands of them.
+ */
+function flusher(target: number, system: Linux | undefined) {
+  return () => {
+    if (!system?.commit(target)) fs.fsyncSync(target)
+  }
+}
+
+async function linux() {
   const ffi = await import("bun:ffi")
   for (const name of ["libc.so.6", "libc.musl-x86_64.so.1", "libc.musl-aarch64.so.1", "libc.so"]) {
     try {
       const { ioctl } = ffi.dlopen(name, {
         ioctl: { args: [ffi.FFIType.i32, ffi.FFIType.u64, ffi.FFIType.ptr], returns: ffi.FFIType.i32 },
       }).symbols
-      return (target: number, source: number, at: number, length: number) =>
-        // struct file_clone_range: the source, its offset, the length and the target's offset, 64 bits each.
-        ioctl(
-          target,
-          FICLONERANGE,
-          ffi.ptr(BigInt64Array.of(BigInt(source), BigInt(at), BigInt(length), BigInt(at))),
-        ) === 0
+      return {
+        clone: (target: number, source: number, at: number, length: number) =>
+          // struct file_clone_range: the source, its offset, the length and the target's offset, 64 bits each.
+          ioctl(
+            target,
+            FICLONERANGE,
+            ffi.ptr(BigInt64Array.of(BigInt(source), BigInt(at), BigInt(length), BigInt(at))),
+          ) === 0,
+        /** Commits btrfs's running transaction and waits for it; false on another file system. */
+        commit(target: number) {
+          const transaction = new BigUint64Array(1)
+          return (
+            ioctl(target, BTRFS_IOC_START_SYNC, ffi.ptr(transaction)) === 0 &&
+            ioctl(target, BTRFS_IOC_WAIT_SYNC, ffi.ptr(transaction)) === 0
+          )
+        },
+      }
     } catch {}
   }
   return undefined
@@ -558,9 +574,10 @@ async function discard(file: string, rest: Rest) {
   if (info?.nlink === 1 && left > steps.first) {
     const target = fs.openSync(file, "r+")
     try {
+      const system = process.platform === "linux" ? await linux() : undefined
       await paced(left, {
         work: (at, length) => fs.ftruncateSync(target, left - at - length),
-        flush: () => fs.fsyncSync(target),
+        flush: flusher(target, system),
         rest,
       })
     } finally {

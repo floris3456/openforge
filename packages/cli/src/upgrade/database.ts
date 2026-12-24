@@ -169,21 +169,8 @@ const replace = Effect.fnUntraced(function* (source: string, target: string) {
   yield* fs.rename(source, target)
 })
 
-/**
- * Removes `file`, a copy or a database that is no longer needed, in steps that don't hold up the running service, each
- * once `between` is done.
- */
-export const discard = (file: string, between?: Effect.Effect<void>) =>
-  Effect.gen(function* () {
-    const job = yield* start({ type: "discard", file, asks: between !== undefined })
-    while (between) {
-      const reply = yield* job.reply("step", "done")
-      if (reply.type === "done") return
-      yield* between
-      job.post("step")
-    }
-    yield* job.reply("done")
-  }).pipe(Effect.scoped, Effect.ignore)
+/** Removes `file`, a copy or a database that is no longer needed, in steps that don't hold up the running service. */
+export const discard = (file: string) => run({ type: "discard", file }).pipe(Effect.ignore)
 
 /** Moves `file`, a file or folder that is no longer needed, into the folder `old`, at once whatever its size. */
 export const setAside = Effect.fn("upgrade.database.set-aside")(function* (file: string, old: string) {
@@ -283,11 +270,11 @@ const start = Effect.fnUntraced(function* (request: Request) {
   )
   return {
     post: (go: Go) => worker.postMessage(go),
-    /** Its next reply, which must be one of `types`. */
-    reply: <Type extends Reply["type"]>(...types: ReadonlyArray<Type>) =>
+    /** Its next reply, which must be `type`. */
+    reply: <Type extends Reply["type"]>(type: Type) =>
       Queue.take(replies).pipe(
         Effect.flatMap((reply) => {
-          if (types.some((type) => type === reply.type)) return Effect.succeed(reply as Extract<Reply, { type: Type }>)
+          if (reply.type === type) return Effect.succeed(reply as Extract<Reply, { type: Type }>)
           if (reply.type !== "failed") return Effect.fail(failed(`its worker replied ${reply.type}`))
           return Effect.fail(reply.full ? new UpgradeError({ reason: reply.error }) : failed(reply.error))
         }),

@@ -4,21 +4,16 @@
 // short steps (database-worker.ts), and a service that ends meanwhile leaves the rest to the next one.
 
 import { EffectFlock } from "@opencode/util/effect-flock"
-import { Clock, Duration, Effect, FileSystem, Option, Schedule } from "effect"
+import { Clock, Duration, Effect, FileSystem, Option } from "effect"
 import path from "node:path"
 import { ReleaseDatabase } from "./database"
 import type { ReleaseLayout } from "./layout"
 import { SwitchLock } from "./switch-lock"
 
-// How long a step waits for the chats that wait for a reply. With many chats one always does, and the rest must still go.
-const patience = Duration.seconds(5)
-const look = Duration.millis(100)
 // A smaller file is gone in one step.
 const small = 1024 * 1024
 
 export type Options = {
-  /** Whether a chat waits for its reply now. */
-  readonly waits?: Effect.Effect<boolean>
   readonly log?: (message: string) => Effect.Effect<void, never, FileSystem.FileSystem>
 }
 
@@ -28,11 +23,6 @@ export const clear = Effect.fn("upgrade.removal.clear")(function* (
   options: Options = {},
 ) {
   const fs = yield* FileSystem.FileSystem
-  const between = options.waits?.pipe(
-    Effect.repeat({ while: (waits) => waits, schedule: Schedule.spaced(look) }),
-    Effect.timeoutOption(patience),
-    Effect.asVoid,
-  )
   yield* Effect.forEach(
     yield* fs.readDirectory(layout.old).pipe(Effect.orElseSucceed(() => [])),
     Effect.fnUntraced(function* (name) {
@@ -44,7 +34,7 @@ export const clear = Effect.fn("upgrade.removal.clear")(function* (
           Effect.option,
           Effect.flatMap((info) =>
             Option.isSome(info) && info.value.type === "File" && info.value.size > small
-              ? ReleaseDatabase.discard(file, between)
+              ? ReleaseDatabase.discard(file)
               : Effect.void,
           ),
         ),

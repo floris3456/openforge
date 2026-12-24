@@ -1,7 +1,7 @@
 // What a release switch no longer needs, and how the background service removes it.
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, test } from "bun:test"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Schedule } from "effect"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { testEffect } from "../../../core/test/lib/effect"
@@ -37,26 +37,13 @@ const sizes = (directory: string) =>
   })
 
 describe("removing what a switch set aside", () => {
-  it.live("goes in steps, none while a chat waits for its reply, and leaves nothing", () =>
+  it.live("leaves nothing, and says what went and how long it took", () =>
     Effect.gen(function* () {
       const { layout, provide, copy } = yield* setUp
       yield* ReleaseDatabase.setAside(ReleaseLayout.folder(layout, "0.0.1"), layout.old).pipe(provide)
       expect(yield* Effect.promise(() => fs.exists(copy))).toBe(false)
-      let chat = true
       const log: string[] = []
-      const removing = yield* ReleaseRemoval.clear(layout, {
-        waits: Effect.sync(() => chat),
-        log: (message) => Effect.sync(() => void log.push(message)),
-      }).pipe(provide, Effect.forkChild({ startImmediately: true }))
-      yield* Effect.sleep("1 second")
-      const [held] = (yield* sizes(layout.old)).filter((file) => file.name === "opencode.db")
-      // The first step was done; the next waits for the chat.
-      expect(held?.size).toBeGreaterThan(30 * megabyte)
-      expect(held?.size).toBeLessThan(40 * megabyte)
-      yield* Effect.sleep("500 millis")
-      expect((yield* sizes(layout.old)).filter((file) => file.name === "opencode.db")).toEqual([held!])
-      chat = false
-      yield* Fiber.join(removing)
+      yield* ReleaseRemoval.clear(layout, { log: (message) => Effect.sync(() => void log.push(message)) }).pipe(provide)
       expect(yield* Effect.promise(() => fs.readdir(layout.old))).toEqual([])
       expect(log).toHaveLength(1)
       expect(log[0]).toMatch(/^removed 0\.0\.1 in \d+\.\d s$/)
@@ -65,16 +52,22 @@ describe("removing what a switch set aside", () => {
 
   it.live("goes on where it was cut off", () =>
     Effect.gen(function* () {
-      const { layout, provide } = yield* setUp
+      const { layout, provide, copy } = yield* setUp
+      const whole = 8192 * megabyte
+      yield* Effect.promise(() => fs.truncate(copy, whole))
       yield* ReleaseDatabase.setAside(ReleaseLayout.folder(layout, "0.0.1"), layout.old).pipe(provide)
-      const removing = yield* ReleaseRemoval.clear(layout, { waits: Effect.succeed(true) }).pipe(
-        provide,
-        Effect.forkChild({ startImmediately: true }),
+      const left = Effect.map(
+        sizes(layout.old),
+        (files) => files.find((file) => file.name === "opencode.db")?.size ?? 0,
       )
-      yield* Effect.sleep("1 second")
+      const removing = yield* ReleaseRemoval.clear(layout).pipe(provide, Effect.forkChild({ startImmediately: true }))
+      yield* left.pipe(Effect.repeat({ until: (size) => size < whole, schedule: Schedule.spaced("5 millis") }))
       yield* Fiber.interrupt(removing).pipe(Effect.timeout("2 seconds"))
-      const left = (yield* sizes(layout.old)).find((file) => file.name === "opencode.db")
-      expect(left?.size).toBeLessThan(40 * megabyte)
+      const rest = yield* left
+      expect(rest).toBeGreaterThan(0)
+      expect(rest).toBeLessThan(whole)
+      yield* Effect.sleep("300 millis")
+      expect(yield* left).toBe(rest)
       yield* ReleaseRemoval.clear(layout).pipe(provide)
       expect(yield* Effect.promise(() => fs.readdir(layout.old))).toEqual([])
     }),
@@ -118,7 +111,7 @@ test("a step is as short on a file in many pieces, and is followed by a longer r
     rest: async (time) => void rested.push(time),
   })
   expect(done).toBe(100 * megabyte)
-  expect(flushed).toBe(2)
+  expect(flushed).toBe(Math.ceil(took.length / 16))
   // 64 MB in one step would be 1,024 ms.
   expect(Math.max(...took)).toBeLessThanOrEqual(40)
   expect(took.length).toBeLessThan(700)

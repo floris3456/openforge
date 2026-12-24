@@ -223,12 +223,10 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                     ),
                   )
                 }),
-              beside: (status) =>
-                ReleaseRemoval.run(ReleaseLayout.at(global.data), {
-                  waits: Effect.map(status, (now) => now.waiting.some((work) => work.name === "reply")),
-                  log: (message) =>
-                    ReleaseSwitch.append(path.join(global.log, "upgrade.log"), `${OPENCODE_VERSION}: ${message}`),
-                }).pipe(Effect.provide(files)),
+              beside: ReleaseRemoval.run(ReleaseLayout.at(global.data), {
+                log: (message) =>
+                  ReleaseSwitch.append(path.join(global.log, "upgrade.log"), `${OPENCODE_VERSION}: ${message}`),
+              }).pipe(Effect.provide(files)),
             },
         transform,
         () => remote.urls,

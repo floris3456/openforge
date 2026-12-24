@@ -167,7 +167,7 @@ const oauth = (app: App.Info) =>
 
 // openforge: the models with their Copilot routes, by the catalog's list they come from. Starting in a folder puts the
 // providers together some twenty times, and copying these each time was two fifths of that work.
-const routed = new WeakMap<ReadonlyMap<Model.ID, Model.Info>, Map<string, readonly Model.Info[]>>()
+const routed = new WeakMap<object, Map<string, readonly Model.Info[]>>()
 
 export const GithubCopilotPlugin = define({
   id: "opencode.provider.github.copilot",

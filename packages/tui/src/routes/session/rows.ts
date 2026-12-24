@@ -175,8 +175,12 @@ export function createSessionRows(
 
   // openforge: rebuilds only when the messages that shape the rows change, and not for those that the live appends
   // below have already shown. A rebuild reduces every message, and it ran for each new assistant message.
+  // The oldest message held counts too: older steps read from a long turn come without a prompt among them.
   const shape = createMemo(
-    () => data.session.message.list(sessionID()).flatMap((message) => shapeOf(message, sessionID())),
+    () => {
+      const messages = data.session.message.list(sessionID())
+      return [`oldest ${messages[0]?.id}`, ...messages.flatMap((message) => shapeOf(message, sessionID()))]
+    },
     [],
     { equals: (previous, next) => previous.length === next.length && previous.every((item, i) => item === next[i]) },
   )

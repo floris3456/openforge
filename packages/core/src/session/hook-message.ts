@@ -7,13 +7,47 @@ import type { SessionRequestMessage } from "@opencode/plugin/effect/session"
 export type RequestMessage = Message & { readonly metadata?: Record<string, unknown> }
 
 type Metadata = { readonly native?: unknown; readonly providerMetadata?: unknown }
+type Shape = { readonly content: ReadonlyArray<object> }
+
+// openforge: what each message in hook shape was made from. A long chat has thousands, and no hook changes most of
+// them: those go on as the messages they were, where a copy would be made anew, and checked, for the request.
+const origins = new WeakMap<object, Shape>()
 
 /** Hooks see provider metadata as `providerMetadata`, its name before `@opencode/ai` called it `native`. */
-export const toHook = (message: RequestMessage | SessionRequestMessage) =>
-  move(message, toProviderMetadata) as SessionRequestMessage
+export const toHook = (message: RequestMessage | SessionRequestMessage) => {
+  const hooked = move(message, "native", toProviderMetadata)
+  if (hooked !== message) origins.set(hooked, message)
+  return hooked as SessionRequestMessage
+}
 
 /** Back to `native`: the hook's `native` if it set that key, otherwise `providerMetadata`. */
-export const fromHook = (message: SessionRequestMessage) => move(message, toNative) as RequestMessage
+export const fromHook = (message: SessionRequestMessage) => {
+  const origin = origins.get(message)
+  if (origin && unchanged(message, origin)) return origin as RequestMessage
+  return move(message, "providerMetadata", toNative) as RequestMessage
+}
+
+/** Whether `hooked` still says what `toHook` made of `origin`: hooks may have changed the copy in place. */
+const unchanged = (hooked: Shape, origin: Shape) =>
+  same(hooked, origin, "content") &&
+  hooked.content.length === origin.content.length &&
+  hooked.content.every((part, index) => part === origin.content[index] || same(part, origin.content[index]!))
+
+const same = (hooked: object, origin: object, except?: string) => {
+  const now = hooked as Record<string, unknown>
+  const before = origin as Record<string, unknown>
+  const keys = Object.keys(now)
+  return (
+    keys.length === Object.keys(before).length &&
+    keys.every((key) =>
+      key === except
+        ? Object.hasOwn(before, key)
+        : key === "providerMetadata" && !Object.hasOwn(before, key)
+          ? Object.hasOwn(before, "native") && now[key] === before.native
+          : Object.hasOwn(before, key) && now[key] === before[key],
+    )
+  )
+}
 
 const toProviderMetadata = (value: object) => {
   if (!Object.hasOwn(value, "native")) return value
@@ -27,9 +61,7 @@ const toNative = (value: object) => {
   return { ...rest, native: Object.hasOwn(value, "native") ? native : providerMetadata }
 }
 
-const move = (message: { readonly content: ReadonlyArray<object> }, rename: (value: object) => object) => {
-  const content = message.content.map(rename)
-  const renamed = rename(message)
-  if (renamed === message && content.every((part, index) => part === message.content[index])) return message
-  return { ...renamed, content }
+const move = (message: Shape, key: string, rename: (value: object) => object): Shape => {
+  if (!Object.hasOwn(message, key) && !message.content.some((part) => Object.hasOwn(part, key))) return message
+  return { ...rename(message), content: message.content.map(rename) }
 }

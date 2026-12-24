@@ -508,6 +508,9 @@ test("the extras go when the row itself has no room for them, also in a wide win
     expect(await line()).toMatch(/\$1\.45 · 99\.5% cache *ctrl\+p commands/)
     setWidth(55)
     expect(await line()).toMatch(/\$1\.45 *ctrl\+p commands/)
+    // What stood there before the shares takes more of the folder's room, so a timer a digit longer drops no item.
+    setWidth(42)
+    expect(await line()).toMatch(/\$1\.45 *ctrl\+p commands/)
     setWidth(70)
     setRunning(true)
     expect(await line()).toMatch(/down 1 shell · .*\$1\.45 *ctrl\+p commands/)

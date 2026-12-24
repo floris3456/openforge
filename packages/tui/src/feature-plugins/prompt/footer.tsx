@@ -88,7 +88,9 @@ export function PromptFooter(props: {
       live().length > 0 ? stringWidth(`${shortcut("session.child.first") ?? ""} ${live().join(" · ")} · `) : 0
     return promptFooterLayout({
       width: Math.max(0, beside === undefined ? whole : beside - running),
-      folder: beside === undefined ? 28 : 16,
+      // Beside the sidebar, which names the folder too, the extras leave it 16 columns; what stood there before them
+      // takes more of it, so that a timer a digit longer drops no item.
+      folder: beside === undefined ? { core: 28, extras: 28 } : { core: 8, extras: 16 },
       core: items.core,
       extras: items.extras,
       cache: cache()?.text,
@@ -210,26 +212,30 @@ export default Plugin.define({
 
 function promptFooterLayout(input: {
   width: number
-  /** The most columns kept for the folder beside it. */
-  folder: number
+  /** The most columns kept for the folder beside it, with the extras shown and without. */
+  folder: { core: number; extras: number }
   core: string[]
   extras: string[]
   cache?: string
   shortcuts: string[]
 }) {
   const shortcuts = input.shortcuts.join(" · ")
-  const available = Math.max(0, input.width - Math.min(input.folder, Math.floor(input.width / 2)))
   // In a narrow window the extras go first (the subagents' share, then the cache's), then the shortcuts, whose room the
   // extras may take, then the usage; CLIProxyPacer's cache item goes last.
   const cache = input.cache ?? ""
-  const fits = (...parts: string[]) => stringWidth(parts.filter(Boolean).join(" · ")) <= available
+  const room = (folder: number) => Math.max(0, input.width - Math.min(folder, Math.floor(input.width / 2)))
+  const fits = (...parts: string[]) => stringWidth(parts.filter(Boolean).join(" · ")) <= room(input.folder.core)
+  const usageFits = (items: string[], ...parts: string[]) =>
+    items.length > input.core.length
+      ? stringWidth([...items, ...parts].filter(Boolean).join(" · ")) <= room(input.folder.extras)
+      : fits(...items, ...parts)
   const candidates = Array.from({ length: input.extras.length + 1 }, (_, shed) => [
     ...input.core,
     ...input.extras.slice(0, input.extras.length - shed),
   ]).filter((items) => items.length > 0)
-  const beside = shortcuts ? candidates.find((items) => fits(...items, cache, shortcuts)) : undefined
+  const beside = shortcuts ? candidates.find((items) => usageFits(items, cache, shortcuts)) : undefined
   if (beside) return { usage: beside, cache: Boolean(cache), shortcuts: true }
-  const alone = candidates.find((items) => fits(...items, cache))
+  const alone = candidates.find((items) => usageFits(items, cache))
   if (alone) return { usage: alone, cache: Boolean(cache), shortcuts: false }
   if (candidates.length === 0 && shortcuts && fits(cache, shortcuts))
     return { usage: [], cache: Boolean(cache), shortcuts: true }

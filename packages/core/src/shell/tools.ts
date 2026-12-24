@@ -60,8 +60,15 @@ refuse() {
   exit 3
 }
 
-# A parent's number: 0 is the first process and all that came in from outside, 1 has every process whose own is gone.
+# The number of process $1's parent.
 parent() {
+  read -r stat 2>/dev/null <"/proc/$1/stat" || return
+  stat=\${stat##*) } stat=\${stat#* }
+  echo "\${stat%% *}"
+}
+
+# A number given as a parent: 0 is that of the first process and all that came in from outside, 1 of all whose own is gone.
+asked() {
   case ,$1, in
     *,,* | *,0,* | *,1,*) refuse "'$1' as a parent is not a process of yours" ;;
   esac
@@ -73,8 +80,7 @@ openforge() {
   up=$1
   while [ "\${up:-0}" -gt 1 ]; do
     [ "$up" != "$below" ] || return 1
-    read -r stat 2>/dev/null <"/proc/$up/stat" || break
-    stat=\${stat##*) } stat=\${stat#* } up=\${stat%% *}
+    up=$(parent "$up")
   done
   [ "$1" != "$runner" ] || return 0
   exe=$(readlink "/proc/$1/exe")
@@ -90,7 +96,7 @@ spare() {
   while [ "$left" -gt 0 ]; do
     arg=$1 left=$((left - 1))
     shift
-    case $before in -*P | --pa*) parent "$arg" ;; esac
+    case $before in -*P | --pa*) asked "$arg" ;; esac
     before=
     if [ -n "$drop" ]; then
       [ "$drop" = queue ] || signal=$arg
@@ -115,9 +121,9 @@ spare() {
       --si*) drop=signal && continue ;;
       -q | --q*) case $arg in *=*) ;; *) drop=queue ;; esac && continue ;;
       --ec* | --cou* | --re*) continue ;;
-      --pa*=*) parent "\${arg#*=}" ;;
+      --pa*=*) asked "\${arg#*=}" ;;
       -[!-]*) case \${arg%[FGOPUgrstu]} in
-        *[!acefinoxAHL-]*) case $arg in -*P[0-9,]*) parent "\${arg#*P}" ;; esac ;;
+        *[!acefinoxAHL-]*) case $arg in -*P[0-9,]*) asked "\${arg#*P}" ;; esac ;;
         *) arg=$(printf %s "$arg" | tr -d ceH) && [ "$arg" != - ] || continue ;;
       esac ;;
     esac
@@ -132,17 +138,15 @@ spare() {
     1) return ;;
     *) exit 2 ;;
   esac
-  found=" $(echo $found) " runner= top=$$ below=$PPID up=$PPID
+  runner= top=$$ below=$PPID up=$PPID
   while [ "\${up:-0}" -gt 1 ]; do
-    read -r line 2>/dev/null <"/proc/$up/stat" || break
     if [ "$(tr '\\0' '\\n' <"/proc/$up/cmdline" 2>/dev/null | sed -n 2p)" = runner ]; then runner=$up below=$top && break; fi
-    top=$up line=\${line##*) } line=\${line#* } up=\${line%% *}
+    top=$up up=$(parent "$up")
   done
-  for pid in $("\${real%/*}/pgrep" -P 0); do
-    case $found in *" $pid "*) refuse "it also matches $pid, the first process or one opened from outside" ;; esac
-  done
-  for pid in $runner $("\${real%/*}/pgrep" -x openforge); do
-    case $found in *" $pid "*) ! openforge "$pid" || refuse "it also matches $pid, an installed openforge's service or runner" ;; esac
+  for pid in $found; do
+    read -r line 2>/dev/null <"/proc/$pid/stat" || continue
+    case $line in *") "?" 0 "*) refuse "it also matches $pid, the first process or one opened from outside" ;; esac
+    case $line in *" (openforge) "*) ! openforge "$pid" || refuse "it also matches $pid, an installed openforge's service or runner" ;; esac
   done
 }
 

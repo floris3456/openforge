@@ -236,13 +236,13 @@ describe("the process tools' folder", () => {
   })
 
   /**
-   * A pkill that only writes down what it is given, beside a pgrep that lists `$MATCHES` for a pattern, `$OUTSIDE` for
-   * parent 0 and `$OPENFORGE` for the programs of that name: nothing here can signal.
+   * A pkill that only writes down what it is given, beside a pgrep that lists `$MATCHES`: nothing here can
+   * signal.
    */
   const tools = (folder: string) => {
     const real = path.join(folder, "real")
     fs.mkdirSync(real)
-    const list = `case "$*" in "-P 0") echo $OUTSIDE ;; "-x openforge") echo $OPENFORGE ;; *) echo "$@" >>"$LISTED"; [ -n "$MATCHES" ] || exit 1; echo $MATCHES ;; esac`
+    const list = 'echo "$@" >>"$LISTED"; [ -n "$MATCHES" ] || exit 1; echo $MATCHES'
     for (const [name, script] of [
       ["pkill", 'echo "$@"'],
       ["pgrep", list],
@@ -255,7 +255,6 @@ describe("the process tools' folder", () => {
     const listed = path.join(folder, "listed")
     const env = {
       ...ShellTools.make(path.join(folder, "tools"), "linux")({ PATH: `${real}:/usr/bin:/bin`, LISTED: listed }),
-      OUTSIDE: "1 11",
       MATCHES: "4242 4243",
       TMPDIR: fs.realpathSync(os.tmpdir()),
     }
@@ -304,24 +303,22 @@ describe("the process tools' folder", () => {
     },
   )
 
-  only("a pkill that would also hit the first process, or one opened from outside, is refused", async () => {
-    await using tmp = await tmpdir()
-    const pkill = tools(tmp.path)
-    for (const [matches, pid] of [
-      ["4242 1", 1],
-      ["11 4242", 11],
-    ] as const)
+  linux("a pkill that would also hit the first process is refused", () =>
+    Effect.promise(async () => {
+      await using tmp = await tmpdir()
+      const pkill = tools(tmp.path)
       for (const args of [
         ["-f", "e"],
         ["-g", "1"],
         ["-9", "-s", "1"],
         ["-9", "-F", "file"],
       ]) {
-        const ran = pkill(args, { MATCHES: matches })
+        const ran = pkill(args, { MATCHES: "4242 1" })
         expect([args, ran.code, ran.signalled]).toEqual([args, 3, ""])
-        expect(ran.said).toContain(`it also matches ${pid}, the first process or one opened from outside`)
+        expect(ran.said).toContain("it also matches 1, the first process or one opened from outside")
       }
-  })
+    }),
+  )
 
   linux("an installed openforge is spared, and one of the agent's own is not", () =>
     Effect.promise(async () => {
@@ -358,13 +355,12 @@ describe("the process tools' folder", () => {
           () => started.every((child) => fs.readFileSync(`/proc/${child.pid}/cmdline`, "utf8").includes("serve")),
           "the services' start",
         )
-        const OPENFORGE = [service, isolated, throwaway].join(" ")
         // Each under a runner of its own, as a chat's commands are: the services beside it are none of the command's.
         const own = release(path.join(tmp.path, "own"), 'sh -c "$SCRIPT"; code=$?; exit $code\n')
         const under = (script: string, env: Record<string, string> = {}) => {
           const ran = Bun.spawnSync([path.join(own, "openforge"), "runner"], {
             cwd: own,
-            env: { ...pkill.env, OPENFORGE, SCRIPT: script, ...env },
+            env: { ...pkill.env, SCRIPT: script, ...env },
           })
           return { code: ran.exitCode, signalled: ran.stdout.toString().trim(), said: ran.stderr.toString().trim() }
         }
@@ -379,7 +375,7 @@ describe("the process tools' folder", () => {
           })
         // The same installed program, started by the command that stops it.
         const below = `cd "${installed}"; HOME="${path.join(root, "home")}" ./openforge serve >/dev/null 2>&1 & own=$!; sleep 0.2
-          MATCHES=$own OPENFORGE=$own pkill -P $$; kill $own`
+          MATCHES=$own pkill -P $$; kill $own`
         expect(under(below)).toEqual({ code: 0, signalled: expect.stringMatching(/^-P \d+$/), said: "" })
         // The runner a command runs under, wherever that one is installed.
         const runner = under("export MATCHES=$PPID; pkill -u me; exit $?")

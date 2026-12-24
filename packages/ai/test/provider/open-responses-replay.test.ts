@@ -149,6 +149,8 @@ describe("Responses replay of commentary after a tool call in the same turn", ()
     it.effect(`${keepsPhase ? "keeps" : "drops"} the phase for ${internal(model.api).protocol.id} ${model.id}`, () =>
       Effect.gen(function* () {
         const key = model.api.metadataKey ?? "openresponses"
+        // openforge: an OpenAI-compatible provider's calls are replayed without a status (`omitCallStatus`).
+        const status = internal(model.api).protocol.id === "open-responses" ? {} : { status: "completed" }
         const prepared = yield* compileRequest(
           ai.request({
             model,
@@ -182,7 +184,7 @@ describe("Responses replay of commentary after a tool call in the same turn", ()
             status: "completed",
             content: [{ type: "output_text", text: "Reading the schematic." }],
           },
-          { type: "function_call", id: "fc_call_a", call_id: "call_a", name: "execute", arguments: "{}", status: "completed" },
+          { type: "function_call", id: "fc_call_a", call_id: "call_a", name: "execute", arguments: "{}", ...status },
           {
             type: "message",
             role: "assistant",
@@ -191,7 +193,7 @@ describe("Responses replay of commentary after a tool call in the same turn", ()
             status: "completed",
             content: [{ type: "output_text", text: "Checking the fillet." }],
           },
-          { type: "function_call", id: "fc_call_b", call_id: "call_b", name: "execute", arguments: '{"code":"1"}', status: "completed" },
+          { type: "function_call", id: "fc_call_b", call_id: "call_b", name: "execute", arguments: '{"code":"1"}', ...status },
           { type: "function_call_output", call_id: "call_a", output: "Bad input" },
           { type: "function_call_output", call_id: "call_b", output: "1" },
         ])

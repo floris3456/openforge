@@ -252,24 +252,21 @@ describe("Session.move", () => {
     )
   }
 
-  itWithModelTransport.live(
-    "closes the model transport when applying an idle move",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* tmpdirScoped()
-        const source = AbsolutePath.make(path.join(tmp.path, "source"))
-        const destination = AbsolutePath.make(path.join(tmp.path, "destination"))
-        yield* Effect.promise(() => Promise.all([mkdir(source), mkdir(destination)]))
-        const session = yield* Session.Service
-        const created = yield* session.create({ location: Location.Ref.make({ directory: source }) })
-        closedTransports.length = 0
+  itWithModelTransport.live("closes the model transport when applying an idle move", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const source = AbsolutePath.make(path.join(tmp.path, "source"))
+      const destination = AbsolutePath.make(path.join(tmp.path, "destination"))
+      yield* Effect.promise(() => Promise.all([mkdir(source), mkdir(destination)]))
+      const session = yield* Session.Service
+      const created = yield* session.create({ location: Location.Ref.make({ directory: source }) })
+      closedTransports.length = 0
 
-        yield* session.move({ sessionID: created.id, directory: destination })
+      yield* session.move({ sessionID: created.id, directory: destination })
 
-        expect((yield* session.get(created.id)).location.directory).toBe(destination)
-        expect(closedTransports).toEqual([created.id])
-      }),
-    { timeout: 15_000 },
+      expect((yield* session.get(created.id)).location.directory).toBe(destination)
+      expect(closedTransports).toEqual([created.id])
+    }),
   )
 
   itWithPermissions(

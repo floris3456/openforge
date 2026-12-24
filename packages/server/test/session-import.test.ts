@@ -130,7 +130,7 @@ it.live("rejects an exported session imported under a new ID whose messages alre
       { info: { ...exported.data.info, id: clone, title: "Clone" }, messages: exported.data.messages },
       409,
     )
-    expect(error).toMatchObject({ _tag: "ConflictError", resource: clone })
+    expect(error).toMatchObject({ _tag: "ConflictError", resource: "msg_clone_source" })
     expect(yield* request(`/api/session/${clone}`, undefined, 404)).toMatchObject({
       _tag: "SessionNotFoundError",
       sessionID: clone,

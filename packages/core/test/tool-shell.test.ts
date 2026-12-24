@@ -1789,23 +1789,20 @@ describe("ShellTool", () => {
     { timeout: 30_000 },
   )
 
-  productionIt.live(
-    "appends the ripgrep directory to PATH",
-    () =>
-      withTempDir((tmp) => {
-        reset()
-        return withSession(tmp.path, (registry) =>
-          Effect.gen(function* () {
-            const command = isWindows ? "[Console]::Out.Write($env:PATH)" : 'printf %s "$PATH"'
-            const settled = yield* executeTool(registry, call({ command }))
+  productionIt.live("appends the ripgrep directory to PATH", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const command = isWindows ? "[Console]::Out.Write($env:PATH)" : 'printf %s "$PATH"'
+          const settled = yield* executeTool(registry, call({ command }))
 
-            expect(settled.status).toBe("completed")
-            const part = settled.content?.[0]
-            expect(part?.type === "text" ? part.text.split(path.delimiter).at(-1) : undefined).toBe(ripgrepDirectory)
-          }),
-        )
-      }),
-    { timeout: 15_000 },
+          expect(settled.status).toBe("completed")
+          const part = settled.content?.[0]
+          expect(part?.type === "text" ? part.text.split(path.delimiter).at(-1) : undefined).toBe(ripgrepDirectory)
+        }),
+      )
+    }),
   )
 
   productionIt.live(

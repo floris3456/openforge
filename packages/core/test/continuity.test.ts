@@ -471,6 +471,59 @@ describe("SessionContinuity", () => {
     }),
   )
 
+  for (const moment of ["rested", "settleRested"] as const)
+    it.effect(
+      `two stops in quick succession cut nothing off: the second pause ends while the sweep is at ${moment}`,
+      () =>
+        Effect.gen(function* () {
+          reset()
+          const llm = yield* TestLLM.Test
+          yield* script(llm, [TestLLM.toolCall("call_deploy", "deploy", {}), TestLLM.text("deployed", "t1")])
+
+          const first = yield* start()
+          const session = yield* createSession(first)
+          yield* first.sessions.prompt({ sessionID: session.id, text: "deploy" })
+          const before = yield* asked(first, session.id)
+          yield* pausedAndStopped(first)
+
+          const reached = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<void>()
+          const settled = yield* Deferred.make<void>()
+          const hold = Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)))
+          const second = yield* start({
+            paused: true,
+            wrap: (continuity) => ({
+              ...continuity,
+              rested: moment === "rested" ? Effect.andThen(hold, continuity.rested) : continuity.rested,
+              settleRested: (moment === "settleRested" ? hold : Effect.void).pipe(
+                Effect.andThen(continuity.settleRested),
+                Effect.ensuring(Deferred.succeed(settled, undefined)),
+              ),
+            }),
+          })
+          yield* second.continuity.resume
+          yield* Deferred.await(reached)
+          expect((yield* second.continuity.pause()).paused).toBe(true)
+          yield* Deferred.succeed(release, undefined)
+          yield* Deferred.await(settled)
+          yield* second.stop
+
+          const third = yield* start({ paused: true })
+          yield* third.continuity.resume
+          const again = yield* asked(third, session.id)
+          expect(again.data.id).toBe(before.data.id)
+          const permission = yield* third.permission(session.location)
+          yield* permission.reply({ requestID: before.data.id, reply: "once" })
+          yield* succeeded(third.events, session.id)
+          expect(world.deploys).toBe(1)
+          expect(yield* transcript(third.sessions, session.id)).not.toContain(RESTART_NOTICE)
+
+          // A stop without a pause after it is told: the mark of the pauses before is gone.
+          yield* swept(third)
+          expect(yield* third.continuity.rested).toBe(false)
+        }),
+    )
+
   it.effect("a retry wait keeps its remaining time and attempt count across a stop", () =>
     Effect.gen(function* () {
       reset()

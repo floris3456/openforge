@@ -2311,6 +2311,8 @@ describe("SessionRunnerLLM", () => {
   )
 
   scenario("rebuilds the same fork instructions when its fork event is projected again", function* (s) {
+    // openforge: a chat without any answer has nothing to compact.
+    yield* s.llm.push(TestLLM.text("Answer", "reproject-answer"))
     yield* s.runPrompt("First")
     s.systemBaseline = "Changed context"
     const second = yield* s.runPrompt("Second")

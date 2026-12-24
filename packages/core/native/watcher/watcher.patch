@@ -1,0 +1,247 @@
+A backend's thread that ends by an error could hold the program for good: whoever dropped the backend afterwards, often
+the JavaScript thread, waited for a sign the thread had never given (parcel-bundler/watcher#273, #253). For 2.5.1.
+
+- A signal that interrupts the wait for changes is no error.
+- However the thread ends, it says so, also when it could not begin; its watches are told why, and new ones refused.
+- The map of shared backends is used by several threads: it has a lock, and nothing is destroyed under one.
+
+diff --git a/src/Backend.cc b/src/Backend.cc
+index fcf5544..83d9947 100644
+--- a/src/Backend.cc
++++ b/src/Backend.cc
+@@ -22,6 +22,8 @@
+ #include <unordered_map>
+ 
+ static std::unordered_map<std::string, std::shared_ptr<Backend>> sharedBackends;
++// The JavaScript thread, the workers and a backend's own thread all use the map.
++static std::mutex sharedBackendsMutex;
+ 
+ std::shared_ptr<Backend> getBackend(std::string backend) {
+   // Use FSEvents on macOS by default.
+@@ -65,9 +67,12 @@ std::shared_ptr<Backend> getBackend(std::string backend) {
+ }
+ 
+ std::shared_ptr<Backend> Backend::getShared(std::string backend) {
+-  auto found = sharedBackends.find(backend);
+-  if (found != sharedBackends.end()) {
+-    return found->second;
++  {
++    std::unique_lock<std::mutex> lock(sharedBackendsMutex);
++    auto found = sharedBackends.find(backend);
++    if (found != sharedBackends.end()) {
++      return found->second;
++    }
+   }
+ 
+   auto result = getBackend(backend);
+@@ -76,13 +81,19 @@ std::shared_ptr<Backend> Backend::getShared(std::string backend) {
+   }
+ 
+   result->run();
+-  sharedBackends.emplace(backend, result);
++  std::unique_lock<std::mutex> lock(sharedBackendsMutex);
++  // One that could not start refuses what it is asked with the reason, and the next call tries anew.
++  if (!result->mFailed) sharedBackends.emplace(backend, result);
+   return result;
+ }
+ 
+-void removeShared(Backend *backend) {
++// Gives the reference the map had, for the caller to drop once it holds no lock.
++std::shared_ptr<Backend> removeShared(Backend *backend) {
++  std::shared_ptr<Backend> removed;
++  std::unique_lock<std::mutex> lock(sharedBackendsMutex);
+   for (auto it = sharedBackends.begin(); it != sharedBackends.end(); it++) {
+     if (it->second.get() == backend) {
++      removed = it->second;
+       sharedBackends.erase(it);
+       break;
+     }
+@@ -92,17 +103,22 @@ void removeShared(Backend *backend) {
+   if (sharedBackends.size() == 0) {
+     sharedBackends.rehash(0);
+   }
++  return removed;
+ }
+ 
+ void Backend::run() {
+   #ifndef __wasm32__
+-    mThread = std::thread([this] () {
+-      try {
+-        start();
+-      } catch (std::exception &err) {
+-        handleError(err);
+-      }
+-    });
++    try {
++      mThread = std::thread([this] () {
++        try {
++          start();
++        } catch (std::exception &err) {
++          handleError(err);
++        }
++      });
++    } catch (std::system_error &err) {
++      handleError(err);
++    }
+ 
+     if (mThread.joinable()) {
+       mStartedSignal.wait();
+@@ -140,6 +156,7 @@ Backend::~Backend() {
+ 
+ void Backend::watch(WatcherRef watcher) {
+   std::unique_lock<std::mutex> lock(mMutex);
++  if (mFailed) throw std::runtime_error(mError);
+   auto res = mSubscriptions.find(watcher);
+   if (res == mSubscriptions.end()) {
+     try {
+@@ -154,6 +171,7 @@ void Backend::watch(WatcherRef watcher) {
+ 
+ void Backend::unwatch(WatcherRef watcher) {
+   std::unique_lock<std::mutex> lock(mMutex);
++  if (mFailed) return;
+   size_t deleted = mSubscriptions.erase(watcher);
+   if (deleted > 0) {
+     this->unsubscribe(watcher);
+@@ -173,10 +191,18 @@ void Backend::handleWatcherError(WatcherError &err) {
+ }
+ 
+ void Backend::handleError(std::exception &err) {
+-  std::unique_lock<std::mutex> lock(mMutex);
+-  for (auto it = mSubscriptions.begin(); it != mSubscriptions.end(); it++) {
+-    (*it)->notifyError(err);
++  // Dropped last, after every lock and signal of this backend: it may be the only reference left.
++  std::shared_ptr<Backend> self;
++  {
++    std::unique_lock<std::mutex> lock(mMutex);
++    mError = err.what();
++    // Before it leaves the map: `getShared` keeps none that failed.
++    mFailed = true;
++    self = removeShared(this);
++    for (auto it = mSubscriptions.begin(); it != mSubscriptions.end(); it++) {
++      (*it)->notifyError(err);
++    }
+   }
+-
+-  removeShared(this);
++  // Whoever waits for the start of one that failed before it began.
++  notifyStarted();
+ }
+diff --git a/src/Backend.hh b/src/Backend.hh
+index d673bd1..8bd8655 100644
+--- a/src/Backend.hh
++++ b/src/Backend.hh
+@@ -4,6 +4,7 @@
+ #include "Event.hh"
+ #include "Watcher.hh"
+ #include "Signal.hh"
++#include <atomic>
+ #include <thread>
+ 
+ class Backend {
+@@ -30,6 +31,9 @@ public:
+ private:
+   std::unordered_set<WatcherRef> mSubscriptions;
+   Signal mStartedSignal;
++  // Why its thread ended, once it did by an error: nothing is watched by it any more.
++  std::atomic<bool> mFailed{false};
++  std::string mError;
+ 
+   void handleError(std::exception &err);
+ };
+diff --git a/src/linux/InotifyBackend.cc b/src/linux/InotifyBackend.cc
+index ec92691..7a83fad 100644
+--- a/src/linux/InotifyBackend.cc
++++ b/src/linux/InotifyBackend.cc
+@@ -13,6 +13,30 @@
+ #define CONVERT_TIME(ts) ((uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec)
+ 
+ void InotifyBackend::start() {
++  mBegan = true;
++  try {
++    loop();
++  } catch (...) {
++    stop();
++    throw;
++  }
++  stop();
++}
++
++// However the thread ends, it says so: whoever drops the backend waits for that, and may be the JavaScript thread.
++void InotifyBackend::stop() {
++  {
++    // A subscription is still being added to mInotify under this lock.
++    std::unique_lock<std::mutex> lock(mMutex);
++    for (int *fd : {&mPipe[0], &mPipe[1], &mInotify}) {
++      if (*fd != -1) close(*fd);
++      *fd = -1;
++    }
++  }
++  mEndedSignal.notify();
++}
++
++void InotifyBackend::loop() {
+   // Create a pipe that we will write to when we want to end the thread.
+   int err = pipe2(mPipe, O_CLOEXEC | O_NONBLOCK);
+   if (err == -1) {
+@@ -39,6 +63,8 @@ void InotifyBackend::start() {
+   while (true) {
+     int result = poll(pollfds, 2, 500);
+     if (result < 0) {
++      // A signal reached this thread: no error, and never restarted by the system.
++      if (errno == EINTR) continue;
+       throw std::runtime_error(std::string("Unable to poll: ") + strerror(errno));
+     }
+ 
+@@ -50,16 +76,15 @@ void InotifyBackend::start() {
+       handleEvents();
+     }
+   }
+-
+-  close(mPipe[0]);
+-  close(mPipe[1]);
+-  close(mInotify);
+-
+-  mEndedSignal.notify();
+ }
+ 
+ InotifyBackend::~InotifyBackend() {
+-  write(mPipe[1], "X", 1);
++  // Its thread could not be started.
++  if (!mBegan) return;
++  {
++    std::unique_lock<std::mutex> lock(mMutex);
++    if (mPipe[1] != -1) write(mPipe[1], "X", 1);
++  }
+   mEndedSignal.wait();
+ }
+ 
+@@ -106,6 +131,7 @@ void InotifyBackend::handleEvents() {
+       if (errno == EAGAIN || errno == EWOULDBLOCK) {
+         break;
+       }
++      if (errno == EINTR) continue;
+ 
+       throw std::runtime_error(std::string("Error reading from inotify: ") + strerror(errno));
+     }
+diff --git a/src/linux/InotifyBackend.hh b/src/linux/InotifyBackend.hh
+index f34cd1f..3de0684 100644
+--- a/src/linux/InotifyBackend.hh
++++ b/src/linux/InotifyBackend.hh
+@@ -20,12 +20,15 @@ public:
+   void subscribe(WatcherRef watcher) override;
+   void unsubscribe(WatcherRef watcher) override;
+ private:
+-  int mPipe[2];
+-  int mInotify;
++  int mPipe[2] = {-1, -1};
++  int mInotify = -1;
++  bool mBegan = false;
+   std::unordered_multimap<int, std::shared_ptr<InotifySubscription>> mSubscriptions;
+   Signal mEndedSignal;
+ 
+   bool watchDir(WatcherRef watcher, std::string path, std::shared_ptr<DirTree> tree);
++  void loop();
++  void stop();
+   void handleEvents();
+   void handleEvent(struct inotify_event *event, std::unordered_set<WatcherRef> &watchers);
+   bool handleSubscription(struct inotify_event *event, std::shared_ptr<InotifySubscription> sub);

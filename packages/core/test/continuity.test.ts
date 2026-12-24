@@ -1601,6 +1601,55 @@ describe("SessionContinuity", () => {
     )
   }
 
+  // The openforge lead's own chat, 24 Dec 2026: its last answer whole at 14:44:31, its helpers at work, the service
+  // stopped by SIGTERM without a pause and started anew at 14:44:48. At 14:46:36 it was asked again, and Claude refused.
+  it.effect("a lead that had answered is asked nothing after a stop until its subagent, cut off by it, reports", () =>
+    Effect.gen(function* () {
+      reset()
+      const llm = yield* TestLLM.Test
+      const never = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      yield* script(
+        llm,
+        [
+          TestLLM.toolCall("call_sub", "subagent", {
+            agent: "reviewer",
+            description: "review",
+            prompt: "check it",
+            background: true,
+          }),
+          TestLLM.text("They are at it.", "p2"),
+          TestLLM.text("noted", "p3"),
+        ],
+        [held(never, TestLLM.text("cut off", "c1")), held(release, TestLLM.text("[parent: done] child done", "c2"))],
+      )
+
+      const first = yield* start()
+      const parent = yield* createSession(first)
+      const answered = yield* holdBeforeEnd((id) => id === parent.id)
+      yield* first.sessions.prompt({ sessionID: parent.id, text: "delegate" })
+      yield* answered
+      yield* llm.wait(3)
+      yield* first.stop
+
+      const second = yield* start()
+      yield* succeeded(second.events, parent.id)
+      yield* llm.wait(4)
+      expect(yield* counts(llm)).toEqual({ parent: 2, child: 2 })
+      const begun = second.events.of(SessionEvent.Execution.Started)
+      yield* Deferred.succeed(release, undefined)
+      // The report's turn.
+      yield* second.events.waitFor(
+        SessionEvent.Execution.Started,
+        (event) => event.data.sessionID === parent.id && !begun.includes(event),
+      )
+      yield* second.sessions.wait(parent.id)
+      expect(yield* counts(llm)).toEqual({ parent: 3, child: 2 })
+      expect((yield* transcript(second.sessions, parent.id)).split("child done")).toHaveLength(2)
+      expect((yield* llm.requests()).map((request) => request.messages.at(-1)?.role)).not.toContain("assistant")
+    }),
+  )
+
   it.effect("a background subagent that answered during the pause gives its parent the answer after the stop", () =>
     Effect.gen(function* () {
       reset()

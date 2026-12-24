@@ -14,7 +14,7 @@ import { useImageTerminal } from "../image/terminal"
 import { cellOf, shapePoints, toRoom, viewOf, type Point, type Rgb, type Shape, type Stroke, type View } from "./marks"
 import { firstWords } from "./notes"
 import { MarkedPicture } from "./picture"
-import { textColumns, textLines, wordsLines, wordsRoom, wordsSize, type Words } from "./words"
+import { decisionLines, textColumns, textLines, wordsLines, wordsLonger, wordsRoom, wordsSize, wordsWhole, type Words } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version): the panel's panes. A picture
 // with its marks drawn into it and their numbered labels over it; a text by its numbered lines, its notes' lines
@@ -69,6 +69,7 @@ export function PicturePane(props: {
   readonly words?: Words
   /** Lines of them at most. */
   readonly most: number
+  readonly opened: Opened
   /** Rows of the words over both of two pictures side by side: each starts under the longer ones. */
   readonly clear: number
   readonly editing?: string
@@ -262,7 +263,9 @@ export function PicturePane(props: {
         )}
       </For>
       <Show when={props.words}>
-        {(words) => <WordsOver words={words()} width={props.columns} most={props.most} />}
+        {(words) => (
+          <WordsOver words={words()} width={props.columns} most={props.most} rows={props.rows} opened={props.opened} />
+        )}
       </Show>
       <Show when={box()}>
         {(open) => (
@@ -315,13 +318,57 @@ export function PicturePane(props: {
   )
 }
 
-/** A pane's name and the agent's words on it, over its top left on the panel's own background. */
-export function WordsOver(props: { readonly words: Words; readonly width: number; readonly most: number }) {
+/** The words longer than their few lines, opened or not: W and a click on them open them all and close them again. */
+export type Opened = {
+  readonly open: boolean
+  /** How many lines down the opened words are, where they are longer than the pane. */
+  readonly from: number
+  readonly toggle: () => void
+  readonly scroll: (lines: number) => void
+}
+
+/** What the pointer does on words that can be opened, and nothing of it on what lies under them. */
+const onWords = (opened: Opened) => ({
+  onMouseDown: (event: MouseEvent) => event.stopPropagation(),
+  onMouseUp: (event: MouseEvent) => {
+    event.stopPropagation()
+    if (event.button === 0) opened.toggle()
+  },
+  onMouseScroll: (event: MouseEvent) => {
+    if (!opened.open) return
+    event.stopPropagation()
+    opened.scroll(event.scroll?.direction === "up" ? -1 : 1)
+  },
+})
+
+/**
+ * A pane's name and the agent's words on it, over its top left on the panel's own background: their first lines, or all
+ * of them once opened, over as much of the pane as they need. Nothing under them moves.
+ */
+export function WordsOver(props: {
+  readonly words: Words
+  readonly width: number
+  readonly most: number
+  readonly rows: number
+  readonly opened: Opened
+}) {
   const theme = useTheme().surface("dialog")
   const room = () => wordsRoom(props.width)
-  const lines = () => wordsLines(props.words, props.width, props.most)
+  const longer = createMemo(() => wordsLonger(props.words, props.width, props.most))
+  const lines = () =>
+    longer() && props.opened.open
+      ? wordsWhole(props.words, props.width, props.rows - 1, props.opened.from).lines
+      : wordsLines(props.words, props.width, props.most)
   return (
-    <box position="absolute" left={0} top={0} zIndex={3} backgroundColor={theme.background.base} paddingRight={1}>
+    <box
+      position="absolute"
+      left={0}
+      top={0}
+      zIndex={3}
+      backgroundColor={theme.background.base}
+      paddingRight={1}
+      {...(longer() ? onWords(props.opened) : {})}
+    >
       <text fg={theme.text.base} attributes={TextAttributes.BOLD} wrapMode="none" selectable={false}>
         {firstWords(props.words.title, room() - (props.words.key ? 4 : 0))}
         <Show when={props.words.key}>
@@ -352,6 +399,7 @@ export function TextPane(props: {
   readonly words?: Words
   /** Lines of them at most. */
   readonly most: number
+  readonly opened: Opened
   readonly editing?: string
   readonly onTextarea: (textarea: TextareaRenderable) => void
   /** A line pressed, dragged over, released or right-clicked (1-based); `moved` once the pointer moved since its press. */
@@ -396,7 +444,13 @@ export function TextPane(props: {
         <Show when={props.words}>
           {(words) => (
             <box flexShrink={0} paddingBottom={1}>
-              <WordsOver words={words()} width={props.columns} most={props.most} />
+              <WordsOver
+                words={words()}
+                width={props.columns}
+                most={props.most}
+                rows={props.rows}
+                opened={props.opened}
+              />
               <box height={wordsSize(words(), props.columns, props.most).height} />
             </box>
           )}
@@ -510,22 +564,37 @@ export function TextPane(props: {
 
 export function DecisionPane(props: {
   readonly item: PacerReviewItem
+  readonly columns: number
+  readonly rows: number
+  /** Lines of the agent's words at most, where the decision is longer than the pane. */
+  readonly most: number
+  readonly opened: Opened
+  readonly onScroll: (scroll: ScrollBoxRenderable) => void
   readonly chosen: number | undefined
   /** An option clicked: the option taken, as its number key takes it. */
   readonly onChoose: (option: number) => void
 }) {
   const theme = useTheme().surface("dialog")
+  const words = createMemo(() =>
+    decisionLines(props.item, { width: props.columns, rows: props.rows, most: props.most, open: props.opened.open }),
+  )
   return (
-    <box gap={1} paddingLeft={1} paddingTop={1}>
+    <scrollbox
+      ref={props.onScroll}
+      width={props.columns}
+      height={props.rows}
+      scrollbarOptions={{ visible: false }}
+      contentOptions={{ gap: 1, paddingLeft: 1, paddingRight: 1, paddingTop: 1 }}
+    >
       <text fg={theme.text.base} attributes={TextAttributes.BOLD} wrapMode="word">
         {props.item.question ?? props.item.name}
       </text>
-      <Show when={props.item.comment}>
-        {(comment) => (
-          <text fg={theme.text.muted} wrapMode="word">
-            {comment()}
+      <Show when={words().lines.length > 0}>
+        <box flexShrink={0} {...(words().longer ? onWords({ ...props.opened, open: false }) : {})}>
+          <text fg={theme.text.muted} wrapMode="none" selectable={false}>
+            {words().lines.join("\n")}
           </text>
-        )}
+        </box>
       </Show>
       <For each={props.item.options ?? []}>
         {(option, at) => (
@@ -540,6 +609,6 @@ export function DecisionPane(props: {
           </text>
         )}
       </For>
-    </box>
+    </scrollbox>
   )
 }

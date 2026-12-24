@@ -39,7 +39,7 @@ import { openReview } from "./open"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
 import { ago, Comment, Count, cut, Header, KeysLine, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
 import { useReview } from "./store"
-import { wordsSize, type Words } from "./words"
+import { decisionLines, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed
 // on 2026-12-19): the person's review of a task's round over the whole window, in the theme's colours, laid out and
@@ -139,6 +139,9 @@ export function DialogReview(props: {
   const [menu, setMenu] = createSignal<{ id: string; pane: Pane; at: Point }>()
   const [hovered, setHovered] = createSignal<string>()
   const [texts, setTexts] = createSignal(true)
+  // The words longer than their few lines, all of them shown (W), and how many lines down.
+  const [opened, setOpened] = createSignal(false)
+  const [down, setDown] = createSignal(0)
   const [agents, setAgents] = createSignal(true)
   const [files, setFiles] = createStore<Record<string, Uint8Array | "failed">>({})
   const undo: Undo[] = []
@@ -338,6 +341,7 @@ export function DialogReview(props: {
   const item = (): PacerReviewItem | undefined => items()[index()]
   const answered = () => items().filter((one) => answers[one.n]?.verdict).length
   createEffect(on(index, () => resetView(), { defer: true }))
+  createEffect(on([index, target], () => openWords(false), { defer: true }))
 
   // The item's marks by pane, numbered; another author's hidden by A; all hidden while one is drawn.
   const marks = createMemo(() => {
@@ -1115,12 +1119,26 @@ export function DialogReview(props: {
     setSingle((value) => (value === undefined ? "result" : value === "result" ? "compare" : undefined))
   }
 
+  /** Opens the words longer than their few lines, or closes them again. */
+  function openWords(value: boolean) {
+    setOpened(value)
+    setDown(0)
+  }
+  /** T hides the texts and shows them again, then short. */
+  function showTexts() {
+    setTexts((value) => !value)
+    openWords(false)
+  }
+  const scrollWords = (by: number) => setDown((from) => Math.max(0, Math.min(furthest(), from + by)))
+
   function scrollText(by: number) {
-    const scroll = scrolls.get(item()?.kind === "text" ? "text" : "compare")
+    if (furthest() > 0) return scrollWords(by * Math.max(1, layout().inner.height - 3))
+    const scroll = scrolls.get(item()?.kind === "text" || item()?.kind === "decision" ? "text" : "compare")
     scroll?.scrollBy({ x: 0, y: by * Math.max(1, layout().inner.height - 2) })
   }
 
   function escape() {
+    if (opened()) return openWords(false)
     if (menu()) return setMenu(undefined)
     if (draft()) return setDraft(undefined)
     if (selected()) return setSelected(undefined)
@@ -1161,7 +1179,8 @@ export function DialogReview(props: {
       command("tab", "Notes", () => cycle(1)),
       command("shift+tab", "Notes back", () => cycle(-1)),
       command("f", "Full screen", togglePane),
-      command("t", "Texts over the pictures", () => setTexts((value) => !value)),
+      command("t", "Texts over the pictures", showTexts),
+      command("w", "Whole text", () => longer() && openWords(!opened())),
       command("a", "Agents' notes", () => setAgents((value) => !value)),
       command("+", "Zoom in", () => zoomBy(ZOOM_STEP)),
       command("=", "Zoom in", () => zoomBy(ZOOM_STEP)),
@@ -1438,24 +1457,32 @@ export function DialogReview(props: {
         { keys: ["Esc"], words: "leave it", run: escape },
       ]
     const picture = shown?.kind === "picture"
+    // A decision scrolls where even its shortened words leave it longer than the panel.
     const text = shown?.kind === "text"
+    const scrolling = text || furthest() > 0 || decision()?.over
+    // Near the front, as the line has no room for all of them: F and C stand on the screen itself too.
+    const whole: Key[] = longer()
+      ? [{ keys: ["W"], words: opened() ? "short text" : "whole text", run: () => openWords(!opened()) }]
+      : []
     if (closed())
       return [
         { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
         { keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) },
+        ...whole,
         ...(moved() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
         ...(picture
           ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }]
           : []),
         ...(picture || shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
-        ...(text ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
-        { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: () => setTexts((value) => !value) },
+        ...(scrolling ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
+        { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: showTexts },
         esc,
       ]
     return [
       ...(endable() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
       { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
       { keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) },
+      ...whole,
       ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0
         ? [{ keys: [(shown.options ?? []).map((_, at) => String(at + 1)).join(" ")], words: "option" }]
         : []),
@@ -1467,9 +1494,9 @@ export function DialogReview(props: {
         : []),
       ...(picture || shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
       { keys: ["C"], words: "comment", run: openComment },
-      ...(text ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
+      ...(scrolling ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
       ...(marks().length > 0 ? [{ keys: ["Tab"], words: "notes", run: () => cycle(1) }] : []),
-      { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: () => setTexts((value) => !value) },
+      { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: showTexts },
       { keys: ["Ctrl Z"], words: "undo", run: back },
       esc,
     ]
@@ -1535,6 +1562,43 @@ export function DialogReview(props: {
     ),
   )
 
+  const PANES = ["result", "compare"] as const
+  const decision = () => {
+    const shown = item()
+    const { inner, words } = layout()
+    if (shown?.kind === "decision") return decisionLines(shown, { width: inner.width, rows: inner.height, most: words, open: opened() })
+  }
+  /** Whether the item on show has words longer than the lines they have. */
+  const longer = createMemo(
+    () =>
+      decision()?.longer ??
+      PANES.some((pane) => {
+        const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
+        return words !== undefined && wordsLonger(words, panes()[pane], layout().words)
+      }),
+  )
+  /** How far down the opened words go: the longer ones of two panes. */
+  const furthest = createMemo(() => {
+    if (!opened() || item()?.kind === "decision") return 0
+    return Math.max(
+      0,
+      ...PANES.map((pane) => {
+        const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
+        return words ? wordsWhole(words, panes()[pane], layout().inner.height - 1, 0).last : 0
+      }),
+    )
+  })
+  const wordsOpened = {
+    get open() {
+      return opened()
+    },
+    get from() {
+      return down()
+    },
+    toggle: () => openWords(!opened()),
+    scroll: scrollWords,
+  }
+
   const PaneOf = (paneProps: { side: "result" | "compare"; width: number }) => {
     // The item and its picture as they were last, while the pane is still on the screen but goes: the item on show may
     // have become a decision or a text by then, or none, and a drawing that asks it for its picture ends the program.
@@ -1552,6 +1616,11 @@ export function DialogReview(props: {
         fallback={
           <DecisionPane
             item={shown()}
+            columns={paneProps.width}
+            rows={layout().inner.height}
+            most={layout().words}
+            opened={wordsOpened}
+            onScroll={(scroll) => scrolls.set("text", scroll)}
             chosen={answers[shown().n]?.verdict === "pass" ? (answers[shown().n]?.choice ?? 1) : undefined}
             onChoose={(option) => answer("pass", option)}
           />
@@ -1576,6 +1645,7 @@ export function DialogReview(props: {
               labels={!draft()}
               words={wordsOf(paneProps.side)}
               most={layout().words}
+              opened={wordsOpened}
               editing={editing()}
               onTextarea={(value) => (textarea = value)}
               onLine={(kind, line, moved) => onLine(textPane(), kind, line, moved)}
@@ -1597,6 +1667,7 @@ export function DialogReview(props: {
             labels={!draft()}
             words={wordsOf(paneProps.side)}
             most={layout().words}
+            opened={wordsOpened}
             clear={clear()}
             editing={editing()}
             menu={menu()?.pane === paneProps.side ? menu() : undefined}

@@ -971,8 +971,15 @@ export const catalogPath = `/experimental/v2.0/api.json?type=${TYPES.join(",")}&
  * One cached catalog serves every view: with `speeds`, a provider's models are the list that offers its service tiers
  * as speeds of a model; without `promotions`, no model says it is on offer.
  */
-export const view = (snapshots: readonly Snapshot[], speeds: boolean, promotions = false): readonly Snapshot[] =>
-  snapshots.map(({ speeds: models, ...snapshot }) => {
+export const view = (snapshots: readonly Snapshot[], speeds: boolean, promotions = false): readonly Snapshot[] => {
+  // openforge: one list for every Location. What is prepared from it (the filtered list, the provider index) is kept by
+  // its identity, so with a list of its own each folder prepared all of the catalog's models again.
+  const made = views.get(snapshots) ?? new Map<string, readonly Snapshot[]>()
+  views.set(snapshots, made)
+  const key = `${speeds} ${promotions}`
+  const known = made.get(key)
+  if (known) return known
+  const result = snapshots.map(({ speeds: models, ...snapshot }) => {
     const listed = speeds && models ? models : snapshot.models
 
     return {
@@ -980,6 +987,11 @@ export const view = (snapshots: readonly Snapshot[], speeds: boolean, promotions
       models: promotions ? listed : listed.map((model) => (model.experimental?.promotion ? unpromoted(model) : model)),
     }
   })
+  made.set(key, result)
+  return result
+}
+
+const views = new WeakMap<readonly Snapshot[], Map<string, readonly Snapshot[]>>()
 
 const unpromoted = (model: Model.Info): Model.Info => {
   const experimental = promoted(model.experimental, undefined)

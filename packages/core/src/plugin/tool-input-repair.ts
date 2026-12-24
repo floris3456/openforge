@@ -56,7 +56,9 @@ export const Plugin = define({
           if (aliased) event.tool = aliased.id
           const schema = definition(tool, event.codemode).inputSchema
           if (event.tool === "shell") event.input = renameCwd(event.input)
-          if (schema.type === "object") event.input = repair(event.input, schema, schema, 0, event.codemode)
+          // openforge: a direct call of a Code Mode tool also runs in Code Mode, but no program wrote its input.
+          const program = event.codemode && event.info !== undefined
+          if (schema.type === "object") event.input = repair(event.input, schema, schema, 0, program)
           if (!target || !isRecord(event.input)) return
           const input = { ...event.input }
           event.input = input

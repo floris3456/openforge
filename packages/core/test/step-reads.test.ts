@@ -112,6 +112,27 @@ it.live("nothing carries from one step to the next, nor outside a step", () =>
   ),
 )
 
+it.live("work a turn leaves behind reads for itself once the turn ended", () =>
+  withStore((s) =>
+    Effect.gen(function* () {
+      const counted = yield* StepReads.during(
+        "ses_left_behind",
+        Effect.gen(function* () {
+          yield* s.chat
+          const before = s.sent.count
+          yield* s.chat
+          const reused = s.sent.count - before
+          yield* StepReads.ended("ses_left_behind")
+          yield* s.chat
+          yield* s.chat
+          return { reused, after: s.sent.count - before }
+        }),
+      )
+      expect(counted).toEqual({ reused: 0, after: 2 })
+    }),
+  ),
+)
+
 it.live("a read older than its limit goes to the store again", () =>
   withStore((s) =>
     Effect.gen(function* () {

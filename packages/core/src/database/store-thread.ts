@@ -282,7 +282,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     const permit = yield* Semaphore.make(1)
     const borrowed = (sql: string, params: ReadonlyArray<unknown>, values: boolean, operation: string) =>
       Effect.withFiber<Array<any>, SqlError>((fiber) => {
-        const memo = Option.getOrUndefined(Context.getOption(fiber.context, StepReads.Service))
+        const memo = StepReads.of(fiber.context)
         const reads = memo && readsOf(sql)
         const sending = request(fiber, sql, params, values)
         const key = reads && keyOf(sending)
@@ -338,7 +338,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       run: (call, sending) =>
         Effect.withFiber((fiber) => {
           const slot: { sent?: Slot } = {}
-          const memo = Option.getOrUndefined(Context.getOption(fiber.context, StepReads.Service))
+          const memo = StepReads.of(fiber.context)
           const turn = memo?.turn?.sessionID === call.aggregateID ? memo.turn : undefined
           const ahead = turn && nextOf(turn, call.type)
           const at = performance.now()

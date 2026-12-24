@@ -43,6 +43,8 @@ export interface Turn {
   /** What came after each of its events until the same one comes again or the turn ends: only then is it learned. */
   readonly places: Map<string, Asked>
   learn?: (asked: Asked) => void
+  /** The turn ended: work it left behind, such as a background job, reads for itself. */
+  over?: true
 }
 
 export interface Interface {
@@ -65,9 +67,13 @@ export const during = <A, E, R>(sessionID: string, effect: Effect.Effect<A, E, R
 /** Forgets a turn that ended, once what it asked for is learned. */
 export const ended = (sessionID: string) =>
   Effect.sync(() => {
-    const turn = turns.get(sessionID)?.turn
+    const found = turns.get(sessionID)
+    if (!found?.turn) return
     turns.delete(sessionID)
-    for (const asked of turn?.places.values() ?? []) turn?.learn?.(asked)
+    for (const asked of found.turn.places.values()) found.turn.learn?.(asked)
+    found.turn.over = true
+    found.turn.places.clear()
+    found.entries.clear()
   })
 
 /** Runs `effect` as one step: its reads may be reused within it, and none of its own after it. */
@@ -78,5 +84,11 @@ export const step = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     for (const [key, entry] of within.entries) if (!entry.ahead) within.entries.delete(key)
     return effect
   })
+
+/** The reads kept for a fiber's work; undefined outside a step and once its turn ended. */
+export const of = (context: Context.Context<never>) => {
+  const found = Option.getOrUndefined(Context.getOption(context, Service))
+  return found?.turn?.over ? undefined : found
+}
 
 export { readsOf, readTables, writtenBy, writtenTable } from "./statement-tables.js"

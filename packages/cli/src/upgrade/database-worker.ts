@@ -62,17 +62,18 @@ export type Reply =
 // A step's size follows the time the one before took, as what holds up everything else on the disk is a file's pieces,
 // not its bytes: a database cloned at every switch lies in hundreds of thousands, 64 MB of it in thousands. After every
 // `flush` steps what they did goes to the disk (`flusher`), so that no large part of it is written at once. After each
-// step comes a rest of `share` times as long as it took, its flush included: a busy disk is left alone longer. Times in
-// milliseconds. Measured with 570,000 pieces on a disk with the pace of a busy PC's, beside other programs: 64 s for
-// the whole file, in which none of them waited over 0.2 s; in steps of 64 MB, each with an fsync, one waited 4.7 s
-// (workspace task ds393szv547t).
+// step comes a rest of a `share` times as long as it took, its flush included: a busy disk is left alone longer. A
+// removal takes its time; for a copy somebody waits, and the write-ahead log grows meanwhile. Times in milliseconds.
+// Measured with 570,000 pieces on a disk with the pace of a busy PC's, beside other programs: a removal took 60 s, in
+// which none of them waited over 0.2 s; in steps of 64 MB, each with an fsync, one waited 4.7 s (workspace task
+// ds393szv547t).
 const steps = {
   least: 64 * 1024,
   first: 1024 * 1024,
   most: 64 * 1024 * 1024,
   flush: 16,
   aim: 5,
-  share: 3,
+  share: { copy: 1, removal: 3 },
   rest: 5,
   longest: 30_000,
 }
@@ -431,6 +432,7 @@ type Rest = (time: number) => Promise<void>
 /** Has `work` do `bytes` bytes, a step at a time, each short enough to hold nothing else up for long. */
 export async function paced(
   bytes: number,
+  kind: keyof typeof steps.share,
   on: { readonly work: (at: number, length: number) => void; readonly flush: () => void; readonly rest: Rest },
 ) {
   let step = steps.first
@@ -445,7 +447,7 @@ export async function paced(
     // Whole 64 KB, as a clone takes only whole blocks.
     step = Math.min(steps.most, Math.max(1, Math.round(next / steps.least)) * steps.least)
     const took = performance.now() - from
-    if (at < bytes) await on.rest(Math.min(steps.longest, Math.max(steps.rest, took * steps.share)))
+    if (at < bytes) await on.rest(Math.min(steps.longest, Math.max(steps.rest, took * steps.share[kind])))
   }
 }
 
@@ -466,7 +468,7 @@ async function duplicate(source: number, request: { from: string; to: string; be
     const cloned = clone?.(target, source, 0, Math.min(steps.least, bytes)) ?? false
     room(request, cloned ? 0 : bytes)
     const buffer = cloned ? undefined : Buffer.allocUnsafe(buffered)
-    await paced(bytes, {
+    await paced(bytes, "copy", {
       work: (at, length) => {
         const end = at + length
         if (!buffer && !clone!(target, source, at, length)) throw new Error(`could not clone it past ${amount(at)}`)
@@ -575,7 +577,7 @@ async function discard(file: string, rest: Rest) {
     const target = fs.openSync(file, "r+")
     try {
       const system = process.platform === "linux" ? await linux() : undefined
-      await paced(left, {
+      await paced(left, "removal", {
         work: (at, length) => fs.ftruncateSync(target, left - at - length),
         flush: flusher(target, system),
         rest,

@@ -96,7 +96,7 @@ test("a step is as short on a file in many pieces, and is followed by a longer r
     const until = performance.now() + time
     while (performance.now() < until);
   }
-  await paced(100 * megabyte, {
+  await paced(100 * megabyte, "removal", {
     work: (at, length) => {
       expect(at).toBe(done)
       done += length

@@ -13,8 +13,8 @@ import path from "node:path"
 
 const only = <A extends object>(name: string, has: A): A =>
   new Proxy(has, {
-    get: (target, key, receiver) => {
-      if (typeof key === "symbol" || key in target) return Reflect.get(target, key, receiver)
+    get: (target, key) => {
+      if (typeof key === "symbol" || key in target) return target[key as keyof A]
       throw new Error(`${name}.${key} isn't on the store thread (store-light.ts)`)
     },
   })

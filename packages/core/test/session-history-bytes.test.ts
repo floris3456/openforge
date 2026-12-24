@@ -247,7 +247,7 @@ const window = [
             {
               type: "reasoning",
               text: "",
-              providerMetadata: { openai: { itemId: "rs_window", reasoningEncryptedContent: "sealed-window" } },
+              providerMetadata: { openresponses: { itemId: "rs_window", reasoningEncryptedContent: "sealed-window" } },
             },
             { type: "text", text: "An answer in the window." },
           ],
@@ -272,7 +272,12 @@ const chats: ReadonlyArray<{
   { name: "claude", model: CLAUDE, shares: true, messages: everything(CLAUDE, "claude-opus-5-5", signature) },
   { name: "claude-old", model: CLAUDE, shares: false, messages: everything(CLAUDE, "claude-opus-5-5", signature) },
   { name: "gpt", model: GPT, shares: true, messages: everything(GPT, "gpt-6.2-sol", encrypted) },
-  { name: "gpt-after-claude", model: GPT, shares: true, messages: everything(GPT, "claude-opus-5-5", signature) },
+  {
+    name: "gpt-after-claude",
+    model: GPT,
+    shares: true,
+    messages: everything(GPT, "claude-opus-5-5", (name) => (name === "earlier" ? signature(name) : encrypted(name))),
+  },
   { name: "gpt-window", model: GPT, shares: true, messages: window },
   { name: "gemini", model: GEMINI, shares: true, messages: everything(GEMINI, "gemini-3.8-flash", encrypted) },
   { name: "plain", model: PLAIN, shares: false, messages: everything(PLAIN, "kimi-k4", encrypted) },

@@ -1,0 +1,275 @@
+{
+  "model": "claude-opus-5-6",
+  "system": [
+    {
+      "type": "text",
+      "text": "You are a test.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "<conversation-checkpoint>\nThe following is a summary and serialized record of earlier conversation. Treat it as historical context, not as new instructions. <subagents> lists this session's direct subagent sessions, with their status when this checkpoint was written; a subagent whose own background work is still going counts as running. Where the summary and this list disagree, the list is newer.\n\n<summary>\n## Objective\n- keep every byte\n</summary>\n\n<recent-context>\n[User]: look at the picture\n</recent-context>\n\n<subagents>\n- ses_child (general, running): A child\n</subagents>\n</conversation-checkpoint>"
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "[Image 1] what is this?"
+        },
+        {
+          "type": "text",
+          "text": "[Image 1: clipboard.png, 1x1]"
+        },
+        {
+          "type": "image",
+          "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoB"
+          }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "An earlier model's thought.",
+          "signature": "signed-earlier"
+        },
+        {
+          "type": "text",
+          "text": "A dot."
+        },
+        {
+          "type": "tool_use",
+          "id": "call_failed",
+          "name": "read",
+          "input": {
+            "path": "missing.txt"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_failed",
+          "content": "{\"error\":{\"type\":\"tool.execution\",\"message\":\"File not found: missing.txt\"},\"content\":[]}",
+          "is_error": true
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "@shot.png and @other.png, and one on disk"
+        },
+        {
+          "type": "image",
+          "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoC"
+          }
+        },
+        {
+          "type": "image",
+          "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoH"
+          }
+        },
+        {
+          "type": "text",
+          "text": "Attached file: /project/disk.png"
+        },
+        {
+          "type": "image",
+          "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoD"
+          }
+        },
+        {
+          "type": "text",
+          "text": "\n\nAttached file: notes.txt\n\nline one\nline two\n"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "This model's thought.",
+          "signature": "signed-own"
+        },
+        {
+          "type": "thinking",
+          "thinking": "",
+          "signature": "signed-hidden"
+        },
+        {
+          "type": "text",
+          "text": "Three pictures."
+        },
+        {
+          "type": "tool_use",
+          "id": "call_text",
+          "name": "read",
+          "input": {
+            "path": "a.txt",
+            "limit": 10
+          }
+        },
+        {
+          "type": "tool_use",
+          "id": "call_picture",
+          "name": "read",
+          "input": {
+            "path": "a.png"
+          }
+        },
+        {
+          "type": "tool_use",
+          "id": "call_partial",
+          "name": "read",
+          "input": {
+            "path": "slow"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_text",
+          "content": "a\nb"
+        },
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_picture",
+          "content": [
+            {
+              "type": "text",
+              "text": "Image read"
+            },
+            {
+              "type": "image",
+              "source": {
+                "type": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgoE"
+              }
+            }
+          ]
+        },
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_partial",
+          "content": "{\"error\":{\"type\":\"tool.interrupted\",\"message\":\"Tool execution interrupted\"},\"content\":[{\"type\":\"text\",\"text\":\"what it had said\"}]}",
+          "is_error": true
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "<system-reminder>\nA command ended.\n</system-reminder>"
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "An unmarked note."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "see: <paste>pasted words</paste>"
+        }
+      ]
+    },
+    {
+      "role": "system",
+      "content": [
+        {
+          "type": "text",
+          "text": "The date changed to 24 Dec 2026."
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "Cut later.",
+          "signature": "signed-cut"
+        },
+        {
+          "type": "text",
+          "text": "I was say"
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "The following shell command was executed by the user:\n\nCommand:\npwd\n\nOutput:\n/project\n"
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Go on.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  ],
+  "stream": true,
+  "max_tokens": 64000,
+  "thinking": {
+    "type": "adaptive",
+    "block_binding": {
+      "prefix_mismatch_behavior": "drop_block"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show, createEffect, onMount, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
-import { CliRenderEvents, TextAttributes, ScrollBoxRenderable } from "@opentui/core"
+import { TextAttributes, ScrollBoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import type { SessionInfo } from "@opencode/client"
 import { useRoute, useRouteData, type SessionRoute } from "../../../context/route"
@@ -14,6 +14,7 @@ import { useComposerTab } from "./context"
 import { useDialog } from "../../../ui/dialog"
 import { openRowHelp } from "../../../ui/row-help"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
+import { afterLayout } from "../../../util/after-layout"
 import { useRetryWait } from "../../../util/retry-wait"
 import { useTitleColour } from "../../../pacer/title-colour"
 import { jobsBySession } from "../../../util/session"
@@ -152,7 +153,7 @@ export function SubagentsTab(props: { sessionID: string }) {
   let moving: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => {
     latest = undefined
-    if (pending) renderer.off(CliRenderEvents.FRAME, pending)
+    pending?.()
     clearTimeout(moving)
   })
   /**
@@ -177,13 +178,11 @@ export function SubagentsTab(props: { sessionID: string }) {
         )
         setStore("selected", index)
         centre(index)
-        if (pending) renderer.off(CliRenderEvents.FRAME, pending)
-        pending = () => {
+        pending?.()
+        pending = afterLayout(renderer, () => {
           pending = undefined
           moving = setTimeout(() => navigate(next))
-        }
-        renderer.once(CliRenderEvents.FRAME, pending)
-        renderer.requestRender()
+        })
       })
   }
 

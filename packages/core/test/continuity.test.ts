@@ -1308,7 +1308,7 @@ describe("SessionContinuity", () => {
         yield* script(llm, [
           TestLLM.toolCalls(
             ...Array.from({ length: calls }, (_, index) =>
-              LLMEvent.toolCall({ id: `call_echo_${index}`, name: "echo", input: {} }),
+              StreamEvent.toolCall({ id: `call_echo_${index}`, name: "echo", input: {} }),
             ),
           ),
           TestLLM.text("read", "t1"),

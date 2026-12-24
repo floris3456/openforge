@@ -52,6 +52,8 @@ export const RecoverySchema = Schema.Union([
     reply: Schema.optionalKey(Schema.Literals(SubagentReply.KINDS)),
     /** openforge: the reply had none and the subagent was idle: its parent gets a silent note, not woken. */
     silent: Schema.optionalKey(Schema.Literal(true)),
+    /** openforge: its parent waited for the answer until a message moved the wait: it gets it whatever its header. */
+    awaited: Schema.optionalKey(Schema.Literal(true)),
   }),
 ])
 

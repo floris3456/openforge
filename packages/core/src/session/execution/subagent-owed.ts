@@ -27,7 +27,10 @@ export interface Interface {
   readonly unread: (parent: SessionSchema.ID) => Effect.Effect<ReadonlyArray<SessionMessage.ID>>
 }
 
-/** The metadata of a note that tells an end the parent waits for, silent until the parent is woken for it. */
+/**
+ * The metadata of a note that tells an end the parent waits for, silent until the parent is woken for it; and of what a
+ * restart wakes a chat for (`RestartLost`), never silent.
+ */
 export const NOTE = "owed"
 
 const isNote = and(

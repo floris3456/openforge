@@ -13,6 +13,7 @@ import { SessionMessage } from "../session/message.js"
 import { SessionInboxTable, SessionMessageTable } from "../session/sql.js"
 import { PacerEndpoint } from "./endpoint.js"
 import { PacerHttp } from "./http.js"
+import { PacerNewsWaking } from "./news-waking.js"
 import { PacerSessionID } from "./session-id.js"
 
 // Blocker news (the workspace's spec `docs/specs/blocker-tasks.md`, section 4.2; CPP's capability `memory.news`): CPP
@@ -141,8 +142,10 @@ export interface Interface {
   /**
    * The connection's: CPP named a chat with news that can't wake it now (it is at work, or CPP keeps them back), from a
    * CPP with `memory.news_steps`. Its next step takes the news in with its rule news ({@link Interface.between}).
+   * `wakes`: only its being at work keeps them from waking it, as CPP names a chat only while its news would. A chat that
+   * waits in a call to a subagent then hears of them at once (`PacerNewsWaking`, `SessionArrivals`).
    */
-  readonly defer: (sessionID: SessionID) => Effect.Effect<void>
+  readonly defer: (sessionID: SessionID, wakes?: boolean) => Effect.Effect<void>
   /**
    * The connection's, once a chat's run ended: whether it was still marked by {@link Interface.defer}, no step having
    * taken its news; the mark goes. The connection then wakes it with its news as an idle chat.
@@ -174,16 +177,19 @@ export const layer = Layer.effect(
     // Oldest first: the chats with rule news, and those marked with news a step takes in.
     const held = new Set<SessionID>()
     const due = new Set<SessionID>()
+    // Those of `due` whose news would wake them.
+    const waking = yield* PacerNewsWaking.Service
 
     const between = Effect.fnUntraced(function* (sessionID: SessionID) {
       const news = due.delete(sessionID)
+      const wakes = yield* waking.unmark(sessionID)
       if (!held.delete(sessionID) && !news) return
       const endpoint = yield* endpoints.get()
       if (endpoint === undefined) return
       const path = `/pacer/v1/sessions/${encodeURIComponent(PacerSessionID.make(sessionID))}/news`
       const items = (yield* http
         .post(path, news ? { working: true, news: true } : { working: true }, Claimed, { endpoint, timeout: TIMEOUT })
-        .pipe(Effect.onError(() => (news ? Effect.sync(() => add(due, sessionID)) : Effect.void)))).body.items
+        .pipe(Effect.onError(() => (news ? defer(sessionID, wakes) : Effect.void)))).body.items
       if (items.length === 0) return
       // A claim answered again after a lost ack holds items the chat already has.
       const known = yield* delivered(db, sessionID)
@@ -201,10 +207,15 @@ export const layer = Layer.effect(
         })
     })
 
+    const defer = Effect.fnUntraced(function* (sessionID: SessionID, wakes = false) {
+      add(due, sessionID)
+      if (wakes) yield* waking.mark(sessionID)
+    })
+
     return Service.of({
       hold: (sessionID) => Effect.sync(() => add(held, sessionID)),
-      defer: (sessionID) => Effect.sync(() => add(due, sessionID)),
-      take: (sessionID) => Effect.sync(() => due.delete(sessionID)),
+      defer,
+      take: (sessionID) => Effect.map(waking.unmark(sessionID), () => due.delete(sessionID)),
       known: (sessionID) => delivered(db, sessionID),
       // A help, never a condition of the step: a failure is logged and the step goes on.
       between: (sessionID) =>
@@ -229,7 +240,7 @@ export const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [Bus.node, Database.node, PacerEndpoint.node, PacerHttp.node],
+  deps: [Bus.node, Database.node, PacerEndpoint.node, PacerHttp.node, PacerNewsWaking.node],
 })
 
 /** Puts the chat last among `chats`, the one there longest going past {@link CHATS}. */
@@ -252,7 +263,7 @@ function textOf(items: ReadonlyArray<Item>) {
 
 function metadataOf(items: ReadonlyArray<Item>) {
   return {
-    source: "pacer.news",
+    source: PacerNewsWaking.SOURCE,
     ids: items.map((item) => item.id),
     kinds: items.map((item) => item.kind),
     tasks: items.map((item) => item.task),

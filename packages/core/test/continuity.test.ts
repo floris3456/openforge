@@ -32,6 +32,7 @@ import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionMessage } from "@opencode/core/session/message"
@@ -188,6 +189,7 @@ const plugins = makeLocationNode({
     Form.node,
     Session.node,
     Job.node,
+    SessionArrivals.node,
     SubagentJob.node,
     MemoryTask.node,
     MemoryHeld.node,
@@ -1027,6 +1029,52 @@ describe("SessionContinuity", () => {
       expect(first.events.of(Continuity.Event.Expired)).toHaveLength(1)
       // Open again: work that waits for the gate passes.
       yield* first.continuity.awaitOpen
+    }),
+  )
+
+  // A release switch asks again when the answer to its pause stays out.
+  it.effect("asked to pause twice, it pauses once and gives both the same answer", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const services = yield* Layer.build(
+        LayerNode.compile(LayerNode.group([Bus.node, KV.node]), {
+          replacements: [Database.node.replace(Layer.succeed(Database.Service, database))],
+        }),
+      )
+      const bus = Context.get(services, Bus.Service)
+      const published: string[] = []
+      const recording: Bus.Interface = {
+        ...bus,
+        publish: (definition, data, options) =>
+          Effect.sync(() => published.push(definition.type)).pipe(
+            Effect.andThen(bus.publish(definition, data, options)),
+          ),
+      }
+      const continuity = Context.get(
+        yield* Layer.build(
+          SessionContinuity.layer().pipe(
+            Layer.provide(Layer.succeed(Bus.Service, recording)),
+            Layer.provide(Layer.succeedContext(services)),
+          ),
+        ),
+        SessionContinuity.Service,
+      )
+      const sessionID = Session.ID.create()
+      const activity = continuity.activity(sessionID)
+      activity.attempt()
+      activity.register({ id: "call_hold", name: "hold", messageID: SessionMessage.ID.create(), survives: true })
+
+      const earlier = yield* continuity.pause({ timeout: 5_000 }).pipe(Effect.forkChild({ startImmediately: true }))
+      const later = yield* continuity.pause({ timeout: 1_000 }).pipe(Effect.forkChild({ startImmediately: true }))
+      // The later one waits for the pause there is, whose limit counts.
+      yield* TestClock.adjust("2 seconds")
+      expect((yield* continuity.status).state).toBe("pausing")
+      yield* continuity.end(sessionID)
+      const answer = { paused: true as const, rested: [] }
+      expect(yield* Fiber.join(earlier)).toEqual(answer)
+      expect(yield* Fiber.join(later)).toEqual(answer)
+      expect(yield* continuity.pause({ timeout: 1_000 })).toEqual(answer)
+      expect(published.filter((type) => type === Continuity.Event.Paused.type)).toHaveLength(1)
     }),
   )
 

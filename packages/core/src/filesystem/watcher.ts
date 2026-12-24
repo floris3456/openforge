@@ -8,8 +8,9 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { isRecord } from "@opencode/util/record"
 import { Cause, Context, Effect, FiberSet, Layer, PubSub, Queue, RcMap, Stream } from "effect"
 import { lazy } from "../util/lazy.js"
-import { existsSync, realpathSync, statSync, watch } from "node:fs"
+import { existsSync, realpathSync, watch } from "node:fs"
 import path from "path"
+import { FolderID } from "./folder-id.js"
 import loadBinding from "./watcher-binding.js"
 
 const SUBSCRIBE_TIMEOUT_MS = 10_000
@@ -245,12 +246,12 @@ export const nativeLayer = Layer.effect(
           const names = new Set(input.type === "file" ? [path.basename(input.target)] : input.names)
           return Effect.try({
             try: () => {
-              const watched = folderID(directory)
+              const watched = FolderID.at(directory)
               const lost = once(input.lost)
               const subscription = watch(directory, { recursive: false }, (_event, file) => {
                 // openforge: the folder itself deleted or moved is told by its own name; what stands there now isn't
                 // watched.
-                if ((!file || file === path.basename(directory)) && folderID(directory) !== watched) {
+                if ((!file || file === path.basename(directory)) && FolderID.at(directory) !== watched) {
                   for (const name of names) input.publish({ path: path.join(directory, name), type: "update" })
                   return lost(WENT)
                 }
@@ -347,12 +348,6 @@ function subscribeDirectory(
 }
 
 const WENT = "the folder was deleted or moved"
-
-/** Which folder stands at `directory` now; undefined when none does. */
-const folderID = (directory: string) => {
-  const info = statSync(directory, { throwIfNoEntry: false })
-  return info && `${info.dev}:${info.ino}`
-}
 
 const once = (tell: ((reason: string) => void) | undefined) => {
   let told = false

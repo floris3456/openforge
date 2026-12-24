@@ -10,6 +10,9 @@ import type { GroupKind, Verbosity } from "./grouping/session"
 
 export type PendingAction = "steer" | "queue" | "cancel"
 
+/** openforge: the running calls that can't move to the background (`SessionArrival`), and when the last one started. */
+export type StayingCalls = { readonly key: string; readonly names: ReadonlyArray<string>; readonly started: number }
+
 export const context = createContext<{
   /** Content width: terminal width minus vertical tabs, sidebar, and padding. */
   width: number
@@ -43,6 +46,8 @@ export const context = createContext<{
   config: ReturnType<typeof useConfig>["data"]
   mutatePending: (action: PendingAction, inboxID: string) => Promise<boolean>
   pendingDelivery: (inboxID: string) => SessionInbox.Delivery | undefined
+  /** The running calls a waiting message waits for, since they can't move to the background. */
+  stayingCalls: () => StayingCalls | undefined
   find: {
     /** Set while Find is open with a query. */
     pattern: () => RegExp | undefined

@@ -44,6 +44,15 @@ export class MessageDecodeError extends Schema.TaggedError<MessageDecodeError>()
   }
 }
 
+/** openforge: all messages of a chat were to be read as of one moment (`SessionInPieces`), and none came. */
+export class ReadUnsettledError extends Schema.TaggedError<ReadUnsettledError>()("Session.ReadUnsettledError", {
+  sessionID: SessionSchema.ID,
+}) {
+  override get message() {
+    return "The chat changed again and again while its messages were read, so no copy as of one moment came out. Try again when less happens in it."
+  }
+}
+
 export class AgentNotFoundError extends Schema.TaggedError<AgentNotFoundError>()("Session.AgentNotFoundError", {
   sessionID: SessionSchema.ID,
   agent: Agent.ID,

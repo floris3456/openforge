@@ -46,10 +46,14 @@ export const checked: { windows: number; differed: string[] } = ((globalThis as 
 ] ??= { windows: 0, differed: [] }) as never
 export const checks = () => process.env.OPENFORGE_KEPT_HISTORY_CHECK === "1"
 
-/** The rows an event changed; `everything` when it doesn't name them exactly. */
+/**
+ * The rows an event changed; `everything` when it doesn't name them exactly. `start`: a compaction, which changes one row
+ * and with it where a step's history starts.
+ */
 type Change =
   | "nothing"
   | "everything"
+  | "start"
   | {
       readonly messages?: ReadonlyArray<SessionMessage.ID>
       /** The assistant messages that aren't complete as well: a new step or the turn's end settles the last of them. */
@@ -62,6 +66,7 @@ type Of<Type extends DurableEvent["type"]> = Extract<DurableEvent, { readonly ty
 
 const nothing = () => "nothing" as const
 const everything = () => "everything" as const
+const start = () => "start" as const
 const own = (event: { readonly id: Event.ID }) => ({ messages: [SessionMessage.ID.fromEvent(event.id)] })
 const settles = (event: { readonly id: Event.ID }) => ({ ...own(event), open: true as const })
 const reply = (event: { readonly data: { readonly assistantMessageID: SessionMessage.ID } }) => ({
@@ -122,10 +127,10 @@ const CHANGES: { readonly [Type in DurableEvent["type"]]: (event: Of<Type>) => C
   "session.moved": everything,
   "session.revert.committed": everything,
   // Which messages a history starts from, and which it leaves out.
-  "session.compaction.started": everything,
-  "session.compaction.writing": everything,
-  "session.compaction.ended": everything,
-  "session.compaction.failed": everything,
+  "session.compaction.started": start,
+  "session.compaction.writing": start,
+  "session.compaction.ended": start,
+  "session.compaction.failed": start,
 }
 
 const changeOf = (event: Event.Payload): Change => {
@@ -159,7 +164,22 @@ interface Working {
   read: number
 }
 
+/** What changed in a chat while all its messages are read ({@link watch}). */
+export interface Watch {
+  /** The chat's number up to which each event's change is noted. */
+  through: number
+  /** Whether the notes name every change: not once messages were replaced or an event came unnoted. */
+  whole: boolean
+  /** The messages changed. */
+  readonly messages: Set<SessionMessage.ID>
+  /** The commands that ended: each may end again, so its message may be settled already. */
+  readonly shells: Set<string>
+  /** Whether one that wasn't settled may be by now. */
+  open: boolean
+}
+
 interface Registry {
+  readonly watches: Map<string, Set<Watch>>
   /** The chats at work: only they keep anything. */
   readonly working: Map<string, Working>
   readonly entries: Map<string, Entry>
@@ -173,7 +193,14 @@ const registries = new WeakMap<object, Registry>()
 const registry = (db: DatabaseService) => {
   const found = registries.get(db)
   if (found) return found
-  const made: Registry = { working: new Map(), entries: new Map(), reads: 0, writing: 0, writes: 0 }
+  const made: Registry = {
+    watches: new Map(),
+    working: new Map(),
+    entries: new Map(),
+    reads: 0,
+    writing: 0,
+    writes: 0,
+  }
   registries.set(db, made)
   return made
 }
@@ -205,17 +232,55 @@ export const during = <A, E, R>(db: DatabaseService, sessionID: SessionSchema.ID
  */
 export const note = (db: DatabaseService, sessionID: string, seq: number, event: Event.Payload) =>
   Effect.map(EventLoop.Holding, (undoable) => {
+    for (const watch of registries.get(db)?.watches.get(sessionID) ?? []) noteFor(watch, seq, event)
     const entries = registries.get(db)?.entries
     const entry = entries?.get(sessionID)
     if (!entries || !entry) return
     const change = undoable || seq !== entry.through + 1 ? "everything" : changeOf(event)
-    if (change === "everything") return void entries.delete(sessionID)
+    if (change === "everything" || change === "start") return void entries.delete(sessionID)
     entry.through = seq
     if (change === "nothing") return
     for (const id of change.messages ?? []) entry.messages.add(id)
     if (change.shell !== undefined) entry.shells.add(change.shell)
     if (change.open) entry.open = true
   })
+
+/** The rows are read again after the note, so one of an event still undone, or whose number comes twice, does no harm. */
+const noteFor = (watch: Watch, seq: number, event: Event.Payload) => {
+  const change = changeOf(event)
+  if (change === "everything" || (watch.through >= 0 && seq > watch.through + 1)) watch.whole = false
+  watch.through = Math.max(watch.through, seq)
+  if (change === "start") watch.open = true
+  if (typeof change === "string") return
+  for (const id of change.messages ?? []) watch.messages.add(id)
+  if (change.shell !== undefined) watch.shells.add(change.shell)
+  if (change.open) watch.open = true
+}
+
+/**
+ * Notes what each event changes in the chat for as long as the scope is open: for a reader of all its messages, who reads
+ * in pieces while the chat goes on. `through` is -1 until an event is noted or the reader sets it to the number it reads
+ * after this. A write without an event isn't noted: it moves a picture to a file, or clears those of a chat 30 days old.
+ */
+export const watch = (db: DatabaseService, sessionID: SessionSchema.ID): Effect.Effect<Watch, never, Scope.Scope> =>
+  Effect.suspend(() => {
+    const watches = registry(db).watches
+    const made: Watch = { through: -1, whole: true, messages: new Set(), shells: new Set(), open: false }
+    const found = watches.get(sessionID)
+    if (found) found.add(made)
+    else watches.set(sessionID, new Set([made]))
+    return Effect.acquireRelease(Effect.succeed(made), () =>
+      Effect.sync(() => {
+        const found = watches.get(sessionID)
+        found?.delete(made)
+        if (found?.size === 0) watches.delete(sessionID)
+      }),
+    )
+  })
+
+/** How many readers have a chat's changes noted ({@link watch}): for tests, which show that none stays behind. */
+export const watching = (db: DatabaseService, sessionID: SessionSchema.ID) =>
+  registries.get(db)?.watches.get(sessionID)?.size ?? 0
 
 const begin = (state: Registry) =>
   Effect.sync(() => {

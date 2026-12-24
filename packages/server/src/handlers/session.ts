@@ -30,6 +30,7 @@ import {
 } from "@opencode/protocol/errors"
 import { AbsolutePath } from "@opencode/core/schema"
 import { locationErrors } from "../location"
+import { SessionExport } from "../session-export"
 import {
   failedMessageDecode,
   failedSnapshot,
@@ -37,6 +38,7 @@ import {
   missingSession,
   skillLoadFailed,
   unavailableMachineFolder,
+  unsettledSession,
 } from "./session-error"
 
 function missingForm(id: Form.ID) {
@@ -156,8 +158,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                   "SessionTransfer.ImportConflictError",
                   (error) =>
                     new ConflictError({
-                      message: `Session already exists: ${error.sessionID}`,
-                      resource: error.sessionID,
+                      message: error.messageID
+                        ? `A message of it already exists in another session: ${error.messageID}`
+                        : `Session already exists: ${error.sessionID}`,
+                      resource: error.messageID ?? error.sessionID,
                     }),
                 ),
               ),
@@ -167,14 +171,15 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.export",
         Effect.fn(function* (ctx) {
-          return {
-            data: yield* transfer
-              .export({ sessionID: ctx.params.sessionID, sanitize: ctx.query.sanitize })
-              .pipe(
-                Effect.catchTag("Session.NotFoundError", missingSession),
-                Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
-              ),
-          }
+          const { sessionID } = ctx.params
+          const read = yield* transfer
+            .export({ sessionID, sanitize: ctx.query.sanitize, each: SessionExport.message })
+            .pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.ReadUnsettledError", unsettledSession),
+              Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
+            )
+          return SessionExport.response(read)
         }),
       )
       .handle(

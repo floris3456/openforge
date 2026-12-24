@@ -15,6 +15,7 @@ import { PacerModels } from "../../pacer/models.js"
 import { Permission } from "../../permission.js"
 import { PermissionRefusal } from "../../permission/refusal.js"
 import { Session } from "../../session.js"
+import { SessionMessage } from "../../session/message.js"
 import { SessionPlaceInstructions } from "../../session/place-instructions.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentCaps } from "../../session/subagent-caps.js"
@@ -92,6 +93,9 @@ const WHILE_WORKING =
 export const HELD =
   "A follow-up to a child that handed in a review round you have not answered is held, and given back to you unsent once your task tool marks answer it."
 
+/** openforge: how many of the caller's chats a follow-up refused for its agent names. */
+const NAMED = 3
+
 export const Plugin = {
   id: "opencode.tool.subagent",
   effect: Effect.fn("SubagentTool.Plugin")(function* (ctx: Context) {
@@ -109,6 +113,10 @@ export const Plugin = {
     const held = yield* MemoryHeld.Service
     const catalogs = yield* PacerModels.Service
     const caps = yield* SubagentCaps.Service
+    // openforge: the follow-ups refused for naming another agent than the chat's, by caller: `<chat> <agent>` and the
+    // caller's message it was refused in. The same call in a later message switches the chat; any other message sent to
+    // a subagent in between forgets it, so that the same slip hours later is refused again.
+    const refusals = new Map<SessionSchema.ID, Map<string, SessionMessage.ID>>()
 
     // A foreground call starts the child as a job it waits for. The wait survives a stop: the child rests and resumes
     // itself, and the rerun of this call waits for it again.
@@ -163,7 +171,8 @@ export const Plugin = {
           output: Output,
           execute: (input, context) => {
             // openforge: the place this call holds against its parent's caps (SubagentCaps), given back when it ends.
-            const place: { slot?: SubagentCaps.Slot } = {}
+            // `note`: what the answer says beside the child's, once the call switched its agent.
+            const place: { slot?: SubagentCaps.Slot; note?: string } = {}
             return Effect.gen(function* () {
               const attached = Option.getOrUndefined(decodeAttached(yield* continuity.resumed(context.id)))
               if (attached) {
@@ -259,6 +268,34 @@ export const Plugin = {
                 return yield* new ToolFailure({
                   message: `Session ${existing.id} is not a child of the current session`,
                 })
+              // openforge (the workspace's task eh82shdh0whc): another agent's name beside a chat's ID is nearly always
+              // a wrong ID, and the switch costs the chat its cache: on 24 Dec 2026 a lead's message for one helper made
+              // another go on as that agent. A chat whose agent is gone, as after a role was renamed, is switched at once.
+              const switching =
+                existing?.agent === undefined || existing.agent === agent.id
+                  ? undefined
+                  : {
+                      key: `${existing.id} ${agent.id}`,
+                      from: existing.agent,
+                      gone:
+                        (yield* agents.resolve(existing.agent)) === undefined &&
+                        (folder && (yield* folder.agent(existing.inside, existing.agent))) === undefined,
+                    }
+              if (existing !== undefined && switching !== undefined && !switching.gone) {
+                const refused = refusals.get(parent.id)?.get(switching.key)
+                if (refused === undefined || refused === context.messageID) {
+                  const earlier = refusals.get(parent.id) ?? new Map<string, SessionMessage.ID>()
+                  refusals.set(parent.id, earlier.set(switching.key, context.messageID))
+                  const own = yield* sessions.list({ parentID: parent.id, archived: false }).pipe(
+                    Effect.map((page) => page.data.filter((session) => session.agent === agent.id)),
+                    Effect.orElseSucceed(() => []),
+                  )
+                  return yield* new ToolFailure({
+                    message: otherAgent(existing, switching.from, agent.id, own.slice(0, NAMED)),
+                    metadata: ToolRefusal.metadata("other agent"),
+                  })
+                }
+              }
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
               // openforge: a lead's message to a helper whose handed-in round it has not answered is held, a newer one
               // in place of the one held, until its marks answer it; then it comes back unsent (`MemoryHeld`, the
@@ -294,6 +331,10 @@ export const Plugin = {
                     (error) => new ToolFailure({ message: `Failed to switch subagent session: ${existing.id}`, error }),
                   ),
                 )
+                if (switching) {
+                  refusals.get(parent.id)?.delete(switching.key)
+                  place.note = `It now runs as ${agent.id}${switching.gone ? `, as there is no agent ${switching.from} any more` : ""}.`
+                }
               }
 
               const model = override ?? agent.model ?? parent.model
@@ -361,6 +402,11 @@ export const Plugin = {
                     (error) => new ToolFailure({ message: `Failed to prompt subagent: ${child.id}`, error }),
                   ),
                 )
+              if (switching === undefined) {
+                const earlier = refusals.get(parent.id)
+                for (const [key, message] of earlier ?? []) if (message !== context.messageID) earlier?.delete(key)
+                if (earlier?.size === 0) refusals.delete(parent.id)
+              }
 
               const recovery = {
                 kind: "subagent" as const,
@@ -376,10 +422,12 @@ export const Plugin = {
               Effect.ensuring(Effect.suspend(() => caps.release(place.slot))),
               Effect.map((output) => ({
                 output,
-                content:
+                content: [
                   output.status === "completed"
                     ? `<subagent sessionID="${output.sessionID}" state="completed">\n${output.output}\n</subagent>`
                     : output.output,
+                  ...(place.note ? [place.note] : []),
+                ].join("\n"),
                 metadata: { sessionID: output.sessionID, status: output.status },
               })),
             )
@@ -489,6 +537,21 @@ export const offered = (list: ReadonlyArray<Agent.Info>) =>
   list.length === 0
     ? "You may start no subagent: do this work yourself."
     : `You may start: ${list.map((agent) => agent.id).join(", ")}.`
+
+/** openforge: what a follow-up naming another agent than its chat's is answered: whose chat it is, and what to send. */
+export const otherAgent = (
+  chat: SessionSchema.Info,
+  from: string,
+  named: string,
+  own: ReadonlyArray<SessionSchema.Info>,
+) =>
+  [
+    `Not sent, and nothing changed: ${chat.id} is "${chat.title}", which runs as ${from}, not ${named}.`,
+    own.length === 0
+      ? `You have no ${named} chat: omit sessionID to start one.`
+      : `Your ${named} chats, last used first: ${own.map((session) => `"${session.title}" (${session.id})`).join(", ")}.`,
+    `To go on with "${chat.title}", name the agent ${from}. Only to make it a ${named} for good, which has it read its whole chat anew, send this same call once more.`,
+  ].join(" ")
 
 /** A refusal by the rules, saying the rule and `instead` (`PermissionRefusal`); one with a reason of its own keeps it. */
 export const refused = (error: Permission.BlockedError, instead: string) =>

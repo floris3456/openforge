@@ -1286,7 +1286,7 @@ describe("SubagentTool", () => {
     ),
   )
 
-  it.live("rejects unrelated children and switches agents on continuation", () =>
+  it.live("rejects unrelated children", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((dir) =>
         Effect.gen(function* () {
@@ -1299,16 +1299,10 @@ describe("SubagentTool", () => {
             title: "other review",
             agent: Agent.ID.make("reviewer"),
           })
-          const switched = yield* sessions.create({
-            parentID: parent.id,
-            title: "fallback review",
-            agent: Agent.ID.make("fallback"),
-            model: parentModel,
-          })
           yield* withSubagent(parent.location)
           const locations = yield* LocationServiceMap.Service
           const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
-          const call = (sessionID: Session.ID, id: string, agent = "reviewer") =>
+          const call = (sessionID: Session.ID, id: string) =>
             executeTool(registry, {
               sessionID: parent.id,
               ...toolIdentity,
@@ -1316,7 +1310,7 @@ describe("SubagentTool", () => {
                 type: "tool-call" as const,
                 id,
                 name: SubagentTool.name,
-                input: { background: true, agent, description: "follow up", prompt: "continue", sessionID },
+                input: { background: true, agent: "reviewer", description: "follow up", prompt: "continue", sessionID },
               },
             })
 
@@ -1356,25 +1350,6 @@ describe("SubagentTool", () => {
               type: "tool.execution",
               message: `Session ${unrelated.id} is not a child of the current session`,
             },
-          })
-          expect(yield* call(switched.id, "call-switched-child")).toMatchObject({
-            status: "completed",
-            output: { status: "running" },
-            metadata: { sessionID: switched.id, status: "running" },
-          })
-          expect(yield* sessions.get(switched.id)).toMatchObject({
-            agent: "reviewer",
-            model: childModel,
-          })
-          // Switching to an agent without a configured model keeps the child's current model.
-          expect(yield* call(switched.id, "call-modelless-switch", "fallback")).toMatchObject({
-            status: "completed",
-            output: { status: "running" },
-            metadata: { sessionID: switched.id, status: "running" },
-          })
-          expect(yield* sessions.get(switched.id)).toMatchObject({
-            agent: "fallback",
-            model: childModel,
           })
         }),
       ),
@@ -1634,6 +1609,30 @@ describe("SubagentTool", () => {
             })
           }),
         ),
+    )
+
+    tasksIt.live("a follow-up refused for its agent leaves the task it names as it was", () =>
+      withDir((dir) =>
+        Effect.gen(function* () {
+          const h = yield* prepare(dir)
+          const task = yield* h.make("Name the chats")
+          const child = yield* h.sessions.create({
+            parentID: h.parent.id,
+            title: "names",
+            agent: Agent.ID.make("fallback"),
+          })
+          const settled = yield* h.run({
+            agent: "reviewer",
+            description: "names",
+            prompt: "do it",
+            sessionID: child.id,
+            taskID: task.id,
+          })
+          expect(settled).toMatchObject({ status: "error", error: { message: expect.stringContaining("Not sent") } })
+          expect(yield* h.read(task.id)).toMatchObject({ state: "todo" })
+          expect((yield* h.sessions.get(child.id)).metadata).toBeUndefined()
+        }),
+      ),
     )
 
     tasksIt.live("reads the task as the parent, and sets it active as the child with its parent's", () =>
@@ -2176,6 +2175,198 @@ describe("SubagentTool refusals", () => {
         },
       })
     }),
+  )
+})
+
+// On 24 Dec 2026 a lead's message for one helper named another's chat, which went on as the first one's agent and lost its
+// whole cache (the workspace's task eh82shdh0whc).
+describe("SubagentTool follow-ups naming another agent than the chat's", () => {
+  /** A lead with a chat for each `[title, agent]`; each call is a message of its own, unless it names one. */
+  const lead = Effect.fnUntraced(function* (
+    chats: ReadonlyArray<readonly [title: string, agent: string]>,
+    options: { readonly model?: Model.Ref; readonly subagents?: ConfigAgent.Subagents } = {},
+  ) {
+    const dir = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+    const sessions = yield* Session.Service
+    const parent = yield* sessions.create({ location, agent: Agent.ID.make("lead"), model: parentModel })
+    yield* withSubagent(location)
+    yield* withTree(location, options.subagents ? { lead: options.subagents } : {})
+    const children = yield* Effect.forEach(chats, ([title, agent]) =>
+      sessions.create({
+        parentID: parent.id,
+        title,
+        agent: Agent.ID.make(agent),
+        model: options.model ?? parentModel,
+      }),
+    )
+    const registry = yield* Tool.Service.pipe(Effect.provide((yield* LocationServiceMap.Service).get(location)))
+    const call = (
+      sessionID: Session.ID,
+      agent: string,
+      input: Record<string, unknown> = {},
+      messageID = SessionMessage.ID.create(),
+    ) =>
+      executeTool(registry, {
+        sessionID: parent.id,
+        ...toolIdentity,
+        messageID,
+        call: {
+          type: "tool-call",
+          id: `call-${messageID}`,
+          name: SubagentTool.name,
+          input: { background: true, agent, description: "go on", prompt: "Go on.", sessionID, ...input },
+        },
+      })
+    /** The chat's agent and model, and how many messages it was sent. */
+    const state = Effect.fnUntraced(function* (sessionID: Session.ID) {
+      const session = yield* sessions.get(sessionID)
+      return { agent: session.agent, model: session.model, sent: (yield* sessions.inbox(sessionID)).length }
+    })
+    return { sessions, parent, children, call, state }
+  })
+  const refusal = { status: "error", error: { message: expect.stringContaining("Not sent, and nothing changed") } }
+  const sent = { status: "completed", output: { status: "running" } }
+
+  it.live("is refused and changes nothing, saying whose chat it is, which were meant and how to go on", () =>
+    Effect.gen(function* () {
+      // Every place for a reviewer is taken: the refusal comes before the caps, and takes none.
+      const h = yield* lead(
+        [
+          ["Stage 3", "stager"],
+          ["Review 1", "reviewer"],
+          ["Review 2", "reviewer"],
+          ["Review 3", "reviewer"],
+          ["Review 4", "reviewer"],
+        ],
+        { subagents: { roles: { reviewer: 1 } } },
+      )
+      const [stage, , second, third, fourth] = h.children
+      working.add(fourth!.id)
+      yield* Effect.addFinalizer(() => Effect.sync(() => working.clear()))
+      const database = yield* Database.Service
+      yield* Effect.forEach(h.children, (child, index) =>
+        database.db
+          .update(SessionTable)
+          .set({ time_updated: 1_000 + index })
+          .where(eq(SessionTable.id, child.id))
+          .run()
+          .pipe(Effect.orDie),
+      )
+      expect(yield* h.call(stage!.id, "reviewer")).toEqual({
+        status: "error",
+        error: {
+          type: "tool.execution",
+          message: `Not sent, and nothing changed: ${stage!.id} is "Stage 3", which runs as stager, not reviewer. Your reviewer chats, last used first: "Review 4" (${fourth!.id}), "Review 3" (${third!.id}), "Review 2" (${second!.id}). To go on with "Stage 3", name the agent stager. Only to make it a reviewer for good, which has it read its whole chat anew, send this same call once more.`,
+        },
+      })
+      expect(yield* h.state(stage!.id)).toMatchObject({ agent: Agent.ID.make("stager"), model: parentModel, sent: 0 })
+      expect(yield* h.call(stage!.id, "stager")).toMatchObject(sent)
+      expect(yield* h.state(stage!.id)).toMatchObject({ agent: Agent.ID.make("stager"), model: parentModel, sent: 1 })
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("names no chat when the caller has none of that agent, and is marked as refused by design", () =>
+    Effect.gen(function* () {
+      const h = yield* lead([["Stage 3", "stager"]])
+      const registry = yield* Tool.Service.pipe(
+        Effect.provide((yield* LocationServiceMap.Service).get(h.parent.location)),
+      )
+      const failure = yield* registry.snapshot().pipe(
+        Effect.flatMap((tools) =>
+          tools.execute({
+            sessionID: h.parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "call-other-agent",
+              name: SubagentTool.name,
+              input: { agent: "worker", description: "go on", prompt: "Go on.", sessionID: h.children[0]!.id },
+            },
+          }),
+        ),
+        Effect.flip,
+      )
+      expect(failure).toMatchObject({
+        message: expect.stringContaining("You have no worker chat: omit sessionID to start one."),
+        metadata: { refused: "other agent" },
+      })
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("switches the chat when the same call comes in a later message, once", () =>
+    Effect.gen(function* () {
+      const h = yield* lead([
+        ["Stage 3", "stager"],
+        ["Stage 4", "stager"],
+      ])
+      const [stage, other] = h.children
+      const message = SessionMessage.ID.create()
+      // Twice in one message is one slip, and another chat or agent is another one.
+      expect(yield* h.call(stage!.id, "reviewer", {}, message)).toMatchObject(refusal)
+      expect(yield* h.call(stage!.id, "reviewer", {}, message)).toMatchObject(refusal)
+      expect(yield* h.call(other!.id, "reviewer")).toMatchObject(refusal)
+      expect(yield* h.call(stage!.id, "worker")).toMatchObject(refusal)
+      expect(yield* h.state(stage!.id)).toMatchObject({ agent: "stager", sent: 0 })
+
+      expect(yield* h.call(stage!.id, "reviewer")).toMatchObject({
+        ...sent,
+        content: [{ type: "text", text: expect.stringMatching(/\nIt now runs as reviewer\.$/) }],
+      })
+      expect(yield* h.state(stage!.id)).toMatchObject({ agent: Agent.ID.make("reviewer"), model: childModel, sent: 1 })
+
+      // Back again is a switch of its own. An agent without a model of its own keeps the chat's.
+      expect(yield* h.call(stage!.id, "stager")).toMatchObject(refusal)
+      expect(yield* h.call(stage!.id, "stager")).toMatchObject(sent)
+      expect(yield* h.state(stage!.id)).toMatchObject({ agent: Agent.ID.make("stager"), model: childModel, sent: 2 })
+      expect(yield* h.call(stage!.id, "reviewer")).toMatchObject(refusal)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("is refused again once the caller wrote to another chat, as it had meant that one", () =>
+    Effect.gen(function* () {
+      const h = yield* lead([
+        ["Stage 3", "stager"],
+        ["Review 1", "reviewer"],
+      ])
+      const [stage, review] = h.children
+      expect(yield* h.call(stage!.id, "reviewer")).toMatchObject(refusal)
+      expect(yield* h.call(review!.id, "reviewer")).toMatchObject(sent)
+      expect(yield* h.call(stage!.id, "reviewer")).toMatchObject(refusal)
+      expect(yield* h.state(stage!.id)).toMatchObject({ agent: "stager", sent: 0 })
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("switches a chat whose agent is gone at once, and says so", () =>
+    Effect.gen(function* () {
+      const h = yield* lead([["Stage 3", "set-builder"]])
+      const chat = h.children[0]!.id
+      expect(yield* h.call(chat, "stager")).toMatchObject({
+        ...sent,
+        content: [
+          {
+            type: "text",
+            text: expect.stringMatching(/\nIt now runs as stager, as there is no agent set-builder any more\.$/),
+          },
+        ],
+      })
+      expect(yield* h.state(chat)).toMatchObject({ agent: "stager", sent: 1 })
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("another model with the chat's own agent is no switch: it is sent at once, on that model", () =>
+    Effect.gen(function* () {
+      const h = yield* lead([["Stage 3", "stager"]])
+      const chat = h.children[0]!.id
+      const answer = yield* h.call(chat, "stager", { model: "test/plain" })
+      expect(answer).toMatchObject(sent)
+      expect(JSON.stringify(answer.content)).not.toContain("It now runs as")
+      expect(yield* h.state(chat)).toMatchObject({
+        agent: Agent.ID.make("stager"),
+        model: Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("plain") }),
+        sent: 1,
+      })
+    }).pipe(Effect.scoped),
   )
 })
 

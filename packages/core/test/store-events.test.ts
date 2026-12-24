@@ -546,7 +546,7 @@ it.live("what an event's answer told is stored, though the service is killed rig
     const told = yield* Effect.promise(() => new Response(child.stdout).text())
     yield* Effect.promise(() => child.exited)
     expect(child.signalCode).toBe("SIGKILL")
-    const seqs = told.trim().split("\n").map(Number)
+    const seqs = [...told.matchAll(/^told (\d+)$/gm)].map((line) => Number(line[1]))
     expect(seqs.length).toBeGreaterThan(5)
     const stored = new BunDatabase(path.join(directory, "opencode.db"), { readonly: true })
       .query("select seq from event_sequence where aggregate_id = ?")

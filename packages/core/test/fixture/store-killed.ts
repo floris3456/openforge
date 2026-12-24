@@ -40,8 +40,7 @@ await Effect.runPromise(
       })
       .run()
     const read = db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get()
-    setTimeout(() => process.kill(process.pid, "SIGKILL"), 300)
-    while (true) {
+    for (let turn = 0; ; turn++) {
       const [, last] = yield* StepReads.during(
         sessionID,
         bus
@@ -51,7 +50,9 @@ await Effect.runPromise(
           ])
           .pipe(Effect.tap(() => read)),
       )
-      writeSync(1, `${last.durable.seq}\n`)
+      // The log goes to the same output.
+      writeSync(1, `told ${last.durable.seq}\n`)
+      if (turn === 0) setTimeout(() => process.kill(process.pid, "SIGKILL"), 300)
       // The timer that kills it gets its turn.
       yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
     }

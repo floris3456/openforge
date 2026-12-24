@@ -5,6 +5,7 @@ import { Cause, Context, Deferred, Duration, Effect, Exit, Option, type Scope, S
 import { extension } from "mime-types"
 import { Flag } from "../flag.js"
 import { Job } from "../job.js"
+import { SessionArrivals } from "../session/arrivals.js"
 import { BackgroundResult } from "../session/background-result.js"
 import type { Session } from "../session.js"
 import type { Tool } from "../tool.js"
@@ -34,6 +35,7 @@ export const make = Effect.fnUntraced(function* (
   jobs: Job.Interface,
   synthetic: Session.Interface["synthetic"],
   scope: Scope.Scope,
+  arrivals?: SessionArrivals.Interface,
 ) {
   // A custom session runner can drain without installing the Location's tool services.
   const services = Option.all({
@@ -90,17 +92,14 @@ export const make = Effect.fnUntraced(function* (
             return body
           }),
         })
+        const waiting = jobs
+          .block({ id, sessionID })
+          .pipe(Effect.timeoutOption(options?.timeout === undefined ? BLOCK_TIMEOUT : Duration.millis(options.timeout)))
         const blocked = options?.background
           ? Option.none()
-          : yield* restore(
-              jobs
-                .block({ id, sessionID })
-                .pipe(
-                  Effect.timeoutOption(
-                    options?.timeout === undefined ? BLOCK_TIMEOUT : Duration.millis(options.timeout),
-                  ),
-                ),
-            ).pipe(Effect.onInterrupt(() => jobs.cancel(id)))
+          : yield* restore(arrivals ? arrivals.during(sessionID, "codemode", waiting) : waiting).pipe(
+              Effect.onInterrupt(() => jobs.cancel(id)),
+            )
         if (Option.isSome(blocked) && blocked.value?.type === "finished") return yield* Deferred.await(result)
         const job = yield* jobs.background(id)
         if (!job?.notificationID) return yield* Effect.interrupt
@@ -132,7 +131,10 @@ export const make = Effect.fnUntraced(function* (
           )
           yield* jobs.completeBackground(notificationID)
         }).pipe(Effect.interruptible, Effect.forkIn(scope))
-        const text = `Script ${id} is still running; its result will arrive in this session.`
+        const moved = Option.isSome(blocked) && blocked.value?.info.movedBy === "message"
+        const text = moved
+          ? `Script ${id} moved to the background. ${SessionArrivals.MOVED} The script goes on: don't start it again. Its result will reach you as a message when it ends.`
+          : `Script ${id} is still running; its result will arrive in this session.`
         return {
           content: [{ type: "text" as const, text }],
           output: { output: text, toolCalls: [], files: [] },

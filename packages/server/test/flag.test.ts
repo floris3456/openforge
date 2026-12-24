@@ -36,7 +36,7 @@ it.live("reports full_codemode on by default in dev builds", () =>
     expect(result.status).toBe(200)
     expect(result.body).toEqual({
       location: expect.objectContaining({ directory: result.project }),
-      data: { full_codemode: true, session_move: true },
+      data: { full_codemode: true, session_move: true, message_moves: false },
     })
   }),
 )
@@ -44,7 +44,7 @@ it.live("reports full_codemode on by default in dev builds", () =>
 it.live("reports full_codemode off by default in releases", () =>
   Effect.gen(function* () {
     const result = yield* request({ channel: "latest" })
-    expect(result.body.data).toEqual({ full_codemode: false, session_move: false })
+    expect(result.body.data).toEqual({ full_codemode: false, session_move: false, message_moves: false })
   }),
 )
 
@@ -73,6 +73,6 @@ it.live("lets OPENCODE_FLAGS override config", () =>
 it.live("only reports allowlisted flags", () =>
   Effect.gen(function* () {
     const result = yield* request({ channel: "dev", overrides: "all" })
-    expect(Object.keys(result.body.data)).toEqual(["full_codemode", "session_move"])
+    expect(Object.keys(result.body.data)).toEqual(["full_codemode", "session_move", "message_moves"])
   }),
 )

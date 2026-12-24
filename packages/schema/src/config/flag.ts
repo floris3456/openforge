@@ -35,16 +35,18 @@ export const registry = {
     "Build an SQLite full-text index of session titles and message text in the background, and enable the opencode.session.search and opencode.session.read tools. The index covers every session in the database and starts while any loaded location enables it; SQLite keeps it current from then on, also after this is turned off.",
   session_move:
     "Let `openforge session move <id> --to <service>` move a session to another openforge service, archiving the original here once that service holds it, with where it went.",
+  message_moves:
+    "Move the command or script a chat waits for to the background when a message for the chat arrives, so the agent reads it, and say of a waiting message which calls it waits for. Calls to subagents move without it. Off by default in every build; opt in with OPENCODE_FLAGS=message_moves or experimental.message_moves: true.",
   browser_stream_tunnel:
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
 /** Flags the server reports to clients at `GET /api/experimental/flag`, so they can adapt their UI. */
-export const ui: readonly Key[] = ["full_codemode", "session_move"]
+export const ui: readonly Key[] = ["full_codemode", "session_move", "message_moves"]
 
 // openforge: free models stay off unless a home names them (task: free models off by default).
-export const optInOnly: ReadonlySet<Key> = new Set(["todo", "free_models"])
+export const optInOnly: ReadonlySet<Key> = new Set(["todo", "free_models", "message_moves"])
 
 /** openforge: flags our release builds turn on by default too (remote machines, spec remote-machines). */
 export const onInReleases: ReadonlySet<Key> = new Set(["machines"])

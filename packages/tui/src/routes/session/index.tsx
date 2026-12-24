@@ -56,6 +56,7 @@ import {
   type ExecuteCall,
 } from "../../util/tool-display"
 import { DialogExecute } from "./dialog-execute"
+import { SessionArrival } from "@opencode/schema/session-arrival"
 import { RetryProvider } from "../../component/retry-provider"
 import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import { useClient } from "../../context/client"
@@ -146,7 +147,7 @@ import { SessionLocationMissing } from "./location-missing"
 import { isRecord } from "../../util/record"
 import { parseTodos } from "../../util/todo"
 import { createHistoryPrepend } from "./history"
-import { context, use, type PendingAction } from "./render-context"
+import { context, use, type PendingAction, type StayingCalls } from "./render-context"
 import { INLINE_TOOL_ICON_WIDTH, InlineToolRow, ReasoningPart, TextPart, ToolTag, toolDisplay } from "./message-parts"
 import { NoticeLine } from "./notice-view"
 import { defaultVerbosity, type GroupKind, type SessionEntry } from "./grouping/session"
@@ -258,6 +259,24 @@ export function Session(props: {
     data.session.pending.list(route.sessionID).flatMap((item) => (item.type === "user" ? [item] : [])),
   )
   const pendingDeliveries = createMemo(() => new Map(pendingUsers().map((item) => [item.id, item.delivery])))
+  // openforge (workspace spec `docs/specs/messages-reach-busy-agents.md`): the calls of the step under way that can't
+  // move to the background, which a waiting message waits for.
+  const stayingCalls = createMemo((): StayingCalls | undefined => {
+    if (pendingDeliveries().size === 0 || !data.location.flag("message_moves", location())) return
+    const latest = messages().findLast((message) => message.type === "assistant")
+    if (latest?.type !== "assistant" || latest.time.completed) return
+    const calls = latest.content.flatMap((part) =>
+      part.type === "tool" && SessionArrival.stays({ name: canonicalToolName(part.name), state: part.state })
+        ? [part]
+        : [],
+    )
+    if (calls.length === 0) return
+    return {
+      key: calls.map((call) => call.id).join(),
+      names: calls.map((call) => canonicalToolName(call.name)),
+      started: Math.max(...calls.map((call) => call.time.ran ?? call.time.created)),
+    }
+  })
   const queuedPrompts = createMemo(() =>
     pendingUsers().flatMap((item) =>
       item.delivery === "queue" ? [{ id: item.id, text: item.payload.text, payload: item.payload }] : [],
@@ -1785,6 +1804,7 @@ export function Session(props: {
         config,
         mutatePending,
         pendingDelivery: (inboxID) => pendingDeliveries().get(inboxID),
+        stayingCalls,
         find: {
           pattern: findActivePattern,
           current: findCurrent,
@@ -2822,6 +2842,12 @@ function UserMessage(props: { message: SessionMessageUser }) {
   const [hover, setHover] = createSignal(false)
   const color = createMemo(() => local.agent.color(data.session.get(ctx.sessionID)?.agent ?? "build"))
   const delivery = createMemo(() => ctx.pendingDelivery(props.message.id))
+  const staying = createMemo(() => (delivery() === "steer" ? ctx.stayingCalls() : undefined))
+  const busy = createDelayedPresence(
+    staying,
+    (calls) => Math.max(0, SessionArrival.GRACE - (Date.now() - Math.max(calls.started, props.message.time.created))),
+    (previous, next) => previous.key === next.key,
+  )
   const dialog = useDialog()
   const renderer = useRenderer()
 
@@ -2879,6 +2905,9 @@ function UserMessage(props: { message: SessionMessageUser }) {
             part={{ messageID: props.message.id, partID: "message", text: props.message.text }}
             fg={theme.text.base}
           />
+          <Show when={busy() ? staying() : undefined}>
+            {(calls) => <text fg={theme.text.muted}>{SessionArrival.busy(calls().names)}</text>}
+          </Show>
           <Show when={images().length}>
             <box paddingTop={1}>
               <ChatImages images={images()} />

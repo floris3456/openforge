@@ -28,6 +28,7 @@ import { JobTable } from "@opencode/core/job/sql"
 import { KV } from "@opencode/core/kv"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Session } from "@opencode/core/session"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
@@ -157,6 +158,7 @@ const subagentPluginSupervisor = makeLocationNode({
     Session.node,
     SessionPlaceInstructions.node,
     Job.node,
+    SessionArrivals.node,
     SubagentJob.node,
     MemoryTask.node,
     MemoryHeld.node,

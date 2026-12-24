@@ -32,6 +32,7 @@ import { ProjectTable } from "@opencode/core/project/sql"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionPlace } from "@opencode/core/session/place"
 import { SessionPlaceStore } from "@opencode/core/session/place-store"
 import { SessionEvent } from "@opencode/core/session/event"
@@ -311,6 +312,7 @@ const toolPlugins = makeLocationNode({
     Image.node,
     InstructionDiscovery.node,
     Job.node,
+    SessionArrivals.node,
     Location.node,
     Permission.node,
     PersistentPty.node,

@@ -80,6 +80,8 @@ export type Info = {
   error?: string
   metadata?: Record<string, unknown>
   notificationID?: SessionMessage.ID
+  /** openforge: a message for the chat that waited for it moved it to the background (`SessionArrivals`). */
+  movedBy?: "message"
 }
 
 type Active = {
@@ -166,6 +168,8 @@ export type BlockResult = { type: "finished"; info: Info } | { type: "background
 export type BackgroundAllInput = {
   sessionID: SessionSchema.ID
   type?: string
+  /** openforge: why, when it wasn't the person who asked for it. */
+  reason?: Info["movedBy"]
 }
 
 export interface Interface {
@@ -497,15 +501,21 @@ export const make = Effect.gen(function* () {
     )
   })
 
-  const markBackground = Effect.fnUntraced(function* (job: Active, overran = false) {
+  const markBackground = Effect.fnUntraced(function* (
+    job: Active,
+    { overran = false, reason }: { readonly overran?: boolean; readonly reason?: Info["movedBy"] } = {},
+  ) {
     const next = {
       ...job,
       ...(overran && job.recovery?.kind === "shell" ? { recovery: { ...job.recovery, overran: true as const } } : {}),
+      // openforge: its parent waited for this answer, so it gets it with or without a header.
+      ...(reason && job.recovery?.kind === "subagent" ? { recovery: { ...job.recovery, awaited: true as const } } : {}),
       isBackgrounded: true,
       blockingSessions: new Map<SessionSchema.ID, number>(),
       info: {
         ...job.info,
         ...(job.recovery ? { notificationID: job.info.notificationID ?? SessionMessage.ID.create() } : {}),
+        ...(reason ? { movedBy: reason } : {}),
       },
     }
     yield* persistBackground(next)
@@ -521,7 +531,7 @@ export const make = Effect.gen(function* () {
         // Recoverable work may finish before the caller backgrounds it.
         if (!job || (job.info.status !== "running" && !job.recovery)) return [{}, jobs]
         if (job.isBackgrounded) return [{ info: snapshot(job) }, jobs]
-        const next = yield* markBackground(job, options?.overran)
+        const next = yield* markBackground(job, { overran: options?.overran })
         moved = listed(next.info, next.recovery)
         return [{ info: snapshot(next), backgrounded: job.backgrounded }, new Map(jobs).set(id, next)]
       }),
@@ -545,7 +555,7 @@ export const make = Effect.gen(function* () {
           if (job.isBackgrounded) continue
           if (input.type !== undefined && job.info.type !== input.type) continue
           if (!job.blockingSessions.has(input.sessionID)) continue
-          const updated = yield* markBackground(job)
+          const updated = yield* markBackground(job, { reason: input.reason })
           results.push({ info: snapshot(updated), backgrounded: job.backgrounded })
           moved.push(listed(updated.info, updated.recovery))
           next.set(id, updated)

@@ -12,6 +12,7 @@ import { Agent } from "../../agent.js"
 import { Bus } from "../../bus.js"
 import { CodeModeTool } from "../../codemode/tool.js"
 import { SessionContinuity } from "../../continuity.js"
+import { SessionArrivals } from "../../session/arrivals.js"
 import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { Job } from "../../job.js"
@@ -192,9 +193,14 @@ const toolResult = (output: Output, timeout?: number) => {
 const wallTimeSeconds = (time: ShellSchema.Time, end: number) => Math.max(0, end - time.started) / 1_000
 
 // `file` names the output file as the chat does (`ShellResult.named`).
-const backgroundText = (info: ShellSchema.Info, file: string, timeout?: number) =>
+const backgroundText = (info: ShellSchema.Info, file: string, timeout?: number, message = false) =>
   [
     `Command moved to the background (shell ID: ${info.id}).`,
+    ...(message
+      ? [
+          `${SessionArrivals.MOVED} The command goes on: don't start it again. Its output and exit code will reach you as a message when it ends.`,
+        ]
+      : []),
     ...(info.pid === undefined
       ? []
       : [`PID: ${info.pid} (\`kill ${info.pid}\` stops it and every process it started)`]),
@@ -208,8 +214,14 @@ const backgroundText = (info: ShellSchema.Info, file: string, timeout?: number) 
   ].join("\n")
 
 // `machine` is the one the chat is on, if any.
-const backgroundResult = (info: ShellSchema.Info, machine: string | undefined, now: number, timeout?: number) => ({
-  output: backgroundText(info, ShellResult.named(info, machine), timeout),
+const backgroundResult = (
+  info: ShellSchema.Info,
+  machine: string | undefined,
+  now: number,
+  timeout?: number,
+  message = false,
+) => ({
+  output: backgroundText(info, ShellResult.named(info, machine), timeout, message),
   wallTimeSeconds: wallTimeSeconds(info.time, now),
   shellID: info.id,
   outputPath: ShellResult.file(info, machine),
@@ -419,6 +431,7 @@ export const Plugin = {
     const compatibleShell = shellSelect.resolve({ priority: "compat" })
     const permission = yield* Permission.Service
     const continuity = yield* SessionContinuity.Service
+    const arrivals = yield* SessionArrivals.Service
     const scope = yield* Scope.Scope
     const flags = yield* Flag.Service
     // openforge: `openforge cpp` reaches the service with these (workspace spec cpp-inspect-cli).
@@ -719,7 +732,10 @@ export const Plugin = {
                   // stopping: then the command and its job keep running, and the next service waits for it again.
                   const outcome = yield* restore(
                     Effect.raceFirst(
-                      blocked.pipe(Effect.map((result) => ({ type: "settled" as const, result }))),
+                      // A command inside a script is the script's to move.
+                      (context.codemode ? blocked : arrivals.during(context.sessionID, "shell", blocked)).pipe(
+                        Effect.map((result) => ({ type: "settled" as const, result })),
+                      ),
                       Deferred.await(stopped).pipe(Effect.as({ type: "cancelled" as const })),
                     ),
                   ).pipe(
@@ -736,7 +752,13 @@ export const Plugin = {
                     yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled)
                     if (elapsed !== undefined && watchable)
                       yield* warnRunaway(sessions, jobs, context.sessionID, info).pipe(Effect.forkIn(scope))
-                    return backgroundResult(info, location.machine, yield* Clock.currentTimeMillis, elapsed)
+                    return backgroundResult(
+                      info,
+                      location.machine,
+                      yield* Clock.currentTimeMillis,
+                      elapsed,
+                      elapsed === undefined && result.info.movedBy === "message",
+                    )
                   }
                   if (result?.info.status === "error")
                     return yield* Effect.fail(new Error(result.info.error ?? "Command failed"))

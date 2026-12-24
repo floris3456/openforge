@@ -35,6 +35,7 @@ import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionMessage } from "@opencode/core/session/message"
@@ -190,6 +191,7 @@ const supervisor = makeLocationNode({
     Permission.node,
     Session.node,
     Job.node,
+    SessionArrivals.node,
     SubagentJob.node,
     MemoryTask.node,
     MemoryHeld.node,
@@ -212,6 +214,7 @@ const it = testEffect(
       Database.node,
       Bus.node,
       Job.node,
+      SessionArrivals.node,
       Session.node,
       SessionExecution.node,
       LocationServiceMap.node,

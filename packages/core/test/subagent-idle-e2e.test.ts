@@ -486,6 +486,33 @@ describe("Code Mode session jobs", () => {
     )
   }
 
+  // openforge: 2.6.7 takes the tool away at the depth limit. A follow-up adds no level, so who has a subagent keeps it.
+  e2e.live("a chat at its depth limit keeps the subagent tool as long as it has subagents", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ config: { experimental: { subagent_depth: 0 } } })
+      const tools = Effect.fnUntraced(function* (sessionID: Session.ID) {
+        const before = (yield* h.llm.requests()).length
+        yield* h.sessions.prompt({ sessionID, text: "go on" })
+        yield* h.sessions.wait(sessionID)
+        const request = (yield* h.llm.requests())
+          .slice(before)
+          .find((request) => String(request.model.id) === toolIdentity.agent)
+        if (!request) return yield* Effect.die(new Error("the chat asked no model"))
+        return request.tools.map((tool) => tool.name)
+      })
+      const chat = yield* h.sessions.create({ location: h.location, agent: toolIdentity.agent })
+      // Without Code Mode every tool is in the request itself.
+      yield* h.sessions.setPermissions({
+        sessionID: chat.id,
+        permissions: [{ action: "execute", resource: "*", effect: "deny" }],
+      })
+      expect(yield* tools(chat.id)).toEqual(["shell"])
+
+      yield* h.sessions.create({ parentID: chat.id, agent: Agent.ID.make("reviewer") })
+      expect(yield* tools(chat.id)).toEqual(["shell", "subagent"])
+    }),
+  )
+
   e2e.effect("a slow script returns a receipt, then wakes its session with the result", () =>
     Effect.gen(function* () {
       const s = yield* launch(true)

@@ -30,6 +30,7 @@ import {
 } from "@opencode/protocol/errors"
 import { AbsolutePath } from "@opencode/core/schema"
 import { locationErrors } from "../location"
+import { SessionExport } from "../session-export"
 import {
   failedMessageDecode,
   failedSnapshot,
@@ -167,14 +168,14 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.export",
         Effect.fn(function* (ctx) {
-          return {
-            data: yield* transfer
-              .export({ sessionID: ctx.params.sessionID, sanitize: ctx.query.sanitize })
-              .pipe(
-                Effect.catchTag("Session.NotFoundError", missingSession),
-                Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
-              ),
-          }
+          const { sessionID } = ctx.params
+          const read = yield* transfer
+            .export({ sessionID, sanitize: ctx.query.sanitize, each: SessionExport.message })
+            .pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
+            )
+          return SessionExport.response(read)
         }),
       )
       .handle(

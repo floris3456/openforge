@@ -25,6 +25,8 @@ import skillContent from "./codemode-agents.md" with { type: "text" }
 
 /** The tool an agent() child with a schema returns its result through. Only those children see it. */
 export const OUTPUT_TOOL = CodeModeAgents.OUTPUT_TOOL
+/** How many of a child's answers are read at a time for its result. */
+const OUTPUT_PAGE = 20
 
 const DEFAULT_AGENT = "general"
 const LLM_ATTEMPTS = 3
@@ -113,20 +115,30 @@ export const Plugin = {
         return last
       })
 
-    const recordedOutput = (childID: SessionSchema.ID, output: CodeModeAgents.Output) =>
-      sessions.messages({ sessionID: childID, order: "desc", type: "assistant" }).pipe(
-        Effect.map((messages) => {
-          for (const message of messages) {
-            if (message.type !== "assistant") continue
-            for (const part of [...message.content].reverse()) {
-              if (part.type !== "tool" || part.name !== OUTPUT_TOOL || part.state.status !== "completed") continue
-              const checked = CodeModeAgents.check(output, part.state.input)
-              if (Result.isSuccess(checked)) return { value: checked.success }
-            }
+    // openforge: newest first and a page at a time, as it nearly always is in the last answer: a long chat read whole
+    // holds every other one (workspace task yznrr8cybvac).
+    const recordedOutput = Effect.fnUntraced(function* (childID: SessionSchema.ID, output: CodeModeAgents.Output) {
+      let before: SessionMessage.ID | undefined
+      while (true) {
+        const messages = yield* sessions.messages({
+          sessionID: childID,
+          order: "desc",
+          type: "assistant",
+          limit: OUTPUT_PAGE,
+          ...(before === undefined ? {} : { cursor: { id: before, direction: "next" as const } }),
+        })
+        for (const message of messages) {
+          if (message.type !== "assistant") continue
+          for (const part of [...message.content].reverse()) {
+            if (part.type !== "tool" || part.name !== OUTPUT_TOOL || part.state.status !== "completed") continue
+            const checked = CodeModeAgents.check(output, part.state.input)
+            if (Result.isSuccess(checked)) return { value: checked.success }
           }
-          return undefined
-        }),
-      )
+        }
+        if (messages.length < OUTPUT_PAGE) return undefined
+        before = messages.at(-1)!.id
+      }
+    })
 
     const agent = Effect.fn("CodeModeAgents.agent")(function* (
       input: CodeModeAgents.AgentInput,

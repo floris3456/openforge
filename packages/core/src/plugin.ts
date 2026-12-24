@@ -239,6 +239,7 @@ const layer = Layer.effect(
           // may await readiness, so never join them under the activation lock or readiness hold.
           Effect.ensuring(
             Scope.close(item.scope, Exit.void).pipe(
+              Effect.provideService(CleaningUp, true),
               Effect.catchCause((cause) =>
                 Effect.logWarning("failed to clean up disabled plugin", {
                   "plugin.id": item.plugin.id,
@@ -272,7 +273,7 @@ const layer = Layer.effect(
           pending.clear()
           ready.openUnsafe()
           active.clear()
-          yield* State.shutdown(Scope.close(scope, exit))
+          yield* State.shutdown(Scope.close(scope, exit)).pipe(Effect.provideService(CleaningUp, true))
         }),
       )
     yield* Effect.addFinalizer(close)
@@ -280,13 +281,21 @@ const layer = Layer.effect(
     return Service.of({
       activate,
       close,
-      awaitActivation: ready.await,
+      awaitActivation: ready.await.pipe(
+        Effect.andThen(CleaningUp),
+        // openforge: closing lets everyone go, so that a plugin's cleanup can't hang. Anyone else would read an empty
+        // registry: a turn failed without its agent and was lost, where an interrupted one resumes at the next start.
+        Effect.flatMap((cleaning) => (closed && !cleaning ? Effect.interrupt : Effect.void)),
+      ),
       hold,
       list,
       gui,
     })
   }),
 )
+
+/** openforge: set while a plugin's own finalizers run. */
+const CleaningUp = Context.Reference<boolean>("@opencode/Plugin/CleaningUp", { defaultValue: () => false })
 
 // `plugin` is the requested definition; `activation` is its last activation, which may have
 // failed or be an older fallback while the requested revision keeps failing setup.

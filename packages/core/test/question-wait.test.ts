@@ -27,6 +27,7 @@ import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
+import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Provider } from "@opencode/core/provider"
@@ -37,6 +38,7 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { SessionTable } from "@opencode/core/session/sql"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { MemoryHeld } from "@opencode/core/memory/held"
@@ -52,6 +54,7 @@ import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { record, transcript } from "./fixture/continuity"
 import { testEffect } from "./lib/effect"
+import { waitUntil } from "./lib/eventually"
 import { registerToolPlugin } from "./lib/tool"
 import { languageModel } from "../../ai/test/lib/model"
 
@@ -105,6 +108,48 @@ const plugins = makeLocationNode({
   ],
 })
 
+/** A folder whose plugins, and with them its agents and tools, never get ready: `waits` once a turn waits for them. */
+const unready = () => {
+  const waits = Deferred.makeUnsafe<void>()
+  const folder = { closing: Effect.void as Effect.Effect<void> }
+  const replacements: LayerNode.Replacements = [
+    PluginSupervisor.node.replace(
+      makeLocationNode({
+        name: "test/question-wait-unready",
+        layer: Layer.effectDiscard(
+          Effect.gen(function* () {
+            const plugins = yield* Plugin.Service
+            yield* plugins.hold()
+            // The folder's other services close after its plugins, and the turns are only interrupted after them all.
+            yield* Effect.addFinalizer(() => folder.closing)
+            yield* Effect.addFinalizer(plugins.close)
+          }),
+        ),
+        deps: [Plugin.node],
+      }),
+    ),
+    Plugin.node.replace(
+      Plugin.node.mapLayer((layer) =>
+        layer.pipe(
+          Layer.flatMap((context) => {
+            const plugins = Context.get(context, Plugin.Service)
+            const turn = Effect.currentSpan.pipe(
+              Effect.filterOrFail((span) => span.name === "SessionRunner.drain"),
+              Effect.andThen(Deferred.succeed(waits, undefined)),
+              Effect.ignore,
+            )
+            return Layer.succeed(Plugin.Service, {
+              ...plugins,
+              awaitActivation: Effect.andThen(turn, plugins.awaitActivation),
+            })
+          }),
+        ),
+      ),
+    ),
+  ]
+  return { waits, folder, replacements }
+}
+
 const fixedModel = SessionRunnerModel.node.replace(
   Layer.succeed(SessionRunnerModel.Service, {
     select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
@@ -142,7 +187,7 @@ const nodes = LayerNode.group([
 const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer(), tempGlobalLayer))
 
 /** Starts a service generation over the shared database; `stop` is the SIGTERM. */
-const start = (options: { readonly paused?: boolean } = {}) =>
+const start = (options: { readonly paused?: boolean; readonly replacements?: LayerNode.Replacements } = {}) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     const llm = yield* TestLLM.Test
@@ -158,6 +203,7 @@ const start = (options: { readonly paused?: boolean } = {}) =>
         PluginSupervisor.node.replace(plugins),
         offlineModels,
         fixedModel,
+        ...(options.replacements ?? []),
       ]),
       scope,
     )
@@ -552,6 +598,46 @@ describe("questions don't block", () => {
       const requests = yield* parentRequests(llm)
       expect(requests).toHaveLength(4)
       expect(requests[3]).toContain(quoted(ANSWERED))
+    }),
+  )
+
+  // The turn it goes on with waits for its folder's plugins then; let go as they closed, it found no agent and failed.
+  it.effect("a question survives a service that is stopped again before the folder's plugins were ready", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.toolCall("call_question", "question", question), TestLLM.text("thanks", "t1")])
+      const first = yield* start()
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "ask me" })
+      const asked = yield* first.events.waitFor(Form.Event.Created)
+      expect((yield* first.continuity.pause()).paused).toBe(true)
+      yield* first.stop
+
+      const { waits, folder, replacements } = unready()
+      const second = yield* start({ replacements })
+      folder.closing = waitUntil(Effect.map(second.sessions.active, (active) => !active.has(session.id))).pipe(
+        Effect.orDie,
+      )
+      yield* Deferred.await(waits)
+      yield* second.stop
+      // Kept for the next start: neither ended nor let go.
+      const { db } = yield* Database.Service
+      const kept = yield* db
+        .select({ outcome: SessionTable.idle_outcome, claimed: SessionTable.time_suspended })
+        .from(SessionTable)
+        .where(eq(SessionTable.id, session.id))
+        .get()
+      expect(kept).toEqual({ outcome: null, claimed: expect.any(Number) })
+
+      const third = yield* start()
+      const again = yield* third.events.waitFor(Form.Event.Created)
+      expect(again.data.form.id).toBe(asked.data.form.id)
+      const form = yield* third.form(session.location)
+      yield* form.reply({ id: again.data.form.id, answer: { q0: "Yes" } })
+      yield* succeededTimes(third, session.id, 1)
+      const requests = yield* parentRequests(llm)
+      expect(requests).toHaveLength(2)
+      expect(requests[1]).toContain(quoted('User has answered your questions: "Continue?"="Yes"'))
     }),
   )
 

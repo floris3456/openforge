@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { Deferred, Effect, Exit, Fiber, Schema } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { Command } from "@opencode/core/command"
 import { Plugin } from "@opencode/core/plugin"
@@ -294,7 +294,9 @@ it.live("settles readiness before shutdown joins a disabled plugin's finalizers"
     yield* Fiber.join(shutdown)
     expect(Exit.isSuccess(result)).toBe(true)
     const release = yield* plugins.hold()
-    yield* plugins.awaitActivation
+    // openforge: it settles for a caller from outside by interrupting it.
+    const after = yield* plugins.awaitActivation.pipe(Effect.exit)
+    expect(Exit.isFailure(after) && Cause.hasInterruptsOnly(after.cause)).toBe(true)
     let restarted = false
     yield* plugins.activate([
       { id: "after-close", revision: "1", effect: () => Effect.sync(() => void (restarted = true)) },

@@ -23,7 +23,8 @@ import { RemoteTunnel } from "./services/remote-tunnel"
 import { WebUi } from "./services/web-ui"
 import { databasePath } from "./database-path"
 import { ReleaseLayout } from "./upgrade/layout"
-import { UpgradeError } from "./upgrade/release"
+import { ReleaseMachineBuilds } from "./upgrade/machine-builds"
+import { Release, UpgradeError } from "./upgrade/release"
 import { ReleaseSwitch } from "./upgrade/switch"
 import { SwitchLock } from "./upgrade/switch-lock"
 import { AutoUpdateDriver } from "./upgrade/auto-update"
@@ -117,6 +118,18 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               ]
             })
           : undefined
+      const worker = selfCommand().length === 1 ? { file: selfCommand()[0], version: OPENCODE_VERSION } : undefined
+      const machines = worker
+        ? yield* Effect.gen(function* () {
+            const { MachineBuilds } = yield* Effect.promise(() => import("@opencode/server/machine-builds"))
+            const builds = yield* ReleaseMachineBuilds.make({
+              layout: ReleaseLayout.at(global.data),
+              base: Release.base(),
+              version: worker.version,
+            })
+            return [MachineBuilds.node.replace(MachineBuilds.configured(builds))]
+          })
+        : []
       const environmentPassword = yield* Env.password
       // Keep the lease credential out of the environment inherited by tools.
       if (options.mode === "stdio") {
@@ -187,9 +200,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           runner: { command: [...selfCommand(), "runner"] },
           sandbox: { command: selfCommand() },
           // A release binary is what a machine's worker runs; from source there is none to bring.
-          ...(selfCommand().length === 1
-            ? { machines: { worker: { file: selfCommand()[0], version: OPENCODE_VERSION } } }
-            : {}),
+          ...(worker ? { machines: { worker } } : {}),
         },
         registrationFile === undefined
           ? undefined
@@ -212,7 +223,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             },
         transform,
         () => remote.urls,
-        overrides,
+        [...(overrides ?? []), ...machines],
       )
       const server = yield* launch.pipe(
         Effect.catch((error) => {

@@ -3,8 +3,11 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
 import { Identity } from "@opencode/core/machine/identity"
+import { MachineBuilds } from "@opencode/core/machine/builds"
 import { MachineCommand } from "@opencode/core/machine/command"
+import { KV } from "@opencode/core/kv"
 import { Machines } from "@opencode/core/machine/machines"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import fs from "node:fs/promises"
@@ -46,8 +49,23 @@ const toggled = (up: string, root: string) => [
   ...standIn(root),
 ]
 
-const services = (directory: string, options: MachineCommand.Options) =>
-  AppNodeBuilder.build(LayerNode.group([Database.node, Machines.node, Identity.node, MachineCommand.node]), [
+/** The stand-in as a computer of another system: `uname` says so, and nothing else there differs. */
+const foreign = async (root: string, os: string, arch: string) => {
+  const bin = path.join(root, "bin")
+  await fs.mkdir(bin, { recursive: true })
+  await fs.writeFile(path.join(bin, "uname"), `#!/bin/sh\n[ "$1" = -m ] && echo ${arch} || echo ${os}\n`, {
+    mode: 0o755,
+  })
+  // Without a search program of its own, as a new computer.
+  for (const name of ["sh", "env", "cat", "mkdir", "wc", "tr", "rm", "chmod", "mv", "ps", "sleep", "printf"]) {
+    const file = Bun.which(name)
+    if (file) await fs.symlink(file, path.join(bin, name)).catch(() => undefined)
+  }
+  return ["env", `HOME=${path.join(root, "home")}`, `OPENFORGE_WORKER_DIR=${path.join(root, "sockets")}`, `PATH=${bin}`]
+}
+
+const services = (directory: string, options: MachineCommand.Options, replacements: LayerNode.Replacements = []) =>
+  AppNodeBuilder.build(LayerNode.group([Database.node, KV.node, Machines.node, Identity.node, MachineCommand.node]), [
     Global.node.replace(
       Global.layerWith({
         data: directory,
@@ -62,15 +80,23 @@ const services = (directory: string, options: MachineCommand.Options) =>
     ),
     Database.node.replace(Database.configured({ path: path.join(directory, "opencode.db") })),
     MachineCommand.node.replace(MachineCommand.configured(options)),
+    ...replacements,
   ])
 
-const setup = Effect.fnUntraced(function* (options?: Partial<MachineCommand.Options>) {
+const setup = Effect.fnUntraced(function* (
+  options?: Partial<MachineCommand.Options>,
+  replacements?: (tmp: string) => LayerNode.Replacements,
+) {
   const tmp = yield* tmpdirScoped()
   const root = path.join(tmp.path, "machine")
   yield* Effect.promise(() => fs.mkdir(path.join(root, "home"), { recursive: true }))
   const file = yield* Effect.promise(() => workerScript(tmp.path))
   const context = yield* Layer.build(
-    services(path.join(tmp.path, "service"), { worker: { file, version: "test-1" }, ...options }),
+    services(
+      path.join(tmp.path, "service"),
+      { worker: { file, version: "test-1" }, ...options },
+      replacements?.(tmp.path),
+    ),
   )
   yield* Effect.addFinalizer(() => TestMachine.stopDaemons(path.join(root, "sockets")))
   const machines = Context.get(context, Machines.Service)
@@ -464,6 +490,162 @@ describe("machine command", () => {
         yield* Effect.promise(() => fs.writeFile(up, ""))
         yield* Fiber.join(call)
         expect(machine.command.state(machine.id)).toMatchObject({ _tag: "Connected" })
+      }),
+    60_000,
+  )
+
+  // Workspace task 3qzcrk2j99w5: a machine had to run the service's own system.
+  it.live(
+    "brings a machine of another system the worker and the search program built for it",
+    () =>
+      Effect.gen(function* () {
+        const asked: string[] = []
+        const machine = yield* setup({}, (tmp) => [
+          MachineBuilds.node.replace(
+            MachineBuilds.configured({
+              get: (system) =>
+                Effect.promise(async () => {
+                  asked.push(`worker ${system.os} ${system.arch}`)
+                  const file = path.join(tmp, "for-the-mac")
+                  await fs.copyFile(path.join(tmp, "openforge-worker"), file)
+                  await fs.appendFile(file, "# for the mac\n")
+                  return file
+                }),
+            }),
+          ),
+          RipgrepBinary.node.replace(
+            Layer.succeed(
+              RipgrepBinary.Service,
+              RipgrepBinary.Service.of({
+                filepath: Effect.die("this system's own search program isn't the machine's"),
+                build: (system) =>
+                  Effect.promise(async () => {
+                    asked.push(`rg ${system.os} ${system.arch}`)
+                    const file = path.join(tmp, "rg-for-the-mac")
+                    await fs.writeFile(file, "#!/bin/sh\necho found it\n")
+                    return file
+                  }),
+              }),
+            ),
+          ),
+        ])
+        yield* machine.command.set(machine.id, yield* Effect.promise(() => foreign(machine.root, "Darwin", "arm64")))
+        expect(machine.command.answered(machine.id)).toBe(false)
+        const environment = (yield* machine.command.environment(machine.id))!
+        const run = (command: string, args: string[]) =>
+          environment.spawner.string(ChildProcess.make(command, args, { cwd: machine.home }))
+        expect(yield* run("sh", ["-c", "printf ran"])).toBe("ran")
+        expect(yield* run(yield* environment.rg!, [])).toBe("found it\n")
+        expect(asked).toEqual(["worker darwin arm64", "rg darwin arm64"])
+        const brought = path.join(machine.home, ".local", "share", "openforge-worker", "test-1", "openforge")
+        expect(yield* Effect.promise(() => fs.readFile(brought, "utf8"))).toEndWith("# for the mac\n")
+        expect(machine.command.answered(machine.id)).toBe(true)
+      }),
+    60_000,
+  )
+
+  it.live(
+    "says why a machine of another system gets no worker, and that it never answered",
+    () =>
+      Effect.gen(function* () {
+        let failure: MachineBuilds.Unavailable = {
+          reason: "no openforge release is built for that system",
+          never: true,
+        }
+        const machine = yield* setup({}, () => [
+          MachineBuilds.node.replace(
+            MachineBuilds.configured({ get: () => Effect.suspend(() => Effect.fail(failure)) }),
+          ),
+        ])
+        yield* machine.command.set(machine.id, yield* Effect.promise(() => foreign(machine.root, "FreeBSD", "amd64")))
+        const reason = () =>
+          machine.command.ready(machine.id).pipe(
+            Effect.flip,
+            Effect.map((error) => error.reason),
+          )
+        expect(yield* reason()).toBe(
+          "the machine runs FreeBSD amd64, and no openforge release is built for that system",
+        )
+        failure = { reason: "the build could not be fetched: HTTP 500", never: false, next: Date.UTC(2026, 11, 24, 7) }
+        expect(yield* reason()).toBe(
+          `the machine runs FreeBSD amd64, and the build could not be fetched: HTTP 500; tried again from ${MachineCommand.zoned(failure.next!)}`,
+        )
+        failure = { reason: "the build could not be fetched: HTTP 500", never: false }
+        expect(yield* reason()).toEndWith("HTTP 500; not tried again before openforge starts anew")
+        expect(machine.command.answered(machine.id)).toBe(false)
+      }),
+    60_000,
+  )
+
+  it.live(
+    "keeps that a machine has answered through a service restart and while it is down, until it is removed",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup()
+        const up = path.join(machine.root, "up")
+        yield* Effect.promise(() => fs.writeFile(up, ""))
+        yield* machine.command.set(machine.id, toggled(up, machine.root))
+        expect(machine.command.answered(machine.id)).toBe(false)
+        // Met without a call, as the service does when it starts.
+        yield* machine.command.meet
+        yield* until(() => machine.command.answered(machine.id))
+        yield* Effect.promise(() => fs.rm(up))
+        yield* machine.command.drop(machine.id)
+        yield* until(() => machine.command.state(machine.id)?._tag === "Reconnecting")
+        expect(machine.command.answered(machine.id)).toBe(true)
+
+        const again = yield* Layer.build(
+          services(path.join(machine.tmp.path, "service"), {
+            worker: { file: path.join(machine.tmp.path, "openforge-worker"), version: "test-1" },
+          }),
+        )
+        const next = Context.get(again, MachineCommand.Service)
+        expect(next.answered(machine.id)).toBe(true)
+        // Known to have worked: its link starts with its first use, as before.
+        yield* next.meet
+        expect(next.state(machine.id)).toBeUndefined()
+
+        yield* next.remove(machine.id)
+        yield* next.set(machine.id, toggled(up, machine.root))
+        expect(next.answered(machine.id)).toBe(false)
+      }),
+    60_000,
+  )
+
+  it.live(
+    "a machine from before this was kept counts as one that answered, until a try finds no worker can run there",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup({}, () => [])
+        const context = yield* Layer.build(
+          services(path.join(machine.tmp.path, "older"), {
+            worker: { file: path.join(machine.tmp.path, "openforge-worker"), version: "test-1" },
+          }),
+        )
+        const machines = Context.get(context, Machines.Service)
+        const kv = Context.get(context, KV.Service)
+        const older = Effect.fnUntraced(function* (name: string, argv: string[]) {
+          const id = yield* machines.add(name)
+          yield* kv.set(`machine.command:${id}`, { argv })
+          return id
+        })
+        const away = yield* older("away", [
+          "sh",
+          "-c",
+          'echo "ssh: connect to host away: Connection refused" >&2; exit 255',
+        ])
+        const other = yield* older("other", yield* Effect.promise(() => foreign(machine.root, "FreeBSD", "amd64")))
+        const restarted = yield* Layer.build(
+          services(path.join(machine.tmp.path, "older"), {
+            worker: { file: path.join(machine.tmp.path, "openforge-worker"), version: "test-1" },
+          }),
+        )
+        const command = Context.get(restarted, MachineCommand.Service)
+        expect([command.answered(away), command.answered(other)]).toEqual([true, true])
+        yield* command.meet
+        yield* until(() => !command.answered(other))
+        yield* until(() => command.state(away)?._tag === "Reconnecting")
+        expect(command.answered(away)).toBe(true)
       }),
     60_000,
   )

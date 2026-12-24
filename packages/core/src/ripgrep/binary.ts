@@ -60,6 +60,8 @@ export namespace RipgrepBinary {
      * computer of this system, where a distribution's build may miss its libraries (Linux's is linked statically).
      */
     readonly pinned?: Effect.Effect<string, Error>
+    /** openforge: the pinned release's build for another system (as Node names it), to bring to a computer of that system. */
+    readonly build?: (system: { readonly os: string; readonly arch: string }) => Effect.Effect<string, Error>
   }
 
   export class Service extends Context.Service<Service, Interface>()("@opencode/RipgrepBinary") {}
@@ -112,7 +114,7 @@ export namespace RipgrepBinary {
         const extracted = path.join(
           dir,
           `ripgrep-${VERSION}-${config.platform}`,
-          process.platform === "win32" ? "rg.exe" : "rg",
+          config.extension === "zip" ? "rg.exe" : "rg",
         )
         if (!(yield* fs.isFile(extracted))) throw new Error(`ripgrep archive did not contain executable: ${extracted}`)
 
@@ -120,12 +122,10 @@ export namespace RipgrepBinary {
         if (process.platform !== "win32") yield* fs.chmod(target, 0o755)
       }, Effect.scoped)
 
-      const pinned = yield* Effect.cached(
+      const fetched = (platformKey: keyof typeof PLATFORM, target: string) =>
         Effect.gen(function* () {
-          const target = path.join(global.bin, `rg${process.platform === "win32" ? ".exe" : ""}`)
           if (yield* fs.isFile(target).pipe(Effect.orDie)) return target
 
-          const platformKey = `${process.arch}-${process.platform}` as keyof typeof PLATFORM
           const config = PLATFORM[platformKey]
           if (!config) throw new Error(`unsupported platform for ripgrep: ${platformKey}`)
 
@@ -147,8 +147,14 @@ export namespace RipgrepBinary {
           yield* extract(archive, config, target)
           yield* fs.remove(archive, { force: true }).pipe(Effect.ignore)
           return target
-        }),
+        })
+      const pinned = yield* Effect.cached(
+        fetched(
+          `${process.arch}-${process.platform}` as keyof typeof PLATFORM,
+          path.join(global.bin, `rg${process.platform === "win32" ? ".exe" : ""}`),
+        ),
       )
+      const others = new Map<string, Effect.Effect<string, Error>>()
 
       return Service.of({
         filepath: yield* Effect.cached(
@@ -159,6 +165,19 @@ export namespace RipgrepBinary {
           }),
         ),
         pinned,
+        // Once per system: a failed download is not tried again on every link.
+        build: Effect.fnUntraced(function* (system) {
+          const key = `${system.arch}-${system.os}`
+          const known = others.get(key)
+          if (known) return yield* known
+          const made = yield* Effect.cached(
+            fetched(key as keyof typeof PLATFORM, path.join(global.bin, `rg-${key}`)).pipe(
+              Effect.catchDefect((cause) => Effect.fail(cause instanceof Error ? cause : new Error(String(cause)))),
+            ),
+          )
+          others.set(key, made)
+          return yield* made
+        }),
       })
     }),
   )

@@ -53,6 +53,59 @@ export function split(summary: string) {
   }
 }
 
+/** What each list stands under where a person reads it. */
+export const HEADINGS = { person: "Your earlier messages", others: "Earlier messages from others" }
+
+/** What a list's line opens with: `n.`, or `n. sender:`; for a gap `n–m:`. */
+export function label(entry: Entry) {
+  if (entry.type === "message") return entry.from ? `${entry.n}. ${entry.from}:` : `${entry.n}.`
+  return entry.from === entry.to ? `${entry.from}:` : `${entry.from}–${entry.to}:`
+}
+
+type Lists = Pick<NonNullable<ReturnType<typeof split>>, "person" | "others">
+
+/** The lists as plain lines, each under its heading; one with nothing in it is left out. */
+export function lines(lists: Lists) {
+  return sections(lists)
+    .map(({ heading, entries }) =>
+      [heading, ...entries.map((entry) => `${label(entry)} ${entry.type === "message" ? entry.text : GAP}`)].join("\n"),
+    )
+    .join("\n\n")
+}
+
+/**
+ * The summary with its lists as Markdown, for a client that draws it: each message shows as it was typed. As it came
+ * when it holds no whole list.
+ */
+export function markdown(summary: string) {
+  const lists = split(summary)
+  if (!lists) return summary
+  // Bullets, since a numbered list would count on over a gap; the dot is escaped so that `n.` opens none in the bullet.
+  const line = (entry: Entry) =>
+    entry.type === "message"
+      ? `- ${literal(label(entry)).replace(".", "\\.")} ${literal(entry.text)}`
+      : `- ${label(entry)} ${GAP}`
+  return [
+    lists.summary,
+    ...sections(lists).flatMap(({ heading, entries }) => [`**${heading}**`, entries.map(line).join("\n")]),
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+}
+
+const GAP = "see the summary"
+
+const sections = (lists: Lists) =>
+  [
+    { heading: HEADINGS.person, entries: lists.person },
+    { heading: HEADINGS.others, entries: lists.others },
+  ].filter((section) => section.entries.length > 0)
+
+/** `text` for Markdown that shows it as it is; a `_` inside a word marks nothing, and escaped would break a link. */
+function literal(text: string) {
+  return text.replace(/[\\`*[\]<&~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&")
+}
+
 /** The first or last whole list of `tag` from `after` on. Its opening tag starts a line: one inside a line is quoted. */
 function find(text: string, tag: typeof PERSON | typeof OTHERS, which: "first" | "last", after = 0) {
   const open = Array.from(text.matchAll(new RegExp(`^<${tag}>`, "gm")))

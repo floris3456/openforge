@@ -12,6 +12,7 @@ import type {
 import { ClientError } from "@opencode/client/promise"
 import { Event } from "@opencode/schema/event"
 import { SessionMessage } from "@opencode/schema/session-message"
+import { EarlierMessages } from "@opencode/util/earlier-messages"
 import { blockerStatus, pickBlockerView } from "./session-data"
 import { writeSessionOutput } from "./stream"
 import { createFragmentReconciler, fragmentRef, type FragmentReconciler } from "./stream-v2.fragment"
@@ -442,6 +443,13 @@ function compactionSummary(messageID: string, text: string, phase: "progress" | 
   }
 }
 
+/** openforge: CLIProxyPacer's lists after a summary, as plain lines below it; none without them. */
+function compactionEarlier(messageID: string, earlier: ReturnType<typeof EarlierMessages.split>): StreamCommit[] {
+  const text = earlier ? EarlierMessages.lines(earlier) : ""
+  if (!text) return []
+  return [{ kind: "system", source: "system", messageID, partID: "compaction:earlier", text, phase: "final" }]
+}
+
 function compactionError(messageID: string, text: string): StreamCommit {
   return {
     kind: "error",
@@ -838,12 +846,15 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       }
       const fragment = { messageID: message.id, partID: "compaction:summary" }
       const show = render || message.status === "running"
-      state.fragments.project(fragment, message.summary, show)
+      const earlier = message.status === "completed" ? EarlierMessages.split(message.summary) : undefined
+      const summary = earlier?.summary ?? message.summary
+      state.fragments.project(fragment, summary, show)
       if (!show) return
       write([
         compactionCommit(message.id),
-        ...(message.summary ? [compactionSummary(message.id, message.summary, "progress")] : []),
+        ...(summary ? [compactionSummary(message.id, summary, "progress")] : []),
         ...(message.status === "completed" ? [compactionSummary(message.id, "", "final")] : []),
+        ...compactionEarlier(message.id, earlier),
       ])
       return
     }
@@ -1136,12 +1147,15 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       if (!state.activeCompaction) return
       const messageID = state.activeCompaction
       state.activeCompaction = undefined
-      const update = state.fragments.end({ messageID, partID: "compaction:summary" }, event.data.text)
+      const earlier = EarlierMessages.split(event.data.text)
+      const summary = earlier?.summary ?? event.data.text
+      const update = state.fragments.end({ messageID, partID: "compaction:summary" }, summary)
       write([
-        ...(event.data.text.length > update.previous.length
-          ? [compactionSummary(messageID, event.data.text.slice(update.previous.length), "progress")]
+        ...(summary.length > update.previous.length
+          ? [compactionSummary(messageID, summary.slice(update.previous.length), "progress")]
           : []),
         compactionSummary(messageID, "", "final"),
+        ...compactionEarlier(messageID, earlier),
       ])
       return
     }

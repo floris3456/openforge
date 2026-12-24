@@ -41,6 +41,7 @@ import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { MemoryHeld } from "@opencode/core/memory/held"
 import { MemoryOrders } from "@opencode/core/memory/orders"
+import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { Tool } from "@opencode/core/tool"
@@ -90,6 +91,7 @@ const plugins = makeLocationNode({
     Form.node,
     Session.node,
     SessionOpenQuestions.node,
+    MemoryQuestionCheck.node,
     Job.node,
     SessionArrivals.node,
     SubagentJob.node,

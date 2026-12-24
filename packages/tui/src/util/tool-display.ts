@@ -207,3 +207,8 @@ export function withoutPlaceMark(text: string, place: string | undefined) {
   if (text === mark) return ""
   return text.startsWith(`${mark}\n`) ? text.slice(mark.length + 1) : text
 }
+
+/** openforge: a question's call whose question went back to its agent instead of to the person. */
+export function questionsReturned(count: number) {
+  return `${count === 1 ? "Question" : `${count} questions`} given back to the agent, nothing for you to answer`
+}

@@ -547,6 +547,7 @@ describe("PacerModels", () => {
             stepItems: false,
             reviewOwed: false,
             orderRulings: false,
+            questionCheck: false,
             inspect: false,
             identities: false,
             badges: false,
@@ -627,6 +628,11 @@ describe("PacerModels", () => {
           reviewItems: false,
           reviewOwed: true,
           orderRulings: true,
+        })
+        // A server that checks a question before it goes out says so (task jrgxfc1hcpgm).
+        expect((yield* told({ ...block, embedding: null, question_check: true }))?.pacer?.memory).toMatchObject({
+          orderRulings: false,
+          questionCheck: true,
         })
         // A server with the reads of other projects says so (workspace spec cpp-inspect-cli).
         expect((yield* told({ ...block, embedding: null, inspect: true }))?.pacer?.memory).toMatchObject({

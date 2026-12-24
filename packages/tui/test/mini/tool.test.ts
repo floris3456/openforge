@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { JsonValue } from "@opencode/client"
 import { normalizeTool, toolInlineInfo, toolOutputText, toolPath, toolScroll } from "../../src/mini/tool"
+import { entryBody } from "../../src/mini/entry.body"
 import { canonicalToolPart } from "./fixture/tool-part"
 
 describe("Mini tool presentation", () => {
@@ -129,6 +130,30 @@ describe("Mini tool presentation", () => {
     const move = { id: "t8n2k4m7q9xz", goal: "g4k2m8q1z7xa" }
     expect(toolInlineInfo(task(move)).title).toBe(`task ${JSON.stringify(move)}`)
     expect(toolScroll("start", frame(move))).toBe("⚙ task [id=t8n2k4m7q9xz, goal=g4k2m8q1z7xa]")
+  })
+
+  // A question given back to its agent never reached the person: nothing may read as one he left unanswered.
+  test("shows a question given back to its agent as that", () => {
+    const line = "Question given back to the agent, nothing for you to answer"
+    const input = { questions: [{ question: "May I land it?", header: "Land", options: [] }] }
+    const back = canonicalToolPart(
+      "question",
+      { status: "completed", input, metadata: { returned: true }, content: [{ type: "text", text: "It states." }] },
+      "call-question",
+    )
+    expect(toolInlineInfo(back)).toEqual({ icon: "→", title: line })
+    expect(
+      entryBody({
+        kind: "tool",
+        source: "tool",
+        text: "",
+        phase: "final",
+        tool: "question",
+        toolState: "completed",
+        partID: "call-question",
+        part: back,
+      }),
+    ).toMatchObject({ type: "text", content: `→ ${line}` })
   })
 
   test("renders the skill name from tool metadata with the input id as fallback", () => {

@@ -64,6 +64,7 @@ import { MemoryClient } from "../memory/client.js"
 import { MemoryHandIn } from "../memory/hand-in.js"
 import { MemoryHeld } from "../memory/held.js"
 import { MemoryOrders } from "../memory/orders.js"
+import { MemoryQuestionCheck } from "../memory/question-check.js"
 import { MemoryPlans } from "../memory/plans.js"
 import { MemoryTask } from "../memory/task.js"
 import { SubagentEnded } from "../session/subagent-ended.js"
@@ -220,6 +221,7 @@ const nodes = [
   MemoryHeld.node,
   MemoryOrders.node,
   MemoryPlans.node,
+  MemoryQuestionCheck.node,
   MemoryTask.node,
   Npm.node,
   PacerEndpoint.node,

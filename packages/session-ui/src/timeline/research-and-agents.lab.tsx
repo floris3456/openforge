@@ -196,8 +196,7 @@ function CodebaseExplorationLab() {
             agent: "build",
             model: LAB_MODEL,
             content: [tool("read", state.read), tool("glob", state.glob)],
-            time:
-              state.read && state.glob ? { created: LAB_TIME, completed: LAB_TIME + 300 } : { created: LAB_TIME },
+            time: state.read && state.glob ? { created: LAB_TIME, completed: LAB_TIME + 300 } : { created: LAB_TIME },
           } satisfies SessionMessageAssistant,
         ],
         status: { type: state.read && state.glob ? "idle" : "busy" },
@@ -250,20 +249,8 @@ const SearchResultsAndFiles = {
       title="Search results and opened files"
       description="Grouped file searches show their match counts and the filename that was inspected."
       document={labDocument([
-        labTool(
-          "tool_label_glob",
-          "glob",
-          "completed",
-          { path: ".", pattern: "**/*.ts" },
-          { metadata: { count: 1 } },
-        ),
-        labTool(
-          "tool_label_grep",
-          "grep",
-          "completed",
-          { path: ".", pattern: "value" },
-          { metadata: { matches: 12 } },
-        ),
+        labTool("tool_label_glob", "glob", "completed", { path: ".", pattern: "**/*.ts" }, { metadata: { count: 1 } }),
+        labTool("tool_label_grep", "grep", "completed", { path: ".", pattern: "value" }, { metadata: { matches: 12 } }),
         labTool("tool_label_read", "read", "completed", { path: "src/a.ts" }),
       ])}
     />
@@ -358,6 +345,7 @@ const CompleteAgentWorkflow = {
         ),
         labTool("tool_family_todo", "todowrite", "completed", { todos: [{ content: "Hidden", status: "pending" }] }),
         labTool("tool_family_question", "question", "completed", questions, { metadata: { answers: [["Yes"]] } }),
+        labTool("tool_family_question_returned", "question", "completed", questions, { metadata: { returned: true } }),
         labTool("tool_family_skill", "skill", "completed", { name: "stability" }),
         labTool("tool_family_custom", "custom_mcp_tool", "completed", { target: "timeline" }),
       ])}

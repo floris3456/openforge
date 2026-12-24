@@ -22,6 +22,7 @@ import {
   finiteNumber,
   taskCallLabel,
   primitiveInputSummary,
+  questionsReturned,
   toolDisplayContent,
   toolDisplayMetadata,
   webSearchProviderLabel,
@@ -80,6 +81,7 @@ type ToolMetadata = ToolDict & {
   provider?: unknown
   files?: PatchFile[]
   answers?: string[][]
+  returned?: boolean
   exit?: number
 }
 
@@ -497,7 +499,7 @@ function runQuestion(p: ToolProps): ToolInline {
   const total = list(p.frame.input.questions).length
   return {
     icon: "→",
-    title: `Asked ${total} question${total === 1 ? "" : "s"}`,
+    title: p.metadata.returned ? questionsReturned(total) : `Asked ${total} question${total === 1 ? "" : "s"}`,
   }
 }
 
@@ -654,7 +656,8 @@ function snapTodo(p: ToolProps): ToolSnapshot {
   }
 }
 
-function snapQuestion(p: ToolProps): ToolSnapshot {
+function snapQuestion(p: ToolProps): ToolSnapshot | undefined {
+  if (p.metadata.returned) return undefined
   const answers = list<unknown[]>(p.frame.meta.answers)
   const items = list<{ question?: string }>(p.frame.input.questions).map((item, i) => {
     const answer = list<string>(answers[i]).filter((entry) => typeof entry === "string")
@@ -848,6 +851,7 @@ function scrollQuestionStart(_: ToolProps): string {
 function scrollQuestionFinal(p: ToolProps): string {
   const q = p.input.questions ?? []
   const a = p.metadata.answers ?? []
+  if (p.metadata.returned) return `→ ${questionsReturned(q.length)}`
   const time = span(p.frame)
   if (q.length === 0) {
     if (!time) {

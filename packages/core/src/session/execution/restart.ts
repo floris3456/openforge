@@ -38,6 +38,7 @@ import { SessionSchema } from "../schema.js"
 import { SessionStore } from "../store.js"
 import { SessionInboxTable, SessionPartTable } from "../sql.js"
 import { ShellResult } from "../../shell/result.js"
+import { ShellRunner } from "../../shell/runner.js"
 import { Tool } from "../../tool.js"
 import { ToolOutput } from "../../tool-output.js"
 import { SubagentCompletion } from "../subagent-completion.js"
@@ -129,6 +130,7 @@ export const layer = (options?: Options) =>
       const instances = yield* Instance.Service
       const snapshots = yield* CodeModeSnapshots.Service
       const repl = yield* CodeModeRepl.Service
+      const runner = yield* ShellRunner.Service
       const continuity = yield* SessionContinuity.Service
       const db = (yield* Database.Service).db
       // Optional for embedders that build the sweep without the question tool's service.
@@ -757,6 +759,13 @@ export const layer = (options?: Options) =>
         )
       })
 
+      // The commands an earlier service left running are listed once its tool runners were reached.
+      const commandsOf = (shell: Shell.Interface, sessionID: SessionSchema.ID) =>
+        runner.runners.pipe(
+          Effect.andThen(shell.list()),
+          Effect.map((commands) => commands.filter((info) => info.metadata.sessionID === sessionID)),
+        )
+
       // Running commands a Code Mode script started record the execute call as `metadata.callID`. When that call will
       // not resume — its session is a dead worker, this boot refused its job, or its part is no longer running — nobody
       // waits on the command: stop it. A running part whose job may still resume keeps
@@ -779,10 +788,8 @@ export const layer = (options?: Options) =>
         if (!(yield* fullCodemode(input.sessionID))) return
         const shell = yield* shellOf(input.sessionID)
         if (!shell) return
-        const running = (yield* shell.list()).flatMap((info) =>
-          Schema.is(Schema.String)(info.metadata.callID) && info.metadata.sessionID === input.sessionID
-            ? [{ id: info.id, callID: info.metadata.callID }]
-            : [],
+        const running = (yield* commandsOf(shell, input.sessionID)).flatMap((info) =>
+          Schema.is(Schema.String)(info.metadata.callID) ? [{ id: info.id, callID: info.metadata.callID }] : [],
         )
         if (running.length === 0) return
         const parts = yield* db
@@ -869,7 +876,7 @@ export const layer = (options?: Options) =>
         const shell = yield* shellOf(sessionID)
         if (shell)
           yield* Effect.forEach(
-            (yield* shell.list()).filter((info) => info.metadata.sessionID === sessionID),
+            yield* commandsOf(shell, sessionID),
             (info) => shell.stop(info.id).pipe(Effect.ignore),
             { discard: true },
           )
@@ -1380,6 +1387,7 @@ export const node = makeGlobalNode({
     Instance.node,
     CodeModeRepl.node,
     CodeModeSnapshotFile.node,
+    ShellRunner.node,
     SessionContinuity.node,
     SessionOpenQuestions.node,
     PushSender.node,

@@ -1,7 +1,7 @@
 // A direct durable tool call across a graceful restart: server 1 saves the call's data and hands over mid-call, server 2
 // waits on the saved data in the background and tells the session how it ended.
 import { describe, expect } from "bun:test"
-import { readdir, stat } from "node:fs/promises"
+import { readdir, stat, writeFile } from "node:fs/promises"
 import path from "path"
 import { Context, Deferred, Effect, Exit, Layer, Option, Schema, Scope, Stream } from "effect"
 import type { ChildProcess } from "effect/process"
@@ -329,6 +329,13 @@ const create = (sessions: Session.Interface, project: string) =>
 
 type World = Effect.Success<ReturnType<typeof makeWorld>>
 
+// What the handoff endpoint does besides saving the scripts: a step goes by the signal, the terminals by the ticket.
+const handOff = (server: Context.Context<ServerHandoff.Service | PersistentPty.Service>) =>
+  Effect.gen(function* () {
+    Context.get(server, ServerHandoff.Service).begin()
+    expect(yield* Context.get(server, PersistentPty.Service).handoff()).not.toBeNull()
+  })
+
 // The first server of a handoff test, with a session and its Location's plugins active.
 const handoffServer = (world: World) =>
   Effect.gen(function* () {
@@ -414,7 +421,7 @@ describe("durable tool calls across a graceful restart", () => {
       expect(yield* assistants(sessions, session.id)).toMatchObject([{ completed: undefined }])
 
       // A graceful restart preserves the claim and leaves the cut-off message open for the next server.
-      expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+      yield* handOff(one)
       yield* Scope.close(first, Exit.void)
       expect(yield* assistants(sessions, session.id)).toMatchObject([{ completed: undefined }])
 
@@ -604,14 +611,16 @@ describe("durable tool calls across a graceful restart", () => {
       expect(yield* CodeModeTool.suspendAll.pipe(Effect.provide(one))).toBe(true)
       expect(yield* snapshotExists(cache, runID)).toBe(true)
       // The daemon ticket comes after the save pass, as in the endpoint.
-      expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+      yield* handOff(one)
       yield* Scope.close(first, Exit.void)
       // The saved script is the next server's, and the shell it shared a step with was not stopped by its save.
       expect(yield* snapshotExists(cache, runID)).toBe(true)
       const second = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(second, Exit.void))
       const two = yield* built.server(second)
-      expect(yield* Context.get(two, ShellRunner.Service).list(session.location)).toHaveLength(1)
+      const commands = Context.get(two, ShellRunner.Service)
+      yield* commands.runners
+      expect(yield* commands.list(session.location)).toHaveLength(1)
     }),
   )
 
@@ -678,7 +687,7 @@ describe("durable tool calls across a graceful restart", () => {
         // No session.tool.durable event was published, so the running part carries no saved data.
         expect(parts[0]?.state).not.toHaveProperty("data")
 
-        expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+        yield* handOff(one)
         yield* Scope.close(first, Exit.void)
         expect(tool.cancels).toEqual([{ token: "work-1" }])
 
@@ -731,7 +740,7 @@ describe("durable tool calls across a graceful restart", () => {
         expect(parts).toMatchObject([{ id: "call-execute", state: { status: "running" } }])
         expect(parts[0]?.state).not.toHaveProperty("data")
 
-        expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+        yield* handOff(one)
         yield* Scope.close(first, Exit.void)
         expect(yield* Deferred.isDone(aborted)).toBe(true)
       }),
@@ -763,7 +772,7 @@ describe("durable tool calls across a graceful restart", () => {
         // Without a Code Mode job the run never borrows its ID, and no data is saved for a restart to resume.
         expect(parts[0]?.state).not.toHaveProperty("data")
 
-        expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+        yield* handOff(one)
         yield* Scope.close(first, Exit.void)
 
         const second = yield* Scope.make()
@@ -934,7 +943,7 @@ describe("Code Mode scripts across a graceful restart", () => {
       for (const call of calls) expect(call.runID).toStartWith("cm_")
       // The handoff ticket is prepared before the suspend, so the interrupted step leaves the calls running for the
       // next server instead of settling them as failed.
-      expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+      yield* handOff(one)
       expect(
         yield* Effect.forEach(
           calls,
@@ -1351,7 +1360,7 @@ describe("Code Mode scripts across a graceful restart", () => {
     }),
   )
 
-  it.live("reports a running execute call interrupted when its snapshot is missing and no job row survives", () =>
+  it.live("ends a running execute call as interrupted when its snapshot is missing and no job row survives", () =>
     Effect.gen(function* () {
       const built = yield* world
       const gate = yield* Deferred.make<void>()
@@ -1361,30 +1370,25 @@ describe("Code Mode scripts across a graceful restart", () => {
       yield* store.remove(runID)
       yield* Context.get(app, SessionRestart.Service).resumeSuspendedSessions
 
-      yield* waitFor(() => Effect.map(codeModeNotices(sessions, session.id), (notices) => notices.length > 0))
-      const notices = yield* codeModeNotices(sessions, session.id)
-      expect(notices).toHaveLength(1)
-      // The notice ID is the run's own ascending ID, so it sorts with the session's messages and a later boot reuses it.
-      expect(notices[0]).toMatchObject({
-        id: `msg_${runID.slice("cm_".length)}`,
-        text: expect.stringContaining("Interrupted by server restart."),
-        metadata: { jobID: runID, state: "cancelled" },
-      })
-      // Nothing waits on the call again, so its part is settled instead of staying running.
-      expect((yield* toolParts(sessions, session.id)).filter((part) => part.state.status === "running")).toEqual([])
+      // openforge: the call says so itself, and its chat goes on and reads it, so no notice comes beside it.
+      yield* sessions.wait(session.id)
+      expect(yield* toolParts(sessions, session.id)).toMatchObject([
+        { id: "call-execute", state: { status: "error", error: { message: "Interrupted by server restart." } } },
+      ])
+      expect(yield* codeModeNotices(sessions, session.id)).toEqual([])
       expect(tool.waits).toHaveLength(1)
       expect(tool.starts).toEqual(["work-1"])
 
-      // A second restart finds no running part, so it neither resumes the call nor repeats the notice.
+      // A second restart finds no running part, so it neither resumes the call nor tells of it.
       const again = yield* bootNext(built, session, tool)
       yield* Context.get(again.app, SessionRestart.Service).resumeSuspendedSessions
       yield* again.sessions.wait(session.id)
-      expect(yield* codeModeNotices(again.sessions, session.id)).toHaveLength(1)
+      expect(yield* codeModeNotices(again.sessions, session.id)).toEqual([])
       expect(tool.waits).toHaveLength(1)
     }),
   )
 
-  it.live("discards a snapshot from another build and reports the script interrupted once", () =>
+  it.live("discards a snapshot from another build and ends its call as interrupted", () =>
     Effect.gen(function* () {
       const built = yield* world
       const gate = yield* Deferred.make<void>()
@@ -1393,20 +1397,17 @@ describe("Code Mode scripts across a graceful restart", () => {
       const { app, sessions } = yield* bootNext(built, session, tool, "2.0.0")
       yield* Context.get(app, SessionRestart.Service).resumeSuspendedSessions
 
-      yield* waitFor(() => Effect.map(codeModeNotices(sessions, session.id), (notices) => notices.length > 0))
-      const notices = yield* codeModeNotices(sessions, session.id)
-      expect(notices).toHaveLength(1)
-      expect(notices[0]).toMatchObject({
-        id: `msg_${runID.slice("cm_".length)}`,
-        text: expect.stringContaining("Interrupted by server restart."),
-        metadata: { jobID: runID, state: "cancelled" },
-      })
+      // openforge: the call says so itself, and its chat goes on and reads it, so no notice comes beside it.
+      yield* sessions.wait(session.id)
+      expect(yield* toolParts(sessions, session.id)).toMatchObject([
+        { id: "call-execute", state: { status: "error", error: { message: "Interrupted by server restart." } } },
+      ])
+      expect(yield* codeModeNotices(sessions, session.id)).toEqual([])
       // The build that saved it cannot resume it, so its snapshot is discarded through the cancel and the saved work
       // is never reconnected.
       expect(Option.isNone(yield* store.read(runID))).toBe(true)
       expect(tool.waits).toHaveLength(1)
       expect(tool.starts).toEqual(["work-1"])
-      expect((yield* toolParts(sessions, session.id)).filter((part) => part.state.status === "running")).toEqual([])
       expect(tool.cancels).toEqual([{ token: "work-1" }])
     }),
   )
@@ -1510,7 +1511,7 @@ describe("Code Mode scripts across a graceful restart", () => {
           return typeof data?.runID === "string" ? [data.runID] : []
         })[0]
         if (runID === undefined) return yield* Effect.die(new Error("execute saved no run ID"))
-        expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+        yield* handOff(one)
         expect(yield* suspendRun(store, runID)).toBe(true)
         yield* Scope.close(first, Exit.void)
 
@@ -1557,13 +1558,15 @@ describe("Code Mode scripts across a graceful restart", () => {
     30_000,
   )
 
-  // A kept agent() child is not dead: the shell call it had in flight is taken over as an ordinary suspended
-  // session's work before the resumed parent's wait reconnects to the child.
+  // openforge: a kept agent() child is not dead: the resumed parent's wait reconnects to it, and it goes on waiting for
+  // the shell command it had in flight, which its tool runner kept (upstream moves that call to the background).
   it.live(
     "resumes a kept agent() child with its shell call still in flight",
     () =>
       Effect.gen(function* () {
         const built = yield* world
+        const signal = path.join(built.project, "signal")
+        const command = `until [ -e "${signal}" ]; do sleep 0.05; done; echo shell-done`
         const childRelease = yield* Deferred.make<void>()
         const childResumed = yield* Deferred.make<void>()
         let parentTurns = 0
@@ -1573,7 +1576,7 @@ describe("Code Mode scripts across a graceful restart", () => {
         yield* built.llm.serve((request) => {
           if (isChild(request)) {
             childTurns += 1
-            if (childTurns === 1) return TestLLM.toolCall("call-child-shell", "shell", { command: "sleep 60" })
+            if (childTurns === 1) return TestLLM.toolCall("call-child-shell", "shell", { command })
             return Stream.fromEffect(Deferred.succeed(childResumed, undefined)).pipe(
               Stream.flatMap(() => Stream.fromEffect(Deferred.await(childRelease))),
               Stream.flatMap(() => Stream.fromIterable(TestLLM.text("child-done", "child-done"))),
@@ -1599,7 +1602,7 @@ describe("Code Mode scripts across a graceful restart", () => {
         // The child's shell command is running in the tool runner when the handoff starts.
         yield* waitFor(() =>
           Effect.map(Context.get(one, ShellRunner.Service).list(session.location), (commands) =>
-            commands.some((item) => item.command === "sleep 60"),
+            commands.some((item) => item.command === command),
           ),
         )
         const parentRun = (yield* toolParts(sessions, session.id)).flatMap((part) => {
@@ -1608,7 +1611,7 @@ describe("Code Mode scripts across a graceful restart", () => {
           return typeof data?.runID === "string" ? [data.runID] : []
         })[0]
         if (parentRun === undefined) return yield* Effect.die(new Error("execute saved no run ID"))
-        expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+        yield* handOff(one)
         expect(yield* suspendRun(store, parentRun)).toBe(true)
         yield* Scope.close(first, Exit.void)
 
@@ -1621,18 +1624,10 @@ describe("Code Mode scripts across a graceful restart", () => {
         yield* Context.get(two, SessionRestart.Service).resumeSuspendedSessions
 
         const [child] = (yield* resumed.list({ parentID: session.id })).data
-        // The child's running shell call settles as moved to the background before the parent's wait reconnects.
-        expect((yield* toolParts(resumed, child!.id)).find((part) => part.id === "call-child-shell")).toMatchObject({
-          id: "call-child-shell",
-          state: {
-            status: "completed",
-            content: [
-              { type: "text", text: expect.stringContaining("Command moved to the background") },
-              { type: "text", text: expect.any(String) },
-            ],
-            metadata: { status: "running" },
-          },
-        })
+        const shellCall = Effect.map(toolParts(resumed, child!.id), (parts) =>
+          parts.find((part) => part.id === "call-child-shell"),
+        )
+        expect(yield* shellCall).toMatchObject({ state: { status: "running" } })
         // The claim is still the child's: only the resumed wait may finish it and close the child.
         const claim = yield* built.db
           .select({ suspended: SessionTable.time_suspended })
@@ -1643,8 +1638,12 @@ describe("Code Mode scripts across a graceful restart", () => {
         expect(claim?.suspended).not.toBeNull()
         expect(CodeModeAgents.isClosedWorker(child!.id, child!.metadata)).toBe(false)
 
-        // The resumed script's wait has reconnected to the child, which is running its next turn.
+        // The resumed script's wait has reconnected to the child, whose next step reads the command's result.
+        yield* Effect.promise(() => writeFile(signal, ""))
         yield* Deferred.await(childResumed)
+        expect(yield* shellCall).toMatchObject({
+          state: { status: "completed", content: [{ type: "text", text: expect.stringContaining("shell-done") }] },
+        })
         yield* Deferred.succeed(childRelease, undefined)
         yield* waitFor(() => Effect.map(codeModeNotices(resumed, session.id), (notices) => notices.length > 0))
         yield* waitNoJobRow(built.db, parentRun)
@@ -1727,7 +1726,7 @@ describe("Code Mode scripts across a graceful restart", () => {
         )
         expect(childByRun.get(runA.runID)?.id).toBeDefined()
         expect(childByRun.get(runB.runID)?.id).toBeDefined()
-        expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+        yield* handOff(one)
         const [suspendedA, suspendedB] = yield* Effect.all(
           [suspendRun(store, runA.runID), suspendRun(store, runB.runID)],
           { concurrency: 2 },
@@ -1835,7 +1834,7 @@ describe("Code Mode scripts across a graceful restart", () => {
         const childRun = (yield* runs(child.id))[0]
         if (parentRun === undefined || childRun === undefined)
           return yield* Effect.die(new Error("execute saved no run ID"))
-        expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+        yield* handOff(one)
         expect(yield* suspendRun(store, childRun)).toBe(true)
         expect(yield* suspendRun(store, parentRun)).toBe(true)
         yield* Scope.close(first, Exit.void)

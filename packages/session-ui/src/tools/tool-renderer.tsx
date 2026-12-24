@@ -1850,9 +1850,7 @@ function ReadImage(props: { path: string; onContentRendered?: () => void }) {
     previewImages(root)
 
     if (!markdown?.readImage) return
-    const images = createMarkdownImages(markdown.readImage, undefined, (path) =>
-      i18n.t("ui.markdown.image.notShown", { path }),
-    )
+    const images = createMarkdownImages(markdown.readImage, undefined, (path) => i18n.t("ui.markdown.image.notShown", { path }))
     images.update(root)
     onCleanup(() => images.dispose())
   })

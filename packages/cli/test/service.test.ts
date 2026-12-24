@@ -408,6 +408,44 @@ it.effect("a managed service registration that is away for a moment doesn't stop
   }),
 )
 
+it.effect("a managed service takes its registration back from a process that ended with it aside", () =>
+  Effect.gen(function* () {
+    const service = yield* registered()
+    const written = yield* service.fileSystem.readFileString(service.file)
+    yield* service.fileSystem.rename(service.file, service.file + ".taken.ended")
+    for (const _ of Array.from({ length: 12 })) {
+      yield* TestClock.adjust("1 second")
+      yield* TestClock.withLive(Effect.sleep("10 millis"))
+    }
+    expect(yield* service.stopped).toBe(false)
+    expect(yield* service.fileSystem.readFileString(service.file)).toBe(written)
+    expect((yield* service.fileSystem.stat(service.file)).mode & 0o777).toBe(0o600)
+    expect(yield* service.fileSystem.exists(service.file + ".taken.ended")).toBe(false)
+    yield* service.fileSystem.remove(service.file)
+    yield* service.stops
+  }),
+)
+
+it.effect("a managed service that registers removes what is left aside of the one before it", () =>
+  Effect.gen(function* () {
+    const first = yield* registered()
+    yield* first.fileSystem.writeFileString(
+      first.file + ".left.ended",
+      yield* first.fileSystem.readFileString(first.file),
+    )
+    const { id } = JSON.parse(yield* first.fileSystem.readFileString(first.file))
+    yield* ServiceRegistration.register({
+      address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 4322),
+      password: "secret",
+      id: `${id}-next`,
+      file: first.file,
+      shutdown: Effect.void,
+    })
+    expect(yield* first.fileSystem.exists(first.file + ".left.ended")).toBe(false)
+    expect(JSON.parse(yield* first.fileSystem.readFileString(first.file)).id).toBe(`${id}-next`)
+  }),
+)
+
 // The next service registers at the very moment a client removes the registration of the one before it.
 test.each(["by the client that stopped it", "by itself as it ends"])(
   "a service keeps running and registered while its predecessor's registration is removed %s",

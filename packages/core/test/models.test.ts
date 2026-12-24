@@ -2104,6 +2104,25 @@ describe("ModelsDev Service", () => {
     }),
   )
 
+  it.effect("models alike in their variants, capabilities or prices have one object for them", () =>
+    Effect.gen(function* () {
+      const catalog = JSON.stringify({
+        acme: { ...fixture.acme, models: { one: sourceModel("one"), two: sourceModel("two") } },
+        other: { ...fixture.acme, id: "other", models: { three: sourceModel("three") } },
+      })
+      const { snapshots } = yield* ModelsDev.decodeSnapshotForCompile(catalog)
+      const read = yield* ModelsDev.decodeCompiledSnapshot(yield* Effect.promise(() => compileModelsSnapshot(catalog)))
+      expect(read).toEqual(JSON.parse(JSON.stringify(snapshots)))
+      const [one, ...rest] = read.flatMap((provider) => provider.models)
+      expect(rest.map((model) => String(model.id))).toEqual(["two", "three"])
+      for (const model of rest) {
+        expect(model.variants).toBe(one!.variants)
+        expect(model.capabilities).toBe(one!.capabilities)
+        expect(model.cost).toBe(one!.cost)
+      }
+    }),
+  )
+
   it.effect("refresh() ignores an empty catalog and skips If-None-Match without a digest", () =>
     Effect.gen(function* () {
       const cache = makeCache()

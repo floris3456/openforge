@@ -1042,20 +1042,39 @@ const applyDateCosts = (snapshots: readonly Snapshot[], overrides: readonly Date
   shared(priceDates(snapshots, overrides, today))
 
 /**
- * openforge: `speeds` lists what `models` does, and each speed beside it. Read back from JSON, every model it repeats is
- * an object of its own, a few megabytes for as long as the service runs; so the one from `models` stands in for it.
- * An ID two models have there says nothing about which one this is.
+ * openforge: read back from JSON, everything the catalog repeats is an object of its own, megabytes for as long as the
+ * service runs. So `speeds` takes the models it repeats from `models` (an ID two models have there says nothing about
+ * which one this is), and models alike in one of `ALIKE` have one object for it. A model is only ever changed in a copy
+ * of its own.
  */
-export const shared = (snapshots: readonly Snapshot[]): readonly Snapshot[] =>
-  snapshots.map((snapshot) => {
-    if (!snapshot.speeds) return snapshot
+export const shared = (snapshots: readonly Snapshot[]): readonly Snapshot[] => {
+  const known = new Map<string, unknown>()
+  const alike = (model: Model.Info) => {
+    const next: Record<string, unknown> = { ...model }
+    for (const key of ALIKE) {
+      const text = JSON.stringify(model[key])
+      if (!known.has(text)) known.set(text, model[key])
+      next[key] = known.get(text)
+    }
+    return next as Model.Info
+  }
+
+  return snapshots.map((snapshot) => {
+    const list = snapshot.models.map(alike)
+    if (!snapshot.speeds) return { ...snapshot, models: list }
     const models = new Map<Model.ID, Model.Info | undefined>()
-    for (const model of snapshot.models) models.set(model.id, models.has(model.id) ? undefined : model)
+    for (const model of list) models.set(model.id, models.has(model.id) ? undefined : model)
     return {
       ...snapshot,
-      speeds: snapshot.speeds.map((model) => (model.experimental?.speed ? model : (models.get(model.id) ?? model))),
+      models: list,
+      speeds: snapshot.speeds.map((model) =>
+        model.experimental?.speed ? alike(model) : (models.get(model.id) ?? alike(model)),
+      ),
     }
   })
+}
+
+const ALIKE = ["variants", "capabilities", "cost"] as const
 
 function priceDates(snapshots: readonly Snapshot[], overrides: readonly DateCost[], today: string) {
   if (overrides.length === 0) return snapshots

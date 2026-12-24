@@ -207,6 +207,7 @@ export const layer = (options?: Options) =>
             }),
           )
           .pipe(Effect.orDie)
+        SessionDoorbell.forget(db)
       })
 
       const restartMessage = (

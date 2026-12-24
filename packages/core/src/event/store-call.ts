@@ -30,9 +30,10 @@ export interface Runner {
   readonly available: Effect.Effect<boolean>
   /**
    * The event's sequence, once its transaction committed; undefined when the thread declined it or its transaction
-   * failed and was rolled back: nothing of it was written, and the caller runs it itself, as before.
+   * failed and was rolled back: nothing of it was written, and the caller runs it itself, as before. `sending` is asked
+   * as the event is sent (`StoredCommit.make`): false sends nothing.
    */
-  readonly run: (call: Call) => Effect.Effect<number | undefined>
+  readonly run: (call: Call, sending?: () => boolean) => Effect.Effect<number | undefined>
 }
 
 const key = Symbol.for("@openforge/EventCall")

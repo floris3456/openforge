@@ -2891,7 +2891,10 @@ function buildExecution(
       SessionRunner.Service,
       SessionRunner.Service.of({
         drain: (input) =>
-          drain(input).pipe(
+          // As the runner does, it tells what waited before it took any.
+          SessionInbox.pending(database.db, input.sessionID).pipe(
+            Effect.tap((items) => Effect.sync(() => input.entered?.(items))),
+            Effect.andThen(drain(input)),
             Effect.provideService(SessionInbox.Service, inbox),
             Effect.as(SessionRunner.DrainResult.Complete()),
           ),

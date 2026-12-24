@@ -217,6 +217,11 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
         request.wake ? { commit: SessionStoreCommits.ringing(db, request.sessionID) } : undefined,
       )
       .pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (request.wake) SessionDoorbell.note(db, request.sessionID, true)
+          }),
+        ),
         Effect.map((event) =>
           Info.make({
             id: request.id,
@@ -349,15 +354,17 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
   const steer = Effect.fn("SessionInbox.steer")((input: PendingRef) =>
     publishMutation(
       input,
-      bus.publish(
-        SessionEvent.InboxDeliveryChanged,
-        {
-          sessionID: input.sessionID,
-          inboxID: input.id,
-          delivery: "steer",
-        },
-        { commit: SessionStoreCommits.ringing(db, input.sessionID) },
-      ),
+      bus
+        .publish(
+          SessionEvent.InboxDeliveryChanged,
+          {
+            sessionID: input.sessionID,
+            inboxID: input.id,
+            delivery: "steer",
+          },
+          { commit: SessionStoreCommits.ringing(db, input.sessionID) },
+        )
+        .pipe(Effect.ensuring(Effect.sync(() => SessionDoorbell.note(db, input.sessionID, true)))),
     ),
   )
 
@@ -419,20 +426,16 @@ export const projectAdmitted = Effect.fn("SessionInbox.projectAdmitted")(functio
 ) {
   // Abort the publish transaction with NotFoundError (via defect channel, matching LifecycleConflict)
   // if the Session was removed concurrently, instead of dying on the session_inbox foreign-key constraint.
+  // openforge: one read for the session and a message under the item's ID.
   const session = yield* db
-    .select({ id: SessionTable.id })
+    .select({ id: SessionTable.id, message: SessionMessageTable.id })
     .from(SessionTable)
+    .leftJoin(SessionMessageTable, eq(SessionMessageTable.id, request.id))
     .where(eq(SessionTable.id, request.sessionID))
     .get()
     .pipe(Effect.orDie)
   if (session === undefined) return yield* Effect.die(new NotFoundError({ sessionID: request.sessionID }))
-  const message = yield* db
-    .select({ id: SessionMessageTable.id })
-    .from(SessionMessageTable)
-    .where(eq(SessionMessageTable.id, request.id))
-    .get()
-    .pipe(Effect.orDie)
-  if (message !== undefined) return yield* Effect.die(new LifecycleConflict({ id: request.id }))
+  if (session.message !== null) return yield* Effect.die(new LifecycleConflict({ id: request.id }))
   const payload =
     request.item.type === "user"
       ? encodeStoredUser(yield* SessionBlob.externalizePayload(db, request.item.payload))
@@ -841,7 +844,7 @@ export const promote = Effect.fn("SessionInbox.promote")(function* (
   return (yield* inbox.serialized(sessionID, deliverUnlocked(db, bus, sessionID, scope)))?.promoted
 })
 
-const pending = (db: DatabaseService, sessionID: SessionSchema.ID) =>
+export const pending = (db: DatabaseService, sessionID: SessionSchema.ID) =>
   db
     .select({
       id: SessionInboxTable.id,

@@ -127,8 +127,15 @@ const layer = Layer.effect(
       let entering = true
       // A control can take over a boundary after its step hook ran; the rerun isn't the first step again.
       let hooked = false
+      // openforge: silent notes alone never start a turn (`holdsSilent`).
+      const look = SessionInbox.pending(db, sessionID).pipe(
+        Effect.map((items) => {
+          input.entered?.(items)
+          return SessionInbox.plan(items, reach(at, entering, promotable), holdsSilent(at))
+        }),
+      )
       if (at._tag === "Fresh" && !at.forced) {
-        const pending = yield* SessionInbox.boundary(db, sessionID, reach(at, entering, promotable), holdsSilent(at))
+        const pending = yield* look
         if (pending._tag === "Empty" || pending._tag === "Parked") return DrainResult.Complete()
       }
       yield* plugins.awaitActivation
@@ -178,13 +185,7 @@ const layer = Layer.effect(
               const pending = yield* inbox.serialized(
                 sessionID,
                 Effect.gen(function* () {
-                  // openforge: silent notes alone never start a turn (`holdsSilent`).
-                  const next = yield* SessionInbox.boundary(
-                    db,
-                    sessionID,
-                    reach(at, entering, promotable),
-                    holdsSilent(at),
-                  )
+                  const next = yield* look
                   if (next._tag !== "Control") return next
                   const item = next.item
                   if (item.type === "compaction")

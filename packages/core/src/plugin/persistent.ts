@@ -72,6 +72,7 @@ export const PersistentPlugin = define({
         const agents = session.model ? [] : (yield* ctx.agent.list()).data
         const agent = session.agent === undefined ? agents[0] : agents.find((item) => item.id === session.agent)
         const active = yield* isPersistent(session.model ?? agent?.model)
+        if (!active && without.has(sessionID)) return
         const entries = yield* ctx.session.instructions.entry.list({ sessionID })
         const present = entries.some((entry) => entry.key === PERSISTENT_KEY)
         if (active) without.delete(sessionID)
@@ -122,7 +123,7 @@ export const PersistentPlugin = define({
           const last = yield* lastReminder(event.sessionID, 1)
           if (last?.budget)
             remind(["The previous reasoning budget and deadline no longer apply."], { clock: last.clock })
-          else without.add(event.sessionID)
+          else if (!entries.some((entry) => entry.key === PERSISTENT_KEY)) without.add(event.sessionID)
           return
         }
         // The newest reminder in the window since the last compaction is the session's newest one.

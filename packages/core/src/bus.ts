@@ -374,19 +374,22 @@ export function configured(options?: Options) {
                   remote && (yield* remote.available)
                     ? yield* Effect.gen(function* () {
                         const route = yield* prepareRoutes([event])
-                        const seq = yield* remote.run({
-                          type: versionedType(definition.type, durable.version),
-                          id: event.id,
-                          created: event.created ?? 0,
-                          ...(event.location ? { location: event.location } : {}),
-                          ...(event.metadata ? { metadata: event.metadata } : {}),
-                          data: Schema.encodeUnknownSync(definition.data)(event.data),
-                          aggregateID,
-                          persist,
-                          projectors: list.length,
-                          ...(steps ? { commit: steps } : {}),
-                          ...(checks ? { check: checks } : {}),
-                        })
+                        const seq = yield* remote.run(
+                          {
+                            type: versionedType(definition.type, durable.version),
+                            id: event.id,
+                            created: event.created ?? 0,
+                            ...(event.location ? { location: event.location } : {}),
+                            ...(event.metadata ? { metadata: event.metadata } : {}),
+                            data: Schema.encodeUnknownSync(definition.data)(event.data),
+                            aggregateID,
+                            persist,
+                            projectors: list.length,
+                            ...(steps ? { commit: steps } : {}),
+                            ...(checks ? { check: checks } : {}),
+                          },
+                          commit && StoredCommit.sendingOf(commit),
+                        )
                         if (seq === undefined) return undefined
                         const durableEvent = { ...event, durable: envelope(aggregateID, seq, durable.version) }
                         return { aggregateID, seq, event: durableEvent as Event.Payload, route }

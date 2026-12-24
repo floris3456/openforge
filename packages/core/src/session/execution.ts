@@ -159,19 +159,27 @@ export const layer = Layer.effect(
       if (continued)
         return { commit: StoredCommit.make([SessionStoreCommits.claim(sessionID)], () => store.claim(sessionID)) }
       return {
-        // openforge: no store-only step, which would run on another thread: only here is `live` read together with the
-        // doorbell, in the order of `interrupt`'s transaction.
-        commit: () =>
-          Effect.gen(function* () {
-            if (!live()) {
-              if (!force) return yield* Effect.fail(new Silenced())
-              yield* store.claim(sessionID)
-              return
-            }
-            const taken = yield* SessionDoorbell.claimAndTake(db, sessionID, Date.now())
-            if (!force && !taken) return yield* Effect.fail(new Silenced())
-            if (!taken) yield* store.claim(sessionID)
-          }),
+        commit: StoredCommit.make(
+          [SessionStoreCommits.claimAndTake(sessionID, Date.now(), force)],
+          () =>
+            Effect.gen(function* () {
+              if (!live()) {
+                if (!force) return yield* Effect.fail(new Silenced())
+                yield* store.claim(sessionID)
+                return
+              }
+              const taken = yield* SessionDoorbell.claimAndTake(db, sessionID, Date.now())
+              if (!force && !taken) return yield* Effect.fail(new Silenced())
+              if (!taken) yield* store.claim(sessionID)
+            }),
+          // openforge: on the store's thread `live` is read as the event is sent, in the order of `interrupt`'s
+          // transaction, and from there on the doorbell is quiet until something rings it.
+          () => {
+            if (!live()) return false
+            SessionDoorbell.note(db, sessionID, false)
+            return true
+          },
+        ),
       }
     }
     // Clears a ringing doorbell when the inbox has nothing for it to drain, in one transaction so an
@@ -245,6 +253,7 @@ export const layer = Layer.effect(
     const drain = Effect.fnUntraced(function* (
       sessionID: SessionSchema.ID,
       at: SessionRunner.Position,
+      entered: (items: ReadonlyArray<SessionInbox.Promotion>) => void,
     ): Effect.fn.Return<void, SessionRunner.RunError> {
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
@@ -259,6 +268,7 @@ export const layer = Layer.effect(
             sessionID,
             at,
             promotable: "input",
+            entered,
             interruption: () => interruption(sessionID),
             stopReason: (reason) => stop(sessionID, reason),
           }),
@@ -275,22 +285,34 @@ export const layer = Layer.effect(
       )
       return yield* SessionRunner.DrainResult.$match(result, {
         Complete: () => Effect.void,
-        Moved: (result) => drain(sessionID, result.at),
-        Reloaded: (result) => drain(sessionID, result.at),
+        Moved: (result) => drain(sessionID, result.at, entered),
+        Reloaded: (result) => drain(sessionID, result.at, entered),
       })
     })
     const coordinator = yield* SessionRunCoordinator.make<SessionSchema.ID, SessionRunner.RunError, InterruptReason>({
       doorbell: {
         ring: (sessionID) => SessionDoorbell.ring(db, sessionID),
-        peek: (sessionID) => SessionDoorbell.peek(db, sessionID),
+        // openforge: the store is asked only where this process doesn't know (`SessionDoorbell.note`).
+        peek: (sessionID) =>
+          Effect.suspend(() => {
+            const ringing = SessionDoorbell.noted(db, sessionID)
+            return ringing === undefined ? SessionDoorbell.peek(db, sessionID) : Effect.succeed(ringing)
+          }),
         // Serialized with `interrupt`'s transaction, so a stop either precedes the take (and the
         // doorbell is the stop's) or follows it (and the taken work belongs to the stopped intent).
         take: (sessionID, live) =>
-          db
-            .transaction(() =>
-              Effect.suspend(() => (live() ? SessionDoorbell.take(db, sessionID) : Effect.succeed(false))),
-            )
-            .pipe(Effect.orDie),
+          Effect.suspend(() =>
+            SessionDoorbell.noted(db, sessionID) === false
+              ? Effect.succeed(false)
+              : db
+                  .transaction(() =>
+                    Effect.suspend(() => (live() ? SessionDoorbell.take(db, sessionID) : Effect.succeed(false))),
+                  )
+                  .pipe(
+                    Effect.orDie,
+                    Effect.onError(() => Effect.sync(() => SessionDoorbell.note(db, sessionID, undefined))),
+                  ),
+          ),
       },
       started: (sessionID, force, live, continued) =>
         Effect.gen(function* () {
@@ -299,7 +321,11 @@ export const layer = Layer.effect(
           const before = yield* jobs.currentGeneration(sessionID)
           const event = yield* bus
             .publish(SessionEvent.Execution.Started, { sessionID }, claimOnCommit(sessionID, force, live, continued))
-            .pipe(Effect.catchTag("Silenced", () => Effect.succeed(undefined)))
+            .pipe(
+              Effect.catchTag("Silenced", () => Effect.succeed(undefined)),
+              // What a start took that wasn't written rings still.
+              Effect.onError(() => Effect.sync(() => SessionDoorbell.note(db, sessionID, undefined))),
+            )
           if (event === undefined) return "silenced" as const
           const bound = before?.running ? before : yield* jobs.currentGeneration(sessionID)
           subagentReport.started(sessionID, {
@@ -314,8 +340,8 @@ export const layer = Layer.effect(
             ? { _tag: "Continue", step: 1 }
             : { _tag: "Fresh", forced: force }
           const reach = SessionRunner.reach(at, true, "input")
-          const before = yield* SessionInbox.boundary(db, sessionID, reach, true)
-          const exit = yield* drain(sessionID, at).pipe(Effect.exit)
+          const entered: { items?: ReadonlyArray<SessionInbox.Promotion> } = {}
+          const exit = yield* drain(sessionID, at, (items) => void (entered.items ??= items)).pipe(Effect.exit)
           if (Exit.isFailure(exit) && !Cause.hasInterrupts(exit.cause)) {
             // A failed drain that consumed work can leave a control item or a queued prompt behind
             // with no ring of its own, so settlement would end the busy period and strand it. Ring
@@ -324,7 +350,9 @@ export const layer = Layer.effect(
             yield* db
               .transaction(() =>
                 Effect.gen(function* () {
-                  if (interruption(sessionID) !== undefined) return
+                  // openforge: a drain that failed before it looked at the inbox took nothing from it.
+                  if (entered.items === undefined || interruption(sessionID) !== undefined) return
+                  const before = SessionInbox.plan(entered.items, reach, true)
                   const after = yield* SessionInbox.boundary(db, sessionID, reach, true)
                   if (SessionInbox.head(before)?.id !== SessionInbox.head(after)?.id && SessionInbox.drainable(after))
                     yield* SessionDoorbell.ring(db, sessionID)

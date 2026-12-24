@@ -36,11 +36,34 @@ const pinned = { time_updated: sql`${SessionTable.time_updated}` }
 const ringing = (sessionID: SessionSchema.ID) =>
   and(eq(SessionTable.id, sessionID), sql`${SessionTable.doorbell} = 1`, isNull(SessionTable.revert))
 
+// openforge: what this process last did to a doorbell, by store: rang it (true) or left it quiet (false), so that a
+// turn asks the store only where it doesn't know. The store stays the truth: a doorbell known to ring is still taken
+// there, and one is known to be quiet only from the take itself. Whatever rings one says so once the ring may be in
+// the store, failed and interrupted ones too (`note`), before anyone is poked for it.
+const known = new WeakMap<DatabaseService, Map<SessionSchema.ID, boolean>>()
+
+/** Notes how the doorbell was left; undefined when that isn't known any more. */
+export const note = (db: DatabaseService, sessionID: SessionSchema.ID, ringing: boolean | undefined) => {
+  const doorbells = known.get(db) ?? new Map<SessionSchema.ID, boolean>()
+  known.set(db, doorbells)
+  if (ringing === undefined) doorbells.delete(sessionID)
+  else doorbells.set(sessionID, ringing)
+}
+
+/** How this process left the doorbell; undefined when only the store can tell. */
+export const noted = (db: DatabaseService, sessionID: SessionSchema.ID) => known.get(db)?.get(sessionID)
+
+/** Forgets every doorbell of a store, once something else wrote them there. */
+export const forget = (db: DatabaseService) => void known.delete(db)
+
 /**
  * Records work that needs a drain. A reverted Session may ring: the doorbell stays muted until
  * the revert clears (or is cleared itself when the revert commits).
  */
 export const ring = (db: DatabaseService, sessionID: SessionSchema.ID) =>
+  ringBody(db, sessionID).pipe(Effect.ensuring(Effect.sync(() => note(db, sessionID, true))))
+
+export const ringBody = (db: DatabaseService, sessionID: SessionSchema.ID) =>
   db
     .update(SessionTable)
     .set({ doorbell: true, ...pinned })
@@ -69,6 +92,8 @@ export const take = Effect.fnUntraced(function* (db: DatabaseService, sessionID:
     .returning({ id: SessionTable.id })
     .get()
     .pipe(Effect.orDie)
+  // Nothing taken may be a muted doorbell.
+  note(db, sessionID, taken === undefined ? undefined : false)
   return taken !== undefined
 })
 
@@ -89,11 +114,16 @@ export const claimAndTake = Effect.fnUntraced(function* (
     .returning({ id: SessionTable.id })
     .get()
     .pipe(Effect.orDie)
+  note(db, sessionID, taken === undefined ? undefined : false)
   return taken !== undefined
 })
 
 /** Silences the doorbell. */
 export const silence = (db: DatabaseService, sessionID: SessionSchema.ID) =>
+  // Not known to be quiet: the transaction it is part of may still roll back.
+  silenceBody(db, sessionID).pipe(Effect.ensuring(Effect.sync(() => note(db, sessionID, undefined))))
+
+export const silenceBody = (db: DatabaseService, sessionID: SessionSchema.ID) =>
   db
     .update(SessionTable)
     .set({ doorbell: false, ...pinned })

@@ -5,7 +5,7 @@ import type { Location } from "../../location.js"
 import type { AIError } from "@opencode/ai/effect"
 import { Context, Data, Effect } from "effect"
 import { SessionSchema } from "../schema.js"
-import type { Promotable, Reach } from "../inbox.js"
+import type { Promotable, Promotion, Reach } from "../inbox.js"
 import type { AgentNotFoundError, MessageDecodeError, StepFailedError } from "../error.js"
 import { SessionRunnerModel } from "./model.js"
 import type { Instructions } from "../../instructions/index.js"
@@ -61,6 +61,8 @@ export interface Interface {
     readonly at?: Position
     /** "steer" settles the active intent without promoting queued next-turn work. */
     readonly promotable?: Promotable
+    /** openforge: told what waits in the inbox each time the drain looks for work, before it takes any. */
+    readonly entered?: (items: ReadonlyArray<Promotion>) => void
     /** Why the execution is being interrupted, once it is: `"user"` when someone stopped it. */
     readonly interruption?: () => "user" | "shutdown" | undefined
     /** Records that the drain is about to stop itself deliberately, e.g. because the user declined a tool call. */

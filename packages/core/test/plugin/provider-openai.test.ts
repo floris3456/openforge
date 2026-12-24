@@ -548,6 +548,37 @@ describe("OpenAIPlugin", () => {
     }),
   )
 
+  it.effect("takes the Persistent instructions from a subagent that leaves the variant after a step", () =>
+    Effect.gen(function* () {
+      yield* addPlugin()
+      const hooks = yield* PluginHooks.Service
+      const bus = yield* Bus.Service
+      const sessions = yield* Session.Service
+      const location = yield* Location.Service
+      const entries = yield* InstructionEntry.Service
+      const astra = (variant: string) =>
+        Model.Ref.make({
+          providerID: Provider.ID.openai,
+          id: Model.ID.make("gpt-6.3-astra"),
+          variant: Model.VariantID.make(variant),
+        })
+      const parent = yield* sessions.create({ location })
+      const child = yield* sessions.create({ location, parentID: parent.id, model: astra("persistent") })
+      const keys = entries.list(child.id).pipe(Effect.map((items) => items.map((item) => item.key)))
+      yield* hooks.trigger("session", "prompt", {
+        sessionID: child.id,
+        messageID: SessionMessage.ID.create(),
+        prompt: { text: "start" },
+        delivery: "steer",
+      })
+      yield* hooks.trigger("session", "experimental.step", { sessionID: child.id, first: true, messages: [] })
+      expect(yield* keys).toEqual(["openai.persistent-mode"])
+      yield* bus.publish(SessionEvent.ModelSelected, { sessionID: child.id, model: astra("high") })
+      yield* drain
+      expect(yield* keys).toEqual([])
+    }),
+  )
+
   it.effect("follows the agent's model for Persistent mode when the session has none", () =>
     Effect.gen(function* () {
       yield* addPlugin()

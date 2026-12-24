@@ -277,13 +277,13 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       available: Effect.withFiber((fiber) =>
         Effect.succeed(!state.stopped && Option.isNone(Context.getOption(fiber.context, client.transactionService))),
       ),
-      run: (call) =>
+      run: (call, sending) =>
         Effect.suspend(() => {
           const slot: { sent?: Slot } = {}
           return permit
             .withPermit(
               Effect.sync(() => {
-                if (!state.stopped) slot.sent = send({ event: call })
+                if (!state.stopped && (sending?.() ?? true)) slot.sent = send({ event: call })
               }),
             )
             .pipe(

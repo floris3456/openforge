@@ -19,11 +19,13 @@ const only = <A extends object>(name: string, has: A): A =>
     },
   })
 
+// Named, as the module is loaded, by the nodes of services that nothing builds there.
+const node = undefined
+
 // A service is found by its key, so these name the same ones. The thread provides none of them but the first.
 export const CodeModeRepl = only("CodeModeRepl", {
   Service: Context.Service<Repl.Service, Repl.Interface>("@opencode/CodeModeRepl"),
-  // Named by the projectors' node, which nothing builds there.
-  node: undefined,
+  node,
 })
 export const Config = only("Config", {
   Service: Context.Service<Settings.Service, Settings.Interface>("@opencode/Config"),
@@ -38,4 +40,4 @@ const contains: typeof Files.contains = (parent, child, platform = path) => {
   const result = platform.relative(parent, child)
   return result === "" || (!platform.isAbsolute(result) && result !== ".." && !result.startsWith(`..${platform.sep}`))
 }
-export const FSUtil = only("FSUtil", { contains })
+export const FSUtil = only("FSUtil", { contains, node })

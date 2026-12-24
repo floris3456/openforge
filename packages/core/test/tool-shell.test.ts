@@ -71,7 +71,7 @@ import { ShellPersistent } from "@opencode/schema/shell-persistent"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { ToolOutput } from "@opencode/core/tool-output"
 import { CallID, Service, durable as durableExecute, durablePhases, node } from "@opencode/core/tool"
-import type { Context, Info, Interface, Metadata } from "@opencode/core/tool"
+import type { Content, Context, Info, Interface, Metadata } from "@opencode/core/tool"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
@@ -3170,11 +3170,11 @@ describe("ShellTool", () => {
     }
     const setting = (directory: string, command_path?: string[]) =>
       writeFileSync(path.join(directory, "opencode.json"), JSON.stringify(command_path ? { command_path } : {}))
-    const said = (result: { readonly content?: ReadonlyArray<Tool.Content> }) => {
+    const said = (result: { readonly content?: ReadonlyArray<Content> }) => {
       const part = result.content?.[0]
       return part?.type === "text" ? part.text : ""
     }
-    const agent = (registry: Tool.Interface, input: typeof ShellTool.Input.Type) =>
+    const agent = (registry: Interface, input: typeof ShellTool.Input.Type) =>
       executeTool(registry, call(input, `call-${crypto.randomUUID()}`)).pipe(Effect.map(said))
     const has = "command -v own-tool >/dev/null && own-tool || echo none"
 

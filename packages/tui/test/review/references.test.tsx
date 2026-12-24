@@ -390,6 +390,20 @@ describe("what a reference opens", () => {
     await drawnUntil(() => plain().includes("round-2-item-1.md"))
   })
 
+  test("an item far along the row stands in view among the small ones", async () => {
+    const { setup, fake, plain, drawnUntil } = await mounted(() => <text>BELOW</text>)
+    await using _ = setup
+    const many = Array.from({ length: 12 }, (_, at) => at + 1)
+    fake.review.reviews[AWAY]!.rounds[1] = round(2, many)
+    openReview(setup.dialog, { sessionID: CHAT, task: AWAY, round: 2, item: 9, linked: true })
+    await drawnUntil(() => plain().includes("round-2-item-9.md"))
+    const shown = many.filter((n) => new RegExp(`─${n}[✓✕–]?─`).test(plain()))
+    expect(shown).toContain(8)
+    expect(shown).toContain(9)
+    expect(shown).toContain(10)
+    expect(shown).not.toContain(1)
+  })
+
   test("a round that was decided says how, and takes no answer: CLIProxyPacer would keep it for the open one", async () => {
     const { setup, fake, plain, drawnUntil } = await mounted(() => <text>BELOW</text>)
     await using _ = setup

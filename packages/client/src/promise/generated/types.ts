@@ -3370,6 +3370,7 @@ export type ConfigEntry =
         warming?: boolean | { prompt?: string; interval?: "auto" | (string & {}); duration?: string }
         admission?: { socket: string; track?: string | null }
         command_limits?: { cpus?: string | null; priority?: "idle" | number | null; disk?: "low" | "idle" | null }
+        command_path?: Array<string>
         freeze_prompt?: boolean
         providers?: {
           [x: string]: {

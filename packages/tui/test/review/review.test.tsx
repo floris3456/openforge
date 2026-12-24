@@ -185,6 +185,38 @@ async function opened(input: Parameters<typeof screen>[0] = {}) {
 }
 
 describe("the review screen", () => {
+  // 0.0.167 ended there with "undefined is not an object (evaluating 'tile().item.file.width')".
+  test("a decision or a text can take the place of a picture among the small ones, on every step there and back", async () => {
+    const picture = { mime: "image/png", width: 1920, height: 1080 }
+    for (const order of ["picture picture text decision text text", "picture picture text text text decision"]) {
+      const made = await screen({ width: 127, height: 48 })
+      await using setup = made.setup
+      const { review: server } = made.fake
+      const text = (n: number) => {
+        const sha256 = String(n).repeat(64)
+        server.files[sha256] = new TextEncoder().encode("a line\n".repeat(60)) as Uint8Array<ArrayBuffer>
+        return { sha256, mime: "text/markdown", lines: 60 }
+      }
+      const [round] = review().rounds
+      const items = order.split(" ").map((kind, at) => {
+        if (kind === "decision") return { ...round!.items[1]!, n: at + 1 }
+        if (kind === "text") return { n: at + 1, kind, name: `text-${at + 1}.md`, file: text(at + 1) }
+        const [file, compare] = ["a", "b"].map((letter) => ({ ...picture, sha256: letter.repeat(64) }))
+        return { ...round!.items[0]!, n: at + 1, name: `view-${at + 1}.png`, file: file!, compare: compare! }
+      }) as PacerReview["rounds"][number]["items"]
+      server.reviews[TASK] = review({ rounds: [{ ...round!, items, notes: [] }] })
+      // Opened from the list and with every file there, as he does: only then did it end, and then each time.
+      await setup.frame((frame) => frame.includes("Review 2 waiting"))
+      openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+      await setup.frame((frame) => frame.includes("item 1 · 1 of 6"))
+      await setup.settle()
+      for (const [step, n] of [2, 3, 4, 5, 6, 5, 4, 3, 2, 1].entries()) {
+        setup.app.mockInput.pressArrow(step < 5 ? "right" : "left")
+        expect(await setup.frame((frame) => frame.includes(`item ${n} · ${n} of 6`))).toContain("Comment on")
+      }
+    }
+  })
+
   test("at 127 × 48 the dashboard's parts all show: header, panel, count, strip, comment and keys", async () => {
     const { setup } = await opened()
     await using _ = setup
@@ -225,7 +257,7 @@ describe("the review screen", () => {
     expect(label).toBeGreaterThan(words)
     // Who sent it, how many small pictures there are after those in view, and then the comment, none under another.
     const sent = rows.find((row) => row.includes("after.png  sent by"))!
-    expect(sent).toMatch(/sent by floris.s lead, 2 h ago\s+1 › Comment on picture 1/)
+    expect(sent).toMatch(/sent by floris.s lead, 2 h ago\s+1 ›\s{3,}Comment on picture 1/)
   })
 
   test("at 80 × 24, not zoomed, the picture fits wholly below the agent's words, cut to one line", async () => {
@@ -1017,22 +1049,60 @@ describe("whatever is in hand, an answer and a move do what they say", () => {
 // Workspace task 6txzfbw12bxg, his words of 24 Dec 2026: "a lot of wasted space at 1280 width [...] especially in the
 // bottom left where the item thumbnails are supposed to be".
 describe("the room of a round of pictures", () => {
-  const pictures = async (count: number, input: Parameters<typeof screen>[0] = {}) => {
+  const pictures = async (
+    count: number,
+    input: Parameters<typeof screen>[0] = {},
+    /** What an item has otherwise than a wide picture. */
+    other: (at: number) => Partial<PacerReview["rounds"][number]["items"][number]> = () => ({}),
+    /** The item it opens on. */
+    on = 1,
+  ) => {
     const made = await screen(input)
     const first = review().rounds[0]!
     made.fake.review.reviews[TASK] = review({
       rounds: [
         {
           ...first,
-          items: Array.from({ length: count }, (_, at) => ({ ...first.items[0]!, n: at + 1, name: `view-${at + 1}.png` })),
+          items: Array.from({ length: count }, (_, at) => ({
+            ...first.items[0]!,
+            n: at + 1,
+            name: `view-${at + 1}.png`,
+            ...other(at),
+          })),
         },
       ],
     })
     openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
-    const frame = await made.setup.frame((frame) => frame.includes("view-1.png  sent by") && frame.includes("make this bold"))
+    const frame = await made.setup.frame((frame) => frame.includes(`view-${on}.png  sent by`) && (on > 1 || frame.includes("make this bold")))
     return { ...made, frame }
   }
   const rowOf = (frame: string, words: string) => frame.split("\n").findIndex((row) => row.includes(words))
+  /** The places in view as they stand on the screen: each one's number, columns and rows, by its frame; the panel's end. */
+  const placesOf = (frame: string) => {
+    const rows = frame
+      .split("\n")
+      .map((row) => [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(row)].map((one) => one.segment[0]!).join(""))
+    const panel = rows.findIndex((row) => row.startsWith(" └"))
+    const places = rows.flatMap((row, top) =>
+      [...row.matchAll(/┌─(\d+)[^┐│]*┐/g)].map((found) => {
+        const left = found.index
+        const end = rows.findIndex((below, at) => at > top && below[left] === "└")
+        return { n: Number(found[1]), left, top, width: found[0].length, height: end - top + 1 }
+      }),
+    )
+    return { panel, places, frames: places.map(({ n: _, ...place }) => place) }
+  }
+  const SHAPES = [
+    {},
+    { file: { sha256: "a".repeat(64), mime: "image/png", width: 675, height: 900 } },
+    { file: { sha256: "a".repeat(64), mime: "image/png", width: 1080, height: 2340 }, compare: undefined },
+    { kind: "decision" as const, file: undefined, compare: undefined, question: "Which?", options: ["Large", "Small"] },
+    {},
+    { kind: "text" as const, file: { sha256: "c".repeat(64), mime: "text/markdown", lines: 3 }, compare: undefined },
+    // Its size isn't known.
+    { file: { sha256: "a".repeat(64), mime: "image/png" }, compare: undefined },
+    {},
+  ]
 
   test("the panel is as high as its pictures, and the small ones stand large from the left edge on", async () => {
     const { setup, frame, images } = await pictures(3)
@@ -1052,51 +1122,275 @@ describe("the room of a round of pictures", () => {
     expect(rows.find((row) => row.startsWith(" Comment on picture 1"))).toBeDefined()
   })
 
-  test("stepping through the items moves nothing", async () => {
-    const { setup, frame } = await pictures(12)
+  for (const [width, height, count] of [
+    [127, 48, 1],
+    [127, 48, 3],
+    [127, 48, 12],
+    [127, 48, 30],
+    [191, 48, 30],
+    [80, 24, 30],
+  ] as const)
+    test(`${count} items of every kind and shape at ${width} × ${height}: no step changes a place's size or where the row stands`, async () => {
+      const { setup, frame } = await pictures(count, { width, height }, (at) => SHAPES[at % SHAPES.length]!)
+      await using _ = setup
+      const start = placesOf(frame)
+      expect(start.places[0]).toMatchObject({ n: 1, left: 1 })
+      expect(new Set(start.places.map((one) => `${one.top} ${one.width}x${one.height}`)).size).toBe(1)
+      const parts = (frame: string) =>
+        ["answered · ", "Comment on "].map((words) => {
+          const row = rowOf(frame, words)
+          return [row, columnOf(frame.split("\n")[row]!, words)]
+        })
+      const at = parts(frame)
+      const fit = start.places.length
+      let first = 0
+      const items = [...Array.from({ length: count - 1 }, (_, n) => n + 1), ...Array.from({ length: count - 1 }, (_, n) => count - 2 - n)]
+      for (const [step, index] of items.entries()) {
+        const right = step < count - 1
+        setup.app.mockInput.pressArrow(right ? "right" : "left")
+        const shown = await setup.frame((frame) => frame.includes(`item ${index + 1} · ${index + 1} of ${count}`))
+        // The mark stands on the last place but one, or going back on the second, and the row moves by one.
+        const place = right ? (index === count - 1 ? fit - 1 : Math.max(0, fit - 2)) : index === 0 ? 0 : Math.min(1, fit - 2)
+        first = Math.max(0, Math.min(count - fit, right ? Math.max(first, index - place) : Math.min(first, index - place)))
+        const now = placesOf(shown)
+        expect({ step, index, panel: now.panel, frames: now.frames }).toEqual({ step, index, panel: start.panel, frames: start.frames })
+        expect(now.places.map((one) => one.n)).toEqual(start.places.map((_, at) => first + at + 1))
+        expect(parts(shown)).toEqual(at)
+      }
+    })
+
+  // 0.0.167 ended with "undefined is not an object (evaluating 'item.file.width')" on such a step.
+  test("where a picture stood a decision, a text or a picture of unknown size can stand after a step, and the screen lives", async () => {
+    const kinds = [0, 3, 1, 5, 4, 6, 0]
+    const { setup, fake } = await pictures(40, {}, (at) => SHAPES[kinds[at % kinds.length]!]!)
     await using _ = setup
-    const parts = (frame: string) =>
-      ["  sent by floris's lead", "0 answered · 12 to go", "Comment on picture", "Esc  back"].map((words) => {
-        const row = rowOf(frame, words)
-        return [row, words === "  sent by floris's lead" ? 0 : columnOf(frame.split("\n")[row]!, words)]
-      })
-    const at = parts(frame)
-    for (let n = 2; n <= 12; n++) {
+    fake.review.reviews[OTHER] = review({
+      task: { id: OTHER, title: "Spec for approval", state: "review" },
+      rounds: [{ ...review().rounds[0]!, items: [review().rounds[0]!.items[1]!], notes: [] }],
+    })
+    for (const n of [...Array.from({ length: 39 }, (_, at) => at + 2), ...Array.from({ length: 39 }, (_, at) => 39 - at)]) {
+      setup.app.mockInput.pressArrow(n > 1 && setup.app.captureCharFrame().includes(`item ${n - 1} · `) ? "right" : "left")
+      expect(await setup.frame((frame) => frame.includes(`item ${n} · ${n} of 40`))).toContain("Comment on")
+    }
+    // From a picture to a review of a decision alone, and back.
+    setup.app.mockInput.pressArrow("down")
+    await setup.frame((frame) => frame.includes("Spec for approval") && frame.includes("item 2 · 1 of 1"))
+    setup.app.mockInput.pressArrow("up")
+    await setup.frame((frame) => frame.includes("item 1 · 1 of 40") && frame.includes("Result · view-1.png"))
+  })
+
+  test("a click on the last place in view moves the row by one, on the first one back; a held key ends at the last item", async () => {
+    const { setup } = await pictures(12)
+    await using _ = setup
+    const numbers = (frame: string) => placesOf(frame).places.map((one) => one.n)
+    const click = async (n: number) => {
+      const one = placesOf(setup.app.captureCharFrame()).places.find((place) => place.n === n)!
+      await setup.app.mockMouse.click(one.left + 3, one.top + 2)
+      return numbers(await setup.frame((frame) => frame.includes(`item ${n} · ${n} of 12`)))
+    }
+    expect(await click(4)).toEqual([2, 3, 4, 5])
+    expect(await click(5)).toEqual([3, 4, 5, 6])
+    expect(await click(4)).toEqual([3, 4, 5, 6])
+    expect(await click(3)).toEqual([2, 3, 4, 5])
+    for (let n = 0; n < 30; n++) setup.app.mockInput.pressArrow("right")
+    const end = await setup.frame((frame) => frame.includes("item 12 · 12 of 12"))
+    expect(numbers(end)).toEqual([9, 10, 11, 12])
+    expect(end).toMatch(/‹ 8/)
+    expect(end).not.toMatch(/ \d+ ›/)
+  })
+
+  test("a round opens with its first unanswered item on the last place but one", async () => {
+    const { setup, frame } = await pictures(12, {}, (at) => (at < 6 ? { verdict: "pass" as const } : {}), 7)
+    await using _ = setup
+    expect(frame).toContain("item 7 · 7 of 12")
+    expect(placesOf(frame).places.map((one) => one.n)).toEqual([5, 6, 7, 8])
+  })
+
+  test("a step sends the pixels of no small picture that stays in view, and none comes in empty", async () => {
+    // Each of its own size, so that what is sent says whose it is.
+    const { setup, images } = await pictures(12)
+    await using _ = setup
+    const small = () => transmitted(images!.sent).filter((one) => one.keys.s === "280").length
+    // The four in view and the four after them.
+    await until(() => small() === 8, 5_000)
+    for (const [index, sent] of [[2, 8], [3, 8], [4, 9], [5, 10], [6, 11], [7, 12], [8, 12]] as const) {
       setup.app.mockInput.pressArrow("right")
-      expect(parts(await setup.frame((frame) => frame.includes(`item ${n} · ${n} of 12`)))).toEqual(at)
+      await setup.frame((frame) => frame.includes(`item ${index} · `))
+      await until(() => small() >= sent, 5_000)
+      await Bun.sleep(30)
+      expect([index, small()]).toEqual([index, sent])
     }
   })
 
-  test("more small pictures than fit: those before and after are counted, and the one on show stays in view", async () => {
-    const { setup, frame, fake } = await pictures(40)
+  test("items, notes and texts that come while he looks move nothing", async () => {
+    const { setup, fake, frame } = await pictures(3)
     await using _ = setup
-    expect(frame).toMatch(/ \d+ ›/)
-    for (let n = 2; n <= 40; n++) {
-      setup.app.mockInput.pressArrow("right")
-      expect(await setup.frame((frame) => frame.includes(`item ${n} · ${n} of 40`))).toMatch(new RegExp(`┌─${n}─+┐`))
-    }
-    expect(await setup.frame((frame) => /‹ \d+/.test(frame))).not.toMatch(/ \d+ ›/)
-    // One picture stands for all forty: its small and its large copy are read once, not once an item.
-    const file = `review/file/${review().rounds[0]!.items[0]!.file!.sha256}`
-    expect(fake.calls.filter((call) => call.path === file).length).toBe(2)
+    const before = placesOf(frame)
+    const round = fake.review.reviews[TASK]!.rounds[0]!
+    const tall = { file: { sha256: "a".repeat(64), mime: "image/png", width: 675, height: 900 } }
+    fake.review.reviews[TASK] = review({
+      rounds: [
+        {
+          ...round,
+          items: [
+            ...round.items,
+            ...Array.from({ length: 9 }, (_, at) => ({ ...round.items[0]!, n: at + 4, name: `view-${at + 4}.png`, ...tall })),
+          ],
+          notes: [...round.notes, { id: "n9", item: 1, pane: "item", text: "One more word on it. ".repeat(20), by: "Main" }],
+        },
+      ],
+    })
+    // An answer it has withdrawn makes the screen read the round again.
+    fake.review.withdrawn = NOW
+    setup.app.mockInput.pressKey("d")
+    const after = await setup.frame((frame) => frame.includes("of 12"))
+    expect(placesOf(after)).toMatchObject({ panel: before.panel, frames: before.frames })
+    // An item withdrawn, and new versions of the others in another shape.
+    const now = fake.review.reviews[TASK]!.rounds[0]!
+    fake.review.reviews[TASK] = review({
+      rounds: [{ ...now, items: now.items.filter((one) => one.n !== 2).map((one) => ({ ...one, ...tall, name: `new-${one.n}.png` })) }],
+    })
+    fake.review.withdrawn = NOW + 1
+    setup.app.mockInput.pressKey("d")
+    const fewer = await setup.frame((frame) => frame.includes("of 11") && frame.includes("new-"))
+    expect(placesOf(fewer)).toMatchObject({ panel: before.panel, frames: before.frames })
   })
 
-  test("a far higher item has a height of its own; two pictures side by side start on one row under the longer words", async () => {
+  const LONG = `${"The warning light now reads at a glance, and nothing else is lit. ".repeat(7)}Look at the needle last.`
+
+  test("a comment longer than its lines opens over the picture with W or a click and closes again, and nothing moves", async () => {
+    const { setup, images, frame } = await pictures(3, {}, (at) =>
+      at === 2 ? { comment: "Short." } : { ...SHAPES[at]!, comment: LONG, compareComment: "Before." },
+    )
+    await using _ = setup
+    const still = placesOf(frame)
+    expect(frame).toMatch(/↓ \d+ more lines/)
+    expect(frame).toContain(" W  whole text")
+    const short = (frame: string) => /↓ \d+ more lines/.test(frame) && !frame.includes("the needle last")
+    const whole = (frame: string) => frame.includes("the needle last") && !frame.includes("more lines")
+    for (const n of [1, 2]) {
+      const large = await setup.frame((frame) => frame.includes(`item ${n} · `) && short(frame))
+      expect(placesOf(large)).toEqual(still)
+      await setup.settle()
+      const sent = transmitted(images!.sent).length
+      setup.app.mockInput.pressKey("w")
+      const opened = await setup.frame((frame) => whole(frame) && frame.includes(" W  short text"))
+      expect(placesOf(opened)).toEqual(still)
+      // Its ground is as wide as the pane: no strip of the picture shows beside a line of it.
+      for (let row = 4; row <= rowOf(opened, "the needle last"); row++)
+        expect(opened.split("\n")[row]!.slice(2, 63)).not.toMatch(/\u{10EEEE}/u)
+      setup.app.mockInput.pressKey("w")
+      const row = rowOf(await setup.frame(short), "more lines")
+      await setup.app.mockMouse.click(4, row)
+      await setup.frame(whole)
+      // A click on the opened words closes them too, and begins no note on the picture under them.
+      await setup.app.mockMouse.click(4, row)
+      expect(await setup.frame(short)).not.toContain("a point back")
+      // Esc closes the words, not the review.
+      setup.app.mockInput.pressKey("w")
+      await setup.frame(whole)
+      setup.app.mockInput.pressEscape()
+      await setup.frame(short)
+      // T hides them opened too, and shows them again short.
+      setup.app.mockInput.pressKey("w")
+      await setup.frame(whole)
+      setup.app.mockInput.pressKey("t")
+      expect(await setup.frame((frame) => !frame.includes("The warning light"))).not.toContain(" W ")
+      setup.app.mockInput.pressKey("t")
+      await setup.frame(short)
+      await setup.settle()
+      // The words are over the picture: opening them sends none of it again. T gives it their rows, and takes them back.
+      expect(transmitted(images!.sent).length - sent).toBeLessThanOrEqual(4)
+      setup.app.mockInput.pressKey("w")
+      await setup.frame(whole)
+      setup.app.mockInput.pressArrow("right")
+    }
+    // A step closed them, and an item whose words all show has no W.
+    const last = await setup.frame((frame) => frame.includes("item 3 · ") && frame.includes("Short."))
+    expect(last).not.toContain(" W ")
+    setup.app.mockInput.pressKey("w")
+    setup.app.mockInput.pressArrow("left")
+    await setup.frame((frame) => frame.includes("item 2 · ") && short(frame))
+  })
+
+  test("in the smallest window opened words scroll to their end by Space and the wheel", async () => {
+    const { setup, frame } = await pictures(3, { width: 80, height: 24 }, () => ({ comment: LONG.repeat(3) }))
+    await using _ = setup
+    const still = placesOf(frame)
+    expect(frame).toMatch(/The warning light .*…  ↓ \d+ more lines/)
+    setup.app.mockInput.pressKey("w")
+    const opened = await setup.frame((frame) => frame.includes("short text"))
+    expect(opened).toMatch(/↓ \d+ more lines/)
+    for (let page = 0; page < 6; page++) setup.app.mockInput.pressKey(" ")
+    const end = await setup.frame((frame) => /↑ \d+ lines above/.test(frame))
+    expect(end).toContain("needle last")
+    expect(placesOf(end)).toEqual(still)
+    await setup.app.mockMouse.scroll(6, 6, "up")
+    const up = await setup.frame((frame) => /↓ \d+ more lines?/.test(frame))
+    // The wheel over the words moves them, not the picture.
+    expect(up).not.toContain("zoom 1.")
+  })
+
+  test("the words of a text open the same way; a decision's scroll above its options, which stay in sight", async () => {
+    const options = ["The tyre in section", "The car from above", "The wheel alone", "None of them"]
+    const other = [{}, SHAPES[5]!, { ...SHAPES[3]!, options }]
+    const { setup, fake } = await pictures(3, { width: 80, height: 24 }, (at) => ({ ...other[at]!, comment: LONG }))
+    await using _ = setup
+    const more = (n: number) => (frame: string) => frame.includes(`item ${n} · `) && /↓ \d+ more lines?/.test(frame)
+    setup.app.mockInput.pressArrow("right")
+    const text = await setup.frame(more(2))
+    setup.app.mockInput.pressKey("w")
+    const opened = await setup.frame((frame) => frame.includes("short text") && frame.includes("needle last"))
+    expect(placesOf(opened)).toEqual(placesOf(text))
+    setup.app.mockInput.pressKey("w")
+    await setup.frame((frame) => frame.includes("whole text"))
+    setup.app.mockInput.pressArrow("right")
+    const start = await setup.frame(more(3))
+    expect(start).toContain(" W  more text")
+    const optionRows = (frame: string) => options.map((option) => rowOf(frame, option))
+    expect(optionRows(start).every((row) => row > 0 && row < placesOf(start).panel)).toBe(true)
+    // By W, by Space and by the wheel; the options stay where they are.
+    for (const [on, back] of [
+      [() => setup.app.mockInput.pressKey("w"), () => setup.app.mockInput.pressKey("w")],
+      [() => setup.app.mockInput.pressKey(" "), () => setup.app.mockMouse.scroll(8, 6, "up")],
+    ] as const) {
+      let frame = start
+      for (let page = 0; page < 9 && !frame.includes("needle last"); page++) {
+        const before = frame
+        await on()
+        frame = await setup.frame((frame) => frame !== before && frame.includes("item 3 · "))
+        expect(optionRows(frame)).toEqual(optionRows(start))
+      }
+      expect(frame).toMatch(/↑ \d+ lines? above/)
+      await back()
+      await setup.frame(more(3))
+      for (let row = 0; row < 12; row++) await setup.app.mockMouse.scroll(8, 6, "up")
+      await setup.frame((frame) => more(3)(frame) && frame.includes("The warning light now reads"))
+    }
+    // An option is still taken by a click on it.
+    await setup.app.mockMouse.click(8, optionRows(start)[1]!)
+    await until(() => writes(fake).some(([, path]) => path.endsWith("/items/3")), 5_000)
+    expect(writes(fake).at(-1)?.[2]).toMatchObject({ verdict: "pass", choice: 2 })
+  })
+
+  test("a decision whose words all show offers no more of them", async () => {
+    const comment = "The warning light now reads at a glance, and nothing else is lit on the whole of the dashboard. ".repeat(3)
+    const { setup } = await pictures(2, { width: 80, height: 24 }, (at) => (at ? { ...SHAPES[3]!, comment } : {}))
+    await using _ = setup
+    setup.app.mockInput.pressArrow("right")
+    const frame = await setup.frame((frame) => frame.includes("○ 1. Large") && frame.includes(" items"))
+    expect(frame).not.toMatch(/more (lines?|text)|whole text| Space /)
+  })
+
+  test("two pictures side by side start on one row under the longer words", async () => {
     const made = await screen()
     await using _ = made.setup
     const first = review().rounds[0]!
-    const [wide] = first.items
-    const items = [
-      { ...wide!, comment: "The counter sits top right, white on the card's blue, and reads from a metre away." },
-      // A phone's page.
-      { ...wide!, n: 2, file: { ...wide!.file!, width: 1080, height: 2340 } },
-    ]
+    const wide = first.items[0]!
+    const items = [{ ...wide, comment: "The counter sits top right, white on the card's blue, and reads from a metre away." }]
     made.fake.review.reviews[TASK] = review({ rounds: [{ ...first, items, notes: [] }] })
     openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
-    const frame = await made.setup.frame((frame) => frame.includes("reads from a metre") && frame.includes("Compared with"))
-    const end = (frame: string) => frame.split("\n").findIndex((row) => row.startsWith(" └"))
-    const usual = end(frame)
-    expect(usual).toBeLessThan(30)
+    await made.setup.frame((frame) => frame.includes("reads from a metre") && frame.includes("Compared with"))
     // Two lines of words on the left, one on the right.
     const large = () => transmitted(made.images!.sent).filter((one) => one.keys.s === "610")
     await until(() => large().length >= 2, 5_000)
@@ -1105,43 +1399,43 @@ describe("the room of a round of pictures", () => {
       expect(shown(3 * 21 - 1)).toBe(false)
       expect(shown(3 * 21)).toBe(true)
     }
-    made.setup.app.mockInput.pressArrow("right")
-    expect(end(await made.setup.frame((frame) => frame.includes("item 2 · 2 of 2")))).toBe(39)
-    made.setup.app.mockInput.pressArrow("left")
-    expect(end(await made.setup.frame((frame) => frame.includes("item 1 · 1 of 2")))).toBe(usual)
   })
 
-  test("the panel is as high as a text's lines too, once they are read; the small pictures' numbers can be read", async () => {
+  test("the small pictures' numbers can be read", async () => {
     const { setup } = await opened()
     await using _ = setup
-    const frame = await setup.frame((frame) => frame.split("\n").findIndex((row) => row.startsWith(" └")) === 25)
-    expect(frame).toContain("Compared with · before.png")
     const spans = setup.app.captureSpans().lines.flatMap((line) => line.spans)
     const number = (n: string) => spans.find((span) => span.text.replaceAll(/[┌┐─]/g, "").trim() === n)?.fg.toInts()
     expect(number("2")).toEqual(colorOf(setup.app, "to go")!)
     expect(number("1")).toEqual(colorOf(setup.app, "Result · after.png")!)
   })
 
-  test("F and a zoom give the panel every row, and the words typed in a comment survive the move of its box", async () => {
-    const { setup, frame } = await pictures(3)
+  test("F gives the panel every row, also without a comparison; a zoom moves nothing, and typed words stay", async () => {
+    const { setup, frame } = await pictures(3, {}, (at) => (at === 1 ? { compare: undefined } : {}))
     await using _ = setup
-    const end = (frame: string) => frame.split("\n").findIndex((row) => row.startsWith(" └"))
-    const small = end(frame)
+    const small = placesOf(frame)
     setup.app.mockInput.pressKey("+")
-    await setup.frame((frame) => frame.includes("zoom 1.3×") && end(frame) > small + 10)
+    expect(placesOf(await setup.frame((frame) => frame.includes("zoom 1.3×")))).toEqual(small)
     setup.app.mockInput.pressKey("0")
-    await setup.frame((frame) => end(frame) === small)
     setup.app.mockInput.pressKey("c")
     await until(() => setup.app.renderer.currentFocusedEditor !== null, 5_000)
     await setup.app.mockInput.typeText("too ")
     await setup.app.mockMouse.scroll(...cell(20, 10), "up")
-    await setup.frame((frame) => end(frame) > small + 10 && frame.includes("too "))
     await setup.app.mockInput.typeText("dark")
-    await setup.frame((frame) => frame.includes("too dark"))
+    expect(placesOf(await setup.frame((frame) => frame.includes("too dark")))).toEqual(small)
     setup.app.mockInput.pressEscape()
     setup.app.mockInput.pressKey("0")
     setup.app.mockInput.pressKey("f")
-    await setup.frame((frame) => !frame.includes("Compared with") && end(frame) > small + 10)
+    const large = placesOf(await setup.frame((frame) => !frame.includes("Compared with") && placesOf(frame).panel === 39))
+    // It stays so from item to item, until F goes on or Esc.
+    setup.app.mockInput.pressArrow("right")
+    expect(placesOf(await setup.frame((frame) => frame.includes("item 2 · ")))).toEqual(large)
+    setup.app.mockInput.pressKey("f")
+    await setup.frame((frame) => placesOf(frame).panel === small.panel)
+    setup.app.mockInput.pressKey("f")
+    await setup.frame((frame) => placesOf(frame).panel === 39)
+    setup.app.mockInput.pressEscape()
+    expect(placesOf(await setup.frame((frame) => placesOf(frame).panel === small.panel))).toEqual(small)
   })
 
   test("a refusal longer than its line in a low bar takes the comment's title row, whole, until the next move", async () => {

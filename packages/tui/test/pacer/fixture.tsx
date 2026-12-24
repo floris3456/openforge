@@ -289,6 +289,8 @@ export function pacerFake(input: { delay?: number } = {}) {
       reviews: {} as Record<string, PacerReview>,
       files: {} as Record<string, Uint8Array<ArrayBuffer>>,
       refuse: undefined as string | undefined,
+      /** Set, each write answers that the round had been ended since, which makes the screen read it again. */
+      withdrawn: undefined as number | undefined,
     },
     /** Requests, prompts, settings and updates answer 503, as when the pacer is not on. */
     unavailable: false,
@@ -375,7 +377,10 @@ export function pacerFake(input: { delay?: number } = {}) {
         }
         if (fake.review.refuse)
           return json({ _tag: "InvalidRequestError", message: fake.review.refuse, kind: "review" }, { status: 400 })
-        return json({ data: parts[5] === "verdict" ? { state: "done", moved: true } : {} })
+        const { withdrawn } = fake.review
+        return json({
+          data: parts[5] === "verdict" ? { state: "done", moved: true } : withdrawn === undefined ? {} : { withdrawn },
+        })
       }
     }
     if (parts[0] === "review" && parts[1] === "file") {

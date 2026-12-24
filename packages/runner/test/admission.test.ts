@@ -72,6 +72,7 @@ describe("admission", () => {
           project: "proj-a",
           lock: "auto",
           place: "later",
+          say: true,
         },
       },
       { op: "place", job: 7, pid: result.pid },
@@ -191,6 +192,29 @@ describe("admission", () => {
     const result = await admitted(host.path, host.runner.directory, socket, "echo started; sleep 30")
     expect(result.output).toBe("started\n[stopped by admission (exit 74): it passed its memory cap]\n")
     expect(result.exit).toMatchObject({ status: "exited", code: 74 })
+  })
+
+  test("a line the service says stands in a running command's output, and the command goes on to its own end", async () => {
+    await using host = await served(patient)
+    const socket = path.join(host.path, "admission.sock")
+    const said = path.join(host.path, "said")
+    await using _fake = await service(socket, {
+      onAsk: (asked) => asked.reply(start(9)),
+      onPlace: (_pid, asked) => {
+        void until(() => fs.existsSync(said), "the command's first half").then(() =>
+          asked.reply({ op: "say", job: 9, why: "a process of it was ended" }),
+        )
+        return true
+      },
+    })
+    const result = await admitted(
+      host.path,
+      host.runner.directory,
+      socket,
+      `printf half; touch ${said}; while ! grep -q 'was ended' ${host.path}/*.out ${host.path}/*/*.out 2>/dev/null; do sleep 0.05; done; echo on; exit 3`,
+    )
+    expect(result.output).toBe("half\n[admission: a process of it was ended]\non\n")
+    expect(result.exit).toMatchObject({ status: "exited", code: 3 })
   })
 
   test("without a service the command runs as without admission, and the runner warns once", async () => {

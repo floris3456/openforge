@@ -14,7 +14,7 @@ import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
-import { linesFrom, reviewLayouts } from "./layout"
+import { BESIDE_WIDTH, reviewLayout, rowFrom } from "./layout"
 import {
   cellPoint,
   dragBox,
@@ -39,7 +39,7 @@ import { openReview } from "./open"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
 import { ago, Comment, Count, cut, Header, KeysLine, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
 import { useReview } from "./store"
-import { textLines, wordsSize, type Words } from "./words"
+import { decisionView, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed
 // on 2026-12-19): the person's review of a task's round over the whole window, in the theme's colours, laid out and
@@ -117,6 +117,10 @@ export function DialogReview(props: {
   const task = () => target().task
   const part = () => target().parts?.[target().at ?? 0]
   const [review, setReview] = createSignal<PacerReview>()
+  /** Whether what shows is what CPP says now, not what was read ahead. */
+  const [current, setCurrent] = createSignal(false)
+  /** Whether the picture on show has gone to the terminal: the small ones out of view go only after it. */
+  const [drawn, setDrawn] = createSignal(false)
   const [failed, setFailed] = createSignal<string>()
   const [index, setIndex] = createSignal(0)
   const [answers, setAnswers] = createStore<Record<number, Answer>>({})
@@ -139,6 +143,9 @@ export function DialogReview(props: {
   const [menu, setMenu] = createSignal<{ id: string; pane: Pane; at: Point }>()
   const [hovered, setHovered] = createSignal<string>()
   const [texts, setTexts] = createSignal(true)
+  // The words longer than their few lines, all of them shown (W), and how many lines down.
+  const [opened, setOpened] = createSignal(false)
+  const [down, setDown] = createSignal(0)
   const [agents, setAgents] = createSignal(true)
   const [files, setFiles] = createStore<Record<string, Uint8Array | "failed">>({})
   const undo: Undo[] = []
@@ -175,8 +182,9 @@ export function DialogReview(props: {
         const next = opening ? onward(shown, read) : undefined
         if (next) return early ? undefined : void setTarget(next)
         const was = untrack(review)
-        if (was && JSON.stringify(was) === JSON.stringify(read)) return
+        if (was && JSON.stringify(was) === JSON.stringify(read)) return void setCurrent(!early)
         batch(() => {
+          setCurrent(!early)
           setReview(read)
           setFailed(undefined)
         })
@@ -202,6 +210,8 @@ export function DialogReview(props: {
     on(target, (shown) => {
       batch(() => {
         setReview(undefined)
+        setCurrent(false)
+        setDrawn(false)
         setFailed(undefined)
         setJustEnded(undefined)
         setDropped(false)
@@ -300,30 +310,52 @@ export function DialogReview(props: {
     const shown = round()
     return shown ? waitingOf(shown) : []
   })
-  /** A text's lines, split once however often the layout asks for them; one that can't be read is a line that says so. */
-  const read = new WeakMap<Uint8Array, readonly string[]>()
-  const readLines = (bytes: Uint8Array | "failed" | undefined) => {
-    if (!(bytes instanceof Uint8Array)) return bytes && [bytes]
-    const lines = read.get(bytes) ?? textLines(new TextDecoder().decode(bytes))
-    read.set(bytes, lines)
-    return lines
+  // What the layout is reckoned from: the round as it was when it came on show. An item, a note or an answer that comes
+  // while he looks moves nothing; only another window size or another round reckons anew. What was read ahead gives way
+  // once to what CPP says now.
+  type Basis = {
+    readonly key: string
+    readonly current: boolean
+    readonly items: readonly PacerReviewItem[]
+    readonly notes: readonly Note[]
+    readonly notice?: string
   }
-  // Stepping through the items moves nothing, but onto one far higher than the usual ones and off it.
-  const layoutsAt = (zoomed: boolean) =>
-    reviewLayouts(dimensions().width, dimensions().height, {
-      notice: round()?.notice,
-      items: items(),
+  const basis = createMemo<Basis | undefined>((was) => {
+    const shown = round()
+    if (!shown) return
+    const key = `${task()}:${shown.round}:${target().at ?? ""}`
+    const kept = was?.key === key && (was.current || !current())
+    if (kept && (was.notice !== undefined || shown.notice === undefined)) return was
+    if (kept) return { ...was, notice: shown.notice }
+    return { key, current: current(), items: items(), notes: shown.notes.filter((note) => !isComment(note)), notice: shown.notice }
+  })
+  /** F shows one pane large; in a narrow window, where one shows at a time anyway, it goes to the comparison. */
+  const large = () => single() === "result" || (single() === "compare" && dimensions().width >= BESIDE_WIDTH)
+  const layout = createMemo(() => {
+    const from = basis()
+    return reviewLayout(dimensions().width, dimensions().height, {
+      notice: from?.notice,
+      items: from?.items,
       cell: terminal.cell(),
-      words: (one, pane) => wordsFor(one, pane, true),
-      text: (file) => readLines(files[file.sha256]),
-      single: single() !== undefined,
-      zoomed,
+      words: (one, pane) => untrack(() => wordsFor(one, pane, from?.notes)),
+      single: large(),
     })
-  const layouts = createMemo(() => layoutsAt(zoom() > 1))
-  const layout = createMemo(() => layouts()(index()))
+  })
+  /** The first item in view of the row of small pictures: it moves with the item on show, not with items that come. */
+  const row = createMemo<{ key?: string; index: number; places: number; first: number }>(
+    (was) => {
+      const now = { key: basis()?.key, index: index(), places: layout().bar.row.places }
+      const count = items().length
+      const stays = was.key === now.key && was.index === now.index && was.places === now.places
+      if (stays) return { ...now, first: Math.max(0, Math.min(count - now.places, was.first)) }
+      return { ...now, first: rowFrom(was.key === now.key ? was.first : 0, now.index, now.places, count) }
+    },
+    { index: 0, places: 0, first: 0 },
+  )
   const item = (): PacerReviewItem | undefined => items()[index()]
   const answered = () => items().filter((one) => answers[one.n]?.verdict).length
   createEffect(on(index, () => resetView(), { defer: true }))
+  createEffect(on([index, target], () => openWords(false), { defer: true }))
 
   // The item's marks by pane, numbered; another author's hidden by A; all hidden while one is drawn.
   const marks = createMemo(() => {
@@ -333,12 +365,13 @@ export function DialogReview(props: {
   })
   const visible = (pane: Pane) => (draft() ? [] : marks().filter((one) => one.note.pane === pane))
 
-  /** The copy an item's small picture is drawn from: the large one where the strip draws it larger than the small copy. */
+  /** The copy an item's small picture is drawn from: the large one where its place is larger than the small copy. */
   const copyKey = (one: PacerReviewItem, at: number) => {
-    const { widths, height } = layout().bar.tiles
+    const { width, height, places } = layout().bar.row
     const cell = terminal.cell()
-    const small = Math.max((widths[at] ?? 0) * cell.width, height * cell.height) <= SMALL_COPY
-    return small ? `${one.file!.sha256}:320` : one.file!.sha256
+    const small = Math.max(width * cell.width, height * cell.height) <= SMALL_COPY
+    const far = at < row().first - places || at >= row().first + 2 * places
+    return small || far ? `${one.file!.sha256}:320` : one.file!.sha256
   }
 
   // Pictures are read once shown: the item on show and the next; every picture's small copy for the strip.
@@ -360,16 +393,13 @@ export function DialogReview(props: {
       ask(file.sha256, file.sha256, picture ? "2560" : undefined)
     })
     items().forEach((one, at) => {
-      // Every text of the round: how high the panel is hangs on them all.
-      for (const file of [one.file, one.compare])
-        if (file?.mime.startsWith("text/")) ask(file.sha256, file.sha256)
       if (one.kind !== "picture" || !one.file) return
       const key = copyKey(one, at)
       ask(key, one.file.sha256, key === one.file.sha256 ? "2560" : "320")
     })
   })
 
-  // A refused write says so on the screen itself, in the strip's place, until the next move: not as a toast, which would
+  // A refused write says so on the screen itself, in the row's place, until the next move: not as a toast, which would
   // cover the answer buttons in the top right while he answers on (task m5y148tgs6pn).
   const [refusal, setRefusal] = createSignal<string>()
   createEffect(on([index, target], () => setRefusal(undefined), { defer: true }))
@@ -854,9 +884,9 @@ export function DialogReview(props: {
     const file = fileOf(pane)
     return { width: file?.width ?? 1, height: file?.height ?? 1 }
   }
-  const roomOf = (pane: "result" | "compare", at = layout()) => {
+  const roomOf = (pane: "result" | "compare") => {
     const cell = terminal.cell()
-    return { width: panes()[pane] * cell.width, height: at.inner.height * cell.height }
+    return { width: panes()[pane] * cell.width, height: layout().inner.height * cell.height }
   }
   const isPicture = (file: PacerReviewFile | undefined) => !!file && !file.mime.startsWith("text/")
 
@@ -869,7 +899,7 @@ export function DialogReview(props: {
       const next = zoomed(zoom() * (kind === "wheel-up" ? ZOOM_STEP : 1 / ZOOM_STEP))
       const pointer: Point = [(at[0] + 0.5) * cell.width, (at[1] + 0.5) * cell.height]
       return batch(() => {
-        setPlace(zoomAt(picture, roomOf(pane, layoutsAt(next > 1)(index())), view, next, pointer))
+        setPlace(zoomAt(picture, roomOf(pane), view, next, pointer))
         setZoom(next)
       })
     }
@@ -1097,14 +1127,35 @@ export function DialogReview(props: {
   }
 
   function togglePane() {
-    if (!item()?.compare) return
+    const shown = item()
+    if (!shown?.compare && shown?.kind !== "picture") return
     remember(letGo())
+    if (!shown.compare) return setSingle((value) => (value === undefined ? "result" : undefined))
     // One pane at a time already: F switches between the result and its comparison.
     if (!layout().beside) return setSingle((value) => (value === "compare" ? undefined : "compare"))
     setSingle((value) => (value === undefined ? "result" : value === "result" ? "compare" : undefined))
   }
 
+  /** Opens the words longer than their few lines, or closes them again. */
+  function openWords(value: boolean) {
+    setOpened(value)
+    setDown(0)
+  }
+  /** T hides the texts and shows them again, then short. */
+  function showTexts() {
+    setTexts((value) => !value)
+    openWords(false)
+  }
+  /** W and a click on words that go on: opens them or closes them; a decision's, which keep its options in sight, turn a page. */
+  function readOn() {
+    const shown = decision()
+    if (!shown) return openWords(!opened())
+    setDown((from) => (from >= shown.last ? 0 : Math.min(shown.last, from + shown.page)))
+  }
+  const scrollWords = (by: number) => setDown((from) => Math.max(0, Math.min(furthest(), from + by)))
+
   function scrollText(by: number) {
+    if (furthest() > 0) return scrollWords(by * (decision()?.page ?? Math.max(1, layout().inner.height - 3)))
     const scroll = scrolls.get(item()?.kind === "text" ? "text" : "compare")
     scroll?.scrollBy({ x: 0, y: by * Math.max(1, layout().inner.height - 2) })
   }
@@ -1116,6 +1167,7 @@ export function DialogReview(props: {
   }
 
   function escape() {
+    if (opened()) return openWords(false)
     if (menu()) return setMenu(undefined)
     if (draft()) return setDraft(undefined)
     if (selected()) return setSelected(undefined)
@@ -1156,7 +1208,8 @@ export function DialogReview(props: {
       command("tab", "Notes", () => cycle(1)),
       command("shift+tab", "Notes back", () => cycle(-1)),
       command("f", "Full screen", togglePane),
-      command("t", "Texts over the pictures", () => setTexts((value) => !value)),
+      command("t", "Texts over the pictures", showTexts),
+      command("w", "Whole text", () => longer() && readOn()),
       command("a", "Agents' notes", () => setAgents((value) => !value)),
       command("+", "Zoom in", () => zoomBy(ZOOM_STEP)),
       command("=", "Zoom in", () => zoomBy(ZOOM_STEP)),
@@ -1256,8 +1309,8 @@ export function DialogReview(props: {
   onCleanup(() => textarea?.blur())
 
   // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item. The layout leaves
-  // room for `all` of them, so that hiding the agents' notes (A) moves nothing.
-  function wordsFor(shown: PacerReviewItem, pane: "result" | "compare", all = false): Words {
+  // room for `all` the round came with, so that hiding the agents' notes (A) moves nothing, nor one that comes later.
+  function wordsFor(shown: PacerReviewItem, pane: "result" | "compare", all?: readonly Note[]): Words {
     const file = pane === "compare" ? shown.compare : shown.file
     const size = file?.width && file.height ? ` ${file.width}×${file.height}` : file?.lines ? ` ${file.lines} lines` : ""
     if (pane === "compare")
@@ -1266,7 +1319,9 @@ export function DialogReview(props: {
         ...(shown.compare && single() !== "compare" ? { key: "F" } : {}),
         lines: shown.compareComment ? [shown.compareComment] : [],
       }
-    const onWhole = notes().filter((note) => note.item === shown.n && !placed(note) && (all || agents() || !note.by))
+    const onWhole = (all ?? notes()).filter(
+      (note) => note.item === shown.n && !placed(note) && (all || agents() || !note.by),
+    )
     return {
       title: `${shown.kind === "text" ? "Text" : "Result"} · ${shown.name}${size}`,
       ...(shown.compare ? { key: "F" } : {}),
@@ -1446,23 +1501,30 @@ export function DialogReview(props: {
       ]
     const picture = shown?.kind === "picture"
     const text = shown?.kind === "text"
+    const scrolling = text || furthest() > 0
+    // Near the front, as the line has no room for all of them: F and C stand on the screen itself too.
+    const whole: Key[] = longer()
+      ? [{ keys: ["W"], words: decision() ? "more text" : opened() ? "short text" : "whole text", run: readOn }]
+      : []
     if (over())
       return [
         { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
         ...reviewKeys(),
+        ...whole,
         ...(moved() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
         ...(picture
           ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }]
           : []),
-        ...(shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
-        ...(text ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
-        { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: () => setTexts((value) => !value) },
+        ...(picture || shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
+        ...(scrolling ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
+        { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: showTexts },
         esc,
       ]
     return [
       ...(endable() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
       { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
       ...reviewKeys(),
+      ...whole,
       ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0
         ? [{ keys: [(shown.options ?? []).map((_, at) => String(at + 1)).join(" ")], words: "option" }]
         : []),
@@ -1472,11 +1534,11 @@ export function DialogReview(props: {
       ...(picture
         ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }]
         : []),
-      ...(shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
+      ...(picture || shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
       { keys: ["C"], words: "comment", run: openComment },
-      ...(text ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
+      ...(scrolling ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
       ...(marks().length > 0 ? [{ keys: ["Tab"], words: "notes", run: () => cycle(1) }] : []),
-      { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: () => setTexts((value) => !value) },
+      { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: showTexts },
       { keys: ["Ctrl Z"], words: "undo", run: back },
       esc,
     ]
@@ -1542,9 +1604,50 @@ export function DialogReview(props: {
     ),
   )
 
+  const PANES = ["result", "compare"] as const
+  const decision = () => {
+    const shown = item()
+    const { inner } = layout()
+    if (shown?.kind === "decision") return decisionView(shown, { width: inner.width, rows: inner.height, from: down() })
+  }
+  /** Whether the item on show has words longer than the lines they have. */
+  const longer = createMemo(() => {
+    const decided = decision()
+    if (decided) return decided.last > 0
+    return PANES.some((pane) => {
+      const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
+      return words !== undefined && wordsLonger(words, panes()[pane], layout().words)
+    })
+  })
+  /** How far down the opened words go: the longer ones of two panes. */
+  const furthest = createMemo(() => {
+    if (item()?.kind === "decision") return decision()!.last
+    if (!opened()) return 0
+    return Math.max(
+      0,
+      ...PANES.map((pane) => {
+        const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
+        return words ? wordsWhole(words, panes()[pane], layout().inner.height - 1, 0).last : 0
+      }),
+    )
+  })
+  const wordsOpened = {
+    get open() {
+      return opened()
+    },
+    get from() {
+      return down()
+    },
+    toggle: () => readOn(),
+    scroll: scrollWords,
+  }
+
   const PaneOf = (paneProps: { side: "result" | "compare"; width: number }) => {
-    const shown = () => item()!
+    // The item and its picture as they were last, while the pane is still on the screen but goes: the item on show may
+    // have become a decision or a text by then, or none, and a drawing that asks it for its picture ends the program.
+    const shown = createMemo((was: PacerReviewItem | undefined) => item() ?? was) as () => PacerReviewItem
     const file = () => fileOf(paneProps.side)
+    const picture = createMemo((was: PacerReviewFile | undefined) => (isPicture(file()) ? file() : was))
     const bytes = () => {
       const current = file()
       return current ? files[current.sha256] : undefined
@@ -1556,6 +1659,9 @@ export function DialogReview(props: {
         fallback={
           <DecisionPane
             item={shown()}
+            columns={paneProps.width}
+            rows={layout().inner.height}
+            opened={wordsOpened}
             chosen={answers[shown().n]?.verdict === "pass" ? (answers[shown().n]?.choice ?? 1) : undefined}
             onChoose={(option) => answer("pass", option)}
           />
@@ -1580,6 +1686,7 @@ export function DialogReview(props: {
               labels={!draft()}
               words={wordsOf(paneProps.side)}
               most={layout().words}
+              opened={wordsOpened}
               editing={editing()}
               onTextarea={(value) => (textarea = value)}
               onLine={(kind, line, moved) => onLine(textPane(), kind, line, moved)}
@@ -1589,7 +1696,7 @@ export function DialogReview(props: {
           }
         >
           <PicturePane
-            file={file()!}
+            file={picture()!}
             bytes={bytes()}
             columns={paneProps.width}
             rows={layout().inner.height}
@@ -1601,6 +1708,7 @@ export function DialogReview(props: {
             labels={!draft()}
             words={wordsOf(paneProps.side)}
             most={layout().words}
+            opened={wordsOpened}
             clear={clear()}
             editing={editing()}
             menu={menu()?.pane === paneProps.side ? menu() : undefined}
@@ -1609,6 +1717,7 @@ export function DialogReview(props: {
             onLabel={onLabel}
             onMenu={() => removeNote(menu()?.id)}
             onView={(view) => views.set(paneProps.side, view)}
+            onSend={() => setDrawn(true)}
           />
         </Show>
       </Show>
@@ -1616,13 +1725,9 @@ export function DialogReview(props: {
   }
 
   /** How many small pictures there are before and after those in view. */
-  const hidden = createMemo(() => {
-    const { tiles } = layout().bar
-    const from = linesFrom(tiles, index())
-    return {
-      before: tiles.lines.slice(0, from).flat().length,
-      after: tiles.lines.slice(from + tiles.shown).flat().length,
-    }
+  const hidden = () => ({
+    before: row().first,
+    after: Math.max(0, items().length - row().first - layout().bar.row.places),
   })
 
   return (
@@ -1734,9 +1839,11 @@ export function DialogReview(props: {
                   colourOf={colourOf}
                 />
                 <Strip
-                  bar={layout().bar}
+                  row={layout().bar.row}
+                  first={row().first}
                   index={index()}
                   tiles={tiles()}
+                  ahead={drawn() || !isPicture(item()?.file)}
                   clock={store.clock}
                   colourOf={colourOf}
                   sign={sign}

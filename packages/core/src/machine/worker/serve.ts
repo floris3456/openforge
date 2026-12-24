@@ -78,7 +78,7 @@ interface Process {
   /** openforge: when it ended. */
   endedAt?: number
   released: boolean
-  /** openforge: the kernel's count of processes ended for memory as a parked command began to run (`RunnerMemory`). */
+  /** openforge: the kernel's count of processes ended for memory as the command began to run (`RunnerMemory`). */
   memory?: RunnerMemory.Before
   /** openforge: the exit code an admission service that stopped it gave (`x-admission`); it ends with this code. */
   stopped?: number
@@ -346,6 +346,8 @@ export const make = (
     // A shell's script is parked at no cost, so on Linux it runs nothing before it has its rank (`OomRank`).
     const parked = asked || (process.platform === "linux" && RunnerAdmission.scripted(message.argv) !== undefined)
     const argv = parked ? RunnerAdmission.gated(message.argv) : message.argv
+    // Nothing holds one that isn't parked: it may have run and been ended before a line below its start is reached.
+    const memory = parked ? undefined : RunnerMemory.before(process.pid, options.memory)
     const spawned = attempt(() =>
       spawn(argv[0] ?? "", argv.slice(1), {
         cwd: message.cwd,
@@ -369,6 +371,7 @@ export const make = (
       bytes: 0,
       sent: 0,
       released: false,
+      memory,
       ...(copy === undefined ? {} : { copy: openCopy(copy), copied: true }),
     }
     processes.set(message.id, entry)
@@ -381,8 +384,7 @@ export const make = (
       if (code === undefined) entry.memory = RunnerMemory.before(entry.pid, options.memory)
       gate?.end(code === undefined ? "\n" : `${code}\n`)
     }
-    if (!parked) entry.memory = RunnerMemory.before(entry.pid, options.memory)
-    else if (!asked) open()
+    if (parked && !asked) open()
     const admitted =
       asked &&
       admission(

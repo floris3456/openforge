@@ -52,6 +52,7 @@ import { Config } from "@opencode/core/config"
 import { Workspace } from "@opencode/core/workspace"
 import { Document, Info } from "@opencode/schema/config"
 import { testEffect } from "./lib/effect"
+import { waitUntil } from "./lib/eventually"
 import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { CodeModeSnapshotFile } from "@opencode/core/codemode/snapshot-file"
 import { CodeModeSnapshots } from "@opencode/core/codemode/snapshots"
@@ -1995,7 +1996,8 @@ describe("Automation", () => {
       yield* TestClock.adjust("9 seconds")
       expect(yield* pendingIDs).toEqual([])
       yield* TestClock.adjust("1 second")
-      yield* Effect.yieldNow
+      // openforge: a due run starts in a fiber of its own (v2.6.7), any number of yields after the loop wakes.
+      yield* waitUntil(pendingIDs.pipe(Effect.map((ids) => ids.length > 0)))
       expect(yield* pendingIDs).toEqual([messageID(automation, 1)])
       yield* Fiber.interrupt(fiber)
     }),
@@ -2015,7 +2017,7 @@ describe("Automation", () => {
       // The process died before the Session claimed the prompt, so that wake was lost.
       wakes.length = 0
       const fiber = yield* Effect.forkChild(automations.run)
-      yield* Effect.yieldNow
+      yield* waitUntil(Effect.sync(() => wakes.length > 0))
       expect(wakes).toEqual([sessionID])
       yield* Fiber.interrupt(fiber)
     }),
@@ -2194,7 +2196,7 @@ describe("Automation", () => {
 
       // Bounded MAX_SLEEP (30s) wakes the idle loop, claims leadership, and runs the row.
       yield* TestClock.adjust("30 seconds")
-      yield* Effect.repeat(Effect.yieldNow, { times: 5 })
+      yield* waitUntil(primary.get(externalID).pipe(Effect.map((item) => item.status === "done")))
       yield* Fiber.interrupt(runner)
       expect(yield* primary.get(externalID)).toMatchObject({ status: "done", runCount: 1, lastOutcome: "fired" })
     }),
@@ -2227,7 +2229,7 @@ describe("Automation", () => {
       expect(yield* automations.get(automation.id)).toMatchObject({ status: "active", runCount: 0 })
 
       yield* TestClock.adjust("20 seconds")
-      yield* Effect.repeat(Effect.yieldNow, { times: 5 })
+      yield* waitUntil(automations.get(automation.id).pipe(Effect.map((item) => item.status === "done")))
       yield* Fiber.interrupt(runner)
       expect(yield* automations.get(automation.id)).toMatchObject({ status: "done", runCount: 1 })
     }),
@@ -2850,7 +2852,7 @@ describe("Automation", () => {
         expect(wakes).toEqual(children)
         wakes.length = 0
         const fiber = yield* Effect.forkChild(automations.run)
-        yield* Effect.yieldNow
+        yield* waitUntil(Effect.sync(() => wakes.includes(children[1]!)))
         expect(wakes).toContain(children[1])
         expect(yield* pendingIDs).toEqual([1, 2].map((run) => messageID(automation, run)))
         yield* Fiber.interrupt(fiber)
@@ -2874,7 +2876,7 @@ describe("Automation", () => {
         // Admission already rang the durable doorbell; a user stop since silenced it. The restart only pokes, so
         // the silenced doorbell keeps the child stopped.
         const fiber = yield* Effect.forkChild(automations.run)
-        yield* Effect.yieldNow
+        yield* waitUntil(Effect.sync(() => wakes.includes(child)))
         expect(wakes).toContain(child)
         expect(rings).toEqual([])
         yield* Fiber.interrupt(fiber)

@@ -1,6 +1,6 @@
 export * as MemoryClient from "./client.js"
 
-import { Context, type Duration, Effect, Layer, Schema } from "effect"
+import { Context, Duration, Effect, Layer, Schema } from "effect"
 import { ConfigMemory } from "@opencode/schema/config/memory"
 import { ProjectID } from "@opencode/schema/project-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -13,6 +13,12 @@ import { PacerHttp } from "../pacer/http.js"
 // and text; who asks is in the headers (`PacerHeaders.chat` with the agent), never in a body the model writes.
 
 const maybe = <S extends Schema.Top>(schema: S) => Schema.optional(Schema.NullOr(schema))
+
+/**
+ * How long a subagent's start on its task may take: CPP first checks the work against the person's rulings (the
+ * workspace's task vt0zjwevn5eh). Of 138 checks that touched one, 37 % took over 10 s and 0.7 % over 30 s.
+ */
+export const BEGIN_TIMEOUT = Duration.seconds(45)
 
 /** What openforge reads of an entry an answer names: its id. */
 const Named = Schema.Struct({ id: Schema.String })
@@ -261,7 +267,7 @@ export interface Interface {
   ) => Effect.Effect<{ readonly place?: Place; readonly check: string | null }, Error>
   /** With the lead's headers, before a subagent is started on task `id`: the child's place to be, or a refusal. */
   readonly assign: (project: string, id: string) => Effect.Effect<Step, Error>
-  /** With the child's headers, before its first step: sets task `id` active in its name. */
+  /** With the child's headers, before its first step: sets task `id` active in its name, or a refusal. */
   readonly begin: (project: string, id: string) => Effect.Effect<Step, Error>
   /** Task `id`, with its changes and its subtasks. */
   readonly task: (
@@ -362,7 +368,7 @@ export const layer = Layer.effect(
           Effect.mapError(failure(id, "task")),
         ),
       begin: (project, id) =>
-        http.post(`${task(project, id)}/start`, {}, StepAnswer, { headers }).pipe(
+        http.post(`${task(project, id)}/start`, {}, StepAnswer, { timeout: BEGIN_TIMEOUT, headers }).pipe(
           Effect.map((answer) => step(answer.body)),
           Effect.mapError(failure(id, "task")),
         ),

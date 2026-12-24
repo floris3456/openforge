@@ -1097,6 +1097,7 @@ describe("SessionRestart background recovery", () => {
           },
         },
       ])
+      // openforge: without the mark `owed` since v2.6.7: the chat's doorbell says that it is to be woken.
       expect(inbox[0]).toHaveProperty("payload.metadata", {
         source: "shell",
         jobID: "call-completed-shell",

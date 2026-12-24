@@ -195,6 +195,8 @@ const followed = [
   SessionEvent.Renamed,
   SessionEvent.RevertEvent.Staged,
   SessionEvent.Compaction.Ended,
+  SessionEvent.Compaction.Failed,
+  SessionEvent.UsageRecorded,
 ] as const
 type Followed = Bus.SubscribePayload<typeof followed>
 
@@ -294,7 +296,7 @@ interface Chat {
   activity: "active" | "inactive" | undefined
   /** When its last `active` was told: the renewal under way is that one's. */
   activeAt: number | undefined
-  /** Its `active` is to be told again: `RENEW_MS` went by, or CPP was reached again. */
+  /** Its `active` is to be told again: `RENEW_MS` went by, CPP was reached again, or it may have ended it (`retell`). */
   renew: boolean
   /** `pings.duration_minutes` as CPP holds it, when known. */
   duration: number | null | undefined
@@ -651,6 +653,17 @@ export const layer = Layer.effect(
       chat.renew = false
     }
 
+    /**
+     * A summary of the chat was answered. When that went through CPP, it ended the chat's activity there, also when the
+     * summary was of no use here or is kept for later: the work that goes on is told again.
+     */
+    const retell = (sessionID: SessionID) => {
+      const chat = chats.get(sessionID)
+      if (!chat?.on) return
+      chat.renew = true
+      mark(chat)
+    }
+
     const close = (chat: Chat) => {
       tell(chat, { type: "closed" })
       chat.waits.clear()
@@ -800,7 +813,7 @@ export const layer = Layer.effect(
         // The events that end its pings end its activity there: work that goes on is told again.
         Effect.tap(() =>
           Effect.sync(() => {
-            if (event.type !== "label" && event.type !== "tool_calls") endActivity(chat)
+            if (event.type !== "label" && event.type !== "tool_calls" && event.type !== "closed") chat.renew = true
           }),
         ),
         Effect.as(true),
@@ -813,6 +826,9 @@ export const layer = Layer.effect(
      * CPP answered, as {@link answered}; one refused otherwise is told again only once its renewal is due.
      */
     const signal = Effect.fnUntraced(function* (chat: Chat, type: "active" | "inactive") {
+      // What asks for it again while this one is on its way counts for the next.
+      const renew = chat.renew
+      chat.renew = false
       const result = yield* send("post", `${sessionPath(chat)}/events`, { type }, Schema.Unknown).pipe(Effect.result)
       if (Result.isFailure(result) && unknownType(result.failure)) {
         if (link.events !== false)
@@ -823,10 +839,12 @@ export const layer = Layer.effect(
         link.events = false
         return true
       }
-      if (Result.isFailure(result) && !(yield* answered(`a chat's ${type} event`)(result.failure))) return false
+      if (Result.isFailure(result) && !(yield* answered(`a chat's ${type} event`)(result.failure))) {
+        chat.renew ||= renew
+        return false
+      }
       if (Result.isSuccess(result)) link.events = true
       chat.activity = type
-      chat.renew = false
       if (type === "inactive") {
         chat.activeAt = undefined
         return true
@@ -1771,16 +1789,16 @@ export const layer = Layer.effect(
           // through it.
           if (chat.raw) chat.stale = true
           if (event.data.model?.providerID !== provider) tell(chat, { type: "compacted" })
-          else {
-            // Seen by CPP, it ended the chat's activity there as one told does: work that goes on is told again.
-            endActivity(chat)
-            mark(chat)
-          }
+          retell(sessionID)
           // The compaction CPP planned is done: "compacts at" goes at once, not when CPP's view says so.
           if (!chat.raw?.warming?.compact_at) return
           chat.raw = { ...chat.raw, warming: { ...chat.raw.warming, compact_at: null, compact_reason: null } }
           return setView(chat)
         }
+        case "session.compaction.failed":
+          return retell(sessionID)
+        case "session.usage.recorded":
+          return event.data.source === "compaction" ? retell(sessionID) : undefined
       }
     }
 

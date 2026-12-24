@@ -5,6 +5,7 @@ import { FetchHttpClient, HttpClientRequest, HttpClientResponse } from "effect/h
 import { TestClock } from "effect/testing"
 import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
+import { Money } from "@opencode/schema/money"
 import { Pacer } from "@opencode/schema/pacer"
 import { Provider } from "@opencode/schema/provider"
 import type { SessionID } from "@opencode/schema/session-id"
@@ -3208,6 +3209,24 @@ describe("PacerConnection chats", () => {
           revert: { messageID: SessionMessage.ID.create() },
         })
         yield* until("told after a revert", () => events(id).length === 10)
+        // A summary CPP answered that was of no use here, and one written ahead: CPP ended the activity at each.
+        yield* h.bus.publish(SessionEvent.Compaction.Started, { sessionID: id, reason: "auto" })
+        yield* h.bus.publish(SessionEvent.Compaction.Failed, {
+          sessionID: id,
+          reason: "auto",
+          error: { type: "compaction.failed", message: "not the template" },
+        })
+        yield* until("told after a failed one", () => events(id).length === 11)
+        const spent = (source: "compaction" | "title") =>
+          h.bus.publish(SessionEvent.UsageRecorded, {
+            sessionID: id,
+            source,
+            cost: Money.USD.zero,
+            tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+          })
+        yield* spent("compaction")
+        yield* until("told after a summary written ahead", () => events(id).length === 12)
+        yield* spent("title")
         yield* compaction(idler, cppModel)
         yield* idle(h)
         yield* settle
@@ -3215,6 +3234,8 @@ describe("PacerConnection chats", () => {
           "active",
           "active",
           ...["compacted", "agent_switched", "model_changed", "reverted"].flatMap((type) => [type, "active"]),
+          "active",
+          "active",
         ])
         // A chat without work has none to tell.
         expect(events(idler)).toEqual([])

@@ -1149,7 +1149,7 @@ describe("Open Responses-compatible route", () => {
 
 // CLIProxyPacer's `web_search` is a client function tool of that name, which the Responses hosted tool shares.
 describe("Open Responses-compatible client tool named web_search", () => {
-  const model = configure({
+  const model = openaiCompatibleResponses({
     apiKey: "test-key",
     baseURL: "https://responses.example.test/v1",
     provider: "example",

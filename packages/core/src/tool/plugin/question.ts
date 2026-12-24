@@ -106,19 +106,18 @@ export const Plugin = {
                 Effect.mapError((error) => new ToolFailure({ message: "Permission denied: question", error })),
                 Effect.andThen(CodeModeTool.Parent),
                 Effect.andThen((parent) =>
-                  // openforge: before `ask`, which withdraws the chat's open question: that one stays when this one
-                  // is given back.
-                  Effect.flatMap(checks.check(context.sessionID, input.questions), (text) =>
-                    text === undefined
-                      ? ask(context, parent, [
-                          toField(input.questions[0], 0),
-                          ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
-                        ]).pipe(Effect.orDie)
-                      : // A script reads only a call's output, so there it comes as the call's error.
-                        parent === undefined
-                        ? Effect.succeed({ status: "returned" as const, text })
-                        : Effect.fail(new ToolFailure({ message: text })),
-                  ),
+                  Effect.gen(function* () {
+                    // openforge: before `ask`, which withdraws the chat's open question: that one stays when this one
+                    // is given back.
+                    const text = yield* checks.check(context.sessionID, input.questions)
+                    // A script reads only a call's output, so there it comes as the call's error.
+                    if (text !== undefined && parent !== undefined) return yield* new ToolFailure({ message: text })
+                    if (text !== undefined) return { status: "returned" as const, text }
+                    return yield* ask(context, parent, [
+                      toField(input.questions[0], 0),
+                      ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
+                    ]).pipe(Effect.orDie)
+                  }),
                 ),
                 Effect.flatMap((state): Effect.Effect<Tool.Result<typeof Output>, ToolFailure> => {
                   if (state.status === "returned")

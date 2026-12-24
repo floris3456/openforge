@@ -985,7 +985,7 @@ export const layer = (options?: Options) =>
         suspendedClaims: ReadonlySet<SessionSchema.ID>,
         unaccounted: Set<SessionSchema.ID>,
         rested: boolean,
-      ): Effect.fn.Return<"resume" | "held" | "none"> {
+      ): Effect.fn.Return<"resume" | "wake" | "join" | "held" | "none"> {
         const child = yield* store.get(recovery.childSessionID)
         if (!child || child.parentID !== recovery.parentSessionID || !(yield* store.get(recovery.parentSessionID))) {
           yield* jobs.completeBackground(background.notificationID)
@@ -998,11 +998,20 @@ export const layer = (options?: Options) =>
           return "none" as const
         }
 
-        if (yield* execution.isActive(recovery.childSessionID)) return "none" as const
+        // openforge (task gnw179y7pvnd): a child at work before this sweep came to it keeps its job, which that turn
+        // settles. Left alone, the row stayed running after the turn and the next start ran the idle child for it.
+        if (yield* execution.isActive(recovery.childSessionID)) return "join" as const
         // An unclaimed running subagent row is a held child whose turn already settled and released
         // its execution claim. Keep it out of suspended/resume and rehydrate it as held below, but
         // only while subagent_join is enabled for the child so flag-off restarts keep old recovery.
         if (!suspendedClaims.has(recovery.childSessionID) && (yield* subagentJoinFor(child))) return "held" as const
+        // openforge: no turn of an unclaimed child was cut off. What waits for it starts one, as a wake does; with
+        // nothing waiting its row is a leftover, and running it would ask the model with nothing to answer.
+        if (!suspendedClaims.has(recovery.childSessionID)) {
+          if (yield* SessionDoorbell.peek(db, recovery.childSessionID)) return "wake" as const
+          yield* jobs.completeBackground(background.notificationID)
+          return "none" as const
+        }
         // prepareResume publishes Execution.Failed directly on the bus outside the
         // coordinator, so the settle hook never reports an exhausted child.
         if (!(yield* prepareResume(recovery.childSessionID, rested))) {
@@ -1027,6 +1036,7 @@ export const layer = (options?: Options) =>
       type ResumableSubagent = {
         readonly background: Job.Background
         readonly recovery: Extract<Job.Recovery, { kind: "subagent" }>
+        readonly how?: "resume" | "wake" | "join"
       }
 
       return Service.of({
@@ -1492,18 +1502,40 @@ export const layer = (options?: Options) =>
             yield* Effect.forEach([...normalScripts].reverse(), resumeScript, { discard: true })
             const resumable: ResumableSubagent[] = []
             const heldSubagents: ResumableSubagent[] = []
+            // openforge: a child has one job, so of several running rows the newest is its own.
+            const newest = new Map(
+              pending.flatMap((background) =>
+                background.status === "running" && background.recovery.kind === "subagent"
+                  ? [[background.recovery.childSessionID, background.notificationID] as const]
+                  : [],
+              ),
+            )
             yield* Effect.forEach(
               pending,
               Effect.fnUntraced(function* (background) {
                 const recovery = background.recovery
                 if (recovery.kind !== "subagent") return
+                if (
+                  background.status === "running" &&
+                  newest.get(recovery.childSessionID) !== background.notificationID
+                ) {
+                  yield* jobs.completeBackground(background.notificationID)
+                  return
+                }
                 if (!(yield* recoverable(background))) {
+                  // openforge: a job begun since the start took this one's place, with a row of its own.
+                  if (
+                    background.status === "running" &&
+                    (yield* jobs.get(background.id))?.notificationID !== background.notificationID
+                  )
+                    yield* jobs.completeBackground(background.notificationID)
                   unaccounted.delete(recovery.childSessionID)
                   return
                 }
                 const to = abandoned.has(recovery.parentSessionID) ? quiet : notices
                 const recovered = yield* recoverSubagent(background, recovery, to, suspendedClaims, unaccounted, rested)
-                if (recovered === "resume") resumable.push({ background, recovery })
+                if (recovered === "resume" || recovered === "wake" || recovered === "join")
+                  resumable.push({ background, recovery, how: recovered })
                 else if (recovered === "held") heldSubagents.push({ background, recovery })
                 else unaccounted.delete(recovery.childSessionID)
               }),
@@ -1566,10 +1598,12 @@ export const layer = (options?: Options) =>
             // report, so no jobs.wait observer is needed.
             yield* Effect.forEach(
               resumable,
-              Effect.fnUntraced(function* ({ background, recovery }) {
+              Effect.fnUntraced(function* ({ background, recovery, how }) {
                 yield* SubagentJob.start(jobs, execution, recovery, {
                   notificationID: background.notificationID,
                   continued: true,
+                  rerun: how === "wake",
+                  joined: how === "join",
                   stopTree,
                 })
                 unaccounted.delete(recovery.childSessionID)

@@ -234,6 +234,11 @@ export function DialogReview(props: {
   }
   /** Set while the round on show ended without a verdict: it is looked at, and takes no answers, notes or comments. */
   const closed = () => round()?.closed
+  /**
+   * Set while the round on show is decided or closed: it is looked at. An answer names no round, and CPP takes it for the
+   * task's open one, so one given here would land on an item of that.
+   */
+  const over = () => closed() !== undefined || round()?.verdict !== undefined
   /** Where to go on to from a closed round: the newer version of the item on show, else the round CPP names. */
   const moved = (): { readonly task: string; readonly round?: number; readonly n?: number } | undefined => {
     const to = closed()
@@ -431,7 +436,7 @@ export function DialogReview(props: {
   }
 
   function answer(verdict: PacerReviewAnswer, choice?: number) {
-    if (closed()) return
+    if (over()) return
     // A round without items is passed or denied whole, then asks for its comment.
     if (round() && items().length === 0 && verdict !== "dismiss" && choice === undefined) {
       letGo()
@@ -476,6 +481,7 @@ export function DialogReview(props: {
   /** Opens the comment of the item on show, or of the whole review at its end. */
   function openComment() {
     if (closed()) return follow()
+    if (over()) return
     if (field() === "item" || field() === "whole") return
     remember(letGo())
     setField(ending() ? "whole" : "item")
@@ -523,7 +529,7 @@ export function DialogReview(props: {
     if (kept === text) return
     const shown = target()
     setWhole(text)
-    if (closed() || round()?.verdict !== undefined) return
+    if (over()) return
     void store
       .write(() => store.api().comment({ sessionID: props.sessionID, task: shown.task, text }))
       .catch(fail)
@@ -610,7 +616,7 @@ export function DialogReview(props: {
   }
 
   function openNote(id: string) {
-    if (closed()) return setSelected(id)
+    if (over()) return setSelected(id)
     batch(() => {
       setMenu(undefined)
       setSelected(id)
@@ -621,7 +627,7 @@ export function DialogReview(props: {
 
   function removeNote(id: string | undefined) {
     const note = noteOf(id)
-    if (!note || note.by !== undefined || closed()) return
+    if (!note || note.by !== undefined || over()) return
     batch(() => {
       setMenu(undefined)
       setSelected(undefined)
@@ -867,7 +873,7 @@ export function DialogReview(props: {
         setZoom(next)
       })
     }
-    if (kind === "move" || closed()) return
+    if (kind === "move" || over()) return
     if (kind === "right") {
       const hit = markAt(
         visible(pane).flatMap((one) => (shapeOf(one.note) ? [{ id: one.note.id, shape: shapeOf(one.note)! }] : [])),
@@ -926,7 +932,7 @@ export function DialogReview(props: {
   }
 
   function onLine(pane: Pane, kind: "down" | "over" | "up" | "right", line: number, moved: boolean) {
-    if (closed()) return
+    if (over()) return
     if (field() === "item" || field() === "whole") leaveField(true)
     const current = draft()
     const on = marks().find((one) => one.note.pane === pane && line >= one.note.line! && line <= (one.note.to ?? 0))
@@ -956,7 +962,7 @@ export function DialogReview(props: {
     const note = noteOf(id)
     if (!note) return
     if (kind === "right") {
-      if (note.by !== undefined || closed()) return
+      if (note.by !== undefined || over()) return
       return setMenu({ id, pane: note.pane as Pane, at: [0, 0] })
     }
     if (note.by !== undefined) return setSelected(id)
@@ -969,7 +975,7 @@ export function DialogReview(props: {
 
   function startGrid() {
     const shown = item()
-    if (!shown || closed()) return
+    if (!shown || over()) return
     remember(letGo())
     if (shown.kind === "decision") return setField("item")
     const pane = picturePane()
@@ -1022,7 +1028,7 @@ export function DialogReview(props: {
 
   function changeSelected(how: "move" | "size", by: Point) {
     const note = selectedNote()
-    if (!note || note.by !== undefined || closed()) return
+    if (!note || note.by !== undefined || over()) return
     const shape = shapeOf(note)
     if (shape) {
       const pane = note.pane as "result" | "compare"
@@ -1144,7 +1150,7 @@ export function DialogReview(props: {
       command("x", "Dismiss", () => answer("dismiss")),
       ...[1, 2, 3, 4].map((option) => command(String(option), `Option ${option}`, () => answer("pass", option))),
       command("c", "Comment", () => {
-        if (!closed()) openComment()
+        if (!over()) openComment()
       }),
       command("n", "Note", startGrid),
       command("tab", "Notes", () => cycle(1)),
@@ -1287,8 +1293,8 @@ export function DialogReview(props: {
     const { parts, at = 0 } = target()
     const itself = alone() ? " · by itself" : ""
     return {
-      counter: closed()
-        ? `Round ${round()!.round}, closed${itself}`
+      counter: over()
+        ? `Round ${round()!.round}, ${closed() ? "closed" : round()!.verdict === "pass" ? "passed" : "denied"}${itself}`
         : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `Review ${where + 1} of ${list().length}`}${
             (parts?.length ?? 0) > 1 ? ` · part ${at + 1} of ${parts!.length}` : ""
           }${itself}`,
@@ -1364,6 +1370,7 @@ export function DialogReview(props: {
   }
   const commentTitle = () => {
     if (closed()) return "Closed round"
+    if (over() && !comments[item()?.n ?? 0]?.text) return "Comment on the whole review"
     if (ending() || field() === "whole") {
       const one = why()
       if (one) return `Why is ${WORD[one.kind]} ${one.n} denied? Enter again sends it without words.`
@@ -1372,7 +1379,12 @@ export function DialogReview(props: {
     const shown = item()
     return shown ? `Comment on ${WORD[shown.kind]} ${shown.n}` : "Comment"
   }
-  const commentText = () => closed() ? closedWords() : (ending() ? whole() : item() ? (comments[item()!.n]?.text ?? "") : "")
+  const commentText = () => {
+    if (closed()) return closedWords()
+    const own = item() ? (comments[item()!.n]?.text ?? "") : ""
+    if (over()) return own || whole() || "None was given."
+    return ending() ? whole() : own
+  }
 
   /** ↑ and ↓, where there is somewhere to go. */
   const reviewKeys = (): Key[] =>
@@ -1434,7 +1446,7 @@ export function DialogReview(props: {
       ]
     const picture = shown?.kind === "picture"
     const text = shown?.kind === "text"
-    if (closed())
+    if (over())
       return [
         { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
         ...reviewKeys(),
@@ -1659,7 +1671,7 @@ export function DialogReview(props: {
                 parent={head().parent}
                 project={head().project}
                 goal={head().goal}
-                buttons={round() && !closed() ? buttons(layout().shortButtons) : []}
+                buttons={round() && !over() ? buttons(layout().shortButtons) : []}
                 colourOf={colourOf}
                 onAnswer={(verdict, choice) => answer(verdict, choice)}
                 onClose={() => {
@@ -1735,13 +1747,13 @@ export function DialogReview(props: {
                   n={item()?.n ?? 0}
                   at={Math.min(index() + 1, items().length)}
                   of={items().length}
-                  answered={closed() ? undefined : answered()}
+                  answered={over() ? undefined : answered()}
                 />
                 <Comment
                   place={layout().bar.comment}
                   title={commentTitle()}
                   warn={why() !== undefined || closed() !== undefined}
-                  cap={closed() ? (moved() ? "Enter" : undefined) : "C"}
+                  cap={over() ? (moved() ? "Enter" : undefined) : "C"}
                   text={commentText()}
                   placeholder={
                     ending()

@@ -390,6 +390,24 @@ describe("what a reference opens", () => {
     await drawnUntil(() => plain().includes("round-2-item-1.md"))
   })
 
+  test("a round that was decided says how, and takes no answer: CLIProxyPacer would keep it for the open one", async () => {
+    const { setup, fake, plain, drawnUntil } = await mounted(() => <text>BELOW</text>)
+    await using _ = setup
+    fake.review.reviews[AWAY]!.rounds[0] = round(1, [1, 2], { verdict: "deny", comment: "Higher, please." })
+    openReview(setup.dialog, { sessionID: CHAT, task: AWAY, round: 1, item: 2, linked: true })
+    await drawnUntil(() => plain().includes("round-1-item-2.md"))
+    expect(plain()).toContain("Round 1, denied")
+    expect(plain()).toContain("Higher, please.")
+    expect(plain()).not.toContain("Pass P")
+    const reads = fake.calls.length
+    for (const key of ["p", "d", "x", "1", "n", "c"]) setup.app.mockInput.pressKey(key)
+    setup.app.mockInput.pressEnter()
+    await setup.settle()
+    expect(fake.calls.slice(reads).filter((call) => call.method !== "GET")).toEqual([])
+    expect(plain()).toContain("Round 1, denied")
+    expect(plain()).toContain("round-1-item-2.md")
+  })
+
   test("a round its lead is to judge first says so, and he can answer it", async () => {
     const { setup, fake, plain, drawnUntil } = await mounted(() => <text>BELOW</text>)
     await using _ = setup

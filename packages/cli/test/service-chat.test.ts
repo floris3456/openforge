@@ -13,6 +13,14 @@ const PASSWORD = "stand-in-password"
 const ROUTE = "0123456789abcdef"
 const CODE = "PAIRCODE7"
 
+/** The CLI from source, in any folder: the preload is `bunfig.toml`'s, which Bun reads only in this package's. */
+const CLI = [
+  process.execPath,
+  "--preload",
+  Bun.resolveSync("@opentui/solid/preload", import.meta.dir),
+  path.join(import.meta.dir, "../src/index.ts"),
+]
+
 const STAND_IN = `
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -70,7 +78,7 @@ async function home(options: { readonly service?: boolean; readonly host?: strin
   const files = () =>
     Promise.all([settings, registration].map((file) => fs.readFile(file, "utf8").catch(() => undefined)))
   const run = async (args: string[], env: Record<string, string | undefined>) => {
-    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), ...args], {
+    const child = Bun.spawn([...CLI, ...args], {
       cwd: root.path,
       env: isolatedEnv(root.path, {
         OPENCODE_SESSION_ID: undefined,

@@ -1698,6 +1698,47 @@ describe("PacerConnection notices", () => {
       }),
   )
 
+  it.effect("checks chats this run has not seen on a compact notice for many: the listed ones, or all past a full list", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const now = h.cpp.time()
+      const plan = {
+        cold: false,
+        size_tokens: 80_000,
+        threshold: 70_000,
+        compact_at: now + 30_000,
+        compact_reason: "before-cold",
+      }
+      const [listed, left, foreign] = yield* Effect.forEach([0, 1, 2], () =>
+        Effect.map(h.sessions.create({ location: h.location, model: cppModel }), (info) => info.id),
+      )
+      for (const id of [listed, left])
+        h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), now, { warming: plan }))
+      yield* online(h)
+      const others = Array.from({ length: PacerConnection.LISTED }, (_, index) => ({
+        id: `00000000-0000-5000-8000-${String(index).padStart(12, "0")}`,
+        session_id: 100 + index,
+        warm: true,
+      }))
+      h.cpp.listed = [{ id: PacerSessionID.make(listed), session_id: 7, warm: true }, ...others.slice(0, 2)]
+      h.cpp.notice("compact", { sessions: [], many: true, at: 1 })
+      yield* until("the listed one compacted", () => h.execution.woken.includes(listed))
+      yield* idle(h)
+      expect(seen(h, viewPath(left))).toEqual([])
+
+      h.cpp.listed = others
+      for (const at of [2, 3]) {
+        h.cpp.notice("compact", { sessions: [], many: true, at })
+        yield* until("the one left out compacted", () => h.execution.woken.includes(left))
+        yield* idle(h)
+        yield* settle
+      }
+      // One CPP doesn't know is asked for once, and never compacted.
+      expect(seen(h, viewPath(foreign))).toHaveLength(1)
+      expect(h.execution.woken).not.toContain(foreign)
+    }),
+  )
+
   it.effect("drops compacts at as openforge compacts the chat, at once, and reads its view again when asked", () =>
     Effect.gen(function* () {
       const h = yield* harness()

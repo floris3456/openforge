@@ -34,12 +34,13 @@ import { PacerWire } from "./wire.js"
 // the TUI.
 //
 // What it costs: the session events of every chat reach it, and a chat CPP does not know costs one map lookup per
-// event. All of CPP's reads and writes run beside the chats, never in a step's path: a chat with work is put on one
-// queue (once, however often it is marked), which `READERS` fibers drain; a chat's work runs in order and reads its
-// view only when one was asked for, at most once per drain, so a view asked for many times costs one read. A step
-// reads nothing. Notices coalesce the same way, one pending read per kind. Nothing runs on a timer while CPP is up but
-// a chat's activity, told again every `RENEW_MS` while its work lasts: when no chat runs, the only traffic is the open
-// stream.
+// event, and one read of CPP once a job runs for it or it changes (a title, a model, its deletion): CPP lists only its
+// newest chats, so after a restart one it left out is asked for (`known`). All of CPP's reads and writes run beside
+// the chats, never in a step's path: a chat with work is put on one queue (once, however often it is marked), which
+// `READERS` fibers drain; a chat's work runs in order and reads its view only when one was asked for, at most once per
+// drain, so a view asked for many times costs one read. A step reads nothing. Notices coalesce the same way, one
+// pending read per kind. Nothing runs on a timer while CPP is up but a chat's activity, told again every `RENEW_MS`
+// while its work lasts: when no chat runs, the only traffic is the open stream.
 
 /** CPP can't answer now: it isn't set up, is unreachable, or has no pacer, and nothing read before can stand in. */
 export class Unavailable extends Schema.TaggedError<Unavailable>()("PacerConnection.Unavailable", {
@@ -272,6 +273,11 @@ interface Chat {
   streamed: boolean
   /** CPP knew nothing of it at the last read. */
   missing: boolean
+  /**
+   * Neither a step of this run nor CPP's list named it: its view is read before anything is told of it, and what waits
+   * is dropped when CPP has none (`known`).
+   */
+  ask: boolean
   /** CPP's number for it, for the request reads. */
   storeID: number | undefined
   /** Shell and subagent calls by call ID, from their start until they end. */
@@ -522,6 +528,7 @@ export const layer = Layer.effect(
     }
 
     const pending = (chat: Chat) =>
+      chat.ask ||
       chat.requests ||
       chat.events.length > 0 ||
       chat.read ||
@@ -568,6 +575,7 @@ export const layer = Layer.effect(
         labelled: false,
         streamed: false,
         missing: false,
+        ask: false,
         storeID: undefined,
         calls: new Map(),
         programs: new Map(),
@@ -599,14 +607,20 @@ export const layer = Layer.effect(
       return chat
     }
 
-    /** The chat when CPP has it; for the rare events of a chat not seen this run, also when CPP lists it. */
+    /**
+     * The chat, for its rare events and its background jobs, unless CPP is known to have none. After a restart a chat
+     * not seen yet is CPP's when CPP lists it; its list ends at the newest `LISTED`, so for any other CPP is asked
+     * once, by its view, before anything is told of it (`Chat.ask`).
+     */
     const known = (sessionID: SessionID) => {
       const chat = chats.get(sessionID)
       if (chat?.on) return chat
-      if (link.active.size === 0 || !link.active.has(PacerSessionID.make(sessionID))) return undefined
-      const listed = touch(sessionID)
-      listed.on = true
-      return listed
+      const listed = link.active.has(PacerSessionID.make(sessionID))
+      if (!listed && (!on() || chat?.missing)) return undefined
+      const found = touch(sessionID)
+      found.on = listed
+      found.ask = !listed
+      return found
     }
 
     const tell = (chat: Chat, event: ChatEvent) => {
@@ -783,6 +797,12 @@ export const layer = Layer.effect(
 
     const post = (chat: Chat, event: ChatEvent) =>
       send("post", `${sessionPath(chat)}/events`, event, Schema.Unknown).pipe(
+        // The events that end its pings end its activity there: work that goes on is told again.
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (event.type !== "label" && event.type !== "tool_calls") endActivity(chat)
+          }),
+        ),
         Effect.as(true),
         Effect.catch(answered(`a chat's ${event.type} event`)),
       )
@@ -900,14 +920,30 @@ export const layer = Layer.effect(
         discard: true,
       })
 
+    /** Asks CPP for a chat it didn't list, and drops what waits to be told when it has none; false when unanswered. */
+    const confirm = Effect.fnUntraced(function* (chat: Chat) {
+      const waiting = chat.events
+      chat.read = false
+      if (!(yield* readView(chat))) return false
+      chat.ask = false
+      if (chat.on && !chat.missing) return true
+      chat.events = chat.events.filter((event) => !waiting.includes(event))
+      chat.stopped.clear()
+      chat.model = undefined
+      chat.label = undefined
+      if (!chat.on) chat.count = false
+      return true
+    })
+
     /**
-     * One chat's work, in order: its events, its activity (its background jobs counted when due), its waits' duration on
-     * a CPP without the activity events, a read of its view, a compaction. True when it stopped on a call CPP didn't
-     * answer.
+     * One chat's work, in order: whether CPP has it (when that is open), its events, its activity (its background jobs
+     * counted when due), its waits' duration on a CPP without the activity events, a read of its view, a compaction.
+     * True when it stopped on a call CPP didn't answer.
      */
     const work = Effect.fnUntraced(function* (chat: Chat) {
       if (!on()) return
       if (chat.info === undefined) chat.info = yield* lookup(chat.sessionID)
+      if (chat.ask && !(yield* confirm(chat))) return true
       // Its label is told without reading its view, once in this process, after its first step through CPP streamed:
       // the step's own request goes first, never behind it. A rename tells it again.
       if (!chat.labelled && chat.streamed) {
@@ -1358,6 +1394,11 @@ export const layer = Layer.effect(
       const shared = loopback ? (yield* endpoints.addresses?.() ?? Effect.succeed([])).find((a) => a.public) : undefined
       return `${shared?.root ?? endpoint.home ?? endpoint.root}/management.html`
     })
+    /** This install's newest sessions, among which a chat CPP names is looked for when this run has not seen it. */
+    const newest = sessions.list({ limit: 200 }).pipe(
+      Effect.map((page) => page.data),
+      Effect.orElseSucceed(() => []),
+    )
     const askAll = yield* trigger(
       "the chats CLIProxyPacer asks to compact",
       Effect.gen(function* () {
@@ -1370,6 +1411,11 @@ export const layer = Layer.effect(
         }
         // A full list leaves out the oldest active chats, the ones nearest to cold: every chat CPP has is checked.
         if (listed.full) for (const chat of chats.values()) if (chat.on) asked.add(chat)
+        // After a restart few chats are held: the newest sessions are checked too, those CPP lists, or all past a full
+        // list.
+        for (const info of yield* newest)
+          if ((listed.full && !chats.get(info.id)?.missing) || link.active.has(PacerSessionID.make(info.id)))
+            asked.add(touch(info.id))
         for (const chat of asked) {
           chat.compact = "check"
           chat.read = true
@@ -1380,8 +1426,7 @@ export const layer = Layer.effect(
 
     /** A chat CPP names that this run has not seen: one of the newest sessions, if any. */
     const find = Effect.fnUntraced(function* (uuid: string) {
-      const page = yield* sessions.list({ limit: 200 }).pipe(Effect.orElseSucceed(() => ({ data: [] })))
-      const info = page.data.find((item) => PacerSessionID.make(item.id) === uuid)
+      const info = (yield* newest).find((item) => PacerSessionID.make(item.id) === uuid)
       return info && touch(info.id)
     })
 
@@ -1463,6 +1508,7 @@ export const layer = Layer.effect(
         chat.labelled = false
         chat.streamed = false
         chat.missing = false
+        chat.ask = false
         chat.storeID = undefined
         endActivity(chat)
         chat.duration = undefined
@@ -1498,7 +1544,7 @@ export const layer = Layer.effect(
         wakesReadAt = -Infinity
         yield* pollWakes
         // This CPP is asked again whether it takes the activity events. The chats with work tell it again, and a job
-        // that ended meanwhile is counted out; after a restart, the chats CPP lists find their running jobs here.
+        // that ended meanwhile is counted out; after a restart, every chat finds its running jobs here, listed or not.
         link.events = undefined
         for (const chat of chats.values()) {
           if (chat.activity === "active") chat.renew = true
@@ -1702,9 +1748,9 @@ export const layer = Layer.effect(
           return tell(chat, { type: "model_changed", model })
         }
         case "session.agent.selected": {
+          if (event.data.agent === event.data.previous) return
           const chat = known(sessionID)
-          if (!chat || event.data.agent === event.data.previous) return
-          return tell(chat, { type: "agent_switched" })
+          return chat && tell(chat, { type: "agent_switched" })
         }
         case "session.renamed": {
           const chat = known(sessionID)
@@ -1725,6 +1771,11 @@ export const layer = Layer.effect(
           // through it.
           if (chat.raw) chat.stale = true
           if (event.data.model?.providerID !== provider) tell(chat, { type: "compacted" })
+          else {
+            // Seen by CPP, it ended the chat's activity there as one told does: work that goes on is told again.
+            endActivity(chat)
+            mark(chat)
+          }
           // The compaction CPP planned is done: "compacts at" goes at once, not when CPP's view says so.
           if (!chat.raw?.warming?.compact_at) return
           chat.raw = { ...chat.raw, warming: { ...chat.raw.warming, compact_at: null, compact_reason: null } }

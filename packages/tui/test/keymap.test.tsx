@@ -403,14 +403,14 @@ test.each([
       mode: "global",
       commands: [
         {
-          id: "tab.close",
+          id: "session.tab.close",
           title: changing.command ? title() : "Close",
           bind: false,
           run: () => void calls.push("close"),
         },
       ],
     }))
-    Keymap.createLayer(() => ({ mode: "global", bindings: ["tab.close"] }))
+    Keymap.createLayer(() => ({ mode: "global", bindings: ["session.tab.close"] }))
     Keymap.createLayer(() => ({
       commands: [
         {
@@ -426,7 +426,7 @@ test.each([
 
   const app = await testRender(
     () => (
-      <ConfigProvider config={createTuiResolvedConfig({ keybinds: { "tab.close": "<leader>w" } })}>
+      <ConfigProvider config={createTuiResolvedConfig()}>
         <Keymap.Provider>
           <Harness />
         </Keymap.Provider>

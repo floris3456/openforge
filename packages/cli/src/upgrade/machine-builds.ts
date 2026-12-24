@@ -30,13 +30,12 @@ export const make = Effect.fn("upgrade.machine-builds.make")(function* (options:
 
   const fetch = Effect.fnUntraced(function* (platform: Release.Platform, target: string) {
     const manifest = yield* Release.manifest(options.base, options.version).pipe(
-      Effect.catch((error) =>
-        error.status === 404
-          ? none(`${name} was never published, so there is no build of it for that system`)
-          : Effect.fail(error),
+      Effect.mapError((error) =>
+        error.status === 404 ? never(`${name} was never published, so there is no build of it for that system`) : error,
       ),
     )
-    if (!manifest.assets[platform]) return yield* none(`${name} was published without a build for that system`)
+    if (!manifest.assets[platform])
+      return yield* Effect.fail(never(`${name} was published without a build for that system`))
     yield* Effect.logInfo("fetching the program for a machine of another system", {
       version: options.version,
       platform,
@@ -58,7 +57,7 @@ export const make = Effect.fn("upgrade.machine-builds.make")(function* (options:
 
   const get = Effect.fn("upgrade.machine-builds.get")(function* (system: MachineBuilds.System) {
     const platform = Release.platform(system.os, system.arch)
-    if (!platform) return yield* none(`no ${Product.name} release is built for that system`)
+    if (!platform) return yield* Effect.fail(never(`no ${Product.name} release is built for that system`))
     const target = file(options.layout, options.version, platform)
     if (yield* kept(target)) return target
     const failed = failures.get(platform)
@@ -71,14 +70,13 @@ export const make = Effect.fn("upgrade.machine-builds.make")(function* (options:
         Effect.gen(function* () {
           const tries = (failed?.tries ?? 0) + 1
           const wait = retries[tries - 1]
-          const error: MachineBuilds.Unavailable =
-            "never" in cause
-              ? cause
-              : {
-                  reason: `the build of ${name} for that system could not be fetched: ${cause.message}`,
-                  never: false,
-                  ...(wait ? { next: (yield* Clock.currentTimeMillis) + Duration.toMillis(wait) } : {}),
-                }
+          const error: MachineBuilds.Unavailable = unavailable(cause)
+            ? cause
+            : {
+                reason: `the build of ${name} for that system could not be fetched: ${cause.message}`,
+                never: false,
+                ...(wait ? { next: (yield* Clock.currentTimeMillis) + Duration.toMillis(wait) } : {}),
+              }
           failures.set(platform, { tries, error })
           return yield* Effect.fail(error)
         }),
@@ -95,7 +93,8 @@ export const make = Effect.fn("upgrade.machine-builds.make")(function* (options:
   } satisfies MachineBuilds.Interface
 })
 
-const none = (reason: string) => Effect.fail<MachineBuilds.Unavailable>({ reason, never: true })
+const never = (reason: string): MachineBuilds.Unavailable => ({ reason, never: true })
+const unavailable = (cause: object): cause is MachineBuilds.Unavailable => "never" in cause
 
 const digest = (file: string) =>
   Effect.tryPromise({

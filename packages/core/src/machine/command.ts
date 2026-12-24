@@ -216,9 +216,9 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Ma
 export const LASTING = "shell-"
 export const lastingKey = (process: string) => `machine.lasting:${process}`
 
-/** The wait before attempt `n` after a lost link: at once, then 1, 2, 4 … up to 30 seconds, or `longest`. */
-export const delay = (attempt: number, longest = 30_000) =>
-  attempt === 0 ? 0 : Math.min(longest, 1000 * 2 ** (attempt - 1))
+const backoff = (attempt: number, longest: number) => (attempt === 0 ? 0 : Math.min(longest, 1000 * 2 ** (attempt - 1)))
+/** The wait before attempt `n` after a lost link: at once, then 1, 2, 4 … up to 30 seconds. */
+export const delay = (attempt: number) => backoff(attempt, 30_000)
 
 /** Splits a command as a POSIX shell would: words, quotes and backslashes; nothing is expanded. */
 export const split = (command: string) => {
@@ -882,7 +882,7 @@ const layer = (options: Options) =>
             current.failed = Deferred.makeUnsafe()
             Deferred.doneUnsafe(failed, Exit.void)
             yield* Effect.race(
-              Effect.sleep(Duration.millis(delay(tries++, answered.get(id) ? undefined : UNANSWERED_RETRY))),
+              Effect.sleep(Duration.millis(answered.get(id) ? delay(tries++) : backoff(tries++, UNANSWERED_RETRY))),
               current.wanted.await,
             )
           }

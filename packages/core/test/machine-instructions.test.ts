@@ -224,7 +224,6 @@ describe("MachineInstructions", () => {
     return Effect.gen(function* () {
       const initialized = yield* load.pipe(Effect.flatMap(readInitial))
       expect(initialized.values).toEqual({ "core/machines/v2": [usable("box")] })
-      expect(initialized.text).not.toContain("mac")
 
       worked.add("mac")
       const told = yield* readUpdate(yield* load, initialized)

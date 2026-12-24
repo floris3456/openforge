@@ -1,11 +1,12 @@
 import type { PacerReviewAnswer, PacerReviewItem } from "@opencode/client"
 import { TextAttributes, type Clock, type RGBA, type TextareaRenderable } from "@opentui/core"
-import { createMemo, For, Index, Show } from "solid-js"
+import { createMemo, For, Index, Match, Show, Switch } from "solid-js"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
-import { TILE } from "./layout"
+import { linesFrom, type Bar } from "./layout"
 import { viewOf } from "./marks"
 import { MarkedPicture } from "./picture"
+import { wrap } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version, "Same layout as the dashboard"):
 // the review screen's header, the bar under the panel (the large count, the strip of items, the comment box) and the
@@ -134,7 +135,6 @@ export function figures(text: string) {
   )
 }
 
-/** The columns the large count of `at` of `of` takes, its words and its gap to the strip included. */
 // The item on show by the board's number, as the strip and the comment box name it, with its place among the round's
 // items beside: "item 5 · 2 of 4" (the owner, reviewing the live test: one numbering everywhere).
 // `answered` is left out for a closed round, which has nothing to answer.
@@ -143,33 +143,41 @@ const countLines = (n: number, at: number, of: number, answered: number | undefi
   answered === undefined ? "closed" : `${answered} answered · ${of - answered} to go`,
 ]
 
-export const countWidth = (n: number, at: number, of: number, answered: number | undefined) =>
-  Math.max(figures(String(n))[0]!.length, ...countLines(n, at, of, answered).map((line) => line.length)) + 2
-
 export function Count(props: {
   readonly n: number
   readonly at: number
   readonly of: number
   readonly answered: number | undefined
+  readonly place: Bar["count"]
 }) {
   const theme = useTheme().surface("dialog")
   const rows = () => figures(String(props.n))
   return (
-    <box width={countWidth(props.n, props.at, props.of, props.answered)} flexShrink={0} paddingTop={1}>
-      <Index each={rows()}>
-        {(row) => (
-          <text fg={theme.text.base} wrapMode="none" selectable={false}>
-            {row()}
-          </text>
-        )}
-      </Index>
-      <Index each={countLines(props.n, props.at, props.of, props.answered)}>
-        {(line) => (
-          <text fg={theme.text.muted} wrapMode="none">
-            {line()}
-          </text>
-        )}
-      </Index>
+    <box
+      position="absolute"
+      left={props.place.left}
+      top={props.place.top}
+      flexDirection={props.place.flat ? "row" : "column"}
+      gap={props.place.flat ? 2 : 0}
+    >
+      <box flexShrink={0}>
+        <Index each={rows()}>
+          {(row) => (
+            <text fg={theme.text.base} wrapMode="none" selectable={false}>
+              {row()}
+            </text>
+          )}
+        </Index>
+      </box>
+      <box flexShrink={0}>
+        <Index each={countLines(props.n, props.at, props.of, props.answered)}>
+          {(line) => (
+            <text fg={theme.text.muted} wrapMode="none">
+              {line()}
+            </text>
+          )}
+        </Index>
+      </box>
     </box>
   )
 }
@@ -198,15 +206,81 @@ export function endedWords(ended: Ended, width: number) {
     : cut(`${word}. Ctrl+Z undoes it.`, width)
 }
 
-export function Strip(props: {
+/** What is said of an outline an answer or a move dropped. */
+export const droppedWords = (width: number) => {
+  const words = "Outline dropped. Ctrl+Z brings it back."
+  return words.length <= width ? words : cut("Dropped. Ctrl+Z undoes it.", width)
+}
+
+/** The line over the small pictures: the item's name and who sent it; in its place a refusal, or what was dropped or
+ *  ended. At its end how many small pictures there are before and after those in view. */
+export function StripLine(props: {
   readonly width: number
-  readonly index: number
-  readonly tiles: readonly Tile[]
-  /** The line over the tiles: the item's name and who sent it; in its place what was just ended, or a refusal. */
+  /** The bar's columns, which a refusal too long for the line takes: over the comment's title, until the next move. */
+  readonly whole: number
   readonly name: string
   readonly about: string
   readonly refusal?: string
+  readonly dropped: boolean
   readonly ended?: Ended
+  readonly before: number
+  readonly after: number
+  readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
+}) {
+  const theme = useTheme().surface("dialog")
+  const more = () => [props.before ? `‹ ${props.before}` : "", props.after ? `${props.after} ›` : ""].filter(Boolean).join("  ")
+  const over = () => (props.refusal?.length ?? 0) > props.width
+  const width = () => (over() ? props.whole : props.width)
+  const room = () => width() - (more() ? more().length + 2 : 0)
+  return (
+    <box
+      flexDirection="row"
+      width={width()}
+      height={1}
+      flexShrink={0}
+      zIndex={1}
+      backgroundColor={over() ? theme.background.base : undefined}
+    >
+      <Switch
+        fallback={
+          <text wrapMode="none" height={1} flexGrow={1}>
+            <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{cut(props.name, room())}</span>
+            <span style={{ fg: theme.text.muted }}>{`  ${cut(props.about, room() - props.name.length - 2)}`}</span>
+          </text>
+        }
+      >
+        <Match when={props.refusal}>
+          {(refusal) => (
+            <text fg={theme.text.feedback.error.base} wrapMode="none" height={1} flexGrow={1}>
+              {cut(refusal(), room())}
+            </text>
+          )}
+        </Match>
+        <Match when={props.dropped}>
+          <text fg={theme.text.feedback.info.base} wrapMode="none" height={1} flexGrow={1}>
+            {droppedWords(room() - 1)}
+          </text>
+        </Match>
+        <Match when={props.ended}>
+          {(ended) => (
+            <text fg={props.colourOf(ended().verdict)} wrapMode="none" height={1} flexGrow={1}>
+              {endedWords(ended(), room() - 1)}
+            </text>
+          )}
+        </Match>
+      </Switch>
+      <text fg={theme.text.muted} wrapMode="none" height={1} flexShrink={0} selectable={false}>
+        {more()}
+      </text>
+    </box>
+  )
+}
+
+/** The round's items as small pictures, in the lines the layout gives them, from the left edge on. */
+export function Strip(props: {
+  readonly bar: Bar
+  readonly index: number
+  readonly tiles: readonly Tile[]
   readonly clock: Clock
   readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
   readonly sign: (verdict: PacerReviewAnswer | null | undefined) => string
@@ -214,104 +288,71 @@ export function Strip(props: {
 }) {
   const theme = useTheme().surface("dialog")
   const terminal = useImageTerminal()
-  // The tiles around the one on show, as many as fit, with a mark at each end that has more.
-  const shown = createMemo(() => {
-    const fit = Math.max(1, Math.floor((props.width - 2) / (TILE.width + 1)))
-    const start = Math.max(0, Math.min(props.tiles.length - fit, props.index - Math.floor(fit / 2)))
-    return {
-      tiles: props.tiles.slice(start, start + fit),
-      before: start > 0,
-      after: start + fit < props.tiles.length,
-    }
+  const inner = (at: number) => ({ columns: props.bar.tiles.widths[at]! - 2, rows: props.bar.tiles.height - 2 })
+  const lines = createMemo(() => {
+    const from = linesFrom(props.bar.tiles, props.index)
+    return props.bar.tiles.lines.slice(from, from + props.bar.tiles.shown)
   })
   return (
-    <box flexGrow={1} minWidth={0}>
-      <Show
-        when={props.refusal}
-        fallback={
-          <Show
-            when={props.ended}
-            fallback={
-              <text wrapMode="none" height={1}>
-                <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{cut(props.name, props.width)}</span>
-                <span style={{ fg: theme.text.muted }}>{`  ${cut(props.about, props.width - props.name.length - 2)}`}</span>
-              </text>
-            }
-          >
-            {(ended) => (
-              <text fg={props.colourOf(ended().verdict)} wrapMode="none" height={1}>
-                {endedWords(ended(), props.width - 1)}
-              </text>
-            )}
-          </Show>
-        }
-      >
-        {(refusal) => (
-          <text fg={theme.text.feedback.error.base} wrapMode="none" height={1}>
-            {cut(refusal(), props.width)}
-          </text>
+    <box position="absolute" left={0} top={1} width={props.bar.tiles.width}>
+      <Index each={lines()}>
+        {(line) => (
+          <box flexDirection="row" height={props.bar.tiles.height} gap={1} flexShrink={0}>
+            <Index each={line().flatMap((at) => props.tiles[at] ?? [])}>
+              {(tile) => (
+                <box
+                  width={inner(tile().at).columns + 2}
+                  height={props.bar.tiles.height}
+                  flexShrink={0}
+                  border
+                  borderColor={tile().at === props.index ? theme.text.base : theme.border.base}
+                  titleColor={tile().at === props.index ? theme.text.base : theme.text.muted}
+                  title={`${tile().item.n}${props.sign(tile().verdict)}${tile().notes ? ` ✎${tile().notes}` : ""}`}
+                  titleAlignment="left"
+                  onMouseUp={() => props.onItem(tile().at)}
+                >
+                  <Show
+                    when={tile().item.kind === "picture" && tile().thumb instanceof Uint8Array && tile().item.file?.width}
+                    fallback={
+                      <text fg={theme.text.muted} wrapMode="none" selectable={false}>
+                        {tile().item.kind === "decision" ? "?" : tile().item.kind === "text" ? "¶" : "…"}
+                        {"\n"}
+                        {wrap(tile().item.name, inner(tile().at).columns)
+                          .slice(0, inner(tile().at).rows - 1)
+                          .join("\n")}
+                      </text>
+                    }
+                  >
+                    <MarkedPicture
+                      bytes={tile().thumb as Uint8Array}
+                      picture={{ width: tile().item.file!.width!, height: tile().item.file!.height! }}
+                      columns={inner(tile().at).columns}
+                      rows={inner(tile().at).rows}
+                      view={viewOf(
+                        { width: tile().item.file!.width!, height: tile().item.file!.height! },
+                        {
+                          width: inner(tile().at).columns * terminal.cell().width,
+                          height: inner(tile().at).rows * terminal.cell().height,
+                        },
+                        1,
+                        { x: 0.5, y: 0.5 },
+                      )}
+                      strokes={NONE}
+                      clock={props.clock}
+                    />
+                  </Show>
+                </box>
+              )}
+            </Index>
+          </box>
         )}
-      </Show>
-      <box flexDirection="row" height={TILE.height} gap={1}>
-        <text fg={theme.text.muted} width={1} wrapMode="none">
-          {shown().before ? "‹" : " "}
-        </text>
-        <Index each={shown().tiles}>
-          {(each) => {
-            const tile = () => each()
-            return (
-            <box
-              width={TILE.width}
-              height={TILE.height}
-              flexShrink={0}
-              border
-              borderColor={tile().at === props.index ? theme.text.base : theme.border.base}
-              title={`${tile().item.n}${props.sign(tile().verdict)}${tile().notes ? ` ✎${tile().notes}` : ""}`}
-              titleAlignment="left"
-              onMouseUp={() => props.onItem(tile().at)}
-            >
-              <Show
-                when={tile().item.kind === "picture" && tile().thumb instanceof Uint8Array && tile().item.file?.width}
-                fallback={
-                  <text fg={theme.text.muted} wrapMode="none" selectable={false}>
-                    {tile().item.kind === "decision" ? "?" : tile().item.kind === "text" ? "¶" : "…"}
-                    {"\n"}
-                    {cut(tile().item.name, TILE.width - 2)}
-                  </text>
-                }
-              >
-                <MarkedPicture
-                  bytes={tile().thumb as Uint8Array}
-                  picture={{ width: tile().item.file!.width!, height: tile().item.file!.height! }}
-                  columns={TILE.width - 2}
-                  rows={TILE.height - 2}
-                  view={viewOf(
-                    { width: tile().item.file!.width!, height: tile().item.file!.height! },
-                    {
-                      width: (TILE.width - 2) * terminal.cell().width,
-                      height: (TILE.height - 2) * terminal.cell().height,
-                    },
-                    1,
-                    { x: 0.5, y: 0.5 },
-                  )}
-                  strokes={NONE}
-                  clock={props.clock}
-                />
-              </Show>
-            </box>
-            )
-          }}
-        </Index>
-        <text fg={theme.text.muted} width={1} wrapMode="none">
-          {shown().after ? "›" : " "}
-        </text>
-      </box>
+      </Index>
     </box>
   )
 }
 
 export function Comment(props: {
-  readonly width: number
+  readonly place: Bar["comment"]
   readonly title: string
   readonly warn: boolean
   /** The key that opens it; none when nothing does. */
@@ -324,10 +365,10 @@ export function Comment(props: {
 }) {
   const theme = useTheme().surface("dialog")
   return (
-    <box width={props.width} flexShrink={0} paddingLeft={1}>
-      <text wrapMode="none" height={1}>
+    <box position="absolute" left={props.place.left} top={props.place.top} width={props.place.width}>
+      <text wrapMode="none" height={1} marginLeft={props.place.indent}>
         <span style={{ fg: props.warn ? theme.text.feedback.warning.base : theme.text.base, attributes: TextAttributes.BOLD }}>
-          {cut(props.title, props.width - (props.cap?.length ?? 0) - 4)}
+          {cut(props.title, props.place.width - props.place.indent - (props.cap?.length ?? 0) - 4)}
         </span>
         <Show when={!props.open && props.cap}>
           {" "}
@@ -335,7 +376,7 @@ export function Comment(props: {
         </Show>
       </text>
       <box
-        height={5}
+        height={props.place.height}
         border
         borderColor={props.open ? theme.text.formfield.focused : theme.border.base}
         onMouseUp={() => props.onOpen()}
@@ -350,7 +391,7 @@ export function Comment(props: {
         >
           <textarea
             ref={props.onTextarea}
-            height={3}
+            height={props.place.height - 2}
             wrapMode="word"
             textColor={theme.text.formfield.base}
             focusedTextColor={theme.text.formfield.base}

@@ -31,8 +31,10 @@ export const zoomed = (z: number) => Math.min(ZOOM_MAX, Math.max(1, z))
  * than its pixels; each axis' `place` a share from its start (0) to its end (1), centred where it fits. Not zoomed,
  * it fits below the room's top `clear` pixels.
  */
-export function viewOf(picture: Size, room: Size, zoom: number, place: { x: number; y: number }, clear = 0) {
-  // At rest the picture keeps clear of the room's top `clear` pixels (the words over it), as the dashboard's does.
+export function viewOf(picture: Size, room: Size, zoom: number, place: { x: number; y: number }, words?: number) {
+  // At rest the picture keeps clear of the room's top `words` pixels (the words over it), as the dashboard's does, and
+  // stands right under them; without words to speak of, as a small picture, in the room's middle.
+  const clear = words ?? 0
   const rest = zoomed(zoom) === 1
   const fit = Math.min(1, room.width / picture.width, (room.height - (rest ? clear : 0)) / picture.height)
   const scale = fit * zoomed(zoom)
@@ -43,7 +45,8 @@ export function viewOf(picture: Size, room: Size, zoom: number, place: { x: numb
   return {
     scale,
     left: offset(place.x, width, room.width),
-    top: rest ? Math.max(clear, top) : top,
+    // Zoomed in, it leaves its place under the words only as it needs their rows, then the room's end.
+    top: words === undefined || height > room.height ? top : Math.min(clear, room.height - height),
     width,
     height,
   }

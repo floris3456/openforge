@@ -14,7 +14,7 @@ import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
-import { besideWidth, BAR, reviewLayout } from "./layout"
+import { linesFrom, reviewLayouts } from "./layout"
 import {
   cellPoint,
   dragBox,
@@ -36,9 +36,10 @@ import {
 } from "./marks"
 import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
 import { openReview } from "./open"
-import { DecisionPane, PicturePane, TextPane, type MouseKind, type Words } from "./panes"
-import { ago, Comment, Count, countWidth, cut, Header, KeysLine, Strip, type Button, type Ended, type Key } from "./parts"
+import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
+import { ago, Comment, Count, cut, Header, KeysLine, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
 import { useReview } from "./store"
+import { textLines, wordsSize, type Words } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed
 // on 2026-12-19): the person's review of a task's round over the whole window, in the theme's colours, laid out and
@@ -47,11 +48,13 @@ import { useReview } from "./store"
 // and X answer the item on show and go on to the next without an answer; C its comment; after the last, the comment on
 // the whole review, and Enter ends it. Notes go on a picture as boxes (a drag) and outlines (clicks), by keys through
 // N's grid, and on a text's lines; each is kept at once, its words typed in a box under it. Every write goes to CPP in
-// the order made while the screen shows it at once; one that fails is put back.
+// the order made while the screen shows it at once; one that fails is put back. An answer or a move works whatever is in
+// hand: an open field's words are kept, a drawing is dropped, and Ctrl+Z brings an outline of three points or more back.
 
 type Answer = { readonly verdict: PacerReviewAnswer | null; readonly choice?: number }
 type Undo = { readonly target: Target } & (
-  | { readonly kind: "answer"; readonly n: number; readonly previous: Answer }
+  | { readonly kind: "answer"; readonly n: number; readonly previous: Answer; readonly outline?: Outline }
+  | { readonly kind: "outline"; readonly n: number; readonly outline: Outline }
   | { readonly kind: "verdict"; readonly round: number }
   | { readonly kind: "note"; readonly before?: Note; readonly after?: Note }
 )
@@ -75,12 +78,17 @@ type Target = {
   readonly n?: number
 }
 
+type Outline = { readonly kind: "outline"; readonly pane: "result" | "compare"; readonly points: readonly Point[] }
+
 /** What is being drawn: a box dragged (cells), an outline (the picture's pixels), N's grid, or a text's lines. */
 type Draft =
   | { readonly kind: "box"; readonly pane: "result" | "compare"; readonly from: Point; readonly to: Point }
-  | { readonly kind: "outline"; readonly pane: "result" | "compare"; readonly points: readonly Point[] }
+  | Outline
   | { readonly kind: "grid"; readonly pane: "result" | "compare"; readonly box: Box }
   | { readonly kind: "lines"; readonly pane: Pane; readonly from: number; readonly to: number; readonly keys: boolean }
+
+/** The small copy's longest side, in pixels. */
+const SMALL_COPY = 320
 
 const WORD = { picture: "picture", text: "text", decision: "decision" } as const
 
@@ -111,7 +119,10 @@ export function DialogReview(props: {
   const [comments, setComments] = createStore<Record<number, { id?: string; text: string }>>({})
   const [notes, setNotes] = createSignal<readonly Note[]>([])
   const [whole, setWhole] = createSignal("")
+  /** The comment box is the whole review's: from its end being asked for until he looks at an item again. */
   const [ending, setEnding] = createSignal(false)
+  /** The end was asked for once on this review: Enter asks for it again, on a round answered anew after its end too. */
+  const [askedEnd, setAskedEnd] = createSignal(false)
   const [askedWhy, setAskedWhy] = createSignal(false)
   const [wholeVerdict, setWholeVerdict] = createSignal<"pass" | "deny">()
   const [field, setField] = createSignal<"item" | "whole" | "note">()
@@ -187,12 +198,14 @@ export function DialogReview(props: {
         setReview(undefined)
         setFailed(undefined)
         setJustEnded(undefined)
+        setDropped(false)
         setIndex(0)
         setAnswers(reconcile({}))
         setComments(reconcile({}))
         setNotes([])
         setWhole("")
         setEnding(false)
+        setAskedEnd(false)
         setAskedWhy(false)
         setWholeVerdict(undefined)
         setField(undefined)
@@ -209,7 +222,6 @@ export function DialogReview(props: {
     const asked = part()?.round ?? target().round
     return (asked === undefined ? undefined : read.rounds.find((one) => one.round === asked)) ?? roundOf(read)
   })
-  const layout = createMemo(() => reviewLayout(dimensions().width, dimensions().height, round()?.notice))
   /** What the round says to the person, where the layout has it: a hint, so in the colour of one. */
   const notice = () => {
     const said = layout().notice
@@ -274,6 +286,27 @@ export function DialogReview(props: {
     const shown = round()
     return shown ? waitingOf(shown) : []
   })
+  /** A text's lines, split once however often the layout asks for them; one that can't be read is a line that says so. */
+  const read = new WeakMap<Uint8Array, readonly string[]>()
+  const readLines = (bytes: Uint8Array | "failed" | undefined) => {
+    if (!(bytes instanceof Uint8Array)) return bytes && [bytes]
+    const lines = read.get(bytes) ?? textLines(new TextDecoder().decode(bytes))
+    read.set(bytes, lines)
+    return lines
+  }
+  // Stepping through the items moves nothing, but onto one far higher than the usual ones and off it.
+  const layoutsAt = (zoomed: boolean) =>
+    reviewLayouts(dimensions().width, dimensions().height, {
+      notice: round()?.notice,
+      items: items(),
+      cell: terminal.cell(),
+      words: (one, pane) => wordsFor(one, pane, true),
+      text: (file) => readLines(files[file.sha256]),
+      single: single() !== undefined,
+      zoomed,
+    })
+  const layouts = createMemo(() => layoutsAt(zoom() > 1))
+  const layout = createMemo(() => layouts()(index()))
   const item = (): PacerReviewItem | undefined => items()[index()]
   const answered = () => items().filter((one) => answers[one.n]?.verdict).length
   createEffect(on(index, () => resetView(), { defer: true }))
@@ -286,25 +319,39 @@ export function DialogReview(props: {
   })
   const visible = (pane: Pane) => (draft() ? [] : marks().filter((one) => one.note.pane === pane))
 
-  // Pictures and texts are read once shown: the item on show and the next; every picture's small copy for the strip.
+  /** The copy an item's small picture is drawn from: the large one where the strip draws it larger than the small copy. */
+  const copyKey = (one: PacerReviewItem, at: number) => {
+    const { widths, height } = layout().bar.tiles
+    const cell = terminal.cell()
+    const small = Math.max((widths[at] ?? 0) * cell.width, height * cell.height) <= SMALL_COPY
+    return small ? `${one.file!.sha256}:320` : one.file!.sha256
+  }
+
+  // Pictures are read once shown: the item on show and the next; every picture's small copy for the strip.
+  // Each is asked for once, whichever items share it: every answer is new bytes, which all of them would decode again.
+  const asked = new Set<string>()
+  const ask = (key: string, sha256: string, size?: "2560" | "320") => {
+    if (asked.has(key)) return
+    asked.add(key)
+    store.file(sha256, size).then(
+      (bytes) => setFiles(key, bytes),
+      () => setFiles(key, "failed"),
+    )
+  }
   createEffect(() => {
     const shown = [item(), items()[index() + 1]].flatMap((one) => [one?.file, one?.compare])
     shown.forEach((file) => {
-      if (!file || files[file.sha256] !== undefined) return
+      if (!file) return
       const picture = file.mime.startsWith("image/") && file.mime !== "image/svg+xml"
-      store.file(file.sha256, picture ? "2560" : undefined).then(
-        (bytes) => setFiles(file.sha256, bytes),
-        () => setFiles(file.sha256, "failed"),
-      )
+      ask(file.sha256, file.sha256, picture ? "2560" : undefined)
     })
-    items().forEach((one) => {
-      const file = one.kind === "picture" ? one.file : undefined
-      const key = file && `${file.sha256}:320`
-      if (!file || !key || files[key] !== undefined) return
-      store.file(file.sha256, "320").then(
-        (bytes) => setFiles(key, bytes),
-        () => setFiles(key, "failed"),
-      )
+    items().forEach((one, at) => {
+      // Every text of the round: how high the panel is hangs on them all.
+      for (const file of [one.file, one.compare])
+        if (file?.mime.startsWith("text/")) ask(file.sha256, file.sha256)
+      if (one.kind !== "picture" || !one.file) return
+      const key = copyKey(one, at)
+      ask(key, one.file.sha256, key === one.file.sha256 ? "2560" : "320")
     })
   })
 
@@ -314,18 +361,45 @@ export function DialogReview(props: {
   createEffect(on([index, target], () => setRefusal(undefined), { defer: true }))
   // What was just ended, on the review after it, said there too and as long: until he moves or answers.
   const [justEnded, setJustEnded] = createSignal<Ended>()
+  // An outline dropped by an answer or a move, said there too, while the next Ctrl+Z brings it back.
+  const [dropped, setDropped] = createSignal(false)
   const fail = (error: unknown) =>
     setRefusal(`Not saved: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`)
 
-  function answerItem(n: number, next: Answer, remember = true) {
+  function remember(entry: Undo | undefined) {
+    if (!entry) return
+    undo.push(entry)
+    setDropped("outline" in entry && entry.outline !== undefined)
+  }
+
+  /**
+   * Leaves what is in hand, for an answer, a move or another tool: an open field with its words kept, a drawing dropped.
+   * It never makes a note of one. An outline of three points or more comes back as the entry that undoes its loss.
+   */
+  function letGo(): Extract<Undo, { kind: "outline" }> | undefined {
+    const current = draft()
+    const shown = item()
+    if (field()) leaveField(true)
+    press = undefined
+    batch(() => {
+      setDraft(undefined)
+      setSelected(undefined)
+      setMenu(undefined)
+    })
+    if (!shown || current?.kind !== "outline" || current.points.length < 3) return
+    return { kind: "outline", target: target(), n: shown.n, outline: current }
+  }
+
+  function answerItem(n: number, next: Answer, undoable: { readonly outline?: Outline } | false = {}) {
     setJustEnded(undefined)
+    setRefusal(undefined)
     const shown = target()
     const id = shown.task
     // Copies, not the store's own objects: a store's setter merges into those, so they would read as the new answer.
     const was = answers[n]
     const previous: Answer = was ? { verdict: was.verdict, choice: was.choice } : { verdict: null }
     setAnswers(n, { choice: undefined, ...next })
-    if (remember) undo.push({ kind: "answer", target: shown, n, previous })
+    if (undoable) remember({ kind: "answer", target: shown, n, previous, outline: undoable.outline })
     void store
       .write(() =>
         store.api().mark({
@@ -348,23 +422,25 @@ export function DialogReview(props: {
   }
 
   function answer(verdict: PacerReviewAnswer, choice?: number) {
-    if (field() || closed()) return
+    if (closed()) return
     // A round without items is passed or denied whole, then asks for its comment.
     if (round() && items().length === 0 && verdict !== "dismiss" && choice === undefined) {
-      batch(() => {
-        setWholeVerdict(verdict)
-        setEnding(true)
-        setField("whole")
-      })
-      return
+      letGo()
+      setWholeVerdict(verdict)
+      return askEnd()
     }
     const shown = item()
     if (!shown) return
     if (choice !== undefined && (shown.kind !== "decision" || choice > (shown.options?.length ?? 0))) return
-    answerItem(shown.n, {
-      verdict,
-      ...(shown.kind === "decision" && verdict === "pass" ? { choice: choice ?? answers[shown.n]?.choice ?? 1 } : {}),
-    })
+    const outline = letGo()?.outline
+    answerItem(
+      shown.n,
+      {
+        verdict,
+        ...(shown.kind === "decision" && verdict === "pass" ? { choice: choice ?? answers[shown.n]?.choice ?? 1 } : {}),
+      },
+      { outline },
+    )
     advance()
   }
 
@@ -379,15 +455,20 @@ export function DialogReview(props: {
   const askEnd = () =>
     batch(() => {
       setEnding(true)
+      setAskedEnd(true)
       setField("whole")
     })
-  /** Every item answered on a round not ended yet: Ctrl+Z took its end back, or the screen closed before it. */
-  const unended = () =>
-    round()?.verdict === undefined && !closed() && items().length > 0 && answered() === items().length
+  /** Whether Enter asks for the end: every item answered, on a round not ended yet or once its end was asked for. */
+  const endable = () =>
+    !closed() &&
+    answered() === items().length &&
+    (askedEnd() || (items().length > 0 && round()?.verdict === undefined))
 
   /** Opens the comment of the item on show, or of the whole review at its end. */
   function openComment() {
     if (closed()) return follow()
+    if (field() === "item" || field() === "whole") return
+    remember(letGo())
     setField(ending() ? "whole" : "item")
   }
 
@@ -427,11 +508,23 @@ export function DialogReview(props: {
       return all.map((one, place) => (place === at ? next : one))
     })
 
-  function writeNote(before: Note | undefined, after: Note | undefined, remember = true) {
+  /** The comment on the whole review, kept by CPP as typed: the screen closed before the end doesn't lose it. */
+  function saveWhole(text: string) {
+    const kept = whole()
+    if (kept === text) return
+    const shown = target()
+    setWhole(text)
+    if (closed() || round()?.verdict !== undefined) return
+    void store
+      .write(() => store.api().comment({ sessionID: props.sessionID, task: shown.task, text }))
+      .catch(fail)
+  }
+
+  function writeNote(before: Note | undefined, after: Note | undefined, undoable = true) {
     const shown = target()
     const id = shown.task
     swap(before, after)
-    if (remember) undo.push({ kind: "note", target: shown, before, after })
+    if (undoable) remember({ kind: "note", target: shown, before, after })
     void store
       .write(() =>
         after
@@ -563,7 +656,7 @@ export function DialogReview(props: {
         async (written) => {
           const title = review()?.task.title ?? id
           const stays = written.moved === false ? written.state : undefined
-          undo.push({ kind: "verdict", target: ended, round: shown.round })
+          remember({ kind: "verdict", target: ended, round: shown.round })
           store.refresh(props.sessionID)
           // The task's other parts first, by what waits now: one ended elsewhere is gone, one handed in since is there.
           const left = ended.parts
@@ -622,13 +715,20 @@ export function DialogReview(props: {
 
   function back() {
     const last = undo.pop()
+    setDropped(false)
     if (!last) return
-    // An answer or a note given on another review: that one shows first, and the next Ctrl+Z takes it back there.
+    // Something done on another review: that one shows first, and the next Ctrl+Z takes it back there.
     if (last.kind !== "verdict" && last.target.task !== task()) {
-      undo.push(last)
-      return setTarget(last.target)
+      setTarget(last.target)
+      return remember(last)
     }
-    if (last.kind === "answer") return answerItem(last.n, last.previous, false)
+    if (last.kind === "answer") {
+      answerItem(last.n, last.previous, false)
+      setEnding(false)
+      if (last.outline) drawAgain(last.n, last.outline)
+      return
+    }
+    if (last.kind === "outline") return drawAgain(last.n, last.outline)
     if (last.kind === "note") {
       batch(() => {
         setSelected(undefined)
@@ -647,14 +747,33 @@ export function DialogReview(props: {
       )
   }
 
+  /** A dropped outline as it was, on its item, to go on with. */
+  function drawAgain(n: number, outline: Outline) {
+    const at = items().findIndex((one) => one.n === n)
+    if (at === -1) return
+    showItem(at)
+    setDraft(outline)
+  }
+
   function step(direction: number) {
     const { entry, parts, at: on = 0 } = target()
-    if (parts?.[on + direction]) return setTarget(partOf(entry, parts, on + direction))
-    const all = list()
-    if (all.length === 0) return
     const at = place_()
-    const next = at === -1 ? all[0] : all[at + direction]
-    if (next) setTarget({ entry: next, task: next })
+    const other = at === -1 ? list()[0] : list()[at + direction]
+    const next = parts?.[on + direction]
+      ? partOf(entry, parts, on + direction)
+      : other
+        ? { entry: other, task: other }
+        : undefined
+    const left = letGo()
+    if (next) setTarget(next)
+    remember(left)
+  }
+
+  /** What is kept of what the open field edits. */
+  const keptText = () => {
+    if (field() === "whole") return whole()
+    if (field() === "note") return noteOf(editing())?.text ?? ""
+    return comments[item()?.n ?? -1]?.text ?? ""
   }
 
   // The field open: its text from what it edits, focused once drawn.
@@ -663,16 +782,7 @@ export function DialogReview(props: {
       if (!which) return textarea?.blur()
       setTimeout(() => {
         if (!textarea || textarea.isDestroyed) return
-        const shown = item()
-        textarea.setText(
-          which === "whole"
-            ? whole()
-            : which === "note"
-              ? (noteOf(editing())?.text ?? "")
-              : shown
-                ? (comments[shown.n]?.text ?? "")
-                : "",
-        )
+        textarea.setText(keptText())
         textarea.gotoBufferEnd()
         textarea.focus()
       }, 1)
@@ -684,7 +794,7 @@ export function DialogReview(props: {
     const text = textarea?.plainText ?? ""
     const shown = item()
     if (keep && which === "item" && shown) saveComment(shown.n, text, shown.kind)
-    if (keep && which === "whole") setWhole(text)
+    if (keep && which === "whole") saveWhole(text)
     if (which === "note") {
       const note = noteOf(editing())
       if (keep && note && note.text !== text) writeNote(note, { ...note, text })
@@ -697,10 +807,7 @@ export function DialogReview(props: {
     const which = field()
     if (which === "item" || which === "note") {
       leaveField(true)
-      if (which === "item" && answered() === items().length && items().length > 0) {
-        setEnding(true)
-        setField("whole")
-      }
+      if (which === "item" && answered() === items().length && items().length > 0) askEnd()
       return
     }
     if (which === "whole") {
@@ -719,7 +826,7 @@ export function DialogReview(props: {
     if (!hasCompare || single() === "result") return { result: inner.width, compare: 0 }
     if (single() === "compare") return { result: 0, compare: inner.width }
     if (layout().beside) {
-      const half = besideWidth(layout())
+      const half = Math.floor((inner.width - 1) / 2)
       return { result: half, compare: inner.width - half - 1 }
     }
     return { result: inner.width, compare: 0 }
@@ -730,21 +837,22 @@ export function DialogReview(props: {
     const file = fileOf(pane)
     return { width: file?.width ?? 1, height: file?.height ?? 1 }
   }
-  const roomOf = (pane: "result" | "compare") => {
+  const roomOf = (pane: "result" | "compare", at = layout()) => {
     const cell = terminal.cell()
-    return { width: panes()[pane] * cell.width, height: layout().inner.height * cell.height }
+    return { width: panes()[pane] * cell.width, height: at.inner.height * cell.height }
   }
   const isPicture = (file: PacerReviewFile | undefined) => !!file && !file.mime.startsWith("text/")
 
   function onPicture(pane: "result" | "compare", kind: MouseKind, at: Point, view: View) {
-    if (field() === "item" || field() === "whole") leaveField(true)
+    // Only a press leaves a field: the pointer passing over the picture must not, or the letters typed next would answer.
+    if (field() && (kind === "down" || kind === "right")) leaveField(true)
     const picture = pictureOf(pane)
     const cell = terminal.cell()
     if (kind === "wheel-up" || kind === "wheel-down") {
       const next = zoomed(zoom() * (kind === "wheel-up" ? ZOOM_STEP : 1 / ZOOM_STEP))
       const pointer: Point = [(at[0] + 0.5) * cell.width, (at[1] + 0.5) * cell.height]
       return batch(() => {
-        setPlace(zoomAt(picture, roomOf(pane), view, next, pointer))
+        setPlace(zoomAt(picture, roomOf(pane, layoutsAt(next > 1)(index())), view, next, pointer))
         setZoom(next)
       })
     }
@@ -758,7 +866,6 @@ export function DialogReview(props: {
       return
     }
     if (kind === "down") {
-      if (field() === "note") leaveField(true)
       setMenu(undefined)
       press = { pane, at, dragged: false }
       return
@@ -788,7 +895,7 @@ export function DialogReview(props: {
       if (current.points.length >= POINTS_MAX) return
       return setDraft({ ...current, points: [...current.points, point] })
     }
-    if (current) return setDraft(undefined)
+    if (current) return remember(letGo())
     const hit = markAt(
       visible(pane).flatMap((one) => (shapeOf(one.note) ? [{ id: one.note.id, shape: shapeOf(one.note)! }] : [])),
       point,
@@ -852,22 +959,17 @@ export function DialogReview(props: {
   function startGrid() {
     const shown = item()
     if (!shown || closed()) return
+    remember(letGo())
     if (shown.kind === "decision") return setField("item")
     const pane = picturePane()
     const file = fileOf(pane)
     if (shown.kind === "text" || !isPicture(file)) {
       const scroll = scrolls.get(pane === "compare" ? "compare" : "text")
       const top = scroll ? topLine(scroll) : 1
-      return batch(() => {
-        setSelected(undefined)
-        setDraft({ kind: "lines", pane: pane === "compare" ? "compare" : "text", from: top, to: top, keys: true })
-      })
+      return setDraft({ kind: "lines", pane: pane === "compare" ? "compare" : "text", from: top, to: top, keys: true })
     }
     const picture = pictureOf(pane)
-    batch(() => {
-      setSelected(undefined)
-      setDraft({ kind: "grid", pane, box: { x: 0, y: 0, w: picture.width, h: picture.height } })
-    })
+    setDraft({ kind: "grid", pane, box: { x: 0, y: 0, w: picture.width, h: picture.height } })
   }
 
   function gridKey(key: string, shift: boolean) {
@@ -963,18 +1065,23 @@ export function DialogReview(props: {
   }
 
   function showItem(at: number) {
+    const left = letGo()
     setJustEnded(undefined)
+    setDropped(false)
+    setEnding(false)
     setIndex(at)
+    remember(left)
   }
 
   function move(direction: number) {
     const next = index() + direction
-    if (next < 0 || next >= items().length) return
-    showItem(next)
+    if (next >= 0 && next < items().length) return showItem(next)
+    remember(letGo())
   }
 
   function togglePane() {
     if (!item()?.compare) return
+    remember(letGo())
     // One pane at a time already: F switches between the result and its comparison.
     if (!layout().beside) return setSingle((value) => (value === "compare" ? undefined : "compare"))
     setSingle((value) => (value === undefined ? "result" : value === "result" ? "compare" : undefined))
@@ -994,13 +1101,21 @@ export function DialogReview(props: {
     dialog.clear()
   }
 
+  function pointBack() {
+    const current = draft()
+    if (current?.kind !== "outline" || current.points.length <= 1) return setDraft(undefined)
+    setDraft({ ...current, points: current.points.slice(0, -1) })
+  }
+
   const drawing = () => draft() !== undefined && !(draft()?.kind === "lines" && !(draft() as { keys: boolean }).keys)
   const keysOn = () => field() === undefined && !layout().small
   const command = (bind: string, title: string, run: () => void) => ({ bind, title, group: "Review", run })
 
+  // On while a note is drawn or selected too: the layers for those take their own keys from it, and every other key does
+  // what it says, so that no answer or move is ever a dead key (his words of 24 Dec 2026, task d930g1095e70).
   Keymap.createLayer(() => ({
     mode: "modal",
-    enabled: keysOn() && !drawing() && !selected(),
+    enabled: keysOn(),
     priority: 1,
     commands: [
       command("left", "Item before", () => arrow(-1, 0)),
@@ -1030,7 +1145,7 @@ export function DialogReview(props: {
       command("pageup", "Scroll up", () => scrollText(-1)),
       command("return", "End the review", () => {
         if (closed()) return follow()
-        if (answered() === items().length && (ending() || unended())) askEnd()
+        if (endable()) askEnd()
       }),
       command("ctrl+z", "Undo", back),
       command("escape", "Back", escape),
@@ -1044,20 +1159,22 @@ export function DialogReview(props: {
     priority: 2,
     commands: [
       command("return", "Place the note", placeDraft),
-      command("backspace", "Take back a point", () => {
-        const current = draft()
-        if (current?.kind !== "outline") return
-        if (current.points.length <= 1) return setDraft(undefined)
-        setDraft({ ...current, points: current.points.slice(0, -1) })
-      }),
+      command("ctrl+z", "Take back a point", pointBack),
       command("escape", "Drop it", () => setDraft(undefined)),
-      ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) =>
-        command(digit, `Grid ${digit}`, () => gridKey(digit, false)),
-      ),
-      ...(["left", "right", "up", "down"] as const).flatMap((key) => [
-        command(key, `Move ${key}`, () => gridKey(key, false)),
-        command(`shift+${key}`, `Size ${key}`, () => gridKey(key, true)),
-      ]),
+      // The notes are hidden meanwhile.
+      command("tab", "Notes", () => {}),
+      command("shift+tab", "Notes back", () => {}),
+      ...(draft()?.kind === "outline"
+        ? [command("backspace", "Take back a point", pointBack)]
+        : [
+            ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) =>
+              command(digit, `Grid ${digit}`, () => gridKey(digit, false)),
+            ),
+            ...(["left", "right", "up", "down"] as const).flatMap((key) => [
+              command(key, `Move ${key}`, () => gridKey(key, false)),
+              command(`shift+${key}`, `Size ${key}`, () => gridKey(key, true)),
+            ]),
+          ]),
     ],
   }))
 
@@ -1099,21 +1216,33 @@ export function DialogReview(props: {
     ],
   }))
 
+  // The line over the strip says that Ctrl+Z brings the outline back: in the field the answer opened too, until he types.
+  Keymap.createLayer(() => ({
+    mode: "modal",
+    enabled: field() !== undefined && dropped(),
+    priority: 4,
+    commands: [
+      command("ctrl+z", "Undo", () => {
+        if (textarea && textarea.plainText !== keptText()) return void textarea.undo()
+        back()
+      }),
+    ],
+  }))
+
   onCleanup(() => textarea?.blur())
 
-  // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item.
-  const wordsOf = (pane: "result" | "compare"): Words | undefined => {
-    const shown = item()
-    if (!shown || !texts()) return
-    const file = fileOf(pane)
+  // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item. The layout leaves
+  // room for `all` of them, so that hiding the agents' notes (A) moves nothing.
+  function wordsFor(shown: PacerReviewItem, pane: "result" | "compare", all = false): Words {
+    const file = pane === "compare" ? shown.compare : shown.file
     const size = file?.width && file.height ? ` ${file.width}×${file.height}` : file?.lines ? ` ${file.lines} lines` : ""
     if (pane === "compare")
       return {
         title: `Compared with · ${shown.compareName ?? "comparison"}${size}`,
-        ...(shown.compare && panes().result > 0 ? { key: "F" } : {}),
+        ...(shown.compare && single() !== "compare" ? { key: "F" } : {}),
         lines: shown.compareComment ? [shown.compareComment] : [],
       }
-    const onWhole = notes().filter((note) => note.item === shown.n && !placed(note) && (agents() || !note.by))
+    const onWhole = notes().filter((note) => note.item === shown.n && !placed(note) && (all || agents() || !note.by))
     return {
       title: `${shown.kind === "text" ? "Text" : "Result"} · ${shown.name}${size}`,
       ...(shown.compare ? { key: "F" } : {}),
@@ -1127,6 +1256,10 @@ export function DialogReview(props: {
           : []),
       ],
     }
+  }
+  const wordsOf = (pane: "result" | "compare") => {
+    const shown = item()
+    return shown && texts() ? wordsFor(shown, pane) : undefined
   }
 
   const header = () => {
@@ -1227,13 +1360,27 @@ export function DialogReview(props: {
     const current = draft()
     const shown = item()
     const esc: Key = { keys: ["Esc"], words: "back", run: escape }
-    if (field() === "note") return [{ keys: ["Enter"], words: "keep" }, { keys: ["Shift Enter"], words: "new line" }, { keys: ["Esc"], words: "close" }]
-    if (field()) return [{ keys: ["Enter"], words: field() === "whole" ? endWords().replace(/^Enter /, "") : "keep" }, { keys: ["Esc"], words: "leave the field" }]
+    const leave = () => leaveField(true)
+    if (field() === "note")
+      return [
+        { keys: ["Enter"], words: "keep", run: submitField },
+        { keys: ["Shift Enter"], words: "new line" },
+        { keys: ["Esc"], words: "close", run: leave },
+      ]
+    if (field())
+      return [
+        {
+          keys: ["Enter"],
+          words: field() === "whole" ? endWords().replace(/^Enter /, "") : "keep",
+          run: submitField,
+        },
+        { keys: ["Esc"], words: "leave the field", run: leave },
+      ]
     if (current?.kind === "outline")
       return [
         { keys: ["Click"], words: "a point" },
         { keys: ["Enter"], words: "close it", run: placeDraft },
-        { keys: ["Backspace"], words: "a point back" },
+        { keys: ["Backspace"], words: "a point back", run: pointBack },
         { keys: ["Esc"], words: "drop it", run: () => setDraft(undefined) },
       ]
     if (current?.kind === "grid")
@@ -1276,7 +1423,7 @@ export function DialogReview(props: {
         esc,
       ]
     return [
-      ...(unended() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
+      ...(endable() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
       { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
       { keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) },
       ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0
@@ -1310,7 +1457,7 @@ export function DialogReview(props: {
       item: one,
       verdict: answers[one.n]?.verdict,
       notes: notes().filter((note) => note.item === one.n && note.by === undefined).length,
-      thumb: one.kind === "picture" && one.file ? files[`${one.file.sha256}:320`] : undefined,
+      thumb: one.kind === "picture" && one.file ? (files[copyKey(one, at)] ?? files[`${one.file.sha256}:320`]) : undefined,
     }))
 
   const about = () => {
@@ -1346,6 +1493,17 @@ export function DialogReview(props: {
     const shape = dragBox(view, pictureOf(pane), terminal.cell(), current.from, current.to)
     return shape ? { shape } : undefined
   }
+
+  /** The rows of the words over the pictures on show, the longer ones of two side by side. */
+  const clear = createMemo(() =>
+    Math.max(
+      0,
+      ...(["result", "compare"] as const).map((pane) => {
+        const words = panes()[pane] > 0 && isPicture(fileOf(pane)) ? wordsOf(pane) : undefined
+        return words ? wordsSize(words, panes()[pane], layout().words).height : 0
+      }),
+    ),
+  )
 
   const PaneOf = (paneProps: { side: "result" | "compare"; width: number }) => {
     const shown = () => item()!
@@ -1384,6 +1542,7 @@ export function DialogReview(props: {
               })()}
               labels={!draft()}
               words={wordsOf(paneProps.side)}
+              most={layout().words}
               editing={editing()}
               onTextarea={(value) => (textarea = value)}
               onLine={(kind, line, moved) => onLine(textPane(), kind, line, moved)}
@@ -1404,6 +1563,8 @@ export function DialogReview(props: {
             draft={pictureDraft(paneProps.side)}
             labels={!draft()}
             words={wordsOf(paneProps.side)}
+            most={layout().words}
+            clear={clear()}
             editing={editing()}
             menu={menu()?.pane === paneProps.side ? menu() : undefined}
             onTextarea={(value) => (textarea = value)}
@@ -1416,6 +1577,16 @@ export function DialogReview(props: {
       </Show>
     )
   }
+
+  /** How many small pictures there are before and after those in view. */
+  const hidden = createMemo(() => {
+    const { tiles } = layout().bar
+    const from = linesFrom(tiles, index())
+    return {
+      before: tiles.lines.slice(0, from).flat().length,
+      after: tiles.lines.slice(from + tiles.shown).flat().length,
+    }
+  })
 
   return (
     <box id="review" height={Math.max(4, dimensions().height - 1)}>
@@ -1450,7 +1621,10 @@ export function DialogReview(props: {
                 buttons={round() && !closed() ? buttons(layout().shortButtons) : []}
                 colourOf={colourOf}
                 onAnswer={(verdict, choice) => answer(verdict, choice)}
-                onClose={() => dialog.clear()}
+                onClose={() => {
+                  letGo()
+                  dialog.clear()
+                }}
               />
               <For each={notice().rows}>
                 {(row) => (
@@ -1492,32 +1666,47 @@ export function DialogReview(props: {
               <Show when={layout().gap > 0}>
                 <box height={layout().gap} flexShrink={0} />
               </Show>
-              <box flexDirection="row" height={BAR} flexShrink={0}>
-                <Count n={item()?.n ?? 0} at={Math.min(index() + 1, items().length)} of={items().length} answered={closed() ? undefined : answered()} />
-                <Strip
-                  width={
-                    layout().width -
-                    layout().comment -
-                    countWidth(item()?.n ?? 0, Math.min(index() + 1, items().length), items().length, closed() ? undefined : answered())
-                  }
-                  index={index()}
-                  tiles={tiles()}
+              {/* Its parts keep their places in the tree wherever the layout puts them: a comment being typed stays whole. */}
+              <box height={layout().bar.rows} flexShrink={0}>
+                <StripLine
+                  width={layout().bar.line}
+                  whole={layout().width}
                   name={item()?.name ?? ""}
                   about={about()}
                   refusal={refusal()}
+                  dropped={dropped() && !draft()}
                   ended={justEnded()}
+                  before={hidden().before}
+                  after={hidden().after}
+                  colourOf={colourOf}
+                />
+                <Strip
+                  bar={layout().bar}
+                  index={index()}
+                  tiles={tiles()}
                   clock={store.clock}
                   colourOf={colourOf}
                   sign={sign}
                   onItem={showItem}
                 />
+                <Count
+                  place={layout().bar.count}
+                  n={item()?.n ?? 0}
+                  at={Math.min(index() + 1, items().length)}
+                  of={items().length}
+                  answered={closed() ? undefined : answered()}
+                />
                 <Comment
-                  width={layout().comment}
+                  place={layout().bar.comment}
                   title={commentTitle()}
                   warn={why() !== undefined || closed() !== undefined}
                   cap={closed() ? (moved() ? "Enter" : undefined) : "C"}
                   text={commentText()}
-                  placeholder={ending() ? "What you think of the whole review" : `What you think of this ${item() ? WORD[item()!.kind] : "review"}`}
+                  placeholder={
+                    ending()
+                      ? "What you think of the whole review"
+                      : `What you think of this ${item() ? WORD[item()!.kind] : "review"}`
+                  }
                   open={field() === "item" || field() === "whole"}
                   onOpen={openComment}
                   onTextarea={(value) => (textarea = value)}

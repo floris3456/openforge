@@ -513,8 +513,12 @@ export const make = Effect.gen(function* () {
         if (tools.interrupted && tools.failure) return yield* Effect.failCause(tools.failure)
         if (tools.interrupted && Exit.isFailure(joined)) return yield* Effect.failCause(joined.cause)
         if (record.failure) return yield* new StepFailedError({ error: record.failure })
+        // openforge: a step taken up again had calls, though the restart may have settled them all before it (`resume`
+        // names only the open ones): the model still has to read them.
         const needsContinuation =
-          !endsTurn && input.prepared.request.toolChoice?.type !== "none" && record.needsContinuation
+          !endsTurn &&
+          input.prepared.request.toolChoice?.type !== "none" &&
+          (record.needsContinuation || resume !== undefined)
         if (record.finish?.finish === "length") return Outcome.OutputLimit({ needsContinuation })
         return Outcome.Completed({ needsContinuation })
       }),

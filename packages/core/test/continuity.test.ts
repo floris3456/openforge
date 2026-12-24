@@ -1554,6 +1554,8 @@ describe("SessionContinuity", () => {
 
         const second = yield* start()
         yield* succeeded(second.events, session.id)
+        // The event comes just before the turn is over.
+        yield* second.sessions.wait(session.id)
         yield* swept(second)
         expect(yield* second.sessions.active).toEqual(new Set())
         expect(yield* counts(llm)).toEqual({ parent: 1, child: 0 })

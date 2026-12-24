@@ -46,7 +46,7 @@ export interface Deps {
   readonly store: SessionStore.Interface
   readonly jobs: Job.Interface
   readonly instances: Pick<Instance.Interface, "provide">
-  readonly runner: Pick<ShellRunner.Interface, "runners" | "list">
+  readonly runner: Pick<ShellRunner.Interface, "runners" | "runsFor">
   /** The `!` commands a stop left running. */
   readonly shells: Effect.Effect<ReadonlyArray<Command>>
   /** Chats with a question left open for the person. */
@@ -324,10 +324,10 @@ export const settling = (recovery: Effect.Effect<void>, settle: Effect.Effect<vo
  * machine's commands are known only once its folder is open.
  */
 export const mayRun = Effect.fnUntraced(function* (
-  runner: Pick<ShellRunner.Interface, "runners" | "list">,
+  runner: Pick<ShellRunner.Interface, "runners" | "runsFor">,
   session: SessionSchema.Info,
 ) {
   if (MachinePlacePath.isMachinePath(session.location.directory)) return true
   yield* runner.runners
-  return (yield* runner.list(session.location)).some((info) => info.metadata.sessionID === session.id)
+  return yield* runner.runsFor(session.id)
 })

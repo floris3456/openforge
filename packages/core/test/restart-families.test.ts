@@ -79,6 +79,13 @@ const shellInfo = (id: string): Shell.Info => ({
   time: { started: 0 },
 })
 
+const pause = (ms: number) => Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+
+/** Waits in real time, at most 10 seconds: what then isn't so fails where the test looks at it. */
+const until = Effect.fnUntraced(function* (holds: Effect.Effect<boolean>) {
+  for (let tries = 0; tries < 1_000 && !(yield* holds); tries++) yield* pause(10)
+})
+
 /** A restart whose chats' turns are noted with the clock's time; the folder `STUCK` opens once `open` is told to. */
 const restarted = Effect.fnUntraced(function* (options?: { readonly flags?: string }) {
   const database = yield* Database.Service
@@ -88,6 +95,8 @@ const restarted = Effect.fnUntraced(function* (options?: { readonly flags?: stri
   const sessions = yield* Session.Service
   const inbox = yield* SessionInbox.Service
   const open = yield* Deferred.make<void>()
+  const asked = yield* Deferred.make<void>()
+  const followed: SessionSchema.ID[] = []
   const turns = new Map<SessionSchema.ID, { readonly at: number; readonly jobs: ReadonlyArray<string> }>()
   const runner = Layer.succeed(
     SessionRunner.Service,
@@ -126,9 +135,10 @@ const restarted = Effect.fnUntraced(function* (options?: { readonly flags?: stri
     } as unknown as Shell.Interface,
   )
   const opening = (directory: string): Effect.Effect<void, Location.UnavailableError> => {
-    if (directory === STUCK) return Deferred.await(open)
+    if (directory === STUCK) return Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(open)))
     if (directory !== MACHINE) return Effect.void
-    return Effect.sleep(GIVES_UP).pipe(
+    return Deferred.succeed(asked, undefined).pipe(
+      Effect.andThen(Effect.sleep(GIVES_UP)),
       Effect.andThen(
         Effect.fail(
           new Location.UnavailableError({
@@ -167,6 +177,11 @@ const restarted = Effect.fnUntraced(function* (options?: { readonly flags?: stri
           sessions
             .synthetic({ ...input, resume: false })
             .pipe(Effect.tap(() => (input.resume === false ? Effect.void : execution.wake(input.sessionID)))),
+        // Following one takes its folder's whole services, which these folders don't have.
+        recoverShells: () =>
+          Effect.map(sessions.recoverShells(), (found) =>
+            found.map(({ sessionID }) => ({ sessionID, recover: Effect.sync(() => void followed.push(sessionID)) })),
+          ),
       })
     }),
   )
@@ -186,19 +201,16 @@ const restarted = Effect.fnUntraced(function* (options?: { readonly flags?: stri
     scope,
   )
   yield* Effect.forkIn(Context.get(context, SessionRestart.Service).resumeSuspendedSessions, scope)
-  /** Waits in real time for the sweep to come to rest, then says which chats had a turn. */
-  const went = Effect.gen(function* () {
-    let seen = -1
-    let still = 0
-    while (still < 5) {
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
-      still = turns.size === seen ? still + 1 : 0
-      seen = turns.size
-    }
+  /** Waits in real time until that many chats had a turn, and a while for one more; then says which had. */
+  const went = Effect.fnUntraced(function* (count: number) {
+    yield* until(Effect.sync(() => turns.size >= count))
+    yield* pause(100)
     return [...turns.keys()].sort()
   })
+  /** Waits until the sweep asks for the folder that doesn't open, and what it does beside that is at rest. */
+  const waits = Deferred.await(asked).pipe(Effect.andThen(pause(100)))
   const execution = Context.get(context, SessionExecution.Service)
-  return { open, turns, went, execution }
+  return { open, turns, went, waits, followed, execution }
 })
 
 const seed = Effect.fnUntraced(function* (
@@ -207,7 +219,7 @@ const seed = Effect.fnUntraced(function* (
     readonly directory?: string
     readonly parent?: SessionSchema.ID
     readonly rests?: boolean
-    readonly metadata?: Record<string, unknown>
+    readonly metadata?: Session.Metadata
   } = {},
 ) {
   const { db } = yield* Database.Service
@@ -288,9 +300,9 @@ describe("a restart with a folder that doesn't open", () => {
       yield* seed(second)
       yield* seed(third)
       const { open, went } = yield* restarted()
-      expect(yield* went).toEqual([second, third])
+      expect(yield* went(2)).toEqual([second, third])
       yield* Deferred.succeed(open, undefined)
-      expect(yield* went).toEqual([stuck, second, third])
+      expect(yield* went(3)).toEqual([stuck, second, third])
     }),
   )
 
@@ -301,12 +313,12 @@ describe("a restart with a folder that doesn't open", () => {
       yield* seed(second)
       yield* command(second)
       const { open, turns, went } = yield* restarted()
-      expect(yield* went).toEqual([second])
+      expect(yield* went(1)).toEqual([second])
       expect(turns.get(second)?.jobs).toContain(`sh_${second}`)
       yield* TestClock.adjust("2 minutes")
-      expect(yield* went).toEqual([second])
+      expect(yield* went(1)).toEqual([second])
       yield* Deferred.succeed(open, undefined)
-      expect(yield* went).toEqual([stuck, second])
+      expect(yield* went(2)).toEqual([stuck, second])
       expect(turns.get(stuck)?.jobs).toContain(`sh_${stuck}`)
     }),
   )
@@ -321,10 +333,12 @@ describe("a restart with a folder that doesn't open", () => {
         SessionShell.encode({ sessionID: stuck, notificationID: SessionMessage.ID.create(), shell }),
       )
       yield* seed(second)
-      const { open, went } = yield* restarted()
-      expect(yield* went).toEqual([second])
+      const { open, went, followed } = yield* restarted()
+      expect(yield* went(1)).toEqual([second])
+      expect(followed).toEqual([])
       yield* Deferred.succeed(open, undefined)
-      expect(yield* went).toEqual([stuck, second])
+      expect(yield* went(2)).toEqual([stuck, second])
+      expect(followed).toEqual([stuck])
     }),
   )
 
@@ -333,15 +347,16 @@ describe("a restart with a folder that doesn't open", () => {
       yield* seed(stuck, { directory: MACHINE, rests: true })
       yield* command(stuck)
       yield* seed(second)
-      const { turns, went } = yield* restarted()
+      const { turns, went, waits } = yield* restarted()
       const started = yield* Clock.currentTimeMillis
-      expect(yield* went).toEqual([second])
+      expect(yield* went(1)).toEqual([second])
       expect(turns.get(second)?.at).toBe(started)
       expect(yield* told(stuck)).toEqual([])
+      yield* waits
       yield* TestClock.adjust(GIVES_UP)
-      yield* went
-      const inbox = yield* SessionInbox.list((yield* Database.Service).db, stuck)
-      expect(inbox.length).toBe(1)
+      const { db } = yield* Database.Service
+      yield* until(Effect.map(SessionInbox.list(db, stuck), (inbox) => inbox.length > 0))
+      expect((yield* SessionInbox.list(db, stuck)).length).toBe(1)
     }),
   )
 
@@ -354,14 +369,14 @@ describe("a restart with a folder that doesn't open", () => {
       yield* command(stuck)
       yield* seed(beside, { parent: lead })
       yield* helper(lead, beside)
-      const { open, turns, went } = yield* restarted()
+      const { open, turns, went, waits } = yield* restarted()
       const started = yield* Clock.currentTimeMillis
-      yield* went
+      yield* waits
       yield* TestClock.adjust("5 seconds")
-      expect(yield* went).toEqual([lead, beside])
+      expect(yield* went(2)).toEqual([lead, beside])
       expect(turns.get(lead)?.at).toBe(started + 5_000)
       yield* Deferred.succeed(open, undefined)
-      expect(yield* went).toEqual([stuck, lead, beside])
+      expect(yield* went(3)).toEqual([stuck, lead, beside])
       expect(turns.get(stuck)?.jobs).toContain(`sh_${stuck}`)
       const { db } = yield* Database.Service
       const attempts = yield* db
@@ -379,10 +394,10 @@ describe("a restart with a folder that doesn't open", () => {
       yield* seed(lead)
       yield* seed(stuck, { directory: STUCK, parent: lead, rests: true })
       yield* helper(lead, stuck)
-      const { went } = yield* restarted({ flags: "subagent_join" })
-      yield* went
+      const { went, waits } = yield* restarted({ flags: "subagent_join" })
+      yield* waits
       yield* TestClock.adjust("5 seconds")
-      expect(yield* went).toEqual([lead])
+      expect(yield* went(1)).toEqual([lead])
     }),
   )
 
@@ -393,14 +408,14 @@ describe("a restart with a folder that doesn't open", () => {
       yield* command(stuck)
       yield* seed(other, { parent: stuck })
       yield* helper(stuck, other)
-      const { execution, open, turns, went } = yield* restarted()
-      yield* went
+      const { execution, open, turns, went, waits } = yield* restarted()
+      yield* waits
       yield* TestClock.adjust("5 seconds")
-      expect(yield* went).toEqual([other])
+      expect(yield* went(1)).toEqual([other])
       yield* execution.wake(stuck)
       expect(yield* execution.isActive(stuck)).toBe(false)
       yield* Deferred.succeed(open, undefined)
-      expect(yield* went).toEqual([stuck, other])
+      expect(yield* went(2)).toEqual([stuck, other])
       expect(turns.get(stuck)?.jobs).toContain(`sh_${stuck}`)
       yield* execution.awaitIdle(stuck)
       expect(yield* SessionDoorbell.peek((yield* Database.Service).db, stuck)).toBe(false)
@@ -416,13 +431,14 @@ describe("a restart with a folder that doesn't open", () => {
       yield* seed(stuck, { directory: STUCK, parent: middle })
       yield* helper(middle, stuck)
       const jobs = yield* Job.Service
-      const { open, went } = yield* restarted({ flags: "subagent_join" })
-      yield* went
+      const { open, went, waits } = yield* restarted({ flags: "subagent_join" })
+      yield* waits
       yield* TestClock.adjust("5 seconds")
-      expect(yield* went).toEqual([lead, middle])
+      expect(yield* went(2)).toEqual([lead, middle])
       expect((yield* jobs.get(middle))?.status).toBe("running")
       yield* Deferred.succeed(open, undefined)
-      expect(yield* went).toEqual([stuck, lead, middle])
+      expect(yield* went(3)).toEqual([stuck, lead, middle])
+      yield* until(Effect.map(jobs.get(middle), (job) => job?.status !== "running"))
       expect((yield* jobs.get(middle))?.status).not.toBe("running")
     }),
   )
@@ -461,12 +477,12 @@ describe("a restart with a folder that doesn't open", () => {
         .values({ id: SessionMessage.ID.make(id), session_id: stuck, type, seq: 1, time_created: 1, data })
         .run()
         .pipe(Effect.orDie)
-      const { open, went } = yield* restarted()
-      yield* went
+      const { open, went, waits } = yield* restarted()
+      yield* waits
       yield* TestClock.adjust("5 seconds")
-      expect(yield* went).toEqual([lead])
+      expect(yield* went(1)).toEqual([lead])
       yield* Deferred.succeed(open, undefined)
-      expect(yield* went).toEqual([stuck, lead])
+      expect(yield* went(2)).toEqual([stuck, lead])
     }),
   )
 
@@ -484,14 +500,14 @@ describe("a restart with a folder that doesn't open", () => {
       yield* command(stuck)
       yield* seed(beside)
       const store = yield* SessionStore.Service
-      const { open, went } = yield* restarted()
-      yield* went
+      const { open, went, waits } = yield* restarted()
+      yield* waits
       yield* TestClock.adjust("1 minute")
-      expect(yield* went).toEqual([beside])
+      expect(yield* went(1)).toEqual([beside])
       const marker = CodeModeAgents.sessionMarker(stuck, (yield* store.get(stuck))?.metadata)
       expect(marker?.closed).toBeUndefined()
       yield* Deferred.succeed(open, undefined)
-      expect(yield* went).toEqual([script, beside])
+      expect(yield* went(2)).toEqual([script, beside])
     }),
   )
 })

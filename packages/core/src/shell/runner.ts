@@ -116,6 +116,8 @@ export interface Interface {
   readonly stop: (id: Shell.ID) => Effect.Effect<Shell.Info, NotFoundError>
   /** Running commands of one Location. */
   readonly list: (location: Location.Ref) => Effect.Effect<Shell.Info[]>
+  /** Whether a command the chat started still runs, in whichever Location. */
+  readonly runsFor: (sessionID: string) => Effect.Effect<boolean>
   /** Newlines a finished command printed. */
   readonly lines: (id: Shell.ID) => Effect.Effect<number, NotFoundError>
   /** What the result of a sandboxed command that failed says about the sandbox; undefined when unsandboxed. */
@@ -787,6 +789,12 @@ const layer = (options: Options) =>
             [...entries.values()]
               .filter((entry) => entry.key === key(location) && !entry.exit && !entry.removed)
               .map((entry) => entry.info),
+          ),
+        runsFor: (sessionID) =>
+          Effect.sync(() =>
+            [...entries.values()].some(
+              (entry) => entry.info.metadata.sessionID === sessionID && !entry.exit && !entry.removed,
+            ),
           ),
         lines: Effect.fnUntraced(function* (id) {
           return (yield* require(id)).exit?.lines ?? 0

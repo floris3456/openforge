@@ -72,6 +72,8 @@ const cpp = {
   owed: [] as unknown[],
   /** Whether children end at once, else once the test lets them. */
   quick: true,
+  /** Whether children fail instead. */
+  fails: false,
   let: Deferred.makeUnsafe<void>(),
   /** What a call a restart continues finds. */
   resumed: undefined as unknown,
@@ -103,6 +105,7 @@ beforeEach(() => {
   cpp.offers = true
   cpp.owed = []
   cpp.quick = true
+  cpp.fails = false
   cpp.let = Deferred.makeUnsafe<void>()
   cpp.resumed = undefined
   cpp.stored.length = 0
@@ -117,6 +120,7 @@ const executionNode = makeGlobalNode({
       const bus = yield* Bus.Service
       const complete = Effect.fn("OrdersTest.complete")(function* (sessionID: Session.ID) {
         if (!cpp.quick) yield* Deferred.await(cpp.let)
+        if (cpp.fails) return yield* Effect.die(new Error("no model answered"))
         const assistantMessageID = SessionMessage.ID.create()
         yield* bus.publish(SessionEvent.Step.Started, {
           sessionID,
@@ -514,6 +518,23 @@ describe("the rulings an order touches", () => {
         yield* Effect.sleep("100 millis")
         expect(yield* h.notes).toEqual([])
         yield* Deferred.succeed(cpp.let, undefined)
+      }),
+    ),
+  )
+
+  it.live("come as a note beside the error of a subagent that failed", () =>
+    withLead((h) =>
+      Effect.gen(function* () {
+        cpp.fails = true
+        const result = yield* h.order()
+        expect(result.status).toBe("error")
+        expect(result.error?.message).toStartWith("Subagent failed")
+        yield* until(
+          "the note",
+          Effect.map(h.notes, (notes) => notes.length > 0),
+        )
+        const child = (yield* h.children)[0]!.id
+        expect(yield* h.notes).toEqual([`For the order you sent to subagent ${child} ("paint"):\n\n${RULINGS}`])
       }),
     ),
   )

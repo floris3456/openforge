@@ -1653,7 +1653,7 @@ describe("SessionTransfer", () => {
         const second = Session.ID.create()
 
         expect(yield* copy(second).pipe(Effect.flip)).toMatchObject({
-          _tag: "SessionTransfer.ImportConflictError",
+          _tag: "SessionTransfer.MessageConflictError",
           sessionID: second,
           messageID: message.id,
         })

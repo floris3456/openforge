@@ -31,14 +31,14 @@ export type Data = SessionTransfer.Data
 
 export class ImportConflictError extends Schema.TaggedError<ImportConflictError>()(
   "SessionTransfer.ImportConflictError",
-  // openforge: `messageID` when it isn't the chat that is here already but one of its messages, in another chat.
-  { sessionID: Session.ID, messageID: Schema.optional(SessionMessage.ID) },
+  { sessionID: Session.ID },
 ) {}
 
 /** Some imported message IDs are already taken or repeat in the payload; the destination session row was never created. */
 export class MessageConflictError extends Schema.TaggedError<MessageConflictError>()(
   "SessionTransfer.MessageConflictError",
-  { sessionID: Session.ID },
+  // openforge: `messageID` when one of its messages is here already, in another chat.
+  { sessionID: Session.ID, messageID: Schema.optional(SessionMessage.ID) },
 ) {}
 
 export interface Interface {
@@ -116,7 +116,7 @@ const layer = Layer.effect(
             .where(inArray(SessionMessageTable.id, batch))
             .get()
             .pipe(Effect.orDie)
-          if (taken) return yield* new MessageConflictError({ sessionID })
+          if (taken) return yield* new MessageConflictError({ sessionID, messageID: taken.id })
         }
         if (input.data.info.parentID) yield* sessions.get(input.data.info.parentID)
         // openforge: a chat's place is a home (`Session.create`).
@@ -237,7 +237,7 @@ const layer = Layer.effect(
                     .limit(1)
                     .get()
                     .pipe(Effect.orDie)
-                  if (taken) return yield* new ImportConflictError({ sessionID, messageID: taken.id })
+                  if (taken) return yield* new MessageConflictError({ sessionID, messageID: taken.id })
                 }
                 return yield* Effect.die(defect)
               }),

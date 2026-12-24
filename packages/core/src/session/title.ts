@@ -60,15 +60,17 @@ export const layer = Layer.effect(
     const db = (yield* Database.Service).db
     // Generations in flight per session; a rename committed meanwhile marks them stale, even when it keeps the same text.
     const inFlight = new Map<SessionSchema.ID, Set<{ renamed: boolean }>>()
-    // Location layers are rebuilt; remove the projector with this layer so it does not outlive it.
-    const unproject = yield* bus.project(SessionEvent.Renamed, (event) =>
-      Effect.sync(() =>
-        inFlight.get(event.data.sessionID)?.forEach((watch) => {
+    // Location layers are rebuilt; remove the listener with this layer so it does not outlive it.
+    // openforge: a listener, not a projector as upstream has it: an event with one the store's thread lacks runs here.
+    const unlisten = yield* bus.listen((event) =>
+      Effect.sync(() => {
+        if (event.type !== SessionEvent.Renamed.type) return
+        inFlight.get((event.data as typeof SessionEvent.Renamed.data.Type).sessionID)?.forEach((watch) => {
           watch.renamed = true
-        }),
-      ),
+        })
+      }),
     )
-    yield* Effect.addFinalizer(() => unproject)
+    yield* Effect.addFinalizer(() => unlisten)
 
     const attempt = Effect.fn("SessionTitle.attempt")(function* (input: {
       readonly session: SessionSchema.Info

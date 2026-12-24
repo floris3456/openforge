@@ -1039,15 +1039,18 @@ function promoted(experimental: Model.Info["experimental"], promotion: Model.Pro
 }
 
 const applyDateCosts = (snapshots: readonly Snapshot[], overrides: readonly DateCost[], today: string) =>
-  shared(priceDates(snapshots, overrides, today))
+  Effect.suspend(() => shared(priceDates(snapshots, overrides, today)))
 
 /**
  * openforge: read back from JSON, everything the catalog repeats is an object of its own, megabytes for as long as the
  * service runs. So `speeds` takes the models it repeats from `models` (an ID two models have there says nothing about
  * which one this is), and models alike in one of `ALIKE` have one object for it. A model is only ever changed in a copy
- * of its own.
+ * of its own, so they are frozen here as `normalize` does, with turns for the event loop between them.
  */
-export const shared = (snapshots: readonly Snapshot[]): readonly Snapshot[] => {
+export const shared = Effect.fnUntraced(function* (snapshots: readonly Snapshot[]) {
+  const turn = EventLoop.turnsFor(
+    snapshots.reduce((count, item) => count + item.models.length + (item.speeds?.length ?? 0), 0),
+  )
   const known = new Map<string, unknown>()
   const alike = (model: Model.Info) => {
     const next: Record<string, unknown> = { ...model }
@@ -1056,23 +1059,26 @@ export const shared = (snapshots: readonly Snapshot[]): readonly Snapshot[] => {
       if (!known.has(text)) known.set(text, model[key])
       next[key] = known.get(text)
     }
-    return next as Model.Info
+    return freeze(next as Model.Info, true)
   }
+  const each = (list: readonly Model.Info[], change: (model: Model.Info) => Model.Info) =>
+    Effect.forEach(list, (model) => Effect.sync(() => change(model)).pipe(Effect.tap(() => turn)))
 
-  return snapshots.map((snapshot) => {
-    const list = snapshot.models.map(alike)
-    if (!snapshot.speeds) return { ...snapshot, models: list }
-    const models = new Map<Model.ID, Model.Info | undefined>()
-    for (const model of list) models.set(model.id, models.has(model.id) ? undefined : model)
-    return {
-      ...snapshot,
-      models: list,
-      speeds: snapshot.speeds.map((model) =>
-        model.experimental?.speed ? alike(model) : (models.get(model.id) ?? alike(model)),
-      ),
-    }
-  })
-}
+  return yield* Effect.forEach(
+    snapshots,
+    Effect.fnUntraced(function* (snapshot) {
+      const models = yield* each(snapshot.models, alike)
+      if (!snapshot.speeds) return { ...snapshot, models }
+      const plain = new Map<Model.ID, Model.Info | undefined>()
+      for (const model of models) plain.set(model.id, plain.has(model.id) ? undefined : model)
+      const speeds = yield* each(
+        snapshot.speeds,
+        (model) => (model.experimental?.speed ? undefined : plain.get(model.id)) ?? alike(model),
+      )
+      return { ...snapshot, models, speeds }
+    }),
+  )
+})
 
 const ALIKE = ["variants", "capabilities", "cost"] as const
 
@@ -1105,8 +1111,8 @@ function priceDates(snapshots: readonly Snapshot[], overrides: readonly DateCost
 }
 
 export const decodeCompiledSnapshot = (compiled: CompiledSnapshot, today = utcDay()) =>
-  Effect.promise(async () =>
-    applyDateCosts((await gunzipJson(compiled.base)) as readonly Snapshot[], compiled.dateCosts, today),
+  Effect.promise(() => gunzipJson(compiled.base)).pipe(
+    Effect.flatMap((base) => applyDateCosts(base as readonly Snapshot[], compiled.dateCosts, today)),
   )
 
 // Bundled snapshot of the catalog at `catalogPath`, committed at
@@ -1189,12 +1195,18 @@ export const layer = (options?: Options) =>
         meta?: typeof CacheMeta.Type
       } = {}
 
-      const consumePending = () => {
+      const consumePending = Effect.suspend(() => {
         const pending = memory.pending
-        if (!pending) return
-        memory.pending = undefined
-        return applyDateCosts(pending.snapshots, pending.dateCosts, utcDay())
-      }
+        if (!pending) return Effect.undefined
+        // Given up only once it is ready: an interrupted reader leaves it to the next one.
+        return applyDateCosts(pending.snapshots, pending.dateCosts, utcDay()).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (memory.pending === pending) memory.pending = undefined
+            }),
+          ),
+        )
+      })
 
       const evictCache = () => Effect.andThen(kv.remove(key), kv.remove(metaKey))
 
@@ -1222,7 +1234,7 @@ export const layer = (options?: Options) =>
           yield* evictCache()
           return
         }
-        return applyDateCosts(parsed, cached.value.dateCosts, utcDay())
+        return yield* applyDateCosts(parsed, cached.value.dateCosts, utcDay())
       })
 
       const fetchApi = Effect.fn("ModelsDev.fetchApi")(function* (etag?: string) {
@@ -1289,7 +1301,7 @@ export const layer = (options?: Options) =>
             )
           : undefined
         if (fromFile) return yield* normalize(fromFile)
-        const pending = useKV ? consumePending() : undefined
+        const pending = useKV ? yield* consumePending : undefined
         if (pending) return pending
         const cached = yield* loadFromCache()
         if (cached) return cached
@@ -1298,7 +1310,7 @@ export const layer = (options?: Options) =>
         if (!fetch) return []
         return yield* lock.withPermit(
           Effect.gen(function* () {
-            const stored = (useKV ? consumePending() : undefined) ?? (yield* loadFromCache())
+            const stored = (useKV ? yield* consumePending : undefined) ?? (yield* loadFromCache())
             if (stored) return stored
             const response = yield* fetchApi()
             if (!response) return []
@@ -1307,7 +1319,7 @@ export const layer = (options?: Options) =>
             const snapshots = yield* normalize(catalog, dateCosts)
             if (snapshots.length === 0) return []
             yield* writeCache(snapshots, dateCosts, response.etag, bodyDigest(response.text))
-            return applyDateCosts(snapshots, dateCosts, utcDay())
+            return yield* applyDateCosts(snapshots, dateCosts, utcDay())
           }),
         )
       }, Effect.orDie)

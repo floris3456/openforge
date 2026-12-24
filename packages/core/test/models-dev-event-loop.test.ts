@@ -27,3 +27,17 @@ it.live("prepares the catalog's models frozen", () =>
     expect(models.filter((model) => !Object.isFrozen(model) || !Object.isFrozen(model.cost))).toEqual([])
   }),
 )
+
+// openforge: what a build or the cache holds is read back in one JSON, then shared and frozen model by model.
+it.live("gives the event loop turns and frozen models when the catalog is read back too", () =>
+  Effect.gen(function* () {
+    const parsed = JSON.parse(JSON.stringify(yield* ModelsDev.decodeSnapshot(snapshotText)))
+    const turns = { count: 0 }
+    const timer = setInterval(() => turns.count++, 1)
+    const models = (yield* ModelsDev.shared(parsed).pipe(
+      Effect.ensuring(Effect.sync(() => clearInterval(timer))),
+    )).flatMap((provider) => [...provider.models, ...(provider.speeds ?? [])])
+    expect(turns.count).toBeGreaterThan(2)
+    expect(models.filter((model) => !Object.isFrozen(model) || !Object.isFrozen(model.cost))).toEqual([])
+  }),
+)

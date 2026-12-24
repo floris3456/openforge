@@ -42,8 +42,29 @@ const manual = Skill.Info.make({
 
 const layer = (list: () => Skill.Info[]) =>
   AppNodeBuilder.build(SkillInstructions.node, [
-    Skill.node.replace(Layer.mock(Skill.Service, { list: () => Effect.succeed(list()) })),
+    Skill.node.replace(
+      Layer.mock(Skill.Service, {
+        list: () => Effect.succeed(list()),
+        origin: (id) => Effect.succeed({ type: "mcp", server: id.split(":")[0] ?? id, version: "1" }),
+      }),
+    ),
   ])
+/** `count` skills an MCP server lists, about 30 tokens a line. */
+const served = (
+  server: string,
+  count: number,
+  description = "Does one of the many things its server knows. ".repeat(2),
+) =>
+  Array.from({ length: count }, (_, index) => {
+    const id = Skill.ID.make(`${server}:skill-${String(index).padStart(3, "0")}`)
+    return Skill.Info.make({
+      id,
+      name: Skill.Name.make(id),
+      description,
+      path: AbsolutePath.make(Skill.uri(id, Skill.manifest)),
+      content: "",
+    })
+  })
 
 describe("SkillInstructions", () => {
   it.effect("renders described agent skills and updates the complete available list", () => {
@@ -148,6 +169,52 @@ describe("SkillInstructions", () => {
       ).toEqual(["- effect: Build applications with Effect. Load it before writing a service."])
     }).pipe(Effect.provide(layer(() => [wrapped])))
   })
+
+  it.effect("lists as many skills of one MCP server as its budget holds, and counts the rest", () => {
+    const own = Array.from({ length: 100 }, (_, index) =>
+      Skill.Info.make({
+        ...effect,
+        id: Skill.ID.make(`own-${index}`),
+        description: "A skill of this machine, which stands here whole. ".repeat(2),
+      }),
+    )
+    let skills = [...own, ...served("few", 3), ...served("many", 500)]
+    return Effect.gen(function* () {
+      const instructions = yield* SkillInstructions.Service
+      const load = instructions.load(PermissionPolicy.fromRules([]))
+      const start = yield* load.pipe(Effect.flatMap(readInitial))
+      const lines = start.text.split("\n")
+      const of = (prefix: string) => lines.filter((line) => line.startsWith(`- ${prefix}`))
+      expect(of("own-")).toHaveLength(100)
+      expect(of("few:")).toHaveLength(3)
+      const many = of("many:")
+      expect(many.length).toBeGreaterThan(20)
+      expect(many.join("\n").length / 4).toBeLessThanOrEqual(1_010)
+      expect(lines.at(-1)).toBe(
+        `MCP server many has ${500 - many.length} more; load "many:" with the skill tool to list all of its skills.`,
+      )
+
+      // A later update is held to the same budget, and one that takes the server away names it once.
+      skills = [...own, ...served("few", 3), ...served("late", 500), ...served("many", 501)]
+      const added = yield* load.pipe(Effect.flatMap((context) => readUpdate(context, start)))
+      expect(added.text.length / 4).toBeLessThan(1_200)
+      expect(added.text).toContain("- many:skill-500: ")
+      expect(added.text).toContain('more; load "late:" with the skill tool')
+      skills = [...own, ...served("few", 2), ...served("many", 501)]
+      const removed = yield* load.pipe(Effect.flatMap((context) => readUpdate(context, added)))
+      expect(removed.text).toBe(
+        "The following skill IDs are no longer available and must not be used: few:skill-002, every skill of MCP server late.",
+      )
+    }).pipe(Effect.provide(layer(() => skills)))
+  })
+
+  it.effect("cuts an MCP server's description that is longer than the standard allows", () =>
+    Effect.gen(function* () {
+      const instructions = yield* SkillInstructions.Service
+      const start = yield* instructions.load(PermissionPolicy.fromRules([])).pipe(Effect.flatMap(readInitial))
+      expect(start.text.split("\n").slice(1)).toEqual([`- team:skill-000: ${"x".repeat(1_024)}…`])
+    }).pipe(Effect.provide(layer(() => served("team", 1, "x".repeat(100_000))))),
+  )
 
   it.effect("omits instructions when the selected agent denies all skills", () => {
     const agent = Agent.Info.make({

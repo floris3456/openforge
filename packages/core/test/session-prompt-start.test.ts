@@ -20,7 +20,7 @@ import { Instructions } from "@opencode/core/instructions/index"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
-import { McpInstructions } from "@opencode/core/mcp/instructions"
+import { Mcp } from "@opencode/core/mcp/index"
 import { MemoryClient } from "@opencode/core/memory/client"
 import { Model } from "@opencode/core/model"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
@@ -30,6 +30,7 @@ import { PacerWarmth } from "@opencode/core/pacer/warmth"
 import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { McpSkillPlugin } from "@opencode/core/plugin/mcp-skill"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { IdentityPlugin } from "@opencode/core/plugin/identity"
 import PROMPT_ANTHROPIC from "../src/plugin/system-prompt/anthropic.txt"
@@ -49,7 +50,7 @@ import { SessionRunnerLLM } from "@opencode/core/session/runner/llm"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
-import { SkillInstructions } from "@opencode/core/skill/instructions"
+import { Skill } from "@opencode/core/skill"
 import { Snapshot } from "@opencode/core/snapshot"
 import { Tool } from "@opencode/core/tool"
 import { Document, Info } from "@opencode/schema/config"
@@ -63,6 +64,9 @@ import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { testEffect } from "./lib/effect"
 import { promptLocationNode } from "./fixture/prompt-location"
+import { serve } from "./mcp/fixture/http"
+import { remote, until as eventually } from "./mcp/harness"
+import { host } from "./plugin/host"
 import { permissionLayer } from "./lib/permission"
 import { languageModel } from "../../ai/test/lib/model"
 
@@ -173,9 +177,7 @@ const replacements: LayerNode.Replacements = [
       load: () => Effect.sync(() => sources.discovery),
     }),
   ),
-  SkillInstructions.node.replace(Layer.mock(SkillInstructions.Service, none)),
   ReferenceInstructions.node.replace(Layer.mock(ReferenceInstructions.Service, none)),
-  McpInstructions.node.replace(Layer.mock(McpInstructions.Service, none)),
   Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
   Config.node.replace(Layer.succeedContext(configs)),
   Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
@@ -215,6 +217,8 @@ const layer = AppNodeBuilder.build(
     Agent.node,
     Model.node,
     PluginHooks.node,
+    Mcp.node,
+    Skill.node,
     Tool.node,
     echoNode,
     Config.node,
@@ -1499,6 +1503,64 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
           expect(text).not.toContain("cold point")
         }),
       ),
+    )
+
+  // The owner's rule: a chat's start changes only when it is compacted. A server connects, drops out and changes its
+  // skills whenever it likes, so each running chat would lose its cache at every reconnect.
+  for (const model of [opus, sol])
+    it.live(
+      `${model.id}: an MCP server that connects late, drops out and returns with other skills changes no start`,
+      () =>
+        Effect.gen(function* () {
+          const mcp = yield* Mcp.Service
+          const skills = yield* Skill.Service
+          const server = yield* serve({ era: "legacy", skills: true })
+          const down = { value: true }
+          server.intercept(() => (down.value ? new Response(null, { status: 501 }) : undefined))
+          const status = mcp
+            .servers()
+            .pipe(Effect.map((servers) => servers.find((item) => item.name === "team")?.status.status))
+          const listed = skills.list().pipe(Effect.map((list) => list.map((skill) => String(skill.id))))
+          yield* McpSkillPlugin.Plugin.effect(host())
+          yield* mcp.transform((editor) => editor.set("team", remote(server.url)))
+          yield* eventually("the server to fail", status, (value) => value === "failed")
+
+          const h = yield* setup({ model })
+          yield* ask(h, "one")
+          down.value = false
+          yield* mcp.connect("team")
+          yield* eventually("its skills", listed, (ids) => ids.includes("team:deploy"))
+          yield* ask(h, "two")
+          yield* ask(h, "three")
+          down.value = true
+          yield* server.restart()
+          yield* mcp.callTool({ server: "team", name: "echo" }).pipe(Effect.flip)
+          yield* eventually("the server to drop out", status, (value) => value === "failed")
+          yield* ask(h, "four")
+          down.value = false
+          server.state.skills = [{ path: "release" }]
+          yield* mcp.connect("team")
+          yield* eventually("its other skills", listed, (ids) => ids.includes("team:release") && ids.length === 1)
+          yield* ask(h, "five")
+
+          const requests = yield* all(h)
+          expect(requests).toHaveLength(5)
+          appendOnly(requests)
+          const told = requests.map((request) => JSON.stringify(request.sent))
+          expect(requests[0]!.start).not.toContain("team")
+          expect(told[0]).not.toContain("team")
+          expect(told[1]).toContain("- team:deploy: ")
+          // Said once: nothing more while it stays connected, and its skills stay listed while it is down.
+          for (const text of told.slice(1)) expect(text.split("- team:deploy: ").length - 1).toBe(1)
+          expect(told[3]).not.toContain("no longer available and must not be used")
+          expect(told[4]).toContain("- team:release: release")
+          expect(told[4]).toContain("no longer available and must not be used")
+
+          // A chat that starts now has them in its start.
+          const fresh = yield* setup({ model })
+          yield* ask(fresh, "one")
+          expect((yield* all(fresh))[0]!.start).toContain("- team:release: release")
+        }),
     )
 
   it.effect("runs a tool added mid-chat at that very step", () =>

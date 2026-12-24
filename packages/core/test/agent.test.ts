@@ -206,7 +206,8 @@ describe("Agent", () => {
     }),
   )
 
-  it.effect("lets general start subagents but not explore", () =>
+  // openforge: with two levels of subagents allowed, a helper would start helpers of its own.
+  it.effect("lets neither general nor explore start subagents", () =>
     Effect.gen(function* () {
       const agent = yield* Agent.Service
       yield* AgentPlugin.Plugin.effect(
@@ -219,7 +220,7 @@ describe("Agent", () => {
       const explore = yield* agent.get(Agent.ID.make("explore"))
       expect(general?.mode).toBe("subagent")
       expect(explore?.mode).toBe("subagent")
-      expect(Permission.evaluate("subagent", "*", general?.permissions ?? []).effect).not.toBe("deny")
+      expect(Permission.evaluate("subagent", "*", general?.permissions ?? []).effect).toBe("deny")
       expect(Permission.evaluate("question", "*", general?.permissions ?? []).effect).toBe("deny")
       expect(Permission.evaluate("subagent", "*", explore?.permissions ?? []).effect).toBe("deny")
     }),

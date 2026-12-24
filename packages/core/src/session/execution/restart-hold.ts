@@ -24,6 +24,13 @@ export const hold = (db: DB, sessionIDs: Iterable<SessionSchema.ID>, rows: Itera
     for (const row of rows) if (row.status === "running") jobs.set(row.id, row.recovery)
   })
 
+/** Drops what a start that was stopped midway still held. */
+export const clear = (db: DB) =>
+  Effect.sync(() => {
+    chats.delete(db)
+    work.delete(db)
+  })
+
 /** Lets the chats' turns start. */
 export const release = (db: DB, sessionIDs: Iterable<SessionSchema.ID>) =>
   Effect.sync(() => {

@@ -1,7 +1,7 @@
 export * as RestartFamilies from "./restart-families.js"
 
 import { or, sql } from "drizzle-orm"
-import { Effect, Exit, Fiber } from "effect"
+import { Cause, Effect, Exit, Fiber } from "effect"
 import type { Database } from "../../database/database.js"
 import type { Instance } from "../../instance/service.js"
 import type { Job } from "../../job.js"
@@ -51,6 +51,8 @@ export interface Deps {
   readonly shells: Effect.Effect<ReadonlyArray<Command>>
   /** Chats with a question left open for the person. */
   readonly asked: Effect.Effect<ReadonlyArray<SessionSchema.ID>>
+  /** Looks again whether a chat that kept its report for work below it can give it. */
+  readonly recheck: Effect.Effect<void>
 }
 
 /** How long a family waits for the folders its chats need, before it goes on without the chats whose folder isn't open. */
@@ -72,6 +74,7 @@ export const each = Effect.fn("RestartFamilies.each")(function* (
   recover: (family: Family) => Effect.Effect<void>,
 ) {
   const { db, store, jobs } = deps
+  yield* RestartHold.clear(db)
   // Chats to their top one, and top ones to the family they are taken up with.
   const tops = new Map<SessionSchema.ID, SessionSchema.ID>()
   const joined = new Map<SessionSchema.ID, SessionSchema.ID>()
@@ -279,14 +282,20 @@ export const each = Effect.fn("RestartFamilies.each")(function* (
               }),
             ),
           ),
-          Effect.ensuring(
-            Effect.andThen(
-              RestartHold.release(db, unit),
-              RestartHold.taken(
-                db,
-                rows.filter((background) => unit.has(workerOf(background))),
-              ),
-            ),
+          Effect.onExit((exit) =>
+            // A stop of the service took nothing up: the next start does.
+            Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+              ? Effect.void
+              : RestartHold.release(db, unit).pipe(
+                  Effect.andThen(
+                    RestartHold.taken(
+                      db,
+                      rows.filter((background) => unit.has(workerOf(background))),
+                    ),
+                  ),
+                  // Work that ended before this still counted as open when its end was looked at.
+                  Effect.andThen(deps.recheck),
+                ),
           ),
         ),
       ),

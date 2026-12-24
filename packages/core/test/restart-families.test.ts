@@ -132,6 +132,7 @@ const restarted = Effect.fnUntraced(function* (options?: { readonly flags?: stri
       list: () => Effect.succeed([]),
       wait: () => Effect.never,
       result: () => Effect.never,
+      stop: () => Effect.never,
     } as unknown as Shell.Interface,
   )
   const opening = (directory: string): Effect.Effect<void, Location.UnavailableError> => {
@@ -200,11 +201,17 @@ const restarted = Effect.fnUntraced(function* (options?: { readonly flags?: stri
     ),
     scope,
   )
-  yield* Effect.forkIn(Context.get(context, SessionRestart.Service).resumeSuspendedSessions, scope)
-  /** Waits in real time until that many chats had a turn, and a while for one more; then says which had. */
+  const sweep = yield* Effect.forkIn(Context.get(context, SessionRestart.Service).resumeSuspendedSessions, scope)
+  /** Waits in real time until that many chats had a turn, and a while for one more; then says which had. Fails as the
+   *  restart did. */
   const went = Effect.fnUntraced(function* (count: number) {
-    yield* until(Effect.sync(() => turns.size >= count))
+    const failed = () => {
+      const ended = sweep.pollUnsafe()
+      return ended && Exit.isFailure(ended) ? ended : undefined
+    }
+    yield* until(Effect.sync(() => turns.size >= count || failed() !== undefined))
     yield* pause(100)
+    yield* failed() ?? Effect.void
     return [...turns.keys()].sort()
   })
   /** Waits until the sweep asks for the folder that doesn't open, and what it does beside that is at rest. */
@@ -219,7 +226,7 @@ const seed = Effect.fnUntraced(function* (
     readonly directory?: string
     readonly parent?: SessionSchema.ID
     readonly rests?: boolean
-    readonly metadata?: Session.Metadata
+    readonly metadata?: SessionSchema.Metadata
   } = {},
 ) {
   const { db } = yield* Database.Service

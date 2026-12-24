@@ -1685,6 +1685,7 @@ export const layer = (options?: Options) =>
               runner,
               shells: sessions.recoverShells(),
               asked: Option.isSome(openQuestions) ? openQuestions.value.asked : Effect.succeed([]),
+              recheck: execution.recheckSubagentReports?.() ?? Effect.void,
             },
             (family) => recoverFamily(family, rested),
           )

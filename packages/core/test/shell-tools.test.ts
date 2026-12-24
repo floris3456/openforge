@@ -234,6 +234,123 @@ describe("the process tools' folder", () => {
     expect(pgrep(env, ["-f", "a  b"])).toBe("-f a  b")
   })
 
+  /**
+   * A pkill that only writes down what it is given, beside a pgrep that lists `$MATCHES` for a pattern, `$OUTSIDE` for
+   * parent 0 and `$ITSELF` for openforge's own: nothing here can signal.
+   */
+  const tools = (folder: string) => {
+    const real = path.join(folder, "real")
+    fs.mkdirSync(real)
+    const list = `case "$*" in "-P 0") echo $OUTSIDE ;; *openforge*serve*) echo $ITSELF ;; *) echo "$@" >>"$LISTED"; [ -n "$MATCHES" ] || exit 1; echo $MATCHES ;; esac`
+    for (const [name, script] of [
+      ["pkill", 'echo "$@"'],
+      ["pgrep", list],
+    ])
+      fs.writeFileSync(
+        path.join(real, name!),
+        `#!/bin/sh\nif [ "$1" = --help ]; then echo " -A, --ignore-ancestors"; exit; fi\n${script}\n`,
+        { mode: 0o755 },
+      )
+    const listed = path.join(folder, "listed")
+    const env = ShellTools.make(path.join(folder, "tools"), "linux")({ PATH: `${real}:/usr/bin:/bin`, LISTED: listed })
+    return (args: string[], matches: Record<string, string> = {}) => {
+      fs.rmSync(listed, { force: true })
+      const ran = Bun.spawnSync(["/bin/sh", "-c", 'pkill "$@"', "sh", ...args], {
+        env: { ...env, OUTSIDE: "1 11", ITSELF: "50 51", MATCHES: "4242 4243", ...matches },
+      })
+      return {
+        code: ran.exitCode,
+        signalled: ran.stdout.toString().trim(),
+        said: ran.stderr.toString().trim(),
+        listed: fs.existsSync(listed) ? fs.readFileSync(listed, "utf8").trim() : undefined,
+      }
+    }
+  }
+
+  only("a pkill of parent, group or session 0, 1 or nothing is refused, and nothing is signalled", async () => {
+    await using tmp = await tmpdir()
+    const pkill = tools(tmp.path)
+    for (const args of [
+      ["-P", "0"],
+      ["-P", "1"],
+      ["-P", ""],
+      ["-P0"],
+      ["-P", "00"],
+      ["-P", "4242,0"],
+      ["-P", ",4242"],
+      ["-P", "4242", "-P", "0", "node"],
+      ["-TERM", "-P", "0"],
+      ["-9", "-P", "1", "-x", "sleep"],
+      ["-SIGKILL", "-fP", "0", "node"],
+      ["-u", "me", "-P", "0"],
+      ["--parent", "0"],
+      ["--parent=1"],
+      ["--par=0"],
+      ["--signal", "KILL", "--parent", "0"],
+      ["-g", "0"],
+      ["-g", "1"],
+      ["-g", ""],
+      ["--pgroup=1"],
+      ["-s", "0"],
+      ["-s1"],
+      ["--session", ""],
+      ["node", "-P", "0"],
+    ]) {
+      const ran = pkill(args)
+      expect([args, ran.code, ran.signalled]).toEqual([args, 3, ""])
+      expect(ran.said).toStartWith("pkill: refused by openforge, nothing was signalled: ")
+      expect(ran.said).toEndWith("Stop your own by its number: kill <pid>")
+      expect(ran.said).not.toContain("\n")
+    }
+  })
+
+  only("a pkill that would also hit the first process, one from outside or openforge itself is refused", async () => {
+    await using tmp = await tmpdir()
+    const pkill = tools(tmp.path)
+    for (const [matches, words] of [
+      ["4242 1", "the first process"],
+      ["11 4242", "11, which was opened from outside"],
+      ["4242 51", "51, which is openforge itself"],
+    ] as const)
+      for (const args of [
+        ["-f", "e"],
+        ["-u", "me"],
+        ["-9", "-F", "file"],
+      ]) {
+        const ran = pkill(args, { MATCHES: matches })
+        expect([args, ran.code, ran.signalled]).toEqual([args, 3, ""])
+        expect(ran.said).toContain(words)
+      }
+  })
+
+  only("any other pkill gets what it was given, and what it matches is asked without its signal", async () => {
+    await using tmp = await tmpdir()
+    const pkill = tools(tmp.path)
+    for (const [args, listed] of [
+      [["-P", "4242"], "-P 4242"],
+      [["-TERM", "-P", "4242"], "-P 4242"],
+      [["-9", "-g", "1042,10"], "-g 1042,10"],
+      [["-P", "4242", "-KILL", "-x", "a b"], "-P 4242 -x a b"],
+      [["-exP4242", "node"], "-xP4242 node"],
+      [["--signal", "INT", "--parent=4242"], "--parent=4242"],
+      [["--signal=INT", "-s", "4242"], "-s 4242"],
+      [["-q", "7", "-e", "node"], "node"],
+      [["-u", "0", "-x", "node"], "-u 0 -x node"],
+      [["-HUP", "--", "-P"], "-- -P"],
+    ] as const) {
+      const ran = pkill([...args])
+      expect([args, ran]).toEqual([args, { code: 0, signalled: args.join(" "), said: "", listed }])
+    }
+    expect(pkill(["-f", "node"])).toMatchObject({
+      signalled: "--ignore-ancestors -f node",
+      listed: "--ignore-ancestors -f node",
+    })
+    expect(pkill(["-P", "4242"], { MATCHES: "" })).toMatchObject({ signalled: "-P 4242", said: "" })
+    // Signal 0 and a question about the tool reach nobody.
+    expect(pkill(["-0", "-f", "e"], { MATCHES: "1" }).signalled).toBe("--ignore-ancestors -0 -f e")
+    expect(pkill(["--version"], { MATCHES: "1" }).signalled).toBe("--version")
+  })
+
   only("two of them on one PATH, in any order and twice, reach the system's tool", async () => {
     await using tmp = await tmpdir()
     const [one, two] = ["one", "two"].map((name) => ShellTools.make(path.join(tmp.path, name), "linux"))

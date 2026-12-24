@@ -616,7 +616,7 @@ test.concurrent(
         expect(stdout + stderr).toContain("Blocked by configuration policy: remote access is turned off")
       }
       const config = JSON.parse(
-        await fs.readFile(path.join(service.root, "config", "opencode", "service-local.json"), "utf8"),
+        await fs.readFile(path.join(service.root, "config", "openforge", "service-local.json"), "utf8"),
       )
       expect(config.remote).toBeUndefined()
       expect(config.remoteAccepted).toBeUndefined()

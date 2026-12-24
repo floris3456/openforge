@@ -679,13 +679,20 @@ export function createData(config: CreateDataInput) {
   // read comes back empty and missed its earlier deltas, so it waits for its ended event's full text.
   // A part that arrives with text already has its prefix, so later deltas still extend it.
   // openforge: a read keeps what the screen had of a part and the events that came meanwhile, so it doesn't end a
-  // stream this client follows; a lost connection does.
+  // stream this client follows; a lost connection does: `cut` then holds the part, whose text stays as it is until its
+  // ended event, since deltas may have been missed.
   const streaming = new Set<string>()
+  const cut = new Set<string>()
   const streamKey = (kind: string, data: { assistantMessageID: string; ordinal: number }) =>
     `${data.assistantMessageID}:${kind}:${data.ordinal}`
   const noteStart = (event: OpenCodeEvent) => {
     if (event.type === "session.text.started") streaming.add(streamKey("text", event.data))
     if (event.type === "session.reasoning.started") streaming.add(streamKey("reasoning", event.data))
+  }
+  const follows = (key: string, text: string) => streaming.has(key) || (text !== "" && !cut.has(key))
+  const noteEnd = (key: string) => {
+    streaming.delete(key)
+    cut.delete(key)
   }
   const message = {
     update(sessionID: string, fn: (messages: SessionMessageInfo[], index: Map<string, number>) => void) {
@@ -1142,6 +1149,7 @@ export function createData(config: CreateDataInput) {
         activeUpdates = updates
         thinkingUpdates.clear()
         lastRead.clear()
+        streaming.forEach((key) => cut.add(key))
         streaming.clear()
         refresh(() =>
           api()
@@ -1586,12 +1594,12 @@ export function createData(config: CreateDataInput) {
         return
       case "session.text.delta":
         message.editText(event.data.sessionID, event.data.assistantMessageID, (text) => {
-          if (!streaming.has(streamKey("text", event.data)) && text.text === "") return
+          if (!follows(streamKey("text", event.data), text.text)) return
           text.text += event.data.delta
         })
         return
       case "session.text.ended":
-        streaming.delete(streamKey("text", event.data))
+        noteEnd(streamKey("text", event.data))
         message.editText(event.data.sessionID, event.data.assistantMessageID, (text) => {
           text.text = event.data.text
         })
@@ -1672,12 +1680,12 @@ export function createData(config: CreateDataInput) {
         return
       case "session.reasoning.delta":
         message.editReasoning(event.data.sessionID, event.data.assistantMessageID, (reasoning) => {
-          if (!streaming.has(streamKey("reasoning", event.data)) && reasoning.text === "") return
+          if (!follows(streamKey("reasoning", event.data), reasoning.text)) return
           reasoning.text += event.data.delta
         })
         return
       case "session.reasoning.ended":
-        streaming.delete(streamKey("reasoning", event.data))
+        noteEnd(streamKey("reasoning", event.data))
         message.editReasoning(event.data.sessionID, event.data.assistantMessageID, (reasoning) => {
           reasoning.text = event.data.text
           reasoning.time = {

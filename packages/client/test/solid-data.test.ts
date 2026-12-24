@@ -2053,6 +2053,8 @@ test.each([
     setup.server.hold = (request) => (request.includes("cursor=") ? older.promise : undefined)
     const paging = setup.data.session.message.loadMore("ses_refresh", { all: item.all })
     await wait(() => setup.server.requests.length === 2)
+    // The service took them away too, for the read that a boundary older than the loaded messages starts.
+    setup.server.messages = item.left
     setup.emit({
       ...durable(41),
       type: "session.revert.committed",
@@ -2065,9 +2067,6 @@ test.each([
       data: { sessionID: "ses_refresh", text: "Later" },
     } as OpenCodeEvent)
     const later = setup.ids().at(-1)!
-    // The service took them away too, for the read a boundary older than the loaded messages starts.
-    const sent = { id: later, type: "synthetic", text: "Later", time: { created: 42 } } as SessionMessageInfo
-    setup.server.messages = [...item.left, sent]
     older.resolve()
     await paging
     expect(setup.ids()).toEqual([...item.left.map((message) => message.id), later])
@@ -2615,13 +2614,14 @@ function transcript(messages: SessionMessageInfo[]) {
       if (path === "inbox") return Response.json({ data: [] })
       const request = path + decodeURIComponent(url.search)
       server.requests.push(request)
+      // The answer is the chat as it was when asked, however long it takes to arrive.
+      const { messages, seq } = server
       await server.hold?.(request)
       if (path !== "message")
-        return Response.json({ data: server.messages.find((message) => `message/${message.id}` === path) })
+        return Response.json({ data: messages.find((message) => `message/${message.id}` === path) })
       const cursor = url.searchParams.get("cursor")
-      const end = cursor ? server.messages.findIndex((message) => message.id === cursor) : server.messages.length
-      const page = server.messages.slice(Math.max(0, end - Number(url.searchParams.get("limit"))), end).toReversed()
-      const { seq } = server
+      const end = cursor ? messages.findIndex((message) => message.id === cursor) : messages.length
+      const page = messages.slice(Math.max(0, end - Number(url.searchParams.get("limit"))), end).toReversed()
       return Response.json({ data: page, cursor: page.length > 0 ? { next: page.at(-1)?.id } : {}, seq })
     },
   })
@@ -2807,6 +2807,7 @@ test("a text or reasoning part already open when its message was read waits for 
 
 test("a start seen before its message was read does not mark the loaded part as streaming", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+  const texts = [""]
   const api = OpenCode.make({
     baseUrl: "http://opencode.local",
     fetch: async () =>
@@ -2820,7 +2821,7 @@ test("a start seen before its message was read does not mark the loaded part as 
             time: { created: 1 },
             content: [
               { type: "reasoning", text: "", time: { created: 1 } },
-              { type: "text", text: "" },
+              ...texts.map((text) => ({ type: "text", text })),
             ],
           },
         ],
@@ -2864,17 +2865,27 @@ test("a start seen before its message was read does not mark the loaded part as 
     emit("session.text.ended", { text: "Hello" })
     expect(content()).toMatchObject({ content: [{}, { type: "text", text: "Hello" }] })
 
-    // A reload replaces the open part with the server's empty read, so its key must not survive.
+    // openforge: a reload holds the open part empty. What came of it stays, and goes on while this client follows it.
     emit("session.text.started", { ordinal: 1 })
-    emit("session.text.delta", { ordinal: 1, delta: "Hi" })
-    expect(content()).toMatchObject({ content: [{}, {}, { type: "text", text: "Hi" }] })
+    emit("session.text.delta", { ordinal: 1, delta: "Go" })
+    expect(content()).toMatchObject({ content: [{}, {}, { type: "text", text: "Go" }] })
+    texts.splice(0, 1, "Hello", "")
     setup.data.session.message.invalidate("ses_midstream")
     await setup.data.session.message.sync("ses_midstream")
-    // openforge: a read keeps what the screen had of a part it holds open.
-    expect(content()).toMatchObject({ content: [{}, { type: "text", text: "Hello" }] })
+    expect(content()).toMatchObject({ content: [{}, { text: "Hello" }, { type: "text", text: "Go" }] })
+    emit("session.text.delta", { ordinal: 1, delta: "ing" })
+    expect(content()).toMatchObject({ content: [{}, {}, { type: "text", text: "Going" }] })
 
-    emit("session.text.ended", { ordinal: 1, text: "Hello" })
-    expect(content()).toMatchObject({ content: [{}, { type: "text", text: "Hello" }] })
+    // Deltas may have been missed while the connection was gone, so the text waits for its whole.
+    const connected = { id: "evt_connected", created: 3, type: "server.connected", data: {} } as OpenCodeEvent
+    listeners.forEach((listener) => listener({ name: connected.type, details: connected }))
+    setup.data.session.message.invalidate("ses_midstream")
+    await setup.data.session.message.sync("ses_midstream")
+    emit("session.text.delta", { ordinal: 1, delta: "now" })
+    expect(content()).toMatchObject({ content: [{}, {}, { type: "text", text: "Going" }] })
+
+    emit("session.text.ended", { ordinal: 1, text: "Going on now" })
+    expect(content()).toMatchObject({ content: [{}, {}, { type: "text", text: "Going on now" }] })
   } finally {
     setup.dispose()
   }

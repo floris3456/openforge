@@ -1,7 +1,14 @@
 import { expect, setDefaultTimeout, setSystemTime, test } from "bun:test"
 import { join } from "node:path"
 import { Service, type EnsureReason } from "../src/promise/service"
-import { ancestors, catchesSigterm, expectNotListening, serviceFixture, stopSignal } from "./fixture/service-fixture"
+import {
+  ancestors,
+  catchesSigterm,
+  expectNotListening,
+  serviceFixture,
+  stopSignal,
+  stoppedExitCode,
+} from "./fixture/service-fixture"
 import { accelerate, longRunning, serviceTestLimit, setStartingLimit, waitForExit } from "./fixture/service-timing"
 import { defaultEnsureTiming, withEnsureTiming } from "../src/service-timing"
 

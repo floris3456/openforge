@@ -929,9 +929,15 @@ function projectIdle(
   return Effect.gen(function* () {
     yield* run(db, event)
     if (event.type === SessionEvent.Execution.Interrupted.type && event.data.reason === "shutdown") return
-    const terminal = yield* latestTerminal(db, event.data.sessionID)
+    // openforge: the newest terminal message is the one this event just wrote, so it isn't read back.
+    const outcome =
+      event.type === SessionEvent.Execution.Succeeded.type
+        ? "succeeded"
+        : event.type === SessionEvent.Execution.Failed.type
+          ? "failed"
+          : "interrupted"
     yield* setSession(db, event.data.sessionID, {
-      ...terminalSummary(terminal, true),
+      ...terminalSummary({ outcome, time: event.created }, true),
       time_updated: sql`${SessionTable.time_updated}`,
     })
   })

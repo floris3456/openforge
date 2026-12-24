@@ -38,7 +38,8 @@ export function spawnServiceContender(
   child.once("error", (cause) => {
     error = new Error("Failed to start server", { cause })
   })
-  child.once("exit", () => {
+  // The service's own end, not the launcher's: `sh` exits at once, while the service is still starting.
+  void service.exited.then(() => {
     setTimeout(() => {
       exited = true
     }, stderrDrain).unref()

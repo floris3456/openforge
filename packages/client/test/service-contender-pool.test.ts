@@ -56,6 +56,15 @@ test("a service killed before its PID is known is signalled once it is", async (
   expect(service.child.signalCode).toBe("SIGKILL")
 })
 
+test("a service that is still starting isn't finished, though its launcher has ended", async () => {
+  const service = running()
+  if (service.child.launcher.exitCode === null)
+    await new Promise((resolve) => service.child.launcher.once("exit", resolve))
+  // Past the wait for the last output after an end.
+  await Bun.sleep(200)
+  expect(contenderFinished(service)).toBe(false)
+})
+
 test("reports a startup failure while a descendant keeps stderr open", async () => {
   // stderr never closes, so the contender counts as finished a drain delay after exit; fake timers run that delay.
   jest.useFakeTimers()
@@ -68,14 +77,14 @@ test("reports a startup failure while a descendant keeps stderr open", async () 
   )
   pool.add(failed)
   await Promise.all([
-    new Promise((resolve) => failed.child.once("exit", resolve)),
+    failed.child.exited,
     new Promise<void>((resolve) => {
       const read = () => {
         if (!failed.stderr().includes("storage initialization denied")) return
-        failed.child.stderr?.off("data", read)
+        failed.child.launcher.stderr?.off("data", read)
         resolve()
       }
-      failed.child.stderr?.on("data", read)
+      failed.child.launcher.stderr?.on("data", read)
     }),
   ])
   expect(contenderFinished(failed)).toBe(false)
@@ -190,5 +199,5 @@ function clean() {
 // The contender marks itself finished from its own "close" listener, which runs before this one.
 async function finished(contender: ServiceContender) {
   if (contenderFinished(contender)) return
-  await new Promise((resolve) => contender.child.once("close", resolve))
+  await new Promise((resolve) => contender.child.launcher.once("close", resolve))
 }

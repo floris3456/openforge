@@ -76,13 +76,24 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
     )
   })
 
+  // Closes the latest assistant with `close` while it is open, and takes its retry state off either way: a failed stream
+  // can project that onto one that already completed, and a retried attempt can start a fresh one after it.
+  // openforge: in one read, as this runs twice in every turn (packages/server/test/turn-statements.test.ts).
+  const closeLatest = (close: (draft: DraftAssistant) => void) =>
+    Effect.gen(function* () {
+      const assistant = yield* adapter.getLatestAssistant()
+      if (!assistant || (assistant.time.completed !== undefined && !assistant.retry)) return
+      yield* adapter.updateAssistant(
+        produce(assistant, (draft) => {
+          if (draft.time.completed === undefined) close(draft)
+          draft.retry = undefined
+        }),
+      )
+    })
+
   const idle = (outcome: SessionMessage.Idle["outcome"], error?: SessionMessage.Idle["error"]) =>
     Effect.gen(function* () {
-      const assistant = yield* adapter.getCurrentAssistant()
-      if (assistant)
-        yield* adapter.updateAssistant(produce(assistant, (draft) => settleAssistant(draft, created, error)))
-      // A failed stream can project retry state onto an assistant that already completed.
-      yield* clearCurrentRetry
+      yield* closeLatest((draft) => settleAssistant(draft, created, error))
       yield* adapter.appendMessage(
         SessionMessage.Idle.make({
           id: SessionMessage.ID.fromEvent(event.id),
@@ -243,19 +254,9 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
           )
           return
         }
-        const currentAssistant = yield* adapter.getCurrentAssistant()
-        if (currentAssistant) {
-          yield* adapter.updateAssistant(
-            produce(currentAssistant, (draft) => {
-              draft.retry = undefined
-              draft.time.completed = created
-            }),
-          )
-        }
-        if (!currentAssistant) {
-          // The retried attempt can start a fresh assistant after the previous one already failed.
-          yield* clearCurrentRetry
-        }
+        yield* closeLatest((draft) => {
+          draft.time.completed = created
+        })
         yield* adapter.appendMessage(
           SessionMessage.Assistant.make({
             id: event.data.assistantMessageID,

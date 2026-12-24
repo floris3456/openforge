@@ -215,7 +215,7 @@ export const make = Effect.fn("Session.make")(function* () {
             )
           }).pipe(
             Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
-            (admission) => StepReads.request("session.prompt", [sessionID, messageID], admission),
+            (work) => StepReads.request("session.prompt", [sessionID, messageID], work),
           )
           if (input.resume !== false) yield* execution.poke(sessionID)
           // Checkpoint an accepted handoff before observing cancellation. Prompt preparation above stays interruptible.

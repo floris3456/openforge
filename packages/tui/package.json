@@ -19,6 +19,7 @@
       "default": "./src/sound-errors.bun.ts"
     },
     "./sound-output": "./src/sound-output.ts",
+    "./terminals": "./src/terminals.ts",
     "./config": "./src/config/index.tsx",
     "./config/keybind": "./src/config/keybind.ts",
     "./config/v1": "./src/config/v1/index.tsx",

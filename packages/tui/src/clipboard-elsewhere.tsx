@@ -32,7 +32,8 @@ export function whyNot(answer: Attention.Clipboard): string | undefined {
     if (answer.why === "empty") return `The clipboard of ${answer.computer} is empty.`
     if (answer.why === "too_large") return `What is on the clipboard of ${answer.computer} is too large to paste.`
     if (answer.why === "timed_out") return `${answer.computer} did not hand over its clipboard in time.`
-    if (answer.why === "unsupported") return `openforge can't read the clipboard on ${answer.computer}.`
+    if (answer.why === "unsupported")
+      return `The helper on ${answer.computer} finds no desktop there whose clipboard it could read.`
     return `Reading the clipboard of ${answer.computer} failed.`
   }
   if (answer.players === 0)
@@ -130,21 +131,27 @@ export function ClipboardHelperOffer() {
     const command = setupCommand(app.version, `${hostname()}:${homedir()}`)
     // A dialog the paste was meant for stays.
     if (command === undefined || dialog.stack.length > 0) return false
-    dialog.replace(() => (
-      <DialogConfirm
-        title="Set up pasting from your computer?"
-        message={`${Product.name} runs on another machine (${hostname()}) and can't read the clipboard of the computer you sit at. A small helper there can. Copy this command and run it once in a terminal of that computer, while this one stays open. It installs ${Product.name} ${app.version} there, or brings the one there to that version, and starts the helper, which also plays ${Product.name}'s sounds and shows its notifications there:\n\n${command}`}
-        label={{ confirm: "Copy command" }}
-        onConfirm={() =>
-          void clipboard
-            .write(command)
-            .then(() =>
-              toast.show({ variant: "info", message: "Copied. Run it in a terminal of the computer you sit at." }),
-            )
-            .catch(toast.error)
-        }
-      />
-    ))
+    dialog.replace(
+      () => (
+        <DialogConfirm
+          title="Set up pasting from your computer?"
+          message={`${Product.name} runs on another machine (${hostname()}) and can't read the clipboard of the computer you sit at. A small helper there can. Copy this command and run it once in a terminal of that computer, while this one stays open. It installs ${Product.name} ${app.version} there, or brings the one there to that version, and starts the helper, which also plays ${Product.name}'s sounds and shows its notifications there:`}
+          command={command}
+          label={{ confirm: "Copy command" }}
+          onConfirm={() =>
+            void clipboard
+              .write(command)
+              .then(() =>
+                toast.show({ variant: "info", message: "Copied. Run it in a terminal of the computer you sit at." }),
+              )
+              .catch(toast.error)
+          }
+        />
+      ),
+      undefined,
+      // Its address fits on one line.
+      { size: "large" },
+    )
     return true
   }
   onCleanup(() => delete offer.show)

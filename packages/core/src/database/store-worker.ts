@@ -43,7 +43,7 @@ if (port) {
       if (answer[0] === null) return answer
       const written = [...wrote.values()]
       // One it declined runs on the service's thread, which reads after it.
-      const ahead = answer[0].length === 0 ? undefined : request.ahead?.map(readAhead)
+      const ahead = answer[0].length === 0 || request.apart ? undefined : request.ahead?.map(readAhead)
       return [answer[0], answer[1], undefined, written, ahead]
     }
     const ranWith = (request: Extract<Request, ReadonlyArray<unknown>>): Answer => {
@@ -64,6 +64,11 @@ if (port) {
         return null
       }
     }
+    const reply = (answer: Answer) => {
+      start.answers.postMessage(answer)
+      Atomics.add(start.answered, 0, 1)
+      Atomics.notify(start.answered, 0)
+    }
     const handle = (request: Request) => {
       if (request === null) {
         db.close()
@@ -74,14 +79,14 @@ if (port) {
       const answer =
         "unit" in request
           ? events.loaded!.unit(request.unit)
-          : "reads" in request
-            ? ([[], db.inTransaction, undefined, undefined, request.reads.map(readAhead)] satisfies Answer)
-            : "events" in request
-              ? ranWhole(request)
-              : ranWith(request)
-      start.answers.postMessage(answer)
-      Atomics.add(start.answered, 0, 1)
-      Atomics.notify(start.answered, 0)
+          : "events" in request
+            ? ranWhole(request)
+            : ranWith(request)
+      reply(answer)
+      if (!("events" in request) || !request.apart) return
+      // Nothing is read after what wasn't stored: the service runs those events itself.
+      const stored = answer[0] !== null && answer[0].length > 0
+      reply([[], db.inTransaction, undefined, undefined, stored ? request.ahead?.map(readAhead) : undefined])
     }
     port.on("message", (request: Request) => {
       if (events.loading) return void events.loading.push(request)

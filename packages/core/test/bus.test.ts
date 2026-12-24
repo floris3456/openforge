@@ -655,9 +655,9 @@ describe("Bus", () => {
       expect(order).toEqual(["commit first", "commit last", "told first"])
       expect(heard).toEqual(["first", "second", "last"])
       expect(yield* stored).toEqual(["0 first", "1 second", "2 last"])
-      expect([(yield* first!.stored).durable.seq, (yield* second!.stored).durable.seq, last.durable.seq]).toEqual([
-        0, 1, 2,
-      ])
+      expect([(yield* first!.stored).durable.seq, (yield* second!.stored).durable.seq, last.durable.seq]).toEqual(
+        [0, 1, 2].map((seq) => Event.Seq.make(seq)),
+      )
     }),
   )
 
@@ -673,7 +673,7 @@ describe("Bus", () => {
       const flushed = yield* bus.hold(SyncMessage, { id, text: "flushed" })
       yield* bus.flush(id)
       expect(yield* stored).toEqual(["0 alone", "1 flushed"])
-      expect((yield* flushed!.stored).durable.seq).toBe(1)
+      expect((yield* flushed!.stored).durable.seq).toBe(Event.Seq.make(1))
     }),
   )
 

@@ -154,7 +154,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     }
     const write = (request: NonNullable<Request>) => {
       if ("events" in request) return ++written.count
-      if ("unit" in request || "reads" in request) return
+      if ("unit" in request) return
       const tables = StepReads.writtenBy(request[0], request[1])
       if (tables === undefined) return
       written.count++
@@ -268,11 +268,15 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     }
     // Sends a statement; its slot gets the reply.
     const count = { sent: 0 }
-    const send = (request: NonNullable<Request>): Slot => {
-      const event = write(request)
+    // Each answer to come has a slot, in their order.
+    const slotOf = (event?: number): Slot => {
       count.sent = (count.sent + 1) | 0
       const slot: Slot = { number: count.sent, ...(event === undefined ? {} : { event }) }
       if (sent.push(slot) === 1) answers.ref()
+      return slot
+    }
+    const send = (request: NonNullable<Request>): Slot => {
+      const slot = slotOf(write(request))
       if (state.begin === undefined || !isStatement(request)) thread.postMessage(request)
       else {
         thread.postMessage([request[0], request[1], request[2], state.begin, request[4]] satisfies Request)
@@ -449,10 +453,9 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
             .withPermit(
               Effect.sync(() => {
                 if (state.stopped || !(sending?.() ?? true)) return
-                slot.sent = send(
-                  ahead?.reads.length && !apart ? { events: calls, ahead: ahead.reads } : { events: calls },
-                )
-                if (ahead?.reads.length && apart) slot.reads = send({ reads: ahead.reads })
+                if (!ahead?.reads.length) return void (slot.sent = send({ events: calls }))
+                slot.sent = send({ events: calls, ahead: ahead.reads, ...(apart ? { apart } : {}) })
+                if (apart) slot.reads = slotOf()
               }),
             )
             .pipe(

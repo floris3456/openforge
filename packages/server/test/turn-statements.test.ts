@@ -74,10 +74,12 @@ const counting = Effect.acquireRelease(
 const roundTrips = Effect.acquireRelease(
   Effect.sync(() => {
     const original = Worker.prototype.postMessage
-    const count = { statements: 0 }
+    const count = { statements: 0, sent: new Array<string>() }
     Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: never[]) {
-      if (Array.isArray(message) ? typeof message[0] === "string" : typeof message === "object" && message !== null)
+      if (Array.isArray(message) ? typeof message[0] === "string" : typeof message === "object" && message !== null) {
         count.statements++
+        count.sent.push(JSON.stringify(message).slice(0, 300))
+      }
       return original.call(this, message, ...rest)
     } as typeof original
     return { count, original }
@@ -88,11 +90,17 @@ const roundTrips = Effect.acquireRelease(
 /** The statements a turn makes, after the first, counted as `counter` counts them, with the store at `store`. */
 const perTurn = (
   store: (tmp: string) => string,
-  counter: Effect.Effect<{ readonly count: { readonly statements: number } }, never, Scope.Scope>,
+  counter: Effect.Effect<
+    { readonly count: { readonly statements: number; readonly sent?: ReadonlyArray<string> } },
+    never,
+    Scope.Scope
+  >,
   prompt = (n: number) => `turn ${n}`,
   provider = "fake",
   /** Turns of the counted kind before the count. */
   alike = 0,
+  /** Over it, the last turn's round trips are told: what a change added shows at once. */
+  most = Infinity,
 ) =>
   Effect.gen(function* () {
     const { turn, settled } = yield* chat(store, provider)
@@ -108,7 +116,9 @@ const perTurn = (
     const after = count.statements
     // What asking whether it has settled takes itself.
     yield* settled
-    return (after - (count.statements - after) - before) / turns
+    const each = (after - (count.statements - after) - before) / turns
+    if (each > most) console.log(count.sent?.slice(after - Math.ceil(each) - 1, after).join("\n"))
+    return each
   }).pipe(Effect.scoped)
 
 it.live(
@@ -137,7 +147,14 @@ it.live(
   "a chat's turn sends no more statements to the store thread than it did",
   () =>
     Effect.gen(function* () {
-      const sent = yield* perTurn((tmp) => path.join(tmp, "store.db"), roundTrips, undefined, undefined, 4)
+      const sent = yield* perTurn(
+        (tmp) => path.join(tmp, "store.db"),
+        roundTrips,
+        undefined,
+        undefined,
+        4,
+        TURN_ROUND_TRIPS,
+      )
       console.log(`round trips per turn: ${sent}`)
       expect(sent).toBeGreaterThan(0)
       expect(sent).toBeLessThanOrEqual(TURN_ROUND_TRIPS)
@@ -155,6 +172,7 @@ it.live(
         (n) => `use the tool, ${n}`,
         undefined,
         4,
+        TOOL_TURN_ROUND_TRIPS,
       )
       console.log(`round trips per tool turn: ${sent}`)
       expect(sent).toBeGreaterThan(0)

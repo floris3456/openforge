@@ -656,7 +656,11 @@ export function configured(options?: Options) {
               const aggregateID = yield* requireAggregateID(event.type, definition.durable.aggregate, event.data)
               return yield* durableLocks.withLock(aggregateID)(
                 Effect.gen(function* () {
-                  const item = { definition, event: event as Event.Payload, ...(commit ? { commit } : {}) }
+                  const item: HeldEvents.Item = {
+                    definition,
+                    event: event as Event.Payload,
+                    ...(commit ? { commit } : {}),
+                  }
                   // One published on a condition is published by itself.
                   const joined = yield* withHeld(aggregateID, check ? [] : [item])
                   if (follows && heldEvents.lost.has(aggregateID))

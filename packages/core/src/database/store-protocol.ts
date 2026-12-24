@@ -29,14 +29,14 @@ export type Start = {
  * A unit (StoreUnit) runs whole in a transaction that only reads; its answer's one row is its result, none when it was
  * declined or failed.
  * With `ahead` the thread runs those reads after the event or the statement, before its next message, and answers them
- * too; `reads` are such reads by themselves.
+ * too; `apart` answers them by themselves, after the events' own answer.
  */
 export type Request =
   | { readonly unit: StoreUnit.Call }
-  | { readonly reads: ReadonlyArray<ReadAhead.Read> }
   | {
       readonly events: readonly [EventCall.Call, ...EventCall.Call[]]
       readonly ahead?: ReadonlyArray<ReadAhead.Read>
+      readonly apart?: true
     }
   | readonly [
       sql: string,

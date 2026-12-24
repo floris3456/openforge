@@ -185,7 +185,7 @@ export const make = Effect.fn("Session.make")(function* () {
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const messageID = input.id ?? SessionMessage.ID.create()
-          const started = { turn: false }
+          const poked = { already: false }
           // openforge (task hwhy5dzpn3xr): the chat's row and whether the message is there are asked for several times.
           const admitted = yield* Effect.gen(function* () {
             const session = yield* get(sessionID)
@@ -213,10 +213,10 @@ export const make = Effect.fn("Session.make")(function* () {
                 wake: input.resume === false ? undefined : true,
                 ...(rests && input.resume !== false
                   ? {
-                      begin: execution.poke(sessionID).pipe(
-                        Effect.andThen(execution.isActive(sessionID)),
-                        Effect.tap((active) => Effect.sync(() => void (started.turn = active))),
-                      ),
+                      begin: Effect.suspend(() => {
+                        poked.already = true
+                        return Effect.andThen(execution.poke(sessionID), execution.isActive(sessionID))
+                      }),
                     }
                   : {}),
               })
@@ -229,7 +229,7 @@ export const make = Effect.fn("Session.make")(function* () {
             Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
             (work) => StepReads.request("session.prompt", [sessionID, messageID], work),
           )
-          if (input.resume !== false && !started.turn) yield* execution.poke(sessionID)
+          if (input.resume !== false && !poked.already) yield* execution.poke(sessionID)
           // Checkpoint an accepted handoff before observing cancellation. Prompt preparation above stays interruptible.
           if (onAccepted) yield* onAccepted
           return admitted

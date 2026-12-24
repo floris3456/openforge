@@ -29,13 +29,30 @@ case "$(uname -s)-$(uname -m)" in
 esac
 asset="openforge-$platform.tar.gz"
 
+# A download ends when next to nothing comes for this many seconds, however long the whole takes on a slow line; the
+# same as `silence` in packages/cli/src/upgrade/release.ts.
+silence=30
 if command -v curl >/dev/null 2>&1; then
-  fetch() { curl -fsSL -o "$2" "$1"; }
+  fetch() { curl -fsSL --connect-timeout "$silence" --speed-limit 100 --speed-time "$silence" -o "$2" "$1"; }
+  stalled=28
+  why="nothing came for $silence seconds"
 elif command -v wget >/dev/null 2>&1; then
-  fetch() { wget -q -O "$2" "$1"; }
+  # It goes on where a lost connection left off, at most twice; -T counts silence, not the whole. It has one exit code for
+  # every fault of the connection.
+  fetch() { wget -q -t 3 -T "$silence" -O "$2" "$1"; }
+  stalled=4
+  why="the connection failed, or nothing came for $silence seconds"
 else
   fail "curl or wget is needed to download openforge."
 fi
+
+download() { # url file what
+  code=0
+  fetch "$1" "$2" || code=$?
+  [ "$code" != 0 ] || return 0
+  [ "$code" = "$stalled" ] || fail "could not download $3"
+  fail "could not download $3: $why. Check your connection, then run the installer again."
+}
 
 if command -v sha256sum >/dev/null 2>&1; then
   sha256() { sha256sum "$1" | cut -d ' ' -f 1; }
@@ -61,7 +78,7 @@ if [ -n "$requested" ]; then
 else
   manifest_url="$base/latest/download/release.json"
 fi
-fetch "$manifest_url" "$work/release.json" || fail "could not download $manifest_url"
+download "$manifest_url" "$work/release.json" "$manifest_url"
 version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' "$work/release.json" | head -n 1)"
 case "$version" in
   "" | */* | *[!0-9A-Za-z.+-]*) fail "release.json from $manifest_url names no valid version." ;;
@@ -69,10 +86,10 @@ esac
 [ -z "$requested" ] || [ "$requested" = "$version" ] || fail "release.json for $requested names version $version."
 
 printf 'Installing openforge %s for %s\n' "$version" "$platform"
-fetch "$base/download/v$version/SHA256SUMS" "$work/SHA256SUMS" || fail "could not download SHA256SUMS of $version"
+download "$base/download/v$version/SHA256SUMS" "$work/SHA256SUMS" "SHA256SUMS of $version"
 expected="$(awk -v name="$asset" '$2 == name || $2 == "*" name { print tolower($1); exit }' "$work/SHA256SUMS")"
 [ -n "$expected" ] || fail "SHA256SUMS of $version does not list $asset."
-fetch "$base/download/v$version/$asset" "$work/$asset" || fail "could not download $asset of $version"
+download "$base/download/v$version/$asset" "$work/$asset" "$asset of $version"
 actual="$(sha256 "$work/$asset")"
 [ "$actual" = "$expected" ] || fail "the SHA-256 of $asset is $actual; SHA256SUMS lists $expected."
 

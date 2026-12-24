@@ -27,8 +27,9 @@ export const giveWay = EventLoop.giveWay
 /**
  * The most rows a statement reads; half as many after a slow one, down to one. On the owner's PC the longest wait of
  * another request beside the export of that chat was 52 to 68 ms with 100 rows, 44 to 47 with 40 and 34 to 35 with 16.
+ * 4 were no better in five exports of each by turns on a busy PC: in the middle 76 ms and 24 s, with 16 51 ms and 21 s.
  */
-const MOST = 4
+const MOST = 16
 /** How often in a row the chat's number may be another than the last one noted before the read starts over. */
 const TRIES = 100
 /** How often it reads the whole chat before it gives up: a revert or two while it reads is a person at work. */

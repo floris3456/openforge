@@ -389,6 +389,49 @@ describe("the client attached now", () => {
     expect(terminal.cell()).toEqual({ width: 19, height: 42 })
   })
 
+  // tmux tells every pane the theme once a client has attached and named its colours, also without focus events.
+  test("one that attaches without a change of size or focus is asked for when tmux tells its theme", async () => {
+    const { terminal, answer, settle, written } = fixture({
+      client: { termtype: "", passthrough: true },
+      ask: async () => ghostty,
+    })
+    // The report stays OpenTUI's: nobody takes it.
+    expect(answer(["\x1b[?997;1n"])).toEqual([false])
+    await settle()
+    expect(terminal.placeholders).toBe(true)
+    terminal.show(number, image)
+    await settle()
+    written.length = 0
+    // Gone and attached again, its terminal has lost the images.
+    answer(["\x1b[?997;1n"])
+    await settle()
+    expect(written).toEqual(expected(imageID(number, "index")))
+  })
+
+  test("where tmux tells nothing, the first key asks, once for a terminal without a name", async () => {
+    let asked = 0
+    let next: TmuxClient = { termtype: "", passthrough: true }
+    const { terminal, renderer, settle } = fixture({
+      client: next,
+      ask: async () => {
+        asked++
+        return next
+      },
+    })
+    for (let at = 0; at < 3; at++) {
+      renderer.keyInput.emit("keypress", {})
+      await settle()
+    }
+    expect(asked).toBe(1)
+    next = ghostty
+    renderer.emit("resize", 140, 47)
+    await settle()
+    expect(terminal.placeholders).toBe(true)
+    renderer.keyInput.emit("keypress", {})
+    await settle()
+    expect(asked).toBe(2)
+  })
+
   test("a client whose terminal can't show them turns them off, and nothing old is sent again", async () => {
     const { terminal, renderer, settle, written } = fixture({
       ask: async () => ({ termtype: "WezTerm 20240203", passthrough: true }),
@@ -445,6 +488,37 @@ describe("a TUI that can't ask tmux (no TMUX, as through docker exec)", () => {
     terminal.show(number, image)
     await settle()
     expect(written).toEqual(expected(imageID(number, "index")))
+  })
+
+  test("answers that come after the question has waited long enough still count, once", async () => {
+    const { terminal, written, answer, settle } = fixture({ ...behind, passthroughMs: 1 })
+    await terminal.drained()
+    await Bun.sleep(5)
+    expect(terminal.placeholders).toBe(false)
+    answer(GHOSTTY)
+    expect(terminal.placeholders).toBe(true)
+    expect(terminal.cell()).toEqual({ width: 19, height: 42 })
+    // Another TUI's, typed into this pane: nothing was asked since.
+    answer(MAC)
+    expect(terminal.cell()).toEqual({ width: 19, height: 42 })
+    written.length = 0
+    terminal.show(number, image)
+    await settle()
+    expect(written).toEqual(expected(imageID(number, "index")))
+  })
+
+  // The report comes to every pane: the answers would be typed into the active one, so a key must show it is this one.
+  test("with nobody attached at first, it asks again on the first key after tmux tells the theme", async () => {
+    const { terminal, renderer, written, answer, settle } = fixture({ ...behind, passthroughMs: 1 })
+    await terminal.drained()
+    written.length = 0
+    renderer.keyInput.emit("keypress", {})
+    answer(["\x1b[?997;1n"])
+    await settle()
+    expect(written).toEqual([])
+    renderer.keyInput.emit("keypress", {})
+    await asked(written)
+    expect(written).toEqual([passthrough(QUESTION)])
   })
 
   test("a terminal that doesn't answer keeps the blocks, its cell the renderer's unless tmux made it up", async () => {

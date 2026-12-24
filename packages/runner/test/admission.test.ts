@@ -4,9 +4,10 @@ import path from "node:path"
 import { Effect, Stream } from "effect"
 import { RunnerClient } from "../src/client.js"
 import { RunnerAdmission } from "../src/admission.js"
+import { RunnerPaths } from "../src/paths.js"
 import { RunnerProtocol } from "../src/protocol.js"
 import { service, start } from "./fixture/admission.js"
-import { command, run, served, until } from "./fixture/runner.js"
+import { command, folder, run, served, until } from "./fixture/runner.js"
 
 /** Starts `script` through a runner that asks the service at `socket`, and returns its output and exit. */
 const admitted = (
@@ -257,6 +258,201 @@ describe("admission", () => {
     expect(result.output).toBe("ran\n")
     expect(warnings[0]).toContain("does not descend from the asker")
   })
+
+  test("a running command's job is taken back from a service that restarted, and its end is told there", async () => {
+    await using host = await served(patient)
+    const socket = path.join(host.path, "admission.sock")
+    const go = path.join(host.path, "go")
+    const before = await service(socket, { onAsk: (asked) => asked.reply(start(21)) })
+    const result = admitted(
+      host.path,
+      host.runner.directory,
+      socket,
+      `while [ ! -e ${go} ]; do sleep 0.02; done; exit 3`,
+    )
+    await before.heardOf("place")
+    await before.stop()
+    await using after = await service(socket, { onAsk: () => {} })
+    await after.heardOf("resume")
+    fs.writeFileSync(go, "")
+    expect((await result).exit).toMatchObject({ status: "exited", code: 3 })
+    await after.heardOf("closed")
+    expect(after.heard).toEqual([{ op: "resume", job: 21 }, { op: "end", job: 21, exit: 3 }, { op: "closed" }])
+  })
+
+  test("a command that ended while the service was away is told ended once it is back", async () => {
+    await using host = await served(patient)
+    const socket = path.join(host.path, "admission.sock")
+    const go = path.join(host.path, "go")
+    const before = await service(socket, { onAsk: (asked) => asked.reply(start(22)) })
+    const result = admitted(
+      host.path,
+      host.runner.directory,
+      socket,
+      `while [ ! -e ${go} ]; do sleep 0.02; done; exit 5`,
+    )
+    await before.heardOf("place")
+    await before.stop()
+    fs.writeFileSync(go, "")
+    expect((await result).exit).toMatchObject({ status: "exited", code: 5 })
+    await using after = await service(socket, { onAsk: () => {} })
+    await after.heardOf("closed")
+    expect(after.heard).toEqual([{ op: "resume", job: 22 }, { op: "end", job: 22, exit: 5 }, { op: "closed" }])
+  })
+
+  test("a waiting command keeps waiting while the service restarts, and runs once the service starts it", async () => {
+    await using host = await served(patient)
+    const socket = path.join(host.path, "admission.sock")
+    const marker = path.join(host.path, "ran")
+    const before = await service(socket, {
+      onAsk: (asked) => asked.reply({ op: "wait", job: 23, why: "memory is short", ahead: 1 }),
+    })
+    const result = admitted(host.path, host.runner.directory, socket, `touch ${marker}; echo done`)
+    await before.heardOf("ask")
+    await Bun.sleep(100)
+    await before.stop()
+    const ran: boolean[] = []
+    await using after = await service(socket, {
+      onAsk: () => {},
+      onResume: (_job, reply) => {
+        ran.push(fs.existsSync(marker))
+        reply({ op: "resumed", job: 23 })
+        reply(start(23))
+        return false
+      },
+    })
+    const ended = await result
+    expect(ran).toEqual([false])
+    expect(ended.output).toMatch(
+      /^\[waiting for admission: memory is short; 1 ahead\]\n\[admitted after [\d.]+ s\]\ndone\n$/,
+    )
+    await after.heardOf("closed")
+    expect(after.heard.map((request) => request.op)).toEqual(["resume", "place", "end", "closed"])
+  })
+
+  test("a waiting command runs without a service that came back without its job, or not in time", async () => {
+    for (const back of [true, false]) {
+      const warnings: string[] = []
+      await using host = await served({
+        admission: { ...patient.admission, back: back ? 30_000 : 200 },
+        log: (line) => warnings.push(line),
+      })
+      const socket = path.join(host.path, "admission.sock")
+      const before = await service(socket, {
+        onAsk: (asked) => asked.reply({ op: "wait", job: 24, why: "busy", ahead: 0 }),
+      })
+      const result = admitted(host.path, host.runner.directory, socket, "echo ran")
+      await before.heardOf("ask")
+      await Bun.sleep(100)
+      await before.stop()
+      const after = back
+        ? await service(socket, {
+            onAsk: () => {},
+            onResume: (job, reply) => {
+              reply({ op: "error", why: `job ${job} was not left by a restart` })
+              return false
+            },
+          })
+        : undefined
+      expect((await result).output).toBe("[waiting for admission: busy]\nran\n")
+      expect(warnings[0]).toContain(back ? "was not left by a restart" : "did not come back")
+      await after?.[Symbol.asyncDispose]()
+    }
+  })
+
+  test("a waiting command runs without a service that came back and never answers", async () => {
+    const warnings: string[] = []
+    await using host = await served({
+      admission: { ...patient.admission, back: 1_000 },
+      log: (line) => warnings.push(line),
+    })
+    const socket = path.join(host.path, "admission.sock")
+    const before = await service(socket, {
+      onAsk: (asked) => asked.reply({ op: "wait", job: 25, why: "busy", ahead: 0 }),
+    })
+    const result = admitted(host.path, host.runner.directory, socket, "echo ran")
+    await before.heardOf("ask")
+    await Bun.sleep(100)
+    await before.stop()
+    await using after = await service(socket, { onAsk: () => {}, onResume: () => false })
+    await after.heardOf("resume")
+    expect((await result).output).toBe("[waiting for admission: busy]\nran\n")
+    expect(warnings[0]).toContain("did not come back")
+    await after.heardOf("closed")
+    expect(after.heard).toEqual([{ op: "resume", job: 25 }, { op: "closed" }])
+  })
+
+  test("a command being placed runs without a service that came back and never answers", async () => {
+    const warnings: string[] = []
+    await using host = await served({
+      admission: { ...patient.admission, back: 1_000 },
+      log: (line) => warnings.push(line),
+    })
+    const socket = path.join(host.path, "admission.sock")
+    const before = await service(socket, { onAsk: (asked) => asked.reply(start(26)), onPlace: () => false })
+    const result = admitted(host.path, host.runner.directory, socket, "echo ran")
+    await before.heardOf("place")
+    await before.stop()
+    await using after = await service(socket, { onAsk: () => {}, onResume: () => false })
+    await after.heardOf("resume")
+    expect((await result).output).toBe("ran\n")
+    expect(warnings[0]).toContain("did not come back")
+    await after.heardOf("closed")
+    expect(after.heard).toEqual([{ op: "resume", job: 26 }, { op: "closed" }])
+  })
+
+  test("a running command goes on without a service that came back and never answers", async () => {
+    await using host = await served({ admission: { ...patient.admission, back: 1_000 } })
+    const socket = path.join(host.path, "admission.sock")
+    const go = path.join(host.path, "go")
+    const before = await service(socket, { onAsk: (asked) => asked.reply(start(27)) })
+    const result = admitted(
+      host.path,
+      host.runner.directory,
+      socket,
+      `while [ ! -e ${go} ]; do sleep 0.02; done; exit 6`,
+    )
+    await before.heardOf("place")
+    await before.stop()
+    await using after = await service(socket, { onAsk: () => {}, onResume: () => false })
+    await after.heardOf("closed")
+    fs.writeFileSync(go, "")
+    expect((await result).exit).toMatchObject({ status: "exited", code: 6 })
+    expect(after.heard).toEqual([{ op: "resume", job: 27 }, { op: "closed" }])
+  })
+
+  test.each(["gone", "back and silent"])(
+    "a process that hosts a runner ends with it, though the end of a command waits for its service (%s)",
+    async (state) => {
+      await using directory = await folder()
+      const runner = path.join(directory.path, "runner")
+      const socket = path.join(directory.path, "admission.sock")
+      const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "fixture", "hosted.ts"), runner], {
+        stdio: ["ignore", "ignore", "inherit"],
+      })
+      try {
+        await until(() => fs.existsSync(RunnerPaths.socket(runner)))
+        const before = await service(socket, { onAsk: (asked) => asked.reply(start(28)) })
+        await run(
+          Effect.gen(function* () {
+            const connection = yield* RunnerClient.connect(runner)
+            yield* connection.start(
+              command(directory.path, "sleep 60", { admission: { socket, command: ["sleep", "60"] } }),
+            )
+            yield* Effect.promise(() => before.heardOf("place"))
+            yield* Effect.promise(() => before.stop())
+          }),
+        )
+        const after = state === "gone" ? undefined : await service(socket, { onAsk: () => {}, onResume: () => false })
+        await after?.heardOf("resume")
+        child.kill("SIGTERM")
+        expect(await child.exited).toBe(0)
+        await after?.[Symbol.asyncDispose]()
+      } finally {
+        child.kill("SIGKILL")
+      }
+    },
+  )
 
   test("a parked command that is stopped ends without running, and its job ends with the connection", async () => {
     await using host = await served(patient)

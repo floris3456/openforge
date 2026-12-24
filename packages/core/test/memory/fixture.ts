@@ -52,7 +52,7 @@ export const catalogOf = (
    * `inspect`: whether it has the reads of
    * other projects (`openforge cpp`); `identities`: whether it keeps agents' identities (`/identity`); `badges`: whether
    * it gives each chat's agent's badge (coloured titles, workspace spec agent-badges 3.3); `personReview`: whether it serves the person's review to
-   * clients (workspace spec review-in-openforge); `rules`: whether it keeps
+   * clients (workspace spec review-in-openforge), and `reviewRefs`: names any project's tasks in it; `rules`: whether it keeps
    * standing rules and takes them posted from another project (`openforge cpp rule`); `posts`: whether it takes tasks
    * and goals filed into another project (`openforge cpp task` and `goal`); `datasets`: whether it serves its datasets
    * (`openforge cpp dataset`); `codemode`: the
@@ -75,6 +75,7 @@ export const catalogOf = (
     readonly identities?: boolean
     readonly badges?: boolean
     readonly personReview?: boolean
+    readonly reviewRefs?: boolean
     readonly rules?: boolean
     readonly posts?: boolean
     readonly datasets?: boolean
@@ -125,6 +126,7 @@ export const catalogOf = (
                   identities: options.identities ?? false,
                   badges: options.badges ?? false,
                   personReview: options.personReview ?? false,
+                  reviewRefs: options.reviewRefs ?? false,
                   news: false,
                   newsHeld: false,
                   newsSteps: false,

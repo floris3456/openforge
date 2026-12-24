@@ -14,6 +14,7 @@ import type {
   PacerSettings,
   PacerReview,
   PacerReviewKnown,
+  PacerReviewRefs,
   PacerReviewWaiting,
   PacerStatus,
   SessionMessageInfo,
@@ -281,6 +282,9 @@ export function pacerFake(input: { delay?: number } = {}) {
       known: {} as Record<string, PacerReviewKnown["items"][number]>,
       /** Resolves when the words' read may answer: until then it is under way. */
       knownAnswered: Promise.resolve() as Promise<unknown>,
+      /** What references name, by task, and when their read may answer. */
+      refs: {} as Record<string, PacerReviewRefs["items"][number]>,
+      refsAnswered: Promise.resolve() as Promise<unknown>,
       waiting: {} as Record<string, PacerReviewWaiting["items"]>,
       reviews: {} as Record<string, PacerReview>,
       files: {} as Record<string, Uint8Array<ArrayBuffer>>,
@@ -349,6 +353,12 @@ export function pacerFake(input: { delay?: number } = {}) {
         const ids = (call.body as { ids: string[] }).ids
         return fake.review.knownAnswered.then(() =>
           json({ data: { items: ids.flatMap((id) => (fake.review.known[id] ? [fake.review.known[id]] : [])) } }),
+        )
+      }
+      if (parts[3] === "refs" && call.method === "POST") {
+        const ids = (call.body as { ids: string[] }).ids
+        return fake.review.refsAnswered.then(() =>
+          json({ data: { items: ids.flatMap((id) => (fake.review.refs[id] ? [fake.review.refs[id]] : [])) } }),
         )
       }
       if (parts[3] === "waiting") return json({ data: { items: fake.review.waiting[parts[1]!] ?? [] } })

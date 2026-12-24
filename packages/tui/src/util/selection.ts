@@ -1,5 +1,6 @@
 import type { SelectionBehavior } from "@opentui/core"
 import type { ClipboardService } from "../context/clipboard"
+import { asWritten } from "../review/names"
 
 type Toast = {
   show: (input: { message: string; variant: "info" | "success" | "warning" | "error" }) => void
@@ -46,7 +47,7 @@ export function copy(renderer: Renderer, toast: Toast, clipboard: ClipboardServi
   if (!selection) return false
   if (selection.isStart && selection.behavior === "cell") return false
 
-  const text = selection.getSelectedText()
+  const text = asWritten(selection.getSelectedText())
   if (!text) return false
 
   const focus = renderer.currentFocusedRenderable

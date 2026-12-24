@@ -6,6 +6,7 @@ import { useClient } from "../context/client"
 import { useData } from "../context/data"
 import { useEvent } from "../context/event"
 import type { Pacer } from "../context/pacer"
+import type { NamedTask } from "./names"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`): the TUI's one store of the person's review on
 // CLIProxyPacer. Which words of the chats are tasks, asked in batches of up to 200 words and kept (a task for the run,
@@ -35,15 +36,18 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
   const on = () => input.pacer.review()
   /** By word: the task, or `null` for a word that is none, with when it was learnt. */
   const [known, setKnown] = createStore<Record<string, { task: KnownTask | null; at: number }>>({})
+  /** By task: what a reference names, of any project he can see, or `null` for nothing. */
+  const [named, setNamed] = createStore<Record<string, { task: NamedTask | null; at: number }>>({})
   const [waiting, setWaiting] = createStore<
     Record<string, { list: PacerReviewWaiting; asOf: number; failed: boolean }>
   >({})
   const reads = new Map<string, Promise<PacerReview>>()
   /** When a review couldn't be read ahead, by the same key as {@link reads}. */
   const missed = new Map<string, number>()
-  const asked = new Map<string, Set<string>>()
+  /** The words to ask, by chat: which are tasks, and what references name. */
+  const asked = { known: new Map<string, Set<string>>(), refs: new Map<string, Set<string>>() }
   /** Words asked of CPP whose answer hasn't come: a draw meanwhile asks them again no more. */
-  const inFlight = new Set<string>()
+  const inFlight = { known: new Set<string>(), refs: new Set<string>() }
   let flushing = false
   const watched = new Map<string, number>()
   const timers = new Map<string, TimerHandle>()
@@ -52,27 +56,53 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
 
   const flush = () => {
     flushing = false
-    const batches = [...asked]
-    asked.clear()
+    const api = client.api.experimental.pacer.review
+    send(
+      "known",
+      (chat, ids) => api.known({ sessionID: chat, ids }),
+      (id, task, at) => setKnown(id, { task, at }),
+    )
+    send(
+      "refs",
+      (chat, ids) => api.refs({ sessionID: chat, ids }),
+      (id, task, at) => setNamed(id, { task, at }),
+    )
+  }
+
+  const send = <Task extends { readonly id: string }>(
+    what: keyof typeof asked,
+    read: (sessionID: string, ids: string[]) => Promise<{ readonly items: readonly Task[] }>,
+    keep: (id: string, task: Task | null, at: number) => void,
+  ) => {
+    const batches = [...asked[what]]
+    asked[what].clear()
     batches.forEach(([sessionID, words]) => {
       const list = [...words]
       for (let at = 0; at < list.length; at += BATCH) {
         const ids = list.slice(at, at + BATCH)
-        ids.forEach((id) => inFlight.add(id))
-        void client.api.experimental.pacer.review
-          .known({ sessionID, ids })
+        ids.forEach((id) => inFlight[what].add(id))
+        void read(sessionID, ids)
           .then(
             (answer) => {
               const now = input.clock.now()
               const found = new Map(answer.items.map((task) => [task.id, task]))
-              ids.forEach((id) => setKnown(id, { task: found.get(id) ?? null, at: now }))
+              ids.forEach((id) => keep(id, found.get(id) ?? null, now))
               setVersion((value) => value + 1)
             },
             () => undefined,
           )
-          .finally(() => ids.forEach((id) => inFlight.delete(id)))
+          .finally(() => ids.forEach((id) => inFlight[what].delete(id)))
       }
     })
+  }
+
+  const ask = (what: keyof typeof asked, sessionID: string, word: string) => {
+    const words = asked[what].get(sessionID) ?? new Set<string>()
+    words.add(word)
+    asked[what].set(sessionID, words)
+    if (flushing) return
+    flushing = true
+    queueMicrotask(flush)
   }
 
   const readWaiting = (sessionID: string) => {
@@ -145,14 +175,17 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
       if (!on()) return null
       const held = known[word]
       if (held && (held.task !== null || input.clock.now() - held.at < UNKNOWN_MS)) return held.task
-      if (inFlight.has(word)) return held?.task
-      const words = asked.get(sessionID) ?? new Set<string>()
-      words.add(word)
-      asked.set(sessionID, words)
-      if (!flushing) {
-        flushing = true
-        queueMicrotask(flush)
-      }
+      if (inFlight.known.has(word)) return held?.task
+      ask("known", sessionID, word)
+      return undefined
+    },
+    /** The task a reference names, of any project he can see, as {@link task} gives a word's. */
+    ref(sessionID: string, id: string): NamedTask | null | undefined {
+      if (!on()) return null
+      const held = named[id]
+      if (held && (held.task !== null || input.clock.now() - held.at < UNKNOWN_MS)) return held.task
+      if (inFlight.refs.has(id)) return held?.task
+      ask("refs", sessionID, id)
       return undefined
     },
     /** What waits for the person by the chat's tree; read while some screen watches it ({@link watch}). */

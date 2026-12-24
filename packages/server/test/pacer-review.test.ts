@@ -180,6 +180,8 @@ it.live("without person_review in CPP's capabilities the review routes ask CPP n
     expect(read.status).toBe(503)
     const known = yield* svc.call("POST", `/api/experimental/pacer/chat/${chat}/review/known`, { ids: [TASK] })
     expect(known).toMatchObject({ status: 200, body: { data: { items: [] } } })
+    const refs = yield* svc.call("POST", `/api/experimental/pacer/chat/${chat}/review/refs`, { ids: [TASK] })
+    expect(refs).toMatchObject({ status: 200, body: { data: { items: [] } } })
     expect(stand.seen).toEqual([])
   }),
 )

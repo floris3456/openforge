@@ -13,6 +13,10 @@ import { PacerModels } from "./models.js"
 // answers, read from and written to CLIProxyPacer's client routes with the chat's headers. CPP takes a write sent with
 // the key as the answer of the person the key is mapped to (decision `5yvft9zwcypr`). Offered only while CPP's
 // capabilities say `memory.person_review`; no agent tool reaches any of it.
+//
+// A task of another project (the workspace's spec `docs/specs/links-to-review-items.md`) is read and written there, by
+// what the person's key may see, whatever the chat's project may: CPP says which project it is in. Such a call leaves
+// out the chat's headers, as CPP answers a chat that was moved into a project by that project alone.
 
 /** A chat as these reads name it to CPP: its project and the headers that name it ({@link PacerIdentity.Chat}). */
 export type Chat = PacerIdentity.Chat
@@ -48,6 +52,8 @@ export interface Interface {
   readonly offered: () => Effect.Effect<boolean>
   /** Which of `ids` are tasks of the chat's project; known ones are kept a while, so most asks read nothing. */
   readonly known: (chat: Chat, ids: ReadonlyArray<string>) => Effect.Effect<Pacer.ReviewKnown, Error>
+  /** Which of `ids` are tasks of any project the person can see; of the chat's own alone from a CPP that can't say. */
+  readonly refs: (chat: Chat, ids: ReadonlyArray<string>) => Effect.Effect<Pacer.ReviewRefs, Error>
   readonly waiting: (chat: Chat) => Effect.Effect<Pacer.ReviewWaiting, Error>
   readonly read: (chat: Chat, task: string) => Effect.Effect<Pacer.Review, Error>
   readonly mark: (
@@ -118,6 +124,8 @@ const WireItem = Schema.Struct({
   compare_comment: Schema.optional(Schema.NullOr(Schema.String)),
   question: Schema.optional(Schema.NullOr(Schema.String)),
   options: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  // Its number in its task's stream, by which people and agents name it; `n` where a row has none.
+  place: Schema.optional(Schema.NullOr(Schema.Finite)),
   // Its item in its task's stream: every version of it has the same.
   item: Schema.optional(Schema.NullOr(Schema.String)),
 })
@@ -198,6 +206,20 @@ const WireKnown = Schema.Struct({
   ),
 })
 
+const WireRefs = Schema.Struct({
+  refs: Schema.Array(
+    Schema.NullOr(
+      Schema.Struct({
+        task: Schema.Struct({ id: Schema.String, title: Schema.String, state: Schema.String, parent: Parent }),
+        // The review's routes take its `identity`; its `id` need be none.
+        project: Schema.Struct({ id: Schema.String, name: Schema.String, identity: Schema.String }),
+        opens: Schema.optional(Schema.NullOr(Schema.Finite)),
+        round: Schema.optional(Schema.NullOr(Schema.Struct({ round: Schema.Finite, state: Schema.String }))),
+      }),
+    ),
+  ),
+})
+
 const WireWaiting = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({
@@ -222,6 +244,7 @@ const decodeError = Schema.decodeUnknownOption(
 )
 
 type KnownLine = Pacer.ReviewKnown["items"][number]
+type RefLine = Pacer.ReviewRefs["items"][number]
 
 export const layer = Layer.effect(
   Service,
@@ -230,6 +253,8 @@ export const layer = Layer.effect(
     const models = yield* PacerModels.Service
 
     const offered = () => Effect.map(models.get(), (catalog) => catalog?.pacer?.memory?.personReview === true)
+    /** Whether CPP says of a reference's task where it is. */
+    const named = () => Effect.map(models.get(), (catalog) => catalog?.pacer?.memory?.reviewRefs === true)
     const refuseUnoffered = Effect.flatMap(offered(), (yes) =>
       yes ? Effect.void : Effect.fail(new Unavailable({ reason: "CLIProxyPacer doesn't serve reviews to openforge." })),
     )
@@ -240,19 +265,27 @@ export const layer = Layer.effect(
         project: chat.headers,
         agent: chat.agent,
       })
-    const base = (chat: Chat) => `/pacer/v1/memory/${encodeURIComponent(chat.project)}`
-    const taskPath = (chat: Chat, task: string) => `${base(chat)}/tasks/${encodeURIComponent(task)}`
+    const base = (project: string) => `/pacer/v1/memory/${encodeURIComponent(project)}`
 
     /** By project and word: the task's line, or `null` for no task, with when it was learnt. */
     const words = new Map<string, { readonly line: KnownLine | null; readonly at: number }>()
+    /** By task: its line with its project, or `null` for none the person can see, with when it was learnt. */
+    const elsewhere = new Map<string, { readonly line: RefLine | null; readonly at: number }>()
     const files = new Map<string, { readonly bytes: Uint8Array; readonly mime: string }>()
     let fileBytes = 0
 
-    const keepWord = (key: string, line: KnownLine | null, at: number) => {
-      words.delete(key)
-      words.set(key, { line, at })
-      if (words.size > KEPT) words.delete(words.keys().next().value!)
+    const keep = <Line>(
+      lines: Map<string, { readonly line: Line | null; readonly at: number }>,
+      key: string,
+      line: Line | null,
+      at: number,
+    ) => {
+      lines.delete(key)
+      lines.set(key, { line, at })
+      if (lines.size > KEPT) lines.delete(lines.keys().next().value!)
     }
+    const fresh = (held: { readonly line: unknown; readonly at: number } | undefined, now: number) =>
+      held !== undefined && now - held.at < (held.line === null ? UNKNOWN_MS : KNOWN_MS)
     const keepFile = (key: string, file: { readonly bytes: Uint8Array; readonly mime: string }) => {
       if (files.has(key)) return
       files.set(key, file)
@@ -265,11 +298,12 @@ export const layer = Layer.effect(
     }
 
     /** A write: CPP's answer as it came, its refusal in its own words. */
-    const write = (chat: Chat, path: string, method: "PUT" | "DELETE" | "POST", body: unknown) =>
+    const write = (chat: Chat, task: string, path: string, method: "PUT" | "DELETE" | "POST", body: unknown) =>
       Effect.gen(function* () {
         yield* refuseUnoffered
+        const at = yield* place(chat, task)
         const answer = yield* http
-          .relay(path, { headers: headers(chat) }, { method, body })
+          .relay(`${at.path}${path}`, { headers: at.headers }, { method, body })
           .pipe(Effect.mapError((error) => new Unavailable({ reason: error.message })))
         if (answer.status >= 200 && answer.status < 300) {
           const written = decodeWritten(answer.body)
@@ -287,54 +321,124 @@ export const layer = Layer.effect(
         return yield* new Refused({ reason: sentence(reason) })
       })
 
+    const known = Effect.fn("PacerReview.known")(function* (chat: Chat, ids: ReadonlyArray<string>) {
+      if (!(yield* offered())) return { items: [] }
+      const now = Date.now()
+      const unique = [...new Set(ids)]
+      const asked = unique.filter((word) => !fresh(words.get(`${chat.project}\n${word}`), now))
+      if (asked.length > 0) {
+        const answer = yield* http
+          .post(`${base(chat.project)}/tasks/known`, { ids: asked }, WireKnown, {
+            headers: headers(chat),
+            failover: true,
+          })
+          .pipe(Effect.mapError(failure))
+        const found = new Map(answer.body.tasks.map((task) => [task.id, task]))
+        asked.forEach((word) => {
+          const task = found.get(word)
+          keep(
+            words,
+            `${chat.project}\n${word}`,
+            task === undefined
+              ? null
+              : {
+                  id: task.id,
+                  title: task.title,
+                  state: task.state,
+                  ...(task.parent ? { parent: task.parent } : {}),
+                  ...(task.round == null ? {} : { round: task.round }),
+                  waiting: Math.max(0, Math.floor(task.waiting)),
+                },
+            now,
+          )
+        })
+      }
+      return {
+        items: unique.flatMap((word) => {
+          const line = words.get(`${chat.project}\n${word}`)?.line
+          return line ? [line] : []
+        }),
+      }
+    })
+
+    /** What CPP says of `tasks`, wherever they are; the key alone decides which it tells of. */
+    const askRefs = Effect.fnUntraced(function* (
+      asked: ReadonlyArray<{ readonly task: string; readonly round?: number }>,
+    ) {
+      const answer = yield* http
+        .post("/pacer/v1/review/refs", { refs: asked }, WireRefs, { failover: true })
+        .pipe(Effect.mapError(failure))
+      const now = Date.now()
+      return asked.map(({ task }, index) => {
+        const ref = answer.body.refs[index] ?? undefined
+        const line = ref && {
+          id: ref.task.id,
+          title: ref.task.title,
+          state: ref.task.state,
+          ...(ref.task.parent ? { parent: ref.task.parent } : {}),
+          project: { id: ref.project.identity, name: ref.project.name },
+        }
+        keep(elsewhere, task, line ?? null, now)
+        return ref
+      })
+    })
+
+    /** What CPP alone knows of a review's rounds: the one to open, and which a lead judges first. */
+    const withStates = Effect.fnUntraced(function* (read: Pacer.Review) {
+      if (!(yield* named())) return read
+      const open = read.rounds.filter((round) => round.verdict === undefined && round.closed === undefined)
+      const task = read.task.id
+      const [first, ...states] = yield* askRefs([{ task }, ...open.map(({ round }) => ({ task, round }))])
+      const lead = new Set(states.flatMap((ref) => (ref?.round?.state === "lead" ? [ref.round.round] : [])))
+      return {
+        ...read,
+        rounds: read.rounds.map((round) => (lead.has(round.round) ? { ...round, lead: true as const } : round)),
+        ...(first?.opens == null ? {} : { opens: first.opens }),
+      }
+    })
+
+    const refs = Effect.fn("PacerReview.refs")(function* (chat: Chat, ids: ReadonlyArray<string>) {
+      const unique = [...new Set(ids)]
+      const own = new Map((yield* known(chat, unique)).items.map((line) => [line.id, line]))
+      const others = unique.filter((id) => !own.has(id))
+      if (others.length > 0 && (yield* named())) {
+        const now = Date.now()
+        const asked = others.filter((id) => !fresh(elsewhere.get(id), now))
+        if (asked.length > 0) yield* askRefs(asked.map((task) => ({ task })))
+      }
+      return {
+        items: unique.flatMap((id): RefLine[] => {
+          const line = own.get(id)
+          if (line)
+            return [{ id, title: line.title, state: line.state, ...(line.parent ? { parent: line.parent } : {}) }]
+          const other = elsewhere.get(id)?.line
+          return other ? [other] : []
+        }),
+      }
+    })
+
+    /**
+     * Where CPP keeps `task`'s review, and how it is asked there: in the chat's project as the chat, else in its own. A
+     * task CPP can't place is the chat's: a read or a write then says itself what is wrong.
+     */
+    const place = Effect.fnUntraced(function* (chat: Chat, task: string) {
+      const line = (yield* named())
+        ? (yield* refs(chat, [task]).pipe(Effect.orElseSucceed(() => ({ items: [] as RefLine[] })))).items[0]
+        : undefined
+      if (line?.project)
+        return { path: `${base(line.project.id)}/tasks/${encodeURIComponent(task)}`, headers: undefined }
+      return { path: `${base(chat.project)}/tasks/${encodeURIComponent(task)}`, headers: headers(chat) }
+    })
+
     return Service.of({
       offered,
-
-      known: Effect.fn("PacerReview.known")(function* (chat, ids) {
-        if (!(yield* offered())) return { items: [] }
-        const now = Date.now()
-        const unique = [...new Set(ids)]
-        const fresh = (word: string) => {
-          const held = words.get(`${chat.project}\n${word}`)
-          if (!held) return false
-          return now - held.at < (held.line === null ? UNKNOWN_MS : KNOWN_MS)
-        }
-        const asked = unique.filter((word) => !fresh(word))
-        if (asked.length > 0) {
-          const answer = yield* http
-            .post(`${base(chat)}/tasks/known`, { ids: asked }, WireKnown, { headers: headers(chat), failover: true })
-            .pipe(Effect.mapError(failure))
-          const found = new Map(answer.body.tasks.map((task) => [task.id, task]))
-          asked.forEach((word) => {
-            const task = found.get(word)
-            keepWord(
-              `${chat.project}\n${word}`,
-              task === undefined
-                ? null
-                : {
-                    id: task.id,
-                    title: task.title,
-                    state: task.state,
-                    ...(task.parent ? { parent: task.parent } : {}),
-                    ...(task.round == null ? {} : { round: task.round }),
-                    waiting: Math.max(0, Math.floor(task.waiting)),
-                  },
-              now,
-            )
-          })
-        }
-        return {
-          items: unique.flatMap((word) => {
-            const line = words.get(`${chat.project}\n${word}`)?.line
-            return line ? [line] : []
-          }),
-        }
-      }),
+      known,
+      refs,
 
       waiting: Effect.fn("PacerReview.waiting")(function* (chat) {
         yield* refuseUnoffered
         const answer = yield* http
-          .get(`${base(chat)}/review/waiting`, WireWaiting, { headers: headers(chat), failover: true })
+          .get(`${base(chat.project)}/review/waiting`, WireWaiting, { headers: headers(chat), failover: true })
           .pipe(Effect.mapError(failure))
         const skew = skewOf(answer.offset)
         return {
@@ -354,24 +458,25 @@ export const layer = Layer.effect(
 
       read: Effect.fn("PacerReview.read")(function* (chat, task) {
         yield* refuseUnoffered
+        const at = yield* place(chat, task)
         const answer = yield* http
-          .get(`${taskPath(chat, task)}/review`, WireReview, { headers: headers(chat), failover: true })
+          .get(`${at.path}/review`, WireReview, { headers: at.headers, failover: true })
           .pipe(Effect.mapError(failure))
-        return reviewOf(answer.body, skewOf(answer.offset))
+        const read = reviewOf(answer.body, skewOf(answer.offset))
+        // The review opens without them too, by its rounds alone.
+        return yield* withStates(read).pipe(Effect.orElseSucceed(() => read))
       }),
 
       mark: (chat, task, n, mark) =>
-        write(chat, `${taskPath(chat, task)}/review/items/${n}`, "PUT", {
+        write(chat, task, `/review/items/${n}`, "PUT", {
           verdict: mark.verdict,
           ...(mark.choice === undefined ? {} : { choice: mark.choice }),
         }),
-      note: (chat, task, note, body) =>
-        write(chat, `${taskPath(chat, task)}/review/notes/${encodeURIComponent(note)}`, "PUT", body),
-      unnote: (chat, task, note) =>
-        write(chat, `${taskPath(chat, task)}/review/notes/${encodeURIComponent(note)}`, "DELETE", {}),
-      comment: (chat, task, text) => write(chat, `${taskPath(chat, task)}/review/comment`, "PUT", { text }),
-      verdict: (chat, task, verdict) => write(chat, `${taskPath(chat, task)}/review/verdict`, "POST", verdict),
-      undo: (chat, task, round) => write(chat, `${taskPath(chat, task)}/review/undo`, "POST", { round }),
+      note: (chat, task, note, body) => write(chat, task, `/review/notes/${encodeURIComponent(note)}`, "PUT", body),
+      unnote: (chat, task, note) => write(chat, task, `/review/notes/${encodeURIComponent(note)}`, "DELETE", {}),
+      comment: (chat, task, text) => write(chat, task, "/review/comment", "PUT", { text }),
+      verdict: (chat, task, verdict) => write(chat, task, "/review/verdict", "POST", verdict),
+      undo: (chat, task, round) => write(chat, task, "/review/undo", "POST", { round }),
 
       file: Effect.fn("PacerReview.file")(function* (sha256, copy) {
         const key = `${sha256}:${copy ?? ""}`
@@ -517,6 +622,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
           const newer = newerOf(item, round, wire)
           return {
             n: item.n,
+            ...(item.place == null || item.place === item.n ? {} : { place: item.place }),
             kind: item.kind,
             name: item.name,
             ...(item.comment ? { comment: item.comment } : {}),

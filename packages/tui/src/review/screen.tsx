@@ -5,7 +5,7 @@ import type {
   PacerReviewItem,
   PacerReviewRound,
 } from "@opencode/client"
-import type { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
+import { TextAttributes, type ScrollBoxRenderable, type TextareaRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
@@ -66,7 +66,7 @@ type Part = NonNullable<PacerReview["waiting"]>[number]
  * What the screen shows: `task`'s review, reached from `entry`, the review of the list it belongs to. A task whose steps
  * have items waiting shows those, part by part (`parts`, `at` the one on show). `round` is the round asked for; with
  * `from`, one CPP named as having a closed round's items, and the rounds it was reached through. `n` is the item it
- * starts at, else the first unanswered.
+ * starts at, else the first unanswered; `item` the one a link names, by the number people know it by.
  */
 type Target = {
   readonly entry: string
@@ -76,6 +76,7 @@ type Target = {
   readonly at?: number
   readonly from?: readonly string[]
   readonly n?: number
+  readonly item?: number
 }
 
 type Outline = { readonly kind: "outline"; readonly pane: "result" | "compare"; readonly points: readonly Point[] }
@@ -96,6 +97,8 @@ export function DialogReview(props: {
   readonly sessionID: string
   readonly task: string
   readonly round?: number
+  readonly item?: number
+  readonly linked?: boolean
   readonly list?: readonly string[]
 }) {
   const store = useReview()!
@@ -109,6 +112,7 @@ export function DialogReview(props: {
     entry: props.task,
     task: props.task,
     ...(props.round === undefined ? {} : { round: props.round }),
+    ...(props.item === undefined ? {} : { item: props.item }),
   })
   const task = () => target().task
   const part = () => target().parts?.[target().at ?? 0]
@@ -146,6 +150,8 @@ export function DialogReview(props: {
 
   const list = () => props.list ?? store.waiting(props.sessionID)?.list.items.map((item) => item.task.id) ?? []
   const place_ = () => list().indexOf(target().entry)
+  /** Opened by a link, and none of this chat's list: no review comes before or after it. */
+  const alone = () => props.linked === true && place_() === -1
 
   // Each opening reads the review again: the one read ahead shows meanwhile, as it was then, and gives way to what CPP
   // keeps now (a round handed in since, a note made elsewhere or before the screen last closed).
@@ -216,12 +222,11 @@ export function DialogReview(props: {
     }),
   )
 
-  const round = createMemo((): PacerReviewRound | undefined => {
+  const wanted = createMemo((): Wanted => {
     const read = review()
-    if (!read) return
-    const asked = part()?.round ?? target().round
-    return (asked === undefined ? undefined : read.rounds.find((one) => one.round === asked)) ?? roundOf(read)
+    return read ? wantedOf(read, target(), part()?.round) : {}
   })
+  const round = () => wanted().round
   /** What the round says to the person, where the layout has it: a hint, so in the colour of one. */
   const notice = () => {
     const said = layout().notice
@@ -247,7 +252,11 @@ export function DialogReview(props: {
     on(round, (shown, before) => {
       if (!shown) return
       // The same round read again keeps the item on show; another round starts at its first unanswered item.
-      const kept = before?.round === shown.round ? untrack(item)?.n : untrack(target).n
+      const named = untrack(target).item
+      const kept =
+        before?.round === shown.round
+          ? untrack(item)?.n
+          : (untrack(target).n ?? shown.items.find((one) => named !== undefined && numberOf(one) === named)?.n)
       batch(() => {
         setAnswers(
           reconcile(
@@ -668,8 +677,10 @@ export function DialogReview(props: {
               )?.filter((one) => one.task !== id || one.round !== shown.round)
             : undefined
           if (ended !== target()) return
-          const other =
-            list().find((one, at) => at > place_() && one !== ended.entry) ?? list().find((one) => one !== ended.entry)
+          const other = alone()
+            ? undefined
+            : (list().find((one, at) => at > place_() && one !== ended.entry) ??
+              list().find((one) => one !== ended.entry))
           const next: Target | undefined = left?.length
             ? partOf(ended.entry, left, 0)
             : other
@@ -758,7 +769,7 @@ export function DialogReview(props: {
   function step(direction: number) {
     const { entry, parts, at: on = 0 } = target()
     const at = place_()
-    const other = at === -1 ? list()[0] : list()[at + direction]
+    const other = alone() ? undefined : at === -1 ? list()[0] : list()[at + direction]
     const next = parts?.[on + direction]
       ? partOf(entry, parts, on + direction)
       : other
@@ -1092,6 +1103,12 @@ export function DialogReview(props: {
     scroll?.scrollBy({ x: 0, y: by * Math.max(1, layout().inner.height - 2) })
   }
 
+  /** On from a round or an item that isn't there to the round there is. */
+  function openNewest() {
+    const { newest } = wanted()
+    if (newest !== undefined) setTarget((shown) => ({ entry: shown.entry, task: shown.task, round: newest }))
+  }
+
   function escape() {
     if (menu()) return setMenu(undefined)
     if (draft()) return setDraft(undefined)
@@ -1144,6 +1161,7 @@ export function DialogReview(props: {
       command("shift+space", "Scroll up", () => scrollText(-1)),
       command("pageup", "Scroll up", () => scrollText(-1)),
       command("return", "End the review", () => {
+        if (wanted().missing) return openNewest()
         if (closed()) return follow()
         if (endable()) askEnd()
       }),
@@ -1267,12 +1285,13 @@ export function DialogReview(props: {
     if (!read) return
     const where = place_()
     const { parts, at = 0 } = target()
+    const itself = alone() ? " · by itself" : ""
     return {
       counter: closed()
-        ? `Round ${round()!.round}, closed`
-        : `${where === -1 ? `In ${read.task.state}` : `Review ${where + 1} of ${list().length}`}${
+        ? `Round ${round()!.round}, closed${itself}`
+        : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `Review ${where + 1} of ${list().length}`}${
             (parts?.length ?? 0) > 1 ? ` · part ${at + 1} of ${parts!.length}` : ""
-          }`,
+          }${itself}`,
       title: read.task.title,
       parent: read.task.parent?.title,
       project: read.project.name,
@@ -1355,6 +1374,12 @@ export function DialogReview(props: {
   }
   const commentText = () => closed() ? closedWords() : (ending() ? whole() : item() ? (comments[item()!.n]?.text ?? "") : "")
 
+  /** ↑ and ↓, where there is somewhere to go. */
+  const reviewKeys = (): Key[] =>
+    zoom() > 1 || !alone() || (target().parts?.length ?? 0) > 1
+      ? [{ keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) }]
+      : []
+
   // The line of keys: what each key does now, those of the drawing while one is drawn.
   const keys = (): Key[] => {
     const current = draft()
@@ -1412,7 +1437,7 @@ export function DialogReview(props: {
     if (closed())
       return [
         { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
-        { keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) },
+        ...reviewKeys(),
         ...(moved() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
         ...(picture
           ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }]
@@ -1425,7 +1450,7 @@ export function DialogReview(props: {
     return [
       ...(endable() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
       { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
-      { keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) },
+      ...reviewKeys(),
       ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0
         ? [{ keys: [(shown.options ?? []).map((_, at) => String(at + 1)).join(" ")], words: "option" }]
         : []),
@@ -1600,12 +1625,28 @@ export function DialogReview(props: {
         }
       >
         <Show
-          when={review() && header()}
+          when={!wanted().missing && review() && header()}
           fallback={
             <box flexGrow={1} alignItems="center" justifyContent="center">
-              <text fg={failed() ? theme.text.feedback.error.base : theme.text.muted}>
-                {failed() ?? "Reading the review…"}
-              </text>
+              <Show
+                when={wanted().missing}
+                fallback={
+                  <text fg={failed() ? theme.text.feedback.error.base : theme.text.muted}>
+                    {failed() ?? "Reading the review…"}
+                  </text>
+                }
+              >
+                <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
+                  {review()?.task.title}
+                </text>
+                <text fg={theme.text.muted}>{review()?.project.name}</text>
+                <text fg={theme.text.base} marginTop={1}>
+                  {wanted().missing}
+                </text>
+                <text fg={theme.text.muted} marginTop={1}>
+                  {`enter open round ${wanted().newest} · esc back`}
+                </text>
+              </Show>
             </box>
           }
         >
@@ -1723,8 +1764,36 @@ export function DialogReview(props: {
 
 const partOf = (entry: string, parts: readonly Part[], at: number): Target => ({ entry, task: parts[at]!.task, parts, at })
 
-/** The round a review opens on: the open one, else the last with items, decided or closed. */
+/** An item's number as people and agents know it; `n` is the one it is written by. */
+const numberOf = (one: PacerReviewItem) => one.place ?? one.n
+
+/** What a review shows of what was asked for: a round, or in words why there is none, and the round there is instead. */
+type Wanted = { readonly round?: PacerReviewRound; readonly missing?: string; readonly newest?: number }
+
+export function wantedOf(
+  read: PacerReview,
+  shown: { readonly round?: number; readonly from?: readonly string[]; readonly item?: number },
+  part?: number,
+): Wanted {
+  const newest = roundOf(read)
+  if (!newest) return {}
+  const holds = (one: PacerReviewRound) => shown.item === undefined || one.items.some((it) => numberOf(it) === shown.item)
+  const asked = part ?? shown.round
+  if (asked === undefined) {
+    const round = holds(newest) ? newest : read.rounds.findLast(holds)
+    return round ? { round } : { missing: `There is no item ${shown.item} in this review.`, newest: newest.round }
+  }
+  const round = read.rounds.find((one) => one.round === asked)
+  // A round CPP named, not he: gone since, the newest stands for it.
+  if (!round && (part !== undefined || shown.from)) return { round: newest }
+  if (!round) return { missing: `There is no round ${asked} of this review.`, newest: newest.round }
+  if (!holds(round)) return { missing: `There is no item ${shown.item} in round ${asked}.`, newest: newest.round }
+  return { round }
+}
+
+/** The round a review opens on: what CPP says, else the open one, else the last with items, decided or closed. */
 const roundOf = (read: PacerReview) =>
+  read.rounds.find((one) => one.round === read.opens) ??
   read.rounds.findLast((one) => one.verdict === undefined && one.closed === undefined) ??
   read.rounds.findLast((one) => one.items.length > 0) ??
   read.rounds.at(-1)
@@ -1751,6 +1820,11 @@ function goneOn(
  */
 function onward(shown: Target, read: PacerReview): Target | undefined {
   if (shown.parts || (shown.round !== undefined && !shown.from)) return
+  if (!shown.from && shown.item !== undefined) {
+    // An item is its task's or one of its steps': the part that has it, else one of the task's own rounds.
+    const at = read.waiting?.findIndex((one) => one.items.includes(shown.item!)) ?? -1
+    return at === -1 ? undefined : { ...partOf(shown.entry, read.waiting!, at), n: shown.item }
+  }
   if (!shown.from && read.waiting?.length) return partOf(shown.entry, read.waiting, 0)
   const round = read.rounds.find((one) => one.round === shown.round) ?? roundOf(read)
   const to = round?.closed

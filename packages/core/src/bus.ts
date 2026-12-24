@@ -3,7 +3,7 @@ export * as Bus from "./bus.js"
 import { Cause, Clock, Context, Effect, Layer, Option, PubSub, Schema, Stream } from "effect"
 import { Event } from "@opencode/schema/event"
 import type { EventLog } from "@opencode/schema/event-log"
-import { and, asc, eq, gt, lte, sql } from "drizzle-orm"
+import { and, asc, eq, gt, lte, type Placeholder, sql } from "drizzle-orm"
 import { Database } from "./database/database.js"
 import { EventSequenceTable, EventTable } from "./event/sql.js"
 import { EventCommit } from "./event/commit.js"
@@ -24,7 +24,7 @@ import { AbsolutePath } from "@opencode/schema/schema"
 export type Subscriber<D extends Event.Definition = Event.Definition> = (event: Event.Payload<D>) => Effect.Effect<void>
 export type Unsubscribe = Effect.Effect<void>
 
-const isSession = Schema.is(SessionID)
+export const isSession = Schema.is(SessionID)
 
 const cursor = (db: Database.Interface["db"], aggregateID: string) =>
   db
@@ -38,8 +38,8 @@ const cursor = (db: Database.Interface["db"], aggregateID: string) =>
  * The highest sequence an aggregate's rows hold, -1 without one: a missing or rewound cursor must not reuse a sequence
  * still occupied by a projection.
  */
-export const occupied = (aggregateID: string) =>
-  isSession(aggregateID)
+export const occupied = (aggregateID: string | Placeholder, session = isSession(aggregateID)) =>
+  session
     ? sql<number>`max(
         coalesce((SELECT max(seq) FROM ${EventTable} WHERE aggregate_id = ${aggregateID}), -1),
         coalesce((SELECT max(seq) FROM ${SessionMessageTable} WHERE session_id = ${aggregateID}), -1),

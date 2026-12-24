@@ -1184,6 +1184,22 @@ describe("Bus", () => {
     }),
   )
 
+  it.effect("a published event whose ID is stored already stores nothing", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const [aggregateID, other] = [Session.ID.create(), Session.ID.create()]
+      const id = Event.ID.create()
+      yield* bus.publish(DurableMessage, durableData(aggregateID, "first"), { id })
+
+      const exit = yield* bus.publish(DurableMessage, durableData(other, "second"), { id }).pipe(Effect.exit)
+
+      expect(String(exit)).toContain(`Event ${id} already exists at aggregate ${aggregateID} sequence 0`)
+      expect(yield* Bus.latestSequence(db, other)).toBe(-1)
+      expect(yield* Bus.latestSequence(db, aggregateID)).toBe(0)
+    }),
+  )
+
   it.effect("replay from a different owner leaves claimed sequence unchanged", () =>
     Effect.gen(function* () {
       const bus = yield* Bus.Service

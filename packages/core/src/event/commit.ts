@@ -6,7 +6,7 @@ import { SessionLegacy } from "@opencode/schema/session-legacy"
 import { and, eq, sql } from "drizzle-orm"
 import { isDeepStrictEqual } from "node:util"
 import type { Database } from "../database/database.js"
-import { InvalidDurableEventError, occupied, type Subscriber } from "../bus.js"
+import { InvalidDurableEventError, isSession, occupied, type Subscriber } from "../bus.js"
 import { EventSequenceTable, EventTable } from "./sql.js"
 
 // openforge (task evak8bv5tsq2): the body of a durable event's transaction, Bus.publish's and replay's, moved here from
@@ -25,6 +25,54 @@ export interface Committed<R> {
   readonly seq: number
   readonly event: Event.Payload
   readonly route: R
+}
+
+// The statements every event of this process runs, built once for each store.
+const built = new WeakMap<Database.Interface["db"], ReturnType<typeof build>>()
+
+const statements = (db: Database.Interface["db"]) => {
+  const known = built.get(db)
+  if (known) return known
+  const made = build(db)
+  built.set(db, made)
+  return made
+}
+
+const build = (db: Database.Interface["db"]) => {
+  const aggregateID = sql.placeholder("aggregateID")
+  const next = (session: boolean) =>
+    db
+      .insert(EventSequenceTable)
+      .values([{ aggregate_id: aggregateID, seq: sql`${occupied(aggregateID, session)} + 1` }])
+      .onConflictDoUpdate({
+        target: EventSequenceTable.aggregate_id,
+        set: { seq: sql`max(${EventSequenceTable.seq}, ${occupied(aggregateID, session)}) + 1` },
+      })
+      .returning({
+        seq: sql<number>`${EventSequenceTable.seq} - 1`,
+        ownerID: EventSequenceTable.owner_id,
+      })
+      .prepare()
+  return {
+    ofSession: next(true),
+    ofOther: next(false),
+    /** Stores an event; without a row back its id is there already. */
+    store: db
+      .insert(EventTable)
+      .values([
+        {
+          id: sql.placeholder("id"),
+          aggregate_id: aggregateID,
+          seq: sql.placeholder("seq"),
+          created: sql.placeholder("created"),
+          type: sql.placeholder("type"),
+          data: sql.placeholder("data"),
+        },
+      ])
+      .onConflictDoNothing({ target: EventTable.id })
+      .returning({ seq: EventTable.seq })
+      .prepare(),
+  }
 }
 
 /** The transaction's body: run it inside the store's transaction. */
@@ -57,19 +105,7 @@ export const run = <E, R>(
           .where(eq(EventSequenceTable.aggregate_id, aggregateID))
           .get()
           .pipe(Effect.orDie)
-      : yield* db
-          .insert(EventSequenceTable)
-          .values([{ aggregate_id: aggregateID, seq: sql`${occupied(aggregateID)} + 1` }])
-          .onConflictDoUpdate({
-            target: EventSequenceTable.aggregate_id,
-            set: { seq: sql`max(${EventSequenceTable.seq}, ${occupied(aggregateID)}) + 1` },
-          })
-          .returning({
-            seq: sql<number>`${EventSequenceTable.seq} - 1`,
-            ownerID: EventSequenceTable.owner_id,
-          })
-          .get()
-          .pipe(Effect.orDie)
+      : yield* statements(db)[isSession(aggregateID) ? "ofSession" : "ofOther"].get({ aggregateID }).pipe(Effect.orDie)
     const latest = row?.seq ?? -1
     const encode = () =>
       args.encoded ?? (Schema.encodeUnknownSync(definition.data)(event.data) as Record<string, unknown>)
@@ -125,7 +161,7 @@ export const run = <E, R>(
         }),
       )
     }
-    if (persist) {
+    const refuseStored = Effect.gen(function* () {
       const stored = yield* db
         .select({ aggregateID: EventTable.aggregate_id, seq: EventTable.seq })
         .from(EventTable)
@@ -139,7 +175,9 @@ export const run = <E, R>(
             message: `Event ${event.id} already exists at aggregate ${stored.aggregateID} sequence ${stored.seq}`,
           }),
         )
-    }
+    })
+    // A replayed event may be here already, so its projectors must not run first; one of this process has a new id.
+    if (persist && input) yield* refuseStored
     const committed = {
       ...event,
       durable: { aggregateID, seq, version: durable.version },
@@ -163,20 +201,18 @@ export const run = <E, R>(
         })
         .run()
         .pipe(Effect.orDie)
-    if (persist)
-      yield* db
-        .insert(EventTable)
-        .values([
-          {
-            id: event.id,
-            aggregate_id: aggregateID,
-            seq,
-            created: event.created ?? 0,
-            type: Event.versionedType(definition.type, durable.version),
-            data: encode(),
-          },
-        ])
-        .run()
+    if (persist) {
+      const stored = yield* statements(db)
+        .store.get({
+          id: event.id,
+          aggregateID,
+          seq,
+          created: event.created ?? 0,
+          type: Event.versionedType(definition.type, durable.version),
+          data: encode(),
+        })
         .pipe(Effect.orDie)
+      if (!stored) yield* refuseStored
+    }
     return { aggregateID, seq, event: committed, route } satisfies Committed<R>
   })

@@ -244,11 +244,19 @@ export function DialogReview(props: {
   }
   /** Set while the round on show ended without a verdict: it is looked at, and takes no answers, notes or comments. */
   const closed = () => round()?.closed
+  /** Set while nothing is handed in yet: there is no round that could keep an answer or a comment. */
+  const empty = () => review() !== undefined && round() === undefined
+  /** How the round on show ended, while it did. */
+  const ended = () => {
+    if (closed()) return "closed"
+    const verdict = round()?.verdict
+    return verdict && (verdict === "pass" ? "passed" : "denied")
+  }
   /**
-   * Set while the round on show is decided or closed: it is looked at. An answer names no round, and CPP takes it for the
-   * task's open one, so one given here would land on an item of that.
+   * Set while there is only something to look at: the round on show is decided or closed, or there is none. An answer
+   * names no round, and CPP takes it for the task's open one, so one given here would land on an item of that.
    */
-  const over = () => closed() !== undefined || round()?.verdict !== undefined
+  const over = () => empty() || ended() !== undefined
   /** Where to go on to from a closed round: the newer version of the item on show, else the round CPP names. */
   const moved = (): { readonly task: string; readonly round?: number; readonly n?: number } | undefined => {
     const to = closed()
@@ -1348,8 +1356,8 @@ export function DialogReview(props: {
     const { parts, at = 0 } = target()
     const itself = alone() ? " · by itself" : ""
     return {
-      counter: over()
-        ? `Round ${round()!.round}, ${closed() ? "closed" : round()!.verdict === "pass" ? "passed" : "denied"}${itself}`
+      counter: ended()
+        ? `Round ${round()!.round}, ${ended()}${itself}`
         : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `Review ${where + 1} of ${list().length}`}${
             (parts?.length ?? 0) > 1 ? ` · part ${at + 1} of ${parts!.length}` : ""
           }${itself}`,
@@ -1425,6 +1433,7 @@ export function DialogReview(props: {
   }
   const commentTitle = () => {
     if (closed()) return "Closed round"
+    if (empty()) return "Comment"
     if (over() && !comments[item()?.n ?? 0]?.text) return "Comment on the whole review"
     if (ending() || field() === "whole") {
       const one = why()
@@ -1436,6 +1445,7 @@ export function DialogReview(props: {
   }
   const commentText = () => {
     if (closed()) return closedWords()
+    if (empty()) return "There is nothing to comment on yet."
     const own = item() ? (comments[item()!.n]?.text ?? "") : ""
     if (over()) return own || whole() || "None was given."
     return ending() ? whole() : own
@@ -1849,13 +1859,15 @@ export function DialogReview(props: {
                   sign={sign}
                   onItem={showItem}
                 />
-                <Count
-                  place={layout().bar.count}
-                  n={item()?.n ?? 0}
-                  at={Math.min(index() + 1, items().length)}
-                  of={items().length}
-                  answered={over() ? undefined : answered()}
-                />
+                <Show when={!empty()}>
+                  <Count
+                    place={layout().bar.count}
+                    n={item()?.n ?? 0}
+                    at={Math.min(index() + 1, items().length)}
+                    of={items().length}
+                    answered={ended() ?? answered()}
+                  />
+                </Show>
                 <Comment
                   place={layout().bar.comment}
                   title={commentTitle()}

@@ -40,8 +40,9 @@ export const make = (
             text: input.text,
             description: input.description,
             metadata: input.metadata,
-            // Marked when it is admitted, so the model gets it inside `<system-reminder>` (spec checkpoint).
-            reminder: true,
+            // Marked when it is admitted, so the model gets it inside `<system-reminder>` (spec checkpoint); an
+            // automation's prompt is a task, which the model gets as written.
+            ...(input.metadata?.source === "automation" ? {} : { reminder: true }),
           }),
         },
         wake: input.resume === false ? undefined : true,

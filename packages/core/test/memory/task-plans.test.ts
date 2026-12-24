@@ -390,6 +390,17 @@ const setup = Effect.fnUntraced(function* (
     requests: () => requests.slice(started),
     prompt: (text: string) =>
       session.prompt({ sessionID, text, resume: false }).pipe(Effect.andThen(session.resume(sessionID))),
+    /** An automation's prompt, as it is admitted. */
+    automated: (text: string) =>
+      session
+        .synthetic({
+          sessionID,
+          text,
+          description: 'Automation "Check"',
+          metadata: { source: "automation" },
+          resume: false,
+        })
+        .pipe(Effect.andThen(session.resume(sessionID))),
     /** The checks the chat holds, in order. */
     checks: () =>
       session
@@ -716,6 +727,21 @@ describe("the check at the end of a turn", () => {
           TestLLM.text("It goes on.", `goes-on-${turn}`),
         )
         yield* h.prompt(`run the tests, turn ${turn}`)
+      }
+      expect(yield* h.checks()).toHaveLength(2)
+    }),
+  )
+
+  it.live("comes again in a turn an automation starts", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ inside: "task" })
+      for (const turn of ["one", "two"]) {
+        yield* h.llm.push(
+          TestLLM.toolCall(`call-${turn}`, "shell", { command: "bun test" }),
+          TestLLM.text("Ran.", `ran-${turn}`),
+          TestLLM.text("It goes on.", `goes-on-${turn}`),
+        )
+        yield* h.automated(`run the tests, turn ${turn}`)
       }
       expect(yield* h.checks()).toHaveLength(2)
     }),

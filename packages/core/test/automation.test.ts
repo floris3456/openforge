@@ -490,6 +490,8 @@ describe("Automation", () => {
             source: "automation",
             automation: { trigger: "schedule", id: automation.id, name: "build", run: 1, dueAt: 300_000, late: false },
           },
+          // The model gets the prompt as written, not as a reminder.
+          reminder: undefined,
         },
       })
       expect(yield* automations.get(automation.id)).toMatchObject({

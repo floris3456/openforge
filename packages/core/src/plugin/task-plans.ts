@@ -10,6 +10,7 @@ import { CodeModeTool } from "../codemode/tool.js"
 import { MemoryPlans } from "../memory/plans.js"
 import { MemoryTask } from "../memory/task.js"
 import type { SessionMessage } from "../session/message.js"
+import { SessionTaskInput } from "../session/task-input.js"
 import { EditTool } from "../tool/plugin/edit.js"
 import { PatchTool } from "../tool/plugin/patch.js"
 import { ShellTool } from "../tool/plugin/shell.js"
@@ -93,7 +94,7 @@ export const Plugin = {
       if (!(yield* plans.planned(session))) return
       // The turn: everything since the chat's newest prompt, or all it has in view when a compaction took that out.
       const messages = yield* ctx.session.context({ sessionID })
-      const turn = messages.slice(messages.findLastIndex((message) => message.type === "user") + 1)
+      const turn = messages.slice(messages.findLastIndex(SessionTaskInput.is) + 1)
       if (turn.some((message) => message.type === "synthetic" && message.metadata?.source === SOURCE)) return
       const calls = turn.flatMap((message) =>
         message.type === "assistant" ? message.content.flatMap((part) => (part.type === "tool" ? [part] : [])) : [],

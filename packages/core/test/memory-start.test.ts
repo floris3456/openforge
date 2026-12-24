@@ -376,6 +376,17 @@ const setup = Effect.fnUntraced(function* (
       ).pipe(Effect.map((written) => written.entry)),
     prompt: (text: string) =>
       session.prompt({ sessionID, text, resume: false }).pipe(Effect.andThen(session.resume(sessionID))),
+    /** An automation's prompt, as it is admitted. */
+    automated: (text: string) =>
+      session
+        .synthetic({
+          sessionID,
+          text,
+          description: 'Automation "Check"',
+          metadata: { source: "automation" },
+          resume: false,
+        })
+        .pipe(Effect.andThen(session.resume(sessionID))),
     /** The start blocks the chat holds, in order. */
     blocks: () =>
       session
@@ -744,6 +755,15 @@ describe("MemoryStart through the runner", () => {
         "x-pacer-chat": h.sessionID,
         "x-pacer-parent-session": PacerSessionID.make(h.lead),
       })
+    }),
+  )
+
+  it.live("gives a chat an automation starts its block, searched with the automation's prompt", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ child: true, agent: "explore" })
+      yield* h.automated("look for the zebra files")
+      expect(h.starts().map((call) => (call.body as { prompt: string }).prompt)).toEqual(["look for the zebra files"])
+      expect(yield* h.blocks()).toHaveLength(1)
     }),
   )
 
@@ -1144,6 +1164,20 @@ describe("MemoryPrompt through the runner", () => {
       // Nothing after the prompt no entry was close to: the next text is the prompt after it.
       expect(last[last.indexOf("zebra lint") + 1]).toBe("and the release tag?")
       expect((yield* h.asked()).map((row) => row.project)).toEqual([h.project])
+    }),
+  )
+
+  it.live("an automation's prompt is asked for as a person's is", () =>
+    Effect.gen(function* () {
+      const h = yield* near()
+      yield* h.write({ kind: "verified", text: "Releases ship through the train.", basis: "b", scope: "global" })
+      yield* h.prompt("zebra lint")
+      yield* h.automated("how do we release")
+      expect(h.prompts().map((call) => (call.body as { prompt: string }).prompt)).toEqual([
+        "zebra lint",
+        "how do we release",
+      ])
+      expect(yield* notices(h)).toHaveLength(1)
     }),
   )
 

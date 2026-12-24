@@ -47,6 +47,7 @@ import { toLLMMessages, UNVERIFIED } from "./runner/to-llm-message.js"
 import { SessionRecentText } from "./recent-text.js"
 import { SessionThinkingBudget } from "./thinking-budget.js"
 import { SessionStore } from "./store.js"
+import { SessionTaskInput } from "./task-input.js"
 import { contentFilterError, toSessionError } from "./to-session-error.js"
 import { SessionUsage } from "./usage.js"
 
@@ -1659,9 +1660,6 @@ const stepBreakpoint = (request: LLMRequest, reply: SessionMessage.ID | undefine
   return { ...request, messages: [...step.messages, ...request.messages.slice(end)] }
 }
 
-const isTaskInput = (message: SessionMessage.Info) =>
-  message.type === "user" || (message.type === "synthetic" && message.metadata?.source === "automation")
-
 const recentStart = (
   entries: ReadonlyArray<{ readonly message: SessionMessage.Info; readonly text: string }>,
   keep: number,
@@ -1674,7 +1672,7 @@ const recentStart = (
   if (start > 0) return start
 
   // Everything fits. Keep only the latest exchange rather than duplicating the whole conversation beside the summary.
-  const latestInput = entries.findLastIndex((entry) => isTaskInput(entry.message))
+  const latestInput = entries.findLastIndex((entry) => SessionTaskInput.is(entry.message))
   if (latestInput > 0) return latestInput
 
   // One exchange, nothing older. Summarize it all and keep nothing, unless a previous summary already
@@ -1743,7 +1741,7 @@ export const recentUserMessages = (
   model: Pick<SessionContext.Loaded["model"], "ref" | "capabilities" | "model">,
   keep: number,
 ) => {
-  const users = messages.filter(isTaskInput).map((message) => ({ ...message, skills: undefined }))
+  const users = messages.filter(SessionTaskInput.is).map((message) => ({ ...message, skills: undefined }))
   const sendable = SessionModelRequest.boundStateless(
     SessionModelRequest.boundMedia(
       SessionModelRequest.unsupportedParts(
@@ -2009,7 +2007,7 @@ function failedLast(context: SessionContext.Loaded) {
   const last = context.messages[index]
   if (last?.type !== "compaction" || last.status !== "failed" || last.error.type === "compaction.interrupted")
     return false
-  if (context.messages.slice(index + 1).some((message) => message.type === "user")) return false
+  if (context.messages.slice(index + 1).some(SessionTaskInput.is)) return false
   const before = context.messages.slice(0, index).findLast((message) => message.type === "assistant")
   return before?.type === "assistant" && sameRef(before.model, context.model.ref)
 }

@@ -25,6 +25,30 @@ test("a read nobody asks for any more goes after three turns, and one asked for 
   expect(ReadAhead.at(plan, "started", ["ses_a"])).toEqual([row("ses_a")])
 })
 
+test("a chat's unit goes once it came twice alike, for that chat alone, and stops with the first time nobody asks", () => {
+  const plan = ReadAhead.make()
+  const history = (id: string, through?: number): ReadAhead.Read => ["unit:history", [JSON.stringify([id, through])], 0]
+  const at = (id: string) => ReadAhead.at(plan, "delivered", [id])
+  ReadAhead.learn(plan, "delivered", ["ses_a"], [history("ses_a")])
+  // One that names how far the chat had got never comes again.
+  ReadAhead.learn(plan, "delivered", ["ses_a"], [history("ses_a", 7)])
+  ReadAhead.learn(plan, "delivered", ["ses_b"], [history("ses_b")])
+  expect([at("ses_a"), at("ses_b")]).toEqual([[], []])
+  ReadAhead.learn(plan, "delivered", ["ses_a"], [history("ses_a")])
+  expect([at("ses_a"), at("ses_b"), at("ses_c")]).toEqual([[history("ses_a")], [], []])
+  ReadAhead.learn(plan, "delivered", ["ses_a"], [])
+  expect(at("ses_a")).toEqual([])
+})
+
+test("a read that comes after its place was learned counts as asked for", () => {
+  const plan = ReadAhead.make()
+  for (const id of ["ses_a", "ses_b", "ses_a", "ses_b", "ses_a"]) {
+    ReadAhead.learn(plan, "ended", [id], [])
+    ReadAhead.late(plan, "ended", [id], row(id))
+  }
+  expect(ReadAhead.at(plan, "ended", ["ses_c"])).toEqual([row("ses_c")])
+})
+
 test("a request's reads are learned with every name it is about", () => {
   const plan = ReadAhead.make()
   const message = (chat: string, id: string): ReadAhead.Read => ["select message", [id, chat], 1]

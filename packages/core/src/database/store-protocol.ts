@@ -23,8 +23,9 @@ export type Start = {
 /**
  * A statement, as an array since Bun copies one between threads faster than an object: its SQL, its parameters, and
  * VALUES (rows as arrays) and SAFE_INTEGERS or'ed; and the BEGIN of a transaction that starts with it, run first. A
- * BEGIN that fails is the statement's failure, and the statement doesn't run. `null` closes the store. An event sent
- * whole (EventCall) runs its own transaction; its answer's rows are its sequence, or none when nothing was committed.
+ * BEGIN that fails is the statement's failure, and the statement doesn't run. `null` closes the store. An aggregate's
+ * events sent whole (EventCall) run in a transaction of their own; the answer's rows are their sequences, or none when
+ * nothing was committed.
  * A unit (StoreUnit) runs whole in a transaction that only reads; its answer's one row is its result, none when it was
  * declined or failed.
  * With `ahead` the thread runs those reads after the event or the statement, before its next message, and answers them
@@ -32,7 +33,10 @@ export type Start = {
  */
 export type Request =
   | { readonly unit: StoreUnit.Call }
-  | { readonly event: EventCall.Call; readonly ahead?: ReadonlyArray<ReadAhead.Read> }
+  | {
+      readonly events: readonly [EventCall.Call, ...EventCall.Call[]]
+      readonly ahead?: ReadonlyArray<ReadAhead.Read>
+    }
   | readonly [
       sql: string,
       params: ReadonlyArray<unknown>,

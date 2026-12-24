@@ -42,11 +42,16 @@ await Effect.runPromise(
     const read = db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get()
     setTimeout(() => process.kill(process.pid, "SIGKILL"), 300)
     while (true) {
-      const event = yield* StepReads.during(
+      const [, last] = yield* StepReads.during(
         sessionID,
-        bus.publish(SessionEvent.Renamed, { sessionID, title: "again" }).pipe(Effect.tap(() => read)),
+        bus
+          .publishAll([
+            [SessionEvent.Renamed, { sessionID, title: "again" }],
+            [SessionEvent.Renamed, { sessionID, title: "and again" }],
+          ])
+          .pipe(Effect.tap(() => read)),
       )
-      writeSync(1, `${event.durable!.seq}\n`)
+      writeSync(1, `${last.durable.seq}\n`)
       // The timer that kills it gets its turn.
       yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
     }

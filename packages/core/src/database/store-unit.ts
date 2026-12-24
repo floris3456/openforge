@@ -40,8 +40,9 @@ export const asRead = (call: Call): readonly [string, ReadonlyArray<unknown>, nu
   [JSON.stringify(call.args)],
   0,
 ]
+export const isRead = (sql: string) => sql.startsWith(READ)
 export const fromRead = (sql: string, params: ReadonlyArray<unknown>): Call | undefined =>
-  sql.startsWith(READ) ? { name: sql.slice(READ.length), args: JSON.parse(params[0] as string) } : undefined
+  isRead(sql) ? { name: sql.slice(READ.length), args: JSON.parse(params[0] as string) } : undefined
 
 /** What a unit reads, when it said so: only such a one can be read ahead. */
 export const rowsOf = (call: Call): Rows | undefined => readBy.get(call.name)?.(...(call.args as ReadonlyArray<never>))

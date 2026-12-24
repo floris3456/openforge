@@ -2,13 +2,15 @@ import path from "node:path"
 import { Database as BunDatabase } from "bun:sqlite"
 import { afterAll, beforeAll, expect } from "bun:test"
 import { eq } from "drizzle-orm"
-import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import type { StoreThread } from "@opencode/core/database/store-thread"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import type { Event } from "@opencode/schema/event"
 import { EventSequenceTable } from "@opencode/core/event/sql"
 import { StoredCommit } from "@opencode/core/event/stored-commit"
+import { Location } from "@opencode/core/location"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -24,6 +26,7 @@ import { KVTable } from "@opencode/core/kv/sql"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
+import { waitUntil } from "./lib/eventually"
 
 // The store thread is off by default: these tests turn it on.
 const switched = { before: process.env.OPENFORGE_STORE_THREAD }
@@ -92,7 +95,7 @@ const sentDuring = <A, E, R>(db: Database.Interface["db"], effect: Effect.Effect
       const sent = { statements: 0, events: 0 }
       thread.postMessage = (...args: Parameters<typeof post>) => {
         const message = args[0] as unknown
-        if (message && typeof message === "object" && "event" in message) sent.events++
+        if (message && typeof message === "object" && "events" in message) sent.events++
         else sent.statements++
         return post.apply(thread, args)
       }
@@ -426,6 +429,112 @@ it.live("a write to a chat clears what was read ahead of it, and another chat's 
   ),
 )
 
+it.live("events published together go in one round trip, and are stored all or none", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "first" })
+      const heard: string[] = []
+      yield* bus.listen((event) => Effect.sync(() => void heard.push(event.type)))
+      const pair = (id?: Event.ID) =>
+        bus.publishAll([
+          [SessionEvent.Renamed, { sessionID, title: "together" }],
+          [SessionEvent.Execution.Started, { sessionID }, id ? { id } : undefined],
+        ])
+      const before = yield* sequence(db)
+      const together = yield* sentDuring(db, pair())
+      expect({ events: together.events, statements: together.statements }).toEqual({ events: 1, statements: 0 })
+      expect(together.value.map((event) => event.durable.seq)).toEqual([before! + 1, before! + 2])
+      expect(yield* sequence(db)).toBe(before! + 2)
+      expect((yield* titleOf(db, sessionID))?.title).toBe("together")
+      expect(heard).toEqual(["session.renamed", "session.execution.started"])
+
+      // The second is stored already: neither of the two is stored again, and nobody hears of either.
+      yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "alone" })
+      heard.length = 0
+      const refused = yield* pair(together.value[1].id).pipe(Effect.exit)
+      expect(Exit.isFailure(refused) && String(Cause.squash(refused.cause))).toContain("already exists")
+      expect(yield* sequence(db)).toBe(before! + 3)
+      expect((yield* titleOf(db, sessionID))?.title).toBe("alone")
+      expect(heard).toEqual([])
+    }),
+  ),
+)
+
+it.live("an event reaches only the subscribers of its chat's folder", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      yield* seedSession
+      const bus = yield* Bus.Service
+      const heard = (directory: string) =>
+        Effect.gen(function* () {
+          const types: string[] = []
+          yield* bus.subscribe([SessionEvent.Renamed, SessionEvent.Viewed]).pipe(
+            Stream.runForEach((event) => Effect.sync(() => void types.push(event.type))),
+            Effect.provideService(
+              Location.Service,
+              Location.Service.of({ directory: AbsolutePath.make(directory) } as Location.Interface),
+            ),
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          return types
+        })
+      const here = yield* heard("/project")
+      const elsewhere = yield* heard("/elsewhere")
+      yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "one" })
+      yield* bus.publishAll([
+        [SessionEvent.Renamed, { sessionID, title: "two" }],
+        [SessionEvent.Renamed, { sessionID, title: "three" }],
+      ])
+      yield* waitUntil(Effect.sync(() => here.length === 3))
+      expect(elsewhere).toEqual([])
+    }),
+  ),
+)
+
+it.live("what reacts to a turn's event finds its reads with the event, also after the turn's last one", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "first" })
+      const reads: Array<string | undefined> = []
+      yield* bus.subscribe([SessionEvent.Execution.Interrupted]).pipe(
+        Stream.runForEach((event) =>
+          StepReads.beside(
+            event.id,
+            titleOf(db, event.data.sessionID).pipe(Effect.map((row) => void reads.push(row?.title))),
+          ),
+        ),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      const turn = Effect.gen(function* () {
+        const before = reads.length
+        yield* turnOf(bus, sessionID, Effect.void)
+        yield* waitUntil(Effect.sync(() => reads.length > before))
+      })
+      const counts: number[] = []
+      for (let n = 0; n < 5; n++) counts.push((yield* sentDuring(db, turn)).statements)
+      expect(counts[0]).toBe(1)
+      // Seen twice, it goes with the event, and stays there.
+      expect(counts.slice(-2)).toEqual([0, 0])
+      yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "last" })
+      yield* turn
+      expect(reads.at(-1)).toBe("last")
+      // Of no turn, it reads for itself.
+      const alone = yield* sentDuring(
+        db,
+        Effect.gen(function* () {
+          yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })
+          yield* waitUntil(Effect.sync(() => reads.length === 7))
+        }),
+      )
+      expect(alone.statements).toBe(1)
+    }),
+  ),
+)
+
 it.live("what an event's answer told is stored, though the service is killed right after it", () =>
   Effect.gen(function* () {
     const directory = (yield* tmpdirScoped("store-killed-")).path
@@ -444,6 +553,9 @@ it.live("what an event's answer told is stored, though the service is killed rig
       .get(sessionID) as { seq: number }
     // The last one told may be followed by one that was stored and not told.
     expect(stored.seq).toBeGreaterThanOrEqual(seqs.at(-1)!)
-    expect(stored.seq).toBeLessThanOrEqual(seqs.at(-1)! + 1)
+    expect(stored.seq).toBeLessThanOrEqual(seqs.at(-1)! + 2)
+    // Those published together are both there or neither: an odd number would be half a pair.
+    expect(seqs.every((seq) => seq % 2 === 1)).toBe(true)
+    expect(stored.seq % 2).toBe(1)
   }).pipe(Effect.scoped),
 )

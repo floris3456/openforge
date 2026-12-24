@@ -8,6 +8,7 @@ import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
+import { StepReads } from "../database/step-reads.js"
 import { Job } from "../job.js"
 import { LocationServiceMap } from "../location-service-map.js"
 import { PluginHooks } from "../plugin/hooks.js"
@@ -304,7 +305,9 @@ const layer = Layer.effectDiscard(
               default:
                 return absurd<Effect.Effect<void>>(event)
             }
-          }).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to notify phones" })),
+          }).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to notify phones" }), (reaction) =>
+            StepReads.beside(event.id, reaction),
+          ),
         ),
         Effect.forkScoped({ startImmediately: true }),
       )

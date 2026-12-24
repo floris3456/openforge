@@ -339,6 +339,62 @@ export function configured(options?: Options) {
           }),
         )
 
+        // openforge (task evak8bv5tsq2): new events whose commit hooks and checks, if any, only write the store go to a
+        // store thread whole; when it declines one (its projectors aren't all there) or they fail, nothing of them was
+        // written, and they run here, as before.
+        const sendWhole = Effect.fnUntraced(function* (
+          aggregateID: string,
+          items: ReadonlyArray<{
+            readonly definition: Event.DurableDefinition
+            readonly event: Event.Payload
+            readonly commit?: (seq: number) => Effect.Effect<void, unknown>
+            readonly check?: (seq: number) => Effect.Effect<void, unknown>
+          }>,
+        ) {
+          const remote = EventCall.of(db.$client)
+          if (!remote) return undefined
+          if (
+            items.some(
+              ({ commit, check }) =>
+                (commit && !StoredCommit.stepsOf(commit)) || (check && !StoredCommit.stepsOf(check)),
+            )
+          )
+            return undefined
+          if (!(yield* remote.available)) return undefined
+          // Where an event goes is kept by its payload: the very one that subscribers get.
+          const events = items.map((item) => ({ ...item.event }))
+          const route = yield* prepareRoutes(events)
+          const [first, ...rest] = items.map(({ definition, event, commit, check }): EventCall.Call => {
+            const type = versionedType(definition.type, definition.durable.version)
+            const steps = commit && StoredCommit.stepsOf(commit)
+            const checks = check && StoredCommit.stepsOf(check)
+            return {
+              type,
+              id: event.id,
+              created: event.created ?? 0,
+              ...(event.location ? { location: event.location } : {}),
+              ...(event.metadata ? { metadata: event.metadata } : {}),
+              data: Schema.encodeUnknownSync(definition.data)(event.data),
+              aggregateID,
+              persist,
+              projectors: projectors.get(type)?.length ?? 0,
+              ...(steps ? { commit: steps } : {}),
+              ...(checks ? { check: checks } : {}),
+            }
+          })
+          const asks = items.flatMap(({ commit }) => (commit && StoredCommit.sendingOf(commit)) ?? [])
+          const seqs = yield* remote.run([first!, ...rest], () => asks.every((ask) => ask()))
+          if (!seqs) return undefined
+          return {
+            events: events.map((event, index) =>
+              Object.assign(event, {
+                durable: envelope(aggregateID, seqs[index]!, items[index]!.definition.durable.version),
+              }),
+            ),
+            route,
+          }
+        })
+
         function commitDurableEvent<E = never>(
           definition: Event.DurableDefinition,
           event: Event.Payload,
@@ -363,40 +419,20 @@ export function configured(options?: Options) {
               )
             }
             const list = projectors.get(versionedType(definition.type, durable.version)) ?? []
-            // openforge (task evak8bv5tsq2): a new event whose commit hook, if any, only writes the store goes to a
-            // store thread whole; one it declines (its projectors aren't all there) or fails runs here, as before.
-            const steps = commit ? StoredCommit.stepsOf(commit) : undefined
-            const checks = check ? StoredCommit.stepsOf(check) : undefined
-            const remote = input || (commit && !steps) || (check && !checks) ? undefined : EventCall.of(db.$client)
             return yield* Effect.uninterruptible(
               Effect.gen(function* () {
-                const sent =
-                  remote && (yield* remote.available)
-                    ? yield* Effect.gen(function* () {
-                        const route = yield* prepareRoutes([event])
-                        const seq = yield* remote.run(
-                          {
-                            type: versionedType(definition.type, durable.version),
-                            id: event.id,
-                            created: event.created ?? 0,
-                            ...(event.location ? { location: event.location } : {}),
-                            ...(event.metadata ? { metadata: event.metadata } : {}),
-                            data: Schema.encodeUnknownSync(definition.data)(event.data),
-                            aggregateID,
-                            persist,
-                            projectors: list.length,
-                            ...(steps ? { commit: steps } : {}),
-                            ...(checks ? { check: checks } : {}),
-                          },
-                          commit && StoredCommit.sendingOf(commit),
-                        )
-                        if (seq === undefined) return undefined
-                        const durableEvent = { ...event, durable: envelope(aggregateID, seq, durable.version) }
-                        return { aggregateID, seq, event: durableEvent as Event.Payload, route }
-                      })
-                    : undefined
+                const sent = input
+                  ? undefined
+                  : yield* sendWhole(aggregateID, [
+                      { definition, event, ...(commit ? { commit } : {}), ...(check ? { check } : {}) },
+                    ])
                 const committed =
-                  sent ??
+                  (sent && {
+                    aggregateID,
+                    seq: sent.events[0]!.durable.seq,
+                    event: sent.events[0] as Event.Payload,
+                    route: sent.route,
+                  }) ??
                   (yield* db
                     .transaction(
                       () =>
@@ -553,7 +589,15 @@ export function configured(options?: Options) {
             return yield* durableLocks.withLock(aggregateID)(
               Effect.uninterruptible(
                 Effect.gen(function* () {
-                  const committed = yield* db
+                  const sent = yield* sendWhole(
+                    aggregateID,
+                    payloads.map(({ definition, event, commit }) => ({
+                      definition,
+                      event,
+                      ...(commit ? { commit } : {}),
+                    })),
+                  )
+                  const here = db
                     .transaction(
                       () =>
                         Effect.gen(function* () {
@@ -623,6 +667,7 @@ export function configured(options?: Options) {
                       { behavior: "immediate" },
                     )
                     .pipe(Effect.catchIf(isSqlError, Effect.die))
+                  const committed = sent ?? (yield* here)
                   for (const event of committed.events)
                     yield* SessionKept.note(db, aggregateID, event.durable.seq, event as Event.Payload)
                   committed.route()

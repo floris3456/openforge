@@ -35,10 +35,11 @@ if (port) {
     // key than its chat's, such as a message's, is the chat's the event is about.
     const wrote = new Map<string, Written>()
     const about = { sessionID: undefined as string | undefined }
-    const ranWhole = (request: Extract<Request, { readonly event: unknown }>): Answer => {
+    const ranWhole = (request: Extract<Request, { readonly events: unknown }>): Answer => {
       wrote.clear()
-      about.sessionID = request.event.aggregateID.startsWith("ses_") ? request.event.aggregateID : undefined
-      const answer = events.loaded!.run(request.event)
+      const { aggregateID } = request.events[0]
+      about.sessionID = aggregateID.startsWith("ses_") ? aggregateID : undefined
+      const answer = events.loaded!.run(request.events)
       if (answer[0] === null) return answer
       const written = [...wrote.values()]
       // One it declined runs on the service's thread, which reads after it.
@@ -73,7 +74,7 @@ if (port) {
       const answer =
         "unit" in request
           ? events.loaded!.unit(request.unit)
-          : "event" in request
+          : "events" in request
             ? ranWhole(request)
             : ranWith(request)
       start.answers.postMessage(answer)

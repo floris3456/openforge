@@ -36,10 +36,19 @@ export const epoch = () => written.unseen
 /** Says that a connection the client doesn't see, such as the media keeper's, writes: nothing read before is reused. */
 export const unseen = () => void written.unseen++
 
-/** What a turn asked for after one of its events: its reads by key. */
+/** What was asked for at one place, such as after one of a turn's events: its reads by key. */
 export interface Asked {
   readonly place: string
   readonly reads: Map<string, ReadAhead.Read>
+  /** Set once the place was learned: takes in what is asked for later. */
+  late?: (read: ReadAhead.Read) => void
+}
+
+/** Notes that a read was asked for. */
+export const ask = (asked: Asked | undefined, key: string, read: ReadAhead.Read) => {
+  if (!asked || asked.reads.has(key)) return
+  asked.reads.set(key, read)
+  asked.late?.(read)
 }
 
 export interface Turn {
@@ -58,8 +67,10 @@ export interface Turn {
 export interface Request {
   readonly names: ReadonlyArray<string>
   readonly asked: Asked
+  /** What came after each of its events. */
+  readonly after: Asked[]
   begun?: true
-  learn?: () => void
+  learn?: (asked: Asked) => void
   over?: true
 }
 
@@ -67,6 +78,8 @@ export interface Interface {
   readonly entries: Map<string, Entry>
   readonly turn?: Turn
   readonly request?: Request
+  /** For what reacts to an event: what was asked for after it. */
+  readonly reaction?: Asked
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/StepReads") {}
@@ -81,41 +94,32 @@ export const during = <A, E, R>(sessionID: string, effect: Effect.Effect<A, E, R
     return Effect.provideService(effect, Service, turn)
   })
 
-/**
- * Runs `effect`, which reacts to one of the chat's events, with what was read ahead with it, when a turn of the chat
- * runs; else as it is.
- */
-export const beside = <A, E, R>(sessionID: string, effect: Effect.Effect<A, E, R>) =>
-  Effect.suspend(() => {
-    const turn = turns.get(sessionID)
-    return turn ? Effect.provideService(effect, Service, turn) : effect
-  })
-
-const close = (sessionID: string, turn: Interface) => {
-  if (turns.get(sessionID) === turn) turns.delete(sessionID)
-  if (!turn.turn || turn.turn.over) return
-  for (const asked of turn.turn.places.values()) turn.turn.learn?.(asked)
-  turn.turn.over = true
-  turn.turn.places.clear()
-  turn.entries.clear()
-}
-
-/**
- * Forgets a turn that ended, once what it asked for is learned: at the event loop's next turn, since what reacts to its
- * last event still reads (`beside`).
- */
+/** Forgets a turn that ended, once what it asked for is learned. */
 export const ended = (sessionID: string) =>
   Effect.sync(() => {
-    const turn = turns.get(sessionID)
-    if (turn) setTimeout(close, 0, sessionID, turn)
+    const found = turns.get(sessionID)
+    if (!found?.turn) return
+    turns.delete(sessionID)
+    for (const asked of found.turn.places.values()) found.turn.learn?.(asked)
+    found.turn.over = true
+    found.turn.places.clear()
+    found.entries.clear()
   })
 
-/** Runs `effect` as the start of a chat's turn: nothing of the one before is left. */
-export const starting = <A, E, R>(sessionID: string, effect: Effect.Effect<A, E, R>) =>
+/** What was read ahead with the newest events of turns and requests, by the event's id: for what reacts to them. */
+const reactions = new Map<string, Interface>()
+const MOST_REACTIONS = 256
+
+export const reacting = (eventID: string, reaction: Asked, entries: Interface["entries"]) => {
+  reactions.set(eventID, { entries, reaction })
+  if (reactions.size > MOST_REACTIONS) reactions.delete(reactions.keys().next().value!)
+}
+
+/** Runs `effect`, which reacts to an event, with what was read ahead with it: with nothing, for one of no turn. */
+export const beside = <A, E, R>(eventID: string, effect: Effect.Effect<A, E, R>) =>
   Effect.suspend(() => {
-    const before = turns.get(sessionID)
-    if (before) close(sessionID, before)
-    return during(sessionID, effect)
+    const reaction = reactions.get(eventID)
+    return reaction ? Effect.provideService(effect, Service, reaction) : effect
   })
 
 /**
@@ -124,12 +128,13 @@ export const starting = <A, E, R>(sessionID: string, effect: Effect.Effect<A, E,
  */
 export const request = <A, E, R>(place: string, names: ReadonlyArray<string>, effect: Effect.Effect<A, E, R>) =>
   Effect.suspend(() => {
-    const request: Request = { names, asked: { place, reads: new Map() } }
+    const request: Request = { names, asked: { place, reads: new Map() }, after: [] }
     const within: Interface = { entries: new Map(), request }
     return Effect.provideService(effect, Service, within).pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          request.learn?.()
+          if (request.begun) request.learn?.(request.asked)
+          for (const asked of request.after) request.learn?.(asked)
           request.over = true
           within.entries.clear()
         }),

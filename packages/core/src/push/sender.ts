@@ -254,7 +254,9 @@ const layer = Layer.effect(
       const cleared: (typeof Sent.Type & { id: string })[] = []
       for (const id of ids) {
         own.delete(id)
-        const sent = Option.getOrUndefined(decodeSent(yield* kv.take(sentKey(id))))
+        // openforge (task hwhy5dzpn3xr): asked first, since nearly every prompt finds none, and the read goes along
+        // with the prompt's event.
+        const sent = (yield* getSent(id)) && Option.getOrUndefined(decodeSent(yield* kv.take(sentKey(id))))
         if (sent) cleared.push({ id, ...sent })
       }
       if (cleared.length === 0) return

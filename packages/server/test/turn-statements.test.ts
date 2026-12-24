@@ -49,7 +49,11 @@ const TURN_STATEMENTS = 113
 const PACER_TURN_STATEMENTS = 115
 // On the store thread (a store file), the statements sent to it, each one hop and back: a transaction's BEGIN goes with
 // its first statement, and a step's repeated reads go once, so it takes fewer than TURN_STATEMENTS.
-const TURN_ROUND_TRIPS = 53
+// Once a chat's turns are alike: what they read goes along with their events, from the third one on (`ReadAhead`), and
+// events that come together go together. The owner's bound for it (his ruling of 20 Dec 2026), with nothing to spare:
+// the prompt's two reads, its event, the start, the prompt's delivery with the step's history, the step's start, its
+// first token with the text's start, the text's end with the reply's, the step's end, the turn's end. Never raise it.
+const TURN_ROUND_TRIPS = 10
 // A turn that calls a tool and then answers: two steps.
 const TOOL_TURN_ROUND_TRIPS = 88
 
@@ -132,6 +136,8 @@ const perTurn = (
   counter: Effect.Effect<{ readonly count: { readonly statements: number } }, never, Scope.Scope>,
   prompt = (n: number) => `turn ${n}`,
   provider = "fake",
+  /** Turns of the counted kind before the count. */
+  alike = 0,
 ) =>
   Effect.gen(function* () {
     const model = yield* fakeModel
@@ -220,6 +226,7 @@ const perTurn = (
     })
     // The first turn starts what a chat starts once; the next ones are counted.
     yield* turn("first")
+    for (let n = 0; n < alike; n++) yield* turn(prompt(-1 - n))
     yield* settled
     const { count } = yield* counter
     const turns = 3
@@ -258,7 +265,7 @@ it.live(
   "a chat's turn sends no more statements to the store thread than it did",
   () =>
     Effect.gen(function* () {
-      const sent = yield* perTurn((tmp) => path.join(tmp, "store.db"), roundTrips)
+      const sent = yield* perTurn((tmp) => path.join(tmp, "store.db"), roundTrips, undefined, undefined, 4)
       console.log(`round trips per turn: ${sent}`)
       expect(sent).toBeGreaterThan(0)
       expect(sent).toBeLessThanOrEqual(TURN_ROUND_TRIPS)
@@ -274,6 +281,8 @@ it.live(
         (tmp) => path.join(tmp, "store.db"),
         roundTrips,
         (n) => `use the tool, ${n}`,
+        undefined,
+        4,
       )
       console.log(`round trips per tool turn: ${sent}`)
       expect(sent).toBeGreaterThan(0)

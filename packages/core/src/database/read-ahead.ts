@@ -1,5 +1,7 @@
 export * as ReadAhead from "./read-ahead.js"
 
+import { StoreUnit } from "./store-unit.js"
+
 // openforge (task hwhy5dzpn3xr): what a turn reads after each of its events is nearly always the same: the chat's row,
 // its inbox, the credentials. The store thread is told with the event which reads followed it before, runs them right
 // after it and answers both at once, so those reads take no round trip of their own (StoreThread). Learned from the
@@ -24,6 +26,12 @@ const MOST = 32
 /** The most reads seen once that are kept to see whether they come again. */
 const SEEN = 64
 
+/** A unit, such as a step's whole history, costs far more than a row: it goes only for the chat that asked for the very
+ *  same one twice, and stops with the first time it wasn't asked for. */
+const UNIT_UNASKED = 1
+/** The most places kept of chats' units, the oldest going first. */
+const UNIT_PLACES = 1_000
+
 interface Learned {
   readonly read: Read
   unasked: number
@@ -37,9 +45,11 @@ interface Place {
 
 export interface Plan {
   readonly places: Map<string, Place>
+  /** The units that came after a place, by the place and its chat. */
+  readonly units: Map<string, Place>
 }
 
-export const make = (): Plan => ({ places: new Map() })
+export const make = (): Plan => ({ places: new Map(), units: new Map() })
 
 const keyOf = (read: Read) => `${read[2]}\u0000${read[0]}\u0000${JSON.stringify(read[1])}`
 
@@ -49,36 +59,68 @@ const replaced = (read: Read, change: (param: string) => string): Read => [
   read[2],
 ]
 
+const generalOf = (read: Read, names: ReadonlyArray<string>) =>
+  replaced(read, (param) => names.reduce((text, name, index) => text.replaceAll(name, slot(index)), param))
+
+const unitsAt = (place: string, names: ReadonlyArray<string>) => `${names[0]} ${place}`
+
 /** The reads that go with what opens `place`, for these names. */
 export const at = (plan: Plan, place: string, names: ReadonlyArray<string>): ReadonlyArray<Read> => {
-  const learned = plan.places.get(place)
-  if (!learned) return []
   const named = (param: string) => names.reduce((text, name, index) => text.replaceAll(slot(index), name), param)
-  return [...learned.reads.values()].map(({ read }) => replaced(read, named))
+  return [plan.places.get(place), plan.units.get(unitsAt(place, names))].flatMap((learned) =>
+    learned ? [...learned.reads.values()].map(({ read }) => replaced(read, named)) : [],
+  )
+}
+
+const opened = (places: Map<string, Place>, key: string, most = Number.POSITIVE_INFINITY) => {
+  const place = places.get(key) ?? { reads: new Map(), seen: new Set() }
+  places.delete(key)
+  places.set(key, place)
+  if (places.size > most) places.delete(places.keys().next().value!)
+  return place
+}
+
+/** Takes in a read that was asked for: on its second sighting it goes along. */
+const join = (place: Place, key: string, read: Read) => {
+  const known = place.reads.get(key)
+  if (known) return void (known.unasked = 0)
+  if (place.seen.delete(key)) {
+    if (place.reads.size < MOST) place.reads.set(key, { read, unasked: 0 })
+    return
+  }
+  place.seen.add(key)
+  if (place.seen.size > SEEN) place.seen.delete(place.seen.values().next().value!)
 }
 
 /** Learns what was asked for after `place`: `asked` are the reads there, whether they were read ahead or not. */
 export const learn = (plan: Plan, place: string, names: ReadonlyArray<string>, asked: Iterable<Read>) => {
-  const general = (param: string) => names.reduce((text, name, index) => text.replaceAll(name, slot(index)), param)
-  const learned = plan.places.get(place) ?? { reads: new Map(), seen: new Set() }
-  plan.places.set(place, learned)
-  const keys = new Set<string>()
+  const rows = { place: opened(plan.places, place), keys: new Set<string>(), unasked: UNASKED }
+  const units = {
+    place: plan.units.get(unitsAt(place, names)),
+    keys: new Set<string>(),
+    unasked: UNIT_UNASKED,
+  }
   for (const item of asked) {
     // A number too large for JSON names one row, which no other turn reads.
     if (item[1].some((param) => typeof param === "bigint")) continue
-    const read = replaced(item, general)
+    const unit = StoreUnit.isRead(item[0])
+    if (unit) units.place ??= opened(plan.units, unitsAt(place, names), UNIT_PLACES)
+    const { place: learned, keys } = unit ? units : rows
+    const read = generalOf(item, names)
     const key = keyOf(read)
     keys.add(key)
-    if (learned.reads.has(key)) continue
-    if (learned.seen.delete(key)) {
-      if (learned.reads.size < MOST) learned.reads.set(key, { read, unasked: 0 })
-      continue
+    join(learned!, key, read)
+  }
+  for (const { place: learned, keys, unasked } of [rows, units])
+    for (const [key, item] of learned?.reads ?? []) {
+      if (keys.has(key)) continue
+      if (++item.unasked >= unasked) learned!.reads.delete(key)
     }
-    learned.seen.add(key)
-    if (learned.seen.size > SEEN) learned.seen.delete(learned.seen.values().next().value!)
-  }
-  for (const [key, item] of learned.reads) {
-    item.unasked = keys.has(key) ? 0 : item.unasked + 1
-    if (item.unasked >= UNASKED) learned.reads.delete(key)
-  }
+}
+
+/** Takes in a read that came once its place was learned already, as from what reacts to a turn's last event. */
+export const late = (plan: Plan, place: string, names: ReadonlyArray<string>, item: Read) => {
+  if (StoreUnit.isRead(item[0]) || item[1].some((param) => typeof param === "bigint")) return
+  const read = generalOf(item, names)
+  join(opened(plan.places, place), keyOf(read), read)
 }

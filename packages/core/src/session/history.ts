@@ -479,7 +479,6 @@ const readWhole = StoreUnit.define(
   "session.history.whole",
   (db: DatabaseService, sessionID: SessionSchema.ID, boundary: Boundary) =>
     Effect.all({ text: readText(db, sessionID, boundary), state: InstructionState.row(db, sessionID) }),
-  (sessionID) => ({ tables: HISTORY_TABLES, sessionID }),
 )
 
 /** {@link readText} with the chat's instruction state; a chat at work reads only what changed since its last step. */

@@ -6,6 +6,7 @@ import net from "node:net"
 import path from "node:path"
 import { OomRank } from "@opencode/util/oom-rank"
 import { RunnerAdmission } from "./admission.js"
+import { RunnerGuard } from "./guard.js"
 import { RunnerLimits } from "./limits.js"
 import { RunnerLock } from "./lock.js"
 import { RunnerMemory } from "./memory.js"
@@ -33,6 +34,8 @@ export type Options = {
   readonly log?: (line: string) => void
   /** How long an admission service gets to answer (`RunnerAdmission.TIMEOUTS` by default). */
   readonly admission?: Partial<RunnerAdmission.Timeouts>
+  /** Whether signals that would end every chat's work are refused to its commands (`RunnerGuard`): one is told so. */
+  readonly guarded?: boolean
   /** Where the kernel's count of processes ended for memory is read (`RunnerMemory`). */
   readonly memory?: Partial<RunnerMemory.Where>
 }
@@ -45,6 +48,9 @@ export type Runner = {
   /** Stops every command (SIGTERM, then SIGKILL) and exits once they have ended. */
   readonly shutdown: () => Promise<void>
 }
+
+/** Where the runner reports by default. */
+export const log = (line: string) => void process.stderr.write(`${new Date().toISOString()} ${line}\n`)
 
 export class LockedError extends Error {
   constructor(readonly directory: string) {
@@ -82,6 +88,8 @@ type Entry = {
   stopped?: number
   /** The kernel's count of processes ended for memory as it began to run. */
   memory?: RunnerMemory.Before
+  /** One of its signals may have been refused, as it printed (`RunnerGuard`). */
+  refused?: boolean
   /** Whether what it printed so far ends a line. */
   line: boolean
   removed: boolean
@@ -118,7 +126,7 @@ type Watch = {
 export async function serve(options: Options): Promise<Runner> {
   const directory = options.directory
   const killAfter = options.killAfter ?? RunnerProtocol.KILL_AFTER
-  const report = options.log ?? ((line: string) => void process.stderr.write(`${new Date().toISOString()} ${line}\n`))
+  const report = options.log ?? log
   // Something that failed for one command, reported instead of taking the runner and every other command down.
   const guarded = (what: string, action: () => void) => {
     try {
@@ -288,6 +296,7 @@ export async function serve(options: Options): Promise<Runner> {
     const append = (chunk: Uint8Array) => {
       if (entry.ended) return
       if (chunk.length > 0) entry.line = chunk[chunk.length - 1] === 10
+      if (options.guarded && !entry.refused) entry.refused = RunnerGuard.refused(chunk)
       // A full disk loses output, not the runner.
       try {
         output.append(chunk)
@@ -377,6 +386,7 @@ export async function serve(options: Options): Promise<Runner> {
       const killed = entry.reason ?? entry.stopped
       const note = killed === undefined ? RunnerMemory.note(entry.memory, status) : undefined
       if (note) append(Buffer.from(`${entry.line ? "" : "\n"}${note}\n`))
+      if (entry.refused) append(Buffer.from(`${entry.line ? "" : "\n"}${RunnerGuard.NOTE}\n`))
       if (admitted) admitted.end(status)
       closeGate()
       end(entry, status)

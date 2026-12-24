@@ -11,7 +11,7 @@ import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version
 import { AppProcess } from "@opencode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
 import path from "node:path"
-import { Effect, Option, Redacted, Schema } from "effect"
+import { Effect, FileSystem, Option, Redacted, Schema } from "effect"
 import { PersistentPty } from "@opencode/schema/persistent-pty"
 import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -148,6 +148,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const instanceID = randomUUID()
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
+      const files = yield* Effect.context<FileSystem.FileSystem | EffectFlock.Service>()
       const launch = start(
         {
           app: {
@@ -227,7 +228,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                   waits: Effect.map(status, (now) => now.waiting.some((work) => work.name === "reply")),
                   log: (message) =>
                     ReleaseSwitch.append(path.join(global.log, "upgrade.log"), `${OPENCODE_VERSION}: ${message}`),
-                }),
+                }).pipe(Effect.provide(files)),
             },
         transform,
         () => remote.urls,

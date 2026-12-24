@@ -43,7 +43,7 @@ export interface Lifecycle<E = never, R = never> {
     shutdown: Effect.Effect<void>,
   ) => Effect.Effect<Effect.Effect<void>, E, R>
   /** openforge: runs beside the service once it is open, never while it is paused, and ends with it. */
-  readonly beside?: (status: SessionContinuity.Interface["status"]) => Effect.Effect<void, never, R>
+  readonly beside?: (status: SessionContinuity.Interface["status"]) => Effect.Effect<void>
 }
 
 type App = Effect.Effect<

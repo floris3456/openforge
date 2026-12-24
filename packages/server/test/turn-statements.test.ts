@@ -38,15 +38,16 @@ afterAll(() => {
 // On the store thread a step answers its repeated reads once, while nothing they read from was written since
 // (`StepReads`, the lead's ruling of 20 Dec 2026 that replaced the "exact reads only" of 18 Dec): a write clears it at
 // once, and nothing carries from one step to the next.
-const TURN_STATEMENTS = 113
+const TURN_STATEMENTS = 102
 // On CLIProxyPacer's route, whose steps read more: a statement added there alone passed unnoticed in 0.0.161 (task
 // 7vj4w2mryg37). When this fails, a change added a statement to every turn on that route: take what it reads from what
 // the step has loaded already, or join it to a read the step makes. Raise the number only when neither works, with the
 // reason here, once the load check's cpp mode passes against the release before.
 // 114 until upstream's v2.6.7: a prompt now also rings its chat's doorbell (`SessionDoorbell`), one update in the
 // prompt's own transaction, so that a crash before the turn starts still wakes the chat. The nine other statements that
-// came with it are gone.
-const PACER_TURN_STATEMENTS = 115
+// came with it are gone. 115 until a turn's end stopped reading the whole history to see that no summary is due (task
+// hwhy5dzpn3xr).
+const PACER_TURN_STATEMENTS = 105
 // On the store thread (a store file), the statements sent to it, each one hop and back: a transaction's BEGIN goes with
 // its first statement, and a step's repeated reads go once, so it takes fewer than TURN_STATEMENTS.
 // Once a chat's turns are alike: what they read goes along with their events, from the third one on (`ReadAhead`), and
@@ -55,7 +56,7 @@ const PACER_TURN_STATEMENTS = 115
 // first token with the text's start, the text's end with the reply's, the step's end, the turn's end. Never raise it.
 const TURN_ROUND_TRIPS = 10
 // A turn that calls a tool and then answers: two steps.
-const TOOL_TURN_ROUND_TRIPS = 88
+const TOOL_TURN_ROUND_TRIPS = 16
 
 /** A model that streams a few words and stops, as an OpenAI-compatible server does. */
 const fakeModel = Effect.acquireRelease(

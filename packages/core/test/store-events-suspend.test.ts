@@ -108,26 +108,28 @@ it.live("an event declined because its transaction waits touches the store no mo
       }),
     )
     const inboxID = SessionMessage.ID.create()
-    const answer = events.run({
-      type: Event.versionedType(SessionEvent.InboxEnqueued.type, SessionEvent.InboxEnqueued.durable!.version),
-      id: Event.ID.create(),
-      created: Date.now(),
-      data: Schema.encodeUnknownSync(SessionEvent.InboxEnqueued.data)({
-        sessionID,
-        inboxID,
-        item: {
-          type: "user",
-          payload: {
-            text: "Look",
-            files: [{ data: png, mime: "image/png", source: { type: "inline" }, name: "a.png" }],
+    const answer = events.run([
+      {
+        type: Event.versionedType(SessionEvent.InboxEnqueued.type, SessionEvent.InboxEnqueued.durable!.version),
+        id: Event.ID.create(),
+        created: Date.now(),
+        data: Schema.encodeUnknownSync(SessionEvent.InboxEnqueued.data)({
+          sessionID,
+          inboxID,
+          item: {
+            type: "user",
+            payload: {
+              text: "Look",
+              files: [{ data: png, mime: "image/png", source: { type: "inline" }, name: "a.png" }],
+            },
+            delivery: "queue",
           },
-          delivery: "queue",
-        },
-      }),
-      aggregateID: sessionID,
-      persist: true,
-      projectors: yield* projectorsOf(SessionEvent.InboxEnqueued),
-    })
+        }),
+        aggregateID: sessionID,
+        persist: true,
+        projectors: yield* projectorsOf(SessionEvent.InboxEnqueued),
+      },
+    ])
     state.declined = true
     // Declined: nothing of it committed, and the main thread runs it.
     expect(answer).toEqual([[], false])

@@ -445,7 +445,7 @@ it.live("events published together go in one round trip, and are stored all or n
       const before = yield* sequence(db)
       const together = yield* sentDuring(db, pair())
       expect({ events: together.events, statements: together.statements }).toEqual({ events: 1, statements: 0 })
-      expect(together.value.map((event) => event.durable.seq)).toEqual([before! + 1, before! + 2])
+      expect(together.value.map((event) => Number(event.durable.seq))).toEqual([before! + 1, before! + 2])
       expect(yield* sequence(db)).toBe(before! + 2)
       expect((yield* titleOf(db, sessionID))?.title).toBe("together")
       expect(heard).toEqual(["session.renamed", "session.execution.started"])
@@ -489,7 +489,7 @@ it.live("an event reaches only the subscribers of its chat's folder", () =>
       ])
       yield* waitUntil(Effect.sync(() => here.length === 3))
       expect(elsewhere).toEqual([])
-    }),
+    }).pipe(Effect.scoped),
   ),
 )
 
@@ -504,7 +504,7 @@ it.live("what reacts to a turn's event finds its reads with the event, also afte
         Stream.runForEach((event) =>
           StepReads.beside(
             event.id,
-            titleOf(db, event.data.sessionID).pipe(Effect.map((row) => void reads.push(row?.title))),
+            titleOf(db, event.data.sessionID).pipe(Effect.map((row) => void reads.push(row?.title ?? undefined))),
           ),
         ),
         Effect.forkScoped({ startImmediately: true }),
@@ -531,7 +531,7 @@ it.live("what reacts to a turn's event finds its reads with the event, also afte
         }),
       )
       expect(alone.statements).toBe(1)
-    }),
+    }).pipe(Effect.scoped),
   ),
 )
 
@@ -554,8 +554,8 @@ it.live("what an event's answer told is stored, though the service is killed rig
     // The last one told may be followed by one that was stored and not told.
     expect(stored.seq).toBeGreaterThanOrEqual(seqs.at(-1)!)
     expect(stored.seq).toBeLessThanOrEqual(seqs.at(-1)! + 2)
-    // Those published together are both there or neither: an odd number would be half a pair.
-    expect(seqs.every((seq) => seq % 2 === 1)).toBe(true)
-    expect(stored.seq % 2).toBe(1)
+    // Those published together are both there or neither: a number between two told would be half a pair.
+    expect(seqs.every((seq, index) => seq === seqs[0]! + index * 2)).toBe(true)
+    expect((stored.seq - seqs[0]!) % 2).toBe(0)
   }).pipe(Effect.scoped),
 )

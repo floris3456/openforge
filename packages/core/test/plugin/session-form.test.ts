@@ -66,8 +66,11 @@ it.live("Effect plugins can create, list, get, reply to, and cancel session form
     expect(yield* context.session.form.get({ sessionID: session.id, formID: created.id })).toMatchObject({
       state: { status: "cancelled", message: "Not needed" },
     })
+    // openforge: a client that sends the dismissal it already gave gets the same success, and it stays as it was.
+    yield* context.session.form.cancel({ sessionID: session.id, formID: created.id })
+    expect(yield* forms.state(created.id)).toEqual({ status: "cancelled", message: "Not needed" })
     expect(
-      yield* context.session.form.cancel({ sessionID: session.id, formID: created.id }).pipe(Effect.flip),
+      yield* context.session.form.cancel({ sessionID: session.id, formID: asked }).pipe(Effect.flip),
     ).toBeInstanceOf(Form.AlreadySettledError)
     expect(yield* context.session.form.list({ sessionID: session.id })).toEqual([])
 

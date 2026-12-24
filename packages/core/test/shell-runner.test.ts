@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, spyOn } from "bun:test"
 import fs from "fs"
 import net from "net"
 import path from "path"
@@ -595,15 +595,13 @@ describe("Shell run from the service", () => {
       yield* Effect.gen(function* () {
         const shell = yield* Shell.Service
         const outputs = path.join(host.tmp, "data", Shell.DIRECTORY)
-        const folder = path.join(outputs, Project.ID.global)
-        fs.chmodSync(folder, 0o500)
+        // The folder itself is made writable again before each command, so it's this one's file that can't be made.
+        const id = ShellSchema.ID.ascending()
+        fs.symlinkSync(path.join(host.tmp, "missing", "out"), path.join(outputs, Project.ID.global, `${id}.out`))
+        const named = spyOn(ShellSchema.ID, "ascending").mockReturnValueOnce(id)
         const error = yield* shell
           .create({ shell: "/bin/sh", command: `: > ${ran}`, timeout: 0 })
-          .pipe(
-            Effect.flip,
-            Effect.timeout("10 seconds"),
-            Effect.ensuring(Effect.sync(() => fs.chmodSync(folder, 0o700))),
-          )
+          .pipe(Effect.flip, Effect.timeout("10 seconds"), Effect.ensuring(Effect.sync(() => named.mockRestore())))
         expect(error).toBeInstanceOf(AppProcess.AppProcessError)
         expect(fs.existsSync(ran)).toBe(false)
         expect(yield* shell.list()).toEqual([])

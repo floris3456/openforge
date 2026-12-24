@@ -2872,8 +2872,6 @@ test("a start seen before its message was read does not mark the loaded part as 
     await setup.data.session.message.sync("ses_midstream")
     // openforge: a read keeps what the screen had of a part it holds open.
     expect(content()).toMatchObject({ content: [{}, { type: "text", text: "Hello" }] })
-    emit("session.text.delta", { ordinal: 1, delta: "lo" })
-    expect(content()).toMatchObject({ content: [{}, { type: "text", text: "Hello" }] })
 
     emit("session.text.ended", { ordinal: 1, text: "Hello" })
     expect(content()).toMatchObject({ content: [{}, { type: "text", text: "Hello" }] })

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { DateTime, Effect, Layer } from "effect"
+import { DateTime, Effect, Layer, Schema } from "effect"
+import { Document, Info } from "@opencode/schema/config"
 import { Agent } from "@opencode/core/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -66,7 +67,13 @@ const readToolNode = makeLocationNode({
 })
 
 const permission = permissionLayer({ assert: () => Effect.void })
-const config = Config.testLayer()
+// openforge: the install opens this computer to a chat whose folder is on a machine, or no `local:` path is read there.
+const config = Config.testLayer([
+  new Document({
+    type: "document",
+    info: Schema.decodeUnknownSync(Info)({ machines: { server_access: true } }),
+  }),
+])
 const imageLayer = AppNodeBuilder.build(Image.node, [Config.node.replace(config)])
 
 const testLayer = AppNodeBuilder.build(

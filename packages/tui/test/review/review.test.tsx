@@ -185,6 +185,38 @@ async function opened(input: Parameters<typeof screen>[0] = {}) {
 }
 
 describe("the review screen", () => {
+  // 0.0.167 ended there with "undefined is not an object (evaluating 'tile().item.file.width')".
+  test("a decision or a text can take the place of a picture among the small ones, on every step there and back", async () => {
+    const picture = { mime: "image/png", width: 1920, height: 1080 }
+    for (const order of ["picture picture text decision text text", "picture picture text text text decision"]) {
+      const made = await screen({ width: 127, height: 48 })
+      await using setup = made.setup
+      const { review: server } = made.fake
+      const text = (n: number) => {
+        const sha256 = String(n).repeat(64)
+        server.files[sha256] = new TextEncoder().encode("a line\n".repeat(60)) as Uint8Array<ArrayBuffer>
+        return { sha256, mime: "text/markdown", lines: 60 }
+      }
+      const [round] = review().rounds
+      const items = order.split(" ").map((kind, at) => {
+        if (kind === "decision") return { ...round!.items[1]!, n: at + 1 }
+        if (kind === "text") return { n: at + 1, kind, name: `text-${at + 1}.md`, file: text(at + 1) }
+        const [file, compare] = ["a", "b"].map((letter) => ({ ...picture, sha256: letter.repeat(64) }))
+        return { ...round!.items[0]!, n: at + 1, name: `view-${at + 1}.png`, file: file!, compare: compare! }
+      }) as PacerReview["rounds"][number]["items"]
+      server.reviews[TASK] = review({ rounds: [{ ...round!, items, notes: [] }] })
+      // Opened from the list and with every file there, as he does: only then did it end, and then each time.
+      await setup.frame((frame) => frame.includes("Review 2 waiting"))
+      openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+      await setup.frame((frame) => frame.includes("item 1 · 1 of 6"))
+      await setup.settle()
+      for (const [step, n] of [2, 3, 4, 5, 6, 5, 4, 3, 2, 1].entries()) {
+        setup.app.mockInput.pressArrow(step < 5 ? "right" : "left")
+        expect(await setup.frame((frame) => frame.includes(`item ${n} · ${n} of 6`))).toContain("Comment on")
+      }
+    }
+  })
+
   test("at 127 × 48 the dashboard's parts all show: header, panel, count, strip, comment and keys", async () => {
     const { setup } = await opened()
     await using _ = setup

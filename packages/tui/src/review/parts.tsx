@@ -4,7 +4,7 @@ import { createMemo, For, Index, Match, Show, Switch } from "solid-js"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { linesFrom, type Bar } from "./layout"
-import { viewOf } from "./marks"
+import { viewOf, type Size } from "./marks"
 import { MarkedPicture } from "./picture"
 import { wrap } from "./words"
 
@@ -287,7 +287,6 @@ export function Strip(props: {
   readonly onItem: (at: number) => void
 }) {
   const theme = useTheme().surface("dialog")
-  const terminal = useImageTerminal()
   const inner = (at: number) => ({ columns: props.bar.tiles.widths[at]! - 2, rows: props.bar.tiles.height - 2 })
   const lines = createMemo(() => {
     const from = linesFrom(props.bar.tiles, props.index)
@@ -323,21 +322,10 @@ export function Strip(props: {
                       </text>
                     }
                   >
-                    <MarkedPicture
-                      bytes={tile().thumb as Uint8Array}
-                      picture={{ width: tile().item.file!.width!, height: tile().item.file!.height! }}
+                    <SmallPicture
+                      tile={tile()}
                       columns={inner(tile().at).columns}
                       rows={inner(tile().at).rows}
-                      view={viewOf(
-                        { width: tile().item.file!.width!, height: tile().item.file!.height! },
-                        {
-                          width: inner(tile().at).columns * terminal.cell().width,
-                          height: inner(tile().at).rows * terminal.cell().height,
-                        },
-                        1,
-                        { x: 0.5, y: 0.5 },
-                      )}
-                      strokes={NONE}
                       clock={props.clock}
                     />
                   </Show>
@@ -348,6 +336,44 @@ export function Strip(props: {
         )}
       </Index>
     </box>
+  )
+}
+
+/** A picture in its place of the strip. A step can put a decision there, which has no file, and the picture may be drawn
+ *  once more before it goes: so it keeps the size and bytes it had last. Read off the decision, they ended the program. */
+function SmallPicture(props: {
+  readonly tile: Tile
+  readonly columns: number
+  readonly rows: number
+  readonly clock: Clock
+}) {
+  const terminal = useImageTerminal()
+  const size = createMemo<Size>(
+    (was) => {
+      const { width, height } = props.tile.item.file ?? {}
+      return width && height ? { width, height } : was
+    },
+    { width: 1, height: 1 },
+  )
+  const bytes = createMemo<Uint8Array>(
+    (was) => (props.tile.thumb instanceof Uint8Array ? props.tile.thumb : was),
+    new Uint8Array(),
+  )
+  return (
+    <MarkedPicture
+      bytes={bytes()}
+      picture={size()}
+      columns={props.columns}
+      rows={props.rows}
+      view={viewOf(
+        size(),
+        { width: props.columns * terminal.cell().width, height: props.rows * terminal.cell().height },
+        1,
+        { x: 0.5, y: 0.5 },
+      )}
+      strokes={NONE}
+      clock={props.clock}
+    />
   )
 }
 
@@ -462,4 +488,3 @@ export function ago(at: number, now: number) {
   if (hours < 48) return `${hours} h ago`
   return `${Math.round(hours / 24)} days ago`
 }
-

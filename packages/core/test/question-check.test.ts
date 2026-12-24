@@ -334,15 +334,14 @@ const ANSWERED = `"${question.questions[0]!.question}"="Land"`
 
 /** The question's calls in the chat's messages, oldest first. */
 const calls = (generation: Generation, sessionID: Session.ID) =>
-  generation.sessions
-    .messages({ sessionID })
-    .pipe(
-      Effect.map((messages) =>
-        messages
-          .flatMap((message) => (message.type === "assistant" ? message.content : []))
-          .flatMap((part) => (part.type === "tool" && part.name === "question" ? [part.state] : [])),
-      ),
-    )
+  generation.sessions.messages({ sessionID }).pipe(
+    Effect.map((messages) =>
+      messages
+        .toReversed()
+        .flatMap((message) => (message.type === "assistant" ? message.content : []))
+        .flatMap((part) => (part.type === "tool" && part.name === "question" ? [part.state] : [])),
+    ),
+  )
 const asked = (count: number) =>
   eventually(
     Effect.sync(() => cpp.asked.length),

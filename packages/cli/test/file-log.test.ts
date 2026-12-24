@@ -149,6 +149,8 @@ describe("the file log", () => {
   test.skipIf(!Sandbox.available().ok)(
     "a chat's `openforge cpp` works in the agents' sandbox, which may not write openforge's folders",
     async () => {
+      // openforge's folders are there, as its service has made them before any chat's command runs.
+      expect(await cli(["cpp", "projects"])).toMatchObject({ exitCode: 0 })
       const policy = Landlock.encode({
         write: [...["chat", "tmp", "cache"].map((folder) => path.join(root, folder)), transpilerCache, "/dev"],
         denyRead: [],

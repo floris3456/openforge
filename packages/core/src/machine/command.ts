@@ -126,6 +126,8 @@ export interface Owner {
   /** The link is up: `listed` is what its hello says of the process, `restarted` whether the worker is a new one. */
   readonly connected: (listed: Machine.Hello["processes"][number] | undefined, restarted: boolean) => void
   readonly receive: (message: Exclude<Machine.FromWorker, Machine.Hello>) => void
+  /** The machine was removed: no link comes back for the process. */
+  readonly removed: () => void
 }
 
 export interface Interface {
@@ -134,8 +136,14 @@ export interface Interface {
   /** Makes `id` a machine reached by `argv`, kept across restarts. */
   readonly set: (id: Environment.ID, argv: ReadonlyArray<string>) => Effect.Effect<void>
   readonly get: (id: Environment.ID) => ReadonlyArray<string> | undefined
-  /** Forgets the command and ends its link. */
+  /** Forgets the command, ends its link and tells the owners of its processes, then has all of `onForget` run. */
   readonly remove: (id: Environment.ID) => Effect.Effect<void>
+  /**
+   * Has `forget` run, until the scope closes, whenever what was learnt under a machine's name holds no more: the machine
+   * was removed, or its command reaches another home than before. Whoever keeps something by that name lets it go here,
+   * so a machine added again under the name starts anew. They run in the order they came.
+   */
+  readonly onForget: (forget: (id: Environment.ID) => Effect.Effect<void>) => Effect.Effect<void, never, Scope.Scope>
   /**
    * The machine's environment when it is reached by a command, undefined otherwise. Its calls start the link when it
    * is not up and wait for it for up to `wait`; one that only reads is sent again after a link lost under it.
@@ -299,6 +307,8 @@ interface Entry {
   lost?: number
   environment?: Environment.Interface
   instance?: Machine.Instance
+  /** The home folder there, as its last link said. */
+  home?: string
   readonly pending: Map<number, Deferred.Deferred<MachineExtension.Reply, Failed>>
   readonly adoptions: Map<number, Deferred.Deferred<ReadonlyArray<Listed>>>
   readonly owned: Map<Machine.ProcessID, Owner>
@@ -352,6 +362,9 @@ const layer = (options: Options) =>
       }
       const reads = Duration.toMillis(Duration.fromInputUnsafe(options.reads ?? LOOK_READS))
       const entries = new Map<Environment.ID, Entry>()
+      const forgets = new Set<(id: Environment.ID) => Effect.Effect<void>>()
+      const forget = (id: Environment.ID) =>
+        Effect.suspend(() => Effect.forEach([...forgets], (run) => run(id), { discard: true }))
       let req = 0
       let pings = 0
 
@@ -533,6 +546,9 @@ const layer = (options: Options) =>
             const hello = parsed.hello
             const restarted = current.instance !== undefined && current.instance !== hello.instance
             current.instance = hello.instance
+            // Beside the link: what lets go may still call the machine, which waits for this link.
+            if (current.home !== undefined && current.home !== hello.home) yield* forget(id).pipe(Effect.forkIn(scope))
+            current.home = hello.home
             const send = (message: MachineExtension.ToWorkerAny) =>
               Effect.runSync(
                 MachineExtension.homeCodec.encode(message).pipe(
@@ -989,7 +1005,13 @@ const layer = (options: Options) =>
           entries.set(
             id,
             previous
-              ? { ...entry(argv), owned: previous.owned, sockets: previous.sockets, watches: previous.watches }
+              ? {
+                  ...entry(argv),
+                  owned: previous.owned,
+                  sockets: previous.sockets,
+                  watches: previous.watches,
+                  home: previous.home,
+                }
               : entry(argv),
           )
         }),
@@ -999,7 +1021,14 @@ const layer = (options: Options) =>
           const previous = entries.get(id)
           entries.delete(id)
           if (previous?.supervisor) yield* Fiber.interrupt(previous.supervisor)
+          for (const owner of previous ? [...previous.owned.values()] : []) owner.removed()
+          yield* forget(id)
         }),
+        onForget: (run) =>
+          Effect.acquireRelease(
+            Effect.sync(() => forgets.add(run)),
+            () => Effect.sync(() => forgets.delete(run)),
+          ).pipe(Effect.asVoid),
         environment: Effect.fn("MachineCommand.environment")(function* (id) {
           const current = entries.get(id)
           if (!current) return undefined

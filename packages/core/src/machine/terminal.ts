@@ -64,6 +64,7 @@ const layer = Layer.effect(
             Deferred.doneUnsafe(started, Exit.succeed(listed.pid))
             commands.send(machine, { type: "attach", id, from: state.received })
           },
+          removed: () => end({ exitCode: 1, signal: "SIGHUP" }),
           receive: (message) => {
             if (message.type === "started") return void Deferred.doneUnsafe(started, Exit.succeed(message.pid))
             if (message.type === "failed") {

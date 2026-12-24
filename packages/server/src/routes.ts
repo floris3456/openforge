@@ -29,6 +29,7 @@ import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { MachineCommand } from "@opencode/core/machine/command"
+import { MachineLocations } from "@opencode/core/machine/locations"
 import { MachinePersistentPty } from "@opencode/core/machine/persistent-pty"
 import { MachineShell } from "@opencode/core/machine/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
@@ -142,6 +143,8 @@ const applicationServiceNodes = [
   Machines.node,
   // openforge: machines reached by a command, and their links.
   MachineCommand.node,
+  // openforge: a removed machine's folders are closed, so one added again under its name opens them anew.
+  MachineLocations.node,
   MachineShell.node,
   // The home's key, which the link's handshake signs with.
   Identity.node,

@@ -43,7 +43,10 @@ const TURN_STATEMENTS = 113
 // 7vj4w2mryg37). When this fails, a change added a statement to every turn on that route: take what it reads from what
 // the step has loaded already, or join it to a read the step makes. Raise the number only when neither works, with the
 // reason here, once the load check's cpp mode passes against the release before.
-const PACER_TURN_STATEMENTS = 114
+// 114 until upstream's v2.6.7: a prompt now also rings its chat's doorbell (`SessionDoorbell`), one update in the
+// prompt's own transaction, so that a crash before the turn starts still wakes the chat. The nine other statements that
+// came with it are gone.
+const PACER_TURN_STATEMENTS = 115
 // On the store thread (a store file), the statements sent to it, each one hop and back: a transaction's BEGIN goes with
 // its first statement, and a step's repeated reads go once, so it takes fewer than TURN_STATEMENTS.
 const TURN_ROUND_TRIPS = 53

@@ -104,6 +104,10 @@ const CHUNK = 4096
  * The sequences that put an image in the terminal under `id`, without showing it, and its virtual placement of
  * `columns` × `rows` cells, which the image is fitted to with its aspect ratio kept. Every one is quiet (`q=2`), so no
  * answer comes back through tmux into the TUI's input. Sending an id again replaces its image and placements.
+ *
+ * The first one ends a transfer that was left open, as by a TUI that was closed or restarted while it sent an image: a
+ * terminal takes whatever comes next as the rest of that one, so this image would be lost. With none open it does
+ * nothing.
  */
 export function transmit(id: number, pixels: Pixels, columns: number, rows: number) {
   const data = Buffer.from(pixels.deflated).toString("base64")
@@ -111,6 +115,7 @@ export function transmit(id: number, pixels: Pixels, columns: number, rows: numb
     data.slice(index * CHUNK, (index + 1) * CHUNK),
   )
   return [
+    END,
     ...chunks.map((chunk, index) => {
       const more = index < chunks.length - 1 ? 1 : 0
       const keys =
@@ -120,6 +125,9 @@ export function transmit(id: number, pixels: Pixels, columns: number, rows: numb
     apc(`a=p,U=1,q=2,i=${id},c=${columns},r=${rows}`),
   ]
 }
+
+/** The last piece of a transfer, empty. */
+const END = apc("q=2,m=0;")
 
 /** Removes the image `id` and its placements, and frees its data. */
 export function remove(id: number) {

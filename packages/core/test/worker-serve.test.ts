@@ -10,6 +10,7 @@ import { createStdioFrameDecoder, encodeStdioFrame } from "../src/machine/worker
 import { type Hello, ProcessID } from "../src/machine/wire"
 import { WorkerPaths } from "../src/machine/worker/paths"
 import { WorkerServe } from "../src/machine/worker/serve"
+import type { CommandPath } from "../src/shell/command-path"
 import { Cause, Effect, Exit, Queue, Result, Scope, Stream } from "effect"
 import { Environment } from "../src/environment/index"
 import { Machine } from "../src/machine/index"
@@ -334,6 +335,7 @@ describe("worker", () => {
           project: "proj-a",
           lock: "auto",
           place: "later",
+          say: true,
         },
       },
       { op: "place", job: 1, pid: started.pid },
@@ -347,6 +349,37 @@ describe("worker", () => {
     expect(await wire.until(is("exit", (message) => message.id === refused))).toMatchObject({ code: 73 })
     expect(text(wire.messages, refused)).toBe("[refused by admission (exit 73): no room]\n")
     expect(await fs.exists(marker)).toBe(false)
+  })
+
+  // The workspace's spec `docs/specs/command-path.md`.
+  test("x-path puts a project's folder first for one process, where it is on this machine", async () => {
+    await using tmp = await tmpdir()
+    const tool = path.join(tmp.path, "project", "bin", "own-tool")
+    await fs.mkdir(path.dirname(tool), { recursive: true })
+    await fs.writeFile(tool, "#!/bin/sh\necho own\n", { mode: 0o755 })
+    const tools = path.join(tmp.path, "process-tools")
+    const worker = WorkerServe.make({ tools })
+    const wire = link()
+    const served = worker.connect(wire.end)
+    const run = async (named?: CommandPath.Asked) => {
+      const process = id()
+      if (named) served.receive({ type: "x-path", id: process, ...named })
+      const argv = ["sh", "-c", "command -v own-tool || echo none; echo $PATH"]
+      served.receive({ type: "start", id: process, argv, cwd: tmp.path, env: {}, stdin: false })
+      await wire.until(is("exit", (message) => message.id === process))
+      const [found, search] = text(wire.messages, process).split("\n")
+      return { found, first: search!.split(":").filter((folder) => folder !== tools)[0] }
+    }
+    const base = path.join(tmp.path, "project")
+    expect(await run({ base, within: "", folders: ["gone", "bin"] })).toEqual({
+      found: tool,
+      first: path.dirname(tool),
+    })
+    // Only for the process it names, and only where the folder is.
+    expect((await run()).found).toBe("none")
+    expect((await run({ base: path.join(tmp.path, "elsewhere"), within: "", folders: ["bin"] })).found).toBe("none")
+    expect((await run({ within: "", folders: ["bin"] })).found).toBe("none")
+    await worker.stop()
   })
 
   test("runs a process at once when the admission service is absent, warning once", async () => {

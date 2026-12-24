@@ -147,6 +147,10 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     description:
       "What the shell commands of agents, and everything those start, may take of this computer, so that openforge and other programs keep room beside them (default: no limits). Commands on other machines have none.",
   }),
+  command_path: Schema.String.pipe(Schema.Array, optional).annotate({
+    description:
+      "Folders of the project, relative to the folder this config is for, that come first on the PATH of the shell commands its agents run. A worktree of the project uses its own copy. Your own terminals and ! commands don't get them.",
+  }),
   freeze_prompt: Schema.Boolean.pipe(optional).annotate({
     description:
       "Keep a session's system prompt and tool definitions unchanged until it is compacted; on a model that doesn't tie its reasoning to them, until its cache goes cold (default: true). For sessions on CLIProxyPacer, its own setting decides.",

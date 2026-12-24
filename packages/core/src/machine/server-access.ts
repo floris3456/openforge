@@ -85,7 +85,7 @@ export const within = (folder: string, file: string) => {
  * keys, sent where the project says), remote MCP servers (its network and stored sign-ins), git references (cloned here
  * with its ssh keys) and a worktree folder (made on this computer's disk). Local MCP servers, formatters and local
  * references stay: they run, or are read, on the machine. At a home that stands for a folder on a machine the files are
- * on this computer, so its local MCP servers go too, and its shell, formatter and language server settings.
+ * on this computer, so its local MCP servers go too, and its shell, formatter, language server and command path settings.
  */
 export interface Skipped {
   readonly plugins: string[]
@@ -116,7 +116,9 @@ export const confine = (info: Info, into: Skipped, here = false): Info => {
     typeof entry === "string" ? !/^[./~]/.test(entry) : "repository" in entry
   into.references.push(...references.flatMap(([name, entry]) => (git(entry) ? [name] : [])))
   if (info.worktree) into.settings.push("worktree")
-  const local = here ? (["shell", "formatter", "lsp"] as const).filter((key) => info[key] !== undefined) : []
+  const local = here
+    ? (["shell", "formatter", "lsp", "command_path"] as const).filter((key) => info[key] !== undefined)
+    : []
   into.settings.push(...local)
   return new Info({
     ...info,

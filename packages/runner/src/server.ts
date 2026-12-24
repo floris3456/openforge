@@ -5,6 +5,7 @@ import fs from "node:fs"
 import net from "node:net"
 import path from "node:path"
 import { OomRank } from "@opencode/util/oom-rank"
+import { ProcessSession } from "@opencode/util/process-session"
 import { RunnerAdmission } from "./admission.js"
 import { RunnerLimits } from "./limits.js"
 import { RunnerLock } from "./lock.js"
@@ -24,7 +25,7 @@ export type Options = {
    * commands' deadlines, a timer by default. A test passes its own to say when a wait has passed.
    */
   readonly schedule?: (passed: () => void, ms: number) => () => void
-  /** How long a group gets between SIGTERM and SIGKILL. */
+  /** How long a command gets between SIGTERM and SIGKILL. */
   readonly killAfter?: number
   /** How long to wait for the folder's lock, which an exiting runner still holds for a moment. */
   readonly wait?: number
@@ -73,6 +74,8 @@ type Entry = {
   readonly output: string
   readonly meta: RunnerProtocol.Start["meta"]
   readonly pid: number
+  /** All it started, but what took a session of its own. */
+  readonly session: ProcessSession.Held
   readonly started: number
   readonly writer: RunnerOutput.Writer
   readonly watches: Set<Watch>
@@ -91,7 +94,8 @@ type Entry = {
   lost: boolean
   exit?: RunnerProtocol.Exit
   cancelDeadline?: () => void
-  killTimer?: ReturnType<typeof setTimeout>
+  /** Ends at once what a SIGTERM left, instead of after `killAfter`. */
+  killNow?: () => void
 }
 
 type Connection = {
@@ -113,7 +117,7 @@ type Watch = {
 
 /**
  * Runs the tool runner in this process: it owns the folder's lock, listens on its socket and runs the commands its
- * clients start, each in its own process group. It exits once nothing has run for its grace period.
+ * clients start, each in a session of its own. It exits once nothing has run for its grace period.
  */
 export async function serve(options: Options): Promise<Runner> {
   const directory = options.directory
@@ -274,6 +278,7 @@ export async function serve(options: Options): Promise<Runner> {
       output: input.output,
       meta: input.meta,
       pid: child.pid,
+      session: ProcessSession.hold(child.pid),
       started: Date.now(),
       writer: output,
       watches: new Set(),
@@ -352,9 +357,10 @@ export async function serve(options: Options): Promise<Runner> {
     let drain: ReturnType<typeof setTimeout> | undefined
     void child.exited.then(() => {
       entry.cancelDeadline?.()
-      // A leader killed from outside (`kill <pid>`, the PID the shell tool reports) takes its group with it: the rest
-      // of a pipeline would otherwise run on, orphaned, with nothing left to stop it. A group the runner signalled
-      // itself has had its signal.
+      ProcessSession.ended(entry.session)
+      // A leader killed from outside (`kill <pid>`, the PID the shell tool reports) takes all it started with it: the
+      // rest of a pipeline would otherwise run on, orphaned, with nothing left to stop it. A command the runner
+      // signalled itself has had its signal.
       if (child.signalCode !== null && entry.reason === undefined) spread(entry, child.signalCode)
       // Pipes still held by the group's other processes are closed after a moment, so the command still ends.
       drain = setTimeout(
@@ -405,23 +411,13 @@ export async function serve(options: Options): Promise<Runner> {
     spread(entry, name)
   }
 
-  // Signals the whole group; a SIGTERM is followed by a SIGKILL for whatever still runs after `killAfter`.
+  // Signals all the command started (`ProcessSession`); a SIGTERM is followed by a SIGKILL for whatever still runs
+  // after `killAfter`, which doesn't depend on the leader still running.
   function spread(entry: Entry, name: string | number) {
-    kill(entry, name)
-    if (name !== "SIGTERM" || entry.killTimer) return
-    // The group may outlive its leader, so the escalation does not depend on the leader still running.
-    entry.killTimer = setTimeout(() => kill(entry, "SIGKILL"), killAfter)
-    entry.killTimer.unref()
-  }
-
-  // A group that is gone already has nothing left to signal.
-  function kill(entry: Entry, signal: string | number) {
-    try {
-      process.kill(-entry.pid, signal)
-    } catch (cause) {
-      if (!(cause instanceof Error && "code" in cause && cause.code === "ESRCH"))
-        report(`cannot send ${signal} to ${entry.id}: ${RunnerProtocol.messageOf(cause)}`)
-    }
+    const failed = (cause: unknown) => report(`cannot send ${name} to ${entry.id}: ${RunnerProtocol.messageOf(cause)}`)
+    if (name === "SIGTERM" && !entry.killNow)
+      return void (entry.killNow = ProcessSession.end(entry.session, killAfter, failed))
+    ProcessSession.signal(entry.session, name, failed)
   }
 
   function end(entry: Entry, status: { code: number | null; signal: string | null }) {
@@ -586,6 +582,8 @@ export async function serve(options: Options): Promise<Runner> {
   function finish() {
     if (finished) return
     finished = true
+    // One that was told to exit can't come back for what ignored its SIGTERM.
+    if (stopping) entries.forEach((entry) => entry.killNow?.())
     entries.forEach((entry) => entry.writer.close())
     fs.rmSync(RunnerPaths.token(directory), { force: true })
     lock.release()

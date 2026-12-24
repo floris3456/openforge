@@ -13,6 +13,7 @@ import { Shell } from "@opencode/schema/shell"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
+import { ProcessSession } from "@opencode/util/process-session"
 import { Context, Deferred, Effect, Exit, Layer, Option, Queue, Schema, Scope, Stream } from "effect"
 import { App } from "../app.js"
 import { Bus } from "../bus.js"
@@ -166,7 +167,7 @@ type Entry = {
   readonly key: string
   readonly sandboxNote: string | undefined
   readonly done: Deferred.Deferred<Shell.Info, NotFoundError | RunnerStoppedError>
-  readonly pgid: number | undefined
+  readonly session: ProcessSession.Held | undefined
   control: Control | undefined
   /** The runner connection that reports its end, while it runs in a runner. */
   remote: Remote | undefined
@@ -321,7 +322,7 @@ const layer = (options: Options) =>
         info: Shell.Info
         location: Location.Ref
         sandboxNote?: string
-        pgid?: number
+        session?: ProcessSession.Held
         control?: Control
         exit?: RunnerProtocol.Exit
       }) =>
@@ -332,7 +333,7 @@ const layer = (options: Options) =>
             key: key(input.location),
             sandboxNote: input.sandboxNote,
             done: yield* Deferred.make<Shell.Info, NotFoundError | RunnerStoppedError>(),
-            pgid: input.pgid,
+            session: input.session,
             control: input.control,
             remote: undefined,
             exit: undefined,
@@ -345,11 +346,11 @@ const layer = (options: Options) =>
         })
 
       // A runner went away while commands of it ran: those that finished meanwhile are read from their exit files;
-      // the rest lost their runner, so their groups are stopped here and they are reported failed.
+      // the rest lost their runner, so they are stopped here and they are reported failed.
       const orphaned = Effect.fnUntraced(function* (entry: Entry) {
         const exit = yield* readExit(entry.info.file)
         if (exit) return yield* finish(entry, exit)
-        if (entry.pgid !== undefined) stop(entry.pgid)
+        if (entry.session) stop(entry.session)
         const now = Date.now()
         const printed = yield* Effect.promise(() => count(entry.info.file))
         const failed = exitOf(entry, { status: "failed", error: STOPPED, ended: now, ...printed })
@@ -371,13 +372,13 @@ const layer = (options: Options) =>
         yield* Effect.forEach(running, orphaned, { discard: true })
       })
 
-      const control = (remote: Remote, id: Shell.ID, pgid: number, file: string): Control => ({
+      const control = (remote: Remote, id: Shell.ID, session: ProcessSession.Held, file: string): Control => ({
         signal: (signal, remove) =>
           remote.connection.signal(id, signal, { remove }).pipe(
             Effect.catch(() =>
               Effect.gen(function* () {
-                // The runner is gone; the group is stopped directly.
-                if (signal === "SIGTERM") stop(pgid)
+                // The runner is gone; the command is stopped directly.
+                if (signal === "SIGTERM") stop(session)
                 if (remove) yield* discard(file)
               }),
             ),
@@ -415,7 +416,12 @@ const layer = (options: Options) =>
             const known = entries.get(Shell.ID.make(command.id))
             if (known) {
               if (known.exit || known.removed) return
-              known.control = control(remote, known.info.id, command.pgid, known.info.file)
+              known.control = control(
+                remote,
+                known.info.id,
+                known.session ?? ProcessSession.hold(command.pgid),
+                known.info.file,
+              )
               if (command.exit) return yield* finish(known, command.exit)
               return yield* track(remote, known)
             }
@@ -431,12 +437,13 @@ const layer = (options: Options) =>
               listed.set(info.id, { info, location, sandboxNote, exit: command.exit })
               return
             }
+            const session = ProcessSession.hold(command.pgid)
             const entry = yield* register({
               info,
               location,
               sandboxNote,
-              pgid: command.pgid,
-              control: control(remote, info.id, command.pgid, info.file),
+              session,
+              control: control(remote, info.id, session, info.file),
             })
             yield* track(remote, entry)
           }),
@@ -603,12 +610,13 @@ const layer = (options: Options) =>
           Effect.catchIf(exiting, () => attempt),
           Effect.mapError((error) => (error instanceof RunnerClient.RunnerError ? failure(error) : error)),
         )
+        const session = ProcessSession.hold(started.command.pgid)
         const entry = yield* register({
           info: { ...input.info, pid: started.command.pid },
           location: input.location,
           sandboxNote: input.sandboxNote,
-          pgid: started.command.pgid,
-          control: control(remote, input.info.id, started.command.pgid, input.info.file),
+          session,
+          control: control(remote, input.info.id, session, input.info.file),
         })
         yield* track(remote, entry)
         yield* bus.publish(Shell.Event.Created, { info: entry.info }, { location: input.location })
@@ -897,15 +905,6 @@ async function count(file: string) {
   return { size: info.size, lines }
 }
 
-// SIGTERM to the group now and SIGKILL a moment later, as the runner itself would. A group already gone is fine. The
-// number comes from the runner: a signal to group 0 would go to this service's own, and one to 1 to every process.
-export function stop(pgid: number) {
-  if (!Number.isInteger(pgid) || pgid <= 1) return
-  const kill = (signal: NodeJS.Signals) => {
-    try {
-      process.kill(-pgid, signal)
-    } catch {}
-  }
-  kill("SIGTERM")
-  setTimeout(() => kill("SIGKILL"), RunnerProtocol.KILL_AFTER).unref()
-}
+// SIGTERM to all a command started now and SIGKILL a moment later, as the runner itself would. The number comes from the
+// runner, held while the runner said that the command runs: by now it may be somebody else's (`ProcessSession`).
+export const stop = (session: ProcessSession.Held) => void ProcessSession.end(session, RunnerProtocol.KILL_AFTER)

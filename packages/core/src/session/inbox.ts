@@ -594,6 +594,8 @@ export type Prompt = {
    * home when `inside` is absent. It changes as the message is delivered, so what the new place brings comes after it.
    */
   readonly place?: { readonly inside?: SessionPlace.Inside }
+  /** openforge: when it came in. */
+  readonly created?: number
 }
 
 /** The metadata key of a user message that takes the chat to a place as it is delivered (`Prompt.place`). */
@@ -740,15 +742,24 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
 /**
  * What a boundary delivered: how many prompts, and the place the last of them that carries one (the person's enter or
  * leave, `Prompt.place`) took the chat to, so the runner knows the chat moved without reading the session again.
+ * `arrived`: when the first of the person's prompts among them came in.
  */
 export interface Promoted {
   readonly promoted: number
+  readonly arrived?: number
   readonly place?: { readonly inside?: SessionPlace.Inside }
 }
 
 const promotedBy = (items: ReadonlyArray<Prompt>, before?: Promoted): Promoted => {
   const place = items.findLast((item) => item.place !== undefined)?.place ?? before?.place
-  return { promoted: (before?.promoted ?? 0) + items.length, ...(place ? { place } : {}) }
+  const arrivals = [before?.arrived, ...items.map((item) => (item.type === "user" ? item.created : undefined))].filter(
+    (at) => at !== undefined,
+  )
+  return {
+    promoted: (before?.promoted ?? 0) + items.length,
+    ...(place ? { place } : {}),
+    ...(arrivals.length ? { arrived: Math.min(...arrivals) } : {}),
+  }
 }
 
 const deliverUnlocked = (
@@ -795,6 +806,7 @@ const pending = (db: DatabaseService, sessionID: SessionSchema.ID) =>
       type: SessionInboxTable.type,
       delivery: SessionInboxTable.delivery,
       payload: SessionInboxTable.payload,
+      time_created: SessionInboxTable.time_created,
     })
     .from(SessionInboxTable)
     .where(eq(SessionInboxTable.session_id, sessionID))
@@ -803,7 +815,7 @@ const pending = (db: DatabaseService, sessionID: SessionSchema.ID) =>
     .pipe(Effect.orDie, Effect.map(Array.map(promotion)))
 
 const promotion = (
-  row: Pick<typeof SessionInboxTable.$inferSelect, "id" | "type" | "delivery" | "payload">,
+  row: Pick<typeof SessionInboxTable.$inferSelect, "id" | "type" | "delivery" | "payload" | "time_created">,
 ): Promotion => {
   if (row.type === "move") return { id: row.id, type: "move", delivery: row.delivery, payload: decodeMove(row.payload) }
   if (row.type === "compaction")
@@ -814,5 +826,11 @@ const promotion = (
     row.type === "user" && "metadata" in row.payload && row.payload.metadata?.[PLACE] !== undefined
       ? Option.getOrUndefined(decodePlace(row.payload.metadata[PLACE]))
       : undefined
-  return { id: row.id, type: row.type, delivery: row.delivery, ...(place ? { place } : {}) }
+  return {
+    id: row.id,
+    type: row.type,
+    delivery: row.delivery,
+    created: row.time_created,
+    ...(place ? { place } : {}),
+  }
 }

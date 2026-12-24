@@ -1,6 +1,6 @@
 export * as MemoryOffer from "./offer.js"
 
-import { and, desc, eq, gt, gte, or, sql } from "drizzle-orm"
+import { and, desc, eq, gt, gte, lt, or, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import type { Database } from "../database/database.js"
 import { SessionHistory } from "../session/history.js"
@@ -53,8 +53,11 @@ export const newestBlock = Effect.fnUntraced(function* (db: Db, sessionID: Sessi
   }
 })
 
-/** Whether the chat had a step since its latest completed compaction, or since it began: its cache is not new. */
-export const stepped = Effect.fnUntraced(function* (db: Db, sessionID: SessionSchema.ID) {
+/**
+ * Whether the chat had a step since its latest completed compaction, or since it began: its cache is not new. `before`:
+ * only a step that began before then counts.
+ */
+export const stepped = Effect.fnUntraced(function* (db: Db, sessionID: SessionSchema.ID, before?: number) {
   const compaction = yield* latestCompaction(db, sessionID)
   const row = yield* db
     .select({ seq: SessionMessageTable.seq })
@@ -64,6 +67,7 @@ export const stepped = Effect.fnUntraced(function* (db: Db, sessionID: SessionSc
         eq(SessionMessageTable.session_id, sessionID),
         eq(SessionMessageTable.type, "assistant"),
         compaction === undefined ? undefined : gt(SessionMessageTable.seq, compaction),
+        before === undefined ? undefined : lt(SessionMessageTable.time_created, before),
       ),
     )
     .limit(1)

@@ -1,7 +1,7 @@
 export * as MemoryPrompt from "./prompt.js"
 
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm"
-import { Context, Effect, Layer } from "effect"
+import { Clock, Context, Effect, Layer, Option } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
@@ -16,24 +16,26 @@ import { SessionMessageTable } from "../session/sql.js"
 import { MemoryClient } from "./client.js"
 import { MemoryOffer } from "./offer.js"
 import { MemoryPromptTable } from "./prompt.sql.js"
+import { MemoryWait } from "./wait.js"
 
 // Every prompt (the workspace's spec `docs/specs/memory.md`, section 3, "Every prompt"): when a person's prompt reaches
 // a chat that has memory, CPP is asked once for the entries that match it closely, and its message of them goes in
 // stored right after it, before the step that answers it. The board's news for the chat comes with the answer and
 // follows as a notice of its own, "Board news" (the workspace's task a42h1j187wqc). Nothing earlier in the chat
-// changes, so the prompt cache holds up to the prompt. No entries, a timeout, an error or memory closed put nothing in,
-// and nothing says so. Each prompt is asked once: its entries' message's metadata (`memoryPrompt.prompt`) records it,
+// changes, so the prompt cache holds up to the prompt. No entries, no time left (`MemoryWait`), an error or memory
+// closed put nothing in, and nothing says so. Each prompt is asked once: its entries' message's metadata (`memoryPrompt.prompt`) records it,
 // else a row of `memory_prompt`, so a restart or a step tried again does not ask again.
 
-/** How long the call may take before the step goes on without it. */
-const TIMEOUT = "2 seconds"
-
 export interface Interface {
-  /** Asks memory for each prompt since the chat's last step that was not asked yet. Never fails. */
+  /**
+   * Asks memory for each prompt since the chat's last step that was not asked yet. Never fails, and takes at most
+   * `MemoryWait.LIMIT` for all of them, counted from `since`, when the first of them came in, or from now.
+   */
   readonly ask: (input: {
     readonly session: SessionSchema.Info
     /** The agent the chat runs as: its role. */
     readonly agent: string
+    readonly since?: number
   }) => Effect.Effect<void>
 }
 
@@ -49,7 +51,8 @@ const layer = Layer.effect(
     const catalogs = yield* PacerModels.Service
     const client = yield* MemoryClient.Service
 
-    const ask = Effect.fn("MemoryPrompt.ask")(function* (input: Parameters<Interface["ask"]>[0]) {
+    /** What the prompts are asked with; undefined when there is nothing to ask. */
+    const prepare = Effect.fnUntraced(function* (input: Parameters<Interface["ask"]>[0]) {
       // Whether the server answers prompts before anything of the chat is looked up: elsewhere a step costs nothing.
       if ((yield* endpoints.get()) === undefined) return
       const memoryOf = (yield* catalogs.get())?.pacer?.memory
@@ -67,26 +70,34 @@ const layer = Layer.effect(
       const memory = client.withHeaders(
         PacerHeaders.chat({ sessionID, parentID: input.session.parentID, project: chat.headers, agent: input.agent }),
       )
+      return { project, prompts, memory }
+    })
+
+    const ask = Effect.fn("MemoryPrompt.ask")(function* (input: Parameters<Interface["ask"]>[0]) {
+      const since = input.since ?? (yield* Clock.currentTimeMillis)
+      const prepared = Option.getOrUndefined(yield* MemoryWait.within(prepare(input), since))
+      if (prepared === undefined) return
+      const { project, prompts, memory } = prepared
+      const sessionID = input.session.id
       // One after another, so a prompt's entries are in view, and left out, for the next.
       yield* Effect.forEach(
         prompts,
         Effect.fnUntraced(function* (prompt) {
+          if ((yield* MemoryWait.left(since)) === 0) return
           // Cut as the server counts, in code points.
           const text = [...prompt.text].slice(0, 2_000).join("")
           const answer = text.trim()
-            ? yield* memory
-                .prompt(
-                  project,
-                  { prompt: text, exclude: yield* MemoryOffer.inView(db, sessionID) },
-                  { timeout: TIMEOUT },
-                )
-                .pipe(
+            ? Option.getOrUndefined(
+                yield* MemoryOffer.inView(db, sessionID).pipe(
+                  Effect.flatMap((exclude) => memory.prompt(project, { prompt: text, exclude })),
                   Effect.catch((error) =>
                     Effect.logInfo("memory gave no entries for the prompt", { reason: error.message }).pipe(
                       Effect.as(undefined),
                     ),
                   ),
-                )
+                  (asked) => MemoryWait.within(asked, since),
+                ),
+              )
             : undefined
           const parts = partsOf(answer)
           if (answer && parts.memory)

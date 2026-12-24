@@ -226,8 +226,8 @@ describe("the list", () => {
     using recorder = recordFrames(setup.app)
     for (let index = 0; index < 45; index++) setup.app.mockInput.pressArrow("down")
     await setup.frame((frame) => rowsOf(frame).at(-1) === time(45))
-    expect(setup.fake.calls.at(-1)).toMatchObject({
-      path: `chat/${CHAT}/requests`,
+    // Where the selection rests, the request's own text is read as well, before or after the page.
+    expect(setup.fake.calls.findLast((call) => call.path === `chat/${CHAT}/requests`)).toMatchObject({
       query: { filter: "all", cursor: "req_49" },
     })
     // The next page arrives while the list shows rows 40 to 45: nothing on screen moves.

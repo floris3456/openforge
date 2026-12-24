@@ -3248,8 +3248,8 @@ describe("PacerConnection chats", () => {
     () =>
       Effect.gen(function* () {
         const h = yield* harness()
-        const [renamed, remodelled, switched, reverted, compacted, deleted, foreign] = yield* Effect.forEach(
-          Array.from({ length: 7 }),
+        const [renamed, remodelled, switched, reverted, compacted, deleted, foreign, through] = yield* Effect.forEach(
+          Array.from({ length: 8 }),
           () => chat(h),
         )
         for (const id of [renamed, remodelled, switched, reverted, compacted, deleted])
@@ -3265,6 +3265,14 @@ describe("PacerConnection chats", () => {
           sessionID: compacted,
           reason: "manual",
           model: otherModel,
+          text: "summary",
+        })
+        // One compacted through CPP is CPP's: it isn't asked for.
+        yield* h.bus.publish(SessionEvent.Compaction.Started, { sessionID: through, reason: "manual" })
+        yield* h.bus.publish(SessionEvent.Compaction.Ended, {
+          sessionID: through,
+          reason: "manual",
+          model: cppModel,
           text: "summary",
         })
         yield* h.sessions.remove(deleted)
@@ -3290,6 +3298,7 @@ describe("PacerConnection chats", () => {
         ])
         expect(types(foreign)).toEqual([])
         expect(seen(h, viewPath(foreign))).toHaveLength(1)
+        expect(seen(h, viewPath(through))).toEqual([])
         // Its first step through CPP makes it known: its label is told then, and its next change.
         yield* step(h, foreign)
         yield* until("labelled", () => types(foreign).length === 1)

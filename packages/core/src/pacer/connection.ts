@@ -1789,6 +1789,10 @@ export const layer = Layer.effect(
           // through it.
           if (chat.raw) chat.stale = true
           if (event.data.model?.providerID !== provider) tell(chat, { type: "compacted" })
+          else {
+            chat.on = true
+            chat.ask = false
+          }
           retell(sessionID)
           // The compaction CPP planned is done: "compacts at" goes at once, not when CPP's view says so.
           if (!chat.raw?.warming?.compact_at) return

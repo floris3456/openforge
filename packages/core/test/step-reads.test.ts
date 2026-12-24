@@ -139,3 +139,38 @@ it.effect("names what a statement reads and writes", () =>
     expect(StepReads.writtenTable("CREATE TABLE x (a)")).toBe("*")
   }),
 )
+
+it.effect("knows whose rows a read reads, and whose a statement writes", () =>
+  Effect.sync(() => {
+    const own = `select "a" from "session_message" where ("session_message"."type" = ? and "session_message"."session_id" = ?)`
+    expect(StepReads.readsOf(own)).toEqual({ tables: ["session_message"], owners: [1] })
+    expect(StepReads.readsOf(`select "a" from "session_v2" where "session_v2"."id" = ?`)?.owners).toEqual([0])
+    // The rows of another table that belong to the chat's own row.
+    const joined = `select (select 1 from "session_message" where "session_message"."session_id" = "session_v2"."id") from "session_v2" where "session_v2"."id" = ?`
+    expect(StepReads.readsOf(joined)?.owners).toEqual([0])
+    // Any chat's: by a message's key, a parent's children, a choice, a table without a chat.
+    expect(
+      StepReads.readsOf(`select 1 from "session_message" where "session_message"."id" = ?`)?.owners,
+    ).toBeUndefined()
+    expect(StepReads.readsOf(`select 1 from "session_v2" where "session_v2"."parent_id" = ?`)?.owners).toBeUndefined()
+    expect(StepReads.readsOf(`${own} or 1`)?.owners).toBeUndefined()
+    expect(StepReads.readsOf(`${own.replace(" where", ` join "kv" on 1 where`)}`)?.owners).toBeUndefined()
+
+    const update = `update "session_v2" set "title" = ? where "session_v2"."id" = ?`
+    expect(StepReads.writtenBy(update, ["new", "ses_a"])).toEqual([["session_v2", "ses_a"]])
+    expect(StepReads.writtenBy(`insert into "session_v2" values (?, ?)`, ["ses_a", "ses_b"])).toEqual([
+      ["session_v2", "ses_a"],
+      ["session_v2", "ses_b"],
+    ])
+    expect(StepReads.writtenBy(`delete from "session_part" where "message_id" = ?`, ["msg_a"])).toEqual([
+      ["session_part"],
+    ])
+    expect(StepReads.writtenBy(`delete from "session_part" where "message_id" = ?`, ["msg_a"], "ses_a")).toEqual([
+      ["session_part", "ses_a"],
+    ])
+    expect(StepReads.writtenBy(`delete from "session_v2" where "session_v2"."id" <> ?`, ["ses_a"], "ses_a")).toEqual([
+      ["session_v2"],
+    ])
+    expect(StepReads.writtenBy(own, ["a", "ses_a"])).toBeUndefined()
+  }),
+)

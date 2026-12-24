@@ -1,4 +1,5 @@
 import path from "node:path"
+import { Database as BunDatabase } from "bun:sqlite"
 import { afterAll, beforeAll, expect } from "bun:test"
 import { eq } from "drizzle-orm"
 import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect"
@@ -328,4 +329,121 @@ it.live("within a step, an event sent whole clears the reads of the tables it wr
       expect({ events: seen.events, statements: seen.statements }).toEqual({ events: 2, statements: 4 })
     }),
   ),
+)
+
+/** A chat's turn as the runner makes it, as far as the store sees it: it starts, reads, and ends. */
+const turnOf = <A, E, R>(bus: Bus.Interface, id: Session.ID, reads: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const read = yield* StepReads.during(
+      id,
+      bus.publish(SessionEvent.Execution.Started, { sessionID: id }).pipe(Effect.andThen(reads)),
+    )
+    yield* StepReads.during(id, bus.publish(SessionEvent.Execution.Interrupted, { sessionID: id, reason: "shutdown" }))
+    yield* StepReads.ended(id)
+    return read
+  })
+
+const other = Session.ID.make("ses_store_events_other")
+const seedOther = (db: Database.Interface["db"]) =>
+  db
+    .insert(SessionTable)
+    .values({
+      id: other,
+      project_id: Project.ID.global,
+      slug: "other",
+      directory: "/project",
+      title: "other",
+      version: "test",
+    })
+    .run()
+    .pipe(Effect.orDie)
+
+const titleOf = (db: Database.Interface["db"], id: Session.ID) =>
+  db
+    .select({ title: SessionTable.title, busy: SessionTable.time_busy })
+    .from(SessionTable)
+    .where(eq(SessionTable.id, id))
+    .get()
+    .pipe(Effect.orDie)
+
+it.live("the reads that follow a turn's event go with it, for every chat, and show what the event wrote", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      yield* seedOther(db)
+      const bus = yield* Bus.Service
+      const reads = (id: Session.ID) =>
+        Effect.all([titleOf(db, id), db.select().from(KVTable).all().pipe(Effect.orDie)])
+      const first = yield* sentDuring(db, turnOf(bus, sessionID, reads(sessionID)))
+      expect(first.statements).toBeGreaterThanOrEqual(2)
+      yield* turnOf(bus, sessionID, reads(sessionID))
+      yield* turnOf(bus, other, Effect.void)
+      // Learned from the first chat's two turns; the second chat's own row comes with its event.
+      const learned = yield* sentDuring(db, turnOf(bus, other, reads(other)))
+      expect({ events: learned.events, statements: learned.statements }).toEqual({ events: 2, statements: 0 })
+      expect(learned.value[0]?.title).toBe("other")
+      expect(learned.value[0]?.busy).toBeNumber()
+    }),
+  ),
+)
+
+it.live("a write to a chat clears what was read ahead of it, and another chat's leaves it", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      yield* seedOther(db)
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.Renamed, { sessionID: other, title: "other" })
+      yield* turnOf(bus, sessionID, titleOf(db, sessionID))
+      yield* turnOf(bus, sessionID, titleOf(db, sessionID))
+      const others = yield* sentDuring(
+        db,
+        turnOf(
+          bus,
+          sessionID,
+          bus
+            .publish(SessionEvent.Renamed, { sessionID: other, title: "renamed" })
+            .pipe(Effect.andThen(titleOf(db, sessionID))),
+        ),
+      )
+      expect({ events: others.events, statements: others.statements }).toEqual({ events: 3, statements: 0 })
+      const own = yield* sentDuring(
+        db,
+        turnOf(
+          bus,
+          sessionID,
+          db
+            .update(SessionTable)
+            .set({ title: "changed" })
+            .where(eq(SessionTable.id, sessionID))
+            .run()
+            .pipe(Effect.orDie, Effect.andThen(titleOf(db, sessionID))),
+        ),
+      )
+      expect(own.value?.title).toBe("changed")
+      expect(own.statements).toBe(2)
+    }),
+  ),
+)
+
+it.live("what an event's answer told is stored, though the service is killed right after it", () =>
+  Effect.gen(function* () {
+    const directory = (yield* tmpdirScoped("store-killed-")).path
+    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "fixture/store-killed.ts"), directory], {
+      env: { ...process.env, OPENFORGE_STORE_THREAD: "1" },
+      stdout: "pipe",
+      stderr: "inherit",
+    })
+    const told = yield* Effect.promise(() => new Response(child.stdout).text())
+    yield* Effect.promise(() => child.exited)
+    expect(child.signalCode).toBe("SIGKILL")
+    const seqs = told.trim().split("\n").map(Number)
+    expect(seqs.length).toBeGreaterThan(5)
+    const stored = new BunDatabase(path.join(directory, "opencode.db"), { readonly: true })
+      .query("select seq from event_sequence where aggregate_id = ?")
+      .get(sessionID) as { seq: number }
+    // The last one told may be followed by one that was stored and not told.
+    expect(stored.seq).toBeGreaterThanOrEqual(seqs.at(-1)!)
+    expect(stored.seq).toBeLessThanOrEqual(seqs.at(-1)! + 1)
+  }).pipe(Effect.scoped),
 )

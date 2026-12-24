@@ -98,6 +98,33 @@ describe("Shell cleanup", () => {
     ),
   )
 
+  it.live("a large output still being written takes no space from the others", () =>
+    withStore((fs, root) =>
+      Effect.gen(function* () {
+        const large = yield* command(fs, root, "first", 0, 4 * 1024 ** 2)
+        const small = [yield* command(fs, root, "first", 3), yield* command(fs, root, "second", 2)]
+        yield* Shell.cleanup({ keep: new Set([large.output]), space: 1024 ** 2 })
+        expect(yield* stay(fs, [large, ...small])).toEqual([true, true, true])
+      }),
+    ),
+  )
+
+  it.live("large outputs go before small ones, also when they are newer, and only as many as it takes", () =>
+    withStore((fs, root) =>
+      Effect.gen(function* () {
+        const small = [yield* command(fs, root, "first", 5), yield* command(fs, root, "second", 4)]
+        const large = [
+          yield* command(fs, root, "first", 2, 2 * 1024 ** 2),
+          yield* command(fs, root, "second", 1, 2 * 1024 ** 2),
+        ]
+        yield* Shell.cleanup({ space: 3 * 1024 ** 2 })
+        expect(yield* stay(fs, [...small, ...large])).toEqual([true, true, false, true])
+        yield* Shell.cleanup({ space: 1024 ** 2 })
+        expect(yield* stay(fs, [...small, ...large])).toEqual([true, true, false, false])
+      }),
+    ),
+  )
+
   it.live("a command still known keeps its files, whatever its age and the space", () =>
     withStore((fs, root) =>
       Effect.gen(function* () {

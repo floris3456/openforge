@@ -556,6 +556,7 @@ const memoryCatalog = (
       itemRead: false,
       stepItems: false,
       reviewOwed: false,
+      orderRulings: false,
       inspect: false,
       identities: false,
       badges,

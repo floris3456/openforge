@@ -41,6 +41,7 @@ import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
 import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { MemoryHeld } from "@opencode/core/memory/held"
+import { MemoryOrders } from "@opencode/core/memory/orders"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { MemoryClient } from "@opencode/core/memory/client"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
@@ -162,6 +163,7 @@ const subagentPluginSupervisor = makeLocationNode({
     SubagentJob.node,
     MemoryTask.node,
     MemoryHeld.node,
+    MemoryOrders.node,
     PacerModels.node,
     SubagentEnded.node,
     SubagentCaps.node,

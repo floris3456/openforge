@@ -140,6 +140,7 @@ export const TaskRead = Schema.Struct({
   subtasks: Schema.Array(Schema.Struct({ id: Schema.String, state: Schema.String })),
 })
 export interface TaskRead extends Schema.Schema.Type<typeof TaskRead> {}
+const OrdersAnswer = Schema.Struct({ text: maybe(Schema.String) })
 const FilesAnswer = Schema.Struct({ notice: maybe(Schema.String) })
 const TextsAnswer = Schema.Struct({ unavailable: Schema.String, refused: Schema.String })
 /** memory's texts for when CPP cannot be reached or a rule of openforge's hooks says no. */
@@ -276,6 +277,15 @@ export interface Interface {
     helper: string,
     options?: { readonly timeout?: Duration.Input },
   ) => Effect.Effect<ReadonlyArray<Owed>, Error>
+  /**
+   * With the sender's headers: what it is told of the rulings its order to chat `to` touches, or null for none. The
+   * order went out already.
+   */
+  readonly orders: (
+    project: string,
+    order: { readonly text: string; readonly to: string; readonly task?: string },
+    options?: { readonly timeout?: Duration.Input },
+  ) => Effect.Effect<string | null, Error>
   /** Adds what followed to a search's row of the recall log; each part is kept once, the first that comes. */
   readonly after: (
     project: string,
@@ -377,6 +387,11 @@ export const layer = Layer.effect(
             Effect.map((answer) => answer.body.owed),
             Effect.mapError(failure()),
           ),
+      orders: (project, order, options) =>
+        http.post(`${base(project)}/orders`, order, OrdersAnswer, { ...options, headers }).pipe(
+          Effect.map((answer) => answer.body.text ?? null),
+          Effect.mapError(failure()),
+        ),
       after: (project, id, input, options) =>
         http.post(`${recall(project, id)}/after`, input, RecallAnswer, { ...options, headers }).pipe(
           Effect.map((answer) => answer.body.recall),

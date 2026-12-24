@@ -546,6 +546,7 @@ describe("PacerModels", () => {
             itemRead: false,
             stepItems: false,
             reviewOwed: false,
+            orderRulings: false,
             inspect: false,
             identities: false,
             badges: false,
@@ -620,9 +621,12 @@ describe("PacerModels", () => {
           stepItems: true,
         })
         // A server that says what a lead owes its helper's rounds says so (task khtzd8a7qje3).
-        expect((yield* told({ ...block, embedding: null, review_owed: true }))?.pacer?.memory).toMatchObject({
+        expect(
+          (yield* told({ ...block, embedding: null, review_owed: true, order_rulings: true }))?.pacer?.memory,
+        ).toMatchObject({
           reviewItems: false,
           reviewOwed: true,
+          orderRulings: true,
         })
         // A server with the reads of other projects says so (workspace spec cpp-inspect-cli).
         expect((yield* told({ ...block, embedding: null, inspect: true }))?.pacer?.memory).toMatchObject({

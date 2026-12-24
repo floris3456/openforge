@@ -152,6 +152,53 @@ for (const store of ["the main thread", "the store thread"])
       ),
     )
 
+    // The comparison itself: a history that isn't the database's any more, as a write nobody noted leaves it.
+    it.live("a wrong history kept on purpose is caught by the step that reads it, beside other changes too", () =>
+      onFile(
+        Effect.gen(function* () {
+          const db = yield* seed
+          const bus = yield* Bus.Service
+          yield* reply("first")
+          yield* reply("second")
+          const base = { sessionID, assistantMessageID: SessionMessage.ID.make("msg_second") }
+          yield* SessionKept.during(
+            db,
+            sessionID,
+            Effect.gen(function* () {
+              yield* step(db)
+              yield* step(db)
+              expect(SessionKept.checked.differed).toEqual([])
+              yield* db
+                .update(SessionPartTable)
+                .set({ data: { type: "text", text: "written behind its back" } as never })
+                .where(
+                  and(
+                    eq(SessionPartTable.message_id, SessionMessage.ID.make("msg_first")),
+                    eq(SessionPartTable.ordinal, 0),
+                  ),
+                )
+                .run()
+              const state = { done: false }
+              const beside = yield* Effect.gen(function* () {
+                for (let round = 0; !state.done; round++)
+                  yield* bus.publish(SessionEvent.Text.Ended, { ...base, ordinal: 0, text: `beside ${round}` })
+              }).pipe(Effect.forkChild({ startImmediately: true }))
+              const windows = SessionKept.checked.windows
+              const exits = [yield* Effect.exit(step(db)), yield* Effect.exit(step(db))]
+              state.done = true
+              yield* Fiber.join(beside)
+              // Each step that took its history from what is kept was caught, and the first did: nothing else was read.
+              const taken = SessionKept.checked.windows - windows
+              expect(taken).toBeGreaterThan(0)
+              expect(SessionKept.checked.differed.splice(0)).toEqual(Array(taken).fill(sessionID))
+              expect(exits[0]!._tag).toBe("Failure")
+              expect(String(exits[0])).toContain("isn't the one the database holds")
+            }),
+          )
+        }),
+      ),
+    )
+
     it.live("an event with a commit hook of its own, one replayed, and one replayed again", () =>
       onFile(
         Effect.gen(function* () {

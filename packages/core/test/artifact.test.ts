@@ -251,13 +251,13 @@ describe("experimental.artifacts service and tools", () => {
         const read = yield* executeTool(registry, {
           sessionID: session.id,
           ...toolIdentity,
-          call: { type: "tool-call", id: "call-read", name: "opencode_artifact_read", input: { id: large.id } },
+          call: { type: "tool-call", id: "call-read", name: "openforge_artifact_read", input: { id: large.id } },
         })
         expect(read.content?.[0]).toEqual({
           type: "text",
           text: `Large (${large.id} · 1 files); omitted: data.json (66560 bytes)`,
         })
-        expect(rawTools.find((item) => item.id === "opencode_artifact_update")?.description).toContain(
+        expect(rawTools.find((item) => item.id === "openforge_artifact_update")?.description).toContain(
           "Files a read listed in omitted are kept unless you send that path",
         )
 

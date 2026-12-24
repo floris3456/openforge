@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import os from "os"
 import path from "path"
 import { ShellParse } from "../src/shell/parse.js"
 import { Global } from "@opencode/util/global"
@@ -221,7 +220,7 @@ describe("portable shell parser compatibility", () => {
       { HOME: "/session-home" },
       {
         commands: [{ resource: "Set-Location $target", save: "Set-Location *" }],
-        directories: [process.platform === "win32" ? os.homedir() : "/session-home", "/workspace"],
+        directories: [Global.Path.home, "/workspace"],
       },
     ],
     [

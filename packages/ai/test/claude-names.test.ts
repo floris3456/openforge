@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { internal } from "../src/api-internal.js"
 import { ai, Message } from "../src/effect.js"
 import { AnthropicMessages } from "../src/protocols/anthropic-messages.js"
 import { claudeVersion } from "../src/protocols/utils/claude-model.js"
@@ -65,11 +66,7 @@ describe("the request on a name with an ending", () => {
       Effect.gen(function* () {
         const request = ai.request({ model: provider.model(id), prompt: "Hello" })
         const compiled = yield* compileRequest(request)
-        const prepared = yield* prepareTransport(
-          AnthropicMessages.api,
-          compiled.body as AnthropicMessages.AnthropicMessagesBody,
-          request,
-        )
+        const prepared = yield* prepareTransport(internal(compiled.model.api), compiled.body, request)
         expect(compiled.body).toMatchObject({
           model: id,
           thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },

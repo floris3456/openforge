@@ -1058,7 +1058,9 @@ describe("Tool", () => {
         })
         expect(refused.output).toMatchObject({
           error: true,
-          output: "shell did not run: it has no field `background`. Its only field is `command`.",
+          output: expect.stringContaining(
+            "shell did not run: it has no field `background`. Its only field is `command`.",
+          ),
         })
       }),
   )

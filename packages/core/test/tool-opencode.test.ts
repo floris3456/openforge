@@ -351,12 +351,12 @@ confined.effect("withholds session moves and worktrees from a confined workspace
 
     const snapshot = yield* (yield* Tool.Service).snapshot()
     const paths = snapshot.codeModeCatalog ? codeModeListings(snapshot.codeModeCatalog).map((entry) => entry.path) : []
-    expect(paths).toContain("opencode.session.rename")
-    expect(paths).toContain("opencode.models")
-    expect(paths).not.toContain("opencode.session.move")
-    expect(paths).not.toContain("opencode.worktree_create")
-    expect(paths).not.toContain("opencode.worktree_list")
-    expect(paths).not.toContain("opencode.worktree_remove")
+    expect(paths).toContain("openforge.session.rename")
+    expect(paths).toContain("openforge.models")
+    expect(paths).not.toContain("openforge.session.move")
+    expect(paths).not.toContain("openforge.worktree_create")
+    expect(paths).not.toContain("openforge.worktree_list")
+    expect(paths).not.toContain("openforge.worktree_remove")
 
     // The worktree hint names tools this environment does not register.
     const event = yield* hooks.trigger("session", "context", {
@@ -394,7 +394,7 @@ it.effect("refuses to move a session that belongs to a workspace environment", (
           id: "call-move-workspace-session",
           name: "execute",
           input: {
-            code: `return await tools.opencode.session.move({ sessionID: ${JSON.stringify(sandboxed.id)}, directory: ${JSON.stringify(location.directory)} })`,
+            code: `return await tools.openforge.session.move({ sessionID: ${JSON.stringify(sandboxed.id)}, directory: ${JSON.stringify(location.directory)} })`,
           },
         },
       }),

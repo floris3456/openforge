@@ -2227,11 +2227,10 @@ describe("SessionRunnerLLM", () => {
       yield* s.session.prompt({ sessionID: forked.id, text: "Fork prompt", resume: false })
       yield* s.session.resume(forked.id)
       expect(s.requests.at(-1)?.messages[0]).toEqual(replacement[0])
-      // The fork keeps the parent's baseline and the copied update, as the parent's request had them.
-      expect(s.requests.at(-1)?.system.map((part) => part.text)).toContain("Checkpoint instructions")
-      expect(s.requests.at(-1)?.messages.filter((message) => message.role === "system")).toEqual([
-        Message.system("Newest instructions"),
-      ])
+      // openforge: a fork's first step is a cold point too, which takes the instructions as they are (upstream keeps the
+      // parent's baseline and sends the copied update after it).
+      expect(s.requests.at(-1)?.system.map((part) => part.text)).toContain("Newest instructions")
+      expect(systemTexts(s.requests.at(-1)!)).toEqual([])
       expect(
         (yield* s.session.messages({ sessionID: forked.id })).find((message) => message.type === "compaction"),
       ).toMatchObject({ native })
@@ -2241,9 +2240,7 @@ describe("SessionRunnerLLM", () => {
       yield* s.session.prompt({ sessionID: forked.id, text: "Switched fork", resume: false })
       yield* s.session.resume(forked.id)
       expect(s.requests.at(-1)?.messages[0]?.content).toEqual([TextPart.make("Original request")])
-      expect(s.requests.at(-1)?.messages.filter((message) => message.role === "system")).toEqual([
-        Message.system("Newest instructions"),
-      ])
+      expect(systemTexts(s.requests.at(-1)!)).toEqual([])
       s.currentModel = original
 
       yield* s.bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: checkpoint.id })
@@ -2262,12 +2259,11 @@ describe("SessionRunnerLLM", () => {
   )
 
   scenario(
-    "seeds a fork with the parent's instructions at the boundary, so its prompt starts as the parent's did",
+    "seeds a fork with the parent's instructions at the boundary, which its first step brings up to date",
     function* (s) {
       yield* s.runPrompt("First")
       s.systemBaseline = "Changed context"
       const second = yield* s.runPrompt("Second")
-      const parent = s.requests.at(-1)!
       s.systemBaseline = "Latest context"
       yield* s.runPrompt("Third")
 
@@ -2281,15 +2277,12 @@ describe("SessionRunnerLLM", () => {
       yield* s.session.prompt({ sessionID: forked.id, text: "Forked", resume: false })
       yield* s.session.resume(forked.id)
 
-      // Everything the parent's request had before its prompt, then the change since, then the fork's prompt. Copied
-      // messages get new IDs, which providers never see.
+      // openforge: a fork's first step is a cold point, which takes the instructions as they are (upstream sends what the
+      // parent's request had, with the change since after it); a fork on a tied model keeps its parent's start.
       const request = s.requests.at(-1)!
-      const sent = (messages: typeof request.messages) => messages.map((message) => [message.role, message.content])
-      expect(request.system).toEqual(parent.system)
-      expect(sent(request.messages.slice(0, parent.messages.length - 1))).toEqual(sent(parent.messages.slice(0, -1)))
-      expect(sent(request.messages.slice(parent.messages.length - 1))).toEqual(
-        sent([Message.system("Latest context"), Message.user("Forked")]),
-      )
+      expect(request.system.map((part) => part.text)).toEqual([defaultSystem, fakeIdentity, "Latest context"])
+      expect(systemTexts(request)).toEqual([])
+      expect(userTexts(request)).toEqual(["First", "Forked"])
 
       const recorded = yield* s.db
         .select()
@@ -2519,13 +2512,13 @@ describe("SessionRunnerLLM", () => {
       yield* s.bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: second.id })
       yield* s.runPrompt("Fourth")
 
-      // A revert is no cold point (workspace spec `docs/specs/frozen-prefix.md`): the warm chat's system parts stay as
-      // recorded, and the resynced baseline reaches it as the reminder after its history.
-      const fourth = s.requests.at(-1)
-      expect(fourth?.system.map((part) => part.text)).toEqual(s.requests[0]?.system.map((part) => part.text))
-      expect(fourth?.system.map((part) => part.text)).toEqual([defaultSystem, fakeIdentity, "Initial context"])
-      const reminder = fourth?.messages.at(-1)?.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
-      expect(reminder?.join("")).toMatch(/Part 3 of the system prompt changed; [^]*Latest context/)
+      // The baseline, and so the prompt cache, survive; the surviving update stands and the removed one is sent again.
+      expect(s.requests.at(-1)?.system.map((part) => part.text)).toEqual([
+        defaultSystem,
+        fakeIdentity,
+        "Initial context",
+      ])
+      expect(systemTexts(s.requests.at(-1)!)).toEqual(["Changed context", "Latest context"])
     },
   )
 
@@ -2552,8 +2545,6 @@ describe("SessionRunnerLLM", () => {
     const plan = Agent.ID.make("plan")
     const build = Agent.ID.make("build")
     const orchestrator = Agent.ID.make("orchestrator")
-    const leftPlan =
-      "You are no longer the Plan agent. Stop following the instructions you were given as the Plan agent. Keep following anything the user asked for."
     const enteredPlan = "You are the Plan agent. Follow these instructions while you are the Plan agent:\n\nPlan rules"
 
     const defineAgents = Effect.fnUntraced(function* (rules = "Plan rules") {
@@ -2717,7 +2708,7 @@ describe("SessionRunnerLLM", () => {
       expect(systemTexts(s.requests.at(-1)!)).toEqual([])
     })
 
-    scenario("enters the agent again after reverting past the switch into it", function* (s) {
+    scenario("keeps instructions after reverting past the switch into the agent", function* (s) {
       yield* defineAgents()
       const first = yield* s.runPrompt("First")
       yield* select(s, plan)
@@ -2725,12 +2716,12 @@ describe("SessionRunnerLLM", () => {
       yield* s.bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: first.id })
       yield* s.runPrompt("Third")
 
-      // The baseline stays, and the switch is sent again.
-      expect(prompt(s.requests.at(-1))).not.toContain("Plan rules")
-      expect(texts(s.requests.at(-1)!)).toEqual([enteredPlan, "Third"])
+      // openforge: the switch started a new baseline, which the revert took along; the next one holds them.
+      expect(prompt(s.requests.at(-1))).toContain("Plan rules")
+      expect(texts(s.requests.at(-1)!)).toEqual(["Third"])
     })
 
-    scenario("leaves the agent again after reverting between entering and leaving it", function* (s) {
+    scenario("drops instructions after reverting between entering and leaving the agent", function* (s) {
       yield* defineAgents()
       yield* s.runPrompt("First")
       yield* select(s, plan)
@@ -2740,9 +2731,8 @@ describe("SessionRunnerLLM", () => {
       yield* s.bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: second.id })
       yield* s.runPrompt("Fourth")
 
-      // Entering the agent came before "Second" and survives; leaving it is sent again.
       expect(prompt(s.requests.at(-1))).not.toContain("Plan rules")
-      expect(texts(s.requests.at(-1)!)).toEqual(["First", enteredPlan, leftPlan, "Fourth"])
+      expect(texts(s.requests.at(-1)!)).toEqual(["First", "Fourth"])
     })
   })
 
@@ -3210,12 +3200,12 @@ describe("SessionRunnerLLM", () => {
 
     yield* register("alpha", 12)
     yield* s.runPrompt("First")
-    expect(catalogOf(s.requests.at(-1))).toContain("- alpha (12 tools, none shown)")
+    expect(catalogOf(s.requests.at(-1))).toContain(`- alpha (12 tools)\n${signature("alpha", 0)}`)
 
     const beta = yield* register("beta", 1)
     yield* s.runPrompt("Second")
     expect(updates(s.requests.at(-1))).toEqual([
-      "The Code Mode tool catalog has changed.\n\nNew tools are available:\n- beta (1 tool, none shown)",
+      `The Code Mode tool catalog has changed.\n\nNew tools are available:\n- beta (1 tool)\n${signature("beta", 0)}`,
     ])
     // The next step rebuilds the same catalog and has nothing to say.
     yield* s.runPrompt("Again")
@@ -3241,7 +3231,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.session.compact({ sessionID })
     yield* s.resume
     const latest = yield* s.runPrompt("Fifth")
-    expect(catalogOf(s.requests.at(-1))).toContain("- alpha (13 tools, none shown)")
+    expect(catalogOf(s.requests.at(-1))).toContain(signature("alpha", 12))
     expect(catalogOf(s.requests.at(-1))).not.toContain("- beta")
     expect(updates(s.requests.at(-1))).toEqual([])
 
@@ -3249,7 +3239,7 @@ describe("SessionRunnerLLM", () => {
     const forked = yield* s.session.fork({ sessionID, before: latest.id })
     yield* s.session.prompt({ sessionID: forked.id, text: "Forked", resume: false })
     yield* s.session.resume(forked.id)
-    expect(catalogOf(s.requests.at(-1))).toContain("- alpha (13 tools, none shown)")
+    expect(catalogOf(s.requests.at(-1))).toContain(signature("alpha", 12))
     expect(updates(s.requests.at(-1))).toEqual([])
   })
 

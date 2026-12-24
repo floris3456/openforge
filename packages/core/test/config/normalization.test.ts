@@ -638,7 +638,7 @@ describe("ConfigNormalize", () => {
         experimental: {
           portable_shell_scanner: true,
           todo: true,
-          recommended_api: true,
+          rich_media: true,
           part_rows: true,
           image_generate: { model: "openai/gpt-image-2" },
           subagent_depth: 0,
@@ -650,7 +650,7 @@ describe("ConfigNormalize", () => {
       experimental: {
         portable_shell_scanner: true,
         todo: true,
-        recommended_api: true,
+        rich_media: true,
         part_rows: true,
         image_generate: { model: { providerID: "openai", model: "gpt-image-2" } },
         subagent_depth: 0,
@@ -690,7 +690,7 @@ describe("ConfigNormalize", () => {
       automations: false,
       experimental: {
         todo: true,
-        recommended_api: false,
+        rich_media: false,
         artifacts: "yes",
         full_codemode: true,
         automations: false,
@@ -698,7 +698,7 @@ describe("ConfigNormalize", () => {
       },
     })
     expect(result.encoded.automations).toBe(false)
-    expect(result.encoded.experimental).toEqual({ todo: true, recommended_api: false, full_codemode: true })
+    expect(result.encoded.experimental).toEqual({ todo: true, rich_media: false, full_codemode: true })
     expect(result.diagnostics.map((item) => [item.kind, item.path])).toEqual([
       ["removed", ["experimental", "automations"]],
       ["removed", ["experimental", "schedules"]],

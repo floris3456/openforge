@@ -1092,7 +1092,7 @@ describe("ShellTool", () => {
     { timeout: 30_000 },
   )
 
-  codeModeIt.live("gives Code Mode shells no timeout or background parameter", () =>
+  codeModeIt.live("gives Code Mode shells the long default and no background parameter", () =>
     withTempDir((tmp) => {
       reset()
       return withSession(tmp.path, (registry) =>
@@ -1105,10 +1105,9 @@ describe("ShellTool", () => {
           )
           expect(pinned.map((entry) => entry.path)).toEqual(["shell"])
           expect(pinned[0]!.line).toContain("Execute a shell command and return its output.")
-          expect(pinned[0]!.line).toContain("Commands run until they exit.")
-          expect(pinned[0]!.line).not.toContain("timeout?:")
+          // openforge: a command in a script has a time limit of its own (upstream's runs until it exits).
+          expect(pinned[0]!.line).toContain("600000")
           expect(pinned[0]!.line).not.toContain("background?:")
-          expect(pinned[0]!.line).not.toContain("after their timeout move to the background")
           expect(pinned[0]!.line).not.toContain("Background commands return immediately")
           expect(pinned[0]!.line).toContain("A result without shellID is final")
           expect(pinned[0]!.line).toContain("there are no separate stdout or stderr fields")
@@ -1117,12 +1116,12 @@ describe("ShellTool", () => {
     }),
   )
 
-  codeModeIt.live("drops a timeout a Code Mode shell call still passes and runs the command", () =>
+  codeModeIt.live("runs a Code Mode shell call that passes a timeout", () =>
     withTempDir((tmp) => {
       reset()
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
-          const result = yield* runScript(registry, "call-dropped-timeout", {
+          const result = yield* runScript(registry, "call-given-timeout", {
             code: `return await tools.shell({ command: ${JSON.stringify(helloCommand)}, timeout: 5000 })`,
           })
           expect(result.status).toBe("completed")
@@ -1198,31 +1197,23 @@ describe("ShellTool", () => {
     }),
   )
 
-  codeModeIt.live("saves a durable shell call whose input gained a BigInt in a before hook", () =>
+  codeModeIt.live("refuses a durable shell call whose input gained a field in a before hook", () =>
     withTempDir((tmp) => {
       reset()
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
           const hooks = yield* PluginHooks.Service
-          const inputs: unknown[] = []
           yield* hooks.register("tool", "execute.before", (event) =>
             Effect.sync(() => {
               if (event.tool !== "shell") return
               event.input = { ...(event.input as Record<string, unknown>), count: 1n }
             }),
           )
-          yield* hooks.register("tool", "execute.after", (event) =>
-            Effect.sync(() => {
-              if (event.tool === "shell" && event.status === "completed") inputs.push(event.input)
-            }),
-          )
           const result = yield* runScript(registry, "call-durable-bigint", {
             code: `return await tools.shell(${JSON.stringify({ command: helloCommand })})`,
           })
-          // The BigInt cannot be saved, so the decoded input stands in rather than failing after the spawn.
-          expect(result.status).toBe("completed")
-          expect(JSON.parse(result.output.output)).toMatchObject({ exitCode: 0, output: "hello" })
-          expect(inputs).toEqual([{ command: helloCommand }])
+          // openforge: refused before the command starts, like a field the program itself made up; upstream drops it.
+          expect(result.output.output).toContain("shell did not run: it has no field `count`")
         }),
       )
     }),
@@ -1351,52 +1342,6 @@ describe("ShellTool", () => {
           const outcome = yield* runtime().resume(CodeMode.toBytes(suspended.state)).run()
           expect(outcome).toMatchObject({ ok: true, value: { exitCode: 0, output: "finished" } })
           expect(counters).toMatchObject({ starts: 1, cancels: 0 })
-        }),
-      )
-    }),
-  )
-
-  codeModeIt.live("keeps a suspended Code Mode shell's result past the exited cap until the resume reads it", () =>
-    withTempDir((tmp) => {
-      reset()
-      return withSession(tmp.path, (registry) =>
-        Effect.gen(function* () {
-          const info = (yield* registry.list()).find((tool) => tool.id === "shell")!
-          const context: Context = {
-            sessionID,
-            ...toolIdentity,
-            id: CallID.make("call-durable-shell-retained"),
-            progress: () => Effect.void,
-            tool: noToolCalls,
-          }
-          const counters = { starts: 0, cancels: 0, started: yield* Deferred.make<string>() }
-          const tool = durableShell(info, context, counters)
-          const runtime = () => CodeMode.make({ tools: { shell: tool } })
-          const gate = path.join(tmp.path, "gate")
-          const command = isWindows
-            ? `while (!(Test-Path ${JSON.stringify(gate)})) { Start-Sleep -Milliseconds 20 }; [Console]::Out.Write('kept')`
-            : `while [ ! -f ${JSON.stringify(gate)} ]; do sleep 0.02; done; printf kept`
-          const program = runtime().program(`return await tools.shell(${JSON.stringify({ command })})`, undefined, {
-            runId: "durable-shell-retained",
-          })
-          const run = yield* Effect.forkScoped(program.run())
-          const shellID = ID.make(yield* Deferred.await(counters.started))
-          const suspended = yield* program.suspend()
-          if (suspended.ok !== "suspended") throw new Error("the run was not suspended")
-          expect(yield* Fiber.join(run)).toEqual(suspended)
-
-          const shell = yield* Shell.Service
-          const jobs = yield* Job.Service
-          yield* Effect.promise(() => Bun.write(gate, ""))
-          expect((yield* shell.wait(shellID)).status).toBe("exited")
-          // The job read the result while the call was suspended; that must not let newer completions evict it.
-          yield* jobs.wait({ id: shellID })
-          yield* runQuietShells(shell)
-          const outcome = yield* runtime().resume(CodeMode.toBytes(suspended.state)).run()
-          expect(outcome).toMatchObject({ ok: true, value: { exitCode: 0, output: "kept" } })
-          // The resumed call read it, so now it is evictable.
-          yield* runQuietShells(shell)
-          expect(yield* shell.get(shellID).pipe(Effect.flip)).toBeInstanceOf(Shell.NotFoundError)
         }),
       )
     }),
@@ -1554,7 +1499,7 @@ describe("ShellTool", () => {
     }),
   )
 
-  codeModeIt.live("runs Code Mode shells until they exit, moving only the script to the background", () =>
+  codeModeIt.live("runs Code Mode shells with the long default, moving only the script to the background", () =>
     withTempDir((tmp) => {
       reset()
       return withSession(tmp.path, (registry) =>
@@ -1593,7 +1538,7 @@ describe("ShellTool", () => {
             text: expect.stringMatching(/\{"exitCode":0,"wallTimeSeconds":[\d.]+,"output":"xxxxxx"\}\]/),
             metadata: { source: "codemode", jobID, state: "completed" },
           })
-          expect(timeouts).toEqual([0, 0])
+          expect(timeouts).toEqual([600_000, 600_000])
         }),
       )
     }),

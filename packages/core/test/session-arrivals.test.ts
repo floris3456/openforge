@@ -1123,7 +1123,7 @@ describe("the grace a call gets", () => {
       expect(answer.content).toEqual([
         {
           type: "text",
-          text: `Script ${id} moved to the background. A message for you arrived while it ran; it follows. The script goes on: don't start it again. Its result will reach you as a message when it ends.`,
+          text: `Script ${id} moved to the background. A message for you arrived while it ran; it follows. The script goes on: don't start it again. Its result will arrive as a <background-result> message when it ends.`,
         },
       ])
       yield* Deferred.succeed(release, undefined)

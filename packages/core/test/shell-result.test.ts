@@ -44,7 +44,7 @@ describe("a ! command's notice", () => {
     )
     expect(notice.metadata.state).toBe("error")
     expect(notice.text).toContain(
-      'state="error" command="make test">\nFailed: the tool runner stopped unexpectedly\n</background-result>',
+      'state="error" command="make test">\n(no output)\n\nFailed: the tool runner stopped unexpectedly\n</background-result>',
     )
     expect(notice.text).not.toContain("Cancelled")
   })

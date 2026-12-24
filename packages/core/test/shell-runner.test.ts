@@ -8,6 +8,7 @@ import { RunnerOutput } from "@opencode/runner/output"
 import { RunnerPaths } from "@opencode/runner/paths"
 import { RunnerProtocol } from "@opencode/runner/protocol"
 import { Location } from "@opencode/core/location"
+import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Shell } from "@opencode/core/shell"
 import { ShellInProcess } from "@opencode/core/shell/in-process"
@@ -594,7 +595,7 @@ describe("Shell run from the service", () => {
       yield* Effect.gen(function* () {
         const shell = yield* Shell.Service
         const outputs = path.join(host.tmp, "data", Shell.DIRECTORY)
-        const folder = path.join(outputs, fs.readdirSync(outputs)[0])
+        const folder = path.join(outputs, Project.ID.global)
         fs.chmodSync(folder, 0o500)
         const error = yield* shell
           .create({ shell: "/bin/sh", command: `: > ${ran}`, timeout: 0 })

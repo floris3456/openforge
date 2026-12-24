@@ -456,7 +456,7 @@ describe("MachineTools", () => {
       )
       expect(writes.slice(beforeEmpty)).toEqual([{ op: "write", bytes: 0 }])
       expect((yield* environment.files.stat(path.join(work, "empty.bin"))).size).toBe(0)
-      expect((yield* environment.files.list(work)).every((entry) => !entry.name.startsWith(".opencode-copy-"))).toBe(
+      expect((yield* environment.files.list(work)).every((entry) => !entry.name.startsWith(".openforge-copy-"))).toBe(
         true,
       )
     }).pipe(Effect.provide(makeGraph({ environment, directory: work })))
@@ -553,13 +553,13 @@ describe("MachineTools", () => {
             registry,
             `return await tools.machine.${tool}({ from: "gpu:/data/a.bin", to: "gpu:/alias/a.bin" })`,
           ),
-        ).toContain("must be on different machines")
+        ).toContain("Both paths are on gpu")
         expect(
           yield* run(
             registry,
             `return await tools.machine.${tool}({ from: "gpu:/data/a.bin", to: "gpu:/data/b.bin" })`,
           ),
-        ).toContain("must be on different machines")
+        ).toContain("Both paths are on gpu")
       }
       expect(assertions).toEqual([])
       expect(text((yield* gpu.files.read("/data/a.bin")).bytes)).toBe("keep")
@@ -570,9 +570,10 @@ describe("MachineTools", () => {
     Effect.gen(function* () {
       const registry = yield* setup("machines")
       assertions.length = 0
+      // openforge: a machine that isn't there is named as such first.
       expect(
         yield* run(registry, `return await tools.machine.copy({ from: "gpu:/a.bin", to: "gpu:/b.bin" })`),
-      ).toContain("Both paths are on gpu")
+      ).toContain('No machine named "gpu"')
       expect(
         yield* run(registry, `return await tools.machine.copy({ from: "/tmp/a.bin", to: "local:/tmp/b.bin" })`),
       ).toContain("Both paths are on this server")
@@ -731,7 +732,7 @@ describe("MachineTools", () => {
             files: {
               ...base.files,
               write: (file: string, chunk: Uint8Array) =>
-                stage === "write" && file.includes(".opencode-copy-")
+                stage === "write" && file.includes(".openforge-copy-")
                   ? Deferred.succeed(entered, undefined).pipe(
                       Effect.andThen(Deferred.await(release)),
                       Effect.andThen(base.files.write(file, chunk)),
@@ -739,7 +740,7 @@ describe("MachineTools", () => {
                     )
                   : base.files.write(file, chunk),
               append: (file: string, chunk: Uint8Array) =>
-                stage === "append" && file.includes(".opencode-copy-")
+                stage === "append" && file.includes(".openforge-copy-")
                   ? Deferred.succeed(entered, undefined).pipe(
                       Effect.andThen(Deferred.await(release)),
                       Effect.andThen(base.files.append(file, chunk)),
@@ -750,7 +751,7 @@ describe("MachineTools", () => {
                 base.files.remove(file).pipe(
                   Effect.tap(() =>
                     Effect.sync(() => {
-                      if (file.includes(".opencode-copy-")) order.push("remove")
+                      if (file.includes(".openforge-copy-")) order.push("remove")
                     }),
                   ),
                 ),
@@ -777,7 +778,7 @@ describe("MachineTools", () => {
             expect(order).toEqual([`${stage}-done`, "remove"])
             expect(text((yield* environment.files.read(dest)).bytes)).toBe("keep")
             expect(
-              (yield* environment.files.list(work)).every((entry) => !entry.name.startsWith(".opencode-copy-")),
+              (yield* environment.files.list(work)).every((entry) => !entry.name.startsWith(".openforge-copy-")),
             ).toBe(true)
           }).pipe(Effect.provide(makeGraph({ environment, directory: work })))
         }

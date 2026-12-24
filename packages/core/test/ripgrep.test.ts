@@ -9,6 +9,7 @@ import { Environment } from "@opencode/core/environment/index"
 import { Location } from "@opencode/core/location"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
+import { VERSION } from "@opencode/core/ripgrep/release"
 import { RelativePath } from "@opencode/core/schema"
 import { GrepTool } from "@opencode/core/tool/plugin/grep"
 import { tmpdirScoped, withTempDir } from "./fixture/tmpdir"
@@ -273,11 +274,12 @@ describe("RipgrepBinary.pinned", () => {
       const tmp = yield* tmpdirScoped()
       const name = process.platform === "win32" ? "rg.exe" : "rg"
       const bin = path.join(tmp.path, "bin")
+      const pinned = path.join(bin, "ripgrep", VERSION, name)
       const elsewhere = path.join(tmp.path, "path")
       yield* Effect.promise(async () => {
-        await fs.mkdir(bin, { recursive: true })
+        await fs.mkdir(path.dirname(pinned), { recursive: true })
         await fs.mkdir(elsewhere, { recursive: true })
-        await fs.writeFile(path.join(bin, name), "pinned build")
+        await fs.writeFile(pinned, "pinned build")
         await fs.writeFile(path.join(elsewhere, name), '#!/bin/sh\nexec /somewhere/rg "$@"\n', { mode: 0o755 })
       })
       // A system ripgrep first on PATH, as a distribution's (or a wrapper script) would be.
@@ -310,7 +312,7 @@ describe("RipgrepBinary.pinned", () => {
       )
       const ripgrep = Context.get(context, RipgrepBinary.Service)
       expect(yield* ripgrep.filepath).toBe(path.join(elsewhere, name))
-      expect(yield* ripgrep.pinned!).toBe(path.join(bin, name))
+      expect(yield* ripgrep.pinned!).toBe(pinned)
     }),
   )
 })

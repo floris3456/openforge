@@ -536,7 +536,7 @@ describe("SessionInstructions", () => {
         const registry = yield* Tool.Service
         const sessionID = (yield* session.create({ location: Location.Ref.make({ directory: dir }) })).id
 
-        yield* executeTool(
+        const read = yield* executeTool(
           registry,
           readCall(sessionID, "call-local-with-remote-cwd", `local:${path.resolve(dir, "sub", "file.txt")}`),
         ).pipe(
@@ -545,6 +545,7 @@ describe("SessionInstructions", () => {
             environment: machine,
           }),
         )
+        expect(read).toMatchObject({ status: "completed" })
 
         const injected = yield* synthetics(sessionID)
         expect(injected).toHaveLength(1)

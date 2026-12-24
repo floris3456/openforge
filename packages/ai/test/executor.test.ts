@@ -886,7 +886,7 @@ describe("RequestExecutor", () => {
             "Request not sent: header 'x-opencode-session-id' has a line break, a NUL or a character above U+00FF in its value",
           )
           expect(error.reason.cause).toBeInstanceOf(TypeError)
-          expect(isRetryable(error)).toBeFalse()
+          expect(error.isRetryable).toBeFalse()
         }
       expect(received).toEqual([])
 
@@ -900,9 +900,9 @@ describe("RequestExecutor", () => {
         const error = yield* send(`${valid}\n`, closedPort).pipe(Effect.flip)
         expectAIError(error)
         expect(error.reason).toMatchObject({ _tag: "Transport", operation: "request" })
-        expect(isRetryable(error)).toBeTrue()
+        expect(error.isRetryable).toBeTrue()
       }
-    }).pipe(Effect.provide(RequestExecutor.fetchLayer)),
+    }).pipe(Effect.provide(RequestExecutor.layer.pipe(Layer.provide(RequestExecutor.fetchHttp)))),
   )
 })
 
@@ -979,7 +979,7 @@ describe("WebSocket channel execution", () => {
           "Request not sent: header 'x-opencode-session-id' has a line break, a NUL or a character above U+00FF in its value",
         )
         expect(error.reason.cause).toBeInstanceOf(TypeError)
-        expect(isRetryable(error)).toBeFalse()
+        expect(error.isRetryable).toBeFalse()
       }
       expect(received).toEqual([])
 
@@ -997,7 +997,7 @@ describe("WebSocket channel execution", () => {
       )
       expectAIError(blocked)
       expect(blocked.reason).toMatchObject({ _tag: "Transport", phase: "connect", delivery: "not-sent" })
-      expect(isRetryable(blocked)).toBeTrue()
+      expect(blocked.isRetryable).toBeTrue()
     }).pipe(
       // As core's constructor does under Bun (core/src/effect/websocket-constructor.ts).
       Effect.provideService(

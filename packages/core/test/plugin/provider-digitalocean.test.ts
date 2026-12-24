@@ -302,7 +302,7 @@ describe("DigitalOceanPlugin", () => {
       expect(url.searchParams.get("response_type")).toBe("token")
       expect(url.searchParams.get("client_id")).toBe("b1a6c5158156caac821fd1b30253ca8acb52454a48fa744420e41889cb589f82")
       expect(url.searchParams.get("scope")).toBe("genai:read inference:query")
-      expect(url.searchParams.get("redirect_uri")).toBe("http://localhost:1456/auth/callback")
+      expect(url.searchParams.get("redirect_uri")).toBe(answered("http://localhost:1456/auth/callback").href)
       expect(url.searchParams.get("state")).toBeTruthy()
       const page = yield* Effect.promise(() =>
         fetch(answered("http://localhost:1456/auth/callback"), { headers: { Connection: "close" } }).then((res) =>

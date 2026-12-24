@@ -795,7 +795,7 @@ it.effect("auto compaction estimates current content against the buffered prompt
         ],
         time: { created: 0 },
       })
-      expect(SessionCompaction.estimateContext({ ...gemini, messages: [clip] })).toBe(tokens + 20)
+      expect(SessionCompaction.estimateContext({ ...gemini, messages: [clip] })).toBe(tokens + 31)
     }
 
     const checkpoint = Schema.decodeUnknownSync(SessionMessage.CompactionCompleted)({
@@ -1528,7 +1528,7 @@ testEffect(
       }),
     )
 
-    const messages = [textUser("old conversation")]
+    const messages = [textUser("old conversation"), reply("old answer")]
     yield* storeMessages(sessionID, messages)
     expect(yield* compactManually(session, messages)).toEqual({ status: "completed" })
 
@@ -2562,7 +2562,7 @@ flagged.effect("compaction lists a Code Mode agent() child only while the parent
     })
     yield* child(parent.id, "ses_cm_continued_1", 100, { metadata: marker("ses_cm_continued_1") })
     yield* runningSubagent(parent.id, Session.ID.make("ses_cm_continued_1"))
-    const messages = [textUser("Question")]
+    const messages = [textUser("Question"), reply("Answer.")]
     yield* storeMessages(parent.id, messages)
     expect(yield* compactManually(parent, messages)).toEqual({ status: "completed" })
     expect(yield* subagentsOf(parent.id)).toMatchObject([

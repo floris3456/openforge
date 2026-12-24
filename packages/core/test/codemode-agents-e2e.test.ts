@@ -568,7 +568,9 @@ describe("agent.start() worker handles", () => {
       const child = (yield* h.llm.requests()).filter((request) => request.model.id === "reviewer")
       expect(child).toHaveLength(4)
       expect(toolNames(child[0]!)).toContain("structured_output")
-      expect(toolNames(child[1]!)).not.toContain("structured_output")
+      // openforge: the worker's cache is warm, so its tool list stays as it was sent (the workspace's spec
+      // `docs/specs/frozen-prefix.md`); a call of it is refused.
+      expect(toolNames(child[1]!)).toContain("structured_output")
       expect(text(child[1]!)).toContain("Turn 1")
       expect(text(child[1]!)).toContain("Turn 2")
       expect(toolNames(child[2]!)).toContain("structured_output")

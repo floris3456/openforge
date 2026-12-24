@@ -482,7 +482,7 @@ Earlier work
         "test",
         shares,
       )[0]?.content[0]
-    const proven = { type: "reasoning" as const, text: "Hm.", providerMetadata: { test: { signature: "s" } } }
+    const proven = { type: "reasoning" as const, text: "Hm.", native: { test: { signature: "s" } } }
     const read = { type: "reasoning" as const, text: "Hm." }
     expect(reasoning("claude-opus-5-5", "claude-opus-5-6", true)).toEqual(proven)
     expect(reasoning("gpt-6.2-sol", "gpt-6.3-astra", true)).toEqual(proven)
@@ -804,7 +804,8 @@ Earlier work
     expect(messages[0]?.content.filter((part) => part.type === "media")).toHaveLength(4)
   })
 
-  test("labels @-mentioned inline media, disambiguated duplicates, and sibling attachments while deduplicating repeats", () => {
+  // openforge: no line names an inline file before its content, as upstream has it: a running chat sent it without one.
+  test("sends @-mentioned inline media and their siblings as they are, repeats once", () => {
     const first = Base64.make("AAECAw==")
     const second = Base64.make("BAUGBw==")
     const pdf = Base64.make("JVBERg==")
@@ -868,13 +869,9 @@ Earlier work
         type: "text",
         text: "Compare @image.png, @image.png, @image-2.png, and @spec.pdf against the extra image",
       },
-      { type: "text", text: "Attached file: image.png" },
       { type: "media", media: Media.base64(first, "image/png"), filename: "image.png" },
-      { type: "text", text: "Attached file (@image-2.png): image.png" },
       { type: "media", media: Media.base64(second, "image/png"), filename: "image.png" },
-      { type: "text", text: "Attached file: /Users/me/spec.pdf" },
       { type: "media", media: Media.base64(pdf, "application/pdf"), filename: "/Users/me/spec.pdf" },
-      { type: "text", text: "Attached file: extra.png" },
       { type: "media", media: Media.base64("CAkKCw==", "image/png"), filename: "extra.png" },
     ])
   })

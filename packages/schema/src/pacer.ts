@@ -453,6 +453,14 @@ export const Review = Schema.Struct({
   ).pipe(optional),
   /** The summary for the person of a round without items. */
   summary: Schema.String.pipe(optional),
+  /**
+   * Set while it waits for the person with nothing attached: what he judges it by, the notes written on it, newest first
+   * (without `by` his own), and what it asked for. His verdict is on the task or step whole.
+   */
+  unattached: Schema.Struct({
+    description: Schema.String.pipe(optional),
+    notes: Schema.Array(Schema.Struct({ text: Schema.String, by: Schema.String.pipe(optional), at: Instant })),
+  }).pipe(optional),
 }).annotate({ identifier: "Pacer.Review" })
 
 /** The words of a chat a TUI asks about: which of them are tasks. */
@@ -507,9 +515,12 @@ export const ReviewWaiting = Schema.Struct({
       round: Schema.Finite.pipe(optional),
       /** When it started waiting. */
       since: Instant,
-      /** Its round's items, and how many of them wait for the person. */
+      /** Its round's items, and how many of them wait for the person: none where a note alone waits. */
       items: NonNegativeInt,
       waiting: NonNegativeInt,
+      /** A task's: how many of its steps have items waiting; and the step, when its items are all that waits. */
+      steps: NonNegativeInt.pipe(optional),
+      step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
     }),
   ),
 }).annotate({ identifier: "Pacer.ReviewWaiting" })
@@ -543,10 +554,11 @@ export const ReviewVerdict = Schema.Struct({
   unexplained: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewVerdict" })
 
-/** What a write did: a round its change opened was withdrawn; where a verdict left the task. */
+/** What a write did: a round its change opened was withdrawn; the round a verdict ended, and where it left the task. */
 export interface ReviewWritten extends Schema.Schema.Type<typeof ReviewWritten> {}
 export const ReviewWritten = Schema.Struct({
   withdrawn: Schema.Finite.pipe(optional),
+  round: Schema.Finite.pipe(optional),
   state: Schema.String.pipe(optional),
   moved: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewWritten" })

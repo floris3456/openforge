@@ -605,7 +605,7 @@ describe("PacerReview", () => {
       )
       const review = yield* setup(cpp.origin, true)
       const waiting = yield* review.waiting(chat)
-      expect(cpp.seen[0]?.path).toBe("/pacer/v1/memory/proj_1/review/waiting")
+      expect(cpp.seen[0]?.path).toBe("/pacer/v1/memory/proj_1/review/waiting?include=unattached")
       expect(cpp.seen[0]?.session).toBe(PacerSessionID.make(CHAT_ID))
       expect(waiting.items).toHaveLength(1)
       expect(waiting.items[0]?.task).toEqual({ id: TASK, title: "Draw", parent: { id: "t0", title: "Badges" } })
@@ -631,6 +631,86 @@ describe("PacerReview", () => {
         [TASK, undefined, 4],
         ["t1", 3, 4],
       ])
+    }),
+  )
+
+  it.live("reads which step alone waits, how many do, and one with nothing attached", () =>
+    Effect.gen(function* () {
+      const entry = { since: 5_000, items: 2, waiting: 2, round: null }
+      const step = { id: "s1", title: "Front cap" }
+      const cpp = yield* serve(() =>
+        Response.json({
+          items: [
+            { ...entry, task: { id: TASK, title: "Caps" }, steps: 1, step },
+            { ...entry, task: { id: "t1", title: "Signs" }, steps: 2 },
+            { ...entry, task: { id: "s2", title: "Labels", parent: { id: "t2", title: "Tools" } }, steps: 0, items: 0, waiting: 0 },
+          ],
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      const { items } = yield* review.waiting(chat)
+      expect(items.map((item) => [item.task.id, item.steps, item.step, item.waiting])).toEqual([
+        [TASK, 1, step, 2],
+        ["t1", 2, undefined, 2],
+        ["s2", undefined, undefined, 0],
+      ])
+    }),
+  )
+
+  it.live("a task in review with nothing attached has what its agents wrote, newest first", () =>
+    Effect.gen(function* () {
+      const lead = { person: "Main", role: "build", chat: "ses_lead" }
+      const owner = { person: "floris", role: "owner", chat: "dashboard" }
+      const bare = {
+        ...wireReview,
+        task: {
+          id: TASK,
+          title: "Labels for pictures",
+          state: "review",
+          parent: null,
+          description: "Draw a label on every picture.",
+          changes: [
+            { state: "active", note: null, by: lead, at: 1_000 },
+            { state: "blocked", note: "Waits for the font.", by: owner, at: 2_000 },
+            { state: "review", note: "A label can be drawn.", by: lead, at: 3_000 },
+          ],
+        },
+      }
+      const [open] = wireReview.rounds
+      const decided = { ...open, verdict: "pass", decided: 2_500 }
+      const read = (wire: unknown) =>
+        Effect.gen(function* () {
+          const cpp = yield* serve(() => Response.json(wire))
+          const review = yield* setup(cpp.origin, true)
+          const { unattached } = yield* review.read(chat, TASK)
+          // Its times are this clock's, by the date of the answer.
+          return unattached && { ...unattached, notes: unattached.notes.map(({ at: _, ...note }) => note) }
+        })
+      const written = {
+        description: "Draw a label on every picture.",
+        notes: [
+          { text: "A label can be drawn.", by: "Main as build" },
+          { text: "Waits for the font." },
+        ],
+      }
+      expect(yield* read({ ...bare, rounds: [] })).toEqual(written)
+      // Sent back to review after a round he judged, or with a comment of his on it so far.
+      expect(yield* read({ ...bare, rounds: [decided] })).toEqual(written)
+      expect(yield* read({ ...bare, rounds: [{ ...open, items: [], notes: [] }] })).toEqual(written)
+      // With something to look at, out of review, or its round replaced: not that.
+      expect(yield* read({ ...bare, rounds: [open] })).toBeUndefined()
+      expect(yield* read({ ...bare, rounds: [{ ...decided, items: [{ ...open!.items[0], handed: 2_000 }] }] })).toBeUndefined()
+      expect(yield* read({ ...bare, task: { ...bare.task, state: "done" }, rounds: [] })).toBeUndefined()
+      const replaced = { ...open, verdict: "closed", closed: { why: "replaced", task: "t1", round: 1 } }
+      expect(yield* read({ ...bare, rounds: [replaced] })).toBeUndefined()
+    }),
+  )
+
+  it.live("a verdict says which round it ended", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(() => Response.json({ round: 4, verdict: "pass", state: "done", moved: true }))
+      const review = yield* setup(cpp.origin, true)
+      expect(yield* review.verdict(chat, TASK, { verdict: "pass" })).toEqual({ round: 4, state: "done", moved: true })
     }),
   )
 

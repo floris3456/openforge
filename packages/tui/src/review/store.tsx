@@ -42,6 +42,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
   const [waiting, setWaiting] = createStore<
     Record<string, { list: PacerReviewWaiting; asOf: number; failed: boolean }>
   >({})
+  /** The chats whose list was never read, though it was asked for. */
+  const [unread, setUnread] = createStore<Record<string, boolean>>({})
   const reads = new Map<string, Promise<PacerReview>>()
   /** When a review couldn't be read ahead, by the same key as {@link reads}. */
   const missed = new Map<string, number>()
@@ -111,10 +113,12 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     void client.api.experimental.pacer.review.waiting({ sessionID }).then(
       (list) => {
         setWaiting(sessionID, reconcile({ list, asOf: input.clock.now(), failed: false }))
+        setUnread(sessionID, false)
         list.items.slice(0, AHEAD).forEach((item) => readAhead(sessionID, item.task.id))
       },
       () => {
-        if (waiting[sessionID]) setWaiting(sessionID, "failed", true)
+        if (waiting[sessionID]) return setWaiting(sessionID, "failed", true)
+        setUnread(sessionID, true)
       },
     )
   }
@@ -193,6 +197,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     },
     /** What waits for the person by the chat's tree; read while some screen watches it ({@link watch}). */
     waiting: (sessionID: string) => (on() ? waiting[sessionID] : undefined),
+    /** Whether that couldn't be read yet: nothing is known of it then, not even that nothing waits. */
+    unread: (sessionID: string) => on() && unread[sessionID] === true,
     /** Reads what waits for the chat now and every 30 s until the returned function stops it. */
     watch(sessionID: string) {
       watched.set(sessionID, (watched.get(sessionID) ?? 0) + 1)

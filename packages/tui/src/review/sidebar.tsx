@@ -1,16 +1,43 @@
-import { createMemo, For, onCleanup, Show, createEffect, on } from "solid-js"
+import type { PacerReviewWaiting } from "@opencode/client"
+import type { BoxRenderable, MouseEvent } from "@opentui/core"
+import { createMemo, createSignal, For, onCleanup, Show, createEffect, on } from "solid-js"
 import { useSidebarState } from "../context/sidebar-state"
 import { useTheme } from "../context/theme"
 import { Keymap } from "../context/keymap"
 import { useRoute } from "../context/route"
 import { useDialog } from "../ui/dialog"
 import { openReview } from "./open"
+import { cut } from "./parts"
 import { useReview } from "./store"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, section 3): the sidebar's Review section, under
-// the usage bars: the tasks waiting for the person's review that this chat or the chats under it made or handed in,
-// the one waiting longest first. A click opens one; Ctrl+X Shift+R the first. No section while none waits; while
-// CLIProxyPacer doesn't answer, the last list dimmed with its time.
+// the usage bars: the tasks and steps waiting for the person's review that this chat or the chats under it made or handed
+// in, with or without items, the one waiting longest first. A click opens one; Ctrl+X Shift+R the first. No section while
+// none waits; while CLIProxyPacer doesn't answer, the last list dimmed with its time, or a line that it couldn't be read.
+
+type Item = PacerReviewWaiting["items"][number]
+
+/** What names a line, the loudest first: the step that alone waits, else the task with how many of its steps do. */
+export function namesOf(item: Item): { readonly name: string; readonly steps?: string; readonly task?: string } {
+  const step = item.step ?? (item.task.parent ? item.task : undefined)
+  if (step) return { name: step.title, task: item.step ? item.task.title : item.task.parent!.title }
+  return { name: item.task.title, ...((item.steps ?? 0) > 1 ? { steps: `${item.steps} steps` } : {}) }
+}
+
+/** The fewest columns a step's task is worth being named in. */
+const TASK_COLUMNS = 6
+
+/** A line in `width` columns: its age, and its count or that there is a note to read, always whole; the task goes first. */
+export function lineOf(item: Item, age: string, width: number) {
+  const { name, steps, task } = namesOf(item)
+  const tail = ` ${item.waiting === 0 ? "note" : item.waiting} · ${age}`
+  const beside = steps ? ` ${steps}` : ""
+  const room = Math.max(1, width - tail.length - beside.length)
+  const shown = cut(name, room)
+  const left = room - shown.length - 1
+  const parent = task && shown === name && left >= Math.min(TASK_COLUMNS, task.length) ? ` ${cut(task, left)}` : ""
+  return { name: shown, soft: `${beside}${parent}`, tail, whole: shown === name && (!task || parent === ` ${task}`) }
+}
 
 function waited(since: number, now: number) {
   const minutes = Math.max(0, Math.round((now - since) / 60_000))
@@ -46,7 +73,16 @@ export function SidebarReview(props: { sessionID: string; width: number }) {
   const room = () => Math.max(10, props.width - 5)
 
   return (
-    <Show when={items().length > 0}>
+    <Show
+      when={items().length > 0}
+      fallback={
+        <Show when={review?.unread(props.sessionID)}>
+          <text fg={theme.text.muted} wrapMode="none">
+            Reviews couldn't be read
+          </text>
+        </Show>
+      }
+    >
       <box>
         <box
           flexDirection="row"
@@ -67,31 +103,49 @@ export function SidebarReview(props: { sessionID: string; width: number }) {
         <Show when={open()}>
           <For each={items()}>
             {(item) => {
-              const tail = () => ` ${item.waiting} · ${waited(item.since, review?.now() ?? Date.now())}`
-              const title = () => {
-                const space = room() - tail().length
-                return item.task.title.length <= space
-                  ? item.task.title
-                  : `${item.task.title.slice(0, Math.max(1, space - 1))}…`
-              }
+              const [hovered, setHovered] = createSignal(false)
+              let row: BoxRenderable | undefined
+              // The card with the whole names lies over the lines below, which stay theirs: it goes once he is on them.
+              const mine = (event: MouseEvent) => event.y === row?.screenY
+              const line = createMemo(() => lineOf(item, waited(item.since, review?.now() ?? Date.now()), room()))
+              const names = namesOf(item)
               return (
                 <box
+                  ref={(box: BoxRenderable) => (row = box)}
                   flexDirection="row"
                   justifyContent="space-between"
-                  onMouseUp={() =>
+                  zIndex={hovered() ? 1 : 0}
+                  onMouseOver={(event: MouseEvent) => setHovered(mine(event))}
+                  onMouseMove={(event: MouseEvent) => setHovered(mine(event))}
+                  onMouseOut={() => setHovered(false)}
+                  onMouseUp={(event: MouseEvent) => {
+                    if (!mine(event)) return
                     openReview(dialog, {
                       sessionID: props.sessionID,
                       task: item.task.id,
                       list: items().map((one) => one.task.id),
                     })
-                  }
+                  }}
                 >
                   <text fg={fg()} wrapMode="none">
-                    {title()}
+                    {line().name}
+                    <span style={{ fg: theme.text.muted }}>{line().soft}</span>
                   </text>
                   <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
-                    {tail()}
+                    {line().tail}
                   </text>
+                  {/* Cut names whole while the pointer is on the line; under it, as a card below the pointer itself would
+                      take the line from it, and go, and come again. */}
+                  <Show when={hovered() && !line().whole}>
+                    <box position="absolute" top={1} left={0} right={0} backgroundColor={theme.background.raised.high}>
+                      <text fg={theme.text.base} wrapMode="word">
+                        {names.name}
+                        <span style={{ fg: theme.text.muted }}>
+                          {names.steps ? ` ${names.steps}` : names.task ? ` in ${names.task}` : ""}
+                        </span>
+                      </text>
+                    </box>
+                  </Show>
                 </box>
               )
             }}

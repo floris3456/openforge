@@ -1,11 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test"
 import { crc32, deflateSync } from "node:zlib"
-import type { PacerReview } from "@opencode/client"
+import type { PacerReview, PacerReviewWaiting } from "@opencode/client"
 import { useToast, type ToastContext } from "../../src/ui/toast"
 import { openReview } from "../../src/review/open"
 import { ReviewKeys, SidebarReview } from "../../src/review/sidebar"
-import { AFTER_STEP_MS, AHEAD_AGAIN_MS } from "../../src/review/store"
+import { AFTER_STEP_MS, AHEAD_AGAIN_MS, WAITING_MS } from "../../src/review/store"
 import { until } from "../fixture/wait"
 import { CHAT, colorOf, NOW, pacerFake, renderPacer, status } from "../pacer/fixture"
 import { diffImageFixture } from "../fixture/diff-image"
@@ -2056,6 +2056,105 @@ test("an answer sends no picture again: the strip's small pictures stay as they 
   expect(thumbs().length).toBe(before)
 })
 
+describe("a review with nothing attached", () => {
+  const NOTE = "s0te00000001"
+  const bare = (extra: Partial<PacerReview> = {}) =>
+    review({
+      task: { id: NOTE, title: "Labels for pictures", state: "review", parent: { id: "t1", title: "Tools for drawing" } },
+      rounds: [],
+      unattached: {
+        description: "Draw a label on every picture.",
+        notes: [
+          { text: "A label can be **drawn** on every picture.", by: "Main", at: NOW - 60_000 },
+          { text: "Waits for the font.", by: "Main", at: NOW - 3_600_000 },
+        ],
+      },
+      ...extra,
+    })
+  async function noted(extra: Partial<PacerReview> = {}, size: { width?: number; height?: number } = {}) {
+    const made = await screen(size)
+    made.fake.review.reviews[NOTE] = bare(extra)
+    made.fake.review.waiting[CHAT] = [
+      { task: { id: NOTE, title: "Labels for pictures" }, since: NOW - 60_000, items: 0, waiting: 0 },
+    ]
+    openReview(made.setup.dialog, { sessionID: CHAT, task: NOTE, list: [NOTE] })
+    const frame = await made.setup.frame((frame) => frame.includes("A label can be"))
+    return { ...made, frame }
+  }
+
+  test("opens on its note, with Pass and Deny; Pass asks for a comment and Enter ends it", async () => {
+    const { setup, fake, frame } = await noted()
+    await using _ = setup
+    expect(frame).toContain("A label can be drawn on every picture.")
+    expect(frame).toMatch(/Main, 1 \S+ ago/)
+    expect(frame).toContain("What it asked for")
+    expect(frame.indexOf("A label can be")).toBeLessThan(frame.indexOf("Waits for the font."))
+    for (const words of ["Pass P", "Deny D", "Review 1 of 1", "in Tools for drawing"]) expect(frame).toContain(words)
+    for (const words of ["Dismiss", "Nothing handed in", "to go", "0 of 0", "nothing to comment"]) expect(frame).not.toContain(words)
+    setup.app.mockInput.pressKey("x")
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Comment on the whole review: Enter passes it"))
+    expect(writes(fake)).toEqual([])
+    setup.app.mockInput.pressEnter()
+    await until(() => writes(fake).length === 1, 5_000)
+    expect(writes(fake)).toEqual([["POST", `${NOTE}/verdict`, { verdict: "pass", comment: "" }]])
+    await setup.frame((frame) => !frame.includes("A label can be"))
+  })
+
+  test("a deny without words asks why once, and is taken back by the round it ended", async () => {
+    const { setup, fake, toast } = await noted()
+    await using _ = setup
+    fake.review.ended = 4
+    setup.app.mockInput.pressKey("d")
+    await setup.frame((frame) => frame.includes("Enter denies it"))
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Why is it denied? Enter again sends it without words."))
+    expect(writes(fake)).toEqual([])
+    setup.app.mockInput.pressEnter()
+    await until(() => writes(fake).length === 1, 5_000)
+    expect(writes(fake)[0]).toEqual(["POST", `${NOTE}/verdict`, { verdict: "deny", comment: "", unexplained: true }])
+    await until(() => toast()?.action !== undefined, 5_000)
+    toast()!.action!.run()
+    await until(() => writes(fake).length === 2, 5_000)
+    expect(writes(fake)[1]).toEqual(["POST", `${NOTE}/undo`, { round: 4 }])
+  })
+
+  test("its comment is the whole review's, kept as typed", async () => {
+    const { setup, fake } = await noted()
+    await using _ = setup
+    setup.app.mockInput.pressKey("c")
+    await setup.frame((frame) => frame.includes("Comment on the whole review"))
+    await setup.app.mockInput.typeText("Larger, please.")
+    setup.app.mockInput.pressEscape()
+    await until(() => writes(fake).length === 1, 5_000)
+    expect(writes(fake)).toEqual([["PUT", `${NOTE}/comment`, { text: "Larger, please." }]])
+    expect(await setup.frame((frame) => !frame.includes("leave the field"))).toContain("Larger, please.")
+  })
+
+  test("back in review after a round he judged, it opens on its note, not on that round; the round asked for shows", async () => {
+    const [first] = review().rounds
+    const { setup, frame } = await noted({ rounds: [{ ...first!, verdict: "pass" }] })
+    await using _ = setup
+    expect(frame).toContain("Pass P")
+    expect(frame).not.toContain("Round 1, passed")
+    openReview(setup.dialog, { sessionID: CHAT, task: NOTE, round: 1 })
+    expect(await setup.frame((frame) => frame.includes("Round 1, passed"))).not.toContain("Pass P")
+  })
+
+  test("at 80 × 24 its answers and its note show, and Space scrolls a longer one", async () => {
+    const notes = [{ text: Array.from({ length: 40 }, (_, at) => `Line ${at + 1} of it.`).join("\n\n"), by: "Main", at: NOW }]
+    const made = await screen({ width: 80, height: 24 })
+    await using setup = made.setup
+    made.fake.review.reviews[NOTE] = bare({ unattached: { notes } })
+    openReview(setup.dialog, { sessionID: CHAT, task: NOTE, list: [NOTE] })
+    const frame = await setup.frame((frame) => frame.includes("Line 1 of it."))
+    expect(frame).toMatch(/✓ P/)
+    expect(frame).not.toContain("Line 12 of it.")
+    setup.app.mockInput.pressKey(" ")
+    await setup.frame((frame) => !frame.includes("Line 1 of it.") && frame.includes("Line 6 of it."))
+  })
+})
+
 describe("notes on a text's lines", () => {
   test("a drag down the lines keeps a note on them with their words", async () => {
     const { setup, fake } = await opened()
@@ -2111,6 +2210,97 @@ describe("the sidebar's Review section", () => {
     expect(second).toBeGreaterThan(first)
     expect(rows[first]).toContain("3 · 1h")
     expect(fake.calls.filter((call) => call.path === `chat/${CHAT}/review/waiting`).length).toBeGreaterThanOrEqual(1)
+  })
+
+  const HOUR = 3_600_000
+  const entry = (id: string, title: string, extra: Partial<PacerReviewWaiting["items"][number]> = {}) => ({
+    task: { id, title },
+    since: NOW - 2 * HOUR,
+    items: 1,
+    waiting: 1,
+    ...extra,
+  })
+  const row = (frame: string, words: string) => frame.split("\n").find((line) => line.includes(words))?.trimEnd()
+
+  test("a line is recognised by the step that alone waits, a task by how many of its steps do, a note by its word", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    fake.review.waiting[CHAT] = [
+      entry("t1", "Caps", { step: { id: "s1", title: "Front cap" }, steps: 1, items: 2, waiting: 2 }),
+      entry("t2", "Signs along the road", { steps: 3, items: 5, waiting: 5 }),
+      entry("s3", "", { task: { id: "s3", title: "Labels", parent: { id: "t3", title: "Tools" } }, items: 0, waiting: 0 }),
+      entry("t4", "Folder tidied", { items: 0, waiting: 0 }),
+      entry("t5", "Its own round", { round: 1 }),
+    ]
+    const frame = await setup.frame((frame) => frame.includes("Review 5 waiting"))
+    expect(row(frame, "Front cap")).toMatch(/^Front cap Caps +2 · 2h$/)
+    expect(row(frame, "Signs")).toMatch(/^Signs along the road 3 steps +5 · 2h$/)
+    expect(row(frame, "Labels")).toMatch(/^Labels Tools +note · 2h$/)
+    expect(row(frame, "Folder tidied")).toMatch(/^Folder tidied +note · 2h$/)
+    expect(row(frame, "Its own round")).toMatch(/^Its own round +1 · 2h$/)
+  })
+
+  test("in a narrow line the task gives way first, then the name is cut; the count, the steps and the age stay whole", async () => {
+    const { lineOf } = await import("../../src/review/sidebar")
+    const step = entry("t1", "Ambulances on call", { step: { id: "s1", title: "Front cap" }, steps: 1 })
+    const text = (line: ReturnType<typeof lineOf>, width: number) => {
+      const said = line.name + line.soft
+      expect(said.length + line.tail.length).toBeLessThanOrEqual(width)
+      return [said, line.tail, line.whole]
+    }
+    expect(text(lineOf(step, "2h", 40), 40)).toEqual(["Front cap Ambulances on call", " 1 · 2h", true])
+    expect(text(lineOf(step, "2h", 27), 27)).toEqual(["Front cap Ambulance…", " 1 · 2h", false])
+    expect(text(lineOf(step, "2h", 22), 22)).toEqual(["Front cap", " 1 · 2h", false])
+    expect(text(lineOf(step, "2h", 14), 14)).toEqual(["Front …", " 1 · 2h", false])
+    const steps = entry("t2", "Signs along the road", { steps: 12, waiting: 34 })
+    expect(text(lineOf(steps, "11d", 28), 28)).toEqual(["Signs alo… 12 steps", " 34 · 11d", false])
+  })
+
+  test("names that are cut show whole over the list while the pointer is on their line", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    const title = "Reference viewers on the desk open every file"
+    fake.review.waiting[CHAT] = [
+      entry("s1", "", { task: { id: "s1", title, parent: { id: "t1", title: "Tools for drawing" } }, items: 0, waiting: 0 }),
+      entry("t2", "Caps"),
+    ]
+    const frame = await setup.frame((frame) => frame.includes("Review 2 waiting"))
+    expect(frame).not.toContain("in Tools for")
+    const y = frame.split("\n").findIndex((line) => line.includes("Reference"))
+    await setup.app.mockMouse.moveTo(3, y)
+    const over = await setup.frame((frame) => frame.includes("in Tools for"))
+    expect(over.replace(/\s+/g, " ")).toContain(`${title} in Tools for drawing`)
+    // On to the line below, which the names lay over: it is that line's again, and a click opens its review.
+    const below = frame.split("\n").findIndex((line) => line.includes("Caps"))
+    expect(below).toBe(y + 1)
+    await setup.app.mockMouse.moveTo(1, below)
+    expect(await setup.frame((frame) => !frame.includes("in Tools for"), 1500)).toMatch(/Caps +1 · 2h/)
+    fake.review.reviews.t2 = review({ task: { id: "t2", title: "Caps", state: "review" } })
+    await setup.app.mockMouse.click(1, below)
+    await setup.frame((frame) => frame.includes("Review 2 of 2  Caps"), 1500)
+  })
+
+  test("a list that couldn't be read yet says so in one line, not as an empty list; one read before stays", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    fake.review.waitingDown = true
+    const down = await setup.frame((frame) => frame.includes("Reviews couldn't be read"))
+    expect(down).not.toContain("waiting")
+    fake.review.waitingDown = false
+    await until(
+      () => {
+        setup.clock.advance(WAITING_MS)
+        return setup.app.captureCharFrame().includes("Review 2 waiting")
+      },
+      5_000,
+      "the list read again",
+    )
+    expect(await setup.frame(() => true)).not.toContain("couldn't be read")
+    fake.review.waitingDown = true
+    setup.clock.advance(WAITING_MS)
+    const stale = await setup.frame((frame) => frame.includes("2 waiting · as of"))
+    expect(stale).toContain("Draw the counter")
+    expect(stale).not.toContain("couldn't be read")
   })
 
   test("without CLIProxyPacer's review nothing is read or shown", async () => {

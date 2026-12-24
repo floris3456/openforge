@@ -128,6 +128,9 @@ const WireItem = Schema.Struct({
   place: Schema.optional(Schema.NullOr(Schema.Finite)),
   // Its item in its task's stream: every version of it has the same.
   item: Schema.optional(Schema.NullOr(Schema.String)),
+  // When its judge handed it to the person, and when his answer on it was settled.
+  handed: Schema.optional(Schema.NullOr(Schema.Finite)),
+  settled: Schema.optional(Schema.NullOr(Schema.Finite)),
 })
 
 const WireNote = Schema.Struct({
@@ -147,7 +150,24 @@ const WireNote = Schema.Struct({
 })
 
 const WireReview = Schema.Struct({
-  task: Schema.Struct({ id: Schema.String, title: Schema.String, state: Schema.String, parent: Parent }),
+  task: Schema.Struct({
+    id: Schema.String,
+    title: Schema.String,
+    state: Schema.String,
+    parent: Parent,
+    description: Schema.optional(Schema.NullOr(Schema.String)),
+    changes: Schema.optional(
+      Schema.NullOr(
+        Schema.Array(
+          Schema.Struct({
+            note: Schema.optional(Schema.NullOr(Schema.String)),
+            by: Schema.optional(Actor),
+            at: Schema.Finite,
+          }),
+        ),
+      ),
+    ),
+  }),
   project: Schema.Struct({ id: Schema.String, name: Schema.String }),
   goal: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
   rounds: Schema.Array(
@@ -227,14 +247,18 @@ const WireWaiting = Schema.Struct({
       // None on a task that waits for its steps' items alone.
       round: Schema.optional(Schema.NullOr(Schema.Finite)),
       since: Schema.Finite,
+      // Both 0 on one with nothing attached.
       items: Schema.Finite,
       waiting: Schema.Finite,
+      steps: Schema.optional(Schema.NullOr(Schema.Finite)),
+      step: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
     }),
   ),
 })
 
 const WireWritten = Schema.Struct({
   withdrawn: Schema.optional(Schema.NullOr(Schema.Finite)),
+  round: Schema.optional(Schema.NullOr(Schema.Finite)),
   state: Schema.optional(Schema.NullOr(Schema.String)),
   moved: Schema.optional(Schema.NullOr(Schema.Boolean)),
 })
@@ -310,6 +334,7 @@ export const layer = Layer.effect(
           if (written._tag === "None") return {}
           return {
             ...(written.value.withdrawn == null ? {} : { withdrawn: written.value.withdrawn }),
+            ...(written.value.round == null ? {} : { round: written.value.round }),
             ...(written.value.state == null ? {} : { state: written.value.state }),
             ...(written.value.moved == null ? {} : { moved: written.value.moved }),
           } satisfies Pacer.ReviewWritten
@@ -437,8 +462,9 @@ export const layer = Layer.effect(
 
       waiting: Effect.fn("PacerReview.waiting")(function* (chat) {
         yield* refuseUnoffered
+        // One with nothing attached comes only to who asks, as an older openforge has no answer to give on it.
         const answer = yield* http
-          .get(`${base(chat.project)}/review/waiting`, WireWaiting, { headers: headers(chat), failover: true })
+          .get(`${base(chat.project)}/review/waiting?include=unattached`, WireWaiting, { headers: headers(chat), failover: true })
           .pipe(Effect.mapError(failure))
         const skew = skewOf(answer.offset)
         return {
@@ -452,6 +478,8 @@ export const layer = Layer.effect(
             since: item.since - skew,
             items: Math.max(0, Math.floor(item.items)),
             waiting: Math.max(0, Math.floor(item.waiting)),
+            ...(item.steps ? { steps: Math.max(0, Math.floor(item.steps)) } : {}),
+            ...(item.step ? { step: item.step } : {}),
           })),
         }
       }),
@@ -595,7 +623,28 @@ function newerOf(item: typeof WireItem.Type, round: WireRound, wire: typeof Wire
   return { task: found.part.task, title: found.part.title, round: found.part.round, n: found.one.n }
 }
 
+/**
+ * What the person judges a task or step in review by when nothing is attached to it: no item waits for him there, and its
+ * last round, if it had one, was judged. One whose round ended without a verdict is in no list of his.
+ */
+function unattachedOf(wire: typeof WireReview.Type, skew: number): Pacer.Review["unattached"] {
+  if (wire.task.state !== "review" || wire.stream?.parts.length) return
+  const last = wire.rounds.at(-1)
+  if (last && (endOf(last).closed || (!last.verdict && last.items.length > 0))) return
+  if (last?.items.some((item) => item.handed != null && item.settled == null)) return
+  const description = wire.task.description?.trim()
+  return {
+    ...(description ? { description } : {}),
+    notes: (wire.task.changes ?? []).toReversed().flatMap((change) => {
+      const text = change.note?.trim()
+      const by = who(change.by)
+      return text ? [{ text, ...(by === undefined ? {} : { by }), at: change.at - skew }] : []
+    }),
+  }
+}
+
 export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
+  const unattached = unattachedOf(wire, skew)
   return {
     task: {
       id: wire.task.id,
@@ -672,6 +721,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
         }
       : {}),
     ...(wire.summary ? { summary: wire.summary } : {}),
+    ...(unattached ? { unattached } : {}),
   }
 }
 

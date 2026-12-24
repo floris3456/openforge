@@ -286,11 +286,15 @@ export function pacerFake(input: { delay?: number } = {}) {
       refs: {} as Record<string, PacerReviewRefs["items"][number]>,
       refsAnswered: Promise.resolve() as Promise<unknown>,
       waiting: {} as Record<string, PacerReviewWaiting["items"]>,
+      /** Set, what waits can't be read, as while CLIProxyPacer doesn't answer. */
+      waitingDown: false,
       reviews: {} as Record<string, PacerReview>,
       files: {} as Record<string, Uint8Array<ArrayBuffer>>,
       refuse: undefined as string | undefined,
       /** Set, each write answers that the round had been ended since, which makes the screen read it again. */
       withdrawn: undefined as number | undefined,
+      /** Set, the round a verdict says it ended. */
+      ended: undefined as number | undefined,
     },
     /** Requests, prompts, settings and updates answer 503, as when the pacer is not on. */
     unavailable: false,
@@ -365,6 +369,7 @@ export function pacerFake(input: { delay?: number } = {}) {
           json({ data: { items: ids.flatMap((id) => (fake.review.refs[id] ? [fake.review.refs[id]] : [])) } }),
         )
       }
+      if (parts[3] === "waiting" && fake.review.waitingDown) return refuse()
       if (parts[3] === "waiting") return json({ data: { items: fake.review.waiting[parts[1]!] ?? [] } })
       if (parts[3] === "task") {
         const task = decodeURIComponent(parts[4]!)
@@ -381,7 +386,9 @@ export function pacerFake(input: { delay?: number } = {}) {
           return json({ _tag: "InvalidRequestError", message: fake.review.refuse, kind: "review" }, { status: 400 })
         const { withdrawn } = fake.review
         return json({
-          data: parts[5] === "verdict" ? { state: "done", moved: true } : withdrawn === undefined ? {} : { withdrawn },
+          data: parts[5] === "verdict"
+              ? { state: "done", moved: true, ...(fake.review.ended === undefined ? {} : { round: fake.review.ended }) }
+              : withdrawn === undefined ? {} : { withdrawn },
         })
       }
     }

@@ -540,6 +540,8 @@ export type PacerReviewWaiting = {
     since: number
     items: number
     waiting: number
+    steps?: number
+    step?: { id: string; title: string }
   }>
 }
 
@@ -566,7 +568,7 @@ export type PacerReviewNote = {
   quote?: string
 }
 
-export type PacerReviewWritten = { withdrawn?: number; state?: string; moved?: boolean }
+export type PacerReviewWritten = { withdrawn?: number; round?: number; state?: string; moved?: boolean }
 
 export type MachineTransport =
   | { type: "websocket" }
@@ -3582,6 +3584,7 @@ export type PacerReview = {
   opens?: number
   waiting?: Array<{ task: string; title: string; round: number; items: Array<number> }>
   summary?: string
+  unattached?: { description?: string; notes: Array<{ text: string; by?: string; at: number }> }
 }
 
 export type PushInfo = { settings: PushSettings; devices: Array<PushDevice>; sessions: { [x: string]: PushBell } }

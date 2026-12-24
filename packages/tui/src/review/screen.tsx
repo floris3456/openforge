@@ -34,6 +34,7 @@ import {
   type Shape,
   type View,
 } from "./marks"
+import { NotePane } from "./note"
 import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
 import { openReview } from "./open"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
@@ -244,8 +245,10 @@ export function DialogReview(props: {
   }
   /** Set while the round on show ended without a verdict: it is looked at, and takes no answers, notes or comments. */
   const closed = () => round()?.closed
+  /** Set while the note alone is what he judges: nothing is attached, and his verdict is on the task or step whole. */
+  const noted = () => (round()?.items.length ? undefined : ended() ? undefined : review()?.unattached)
   /** Set while nothing is handed in yet: there is no round that could keep an answer or a comment. */
-  const empty = () => review() !== undefined && round() === undefined
+  const empty = () => review() !== undefined && round() === undefined && !noted()
   /** How the round on show ended, while it did. */
   const ended = () => {
     if (closed()) return "closed"
@@ -347,7 +350,7 @@ export function DialogReview(props: {
       cell: terminal.cell(),
       words: (one, pane) => untrack(() => wordsFor(one, pane, from?.notes)),
       single: large(),
-      empty: empty(),
+      empty: empty() || noted() !== undefined,
     })
   })
   /** The first item in view of the row of small pictures: it moves with the item on show, not with items that come. */
@@ -477,7 +480,7 @@ export function DialogReview(props: {
   function answer(verdict: PacerReviewAnswer, choice?: number) {
     if (over()) return
     // A round without items is passed or denied whole, then asks for its comment.
-    if (round() && items().length === 0 && verdict !== "dismiss" && choice === undefined) {
+    if ((round() || noted()) && items().length === 0 && verdict !== "dismiss" && choice === undefined) {
       letGo()
       setWholeVerdict(verdict)
       return askEnd()
@@ -523,7 +526,7 @@ export function DialogReview(props: {
     if (over()) return
     if (field() === "item" || field() === "whole") return
     remember(letGo())
-    setField(ending() ? "whole" : "item")
+    setField(ending() || noted() ? "whole" : "item")
   }
 
   function saveComment(n: number, text: string, kind: PacerReviewItem["kind"]) {
@@ -686,7 +689,7 @@ export function DialogReview(props: {
 
   function end() {
     const shown = round()
-    if (!shown || shown.closed) return
+    if (shown ? shown.closed : !noted()) return
     const text = whole()
     if (items().length === 0 && !wholeVerdict()) return
     const denied =
@@ -710,7 +713,9 @@ export function DialogReview(props: {
         async (written) => {
           const title = review()?.task.title ?? id
           const stays = written.moved === false ? written.state : undefined
-          remember({ kind: "verdict", target: ended, round: shown.round })
+          // Nothing attached: his verdict opened the round it ended.
+          const judged = written.round ?? shown?.round ?? 1
+          remember({ kind: "verdict", target: ended, round: judged })
           store.refresh(props.sessionID)
           // The task's other parts first, by what waits now: one ended elsewhere is gone, one handed in since is there.
           const left = ended.parts
@@ -719,7 +724,7 @@ export function DialogReview(props: {
                   (read) => read.waiting,
                   () => ended.parts,
                 )
-              )?.filter((one) => one.task !== id || one.round !== shown.round)
+              )?.filter((one) => one.task !== id || one.round !== judged)
             : undefined
           if (ended !== target()) return
           const other = alone()
@@ -748,7 +753,7 @@ export function DialogReview(props: {
               label: "Take back",
               run: () =>
                 void store
-                  .write(() => store.api().undo({ sessionID, task: id, round: shown.round }))
+                  .write(() => store.api().undo({ sessionID, task: id, round: judged }))
                   // Read again, so the screen shows the round as the take-back left it, the whole comment included.
                   .then(() => store.read(sessionID, id, true))
                   .then(
@@ -1165,7 +1170,7 @@ export function DialogReview(props: {
 
   function scrollText(by: number) {
     if (furthest() > 0) return scrollWords(by * (decision()?.page ?? Math.max(1, layout().inner.height - 3)))
-    const scroll = scrolls.get(item()?.kind === "text" ? "text" : "compare")
+    const scroll = scrolls.get(item()?.kind === "text" || noted() ? "text" : "compare")
     scroll?.scrollBy({ x: 0, y: by * Math.max(1, layout().inner.height - 2) })
   }
 
@@ -1373,7 +1378,7 @@ export function DialogReview(props: {
   // recommendation) until an option is taken, then that option lit; pass and deny mean nothing on it.
   const buttons = (short: boolean): Button[] => {
     const shown = item()
-    const given = shown ? answers[shown.n] : undefined
+    const given: Answer | undefined = shown ? answers[shown.n] : { verdict: wholeVerdict() ?? null }
     const lit = (verdict: PacerReviewAnswer) => given?.verdict === verdict
     if (shown?.kind === "decision") {
       const chosen = given?.verdict === "pass" ? (given.choice ?? 1) : 0
@@ -1439,6 +1444,7 @@ export function DialogReview(props: {
     if (ending() || field() === "whole") {
       const one = why()
       if (one) return `Why is ${WORD[one.kind]} ${one.n} denied? Enter again sends it without words.`
+      if (askedWhy()) return "Why is it denied? Enter again sends it without words."
       return `Comment on the whole review: ${endWords()}`
     }
     const shown = item()
@@ -1447,6 +1453,7 @@ export function DialogReview(props: {
   const commentText = () => {
     if (closed()) return closedWords()
     if (empty()) return "There is nothing to comment on yet."
+    if (noted()) return whole()
     const own = item() ? (comments[item()!.n]?.text ?? "") : ""
     if (over()) return own || whole() || "None was given."
     return ending() ? whole() : own
@@ -1516,7 +1523,7 @@ export function DialogReview(props: {
       ]
     const picture = shown?.kind === "picture"
     const text = shown?.kind === "text"
-    const scrolling = text || furthest() > 0
+    const scrolling = text || furthest() > 0 || noted() !== undefined
     // Near the front, as the line has no room for all of them: F and C stand on the screen itself too.
     const whole: Key[] = longer()
       ? [{ keys: ["W"], words: decision() ? "more text" : opened() ? "short text" : "whole text", run: readOn }]
@@ -1553,7 +1560,7 @@ export function DialogReview(props: {
       { keys: ["C"], words: "comment", run: openComment },
       ...(scrolling ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
       ...(marks().length > 0 ? [{ keys: ["Tab"], words: "notes", run: () => cycle(1) }] : []),
-      { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: showTexts },
+      ...(noted() ? [] : [{ keys: ["T"], words: texts() ? "hide texts" : "show texts", run: showTexts }]),
       { keys: ["Ctrl Z"], words: "undo", run: back },
       esc,
     ]
@@ -1791,7 +1798,7 @@ export function DialogReview(props: {
                 parent={head().parent}
                 project={head().project}
                 goal={head().goal}
-                buttons={round() && !over() ? buttons(layout().shortButtons) : []}
+                buttons={(round() || noted()) && !over() ? buttons(layout().shortButtons) : []}
                 colourOf={colourOf}
                 onAnswer={(verdict, choice) => answer(verdict, choice)}
                 onClose={() => {
@@ -1818,11 +1825,18 @@ export function DialogReview(props: {
                 <Show
                   when={item()}
                   fallback={
-                    <box flexGrow={1} padding={1}>
-                      <text fg={theme.text.base} wrapMode="word">
-                        {review()!.summary ?? "Nothing handed in for review."}
-                      </text>
-                    </box>
+                    <Show
+                      when={noted()}
+                      fallback={
+                        <box flexGrow={1} padding={1}>
+                          <text fg={theme.text.base} wrapMode="word">
+                            {review()!.summary ?? "Nothing handed in for review."}
+                          </text>
+                        </box>
+                      }
+                    >
+                      <NotePane review={review()!} now={now()} onScroll={(scroll) => scrolls.set("text", scroll)} />
+                    </Show>
                   }
                 >
                   <Show when={panes().result > 0}>
@@ -1864,7 +1878,7 @@ export function DialogReview(props: {
                   sign={sign}
                   onItem={showItem}
                 />
-                <Show when={!empty()}>
+                <Show when={!empty() && !noted()}>
                   <Count
                     place={layout().bar.count}
                     n={item()?.n ?? 0}
@@ -1876,7 +1890,7 @@ export function DialogReview(props: {
                 <Comment
                   place={layout().bar.comment}
                   title={commentTitle()}
-                  warn={why() !== undefined || closed() !== undefined}
+                  warn={askedWhy() || closed() !== undefined}
                   cap={over() ? (moved() ? "Enter" : undefined) : "C"}
                   text={commentText()}
                   placeholder={
@@ -1913,6 +1927,8 @@ export function wantedOf(
 ): Wanted {
   const newest = roundOf(read)
   if (!newest) return {}
+  // Back in review with nothing new to look at: the note says why, not a round he judged already.
+  if (read.unattached && newest.verdict && (part ?? shown.round ?? shown.item) === undefined) return {}
   const holds = (one: PacerReviewRound) => shown.item === undefined || one.items.some((it) => numberOf(it) === shown.item)
   const asked = part ?? shown.round
   if (asked === undefined) {

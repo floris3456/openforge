@@ -38,7 +38,7 @@ const entries = (skills: ReadonlyArray<Summary>) => {
     if (skill.server === undefined) return [text]
     const server = servers.get(skill.server) ?? { spent: 0, more: 0 }
     servers.set(skill.server, server)
-    server.spent += Token.estimate(text)
+    server.spent += (text.length + 1) / Token.CHARS_PER_TOKEN
     if (server.spent <= SERVER_BUDGET) return [text]
     server.more++
     return []

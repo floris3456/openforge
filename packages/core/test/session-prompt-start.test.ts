@@ -1516,7 +1516,12 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
           const skills = yield* Skill.Service
           const server = yield* serve({ era: "legacy", skills: true })
           const down = { value: true }
-          server.intercept(() => (down.value ? new Response(null, { status: 501 }) : undefined))
+          // Down, it knows no session and opens none.
+          server.intercept((request) =>
+            down.value && request.headers.get("mcp-session-id") === null
+              ? new Response(null, { status: 501 })
+              : undefined,
+          )
           const status = mcp
             .servers()
             .pipe(Effect.map((servers) => servers.find((item) => item.name === "team")?.status.status))

@@ -189,7 +189,7 @@ describe("SkillInstructions", () => {
       expect(of("few:")).toHaveLength(3)
       const many = of("many:")
       expect(many.length).toBeGreaterThan(20)
-      expect(many.join("\n").length / 4).toBeLessThanOrEqual(1_010)
+      expect(many.join("\n").length / 4).toBeLessThanOrEqual(1_000)
       expect(lines.at(-1)).toBe(
         `MCP server many has ${500 - many.length} more; load "many:" with the skill tool to list all of its skills.`,
       )

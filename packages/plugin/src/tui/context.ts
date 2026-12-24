@@ -165,6 +165,8 @@ type PromptFooterInput = {
   readonly sessionID?: string
   readonly mode: "normal" | "shell"
   readonly showDetails: boolean
+  /** The columns of the row under the prompt, once it is laid out: beside a sidebar fewer than the window's. */
+  readonly width?: number
 }
 
 export type PanelPresentation = "panel" | "fullscreen"

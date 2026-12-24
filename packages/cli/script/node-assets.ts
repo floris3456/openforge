@@ -34,7 +34,14 @@ export async function collectNodeAssets(target: NodeTarget) {
       arch: target.arch,
       ...(target.platform === "linux" ? { libc: "glibc" as const } : {}),
     }),
-    { key: target.parcelWatcherAsset, source: fileURLToPath(import.meta.resolve(target.parcelWatcherPackage)) },
+    {
+      key: target.parcelWatcherAsset,
+      // openforge: Linux has our own build of the watch library (packages/core/src/filesystem/watcher-binding.ts).
+      source:
+        target.platform === "linux"
+          ? path.resolve(dir, `../core/native/watcher/linux-${target.arch}-glibc/watcher.node`)
+          : fileURLToPath(import.meta.resolve(target.parcelWatcherPackage)),
+    },
     { key: target.fffAsset, source: fileURLToPath(import.meta.resolve(target.fffPackage)) },
     { key: target.fffFfiAsset, source: fileURLToPath(import.meta.resolve(target.fffFfiPackage)) },
     {

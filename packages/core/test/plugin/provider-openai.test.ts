@@ -566,7 +566,7 @@ describe("OpenAIPlugin", () => {
           variant: Model.VariantID.make(variant),
         })
       const parent = yield* sessions.create({ location })
-      const child = yield* sessions.create({ location, parentID: parent.id, model: astra("persistent") })
+      const child = yield* sessions.create({ parentID: parent.id, model: astra("persistent") })
       const keys = entries.list(child.id).pipe(Effect.map((items) => items.map((item) => item.key)))
       yield* hooks.trigger("session", "prompt", {
         sessionID: child.id,

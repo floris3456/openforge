@@ -293,6 +293,7 @@ export const make = Effect.gen(function* () {
         { discard: true },
       )
     let checkpointed = resume !== undefined
+    let rest = resume?.rest
     const settled = (): Bus.PublishOptions | undefined =>
       checkpointed ? { commit: () => continuity.clearStep(input.sessionID, input.assistantMessageID) } : undefined
 
@@ -318,20 +319,18 @@ export const make = Effect.gen(function* () {
           // A reply with local tool calls records how to finish its step, so a restart continues the calls.
           checkpointed = !streamInterrupted && streamed.needsContinuation && finish !== undefined
           const snapshot = yield* Fiber.join(pendingStartSnapshot)
-          yield* publisher.streamed(
+          const saved =
             checkpointed && finish
               ? {
-                  commit: () =>
-                    continuity.save(input.sessionID, {
-                      kind: "tools",
-                      step: input.step,
-                      assistantMessageID: input.assistantMessageID,
-                      ...(snapshot === undefined ? {} : { snapshot }),
-                      finish,
-                    }),
+                  kind: "tools" as const,
+                  step: input.step,
+                  assistantMessageID: input.assistantMessageID,
+                  ...(snapshot === undefined ? {} : { snapshot }),
+                  finish,
                 }
-              : undefined,
-          )
+              : undefined
+          rest = saved
+          yield* publisher.streamed(saved ? { commit: () => continuity.save(input.sessionID, saved) } : undefined)
         }
         activity?.endStream()
         if (streamInterrupted) yield* stopTools
@@ -389,6 +388,15 @@ export const make = Effect.gen(function* () {
           handingOff()
         )
           return yield* Effect.interrupt
+        // openforge: told before the calls settle, since a service that ends before the step's end is stored would
+        // otherwise leave a step the next one goes on with.
+        if (
+          rest &&
+          (tools.interactions.length > 0
+            ? tools.interactions.some((interaction) => interaction.user)
+            : tools.interrupted && input.interruption?.() === "user")
+        )
+          yield* continuity.save(input.sessionID, { ...rest, ended: true })
 
         const recorded = publisher.record()
         if (
@@ -607,6 +615,8 @@ export const make = Effect.gen(function* () {
         if (record.failure) return yield* new StepFailedError({ error: record.failure })
         // openforge: a step taken up again had calls, though the restart may have settled them all before it (`resume`
         // names only the open ones): the model still has to read them.
+        // A turn the person ended with this step stays ended.
+        if (resume?.rest.ended) return Outcome.Completed({ needsContinuation: false })
         const needsContinuation = !endsTurn && !input.lastStep && (record.needsContinuation || resume !== undefined)
         if (record.finish?.finish === "length") return Outcome.OutputLimit({ needsContinuation })
         if (!resume && record.finish?.finish === "stop" && !record.hasVisibleOutput) return Outcome.EmptyResponse()

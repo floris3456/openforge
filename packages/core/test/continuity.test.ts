@@ -42,6 +42,7 @@ import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { MemoryHeld } from "@opencode/core/memory/held"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { PacerModels } from "@opencode/core/pacer/models"
+import { Snapshot } from "@opencode/core/snapshot"
 import { Tool } from "@opencode/core/tool"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
@@ -241,15 +242,45 @@ const nodes = LayerNode.group([
 
 const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer(), tempGlobalLayer))
 
+interface AtStepEnd {
+  readonly reached: Deferred.Deferred<void>
+  readonly release: Deferred.Deferred<void>
+}
+
+/** A step takes one snapshot as it starts and one between its calls' results and its end: that one waits. */
+const heldAtStepEnd = (held: AtStepEnd) =>
+  Snapshot.node.replace(
+    Layer.effect(
+      Snapshot.Service,
+      Effect.map(Snapshot.Service, (none) => {
+        const taken = { count: 0 }
+        return Snapshot.Service.of({
+          ...none,
+          capture: () =>
+            Effect.suspend(() =>
+              ++taken.count === 2
+                ? Deferred.succeed(held.reached, undefined).pipe(
+                    Effect.andThen(Deferred.await(held.release)),
+                    Effect.andThen(none.capture()),
+                  )
+                : none.capture(),
+            ),
+        })
+      }),
+    ).pipe(Layer.provide(Snapshot.noopLayer)),
+  )
+
 /**
  * Starts a service generation over the shared database; `stop` is the SIGTERM. `wrap` stands between the services and
- * continuity, to hold one of its steps; `provider` is the provider of the model the steps call.
+ * continuity, to hold one of its steps; `provider` is the provider of the model the steps call; `atStepEnd` holds its
+ * first step once every call has its result, before the step's end is stored.
  */
 const start = (
   options: {
     readonly paused?: boolean
     readonly wrap?: (continuity: SessionContinuity.Interface) => SessionContinuity.Interface
     readonly provider?: string
+    readonly atStepEnd?: AtStepEnd
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -277,6 +308,7 @@ const start = (
         PluginSupervisor.node.replace(plugins),
         offlineModels,
         fixedModel(options.provider),
+        ...(options.atStepEnd ? [heldAtStepEnd(options.atStepEnd)] : []),
       ]),
       scope,
     )
@@ -379,6 +411,21 @@ const holdLookup =
 const question = {
   questions: [{ question: "Continue?", header: "Continue", options: [{ label: "Yes", description: "Go on" }] }],
 }
+
+/** A service that dies between the results of a step's calls and the step's end: it is never stopped, only left. */
+const diesAtStepEnd = Effect.gen(function* () {
+  const held = { reached: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() }
+  const generation = yield* start({ atStepEnd: held })
+  // Let go once the test is over, before its scope closes.
+  yield* Effect.addFinalizer(() => Deferred.succeed(held.release, undefined))
+  return { ...generation, atStepEnd: Deferred.await(held.reached) }
+})
+
+/** Has the restart sweep run once more, to the end: whatever a start wakes is awake by then. */
+const swept = (generation: Generation) => Context.get(generation.context, SessionRestart.Service).resumeSuspendedSessions
+
+const lastRequest = (llm: TestLLM.TestInterface) =>
+  llm.requests().pipe(Effect.map((requests) => JSON.stringify(requests.at(-1)?.messages)))
 
 describe("SessionContinuity", () => {
   it.effect("a reply mid-stream finishes before the pause, and the stop then cuts nothing off", () =>
@@ -1249,6 +1296,137 @@ describe("SessionContinuity", () => {
       expect(world.deploys).toBe(1)
       expect(yield* counts(llm)).toEqual({ parent: 2, child: 0 })
       expect(yield* transcript(second.sessions, session.id)).toContain(RESTART_NOTICE)
+    }),
+  )
+
+  for (const calls of [1, 2])
+    it.effect(`a step whose ${calls} result(s) are stored but not its end has the model read them`, () =>
+      Effect.gen(function* () {
+        reset()
+        const llm = yield* TestLLM.Test
+        yield* script(llm, [
+          TestLLM.toolCalls(
+            ...Array.from({ length: calls }, (_, index) =>
+              LLMEvent.toolCall({ id: `call_echo_${index}`, name: "echo", input: {} }),
+            ),
+          ),
+          TestLLM.text("read", "t1"),
+        ])
+
+        const first = yield* diesAtStepEnd
+        const session = yield* createSession(first)
+        yield* first.sessions.prompt({ sessionID: session.id, text: "echo" })
+        yield* first.atStepEnd
+
+        const second = yield* start()
+        yield* succeeded(second.events, session.id)
+        expect(world.echoes).toBe(calls)
+        expect(yield* counts(llm)).toEqual({ parent: 2, child: 0 })
+        expect((yield* lastRequest(llm)).split("echoed")).toHaveLength(calls + 1)
+      }),
+    )
+
+  it.effect("a call that failed after the pause, its step not ended, has the model read why", () =>
+    Effect.gen(function* () {
+      reset()
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.toolCall("call_deploy", "deploy", {}), TestLLM.text("read", "t1")])
+
+      const first = yield* diesAtStepEnd
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "deploy" })
+      const before = yield* asked(first, session.id)
+      expect((yield* first.continuity.pause()).paused).toBe(true)
+      const permission = yield* first.permission(session.location)
+      yield* permission.reply({ requestID: before.data.id, reply: "reject", message: "Not today" })
+      yield* first.atStepEnd
+
+      const second = yield* start({ paused: true })
+      yield* second.continuity.resume
+      yield* succeeded(second.events, session.id)
+      expect(world.deploys).toBe(0)
+      expect(yield* counts(llm)).toEqual({ parent: 2, child: 0 })
+      expect(yield* lastRequest(llm)).toContain("Not today")
+    }),
+  )
+
+  it.effect("a turn that ended stays ended after a restart", () =>
+    Effect.gen(function* () {
+      reset()
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.toolCall("call_echo", "echo", {}), TestLLM.text("done", "t1")])
+
+      const first = yield* start()
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "echo" })
+      yield* succeeded(first.events, session.id)
+      yield* first.stop
+
+      const second = yield* start()
+      yield* swept(second)
+      expect(yield* second.sessions.active).toEqual(new Set())
+      expect(yield* counts(llm)).toEqual({ parent: 2, child: 0 })
+    }),
+  )
+
+  it.effect("a turn the person stopped stays stopped after a restart", () =>
+    Effect.gen(function* () {
+      reset()
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.toolCall("call_hold", "hold", {})])
+
+      const first = yield* start()
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "work" })
+      yield* Deferred.await(world.holding)
+      expect(yield* first.sessions.interrupt(session.id)).toBe(true)
+      yield* first.sessions.wait(session.id)
+      yield* first.stop
+
+      const second = yield* start()
+      yield* swept(second)
+      expect(yield* second.sessions.active).toEqual(new Set())
+      expect(yield* counts(llm)).toEqual({ parent: 1, child: 0 })
+    }),
+  )
+
+  it.effect("a turn the person ended by a no stays ended, though its step's end was not stored", () =>
+    Effect.gen(function* () {
+      reset()
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.toolCall("call_deploy", "deploy", {}), TestLLM.text("went on", "t1")])
+
+      const first = yield* diesAtStepEnd
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "deploy" })
+      const before = yield* asked(first, session.id)
+      const permission = yield* first.permission(session.location)
+      yield* permission.reply({ requestID: before.data.id, reply: "reject" })
+      yield* first.atStepEnd
+
+      const second = yield* start()
+      yield* succeeded(second.events, session.id)
+      expect(world.deploys).toBe(0)
+      expect(yield* counts(llm)).toEqual({ parent: 1, child: 0 })
+    }),
+  )
+
+  it.effect("a turn the person stopped stays stopped, though its step's end was not stored", () =>
+    Effect.gen(function* () {
+      reset()
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.toolCall("call_hold", "hold", {}), TestLLM.text("went on", "t1")])
+
+      const first = yield* diesAtStepEnd
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "work" })
+      yield* Deferred.await(world.holding)
+      yield* first.sessions.interrupt(session.id).pipe(Effect.forkScoped)
+      yield* first.atStepEnd
+
+      const second = yield* start()
+      yield* succeeded(second.events, session.id)
+      expect(yield* counts(llm)).toEqual({ parent: 1, child: 0 })
     }),
   )
 })

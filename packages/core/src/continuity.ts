@@ -71,6 +71,8 @@ const Tools = Schema.Struct({
     native: Schema.optional(SessionMessage.Native),
     usage: Schema.optional(Usage),
   }),
+  /** The person ended the turn with this step, by a no or a stop: a restart ends the step and calls no model. */
+  ended: Schema.optional(Schema.Literal(true)),
 })
 
 const Rest = Schema.Union([Boundary, Retry, Tools])

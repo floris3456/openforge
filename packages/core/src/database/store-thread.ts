@@ -375,6 +375,8 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
           : (memo?.reaction ?? memo?.turn?.asked ?? memo?.request?.after.at(-1) ?? memo?.request?.asked)
         if (key !== undefined) StepReads.ask(asked, key, [sql, params, sending[2]])
         if (usable) return Effect.succeed(copyOf(reused.rows))
+        // After an event that is stored later it stands for what would have come with that event, and is kept as that is.
+        const ahead = key !== undefined && memo!.turn?.along ? asked : undefined
         const along = key === undefined ? [] : alongOf(memo!).filter((other) => keyOf(other) !== key)
         const read =
           key === undefined ? undefined : { at: performance.now(), sent: written.count, epoch: StepReads.epoch() }
@@ -394,7 +396,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
               Effect.sync(() => {
                 // What reacts to an event may go on for long: it keeps nothing of its own.
                 if (!read || !key || memo!.reaction) return
-                memo!.entries.set(key, entryOf([sql, params, sending[2]], reads!, copyOf(rows), read))
+                memo!.entries.set(key, entryOf([sql, params, sending[2]], reads!, copyOf(rows), { ...read, ahead }))
                 for (const [other, entry] of kept(along, slot.sent, { ...read, ahead: asked }))
                   memo!.entries.set(other, entry)
               }),

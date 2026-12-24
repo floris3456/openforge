@@ -7,6 +7,7 @@ import { attentionSoundAssets, type NodeTarget, photonWasmAsset } from "../src/n
 import { collectFiles } from "./files"
 import { resolveOpencodePty } from "./opencode-pty"
 import { resolveRipgrep } from "./ripgrep"
+import { watcherLibrary } from "./watcher-library"
 
 const dir = path.resolve(import.meta.dirname, "..")
 
@@ -39,7 +40,7 @@ export async function collectNodeAssets(target: NodeTarget) {
       // openforge: Linux has our own build of the watch library (packages/core/src/filesystem/watcher-binding.ts).
       source:
         target.platform === "linux"
-          ? path.resolve(dir, `../core/native/watcher/linux-${target.arch}-glibc/watcher.node`)
+          ? await watcherLibrary({ arch: target.arch })
           : fileURLToPath(import.meta.resolve(target.parcelWatcherPackage)),
     },
     { key: target.fffAsset, source: fileURLToPath(import.meta.resolve(target.fffPackage)) },

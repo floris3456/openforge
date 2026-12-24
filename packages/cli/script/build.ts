@@ -15,6 +15,7 @@ import { buildAppArchive } from "./app-assets"
 import { verifyArtifact, verifySimulationGraph } from "./verify-artifact"
 import { resolveOpencodePty } from "./opencode-pty"
 import { resolveRipgrep } from "./ripgrep"
+import { verifyWatcherLibrary, watcherLibrary } from "./watcher-library"
 import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, modelsSnapshotPlugin } from "../../core/script/models-snapshot"
 
@@ -176,10 +177,8 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
     },
   }
   // openforge: Linux has our own build of the watch library (packages/core/src/filesystem/watcher-binding.ts).
-  const parcelWatcherPackage =
-    item.os === "linux"
-      ? path.resolve(dir, `../core/native/watcher/linux-${item.arch}-${item.abi ?? "glibc"}/watcher.node`)
-      : `@parcel/watcher-${item.os}-${item.arch}`
+  const ownWatcher = item.os === "linux" ? await watcherLibrary(item) : undefined
+  const parcelWatcherPackage = ownWatcher ?? `@parcel/watcher-${item.os}-${item.arch}`
   const parcelWatcherPlugin: BunPlugin = {
     name: "parcel-watcher-binding",
     setup(build) {
@@ -283,6 +282,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
     await rm(path.join(binDir, file), { force: true })
   }
   await NativeArch.verify(path.join(binDir, executableName), item.arch)
+  if (ownWatcher) await verifyWatcherLibrary(path.join(binDir, executableName), ownWatcher)
 
   await Bun.write(
     path.join(outdir, name, "package.json"),

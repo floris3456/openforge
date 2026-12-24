@@ -162,6 +162,35 @@ const crashInbox = (crashed: Deferred.Deferred<void>) =>
     deps: [Database.node, Bus.node],
   })
 
+/** Holds the first subagent report admission until released, keeping its child in the settlement window. */
+const holdInbox = (reached: Deferred.Deferred<void>, release: Deferred.Deferred<void>) =>
+  makeGlobalNode({
+    service: SessionInbox.Service,
+    layer: Layer.effect(
+      SessionInbox.Service,
+      (SessionInbox.make() as unknown as Effect.Effect<SessionInbox.Interface>).pipe(
+        Effect.map((inner) => {
+          const original = inner.admit
+          const held = Ref.makeUnsafe(false)
+          const admit = (request: {
+            readonly id: SessionMessage.ID
+            readonly sessionID: Session.ID
+            readonly item: SessionInbox.Item
+          }) =>
+            Effect.gen(function* () {
+              if (request.item.type === "synthetic" && !(yield* Ref.getAndSet(held, true))) {
+                yield* Deferred.succeed(reached, undefined)
+                yield* Deferred.await(release)
+              }
+              return yield* original(request)
+            })
+          return Object.assign(inner, { admit })
+        }),
+      ),
+    ),
+    deps: [Database.node, Bus.node],
+  })
+
 type InboxNode = ReturnType<typeof crashInbox>
 
 /** Holds an execution of `stop.sessionID` where it starts, before its claim, as if the process died there. */
@@ -611,6 +640,86 @@ describe("subagent idle reports end to end", () => {
 
   // openforge: each level's reply without a header stays in its chat; a headed finish wakes only its parent, and the
   // chats above hear of it from their own subagent's headed reply.
+  e2e.live(
+    "a follow-up sent while the child settles reports once and leaves no outbox row",
+    () =>
+      Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const h = yield* harness({ inbox: holdInbox(reached, release) })
+        yield* h.llm.serve(
+          script({
+            reviewer: [
+              TestLLM.text("[parent: done] first answer", "turn-1"),
+              TestLLM.text("[parent: done] second answer", "turn-2"),
+            ],
+            build: [TestLLM.text("parent ack", "parent-1"), TestLLM.text("parent ack", "parent-2")],
+          }),
+        )
+        const launched = yield* h.call("call-launch")
+        const childID = outputSessionID(launched.metadata)
+        // The child's turn ended and its report is being delivered: it still owns its execution.
+        yield* Deferred.await(reached)
+        expect(yield* h.execution.isActive(childID)).toBe(true)
+
+        const followUp = yield* h.call("call-follow-up", { sessionID: childID })
+        expect(followUp).toMatchObject({ metadata: { sessionID: childID, status: "running" } })
+        yield* Deferred.succeed(release, undefined)
+
+        yield* waitForReports(h, h.parent.id, 2)
+        yield* h.sessions.wait(childID)
+        yield* h.jobs.wait({ id: childID })
+        yield* h.sessions.wait(h.parent.id)
+        const reports = yield* deliveredReports(h, h.parent.id)
+        expect(reports.map((report) => report.text.includes("second answer"))).toEqual([false, true])
+        expect(yield* h.jobs.pendingBackground).toEqual([])
+
+        // Nothing is left for a restart to replay as another report.
+        yield* h.restart.resumeSuspendedSessions
+        yield* h.sessions.wait(h.parent.id)
+        expect(yield* deliveredReports(h, h.parent.id)).toHaveLength(2)
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a follow-up the lead waits for, sent while the child settles, returns its own answer, not the one before",
+    () =>
+      Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const h = yield* harness({ inbox: holdInbox(reached, release) })
+        yield* h.llm.serve(
+          script({
+            reviewer: [
+              TestLLM.text("[parent: done] first answer", "turn-1"),
+              TestLLM.text("[parent: done] second answer", "turn-2"),
+            ],
+            build: [TestLLM.text("parent ack", "parent-1"), TestLLM.text("parent ack", "parent-2")],
+          }),
+        )
+        const childID = outputSessionID((yield* h.call("call-launch")).metadata)
+        yield* Deferred.await(reached)
+        const before = yield* h.jobs.currentGeneration(childID)
+
+        const followUp = yield* h
+          .call("call-follow-up", { sessionID: childID, background: false })
+          .pipe(Effect.forkScoped)
+        yield* h.jobs.currentGeneration(childID).pipe(
+          Effect.repeat({
+            until: (job) => job?.generation !== before?.generation,
+            times: 500,
+            schedule: Schedule.spaced(20),
+          }),
+        )
+        yield* Deferred.succeed(release, undefined)
+
+        expect(JSON.stringify(yield* Fiber.join(followUp))).toContain("second answer")
+        yield* h.sessions.wait(childID)
+      }),
+    30_000,
+  )
+
   e2e.live(
     "nested subagents report one level at a time",
     () =>

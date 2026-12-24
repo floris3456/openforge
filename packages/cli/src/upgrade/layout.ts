@@ -2,7 +2,8 @@
 //   <data>/releases/<version>/openforge   every kept release
 //   <data>/current -> releases/<version>  the release in use, swapped with one rename
 //   ~/.local/bin/openforge -> <data>/current/openforge
-// A release folder also holds the database copy made when openforge last switched away from it.
+// A release folder also holds the database copy made when openforge last switched away from it, and `kept` when someone
+// asked to keep it.
 
 import { Product } from "@opencode/schema/product"
 import { RunnerLock } from "@opencode/runner/lock"
@@ -18,6 +19,9 @@ import { ReleaseVersion } from "./version"
 
 // How many releases stay installed.
 const keep = 3
+// The mark in the folder of a release to keep. Not in `upgrade.json`: an older openforge writes that anew, without what
+// it doesn't know.
+const mark = "kept"
 // How long the new binary's version check and the archive's tar may run, and how much they may print.
 const versionRun = { timeout: "30 seconds", maxOutputBytes: 10_000, maxErrorBytes: 10_000 } as const
 const tarRun = { timeout: "2 minutes", maxOutputBytes: 100_000 } as const
@@ -92,14 +96,36 @@ export const running = Effect.fn("upgrade.layout.running")(function* (layout: La
   return live.flatMap((name) => ReleaseVersion.normalize(name) ?? [])
 })
 
+/** Whether someone asked to keep `version`, however old it gets. */
+export const kept = Effect.fn("upgrade.layout.kept")(function* (layout: Layout, version: string) {
+  const fs = yield* FileSystem.FileSystem
+  return yield* fs.exists(path.join(folder(layout, version), mark))
+})
+
+/** Keeps an installed release and its database copy however old they get, or no longer does. Returns its version. */
+export const setKept = Effect.fn("upgrade.layout.set-kept")(function* (layout: Layout, input: string, keep: boolean) {
+  const fs = yield* FileSystem.FileSystem
+  const version = ReleaseVersion.normalize(input)
+  if (!version) return yield* new UpgradeError({ reason: `not a version: ${input}` })
+  const versions = yield* installed(layout)
+  if (!versions.includes(version))
+    return yield* new UpgradeError({
+      reason: `${Product.name} ${version} is not installed; installed: ${versions.join(", ") || "none"}`,
+    })
+  const file = path.join(folder(layout, version), mark)
+  yield* keep ? fs.writeFileString(file, "") : fs.remove(file, { force: true })
+  return version
+})
+
 /**
- * Removes all but the newest `keep` releases, never one in `protect` nor one whose tool runner still runs. Returns
- * the removed versions.
+ * Removes all but the newest `keep` releases, never one in `protect`, one that is marked to keep, nor one whose tool
+ * runner still runs. Returns the removed versions.
  */
 export const prune = Effect.fn("upgrade.layout.prune")(function* (layout: Layout, protect: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem
-  const kept = [...protect, ...(yield* running(layout))]
-  const removed = (yield* installed(layout)).slice(keep).filter((version) => !kept.includes(version))
+  const needed = [...protect, ...(yield* running(layout))]
+  const old = (yield* installed(layout)).slice(keep).filter((version) => !needed.includes(version))
+  const removed = yield* Effect.filter(old, (version) => Effect.map(kept(layout, version), (marked) => !marked))
   yield* Effect.forEach(
     removed,
     Effect.fnUntraced(function* (version) {

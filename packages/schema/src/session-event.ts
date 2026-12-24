@@ -481,6 +481,11 @@ export namespace Text {
       ...Base,
       assistantMessageID: SessionMessage.ID,
       ordinal: NonNegativeInt,
+      /**
+       * openforge: how much of this text came before the delta, in UTF-16 units. A message read while it is written holds
+       * its text so far, so a client adds only what it lacks of a delta. Absent from an older service.
+       */
+      offset: NonNegativeInt.pipe(optional),
       delta: Schema.String,
     },
   })

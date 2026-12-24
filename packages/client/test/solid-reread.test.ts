@@ -80,6 +80,17 @@ function after(events: readonly OpenCodeEvent[], stored = false) {
   return it.messages().filter((message) => !waits.has(message.id))
 }
 
+/** The messages the service had stored after `events`, the text still being written with what was written of it by then. */
+function written(events: readonly OpenCodeEvent[]) {
+  const whole = new Map(after(events).map((message) => [message.id, message]))
+  return after(events, true).map((message) => {
+    const live = whole.get(message.id)
+    if (message.type !== "assistant" || message.time.completed || live?.type !== "assistant") return message
+    const at = message.content.findLastIndex((part) => part.type === "text")
+    return { ...message, content: message.content.map((part, index) => (index === at ? live.content[at]! : part)) }
+  })
+}
+
 /** A screen that begins to read the chat after `begin` events and has the answer, the chat at `held`, after `end`. */
 async function reread(
   events: readonly OpenCodeEvent[],
@@ -145,13 +156,19 @@ test("a thought that ended while the chat was being read doesn't count on throug
   ])
 })
 
+const textsOf = (messages: readonly SessionMessageInfo[]) =>
+  messages.flatMap((message) =>
+    message.type === "assistant" ? message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])) : [],
+  )
+
 const words = (kind: "text" | "reasoning", id: string, ordinal: number, whole: string): Said[] => {
   const at = { ...step(id), ordinal }
   const middle = Math.floor(whole.length / 2)
+  const from = (offset: number) => (kind === "text" ? { offset } : {})
   return [
     { type: `session.${kind}.started`, data: at },
-    { type: `session.${kind}.delta`, data: { ...at, delta: whole.slice(0, middle) } },
-    { type: `session.${kind}.delta`, data: { ...at, delta: whole.slice(middle) } },
+    { type: `session.${kind}.delta`, data: { ...at, ...from(0), delta: whole.slice(0, middle) } },
+    { type: `session.${kind}.delta`, data: { ...at, ...from(middle), delta: whole.slice(middle) } },
     { type: `session.${kind}.ended`, data: { ...at, text: whole } },
   ]
 }
@@ -307,10 +324,17 @@ test.each(
     { name, said, read: "at once" as const },
     { name: `${name}, its steps read after the rest`, said, read: "in pieces" as const },
     { name: `${name}, from a service that gives no number`, said, read: "without a number" as const },
+    { name: `${name}, with what is written of a text so far`, said, read: "at once" as const, live: true },
+    {
+      name: `${name}, with what is written of a text so far, its steps read after the rest`,
+      said,
+      read: "in pieces" as const,
+      live: true,
+    },
   ]),
 )(
   "no event is lost or applied twice wherever a read falls: $name",
-  async ({ said, read }) => {
+  async ({ said, read, live: soFar = false }: { said: readonly Said[]; read: string; live?: boolean }) => {
     const events = numbered(said)
     const points = Array.from({ length: events.length + 1 }, (_, point) => point)
     // The names of a value's fields come in any order.
@@ -321,7 +345,10 @@ test.each(
           : field,
       )
     const live = points.map((point) => print(after(events.slice(0, point))))
-    const stored = points.map((point) => after(events.slice(0, point), true))
+    const stored = points.map((point) =>
+      soFar ? written(events.slice(0, point)) : after(events.slice(0, point), true),
+    )
+    const texts = points.map((point) => print(textsOf(after(events.slice(0, point)))))
     const waits = (point: number) => events[point - 1]?.type === "session.inbox.enqueued"
     const wrong: string[] = []
     const check = async (at: Parameters<typeof reread>[1], ahead: boolean) => {
@@ -331,6 +358,11 @@ test.each(
         wrong.push(`${where}, once read:\n${print(then)}\n${live[at.end]}`)
       if (at.from === 0 && print(caught) !== live[caughtUp])
         wrong.push(`${where}, caught up:\n${print(caught)}\n${live[caughtUp]}`)
+      // Who opens the chat now has all that is written so far, too.
+      if (soFar && !ahead && print(textsOf(then)) !== texts[at.end])
+        wrong.push(`${where}, the texts once read:\n${print(textsOf(then))}\n${texts[at.end]}`)
+      if (soFar && print(textsOf(caught)) !== texts[caughtUp])
+        wrong.push(`${where}, the texts caught up:\n${print(textsOf(caught))}\n${texts[caughtUp]}`)
       if (print(last) !== live.at(-1)) wrong.push(`${where}, in the end:\n${print(last)}\n${live.at(-1)}`)
     }
     for (const begin of points)
@@ -374,4 +406,49 @@ test("a read that fails keeps nothing, and the next one still loses no event", a
   working!.resolve({ data: after(events.slice(0, 7), true) } as never)
   await second
   expect(it.messages()).toEqual(after(events.slice(0, 9)))
+})
+
+test("a piece written while a chat is read that was open before shows once, though it says the same as the one before", async () => {
+  const at = { ...step("msg_000a"), ordinal: 0 }
+  const piece = (offset: number): Said => ({ type: "session.text.delta", data: { ...at, offset, delta: "ha " } })
+  const events = numbered([
+    begins("msg_000a"),
+    { type: "session.text.started", data: at },
+    ...[0, 3, 6, 9].map(piece),
+    { type: "session.text.ended", data: { ...at, text: "ha ha ha ha " } },
+  ])
+  // The read holds the first `held` events, wherever in the pieces that is.
+  for (const held of [2, 3, 4, 5, 6]) {
+    const { then, caught } = await reread(events, {
+      begin: 2,
+      held,
+      end: 5,
+      numbers: true,
+      stored: written(events.slice(0, held)),
+    })
+    expect(textsOf(then)).toEqual([held === 6 ? "ha ha ha ha " : "ha ha ha "])
+    expect(textsOf(caught)).toEqual([held === 6 ? "ha ha ha ha " : "ha ha ha "])
+  }
+})
+
+test("after a lost connection, a text goes on from what the read holds of it", async () => {
+  const at = { ...step("msg_000a"), ordinal: 0 }
+  const events = numbered([
+    begins("msg_000a"),
+    { type: "session.text.started", data: at },
+    { type: "session.text.delta", data: { ...at, offset: 0, delta: "One " } },
+    { type: "session.text.delta", data: { ...at, offset: 4, delta: "two " } },
+    { type: "session.text.delta", data: { ...at, offset: 8, delta: "three" } },
+  ])
+  using it = screen(async () => ({ data: written(events.slice(0, 4)), seq: 1 }))
+  it.emit(events.slice(0, 3))
+  it.emit([{ id: "evt_connected", created: 2_000, type: "server.connected", data: {} } as OpenCodeEvent])
+  // The second piece never came; until the read is there, the third has nothing to go on from.
+  it.emit(events.slice(4))
+  expect(textsOf(it.messages())).toEqual(["One "])
+  await it.data.session.message.sync(sessionID)
+  it.emit(
+    numbered([begins("msg_x"), { type: "session.text.delta", data: { ...at, offset: 8, delta: "three" } }]).slice(1),
+  )
+  expect(textsOf(it.messages())).toEqual(["One two three"])
 })

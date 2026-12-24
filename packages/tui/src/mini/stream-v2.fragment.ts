@@ -41,9 +41,17 @@ export function createFragmentReconciler() {
       })
       return { ...fragment, key: id, previous: current?.text ?? "", text }
     },
-    delta(fragment: FragmentRef, delta: string): FragmentUpdate | undefined {
+    delta(fragment: FragmentRef, delta: string, offset?: number): FragmentUpdate | undefined {
       const id = key(fragment)
       const current = fragments.get(id)
+      // openforge: a delta that says its place adds only what the text lacks; after a gap the text waits for its end.
+      if (offset !== undefined) {
+        const previous = current?.text ?? ""
+        if (previous.length < offset || previous.length >= offset + delta.length) return
+        const text = previous + delta.slice(previous.length - offset)
+        fragments.set(id, { text, projected: current?.projected })
+        return { ...fragment, key: id, previous, text }
+      }
       // Replay may start after an unseen prefix, so consume a covered chunk
       // from anywhere in the remaining projection rather than only its start.
       const covered = current?.projected?.indexOf(delta) ?? -1

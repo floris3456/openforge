@@ -2595,6 +2595,14 @@ function stream() {
   setup.data.session.remember(session(0))
   const assistantMessageID = "msg_assistant"
   let seq = 0
+  // openforge: how much of each text was sent; our service says with every delta where it belongs.
+  const lengths = new Map<number, number>()
+  const place = (type: string, data: { readonly ordinal?: number; readonly delta?: string }) => {
+    if (type !== "session.text.delta" || data.ordinal === undefined) return {}
+    const offset = lengths.get(data.ordinal) ?? 0
+    lengths.set(data.ordinal, offset + (data.delta?.length ?? 0))
+    return { offset }
+  }
   const send = (type: OpenCodeEvent["type"], data: object) => {
     const event = {
       id: `evt_${++seq}`,
@@ -2611,7 +2619,7 @@ function stream() {
       data:
         type.startsWith("session.execution.") || type.startsWith("session.inbox.")
           ? { sessionID, ...data }
-          : { sessionID, assistantMessageID, ...data },
+          : { sessionID, assistantMessageID, ...place(type, data), ...data },
     } as OpenCodeEvent
     setup.emit(event)
     return event
@@ -2667,6 +2675,54 @@ test.each(["text", "reasoning"] as const)(
     expect(setup.server.requests).toHaveLength(1)
   },
 )
+
+test.each(["text", "reasoning"] as const)(
+  "reconnect revalidates missed %s starts on a cached assistant",
+  async (kind) => {
+    using setup = stream()
+    setup.start()
+    const row = structuredClone(setup.assistant())
+    setup.server.messages.push({ ...row, content: [{ type: kind, text: "Short" }] })
+    const release = await setup.hold()
+    setup.send(`session.${kind}.ended`, { ordinal: 0, text: "Full answer" })
+    setup.end()
+    setup.send("session.execution.succeeded", {})
+    setup.server.hold = () => {
+      setup.server.messages = [
+        { ...row, content: [{ type: kind, text: "Full answer" }], finish: "stop", time: { created: 1, completed: 3 } },
+        { id: "msg_4", type: "idle", outcome: "succeeded", time: { created: 4 } },
+      ]
+      return undefined
+    }
+    await release()
+    await setup.data.session.message.sync("ses_refresh")
+    expect(setup.assistant()).toMatchObject({ content: [{ text: "Full answer" }], finish: "stop" })
+  },
+)
+
+test("reconnect merges only live tool progress and settlements over the snapshot", async () => {
+  using setup = stream()
+  setup.start()
+  for (const id of ["server", "local", "settled"]) {
+    setup.send("session.tool.input.started", { id, name: "read" })
+    setup.send("session.tool.called", { id, input: {}, executed: false })
+  }
+  const row = structuredClone(setup.assistant())
+  for (const part of row.content) {
+    if (part.type === "tool" && part.state.status === "running") part.state.metadata = { progress: 10 }
+  }
+  setup.server.messages.push(row)
+  const release = await setup.hold()
+  setup.send("session.tool.progress", { id: "local", metadata: { progress: 20 } })
+  setup.send("session.tool.success", { id: "settled", executed: true, content: [{ type: "text", text: "Done" }] })
+  await release()
+  expect(setup.assistant().content).toMatchObject([
+    { id: "server", state: { metadata: { progress: 10 } } },
+    { id: "local", state: { metadata: { progress: 20 } } },
+    { id: "settled", state: { status: "completed" } },
+  ])
+  expect(setup.server.requests).toHaveLength(1)
+})
 
 test.each(["text", "reasoning"] as const)(
   "a read brings a missed %s block before the one that follows",
@@ -2856,9 +2912,8 @@ test.each(["final", "done"])("an open snapshot cannot undo authoritative text %s
   using setup = stream()
   setup.start()
   setup.send("session.text.started", { ordinal: 0 })
-  // A page holds an empty text until it is whole.
-  setup.server.messages.push(structuredClone(setup.assistant()))
   setup.send("session.text.delta", { ordinal: 0, delta: "draft" })
+  setup.server.messages.push(structuredClone(setup.assistant()))
   const release = await setup.hold()
   setup.send("session.text.ended", { ordinal: 0, text })
   if (text === "done") setup.end()
@@ -2916,6 +2971,23 @@ test("a delayed read keeps the text written meanwhile", async () => {
   setup.send("session.text.started", { ordinal: 0 })
   setup.send("session.text.delta", { ordinal: 0, delta: "Hello" })
   await release()
+  setup.send("session.text.delta", { ordinal: 0, delta: "!" })
+  expect(setup.assistant().content).toEqual([{ type: "text", text: "Hello!" }])
+})
+
+// openforge: the service has every piece before it sends it, and what the read holds beyond the screen's is on its way.
+test.each(["server", "local"])("a delayed read keeps the longer %s text prefix", async (side) => {
+  using setup = stream()
+  const release = await setup.hold()
+  setup.start()
+  setup.send("session.text.started", { ordinal: 0 })
+  setup.send("session.text.delta", { ordinal: 0, delta: side === "local" ? "Hello" : "He" })
+  setup.server.messages.push({
+    ...setup.assistant(),
+    content: [{ type: "text", text: side === "server" ? "Hello" : "He" }],
+  })
+  await release()
+  if (side === "server") setup.send("session.text.delta", { ordinal: 0, delta: "llo" })
   setup.send("session.text.delta", { ordinal: 0, delta: "!" })
   expect(setup.assistant().content).toEqual([{ type: "text", text: "Hello!" }])
 })
@@ -3094,7 +3166,8 @@ test("a text or reasoning part already open when its message was read waits for 
             agent: "build",
             model: { providerID: "provider", id: "model" },
             time: { created: 1 },
-            // Mid-stream, the server reads open parts back empty: their deltas so far are not stored.
+            // Mid-stream, an older server reads open parts back empty, a newer one an open thought: their deltas so far
+            // are not stored.
             content: [
               { type: "reasoning", text: "", time: { created: 1 } },
               { type: "text", text: "" },

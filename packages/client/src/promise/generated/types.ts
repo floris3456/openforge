@@ -2585,7 +2585,7 @@ export type SessionTextDelta = {
   metadata?: { [x: string]: any }
   type: "session.text.delta"
   location?: LocationRef
-  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; ordinal: number; delta: string }
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; ordinal: number; offset?: number; delta: string }
 }
 
 export type SessionReasoningDelta = {

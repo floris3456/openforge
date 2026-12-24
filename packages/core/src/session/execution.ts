@@ -2,6 +2,7 @@ export * as SessionExecution from "./execution.js"
 
 import { Cause, Clock, Context, Effect, Exit, Layer, Option } from "effect"
 import { Bus } from "../bus.js"
+import { StepReads } from "../database/step-reads.js"
 import { StoredCommit } from "../event/stored-commit.js"
 import { SessionStoreCommits } from "./store-commits.js"
 import { SessionContinuity } from "../continuity.js"
@@ -336,7 +337,10 @@ export const layer = Layer.effect(
             boundGeneration: bound?.running ? bound.generation : undefined,
           })
           return true
-        }).pipe((effect) => logLifecycle(sessionID, effect)),
+        }).pipe(
+          (effect) => logLifecycle(sessionID, effect),
+          (start) => StepReads.ended(sessionID).pipe(Effect.andThen(StepReads.during(sessionID, start))),
+        ),
       drain: (sessionID, force, continued) =>
         Effect.gen(function* () {
           const at: SessionRunner.Position = continued
@@ -364,7 +368,7 @@ export const layer = Layer.effect(
               .pipe(Effect.orDie)
           }
           return yield* exit
-        }),
+        }).pipe((turn) => StepReads.during(sessionID, turn)),
       silenceIdle,
       // One terminal observation per busy period, covering every coalesced drain.
       settled: (sessionID, exit, reason) =>
@@ -418,7 +422,7 @@ export const layer = Layer.effect(
             yield* settlement.deliver.pipe(
               Effect.ignoreCause({ log: "Error", message: "Subagent report delivery failed" }),
             )
-          }),
+          }).pipe((end) => StepReads.during(sessionID, end), Effect.ensuring(StepReads.ended(sessionID))),
         ),
     })
     // Runs before the coordinator interrupts its executions, so they can tell a stop from a user interrupt.

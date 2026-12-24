@@ -1,5 +1,8 @@
 import type { MessagePort } from "node:worker_threads"
 import type { EventCall } from "../event/store-call.js"
+import type { ReadAhead } from "./read-ahead.js"
+import type { StoreUnit } from "./store-unit.js"
+import type { Written } from "./statement-tables.js"
 
 // openforge (spec database-off-main-thread): what the service and its store thread (store-worker.ts) send each other.
 // A module of its own, since importing the thread's module runs it.
@@ -22,9 +25,13 @@ export type Start = {
  * VALUES (rows as arrays) and SAFE_INTEGERS or'ed; and the BEGIN of a transaction that starts with it, run first. A
  * BEGIN that fails is the statement's failure, and the statement doesn't run. `null` closes the store. An event sent
  * whole (EventCall) runs its own transaction; its answer's rows are its sequence, or none when nothing was committed.
+ * A unit (StoreUnit) runs whole in a transaction that only reads; its answer's one row is its result, none when it was
+ * declined or failed.
+ * With `ahead` the thread runs those reads once the event is committed, before its next message, and answers them too.
  */
 export type Request =
-  | { readonly event: EventCall.Call }
+  | { readonly unit: StoreUnit.Call }
+  | { readonly event: EventCall.Call; readonly ahead?: ReadonlyArray<ReadAhead.Read> }
   | readonly [sql: string, params: ReadonlyArray<unknown>, flags: number, begin?: string]
   | null
 
@@ -40,13 +47,17 @@ export type Failure = {
   readonly byteOffset?: number
 }
 
-/** A statement's answer: its rows or its failure, and whether the connection is in a transaction after it. */
+/**
+ * A statement's answer: its rows or its failure, and whether the connection is in a transaction after it. An event's
+ * also names what it wrote, and holds the rows of each read that went with it, null for one that failed.
+ */
 export type Answer =
   | readonly [
       rows: ReadonlyArray<unknown>,
       inTransaction: boolean,
       failure?: undefined,
-      written?: ReadonlyArray<string>,
+      written?: ReadonlyArray<Written>,
+      ahead?: ReadonlyArray<ReadonlyArray<unknown> | null>,
     ]
   | readonly [rows: null, inTransaction: boolean, failure: Failure]
 

@@ -9,6 +9,7 @@ import { SessionLegacy } from "@opencode/schema/session-legacy"
 import { isRecord } from "@opencode/util/record"
 import { Database } from "../database/database.js"
 import { DatabaseBatch } from "../database/batch.js"
+import { StoreUnit } from "../database/store-unit.js"
 import { MessageDecodeError } from "./error.js"
 import { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
@@ -361,13 +362,24 @@ const readText = Effect.fnUntraced(function* (
   }
 })
 
-/** The window kept for this step with the rows changed since read again; undefined when that doesn't make it whole. */
-const readChanged = Effect.fnUntraced(function* (
-  db: DatabaseService,
-  sessionID: SessionSchema.ID,
-  since: SessionKept.Since<TextWindow>,
-) {
-  if (since.messages.size === 0 && since.shells.size === 0 && !since.open) return since.window
+/**
+ * What a step asks for of a history it keeps: the rows after `seq`, none when nothing was added, and those named, which
+ * may have changed.
+ */
+interface Asked {
+  readonly seq: number | undefined
+  readonly named: ReadonlyArray<SessionMessage.ID>
+}
+
+/** The rows a step asked for: those after its history's number, and of those named the ones that are still there. */
+interface Changed {
+  readonly added: ReadonlyArray<TextRow>
+  readonly again: ReadonlyArray<TextRow>
+}
+
+/** Which rows of the history kept for this step may have changed since. */
+const askedOf = (since: SessionKept.Since<TextWindow>): Asked => {
+  if (since.messages.size === 0 && since.shells.size === 0 && !since.open) return { seq: undefined, named: [] }
   const kept = new Map([...(since.window.recent?.rows ?? []), ...since.window.rows].map((row) => [row.id, row]))
   const named = new Set(since.messages)
   const retried = since.open
@@ -382,17 +394,33 @@ const readChanged = Effect.fnUntraced(function* (
       (row.type === "shell" && since.shells.values().some((shellID) => row.data.includes(shellID)))
     )
       named.add(row.id)
-  const added = yield* textRows(db, sessionID, gt(SessionMessageTable.seq, since.seq))
+  return { seq: since.seq, named: [...named] }
+}
+
+const readChanged = Effect.fnUntraced(function* (db: DatabaseService, sessionID: SessionSchema.ID, asked: Asked) {
+  if (asked.seq === undefined) return { added: [], again: [] } satisfies Changed
+  const added = yield* textRows(db, sessionID, gt(SessionMessageTable.seq, asked.seq))
   const known = new Set(added.map((row) => row.id))
-  const again = new Map<SessionMessage.ID, TextRow>()
+  const again: TextRow[] = []
   for (const ids of DatabaseBatch.batches(
-    [...named].filter((id) => !known.has(id)),
+    asked.named.filter((id) => !known.has(id)),
     1,
     1,
   ))
-    for (const row of yield* textRows(db, sessionID, inArray(SessionMessageTable.id, ids))) again.set(row.id, row)
+    again.push(...(yield* textRows(db, sessionID, inArray(SessionMessageTable.id, ids))))
+  return { added, again } satisfies Changed
+})
+
+/** The window kept for this step with the rows read again; undefined when that doesn't make it whole. */
+const withChanged = (
+  since: SessionKept.Since<TextWindow>,
+  named: ReadonlyArray<SessionMessage.ID>,
+  { added, ...changed }: Changed,
+) => {
+  const again = new Map(changed.again.map((row) => [row.id, row]))
+  const kept = new Set([...(since.window.recent?.rows ?? []), ...since.window.rows].map((row) => row.id))
   // A row that went without the event that says so.
-  if (named.values().some((id) => kept.has(id) && !again.has(id))) return undefined
+  if (named.some((id) => kept.has(id) && !again.has(id))) return undefined
   const current = (rows: ReadonlyArray<TextRow>) => rows.map((row) => again.get(row.id) ?? row)
   const recent = since.window.recent
   return {
@@ -400,25 +428,59 @@ const readChanged = Effect.fnUntraced(function* (
     rows: [...current(since.window.rows), ...added],
     recent: recent && { ...recent, rows: current(recent.rows) },
   } satisfies TextWindow
-})
+}
 
 const charsOf = (rows: ReadonlyArray<TextRow>) =>
   rows.reduce((sum, row) => sum + row.data.length + row.parts.reduce((chars, part) => chars + part.length, 0), 0)
 
-/** {@link readText}, which for a chat at work reads only what changed since its last step; `seq` is its latest number. */
+type Read = {
+  /** The chat's latest number, and its instruction state, as of this read. */
+  readonly seq: number
+  readonly state: InstructionState.Row | undefined
+} & ({ readonly changed: Changed } | { readonly text: TextWindow })
+
+/**
+ * What a step reads of its chat at once: {@link readText}, or only the rows it asks for when the chat's number is still
+ * `asked.through`.
+ */
+const readStep = StoreUnit.define(
+  "session.history.step",
+  (
+    db: DatabaseService,
+    sessionID: SessionSchema.ID,
+    boundary: Boundary,
+    asked: (Asked & { readonly through: number }) | undefined,
+  ): Effect.Effect<Read, MessageDecodeError> =>
+    Effect.gen(function* () {
+      const at = yield* InstructionState.rowAt(db, sessionID)
+      if (asked?.through === at.seq) return { ...at, changed: yield* readChanged(db, sessionID, asked) }
+      return { ...at, text: yield* readText(db, sessionID, boundary) }
+    }),
+)
+
+/** {@link readText} with the chat's instruction state; a chat at work reads only what changed since its last step. */
 const readTextOnce = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   boundary: Boundary,
-  seq: number,
 ) {
-  if (!SessionKept.keeps(db, sessionID)) return yield* readText(db, sessionID, boundary)
   const key =
     typeof boundary === "string"
       ? boundary
       : JSON.stringify([boundary.ref.providerID, boundary.ref.id, boundary.credentialID])
-  const reading = SessionKept.reading<TextWindow>(db, sessionID, key, seq)
-  const changed = reading?.since && (yield* readChanged(db, sessionID, reading.since))
+  const plain =
+    typeof boundary === "string"
+      ? boundary
+      : {
+          ref: { providerID: boundary.ref.providerID, id: boundary.ref.id },
+          ...(boundary.credentialID === undefined ? {} : { credentialID: boundary.credentialID }),
+        }
+  const reading = SessionKept.reading<TextWindow>(db, sessionID, key)
+  const since = reading?.since
+  const asked = since && askedOf(since)
+  const first = yield* readStep(db, sessionID, plain, asked && { ...asked, through: since.through })
+  const changed =
+    since && asked && "changed" in first && reading.holds() ? withChanged(since, asked.named, first.changed) : undefined
   if (changed && SessionKept.checks()) {
     SessionKept.checked.windows++
     if (!isDeepStrictEqual(changed, yield* readText(db, sessionID, boundary))) {
@@ -426,9 +488,10 @@ const readTextOnce = Effect.fnUntraced(function* (
       return yield* Effect.die(new Error(`the history kept for ${sessionID} isn't the one the database holds`))
     }
   }
-  const window = changed ?? (yield* readText(db, sessionID, boundary))
-  reading?.keep(window, charsOf(window.rows) + charsOf(window.recent?.rows ?? []))
-  return window
+  const read = changed || "text" in first ? first : yield* readStep(db, sessionID, plain, undefined)
+  const window = changed ?? (read as Extract<Read, { readonly text: unknown }>).text
+  reading?.keep(read.seq, window, charsOf(window.rows) + charsOf(window.recent?.rows ?? []))
+  return { window, state: read.state }
 })
 
 /** The window from its text, with its media and the chat's instruction state, read in the same transaction. */
@@ -572,21 +635,18 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
   instructions: Instructions.List | undefined,
   boundary: Boundary,
 ) {
-  const stored = yield* db
-    .transaction(() =>
-      Effect.gen(function* () {
-        // openforge (task 30sr9bzsn6xm): the window read the instruction state in this transaction already.
-        const { seq, state } = yield* InstructionState.rowAt(db, sessionID)
-        const window = yield* fillWindow(db, yield* readTextOnce(db, sessionID, boundary, seq), state)
-        return {
-          window,
-          initial: instructions
-            ? yield* InstructionState.initialOf(db, sessionID, window.instruction, instructions)
-            : [],
-        }
-      }),
-    )
-    .pipe(Effect.orDie)
+  // openforge (task 30sr9bzsn6xm): the window comes with the instruction state read at the same moment.
+  const read = Effect.gen(function* () {
+    const { window: text, state } = yield* readTextOnce(db, sessionID, boundary)
+    const window = yield* fillWindow(db, text, state)
+    return {
+      window,
+      initial: instructions ? yield* InstructionState.initialOf(db, sessionID, window.instruction, instructions) : [],
+    }
+  })
+  // openforge (task hwhy5dzpn3xr): on a store's own thread the rows are read whole there, and what they name by its
+  // hash, media and instructions, never changes.
+  const stored = yield* (StoreUnit.offered(db) ? read : db.transaction(() => read)).pipe(Effect.orDie)
   return { initial: stored.initial, entries: yield* decodeWindow(stored.window, boundary).pipe(Effect.orDie) }
 })
 

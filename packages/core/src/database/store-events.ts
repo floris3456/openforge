@@ -14,10 +14,13 @@ import { CodeModeRepl } from "../codemode/repl.js"
 import { MediaFiles } from "../media/files.js"
 // Defines the store-only commit steps the thread runs by name.
 import "../session/store-commits.js"
+// Defines the units the thread runs by name.
+import "../session/history.js"
 import { SessionEvent } from "../session/event.js"
 import { SessionProjector } from "../session/projector.js"
 import { Database } from "./database.js"
 import { EffectDrizzleSqlite } from "./drizzle.js"
+import { StoreUnit } from "./store-unit.js"
 import { SAFE_INTEGERS, VALUES, type Answer } from "./store-protocol.js"
 
 // openforge (task evak8bv5tsq2): the store thread's side of an event sent to it whole (EventCall). Loaded the first
@@ -38,6 +41,7 @@ const MAIN: ReadonlySet<Event.Definition> = new Set([
 
 export interface Events {
   readonly run: (call: EventCall.Call) => Answer
+  readonly unit: (call: StoreUnit.Call) => Answer
 }
 
 export const load = async (
@@ -83,7 +87,24 @@ export const load = async (
     ),
   )
   const db = (await runtime.runPromise(Database.Service)).db
+  // Runs what may touch the connection now, at once: one that waits is over for the store.
+  const atOnce = <A, E>(effect: Effect.Effect<A, E>) => {
+    gate.open = true
+    const exit = runtime.runSyncExit(effect)
+    gate.open = false
+    // A transaction that suspended would let the thread's next message run inside it: it is undone at once.
+    if (connection.inTransaction) connection.run("ROLLBACK")
+    return exit
+  }
   return {
+    unit: (call) => {
+      const body = StoreUnit.bodyOf(call.name)
+      if (!body) return [[], false]
+      const exit = atOnce(
+        db.transaction(() => body(db, ...(call.args as ReadonlyArray<never>)), { behavior: "deferred" }),
+      )
+      return [Exit.isSuccess(exit) ? [exit.value] : [], false]
+    },
     run: (call) => {
       // An event whose projectors aren't all here (a type it doesn't know, or one projected elsewhere too) is declined:
       // no rows, and the main thread runs it.
@@ -98,8 +119,7 @@ export const load = async (
         ...(call.metadata ? { metadata: call.metadata } : {}),
         data: Schema.decodeUnknownSync(definition.data)(call.data),
       } as Event.Payload
-      gate.open = true
-      const exit = runtime.runSyncExit(
+      const exit = atOnce(
         db
           .transaction(
             () =>
@@ -117,9 +137,6 @@ export const load = async (
           )
           .pipe(Effect.catchIf(isSqlError, Effect.die)),
       )
-      gate.open = false
-      // A transaction that suspended would let the thread's next message run inside it: it is undone at once.
-      if (connection.inTransaction) connection.run("ROLLBACK")
       if (Exit.isSuccess(exit)) return [[exit.value!.seq], false]
       return [[], false]
     },

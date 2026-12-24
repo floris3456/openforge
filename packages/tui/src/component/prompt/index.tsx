@@ -1922,10 +1922,12 @@ export function Prompt(props: PromptProps) {
     if (agentLabel()) revealedPromptMetadata.add(local)
   })
   const borderHighlight = createMemo(() => tint(theme.border.base, highlight(), agentMetaAlpha()))
+  const [footerWidth, setFooterWidth] = createSignal<number>()
   const footerInput = () => ({
     sessionID: props.sessionID,
     mode: store.mode,
     showDetails: store.interrupt === 0 || dimensions().width >= 80,
+    width: footerWidth(),
   })
 
   const placeholderText = createMemo(() => {
@@ -2261,7 +2263,16 @@ export function Prompt(props: PromptProps) {
             }
           />
         </box>
-        <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
+        <box
+          width="100%"
+          flexDirection="row"
+          justifyContent="space-between"
+          gap={2}
+          onSizeChange={function (this: BoxRenderable) {
+            const width = this.width
+            queueMicrotask(() => setFooterWidth(width))
+          }}
+        >
           <Slot path="prompt.footer" input={footerInput()}>
             <Slot path="prompt.footer.status" input={footerInput()}>
               <box

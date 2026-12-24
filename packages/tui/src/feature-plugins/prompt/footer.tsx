@@ -21,6 +21,8 @@ export function PromptFooter(props: {
   sessionID?: string
   mode: "normal" | "shell"
   showDetails: boolean
+  /** The columns of the row it shares with the folder; until they are known, the window's count. */
+  width?: number
   hints?: boolean
 }) {
   const dimensions = useTerminalDimensions()
@@ -79,8 +81,14 @@ export function PromptFooter(props: {
     const items = status()
     if (items.core.length === 0 && items.extras.length === 0 && !cache())
       return { usage: [] as string[], cache: false, shortcuts: hints && dimensions().width >= 44 }
+    // Beside the sidebar the row is shorter than the window, and what runs, before the usage, takes of its room.
+    const whole = dimensions().width - 8
+    const beside = props.width !== undefined && props.width < whole ? props.width : undefined
+    const running =
+      live().length > 0 ? stringWidth(`${shortcut("session.child.first") ?? ""} ${live().join(" · ")} · `) : 0
     return promptFooterLayout({
-      width: Math.max(0, dimensions().width - 8),
+      width: Math.max(0, beside === undefined ? whole : beside - running),
+      folder: beside === undefined ? 28 : 16,
       core: items.core,
       extras: items.extras,
       cache: cache()?.text,
@@ -191,6 +199,7 @@ export default Plugin.define({
             sessionID={props.sessionID}
             mode={props.mode}
             showDetails={props.showDetails}
+            width={props.width}
             hints={config.prompt?.hints}
           />
         )
@@ -201,13 +210,15 @@ export default Plugin.define({
 
 function promptFooterLayout(input: {
   width: number
+  /** The most columns kept for the folder beside it. */
+  folder: number
   core: string[]
   extras: string[]
   cache?: string
   shortcuts: string[]
 }) {
   const shortcuts = input.shortcuts.join(" · ")
-  const available = Math.max(0, input.width - Math.min(28, Math.floor(input.width / 2)))
+  const available = Math.max(0, input.width - Math.min(input.folder, Math.floor(input.width / 2)))
   // In a narrow window the extras go first (the subagents' share, then the cache's), then the shortcuts, whose room the
   // extras may take, then the usage; CLIProxyPacer's cache item goes last.
   const cache = input.cache ?? ""

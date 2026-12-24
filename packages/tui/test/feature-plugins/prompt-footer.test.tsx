@@ -451,3 +451,67 @@ test("prompt footer shows warm cache hit % and subagent cost breakdown", async (
     app.renderer.destroy()
   }
 })
+
+// Beside the sidebar the row is a third shorter than the window: counted by the window's width, the two shares pushed the
+// folder out of it and cut the last words.
+test("the extras go when the row itself has no room for them, also in a wide window, and what runs counts too", async () => {
+  const color = RGBA.fromInts(200, 200, 200)
+  const [running, setRunning] = createSignal(false)
+  const context = {
+    location: { directory: "/workspace" },
+    theme: { text: { base: color, muted: color } },
+    keymap: {
+      shortcuts: (id: string) =>
+        id === "command.palette.show" ? ["ctrl+p"] : id === "session.child.first" ? ["down"] : [],
+      dispatch: () => {},
+    },
+    client: { rpc: () => ({ get: () => Promise.resolve(null), events: { on: () => () => {} } }) },
+    data: {
+      on: () => () => {},
+      session: {
+        family: () => ["session"],
+        status: () => "idle",
+        get: () => ({ id: "session", location: { directory: "/workspace" }, cost: 1.0 }),
+        cost: () => 1.45,
+        message: {
+          list: () => [
+            {
+              id: "m1",
+              type: "assistant",
+              model: { providerID: "opencode", id: "deepseek-v4.1-flash" },
+              tokens: { input: 500, output: 100, reasoning: 0, cache: { read: 99_500, write: 0 } },
+            },
+          ],
+        },
+      },
+      job: { list: () => [] },
+      shell: { list: () => (running() ? [{ metadata: { sessionID: "session" } }] : []) },
+      location: { model: { list: () => [] } },
+    },
+  } as unknown as Context
+  const [width, setWidth] = createSignal(80)
+  const app = await testRender(
+    () => (
+      <box width={width()} flexDirection="row" justifyContent="space-between" gap={2}>
+        <PromptFooter context={context} sessionID="session" mode="normal" showDetails={true} width={width()} />
+      </box>
+    ),
+    { width: 127, height: 2 },
+  )
+  const line = async () => {
+    await app.renderOnce()
+    return app.captureCharFrame()
+  }
+  try {
+    expect(await line()).toMatch(/\$1\.45 · 99\.5% cache · \$0\.45 sub.*ctrl\+p commands/)
+    setWidth(70)
+    expect(await line()).toMatch(/\$1\.45 · 99\.5% cache *ctrl\+p commands/)
+    setWidth(55)
+    expect(await line()).toMatch(/\$1\.45 *ctrl\+p commands/)
+    setWidth(70)
+    setRunning(true)
+    expect(await line()).toMatch(/down 1 shell · .*\$1\.45 *ctrl\+p commands/)
+  } finally {
+    app.renderer.destroy()
+  }
+})

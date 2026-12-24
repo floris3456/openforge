@@ -225,7 +225,8 @@ const connectOpenAI = (handler: Handler) =>
     }).pipe(
       Effect.filterOrFail((ready) => ready),
       Effect.retry(Schedule.spaced("10 millis")),
-      Effect.timeout("2 seconds"),
+      // openforge: 2 s was too short on a busy machine, where the plugins took up to 8.5 s.
+      Effect.timeout("20 seconds"),
     )
     return yield* Effect.promise(() =>
       handler(
@@ -518,7 +519,7 @@ it.live(
       })
     }),
   // Real retries wait 18 * 200 ms; startup and scoped cleanup also count toward the deadline.
-  { timeout: 10_000 },
+  { timeout: 30_000 },
 )
 
 it.live("serves the session view operation and missing-session error", () =>

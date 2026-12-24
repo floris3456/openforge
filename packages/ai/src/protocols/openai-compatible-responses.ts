@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { Api } from "../api.js"
 import { internal } from "../api-internal.js"
+import { statelessResponses } from "../providers/open-responses-options.js"
 import { LanguageModel, type LLMRequest } from "../schema/index.js"
 import type { CompactOperation } from "../route/client.js"
 import { Protocol } from "../route/protocol.js"
@@ -131,6 +132,7 @@ export const compacting = (model: LanguageModel) => {
     provider: model.provider,
     api: over(compactSystemParts),
     auth: model.auth,
+    options: statelessResponses,
     // The endpoint turns them back into the step's own messages, whatever the Responses protocol gives this model.
     capabilities: { tools: { updates: StartBinding.of(model)?.tools ? toolUpdates.kinds : [] } },
   })

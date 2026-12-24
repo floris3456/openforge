@@ -3037,6 +3037,203 @@ describe("PacerConnection chats", () => {
       }),
   )
 
+  // 24 Dec 2026, 00:31 CET: after 0.0.163 -> 0.0.164 the 100 newest chats reached back 0.8 minutes, and the chats that
+  // had waited longer on their commands were never told of again.
+  it.effect(
+    "tells CPP after a restart of every chat with a running job, listed or not, and nothing of one CPP doesn't know",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        const [waiting, parent, back, foreign] = yield* Effect.forEach([0, 1, 2, 3], () => chat(h))
+        const child = yield* chat(h, parent)
+        // CPP's list is full of newer chats; it has these too, but the last, whose steps went to another provider.
+        h.cpp.stated = Array.from({ length: PacerConnection.LISTED }, (_, index) => ({
+          id: 1_000 + index,
+          ext: `00000000-0000-5000-8000-${String(index).padStart(12, "0")}`,
+          descendants: [],
+        }))
+        for (const id of [waiting, parent, back])
+          h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), h.cpp.time()))
+        const shell = (sessionID: SessionID, shellID: string): Job.Recovery => ({
+          kind: "shell",
+          sessionID,
+          shellID,
+          command: "sleep 4000",
+        })
+        // The restarted service has their jobs already; no event of these chats came here.
+        const stops = [
+          yield* background(h, "sh_first", shell(waiting, "sh_first")),
+          yield* background(h, "sh_second", shell(waiting, "sh_second")),
+          yield* background(h, child, {
+            kind: "subagent",
+            parentSessionID: parent,
+            childSessionID: child,
+            agent: "general",
+            description: "long work",
+          }),
+          yield* background(h, "sh_foreign", shell(foreign, "sh_foreign")),
+        ]
+        yield* online(h)
+        yield* until("both told", () => activities(h, waiting).length === 1 && activities(h, parent).length === 1)
+        // One whose shell the service takes back only after the connect.
+        stops.push(yield* background(h, "sh_back", shell(back, "sh_back")))
+        stops.push(yield* background(h, "sh_foreign_2", shell(foreign, "sh_foreign_2")))
+        yield* until("the one taken back told", () => activities(h, back).length === 1)
+        yield* idle(h)
+        yield* settle
+        expect(activities(h, waiting)).toEqual(["active"])
+        expect(activities(h, parent)).toEqual(["active"])
+        // Each was asked for once, however many jobs it has; the subagent's own chat has none.
+        for (const id of [waiting, parent, back, foreign]) expect(seen(h, viewPath(id))).toHaveLength(1)
+        expect(seen(h, viewPath(child))).toEqual([])
+        expect(seen(h, `${viewPath(foreign)}/events`, "POST")).toEqual([])
+
+        // It is renewed as any while the job runs, and ended with the last of its jobs.
+        yield* elapse(h, PacerConnection.RENEW_MS)
+        yield* until("renewed", () => activities(h, waiting).length === 2 && activities(h, parent).length === 2)
+        yield* Effect.forEach(stops, (stop) => stop)
+        yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: waiting })
+        yield* until("ended", () => activities(h, waiting).length === 3)
+        expect(activities(h, waiting)).toEqual(["active", "active", "inactive"])
+        expect(seen(h, `${viewPath(foreign)}/events`, "POST")).toEqual([])
+      }),
+  )
+
+  it.effect("asks again for a chat outside CPP's list when the answer came too late", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const id = yield* chat(h)
+      h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), h.cpp.time()))
+      const stop = yield* background(h, "sh_late", {
+        kind: "shell",
+        sessionID: id,
+        shellID: "sh_late",
+        command: "sleep 4000",
+      })
+      h.cpp.holds.add(viewPath(id))
+      yield* online(h)
+      yield* until("asked", () => seen(h, viewPath(id)).length === 1)
+      yield* TestClock.adjust(PacerHttp.TIMEOUT_MS)
+      yield* idle(h)
+      expect(activities(h, id)).toEqual([])
+      h.cpp.release()
+      yield* elapse(h, PacerConnection.RETRY_MS)
+      yield* until("told", () => activities(h, id).length === 1)
+      yield* stop
+    }),
+  )
+
+  // 24 Dec 2026, 00:21 CET: a worker with commands running was compacted through CPP, which ended its activity; it was
+  // told again only at the next renewal, up to 20 minutes on, and that one never came: openforge restarted before it.
+  it.effect("tells a chat's work again at once after what ends its activity on CPP: a compaction, a change, a revert", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const [id, idler] = yield* Effect.forEach([0, 1], () => chat(h))
+      const assistantMessageID = yield* step(h, id)
+      yield* step(h, idler)
+      const calls = tools(h, id, assistantMessageID)
+      yield* calls.call("dev", "shell", { command: "bun run dev", background: true })
+      const stop = yield* background(h, "sh_dev", {
+        kind: "shell",
+        sessionID: id,
+        shellID: "sh_dev",
+        command: "bun run dev",
+      })
+      yield* calls.done("dev")
+      const events = (sessionID: SessionID) =>
+        seen(h, `${viewPath(sessionID)}/events`, "POST").map((item) => (item.body as Json).type)
+      yield* until("active", () => events(id).length === 1)
+      const compaction = (sessionID: SessionID, model: typeof cppModel) =>
+        Effect.gen(function* () {
+          yield* h.bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto" })
+          yield* h.bus.publish(SessionEvent.Compaction.Ended, { sessionID, reason: "auto", model, text: "summary" })
+        })
+      // One through CPP is not told: CPP saw it, and ended the activity with it.
+      yield* compaction(id, cppModel)
+      yield* until("told after the compaction", () => events(id).length === 2)
+      yield* compaction(id, otherModel)
+      yield* until("told after the one told", () => events(id).length === 4)
+      yield* h.sessions.switchAgent({ sessionID: id, agent: Agent.ID.make("plan") })
+      yield* until("told after another agent", () => events(id).length === 6)
+      yield* h.sessions.switchModel({ sessionID: id, model: { ...cppModel, id: Model.ID.make("model-c") } })
+      yield* until("told after another model", () => events(id).length === 8)
+      yield* h.bus.publish(SessionEvent.RevertEvent.Staged, {
+        sessionID: id,
+        revert: { messageID: SessionMessage.ID.create() },
+      })
+      yield* until("told after a revert", () => events(id).length === 10)
+      yield* compaction(idler, cppModel)
+      yield* idle(h)
+      yield* settle
+      expect(events(id)).toEqual([
+        "active",
+        "active",
+        ...["compacted", "agent_switched", "model_changed", "reverted"].flatMap((type) => [type, "active"]),
+      ])
+      // A chat without work has none to tell.
+      expect(events(idler)).toEqual([])
+      yield* stop
+    }),
+  )
+
+  it.effect("tells CPP the changes of a chat its list left out after a restart, and none of a chat it doesn't know", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const [renamed, remodelled, switched, reverted, compacted, deleted, foreign] = yield* Effect.forEach(
+        Array.from({ length: 7 }),
+        () => chat(h),
+      )
+      for (const id of [renamed, remodelled, switched, reverted, compacted, deleted])
+        h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), h.cpp.time()))
+      yield* online(h)
+      const revert = { messageID: SessionMessage.ID.create() }
+      yield* h.sessions.rename({ sessionID: renamed, title: "A synthetic title" })
+      yield* h.sessions.switchModel({ sessionID: remodelled, model: otherModel })
+      yield* h.sessions.switchAgent({ sessionID: switched, agent: Agent.ID.make("plan") })
+      yield* h.bus.publish(SessionEvent.RevertEvent.Staged, { sessionID: reverted, revert })
+      yield* h.bus.publish(SessionEvent.Compaction.Started, { sessionID: compacted, reason: "manual" })
+      yield* h.bus.publish(SessionEvent.Compaction.Ended, {
+        sessionID: compacted,
+        reason: "manual",
+        model: otherModel,
+        text: "summary",
+      })
+      yield* h.sessions.remove(deleted)
+      yield* h.sessions.rename({ sessionID: foreign, title: "Another title" })
+      yield* h.sessions.switchModel({ sessionID: foreign, model: otherModel })
+      yield* h.sessions.switchAgent({ sessionID: foreign, agent: Agent.ID.make("plan") })
+      const types = (id: SessionID) =>
+        seen(h, `${viewPath(id)}/events`, "POST")
+          .map((item) => (item.body as Json).type)
+          .filter((type) => type !== "label" || id === renamed || id === foreign)
+      yield* until("all told", () =>
+        [renamed, remodelled, switched, reverted, compacted, deleted].every((id) => types(id).length === 1),
+      )
+      yield* idle(h)
+      yield* settle
+      expect([renamed, remodelled, switched, reverted, compacted, deleted].map((id) => types(id))).toEqual([
+        ["label"],
+        ["model_changed"],
+        ["agent_switched"],
+        ["reverted"],
+        ["compacted"],
+        ["closed"],
+      ])
+      expect(types(foreign)).toEqual([])
+      expect(seen(h, viewPath(foreign))).toHaveLength(1)
+      // Its first step through CPP makes it known: its label is told then, and its next change.
+      yield* step(h, foreign)
+      yield* until("labelled", () => types(foreign).length === 1)
+      yield* h.sessions.switchModel({ sessionID: foreign, model: cppModel })
+      yield* h.sessions.switchModel({ sessionID: foreign, model: otherModel })
+      yield* until("its model told", () => types(foreign).length > 1)
+      yield* idle(h)
+      expect(types(foreign)[0]).toBe("label")
+      expect(new Set(types(foreign).slice(1))).toEqual(new Set(["model_changed"]))
+    }),
+  )
+
   it.effect("tells no inactive for a chat closed with work: CPP ends its activity with its pings", () =>
     Effect.gen(function* () {
       const h = yield* harness()

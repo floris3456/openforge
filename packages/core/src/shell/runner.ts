@@ -121,8 +121,8 @@ export interface Interface {
   /** Locations with a running command. */
   readonly running: Effect.Effect<ReadonlyArray<Location.Ref>>
   /**
-   * The runners found at start that hold commands, once each has been tried (at most 5 s): a release switch rolls
-   * back when one can't be reached, since its commands would not reach their tool calls.
+   * The runners found at start that hold commands, once each has been tried (at most 5 s from the start): a release
+   * switch rolls back when one can't be reached, since its commands would not reach their tool calls.
    */
   readonly runners: Effect.Effect<ReadonlyArray<Continuity.Runner>>
   /**
@@ -475,6 +475,13 @@ const layer = (options: Options) =>
               const directory = path.join(RunnerPaths.root(global.state), name)
               found.set(directory, { version: name, reachable: false, reason: "it did not answer" })
               return connectTo(directory).pipe(
+                // Asking for a command of an earlier service waits for all of these, and with it a restart's recovery of
+                // every chat, so a runner that hangs is given up: its commands read as lost.
+                Effect.timeoutOrElse({
+                  duration: "30 seconds",
+                  orElse: () =>
+                    Effect.fail(new RunnerClient.RunnerError({ reason: "lost", message: "it did not answer" })),
+                }),
                 Effect.match({
                   onSuccess: (remote) => found.set(directory, { version: remote.connection.version, reachable: true }),
                   onFailure: (error) =>
@@ -488,6 +495,13 @@ const layer = (options: Options) =>
           ),
         ),
         Effect.ensuring(Deferred.succeed(adopted, undefined)),
+        Effect.forkIn(scope, { startImmediately: true }),
+      )
+      // One wait for all who ask: a restart asks for every chat it takes up, one after the other.
+      const tried = yield* Deferred.make<void>()
+      yield* Deferred.await(adopted).pipe(
+        Effect.timeoutOption("5 seconds"),
+        Effect.andThen(Deferred.succeed(tried, undefined)),
         Effect.forkIn(scope, { startImmediately: true }),
       )
 
@@ -754,10 +768,7 @@ const layer = (options: Options) =>
         running: Effect.sync(() =>
           [...entries.values()].flatMap((entry) => (!entry.exit && !entry.removed ? [entry.location] : [])),
         ),
-        runners: Deferred.await(adopted).pipe(
-          Effect.timeoutOption("5 seconds"),
-          Effect.map(() => [...found.values()]),
-        ),
+        runners: Effect.map(Deferred.await(tried), () => [...found.values()]),
         detach: Effect.sync(() => {
           detaching = true
         }),

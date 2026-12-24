@@ -3,6 +3,7 @@ import fs from "fs"
 import net from "net"
 import path from "path"
 import { Deferred, Effect, Exit, Fiber, Layer, Queue, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { RunnerClient } from "@opencode/runner/client"
 import { RunnerOutput } from "@opencode/runner/output"
 import { RunnerPaths } from "@opencode/runner/paths"
@@ -112,6 +113,50 @@ describe("Shell through the tool runner", () => {
         { version: "9.0.0", reachable: false, reason: "the runner did not greet" },
       ])
       fs.writeFileSync(release, "")
+    }),
+  )
+
+  it.effect("waits 5 seconds for a runner that hangs, once for all who ask, and 30 for its commands", () =>
+    Effect.gen(function* () {
+      const host = yield* machine
+      const hung = RunnerPaths.directory(host.state, "9.0.0")
+      fs.mkdirSync(hung, { recursive: true })
+      fs.writeFileSync(RunnerPaths.token(hung), "token")
+      const connected = yield* Deferred.make<void>()
+      const sockets = new Set<net.Socket>()
+      const server = net.createServer((socket) => {
+        socket.on("error", () => {})
+        sockets.add(socket)
+        Deferred.doneUnsafe(connected, Exit.void)
+      })
+      yield* Effect.acquireRelease(
+        Effect.callback<void>((resume) => {
+          server.listen(RunnerPaths.socket(hung), () => resume(Effect.void))
+        }),
+        () =>
+          Effect.sync(() => {
+            sockets.forEach((socket) => socket.destroy())
+            server.close()
+          }),
+      )
+
+      yield* Effect.gen(function* () {
+        const runner = yield* ShellRunner.Service
+        yield* Deferred.await(connected)
+        const command = yield* runner
+          .get(ShellSchema.ID.make("sh_of_the_hung"))
+          .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+        const first = yield* runner.runners.pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust("5 seconds")
+        const found = [{ version: "9.0.0", reachable: false, reason: "it did not answer" }]
+        expect(yield* Fiber.join(first)).toEqual(found)
+        // The next chat of a restart asks too, and has its answer without another wait.
+        expect(yield* runner.runners).toEqual(found)
+
+        yield* TestClock.adjust("25 seconds")
+        expect(yield* Fiber.join(command)).toBeInstanceOf(ShellRunner.NotFoundError)
+        expect(yield* runner.runners).toEqual(found)
+      }).pipe(Effect.scoped, Effect.provide(host.service({ version: "0.1.1" })))
     }),
   )
 

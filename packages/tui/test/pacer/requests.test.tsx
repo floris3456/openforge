@@ -33,6 +33,8 @@ import {
 // it. Every frame the renderer draws is recorded and checked, not only the last.
 
 const FAR = 300
+/** A closed tab's list is read again at most this often. */
+const CLOSED = 5_000
 const KIND = /(\d\d:\d\d:\d\d) {2}(step|ping|title|compaction|explore|search)\b/
 
 /** The times of the request rows a frame shows, top to bottom. */
@@ -131,12 +133,15 @@ async function requestsTab(
 
 type Setup = Awaited<ReturnType<typeof requestsTab>>
 
+/** The toolbar's cache item: its countdown goes on as a test moves the clock. */
+const WARM = /warm \d+:\d\d/
+
 /** Opens the composer at the Requests tab with a click on the toolbar's cache item, as the spec's second way. */
 async function clickCacheItem(setup: Setup) {
-  const frame = await setup.frame((frame) => frame.includes("warm 23:41"))
+  const frame = await setup.frame((frame) => WARM.test(frame))
   const lines = frame.split("\n")
-  const row = lines.findIndex((line) => line.includes("warm 23:41"))
-  await setup.app.mockMouse.click(lines[row]!.indexOf("warm 23:41") + 2, row)
+  const row = lines.findIndex((line) => WARM.test(line))
+  await setup.app.mockMouse.click(lines[row]!.search(WARM) + 2, row)
 }
 
 /** Every frame drawn is one of the finished `states`, and none went unread. */
@@ -150,7 +155,7 @@ function finished(
   expect(unfinished.map((frame) => frame.text)).toEqual([])
 }
 
-const closed = (frame: string) => frame.includes("warm 23:41") && rowsOf(frame).length === 0
+const closed = (frame: string) => WARM.test(frame) && rowsOf(frame).length === 0
 const list = (rows: string[]) => (frame: string) => rowsOf(frame).join(" ") === rows.join(" ")
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => time(from + index))
 
@@ -650,7 +655,7 @@ describe("reads that keep the held page current", () => {
     await until(() => ids(setup)[0] === "req_-1", 5_000, "the new row")
     await setup.settle()
     // The newest held row was 0; 6 is the newest a minute older than it.
-    expect(lists(setup, start).map((call) => call.query)).toEqual([{ filter: "all", after: "req_6" }])
+    expect(lists(setup, start).map((call) => call.query)).toEqual([{ filter: "all", after: "req_6", limit: "500" }])
     expect(ids(setup)).toEqual(Array.from({ length: 31 }, (_, index) => `req_${index - 1}`))
     // Opening the tab reads no list: the new row is held.
     const opened = performance.now()
@@ -715,6 +720,7 @@ describe("a held list while the tab is closed", () => {
     })
     setup.fake.requests[CHAT] = [...fresh, ...setup.fake.requests[CHAT]!]
     setup.emit({ type: "pacer.requests.updated", data: { sessionID: CHAT } })
+    setup.clock.advance(CLOSED)
     await until(() => ids(setup)[0] === fresh[0]!.id, 5_000, `row ${fresh[0]!.id} held`)
   }
   const spaced = (count: number) =>
@@ -805,6 +811,194 @@ describe("a held list while the tab is closed", () => {
     await arrive(setup, 100, 20)
     expect(setup.pacer.page(CHAT, "all")!.items.length).toBeLessThanOrEqual(250)
     expect(ids(setup)).toEqual(setup.fake.requests[CHAT]!.slice(0, ids(setup).length).map((item) => item.id))
+  })
+})
+
+// Task 1wp5t5zfsv93: in a busy tree no held row was a minute old, so each new request read the whole first page, and a
+// held list cut to its bound was one again: 34 a minute on the owner's service, each through all the tree's requests.
+describe("a busy tree's list", () => {
+  const CLOCK = 10 * 60
+  const ids = (setup: Setup) => setup.pacer.page(CHAT, "all")!.items.map((item) => item.id)
+  const lists = (setup: Setup) => setup.fake.calls.filter((call) => call.path === `chat/${CHAT}/requests`)
+  const whole = (setup: Setup, filter: string) =>
+    lists(setup).filter((call) => call.query.filter === filter && !call.query.after && !call.query.cursor).length
+  /** How long the `n`th request takes: seconds, at times a minute and a half, at times seven minutes. */
+  const takes = (n: number) => (n % 97 === 0 ? 420 : n % 11 === 0 ? 90 : 2 + ((n * 7) % 19))
+
+  /** One request ends each second, listed by when it began; CPP refines its verdict three seconds later. */
+  async function busy(input: { open?: boolean; older?: number } = {}) {
+    const older = Array.from({ length: input.older ?? 1_000 }, (_, index) =>
+      request(index, { id: `old_${index}`, at: NOW - 500 - index * 1_000 }),
+    )
+    const setup = await requestsTab({ requests: older, delay: 0 })
+    older.forEach((item, index) => (setup.fake.stored[item.id] = older.length - index))
+    if (input.open) {
+      await clickCacheItem(setup)
+      await setup.frame((frame) => rowsOf(frame).length > 0)
+    }
+    const refined = (n: number) => (n % 9 === 0 ? "partial" : "hit")
+    let ended = 0
+    const seconds = async (count: number) => {
+      for (let one = 0; one < count; one++) {
+        setup.clock.advance(1_000)
+        const n = ++ended
+        const at = setup.clock.now() - takes(n) * 1_000 - (n % 500)
+        const row = request(0, { id: `new_${n}`, at, verdict: undefined })
+        setup.fake.stored[row.id] = older.length + n
+        setup.fake.requests[CHAT] = [...setup.fake.requests[CHAT]!, row]
+          .map((item) =>
+            item.id === `new_${n - 3}`
+              ? { ...item, verdict: refined(n - 3), miss: refined(n - 3) === "partial" }
+              : item,
+          )
+          .toSorted((a, b) => b.at - a.at)
+        setup.emit({ type: "pacer.requests.updated", data: { sessionID: CHAT } })
+        await setup.settle()
+      }
+    }
+    /** The held list is CPP's from its newest row down, without a gap or a double. */
+    const wrong = (filter: "all" | "misses" = "all") => {
+      const held = setup.pacer.page(CHAT, filter)!.items
+      const listed = setup.fake.requests[CHAT]!.filter((item) => filter === "all" || item.miss)
+      return held
+        .flatMap((item, index) => (item.id === listed[index]?.id ? [] : [`${filter} ${index}: ${item.id}`]))
+        .slice(0, 1)
+    }
+    const same = () => expect(wrong()).toEqual([])
+    return Object.assign(setup, { seconds, wrong, same, ended: () => ended, refined })
+  }
+  /** Waits until no read is under way and none follows. */
+  const read = async (setup: Setup) => {
+    for (let calls = -1; calls !== setup.fake.calls.length; ) {
+      calls = setup.fake.calls.length
+      await setup.settle()
+      await setup.settle()
+    }
+  }
+  /** Ends the wait of a closed tab's list, so that it holds what came. */
+  const caughtUp = async (setup: Setup) => {
+    setup.clock.advance(CLOSED)
+    await read(setup)
+  }
+  const count = (setup: Setup, what: string) => {
+    const reads = lists(setup)
+    const without = reads.filter((call) => !call.query.after && !call.query.cursor).length
+    console.log(`${what}: ${reads.length} reads of the list in ten minutes, ${without} of them whole`)
+  }
+
+  test("ten minutes with the tab closed ask for the whole list once, and read it at most every five seconds", async () => {
+    await using setup = await busy()
+    const wrong: string[] = []
+    const rows: number[] = []
+    for (let minute = 0; minute < CLOCK / 60; minute++) {
+      await setup.seconds(60)
+      await caughtUp(setup)
+      wrong.push(...setup.wrong(), ...setup.wrong("misses"))
+      rows.push(ids(setup).length)
+    }
+    count(setup, "closed")
+    expect(wrong).toEqual([])
+    expect(Math.max(...rows)).toBeLessThanOrEqual(270)
+    expect(whole(setup, "all")).toBe(1)
+    // Its first page held no miss, so the first one there was asked for the whole list of them again.
+    expect(whole(setup, "misses")).toBeLessThanOrEqual(2)
+    expect(lists(setup).filter((call) => call.query.filter === "all").length).toBeLessThanOrEqual(1 + CLOCK / 5 + 10)
+  }, 60_000)
+
+  test("ten minutes with the tab open ask for the whole list once, and each request shows as it comes", async () => {
+    await using setup = await busy({ open: true })
+    const wrong: string[] = []
+    for (let minute = 0; minute < CLOCK / 60; minute++) {
+      await setup.seconds(60)
+      await read(setup)
+      wrong.push(...setup.wrong())
+      if (!ids(setup).includes(`new_${setup.ended()}`)) wrong.push(`new_${setup.ended()} isn't there`)
+    }
+    count(setup, "open")
+    expect(wrong).toEqual([])
+    expect(whole(setup, "all")).toBe(1)
+    expect(whole(setup, "misses")).toBeLessThanOrEqual(2)
+  }, 60_000)
+
+  for (const open of [true, false])
+    test(`a verdict CPP refined after listing its request is held, with the tab ${open ? "open" : "closed"}`, async () => {
+      await using setup = await busy({ open })
+      for (let step = 0; step < 4; step++) {
+        await setup.seconds(35)
+        await (open ? read(setup) : caughtUp(setup))
+        const wrong = setup.pacer.page(CHAT, "all")!.items.flatMap((item) => {
+          const n = Number(item.id.match(/^new_(\d+)$/)?.[1] ?? Infinity)
+          return n <= setup.ended() - 5 && item.verdict !== setup.refined(n) ? [item.id] : []
+        })
+        expect(wrong).toEqual([])
+      }
+    }, 60_000)
+
+  test("opening the tab shows what is held at once, reads what came since in one read, and goes on down without a gap", async () => {
+    await using setup = await busy()
+    await setup.seconds(303)
+    await caughtUp(setup)
+    // One that is read, then two within the five seconds after it.
+    await setup.seconds(3)
+    const held = ids(setup).length
+    expect(ids(setup)).not.toContain(`new_${setup.ended()}`)
+    setup.fake.delay = 60
+    const opened = performance.now()
+    await clickCacheItem(setup)
+    expect(rowsOf(await setup.frame((frame) => rowsOf(frame).length > 0))).toHaveLength(6)
+    await until(() => ids(setup).includes(`new_${setup.ended()}`), 5_000, "the newest request")
+    const reads = setup.fake
+      .since(opened)
+      .filter((call) => call.path === `chat/${CHAT}/requests` && call.query.filter === "all")
+    expect(reads).toHaveLength(1)
+    expect(reads[0]!.query.after).toBeDefined()
+    setup.fake.delay = 0
+    await read(setup)
+    setup.same()
+    for (const more of [50, 100, 150]) {
+      const before = ids(setup).length
+      setup.pacer.more(CHAT, "all")
+      await until(() => ids(setup).length > before, 5_000, `${more} rows more`)
+      await setup.seconds(2)
+      await read(setup)
+      setup.same()
+    }
+    expect(ids(setup).length).toBeGreaterThan(held + 100)
+    expect(new Set(ids(setup)).size).toBe(ids(setup).length)
+  }, 60_000)
+
+  test("a list cut to its bound keeps its newest rows, and one read says where the older ones go on", async () => {
+    await using setup = await busy()
+    let cut = 0
+    for (let step = 0; step < 60; step++) {
+      const before = ids(setup)
+      await setup.seconds(5)
+      await caughtUp(setup)
+      if (ids(setup).length >= before.length) continue
+      cut++
+      expect(ids(setup).length).toBeGreaterThanOrEqual(100)
+      setup.same()
+    }
+    expect(cut).toBeGreaterThan(0)
+    await clickCacheItem(setup)
+    await read(setup)
+    const held = ids(setup).length
+    setup.pacer.more(CHAT, "all")
+    await until(() => ids(setup).length > held, 5_000, "the next page")
+    setup.same()
+    expect(whole(setup, "all")).toBe(1)
+  }, 60_000)
+
+  test("back after more new requests than a page, the rows between aren't left out", async () => {
+    await using setup = await busy()
+    setup.emit({ type: "pacer.status", data: { status: status("unreachable", { asOf: NOW }) } })
+    const fresh = Array.from({ length: 80 }, (_, index) =>
+      request(-1 - index, { at: NOW + (index + 1) * 100 }),
+    ).toReversed()
+    setup.fake.requests[CHAT] = [...fresh, ...setup.fake.requests[CHAT]!]
+    setup.emit({ type: "pacer.status", data: { status: status("on", { since: NOW + 60_000 }) } })
+    await until(() => ids(setup)[0] === "req_-80", 5_000, "the new rows")
+    setup.same()
   })
 })
 

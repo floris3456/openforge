@@ -34,7 +34,7 @@ export const RequestsQuery = Schema.Struct({
   after: Schema.optional(
     Schema.String.annotate({
       description:
-        "A request this list answered before: only the requests CLIProxyPacer stored after it, to keep a held list current. The answer names it as `after` when the read could start there; otherwise it is the first page. Not with `cursor`.",
+        "A request this list answered before: only that one, the requests above it and those CLIProxyPacer stored since, to keep a held list current. The answer names it as `after` when the read could start there; otherwise it is the first page. Not with `cursor`.",
     }),
   ),
 }).annotate({ identifier: "Pacer.RequestsQuery" })
@@ -667,6 +667,18 @@ const ReviewEndpoints = [
       "known",
       "Which of a chat's words are tasks",
       "Of up to 200 words of the chat, those that are tasks or steps of its project, each with its title, state, latest round and how many of that round's items wait for the person. A word known is kept 10 minutes, one that is no task a minute, so most asks read nothing. Empty without the capability.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.review.refs", "/api/experimental/pacer/chat/:sessionID/review/refs", {
+    params: ChatParams,
+    payload: Pacer.ReviewRefsQuery,
+    success: Schema.Struct({ data: Pacer.ReviewRefs }),
+    error: reviewErrors,
+  }).annotateMerge(
+    review(
+      "refs",
+      "Which tasks a chat's review references name",
+      "Of up to 200 tasks named by references (`review:<project>/<task>`), those that are there in any project the person can see, each with its title and state, and its project when that isn't the chat's own. From a CPP that can't say (`memory.review_refs`), the chat's own project's alone.",
     ),
   ),
   HttpApiEndpoint.get("pacer.review.waiting", "/api/experimental/pacer/chat/:sessionID/review/waiting", {

@@ -16209,7 +16209,7 @@
               "type": "string"
             },
             "required": false,
-            "description": "A request this list answered before: only the requests CLIProxyPacer stored after it, to keep a held list current. The answer names it as `after` when the read could start there; otherwise it is the first page. Not with `cursor`."
+            "description": "A request this list answered before: only that one, the requests above it and those CLIProxyPacer stored since, to keep a held list current. The answer names it as `after` when the read could start there; otherwise it is the first page. Not with `cursor`."
           }
         ],
         "security": [],
@@ -16899,6 +16899,108 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Pacer.ReviewKnownQuery"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/chat/{sessionID}/review/refs": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.review.refs",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.ReviewRefs"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError | LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Of up to 200 tasks named by references (`review:<project>/<task>`), those that are there in any project the person can see, each with its title and state, and its project when that isn't the chat's own. From a CPP that can't say (`memory.review_refs`), the chat's own project's alone. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "summary": "Which tasks a chat's review references name",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pacer.ReviewRefsQuery"
               }
             }
           },
@@ -33665,6 +33767,9 @@
               "$ref": "#/components/schemas/Pacer.ReviewRound"
             }
           },
+          "opens": {
+            "type": "number"
+          },
           "waiting": {
             "type": "array",
             "items": {
@@ -33727,6 +33832,9 @@
         "type": "object",
         "properties": {
           "n": {
+            "type": "number"
+          },
+          "place": {
             "type": "number"
           },
           "kind": {
@@ -34002,6 +34110,72 @@
         "required": ["item", "pane", "text"],
         "additionalProperties": false
       },
+      "Pacer.ReviewRefs": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "parent": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "title"],
+                  "additionalProperties": false
+                },
+                "project": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "name"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["id", "title", "state"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["items"],
+        "additionalProperties": false
+      },
+      "Pacer.ReviewRefsQuery": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200
+          }
+        },
+        "required": ["ids"],
+        "additionalProperties": false
+      },
       "Pacer.ReviewRound": {
         "type": "object",
         "properties": {
@@ -34024,6 +34198,10 @@
           "verdict": {
             "type": "string",
             "enum": ["pass", "deny"]
+          },
+          "lead": {
+            "type": "boolean",
+            "enum": [true]
           },
           "closed": {
             "type": "object",

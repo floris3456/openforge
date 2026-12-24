@@ -12,15 +12,17 @@ import {
   type TextBufferRenderable,
   type TextChunk,
 } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, For, on, onCleanup, Show } from "solid-js"
 import { useCursorStyle } from "../../config"
 import { Keymap } from "../../context/keymap"
 import { useTheme } from "../../context/theme"
 import { EmptyBorder, SplitBorder } from "../../ui/border"
 import { useDialog } from "../../ui/dialog"
-import { urlRanges } from "../../ui/link"
-import { displayRanges, findRanges, offsetRow, paintChunks, type FindPart, type FindRange } from "./find"
+import { useTextLinks } from "../../review/links"
+import { holdHeight } from "../../review/names"
+import { plainClick, urlRanges } from "../../ui/link"
+import { displayRanges, findRanges, offsetAt, offsetRow, paintChunks, type FindPart, type FindRange } from "./find"
 import { use } from "./render-context"
 
 export const FIND_MODE = "find"
@@ -314,35 +316,73 @@ const count = (items: readonly ShownItem[]) => items.reduce((total, item) => tot
 const textRow = (node: TextBufferRenderable, offset: number) => () =>
   node.isDestroyed ? undefined : node.y + offsetRow(node.lineInfo, node.plainText, offset)
 
-/** Plain transcript text with its Find matches painted. */
+/** Plain transcript text with its Find matches painted, the reviews it names as links. */
 export function FindText(props: { part: FindPart; fg: TextRenderable["fg"] }) {
   const ctx = use()
   const theme = useTheme()
+  const renderer = useRenderer()
   let node: TextRenderable | undefined
   const current = createMemo(() => {
     const match = ctx.find.current()
     return match?.messageID === props.part.messageID && match.partID === props.part.partID ? match.occurrence : -1
   })
+  const reviews = useTextLinks(
+    () => props.part.text,
+    () => node,
+  )
   const ranges = createMemo(() => findRanges(props.part.text, ctx.find.pattern()))
   const links = createMemo(() => urlRanges(props.part.text))
+  // Pieces of the text in order, each with what is shown for it. A review with a match in it is shown as written, so
+  // that the match can be seen.
   const pieces = createMemo(() => {
+    const shown = reviews.links().map((link) => ({
+      ...link,
+      named:
+        link.shown !== props.part.text.slice(link.start, link.end) &&
+        !ranges().some((range) => range.start < link.end && link.start < range.end),
+    }))
+    const inside = (at: number) => shown.some((link) => link.named && link.start < at && at < link.end)
     const cuts = [
       ...new Set([
         0,
-        ...[...ranges(), ...links()].flatMap((range) => [range.start, range.end]),
+        ...[...ranges(), ...links(), ...shown].flatMap((range) => [range.start, range.end]),
         props.part.text.length,
       ]),
-    ].sort((a, b) => a - b)
+    ]
+      .filter((at) => !inside(at))
+      .sort((a, b) => a - b)
     return cuts.slice(1).map((end, index) => {
       const start = cuts[index]!
       const occurrence = ranges().findIndex((range) => range.start <= start && start < range.end)
+      const review = shown.find((link) => link.start <= start && start < link.end)
       return {
-        text: props.part.text.slice(start, end),
+        start,
+        text: review?.named ? review.shown : props.part.text.slice(start, end),
         occurrence: occurrence === -1 ? undefined : occurrence,
-        href: links().find((link) => link.start <= start && start < link.end)?.href,
+        target: review?.target,
+        href: review ? undefined : links().find((link) => link.start <= start && start < link.end)?.href,
       }
     })
   })
+  createEffect(
+    on(pieces, (_, before) => {
+      if (before && node) holdHeight(node)
+      return true
+    }),
+  )
+  /** Where an offset of the message stands in what is shown of it. */
+  const shownAt = (offset: number) =>
+    pieces().reduce(
+      (at, piece) => (piece.start >= offset ? at : at + Math.min(piece.text.length, offset - piece.start)),
+      0,
+    )
+  const pieceAt = (x: number, y: number) => {
+    if (!node) return
+    const at = offsetAt(node.lineInfo, node.plainText, y - node.screenY, x - node.screenX)
+    if (at === undefined) return
+    let end = 0
+    return pieces().find((piece) => (end += piece.text.length) > at)
+  }
   const found = (occurrence: number | undefined) => {
     if (occurrence === undefined) return {}
     if (occurrence === current()) return { fg: theme.find.text.current, bg: theme.find.background.current }
@@ -352,14 +392,32 @@ export function FindText(props: { part: FindPart; fg: TextRenderable["fg"] }) {
   createEffect(() => {
     const occurrence = current()
     const range = ranges()[occurrence]
-    if (node && range) ctx.find.located({ ...props.part, occurrence }, textRow(node, range.start))
+    if (node && range) ctx.find.located({ ...props.part, occurrence }, textRow(node, shownAt(range.start)))
   })
 
   return (
-    <text ref={node} fg={props.fg}>
+    <text
+      ref={node}
+      fg={props.fg}
+      onMouseUp={(event) => {
+        if (plainClick(renderer, event) && reviews.open(pieceAt(event.x, event.y)?.target)) event.stopPropagation()
+      }}
+    >
       <For each={pieces()}>
         {(piece) => (
-          <Show when={piece.href} fallback={<span style={found(piece.occurrence)}>{piece.text}</span>}>
+          <Show
+            when={piece.href}
+            fallback={
+              <span
+                style={{
+                  ...(piece.target ? { fg: theme.markdown.link, underline: true } : {}),
+                  ...found(piece.occurrence),
+                }}
+              >
+                {piece.text}
+              </span>
+            }
+          >
             {(href) => (
               <a href={href()} style={{ fg: theme.markdown.link, underline: true, ...found(piece.occurrence) }}>
                 {piece.text}

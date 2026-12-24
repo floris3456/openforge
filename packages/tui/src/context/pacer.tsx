@@ -56,17 +56,26 @@ const HELD_CHATS = 8
 /** What-changed answers held, by request ID, besides those of the misses the held pages list. */
 const HELD_PROMPTS = 200
 /**
- * Rows a held page keeps while its chat's Requests tab is closed: past them, its next update reads a first page anew in
- * place of the rows after its last minute, and the misses it no longer lists let their answers go (task cgqpgvt6vs8f:
- * every row a shown chat received stayed held, about 1 KB each). A page read anew, not its newest rows kept: only CPP's
- * cursor goes on from a page's end.
+ * Rows a held page keeps while its chat's Requests tab is closed: past them, its next update cuts it to its newest
+ * `KEPT_ROWS`, and the misses it no longer lists let their answers go (task cgqpgvt6vs8f: every row a shown chat
+ * received stayed held, about 1 KB each). Only CPP's cursor goes on from a page's end, so the cut is where an answer of
+ * that many rows ends.
  */
 const HELD_ROWS = 200
+const KEPT_ROWS = 100
 /**
  * A held first page read again starts at its newest row this much older than its newest: CPP may refine a request's
- * verdict and cause just after listing it, so the rows of the last minute are read again with the new ones.
+ * verdict and cause just after listing it, so the rows of the last minute are read again with the new ones. In a busy
+ * tree no row held may be that old: it then starts at the oldest, not at a whole first page (task 1wp5t5zfsv93).
  */
 const REFINED = 60_000
+/** Rows such a read may answer: as many as the service takes, since the last minute's can be more than a page. */
+const UPDATE_ROWS = 500
+/**
+ * The least time between two reads of a list whose Requests tab is closed: the first new request after a quiet time is
+ * read at once, those within this time after it in one read at its end, or as the tab opens.
+ */
+const CLOSED_READS = 5_000
 /** What-changed reads ahead at once; a first page's newest row and one asked for now may run beside them. */
 const PROMPT_READS = 3
 /** Cache notices held, newest first: as many as the service holds. */
@@ -329,6 +338,8 @@ function createPacer(input: { clock: Clock }) {
     on([shown, shownOnCPP, () => store.epoch, resync], ([sessionID, active]) => {
       if (sessionID === undefined || !active) return
       untrack(() => {
+        nextRead = 0
+        dropWait()
         hold(sessionID)
         if (state() === "on" || state() === "unreachable") readView(sessionID)
         if (state() !== "on") return
@@ -360,7 +371,7 @@ function createPacer(input: { clock: Clock }) {
     })
 
   // One read of a first page at a time per chat and filter, and at most one waiting behind it. A page held since CPP
-  // last came back is kept current with the rows CPP stored after one of its own (task 2gxea2qs4gy6): the service
+  // last came back is kept current with the rows CPP stored from one of its own on (task 2gxea2qs4gy6): the service
   // answers them as `after`, or the first page when it can't (an older service, a row it no longer holds).
   const firstReads = new Map<string, { again: boolean }>()
   // The chats whose Requests tab is open: their held pages keep every row read, as the tab may show any of them.
@@ -376,15 +387,28 @@ function createPacer(input: { clock: Clock }) {
     firstReads.set(key, entry)
     const epoch = store.epoch
     const held = store.chats[sessionID]?.pages[filter]
-    const anew = held !== undefined && held.items.length > HELD_ROWS && !open.has(sessionID)
-    const after =
-      !anew && held && held.epoch === epoch
-        ? held.items.find((item) => item.at <= held.items[0]!.at - REFINED)?.id
-        : undefined
+    const cut = held !== undefined && held.items.length > HELD_ROWS && !open.has(sessionID)
+    const minuteOld = cut ? undefined : held?.items.find((item) => item.at <= held.items[0]!.at - REFINED)
+    const after = held?.epoch === epoch ? (minuteOld ?? held.items.at(-1))?.id : undefined
     void client.api.experimental.pacer.chat
-      .requests({ sessionID, filter, ...(after === undefined ? {} : { after }) })
+      .requests({
+        sessionID,
+        filter,
+        ...(after === undefined ? {} : { after, limit: cut ? KEPT_ROWS : UPDATE_ROWS }),
+      })
       .then(
-        (page) => applyFirst(sessionID, filter, page, epoch, anew),
+        (page) => {
+          // The tab opened meanwhile: it keeps every row, and the ones the cut left out are read behind this.
+          const opened = cut && open.has(sessionID)
+          if (opened) entry.again = true
+          applyFirst(
+            sessionID,
+            filter,
+            opened && page.after !== undefined ? { ...page, cursor: undefined } : page,
+            epoch,
+            cut && !opened,
+          )
+        },
         (error: unknown) => {
           if (!store.chats[sessionID] || store.chats[sessionID].pages[filter]) return
           setStore("chats", sessionID, "failed", error instanceof Error ? error.message : String(error))
@@ -395,16 +419,14 @@ function createPacer(input: { clock: Clock }) {
         if (entry.again && store.chats[sessionID] && state() === "on") readFirst(sessionID, filter)
       })
   }
-  const applyFirst = (sessionID: string, filter: PacerFilter, fresh: PacerRequests, epoch: number, anew: boolean) => {
+  const applyFirst = (sessionID: string, filter: PacerFilter, fresh: PacerRequests, epoch: number, cut: boolean) => {
     const chat = store.chats[sessionID]
     if (!chat) return
     const current = chat.pages[filter]
-    // A page read anew replaces the held one, unless the tab opened meanwhile.
-    const trim = anew && !open.has(sessionID)
     const merged =
       fresh.after !== undefined && current
         ? mergeAfter(unwrap(current), fresh)
-        : trim
+        : cut
           ? { items: fresh.items, cursor: fresh.cursor, asOf: fresh.asOf }
           : mergeFirst(current && unwrap(current), fresh)
     const page = { ...merged, epoch }
@@ -420,8 +442,12 @@ function createPacer(input: { clock: Clock }) {
         if (index >= 0) setStore("chats", sessionID, "pages", "misses", "items", index, reconcile(item))
       })
     })
-    readAhead(fresh.items, page.items[0])
-    if (trim) {
+    const kept = new Set(page.items.map((item) => item.id))
+    readAhead(
+      fresh.items.filter((item) => kept.has(item.id)),
+      page.items[0],
+    )
+    if (cut) {
       // What was kept for the rows let go goes with them: their answers past HELD_PROMPTS, and which not to read again.
       forgetPrompts()
       const listed = new Set(
@@ -435,8 +461,36 @@ function createPacer(input: { clock: Clock }) {
         }),
       )
     }
-    if (filter === "all" && misses && fresh.items.some((item) => item.miss && !missIDs.has(item.id)))
+    // A miss older than the misses held is on the next of their pages.
+    const oldest = misses?.cursor === undefined ? -Infinity : (misses.items.at(-1)?.at ?? -Infinity)
+    if (
+      filter === "all" &&
+      misses &&
+      fresh.items.some((item) => item.miss && !missIDs.has(item.id) && item.at >= oldest)
+    )
       readFirst(sessionID, "misses")
+  }
+  // When the shown chat's list may be read next while its tab is closed, and the read that waits for it.
+  let nextRead = 0
+  let wait: TimerHandle | undefined
+  const dropWait = () => {
+    if (wait !== undefined) clock.clearTimeout(wait)
+    wait = undefined
+  }
+  onCleanup(dropWait)
+  const readNew = (sessionID: string) => {
+    dropWait()
+    nextRead = clock.now() + CLOSED_READS
+    readFirst(sessionID, "all")
+  }
+  const readSoon = (sessionID: string) => {
+    if (wait !== undefined) return
+    const left = Math.min(CLOSED_READS, nextRead - clock.now())
+    if (left <= 0 || open.has(sessionID)) return readNew(sessionID)
+    wait = clock.setTimeout(() => {
+      wait = undefined
+      if (shown() === sessionID && state() === "on" && store.chats[sessionID]) readNew(sessionID)
+    }, left)
   }
 
   onCleanup(event.on("pacer.status", (event) => applyStatus(event.data.status)))
@@ -488,7 +542,7 @@ function createPacer(input: { clock: Clock }) {
       const sessionID = shown()
       if (sessionID === undefined || (event.data.sessionID !== undefined && event.data.sessionID !== sessionID)) return
       if (state() !== "on" || !store.chats[sessionID]) return
-      readFirst(sessionID, "all")
+      readSoon(sessionID)
     }),
   )
 
@@ -647,9 +701,13 @@ function createPacer(input: { clock: Clock }) {
     failed: (sessionID: string) => store.chats[sessionID]?.failed,
     loadingMore: (sessionID: string, filter: PacerFilter) => store.chats[sessionID]?.more[filter] ?? false,
     more,
-    /** The chat's Requests tab is open: its held pages keep every row read until the returned function says it closed. */
+    /**
+     * The chat's Requests tab is open: its held pages keep every row read until the returned function says it closed, and
+     * new requests that waited to be read are read now.
+     */
     watch(sessionID: string) {
       open.add(sessionID)
+      if (wait !== undefined && sessionID === shown() && state() === "on") readNew(sessionID)
       return () => {
         open.delete(sessionID)
       }
@@ -753,7 +811,8 @@ function createPacer(input: { clock: Clock }) {
 
 /**
  * A first page read again over the rows held: the new page, then the older rows held beyond it, with the cursor
- * that continues after them. Rows only grow at the top, so a held row the new page lacks is older than all of it.
+ * that continues after them. Rows only grow at the top, so a held row the new page lacks is older than all of it. With
+ * none of the held rows on it the new page replaces them: the rows between the two weren't read.
  */
 export function mergeFirst(
   held: { readonly items: readonly PacerRequest[]; readonly cursor?: string } | undefined,
@@ -762,23 +821,31 @@ export function mergeFirst(
   if (!held || fresh.cursor === undefined) return { items: fresh.items, cursor: fresh.cursor, asOf: fresh.asOf }
   const ids = new Set(fresh.items.map((item) => item.id))
   const tail = held.items.filter((item) => !ids.has(item.id))
-  if (tail.length === 0) return { items: fresh.items, cursor: fresh.cursor, asOf: fresh.asOf }
+  if (tail.length === 0 || tail.length === held.items.length)
+    return { items: fresh.items, cursor: fresh.cursor, asOf: fresh.asOf }
   return { items: [...fresh.items, ...tail], cursor: held.cursor, asOf: fresh.asOf }
 }
 
 /**
- * The requests CPP stored after a held page's row (`after`) over that page: the rows read again replace theirs, the new
- * ones go where their time puts them, and the page keeps its cursor. More than a page of them is a first page anew:
- * the rows between it and the held ones weren't read.
+ * The requests CPP stored from a held page's row on (`after`) over that page: the rows read again replace theirs, and
+ * the new ones go where their time puts them. CPP lists requests by when they began and stores them as they end, so a
+ * long one may belong far down. The merged page ends where the first of the two ends, with that one's cursor: below it
+ * one of them doesn't have every row, and the next older page does.
  */
 export function mergeAfter(
   held: { readonly items: readonly PacerRequest[]; readonly cursor?: string },
   fresh: PacerRequests,
 ) {
-  if (fresh.cursor !== undefined) return { items: fresh.items, cursor: fresh.cursor, asOf: fresh.asOf }
   const ids = new Set(fresh.items.map((item) => item.id))
-  const items = [...fresh.items, ...held.items.filter((item) => !ids.has(item.id))].toSorted((a, b) => b.at - a.at)
-  return { items, cursor: held.cursor, asOf: fresh.asOf }
+  const end = held.cursor === undefined ? -Infinity : (held.items.at(-1)?.at ?? -Infinity)
+  const freshEnd = fresh.cursor === undefined ? -Infinity : (fresh.items.at(-1)?.at ?? -Infinity)
+  const rest = held.items.filter((item) => !ids.has(item.id))
+  // Of two requests of one time CPP lists the one stored later first: a held row the answer lacks is the older one.
+  const merged =
+    freshEnd >= end && fresh.cursor !== undefined
+      ? { items: [...fresh.items, ...rest.filter((item) => item.at > freshEnd)], cursor: fresh.cursor }
+      : { items: [...fresh.items.filter((item) => item.at >= end), ...rest], cursor: held.cursor }
+  return { ...merged, items: merged.items.toSorted((a, b) => b.at - a.at), asOf: fresh.asOf }
 }
 
 export type Pacer = ReturnType<typeof createPacer>

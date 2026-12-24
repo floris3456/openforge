@@ -104,6 +104,7 @@ test("exposes every standard HTTP API group", () => {
   ])
   expect(Object.keys(client.experimental.pacer.review)).toEqual([
     "known",
+    "refs",
     "waiting",
     "get",
     "mark",

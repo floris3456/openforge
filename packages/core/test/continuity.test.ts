@@ -422,7 +422,8 @@ const diesAtStepEnd = Effect.gen(function* () {
 })
 
 /** Has the restart sweep run once more, to the end: whatever a start wakes is awake by then. */
-const swept = (generation: Generation) => Context.get(generation.context, SessionRestart.Service).resumeSuspendedSessions
+const swept = (generation: Generation) =>
+  Context.get(generation.context, SessionRestart.Service).resumeSuspendedSessions
 
 const lastRequest = (llm: TestLLM.TestInterface) =>
   llm.requests().pipe(Effect.map((requests) => JSON.stringify(requests.at(-1)?.messages)))

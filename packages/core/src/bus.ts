@@ -555,6 +555,8 @@ export function configured(options?: Options) {
               if (Exit.isSuccess(together)) {
                 const events = together.value.slice(0, held.length)
                 yield* tellHeld(held, events)
+                // Who waited goes on before what follows here, such as reading the turn's history on this thread.
+                yield* Effect.yieldNow
                 return together.value.slice(held.length)
               }
               for (const item of held) {

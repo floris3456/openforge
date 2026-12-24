@@ -2,6 +2,7 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
 import { VideoGeneration } from "@opencode/core/video-generation"
+import type { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect } from "effect"
 import { tmpdir } from "../../../core/test/fixture/tmpdir"
 import { serveRoutes } from "./routes"
@@ -74,6 +75,11 @@ export const chat = (
   provider = "fake",
   /** Told what the model is sent, as it comes. */
   asked?: (text: string) => void,
+  options: {
+    readonly overrides?: LayerNode.Replacements
+    /** Told each of the chat's events, as a client hears it. */
+    readonly heard?: (type: string) => void
+  } = {},
 ) =>
   Effect.gen(function* () {
     const model = yield* fakeModel(asked)
@@ -87,7 +93,7 @@ export const chat = (
         models: { fetch: false },
       },
       // It looks for running videos every 5 seconds, whatever the chats do: on a busy machine that fell into a turn.
-      [VideoGeneration.node.replace(VideoGeneration.unsupportedLayer)],
+      [VideoGeneration.node.replace(VideoGeneration.unsupportedLayer), ...(options.overrides ?? [])],
     )
     yield* server.pluginsLoaded(tmp.path)
     yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "notes.txt"), "a note\n".repeat(500)))
@@ -98,8 +104,8 @@ export const chat = (
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
         })
-        expect(response.status).toBe(200)
-        return (await response.json()) as { data: { id: string } }
+        expect(response.ok).toBe(true)
+        return (response.status === 204 ? undefined : await response.json()) as { data: { id: string } }
       })
     // The turns end on the event feed, as a client sees them end.
     const ended = new Map<string, () => void>()
@@ -122,6 +128,7 @@ export const chat = (
           buffer = buffer.slice(end + 2)
           if (!data) continue
           const event = JSON.parse(data) as { type?: string; data?: { sessionID?: string } }
+          if (event.type && event.data?.sessionID) options.heard?.(event.type)
           if (event.type?.startsWith("session.execution.") && event.type !== "session.execution.started")
             ended.get(event.data?.sessionID ?? "")?.()
         }
@@ -149,5 +156,5 @@ export const chat = (
       })
       expect(response.ok).toBe(true)
     })
-    return { turn, settled, store: store(tmp.path), sessionID: session.data.id }
+    return { turn, settled, post, store: store(tmp.path), sessionID: session.data.id }
   })

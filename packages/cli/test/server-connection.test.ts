@@ -94,6 +94,7 @@ test("a reconnect while a release switch runs takes the service the switch start
     policy: () => Effect.succeed("notify" as const),
     unavailable: () => Effect.succeed(undefined),
     newer: () => Effect.succeed(undefined),
+    turn: () => Effect.succeed(false),
     upgrade: () => Effect.die(new Error("no upgrade in this test")),
     switched: () => Effect.sync(() => asked.resolve("asked")).pipe(Effect.andThen(Deferred.await(done))),
     // The switch starts after this client connected.

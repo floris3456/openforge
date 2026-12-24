@@ -96,12 +96,28 @@ function shortPicture(width: number, height: number) {
 }
 
 async function screen(
-  input: { width?: number; height?: number; offered?: boolean; tmux?: boolean; images?: boolean } = {},
+  input: {
+    width?: number
+    height?: number
+    offered?: boolean
+    tmux?: boolean
+    images?: boolean
+    /** The terminal tmux names once asked again; until then it knows none. */
+    later?: string
+  } = {},
 ) {
+  const cell = { width: 10, height: 21 }
   const images =
     input.images === false
       ? undefined
-      : imageTerminal({ placeholders: input.tmux ?? true, cell: { width: 10, height: 21 } })
+      : imageTerminal({
+          placeholders: input.tmux ?? true,
+          cell,
+          ...(input.later && {
+            client: { termtype: "", passthrough: true, cell },
+            ask: async () => ({ termtype: input.later!, passthrough: true, cell }),
+          }),
+        })
   let toast!: ToastContext
   function Toasts() {
     toast = useToast()
@@ -570,6 +586,20 @@ describe("the review screen", () => {
         await until(() => writes(fake).length === 1, 5_000)
         expect(writes(fake)).toEqual([["PUT", `${TASK}/items/1`, { verdict: "deny" }]])
       }
+  })
+
+  // Started in a tmux session nobody was attached to: the pictures drawn as blocks were gone, and no sharp ones came.
+  test("once tmux names a terminal that shows them, the pictures on the screen turn sharp by themselves", async () => {
+    const { setup, images } = await opened({ later: "ghostty 1.4.0" })
+    await using _ = setup
+    const sharp = (frame: string) => frame.split("\u{10EEEE}").length - 1
+    const before = await setup.frame((frame) => /[▀▄█]{20}/.test(frame))
+    expect(sharp(before)).toBe(0)
+    expect(images!.sent).toEqual([])
+    images!.renderer.emit("focus")
+    // Both panes' pictures, 61 × 22 cells each, and the strip's.
+    await setup.frame((frame) => sharp(frame) > 2 * 61 * 22)
+    expect(transmitted(images!.sent).length).toBeGreaterThanOrEqual(3)
   })
 
   test("80 × 24 still shows every control, one pane at a time; smaller asks for a larger window", async () => {

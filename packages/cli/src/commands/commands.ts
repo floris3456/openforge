@@ -1245,6 +1245,8 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         ),
         // Set by the service --install writes: the player restarts onto a newly installed release.
         installed: Flag.Boolean("installed").pipe(Flag.withDefault(false), Flag.withHidden),
+        // Set by such a player for the one that follows while it restarts (../notify/handover.ts).
+        standIn: Flag.Boolean("stand-in").pipe(Flag.withDefault(false), Flag.withHidden),
         // The other end of `notify <ssh-target>` and `notify --via`, started there: occurrences go to stdout as lines.
         relay: Flag.Boolean("relay").pipe(Flag.withDefault(false), Flag.withHidden),
         // Hands each sound to this command instead of playing it: a recording stand-in where there is no sound device.

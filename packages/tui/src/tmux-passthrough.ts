@@ -45,6 +45,8 @@ export function createTmuxPassthrough(input: {
   readonly send: (sequence: string) => void
   /** Called when a key or a paste shows the pane active again after a resize made the answer stale. */
   readonly again: () => void
+  /** Called with the answers of a terminal that took longer than a question waits. */
+  readonly late: (client: TmuxClient) => void
   readonly limitMs?: number
 }) {
   /** Whether the pane is the active one, as tmux's focus events tell; undefined while none came. */
@@ -54,6 +56,8 @@ export function createTmuxPassthrough(input: {
   let asking:
     | { readonly answer: Answer; readonly finish: () => void; readonly done: Promise<TmuxClient | undefined> }
     | undefined
+  /** What came of the last question, once it has waited long enough: a slow terminal's answers still come. */
+  let open: Answer | undefined
 
   const onFocus = () => {
     focused = true
@@ -72,9 +76,14 @@ export function createTmuxPassthrough(input: {
   const handler = (sequence: string) => {
     const reply = readReply(sequence)
     if (!reply) return false
-    // A late answer, or one to another TUI's question in a pane that was active then, is dropped all the same.
-    if (asking) Object.assign(asking.answer, reply)
-    if (asking && reply.termtype !== undefined) asking.finish()
+    // One to another TUI's question in a pane that was active then is dropped all the same.
+    const answer = asking?.answer ?? open
+    if (answer) Object.assign(answer, reply)
+    if (reply.termtype === undefined) return true
+    if (asking) asking.finish()
+    const client = open && clientOf(open)
+    open = undefined
+    if (client) input.late(client)
     return true
   }
   input.renderer.on("focus", onFocus)
@@ -94,7 +103,11 @@ export function createTmuxPassthrough(input: {
       if (focused === false || (focused === undefined && stale)) return Promise.resolve(undefined)
       const answer: Answer = {}
       const { promise, resolve } = Promise.withResolvers<TmuxClient | undefined>()
-      const timer = setTimeout(() => finish(), input.limitMs ?? LIMIT_MS)
+      const timer = setTimeout(() => {
+        open = answer
+        finish()
+      }, input.limitMs ?? LIMIT_MS)
+      open = undefined
       const finish = () => {
         clearTimeout(timer)
         asking = undefined
@@ -104,6 +117,8 @@ export function createTmuxPassthrough(input: {
       input.send(QUESTION)
       return promise
     },
+    /** Another client may have attached, whichever pane is active: as after a resize, the next key or paste asks. */
+    doubt: onResize,
     dispose() {
       asking?.finish()
       input.renderer.off("focus", onFocus)

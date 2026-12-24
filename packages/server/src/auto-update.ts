@@ -1,6 +1,6 @@
 export * as AutoUpdate from "./auto-update"
 
-import { Event, type Failure, type Status } from "@opencode/schema/auto-update"
+import { Event, INTERVAL_MS, type Failure, type Status } from "@opencode/schema/auto-update"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Duration, Effect, Fiber, Layer, Scope, Semaphore, Stream } from "effect"
 import { Bus } from "@opencode/core/bus"
@@ -13,7 +13,7 @@ import { Bus } from "@opencode/core/bus"
 
 export type Policy = "disable" | "notify" | "auto"
 
-export const INTERVAL = Duration.minutes(15)
+export const INTERVAL = Duration.millis(INTERVAL_MS)
 
 export interface Driver {
   /** The global config's `update`. */
@@ -51,7 +51,10 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Au
 
 const none: Interface = {
   status: () =>
-    Effect.succeed({ enabled: false, unavailable: "This server does not update itself; only the background service does." }),
+    Effect.succeed({
+      enabled: false,
+      unavailable: "This server does not update itself; only the background service does.",
+    }),
   set: () => Effect.fail(new Error("This server does not update itself; only the background service does.")),
   run: Effect.void,
 }
@@ -134,5 +137,6 @@ export const make = Effect.fnUntraced(function* (driver: Driver) {
 export const layer = (driver?: Driver) =>
   driver ? Layer.effect(Service, make(driver)) : Layer.succeed(Service, Service.of(none))
 
-export const configured = (driver?: Driver) => makeGlobalNode({ service: Service, layer: layer(driver), deps: [Bus.node] })
+export const configured = (driver?: Driver) =>
+  makeGlobalNode({ service: Service, layer: layer(driver), deps: [Bus.node] })
 export const node = configured()

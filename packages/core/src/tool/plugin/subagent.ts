@@ -10,6 +10,7 @@ import { SessionContinuity } from "../../continuity.js"
 import { SessionArrivals } from "../../session/arrivals.js"
 import { Job } from "../../job.js"
 import { MemoryHeld } from "../../memory/held.js"
+import { MemoryOrders } from "../../memory/orders.js"
 import { MemoryTask } from "../../memory/task.js"
 import { Model } from "../../model.js"
 import { PacerModels } from "../../pacer/models.js"
@@ -46,8 +47,15 @@ const backgroundResult = (sessionID: SessionSchema.ID, moved?: Job.Info["movedBy
   ].join("\n"),
 })
 
-/** What a parent's foreground subagent call stores while it waits, so the next process waits for the same child. */
-const Attached = Schema.Struct({ childSessionID: SessionSchema.ID, agent: Schema.String })
+/**
+ * What a parent's subagent call stores while it waits, so the next process waits for the same child and sends it nothing
+ * again. `background`: the child was not waited for, only what stands under the call's result.
+ */
+const Attached = Schema.Struct({
+  childSessionID: SessionSchema.ID,
+  agent: Schema.String,
+  background: Schema.optionalKey(Schema.Boolean),
+})
 const decodeAttached = Schema.decodeUnknownOption(Attached)
 
 // openforge: every text the model reads is as short as it can be (the workspace's task apwm0ahjafbz); a wrong model or
@@ -119,6 +127,7 @@ export const Plugin = {
     const continuity = yield* SessionContinuity.Service
     const arrivals = yield* SessionArrivals.Service
     const held = yield* MemoryHeld.Service
+    const orders = yield* MemoryOrders.Service
     const catalogs = yield* PacerModels.Service
     const caps = yield* SubagentCaps.Service
     // openforge: the follow-ups refused for naming another agent than the chat's, by caller: `<chat> <agent>` and the
@@ -133,6 +142,7 @@ export const Plugin = {
       sessionID: SessionSchema.ID,
       callID: string,
       rerun = false,
+      moved: { by?: Job.Info["movedBy"] } = {},
     ) {
       const child = recovery.childSessionID
       yield* subagents.start(recovery, { background: false, rerun })
@@ -153,7 +163,10 @@ export const Plugin = {
           ),
         )
       // Backgrounded while it waited (or already running in the background): its report arrives as a message.
-      if (result?.type === "backgrounded") return backgroundResult(child, result.info.movedBy)
+      if (result?.type === "backgrounded") {
+        moved.by = result.info.movedBy
+        return backgroundResult(child, result.info.movedBy)
+      }
       // The stop interrupted the child first; the next process waits for it again.
       if (result?.info.status === "running") return yield* Effect.interrupt
       // Failure surfaces keep the sessionID visible so the model can continue the child.
@@ -186,12 +199,14 @@ export const Plugin = {
           output: Output,
           execute: (input, context) => {
             // openforge: the place this call holds against its parent's caps (SubagentCaps), given back when it ends.
-            // `note`: what the answer says beside the child's, once the call switched its agent.
-            const place: { slot?: SubagentCaps.Slot; note?: string } = {}
+            // `note`: what the answer says beside the child's, once the call switched its agent. `rulings`: what the
+            // answer ends with, the rulings the order touches.
+            const place: { slot?: SubagentCaps.Slot; note?: string; rulings?: string } = {}
             return Effect.gen(function* () {
               const attached = Option.getOrUndefined(decodeAttached(yield* continuity.resumed(context.id)))
               if (attached) {
                 yield* context.progress({ sessionID: attached.childSessionID, status: "running" })
+                if (attached.background) return backgroundResult(attached.childSessionID)
                 return yield* follow(
                   {
                     kind: "subagent" as const,
@@ -429,6 +444,40 @@ export const Plugin = {
                 if (earlier?.size === 0) refusals.delete(parent.id)
               }
 
+              // openforge (the workspace's task r5qjs6f9tz9d): the order is out; what follows only adds to the result.
+              const asked = yield* orders.ask(parent, {
+                text: input.prompt,
+                to: child.id,
+                ...(taskID === undefined ? {} : { task: taskID }),
+              })
+              const rulings = Effect.fnUntraced(function* (status: typeof Output.Type.status) {
+                // The child counts by its own job now: the wait keeps no place from another order.
+                yield* caps.release(place.slot)
+                place.rulings = asked.settled()
+                  ? yield* asked.text
+                  : yield* continuity.wait(context.id, asked.text, {
+                      childSessionID: child.id,
+                      agent: agent.name,
+                      ...(status === "running" ? { background: true } : {}),
+                    })
+              })
+              // For a call that ended before the answer: the chat reads it with its next request, once.
+              const later = asked.text.pipe(
+                Effect.flatMap((text) =>
+                  text === undefined
+                    ? Effect.void
+                    : sessions.synthetic({
+                        sessionID: context.sessionID,
+                        text: MemoryOrders.noteText({ to: child.id, description: input.description }, text),
+                        description: `Rulings for the order to ${input.description}`,
+                        metadata: { source: "order-rulings", childID: child.id },
+                        resume: false,
+                      }),
+                ),
+                Effect.ignore,
+                Effect.forkDetach,
+              )
+
               const recovery = {
                 kind: "subagent" as const,
                 parentSessionID: context.sessionID,
@@ -436,9 +485,21 @@ export const Plugin = {
                 agent: agent.name,
                 description: input.description,
               }
-              if (input.background !== true) return yield* follow(recovery, context.sessionID, context.id)
+              if (input.background !== true) {
+                const moved: { by?: Job.Info["movedBy"] } = {}
+                const result = yield* follow(recovery, context.sessionID, context.id, false, moved).pipe(
+                  Effect.tapError(() => later),
+                )
+                // A call that moved to the background is not kept for the answer: a message, news or the person waits.
+                // One to a child that ran there before never waited for it.
+                const left = result.status === "running" && (moved.by !== undefined || !running)
+                yield* left && !asked.settled() ? later : rulings(result.status)
+                return result
+              }
               yield* subagents.start(recovery)
-              return backgroundResult(child.id, undefined, running ? yield* arrivals.holding(child.id) : undefined)
+              const busy = running ? yield* arrivals.holding(child.id) : undefined
+              yield* rulings("running")
+              return backgroundResult(child.id, undefined, busy)
             }).pipe(
               Effect.ensuring(Effect.suspend(() => caps.release(place.slot))),
               Effect.map((output) => ({
@@ -448,6 +509,7 @@ export const Plugin = {
                     ? `<subagent sessionID="${output.sessionID}" state="completed">\n${output.output}\n</subagent>`
                     : output.output,
                   ...(place.note ? [place.note] : []),
+                  ...(place.rulings ? ["", place.rulings] : []),
                 ].join("\n"),
                 metadata: { sessionID: output.sessionID, status: output.status },
               })),

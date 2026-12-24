@@ -136,15 +136,17 @@ export function MarkedPicture(props: {
     drawn()?.dispose()
   })
 
-  // A new picture, view or room goes at once; only marks that changed wait their turn.
-  let last: ReturnType<typeof base>
+  // A new picture, view or room goes at once, and so does the picture when the terminal turns out to draw images another
+  // way than thought, as once a client attached to tmux; only marks that changed wait their turn.
+  const placeholders = createMemo(() => terminal.placeholders)
+  let last: { readonly shown: ReturnType<typeof base>; readonly placeholders: boolean } | undefined
   createEffect(() => {
-    const shown = base()
+    const now = { shown: base(), placeholders: placeholders() }
     const strokes = props.strokes
-    if (!shown) return
-    send(shown, strokes)
-    if (shown !== last) send.flush()
-    last = shown
+    if (!now.shown) return
+    send(now.shown, strokes)
+    if (now.shown !== last?.shown || now.placeholders !== last.placeholders) send.flush()
+    last = now
   })
 
   const lines = createMemo(() => {

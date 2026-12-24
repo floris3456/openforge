@@ -48,6 +48,7 @@ export const catalogOf = (
    * whether it has agents' notes on review items (`image.show({ task, item })`); `itemRead`: whether its task tool reads
    * one item itself (`task({ id, item })`, and image.show drops its review fields); `stepItems`: whether a step takes items
    * and holds rounds of its own; `reviewOwed`: whether it says what a lead owes its helper's rounds (`GET …/owed`);
+   * `orderRulings`: whether it names the rulings an order touches (`POST …/orders`);
    * `inspect`: whether it has the reads of
    * other projects (`openforge cpp`); `identities`: whether it keeps agents' identities (`/identity`); `badges`: whether
    * it gives each chat's agent's badge (coloured titles, workspace spec agent-badges 3.3); `personReview`: whether it serves the person's review to
@@ -69,6 +70,7 @@ export const catalogOf = (
     readonly itemRead?: boolean
     readonly stepItems?: boolean
     readonly reviewOwed?: boolean
+    readonly orderRulings?: boolean
     readonly inspect?: boolean
     readonly identities?: boolean
     readonly badges?: boolean
@@ -118,6 +120,7 @@ export const catalogOf = (
                   itemRead: options.itemRead ?? false,
                   stepItems: options.stepItems ?? false,
                   reviewOwed: options.reviewOwed ?? false,
+                  orderRulings: options.orderRulings ?? false,
                   inspect: options.inspect ?? false,
                   identities: options.identities ?? false,
                   badges: options.badges ?? false,

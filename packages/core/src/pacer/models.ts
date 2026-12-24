@@ -149,6 +149,11 @@ export interface Memory {
    */
   readonly reviewOwed: boolean
   /**
+   * Whether the server names the owner's rulings an order touches (`POST …/orders`, the workspace's task r5qjs6f9tz9d):
+   * openforge then asks for them beside an order to a subagent (`MemoryOrders`).
+   */
+  readonly orderRulings: boolean
+  /**
    * Whether the server has the read-only routes of other projects, for a project the owner lets read them (workspace
    * spec `docs/specs/cpp-inspect-cli.md`): `PacerInspect` relays `openforge cpp` only then.
    */
@@ -385,6 +390,7 @@ const MemoryBlock = Schema.Struct({
   item_read: Schema.optional(Schema.Unknown),
   step_items: Schema.optional(Schema.Unknown),
   review_owed: Schema.optional(Schema.Unknown),
+  order_rulings: Schema.optional(Schema.Unknown),
   inspect: Schema.optional(Schema.Unknown),
   identities: Schema.optional(Schema.Unknown),
   badges: Schema.optional(Schema.Unknown),
@@ -595,6 +601,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           itemRead: memory.item_read === true,
           stepItems: memory.step_items === true,
           reviewOwed: memory.review_owed === true,
+          orderRulings: memory.order_rulings === true,
           inspect: memory.inspect === true,
           identities: memory.identities === true,
           badges: memory.badges === true,

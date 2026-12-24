@@ -18,6 +18,7 @@ import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { MemoryClient } from "@opencode/core/memory/client"
 import { MemoryHeld } from "@opencode/core/memory/held"
+import { MemoryOrders } from "@opencode/core/memory/orders"
 import { MemoryHeldTable } from "@opencode/core/memory/held.sql"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { Model } from "@opencode/core/model"
@@ -196,6 +197,7 @@ const supervisor = makeLocationNode({
     SubagentJob.node,
     MemoryTask.node,
     MemoryHeld.node,
+    MemoryOrders.node,
     PacerModels.node,
     SubagentEnded.node,
     SubagentCaps.node,

@@ -211,10 +211,33 @@ describe("automatic update", () => {
       })
       expect(yield* test.reported).toBe("0.1.1")
       const log = yield* Effect.promise(() => fs.readFile(test.switching.log, "utf8"))
-      expect(log).toContain("0.1.0 -> 0.1.1: automatic update, started by the background service")
+      expect(log).toContain("0.1.0 -> 0.1.1: automatic update\n")
       expect(log).toContain("0.1.0 -> 0.1.1: switched automatically")
       // On 0.1.1 nothing is newer.
       expect(yield* (yield* test.make("0.1.1")).newer()).toBeUndefined()
+    }),
+  )
+
+  it.live("of several processes one takes the turn to look, and another once that look is old enough", () =>
+    Effect.gen(function* () {
+      const test = yield* install()
+      const processes = yield* Effect.all([test.make(), test.make(), test.make()])
+      const every = Duration.minutes(15)
+      const turns = yield* Effect.all(
+        processes.map((updater) => updater.turn(every)),
+        { concurrency: "unbounded" },
+      )
+      expect(turns.filter(Boolean)).toHaveLength(1)
+      expect(yield* processes[1].turn(every)).toBe(false)
+      const file = path.join(test.switching.layout.locks, "release-looked-for")
+      const looked = (ago: number) =>
+        Effect.promise(() => fs.utimes(file, new Date(Date.now() - ago), new Date(Date.now() - ago)))
+      yield* looked(16 * 60_000)
+      expect(yield* processes[1].turn(every)).toBe(true)
+      expect(yield* processes[2].turn(every)).toBe(false)
+      // A clock that was set back must not stop the looking.
+      yield* looked(-60 * 60_000)
+      expect(yield* processes[2].turn(every)).toBe(true)
     }),
   )
 

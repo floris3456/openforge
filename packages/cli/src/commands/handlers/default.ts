@@ -10,6 +10,7 @@ import { CliError } from "effect/cli"
 import path from "node:path"
 import { ServerConnection } from "../../services/server-connection"
 import { ReleaseLayout } from "../../upgrade/layout"
+import { AutoUpdateDriver } from "../../upgrade/auto-update"
 import { Updater } from "../../upgrade/updater"
 import { UpdatePreflight } from "../../services/update-preflight"
 import { Npm } from "@opencode/util/npm"
@@ -127,6 +128,9 @@ export default Runtime.handler(Commands, (input) =>
     const upgrades = yield* Scope.fork(yield* Scope.Scope)
     // Once per start, never on a timer. A standalone server shares the database, so it must not switch it.
     if (!input.standalone) yield* updater.startup(publish).pipe(Effect.forkIn(upgrades, { startImmediately: true }))
+    // On another server, the service of this install may not run, and then nothing else would keep it up to date.
+    if (requestedServer !== undefined)
+      yield* AutoUpdateDriver.withoutService({ say: () => {} }).pipe(Effect.ignore, Effect.forkIn(upgrades))
     const global = yield* Global.Service
     const releaseBinary = path.join(ReleaseLayout.at(global.data).current, Product.binary)
     const relaunch: { to?: { readonly sessionID?: string; readonly directory?: string } } = {}

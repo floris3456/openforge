@@ -668,7 +668,7 @@ describe("SessionExecution lifecycle", () => {
 })
 
 describe("SessionRestart background recovery", () => {
-  it.effect("keeps shell owners idle until a user prompt delivers recovered notices exactly once", () =>
+  it.effect("wakes the top chat of idle shell owners, and delivers a subagent's notice once at its next prompt", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const store = yield* SessionStore.Service
@@ -705,21 +705,19 @@ describe("SessionRestart background recovery", () => {
       yield* restart.resumeSuspendedSessions
       yield* Effect.forEach([parent, child], execution.awaitIdle, { discard: true })
 
-      expect(drained).toEqual([])
-      expect(yield* SessionInbox.list(database.db, parent)).toHaveLength(1)
+      expect(drained).toEqual([parent])
+      expect(yield* SessionInbox.list(database.db, parent)).toEqual([])
       expect(yield* SessionInbox.list(database.db, child)).toHaveLength(1)
       expect(yield* restarted.pendingBackground).toEqual([])
       yield* restart.resumeSuspendedSessions
-      expect(drained).toEqual([])
-      expect(yield* SessionInbox.list(database.db, parent)).toHaveLength(1)
+      yield* Effect.forEach([parent, child], execution.awaitIdle, { discard: true })
+      expect(drained).toEqual([parent])
       expect(yield* SessionInbox.list(database.db, child)).toHaveLength(1)
 
-      yield* seedInbox(database, parent, ["steer"])
       yield* seedInbox(database, child, ["steer"])
-      yield* execution.wake(parent)
       yield* execution.wake(child)
-      yield* Effect.forEach([parent, child], execution.awaitIdle, { discard: true })
-      expect(drained.toSorted()).toEqual([parent, child].toSorted())
+      yield* execution.awaitIdle(child)
+      expect(drained).toEqual([parent, child])
       expect((yield* store.context(parent)).filter((message) => message.type === "synthetic")).toMatchObject([
         {
           type: "synthetic",
@@ -731,6 +729,12 @@ describe("SessionRestart background recovery", () => {
             shellID: "sh_background_orphan",
             state: "cancelled",
           },
+        },
+        {
+          type: "synthetic",
+          description: "1 sleeping subagent lost background work",
+          text: expect.stringContaining("sleep 30"),
+          metadata: { source: "restart" },
         },
       ])
       expect((yield* store.context(child)).filter((message) => message.type === "synthetic")).toMatchObject([
@@ -751,7 +755,7 @@ describe("SessionRestart background recovery", () => {
 
       yield* restart.resumeSuspendedSessions
       expect(drained).toHaveLength(2)
-      expect((yield* store.context(parent)).filter((message) => message.type === "synthetic")).toHaveLength(1)
+      expect((yield* store.context(parent)).filter((message) => message.type === "synthetic")).toHaveLength(2)
       expect((yield* store.context(child)).filter((message) => message.type === "synthetic")).toHaveLength(1)
     }),
   )
@@ -812,7 +816,7 @@ describe("SessionRestart background recovery", () => {
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
       yield* Context.get(context, SessionExecution.Service).awaitIdle(sessionID)
 
-      expect(drained).toEqual([])
+      expect(drained).toEqual([sessionID])
       const inbox = yield* SessionInbox.list(database.db, sessionID)
       expect(inbox).toMatchObject([
         {
@@ -827,6 +831,7 @@ describe("SessionRestart background recovery", () => {
         jobID: "call-completed-shell",
         shellID: "sh_completed",
         state: "completed",
+        owed: true,
       })
       expect(yield* restarted.pendingBackground).toEqual([])
     }),
@@ -1281,6 +1286,10 @@ describe("SessionRestart background recovery", () => {
             expect(drained).toEqual(resumeAttempts < 2 ? [child, parent] : [parent])
             expect((yield* store.context(parent)).filter((message) => message.type === "synthetic")).toMatchObject([
               { metadata: { source: "subagent", childID: child, state: resumeAttempts < 2 ? "completed" : "error" } },
+              // A child that doesn't go on hears of its shell only when somebody resumes it: its parent is told.
+              ...(resumeAttempts < 2
+                ? []
+                : [{ text: expect.stringContaining("sleep 60"), metadata: { source: "restart" } }]),
             ])
             expect(yield* claims(database)).toEqual({ [parent]: false, [child]: false })
             expect(yield* attempts(database, child)).toBe(0)

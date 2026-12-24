@@ -50,6 +50,7 @@ import { ShellSelect } from "@opencode/core/shell/select"
 import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
+import { eq } from "drizzle-orm"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Ref, Schedule, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { tempGlobalLayer } from "./fixture/global"
@@ -1135,6 +1136,319 @@ describe("silent notes end to end", () => {
         yield* second.sessions.wait(h.parent.id)
         expect(h.asked).toHaveLength(3)
         expect(yield* second.sessions.inbox(h.parent.id)).toEqual([])
+      }),
+    30_000,
+  )
+})
+
+// Background work that ends with a restart was to resume its chat (workspace task 6nv41bave6g4). On the real runner and
+// execution: one chat of each family is told, and the subagents sleep on.
+describe("background work a restart ended, end to end", () => {
+  /** A first process with a top chat that finished a turn; `restart` ends it and starts the next. */
+  const family = Effect.fnUntraced(function* () {
+    const base = yield* setup()
+    const input = { database: path.join(base.dir.path, "lost.sqlite"), global: base.global, llm: base.llmContext }
+    const asked: { readonly model: string; readonly said: string }[] = []
+    const next: { held?: Deferred.Deferred<void> } = {}
+    yield* base.llm.serve((request) => {
+      asked.push({ model: request.model.id, said: JSON.stringify(request.messages) })
+      const held = next.held
+      next.held = undefined
+      return Stream.unwrap(
+        (held ? Deferred.await(held) : Effect.void).pipe(
+          Effect.as(Stream.fromIterable(TestLLM.text("Noted", `turn-${asked.length}`))),
+        ),
+      )
+    })
+    const start = Effect.fnUntraced(function* (jobs?: JobNode) {
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const app = yield* boot(scope, { ...input, jobs })
+      yield* prepareLocation(app, base.location)
+      return { ...app, stop: Scope.close(scope, Exit.void) }
+    })
+    const first = yield* start()
+    const chat = (title: string, parentID?: Session.ID) =>
+      first.sessions
+        .create({
+          title,
+          model: Model.Ref.make({ id: Model.ID.make("parent"), providerID: Provider.ID.make("test") }),
+          ...(parentID ? { parentID, agent: Agent.ID.make("reviewer") } : { location: base.location }),
+        })
+        .pipe(Effect.map((session) => session.id))
+    /** A command in the background that no process knows after the restart. */
+    const command = Effect.fnUntraced(function* (sessionID: Session.ID, text: string) {
+      const id = `sh_${text.replaceAll(" ", "_")}`
+      yield* first.jobs.start({
+        id,
+        type: "shell",
+        recovery: { kind: "shell", sessionID, shellID: id, command: text },
+        run: Effect.never,
+      })
+      yield* first.jobs.background(id)
+    })
+    const until = (condition: Effect.Effect<boolean, unknown>) =>
+      condition.pipe(
+        Effect.repeat({ until: (met) => met, times: 500, schedule: Schedule.spaced(20) }),
+        Effect.tap((met) => Effect.sync(() => expect(met).toBe(true))),
+      )
+    /** Nothing more starts by itself. */
+    const settled = (app: { readonly sessions: Session.Interface }, sessionID: Session.ID) =>
+      Effect.sleep(100).pipe(Effect.andThen(app.sessions.wait(sessionID)))
+    const inbox = (app: { readonly sessions: Session.Interface }, sessionID: Session.ID) =>
+      Effect.map(app.sessions.inbox(sessionID), (items) =>
+        items.map((item) => (item.type === "synthetic" ? item.payload.description : item.type)),
+      )
+    const top = yield* chat("top")
+    yield* first.sessions.prompt({ sessionID: top, text: "Get a house built" })
+    yield* first.sessions.wait(top)
+    expect(asked).toHaveLength(1)
+    const hold = Effect.gen(function* () {
+      const held = yield* Deferred.make<void>()
+      // A process that ends with the test must not wait for it.
+      yield* Effect.addFinalizer(() => Deferred.succeed(held, undefined))
+      next.held = held
+      return Deferred.succeed(held, undefined)
+    })
+    return { first, start, chat, command, until, settled, inbox, hold, top, asked }
+  })
+  const times = (text: string, part: string) => text.split(part).length - 1
+
+  e2e.live(
+    "the top chat is woken once for all its sleeping subagents, which sleep on, and no older notice wakes a chat",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* family()
+        const doors = yield* h.chat("door kit", h.top)
+        const hinges = yield* h.chat("hinge kit", doors)
+        const windows = yield* h.chat("window kit", h.top)
+        yield* h.command(hinges, "build hinges")
+        yield* h.command(windows, "build frames")
+        for (let pane = 1; pane <= 6; pane++) yield* h.command(windows, `cut pane ${pane}`)
+        // What an earlier restart left: a waiting notice without a job.
+        const other = yield* h.chat("another top chat")
+        const helper = yield* h.chat("its helper", other)
+        for (const sessionID of [other, helper])
+          yield* h.first.sessions.synthetic({ sessionID, text: "Lost long ago", description: "old", resume: false })
+        yield* h.first.stop
+
+        const second = yield* h.start()
+        yield* second.restart.resumeSuspendedSessions
+        yield* h.until(Effect.sync(() => h.asked.length === 2))
+        yield* h.settled(second, h.top)
+        expect(h.asked.map((request) => request.model)).toEqual(["build", "build"])
+        const { said } = h.asked[1]!
+        for (const text of [
+          `- hinge kit (reviewer, sessionID: ${hinges}, started by ${doors})`,
+          `- window kit (reviewer, sessionID: ${windows})`,
+          `(sh_build_hinges): build hinges`,
+          `(sh_build_frames): build frames`,
+          `(sh_cut_pane_4): cut pane 4`,
+          `- and 2 more`,
+        ])
+          expect(times(said, text)).toBe(1)
+        expect(yield* h.inbox(second, hinges)).toEqual(["build hinges"])
+        expect(yield* h.inbox(second, windows)).toHaveLength(7)
+        expect(yield* h.inbox(second, h.top)).toEqual([])
+        for (const sessionID of [other, helper]) expect(yield* h.inbox(second, sessionID)).toEqual(["old"])
+        expect(yield* second.jobs.pendingBackground).toEqual([])
+        yield* second.stop
+
+        const third = yield* h.start()
+        yield* third.restart.resumeSuspendedSessions
+        yield* h.settled(third, h.top)
+        expect(h.asked).toHaveLength(2)
+        expect(yield* h.inbox(third, h.top)).toEqual([])
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a chat the restart cut off reads of its subagents' lost work in the turn it resumes, and nobody above it is told",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* family()
+        const lead = yield* h.chat("lead", h.top)
+        const doors = yield* h.chat("door kit", lead)
+        yield* h.command(doors, "build doors")
+        yield* h.command(lead, "build walls")
+        yield* h.hold
+        yield* h.first.sessions.prompt({ sessionID: lead, text: "How far are the doors?" })
+        yield* h.until(Effect.sync(() => h.asked.length === 2))
+        yield* h.first.stop
+
+        const second = yield* h.start()
+        expect((yield* claims(second))[lead]).toBe(true)
+        yield* second.restart.resumeSuspendedSessions
+        yield* h.until(Effect.sync(() => h.asked.length === 3))
+        yield* h.settled(second, lead)
+        yield* h.settled(second, h.top)
+        expect(h.asked.map((request) => request.model)).toEqual(["build", "reviewer", "reviewer"])
+        expect(times(h.asked[2]!.said, `- door kit (reviewer, sessionID: ${doors})`)).toBe(1)
+        expect(times(h.asked[2]!.said, "Command cancelled because the server restarted")).toBe(1)
+        expect(yield* h.inbox(second, lead)).toEqual([])
+        expect(yield* h.inbox(second, doors)).toEqual(["build doors"])
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a chat cut off whose restart budget is used up sleeps too: the chat above it is told of its work and its subagents'",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* family()
+        const lead = yield* h.chat("lead", h.top)
+        const doors = yield* h.chat("door kit", lead)
+        yield* h.command(doors, "build doors")
+        yield* h.command(lead, "build walls")
+        yield* h.hold
+        yield* h.first.sessions.prompt({ sessionID: lead, text: "How far are the doors?" })
+        yield* h.until(Effect.sync(() => h.asked.length === 2))
+        yield* h.first.database.db
+          .update(SessionTable)
+          .set({ resume_attempts: 10 })
+          .where(eq(SessionTable.id, lead))
+          .run()
+          .pipe(Effect.orDie)
+        yield* h.first.stop
+
+        const second = yield* h.start()
+        yield* second.restart.resumeSuspendedSessions
+        yield* h.until(Effect.sync(() => h.asked.length === 3))
+        yield* h.settled(second, h.top)
+        yield* h.settled(second, lead)
+        expect(h.asked.map((request) => request.model)).toEqual(["build", "reviewer", "build"])
+        expect(times(h.asked[2]!.said, `- lead (reviewer, sessionID: ${lead})`)).toBe(1)
+        expect(times(h.asked[2]!.said, `- door kit (reviewer, sessionID: ${doors}, started by ${lead})`)).toBe(1)
+        expect(yield* h.inbox(second, lead)).toEqual(["build walls"])
+        expect(yield* h.inbox(second, doors)).toEqual(["build doors"])
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "two families are told apart: one message each, which names none of the other's subagents",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* family()
+        const garden = yield* h.chat("garden")
+        yield* h.command(yield* h.chat("door kit", h.top), "build doors")
+        yield* h.command(yield* h.chat("fence kit", garden), "build fences")
+        yield* h.first.stop
+
+        const second = yield* h.start()
+        yield* second.restart.resumeSuspendedSessions
+        yield* h.until(Effect.sync(() => h.asked.length === 3))
+        for (const sessionID of [h.top, garden]) yield* h.settled(second, sessionID)
+        expect(h.asked).toHaveLength(3)
+        const told = h.asked.slice(1).map((request) => request.said)
+        for (const [own, other] of [
+          ["door", "fence"],
+          ["fence", "door"],
+        ]) {
+          const message = told.find((said) => said.includes(`- ${own} kit (`))
+          expect(times(message ?? "", `build ${own}s`)).toBe(1)
+          expect(message).not.toContain(other)
+        }
+      }),
+    30_000,
+  )
+
+  for (const why of [undefined, "stopped", "archived", "is taking a change back in"] as const)
+    e2e.live(
+      why
+        ? `a top chat the person ${why} isn't woken for lost work: what it is told waits for his next message`
+        : "a top chat is woken once for lost work of its own",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* family()
+          yield* h.command(h.top, "build walls")
+          if (why) yield* h.command(yield* h.chat("door kit", h.top), "build doors")
+          if (why === "stopped") {
+            yield* h.hold
+            yield* h.first.sessions.prompt({ sessionID: h.top, text: "Anything new?" })
+            yield* h.until(Effect.sync(() => h.asked.length === 2))
+            yield* h.first.sessions.interrupt(h.top)
+            yield* h.first.sessions.wait(h.top)
+          }
+          if (why === "archived") yield* h.first.sessions.archive(h.top)
+          if (why === "is taking a change back in") {
+            const message = (yield* h.first.sessions.messages({ sessionID: h.top })).find(
+              (item) => item.type === "user",
+            )
+            yield* h.first.sessions.revert.stage({ sessionID: h.top, messageID: message!.id, files: false })
+          }
+          const before = h.asked.length
+          yield* h.first.stop
+
+          for (let restart = 0; restart < 2; restart++) {
+            const app = yield* h.start()
+            yield* app.restart.resumeSuspendedSessions
+            if (!why) yield* h.until(Effect.sync(() => h.asked.length === before + 1))
+            yield* h.settled(app, h.top)
+            expect(h.asked).toHaveLength(before + (why ? 0 : 1))
+            expect(yield* h.inbox(app, h.top)).toEqual(
+              why ? ["build walls", "1 sleeping subagent lost background work"] : [],
+            )
+            yield* app.stop
+          }
+          if (!why) expect(h.asked.at(-1)!.said).toContain("Command cancelled because the server restarted")
+        }),
+      30_000,
+    )
+
+  e2e.live(
+    "a second stop while the restart tells the top chat, or before its turn, loses nothing and tells it once",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* family()
+        const doors = yield* h.chat("door kit", h.top)
+        yield* h.command(doors, "build doors")
+        yield* h.command(doors, "build frames")
+        yield* h.first.stop
+
+        // The first ends as it hands the message over: neither the message nor the jobs' end is stored.
+        const dying = yield* h.start(
+          Job.node.mapLayer((layer) =>
+            Layer.effect(
+              Job.Service,
+              Effect.map(Job.Service, (jobs) =>
+                Job.Service.of({ ...jobs, deleteBackgroundRow: () => Effect.die(new Error("simulated stop")) }),
+              ),
+            ).pipe(Layer.provide(layer)),
+          ),
+        )
+        yield* dying.restart.resumeSuspendedSessions
+        yield* h.settled(dying, h.top)
+        expect(h.asked).toHaveLength(1)
+        expect(yield* h.inbox(dying, h.top)).toEqual([])
+        expect(yield* h.inbox(dying, doors)).toHaveLength(2)
+        expect(yield* dying.jobs.pendingBackground).toHaveLength(2)
+        yield* dying.stop
+
+        // The next ends with the message stored and the top chat's turn not begun.
+        const stop: Parameters<typeof heldStart>[0] = {
+          sessionID: h.top,
+          reached: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+        }
+        const held = yield* h.start(heldStart(stop))
+        yield* Effect.addFinalizer(() => Deferred.succeed(stop.release, undefined))
+        yield* held.restart.resumeSuspendedSessions
+        yield* Deferred.await(stop.reached)
+        expect((yield* claims(held))[h.top]).toBe(false)
+        expect(yield* h.inbox(held, h.top)).toEqual(["1 sleeping subagent lost background work"])
+        expect(yield* held.jobs.pendingBackground).toEqual([])
+
+        const last = yield* h.start()
+        yield* last.restart.resumeSuspendedSessions
+        yield* h.until(Effect.sync(() => h.asked.length === 2))
+        yield* h.settled(last, h.top)
+        yield* last.restart.resumeSuspendedSessions
+        yield* h.settled(last, h.top)
+        expect(h.asked).toHaveLength(2)
+        expect(times(h.asked[1]!.said, `- door kit (reviewer, sessionID: ${doors})`)).toBe(1)
+        expect(yield* h.inbox(last, doors)).toHaveLength(2)
       }),
     30_000,
   )

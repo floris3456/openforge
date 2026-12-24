@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Message, ReasoningPart, TextPart, ToolCallPart } from "@opencode/ai/effect"
-import { Agent } from "@opencode/schema/agent"
+import { Agent } from "@opencode/core/agent"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { SessionMessage } from "@opencode/schema/session-message"

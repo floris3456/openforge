@@ -11,6 +11,10 @@
 //   FAKE_SERVE=unresumable    answers with its version, but stays paused when asked to resume
 //   FAKE_SERVE=mute           registers, as version 9.9.9, and never answers anything
 //   FAKE_PRINT                what --version prints instead of the version
+// POST /fake/stall?at=<info|status|pause|handoff>&ms=<n> holds its main thread up for that long at the next such request,
+// so it answers nothing at all meanwhile, and records `stalls` as it begins,
+// and with `&late=<n>` reads that request only so long after what came meanwhile; POST /fake/hang makes it answer nothing any more,
+// and POST /fake/die ends it as a crash does, its registration left behind.
 // The service records `m-<version>` in the database's migration journal, as a release migrating it would, and appends
 // what happens to it to FAKE_LOG: `<version> started [paused]`, `paused`, `resumed`, `stopped`, `prompt <id>`.
 // Like the real releases, one before 0.0.2 has no pause, refuses `--paused` and answers 404 under
@@ -84,7 +88,9 @@ let busy = process.env.FAKE_BUSY === "1"
 let state: "running" | "pausing" | "paused" = paused ? "paused" : "running"
 let startedPaused = paused
 let work: Work[] = []
-let settled: (() => void) | undefined
+let settled: ((done: boolean) => void) | undefined
+const stall = { at: "", ms: 0, late: 0 }
+let hangs = false
 const streams = new Set<ReadableStreamDefaultController<string>>()
 const event = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`
 const publish = (type: string, data: unknown) =>
@@ -140,10 +146,12 @@ const pause = async (timeout: number) => {
   state = "pausing"
   publish("service.pausing", { deadline: Date.now() + timeout, waiting: work })
   const done = await Promise.race([
-    new Promise<boolean>((resolve) => (settled = () => resolve(true))),
+    new Promise<boolean>((resolve) => (settled = resolve)),
     Bun.sleep(timeout).then(() => false),
   ])
   settled = undefined
+  // Resumed meanwhile, which decided the state.
+  if (state !== "pausing") return { paused: false, waiting: work }
   if (done) {
     state = "paused"
     record("paused")
@@ -161,8 +169,14 @@ const server = Bun.serve({
   port: 0,
   idleTimeout: 0,
   async fetch(request) {
-    if (mute) return new Promise<Response>(() => {})
+    if (mute || hangs) return new Promise<Response>(() => {})
     const url = new URL(request.url)
+    if (stall.at && url.pathname.endsWith(`/${stall.at}`)) {
+      stall.at = ""
+      record("stalls")
+      Bun.sleepSync(stall.ms)
+      if (stall.late) await Bun.sleep(stall.late)
+    }
     if (url.pathname === "/api/info")
       return Response.json({ version: reported, pid: process.pid, urls: [], paths: { tmp: "/tmp" }, switching })
     if (startedPaused && !ServiceSwitch.answers(request.method, url.pathname) && !url.pathname.startsWith("/fake/"))
@@ -189,10 +203,11 @@ const server = Bun.serve({
       return Response.json({ data: await pause(body.timeout ?? 120_000) })
     }
     if (url.pathname === "/api/experimental/service/resume") {
-      if (process.env.FAKE_SERVE === "unresumable") return Response.json({ data: status() })
+      if (process.env.FAKE_SERVE === "unresumable" || state === "running") return Response.json({ data: status() })
       state = "running"
       startedPaused = false
       record("resumed")
+      settled?.(false)
       publish("service.resumed", {})
       return Response.json({ data: status() })
     }
@@ -238,6 +253,17 @@ const server = Bun.serve({
       })
       return new Response(body, { headers: { "content-type": "text/event-stream" } })
     }
+    if (url.pathname === "/fake/stall") {
+      stall.at = url.searchParams.get("at") ?? ""
+      stall.ms = Number(url.searchParams.get("ms"))
+      stall.late = Number(url.searchParams.get("late"))
+      return new Response("stalling")
+    }
+    if (url.pathname === "/fake/hang") {
+      hangs = true
+      return new Response("hanging")
+    }
+    if (url.pathname === "/fake/die") process.kill(process.pid, "SIGKILL")
     if (url.pathname === "/fake/busy") {
       busy = true
       return new Response("busy")
@@ -278,7 +304,7 @@ const server = Bun.serve({
       const sessionID = url.searchParams.get("sessionID") ?? undefined
       work = work.filter((item) => item.sessionID !== sessionID)
       publish("session.tool.success", { sessionID, assistantMessageID: "msg_fake", id: "call_fake" })
-      if (work.length === 0) settled?.()
+      if (work.length === 0) settled?.(true)
       return new Response("finished")
     }
     return new Response("not found", { status: 404 })

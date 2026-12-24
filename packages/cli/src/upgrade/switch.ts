@@ -44,6 +44,9 @@ import { ReleaseVersion } from "./version"
 
 const checkTimeout = Duration.seconds(10)
 const pauseTimeout = Duration.minutes(2)
+// How long one question to the running service waits for its answer, and how soon the service is asked again.
+const askTimeout = Duration.seconds(2)
+const askDelay = Duration.millis(250)
 // How long the pause waits for its event subscription to go live before it asks the service to pause anyway.
 const subscribeTimeout = Duration.seconds(2)
 // How often a starting service's registration is read until it reports the version, within the check's timeout.
@@ -71,7 +74,7 @@ export type Target = {
   readonly log: string
   /** How long a started service gets to answer with its version; 10 s unless a test shortens it. */
   readonly timeout?: Duration.Duration
-  /** How long the running service gets to pause; 2 minutes unless a test shortens it. */
+  /** How long the running service gets to pause, and to answer at all; 2 minutes unless a test shortens it. */
   readonly pause?: Duration.Duration
   /** The free bytes a copy of the database may count on; the disk's own unless a test sets it. */
   readonly free?: number
@@ -158,16 +161,14 @@ const next = (
 /** Holds the switch lock until the scope closes. */
 const locked = Effect.fnUntraced(function* (target: Target) {
   const flock = yield* EffectFlock.Service
-  yield* flock
-    .acquire(SwitchLock.key, target.layout.locks, { timeoutMs: Duration.toMillis(SwitchLock.timeout) })
-    .pipe(
-      Effect.mapError(
-        (error) =>
-          new UpgradeError({
-            reason: `another ${Product.name} process is still switching releases${"holder" in error && error.holder ? ` (${error.holder})` : ""}`,
-          }),
-      ),
-    )
+  yield* flock.acquire(SwitchLock.key, target.layout.locks, { timeoutMs: Duration.toMillis(SwitchLock.timeout) }).pipe(
+    Effect.mapError(
+      (error) =>
+        new UpgradeError({
+          reason: `another ${Product.name} process is still switching releases${"holder" in error && error.holder ? ` (${error.holder})` : ""}`,
+        }),
+    ),
+  )
 })
 
 /** Whether `version`'s service can pause, start paused (`serve --paused`) and resume: 0.0.2 and later. */
@@ -223,7 +224,7 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
             )
           const held = yield* interruptible(hold(target, input.to, input.onWaiting ?? (() => {}), log))
           if (held.type === "busy") return held
-          const old = held.type === "paused" ? held.endpoint : undefined
+          const old = "endpoint" in held ? held.endpoint : undefined
           yield* log("stopping the background service")
           const waited = yield* time
           const stopping = yield* time
@@ -365,9 +366,55 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
 })
 
 /**
+ * Asks the running service `question`, and asks again while its process runs but gives no answer, for at most `limit`:
+ * its main thread can be held up for seconds while chats run. `silent` when it gave none in all that time, `none` when
+ * there is no service to ask. `onSilent` runs the first time an answer stays out.
+ */
+const ask = Effect.fnUntraced(function* <A>(
+  target: Target,
+  question: (api: OpenCodeClient, signal: AbortSignal) => Promise<A>,
+  options: {
+    readonly limit: Duration.Duration
+    readonly each?: Duration.Duration
+    readonly onSilent?: Effect.Effect<void, never, FileSystem.FileSystem>
+  },
+) {
+  let told = false
+  const silent = Effect.suspend(() => {
+    if (told) return Effect.succeed({ type: "silent" as const })
+    told = true
+    return Effect.as(options.onSilent ?? Effect.void, { type: "silent" as const })
+  })
+  const attempt = Effect.gen(function* () {
+    const found = yield* Service.look({ file: target.service.file })
+    if (found.type === "none") return found
+    if (found.type === "silent") return yield* silent
+    const endpoint = found.endpoint
+    const answer = yield* Effect.tryPromise({
+      try: (signal) => question(client(endpoint), signal),
+      catch: (cause) => cause,
+    }).pipe(
+      Effect.map((value) => ({ type: "answered" as const, endpoint, value })),
+      Effect.catch((error) => Effect.succeed({ type: "refused" as const, endpoint, error })),
+      Effect.timeoutOption(options.each ?? options.limit),
+    )
+    if (Option.isNone(answer) || (answer.value.type === "refused" && unreached(answer.value.error)))
+      return yield* silent
+    return answer.value
+  })
+  const last = yield* attempt.pipe(
+    Effect.repeat({ until: (result) => result.type !== "silent", schedule: Schedule.spaced(askDelay) }),
+    Effect.timeoutOption(options.limit),
+  )
+  return Option.getOrElse(last, () => ({ type: "silent" as const }))
+})
+
+/**
  * Steps 1 and 2: pauses the running service, reporting what it still waits for. `busy` when the pause expired, or
- * when a service that cannot pause runs a chat; `legacy` when such a service runs none. Interrupted before it answers,
- * the service opens again. The pause names `to`, so open screens say which release they will reconnect to.
+ * when a service that cannot pause runs a chat; `legacy` when such a service runs none. `silent` when it gave no answer
+ * for as long as a pause may take: a service that hangs has to stay replaceable, so it is switched without a pause.
+ * Interrupted before it answers, the service opens again. The pause names `to`, so open screens say which release they
+ * will reconnect to.
  */
 const hold = Effect.fnUntraced(function* (
   target: Target,
@@ -375,28 +422,41 @@ const hold = Effect.fnUntraced(function* (
   onWaiting: (waiting: ReadonlyArray<SwitchWork>) => void,
   log: (message: string) => Effect.Effect<void, never, FileSystem.FileSystem>,
 ) {
-  const endpoint = yield* Service.discover({ file: target.service.file })
+  const timeout = target.pause ?? pauseTimeout
+  const limit = Duration.format(timeout)
+  const patience = {
+    limit: timeout,
+    onSilent: log(`the running service does not answer; asking it again for at most ${limit}`),
+  }
+  const hung = log(
+    `the running service gave no answer for ${limit}; switching without a pause, which cuts its running chats short`,
+  )
+  const status = yield* ask(target, (api, signal) => api.experimental.service.status({ signal }), {
+    ...patience,
+    each: askTimeout,
+  })
   // Without a service nothing runs that a switch could cut short.
-  if (!endpoint) return { type: "none" as const }
-  const api = client(endpoint)
-  const status = yield* Effect.tryPromise({
-    try: (signal) => api.experimental.service.status({ signal }),
-    catch: (cause) => cause,
-  }).pipe(Effect.exit)
-  if (Exit.isFailure(status)) {
-    // A service without the pause routes is from before 0.0.2. One that does not answer them cannot pause either;
+  if (status.type === "none") return { type: "none" as const }
+  if (status.type === "silent") return yield* Effect.as(hung, { type: "silent" as const })
+  if (status.type === "refused") {
+    // A service without the pause routes is from before 0.0.2. One that refuses them cannot pause either;
     // both are switched as those releases were, once no chat runs, rather than cutting a chat short.
-    const error = Option.getOrUndefined(Exit.findErrorOption(status))
-    if (!(yield* busy(target))) return { type: "legacy" as const }
+    const active = yield* ask(target, (api, signal) => api.session.active({ signal }), {
+      ...patience,
+      each: askTimeout,
+    })
+    if (active.type === "silent") return yield* Effect.as(hung, { type: "silent" as const })
+    if (active.type !== "answered" || Object.keys(active.value).length === 0) return { type: "legacy" as const }
     yield* log(
-      missing(error)
+      missing(status.error)
         ? "the running service cannot pause; switching once no chat is running"
-        : `the running service did not say whether it can pause (${errorMessage(error)}); switching once no chat is running`,
+        : `the running service did not say whether it can pause (${errorMessage(status.error)}); switching once no chat is running`,
     )
     return { type: "busy" as const }
   }
-  const timeout = target.pause ?? pauseTimeout
-  yield* log(`pausing the background service (at most ${Duration.format(timeout)})`)
+  const endpoint = status.endpoint
+  const api = client(endpoint)
+  yield* log(`pausing the background service (at most ${limit})`)
   const titled = titles(api)
   const live = yield* Deferred.make<void>()
   const watching = yield* Effect.tryPromise(async (signal) => {
@@ -407,20 +467,38 @@ const hold = Effect.fnUntraced(function* (
   }).pipe(Effect.ensuring(Deferred.done(live, Exit.void)), Effect.ignore, Effect.forkChild({ startImmediately: true }))
   // The first report of what it waits for comes right after the pause starts; listen before asking.
   yield* Deferred.await(live).pipe(Effect.timeoutOption(subscribeTimeout))
-  const result = yield* Effect.tryPromise({
-    try: (signal) => api.experimental.service.pause({ timeout: Duration.toMillis(timeout), version: to }, { signal }),
-    catch: (cause) => new UpgradeError({ reason: `the background service did not pause: ${errorMessage(cause)}` }),
-  }).pipe(
-    Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : reopen(endpoint))),
+  // The service gives up by itself after `timeout`, and its answer can be as late again as any other. Asked twice it
+  // pauses once. The request is not aborted: a service held up would still read it, and pause for nobody.
+  const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(timeout)
+  const asked: Array<Promise<{ readonly paused: boolean }>> = []
+  const result = yield* ask(
+    target,
+    (current) => {
+      const pausing = current.experimental.service.pause({ timeout: Math.max(0, until - Date.now()), version: to })
+      asked.push(pausing)
+      return pausing
+    },
+    { limit: Duration.times(timeout, 2), onSilent: patience.onSilent },
+  ).pipe(
+    Effect.onExit((exit) =>
+      Exit.isSuccess(exit) && exit.value.type !== "refused" ? Effect.void : reopen(endpoint, asked),
+    ),
     Effect.ensuring(Fiber.interrupt(watching)),
   )
-  if (result.paused) {
-    yield* log(`paused; ${result.rested.length} chat(s) rest`)
+  if (result.type === "none") return { type: "none" as const }
+  if (result.type === "silent") return yield* Effect.as(hung, { type: "silent" as const, endpoint })
+  if (result.type === "refused")
+    return yield* new UpgradeError({
+      reason: `the background service did not pause: ${errorMessage(result.error)}`,
+    })
+  const answer = result.value
+  if (answer.paused) {
+    yield* log(`paused; ${answer.rested.length} chat(s) rest`)
     return { type: "paused" as const, endpoint }
   }
-  const waiting = yield* Effect.promise((signal) => titled(result.waiting, signal))
+  const waiting = yield* Effect.promise((signal) => titled(answer.waiting, signal))
   yield* log(
-    `the pause gave up after ${Duration.format(timeout)} and the service carries on; switching once this has finished: ${describeWork(waiting)}`,
+    `the pause gave up after ${limit} and the service carries on; switching once this has finished: ${describeWork(waiting)}`,
   )
   return { type: "busy" as const, expired: { limit: Duration.toMillis(timeout), waiting } }
 })
@@ -453,9 +531,33 @@ const time = Effect.map(Clock.currentTimeMillis, (from) =>
   Effect.map(Clock.currentTimeMillis, (to) => `${((to - from) / 1000).toFixed(2)} s`),
 )
 
-/** Lifts a pause; a service that is gone or never paused is left alone. */
-const reopen = (endpoint: Endpoint) =>
-  Effect.tryPromise((signal) => client(endpoint).experimental.service.resume({ signal })).pipe(Effect.ignore)
+/**
+ * Lifts a pause; a service that is gone or never paused is left alone. A service held up can read this before the pauses
+ * `asked` of it, so it is told again until each of those has its answer, and once more after them.
+ */
+const reopen = Effect.fnUntraced(function* (
+  endpoint: Endpoint,
+  asked: ReadonlyArray<Promise<{ readonly paused: boolean }>> = [],
+) {
+  const resumed = Effect.tryPromise((signal) => client(endpoint).experimental.service.resume({ signal })).pipe(
+    Effect.ignore,
+  )
+  let open = asked.length
+  const paused = asked.map((pausing) =>
+    pausing
+      .then(
+        (result) => result.paused,
+        () => false,
+      )
+      .finally(() => open--),
+  )
+  yield* resumed.pipe(
+    Effect.repeat({ until: () => open === 0, schedule: Schedule.spaced(askDelay) }),
+    Effect.andThen(Effect.promise(() => Promise.all(paused))),
+    Effect.flatMap((all) => (all.some(Boolean) ? resumed : Effect.void)),
+    Effect.timeoutOption(pauseTimeout),
+  )
+})
 
 /**
  * Step 4's start: starts the service from `current`, paused when the release can be, and requires it to pass the
@@ -575,17 +677,6 @@ const kill = Effect.fnUntraced(function* (service: ServiceContender) {
   yield* exited(service).pipe(Effect.timeoutOption(reapTimeout))
 })
 
-/** Whether a chat is running on the local service; false when no service is running. */
-const busy = Effect.fnUntraced(function* (target: Target) {
-  const endpoint = yield* Service.discover({ file: target.service.file })
-  if (!endpoint) return false
-  return yield* Effect.tryPromise((signal) => client(endpoint).session.active({ signal })).pipe(
-    Effect.map((active) => Object.keys(active).length > 0),
-    // A service that does not answer has no chat a switch could cut short.
-    Effect.orElseSucceed(() => false),
-  )
-})
-
 /** For a service that cannot pause: waits until no chat runs on it. */
 export const idle = Effect.fn("upgrade.switch.idle")(function* (target: Target) {
   yield* listen(
@@ -642,7 +733,8 @@ export const finished = Effect.fn("upgrade.switch.finished")(function* (
 /**
  * Listens to the running service's `types` events, instead of polling it, until `done` holds after one. The stream
  * opens with `server.connected`, so the first check runs once the subscription is live. A service that restarts
- * meanwhile is looked up again; without one, nothing runs that could still hold the switch back.
+ * meanwhile is looked up again; without one, nothing runs that could still hold the switch back. One that gives no
+ * answer for as long as a pause may take ends the wait too: the next attempt says what happens to it.
  */
 const listen = Effect.fnUntraced(function* (
   target: Target,
@@ -650,9 +742,9 @@ const listen = Effect.fnUntraced(function* (
   done: (api: OpenCodeClient, event: OpenCodeEvent, signal: AbortSignal) => Promise<boolean>,
 ) {
   const attempt = Effect.gen(function* () {
-    const endpoint = yield* Service.discover({ file: target.service.file })
-    if (!endpoint) return
-    const api = client(endpoint)
+    const found = yield* ask(target, () => Promise.resolve(), { limit: target.pause ?? pauseTimeout })
+    if (found.type !== "answered") return
+    const api = client(found.endpoint)
     yield* Effect.tryPromise(async (signal) => {
       for await (const event of api.event.subscribe({ types, signal })) if (await done(api, event, signal)) return
       throw new Error("the event stream ended")
@@ -675,6 +767,11 @@ function missing(error: unknown) {
     "status" in error.cause &&
     error.cause.status === 404
   )
+}
+
+/** The question got no answer at all: the connection broke, or none was made. */
+function unreached(error: unknown) {
+  return error instanceof ClientError && error.reason === "Transport"
 }
 
 function client(endpoint: Endpoint) {

@@ -14,6 +14,8 @@ export type EnsureTiming = {
    * until then; a running one is stopped after 3 unanswered checks.
    */
   readonly startingLimit: number
+  /** How long a service about to be replaced gets to hand on its persistent terminals and its environment. */
+  readonly handoffTimeout: number
 }
 
 const timings = new WeakMap<object, EnsureTiming>()
@@ -34,6 +36,8 @@ const timings = new WeakMap<object, EnsureTiming>()
 // So a service counts as starting for 90 s after it registered, half again the longest start seen; promiseTimeout
 // leaves 30 s after that for the next. A release switch starts the new service, which registers then, so it counts
 // as starting too; while the switch runs, the CLI waits for it before it ensures a service (server-connection.ts).
+// What a replaced service doesn't hand on in time is lost, so handoffTimeout is longer than a running service's main
+// thread was held up: 5.3 s in a switch that ended the terminals after 2 s, 10.8 s at most (the same records).
 export const defaultEnsureTiming: EnsureTiming = {
   pollInterval: 25,
   requestTimeout: 2_000,
@@ -44,6 +48,7 @@ export const defaultEnsureTiming: EnsureTiming = {
   stopTimeout: 12_000,
   killTimeout: 5_000,
   startingLimit: 90_000,
+  handoffTimeout: 12_000,
 }
 
 export function ensureTiming(options: object) {

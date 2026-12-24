@@ -259,7 +259,8 @@ function barIn(room: Size, least: number, items: readonly PacerReviewItem[], cel
   const line = Math.min(room.width - least - 1, Math.max(left + count, named + SENT) - 1)
   return {
     ...bar,
-    line,
+    // Three columns between the row's words, which end in how many follow, and the comment's title.
+    line: line - 2,
     count: { left, top: 1, flat: false, figure },
     comment: { left: room.width - wide, top: 0, width: wide, height: under, indent: line + 1 - (room.width - wide) },
   }

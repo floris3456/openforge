@@ -1196,6 +1196,12 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           ),
           Flag.withDefault(false),
         ),
+        noClipboard: Flag.Boolean("no-clipboard").pipe(
+          Flag.withDescription(
+            "Never read this computer's clipboard; without it, --desktop also lets a paste in openforge there read it, right after a key pressed in a terminal here",
+          ),
+          Flag.withDefault(false),
+        ),
         test: Flag.Literals("test", Attention.testKinds).pipe(
           Flag.withOptionalValue("done"),
           Flag.withDescription("Once connected, ask the service for a test; --test=<event> picks the event"),
@@ -1215,6 +1221,12 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             "Keep this player running as a service of this machine (a LaunchAgent on macOS, a systemd user unit on Linux): it starts at login and again when it stops",
           ),
           Flag.withDefault(false),
+        ),
+        find: Flag.String("find").pipe(
+          Flag.withDescription(
+            "With --install: find the way to this machine and home, given as <hostname>:<home folder>, by the ssh or docker command that shows it in a terminal here",
+          ),
+          Flag.optional,
         ),
         uninstall: Flag.Boolean("uninstall").pipe(
           Flag.withDescription(

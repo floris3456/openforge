@@ -1,4 +1,4 @@
-import { EOL } from "node:os"
+import { EOL, homedir, hostname } from "node:os"
 import path from "node:path"
 import { Service } from "@opencode/client/effect/service"
 import { Attention } from "@opencode/schema/attention"
@@ -32,6 +32,11 @@ export default Runtime.handler(
       return yield* Effect.fail(new Error("Give an ssh target or --via, not both"))
     if (input.relay && (target !== undefined || via !== undefined))
       return yield* Effect.fail(new Error("--relay follows this machine's service; it takes no ssh target or --via"))
+    if (Option.isSome(input.find)) {
+      if (!input.install || target !== undefined || via !== undefined)
+        return yield* Effect.fail(new Error("--find goes with --install, in place of an ssh target or --via"))
+      return yield* found(input, input.find.value)
+    }
     if (input.install || input.uninstall) return yield* service(input, target, via)
     OomRank.takeBack()
 
@@ -55,35 +60,46 @@ export default Runtime.handler(
     if (input.relay) {
       const write = (line: typeof Relay.Line.Encoded) => process.stdout.write(Relay.encode(line))
       const send = Relay.createSender(write, (file) => Bun.file(file).bytes())
-      write({ type: "hello", version: Relay.VERSION })
+      write({ type: "hello", version: Relay.VERSION, at: `${hostname()}:${homedir()}` })
       return yield* Effect.promise((signal) => {
         // The player went away: ssh, or the --via command, closed this end's stdin, or the player stopped saying it
         // is there. OPENFORGE_RELAY_QUIET_MS shortens the wait for tests.
         const gone = new AbortController()
+        const clipboard = Relay.clipboard(write)
         void Relay.playerGone(
           Bun.stdin.stream(),
           Number(process.env.OPENFORGE_RELAY_QUIET_MS) || Relay.PLAYER_QUIET_MS,
+          clipboard.said,
         ).then(() => gone.abort())
         process.stdout.on("error", () => gone.abort())
         const alive = setInterval(() => write({ type: "alive" }), Relay.ALIVE_MS)
-        return Follow.local(
-          {
-            desktop: input.desktop,
-            test,
-            discover,
-            registration,
-            say: (text) => write({ type: "status", text }),
-            debug: input.verbose ? (text) => write({ type: "debug", text }) : () => {},
-            following: (url, version) => write({ type: "following", url, version }),
-            occurrence: (occurrence, isTest) => void send({ occurrence, ...(isTest ? { test: true as const } : {}) }),
-          },
-          AbortSignal.any([signal, gone.signal]),
-        ).finally(() => clearInterval(alive))
+        return clipboard
+          .player()
+          .then((player) =>
+            Follow.local(
+              {
+                desktop: input.desktop,
+                test,
+                discover,
+                registration,
+                say: (text) => write({ type: "status", text }),
+                debug: input.verbose ? (text) => write({ type: "debug", text }) : () => {},
+                following: (url, version) => write({ type: "following", url, version }),
+                occurrence: (occurrence, isTest) =>
+                  void send({ occurrence, ...(isTest ? { test: true as const } : {}) }),
+                ...(player === undefined ? {} : { clipboard: player }),
+              },
+              AbortSignal.any([signal, gone.signal]),
+            ),
+          )
+          .finally(() => clearInterval(alive))
       })
     }
 
     const { Handover } = yield* Effect.promise(() => import("../../notify/handover"))
     const { Desktop } = yield* Effect.promise(() => import("../../notify/desktop"))
+    const { PlayerClipboard } = yield* Effect.promise(() => import("../../notify/clipboard"))
+    const { Keys } = yield* Effect.promise(() => import("../../notify/keys"))
     const { Player } = yield* Effect.promise(() => import("../../notify/player"))
     const { Speaker } = yield* Effect.promise(() => import("../../notify/speaker"))
     // The TUI's own built-in sounds, from this install.
@@ -132,6 +148,10 @@ export default Runtime.handler(
       log,
       debug,
     })
+    // The one that shows notifications here is at the person's desktop. A stand-in reads it as well: a paste may
+    // come while the player restarts.
+    const pastes = input.desktop && !input.noClipboard
+    const keys = pastes ? yield* Effect.promise(() => Keys.watch()) : undefined
     const events = {
       say,
       debug,
@@ -144,6 +164,7 @@ export default Runtime.handler(
         )
       },
       occurrence: (occurrence: Attention.Occurrence, isTest: boolean) => player.receive(occurrence, isTest),
+      ...(pastes ? { clipboard: PlayerClipboard.create({ route, keys }) } : {}),
     }
     if (route !== undefined) say(`Connecting to ${label}...`)
     const updater = yield* Updater.Service
@@ -222,6 +243,30 @@ export default Runtime.handler(
 
 type Input = Runtime.Input<typeof Commands.commands.notify>
 
+// --install --find: the same for the route a terminal here shows that machine by.
+const found = Effect.fnUntraced(function* (input: Input, place: string) {
+  const { Find } = yield* Effect.promise(() => import("../../notify/find"))
+  const machine = Install.machine(yield* Global.Service)
+  // A player that leads there already is the one to renew: a second one would play every sound twice.
+  const installed = machine === undefined ? [] : yield* Effect.promise(() => Install.installed(machine))
+  const routes = Find.routes(yield* Effect.promise(() => Find.commands()))
+  const route = yield* Effect.promise(() => Find.to(place, [...installed.map((player) => player.route), ...routes]))
+  const before = installed.find((player) => player.route === route)
+  if (route !== undefined)
+    return yield* service(
+      before === undefined ? input : { ...input, volume: before.volume },
+      route.type === "ssh" ? route.target : undefined,
+      route.type === "via" ? route.command.join(" ") : undefined,
+    )
+  return yield* Effect.fail(
+    new Error(
+      routes.length === 0
+        ? `No terminal here shows ${place} over ssh or docker. Open one that does, or name the way there: ${Product.binary} notify <ssh-target> --install`
+        : `None of the ways the terminals here use leads to ${place} without a question (a password, say): ${routes.map(Install.label).join(", ")}`,
+    ),
+  )
+})
+
 // --install and --uninstall: the player of one route as a service of this machine.
 const service = Effect.fnUntraced(function* (input: Input, target: string | undefined, via: string | undefined) {
   if (input.install && input.uninstall) return yield* Effect.fail(new Error("Give --install or --uninstall, not both"))
@@ -256,9 +301,18 @@ const service = Effect.fnUntraced(function* (input: Input, target: string | unde
   const refused = yield* Effect.promise(() => Install.notInstalled(machine))
   if (refused !== undefined) return yield* Effect.fail(new Error(refused))
   const kind = machine.platform === "darwin" ? "LaunchAgent" : "systemd user unit"
-  const result = yield* Effect.tryPromise(() =>
-    Install.install(machine, { route, desktop: input.desktop, volume: input.volume, verbose: input.verbose }),
-  )
+  const result = yield* Effect.tryPromise({
+    try: () =>
+      Install.install(machine, {
+        route,
+        desktop: input.desktop,
+        noClipboard: input.noClipboard,
+        volume: input.volume,
+        verbose: input.verbose,
+      }),
+    // What the service manager said.
+    catch: (cause) => cause,
+  })
   const details = [
     `  Name    ${result.name}`,
     `  File    ${result.file}`,

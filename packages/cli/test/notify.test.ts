@@ -804,7 +804,7 @@ describe("the command", () => {
         .split("\n")
         .map((line) => Relay.decode(line)),
     ).toEqual([
-      { type: "hello", version: Relay.VERSION },
+      { type: "hello", version: Relay.VERSION, at: expect.stringMatching(/^[^:]+:\//) },
       { type: "status", text: "No openforge service runs here; waiting for one to start." },
     ])
     expect(await registrations(dir.path)).toEqual([])

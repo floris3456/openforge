@@ -34,11 +34,19 @@ export interface Events {
   readonly debug: (line: string) => void
   readonly following: (url: string, version: string) => void
   readonly occurrence: (occurrence: Attention.Occurrence, test: boolean) => void
+  /** The clipboard of the player's computer, when the player reads it: the computer's name, and its answers. */
+  readonly clipboard?: ClipboardOf
   /** How long a connection may stay quiet before it counts as dead; IDLE_MS unless a test shortens it. */
   readonly idleMs?: number
   /** How often a player tells its relay it is there; Relay.ALIVE_MS unless a test shortens it. */
   readonly aliveMs?: number
 }
+
+export interface ClipboardOf {
+  readonly computer: string
+  readonly asked: (ask: ClipboardAsk) => Promise<Attention.ClipboardReply>
+}
+export type ClipboardAsk = Extract<Attention.FollowEvent, { readonly type: "clipboard" }>
 
 /** Reconnect wait after `failures` failed connections in a row (the first is 1). */
 export function reconnectDelay(failures: number) {
@@ -124,7 +132,7 @@ async function follow(
   const result = { following: false }
   const reason = await (async () => {
     for await (const event of client.experimental.attention.follow(
-      { desktop: input.desktop },
+      { desktop: input.desktop, ...(input.clipboard === undefined ? {} : { clipboard: input.clipboard.computer }) },
       { signal, onActivity: active },
     )) {
       const decoded = Option.getOrUndefined(decodeEvent(event))
@@ -134,6 +142,13 @@ async function follow(
       }
       if (decoded.type === "occurrence") {
         input.occurrence(decoded.occurrence, decoded.test === true)
+        continue
+      }
+      if (decoded.type === "clipboard") {
+        void input.clipboard
+          ?.asked(decoded)
+          .then((reply) => client.experimental.attention.clipboardReply({ id: decoded.id, reply }, { signal }))
+          .catch((error: unknown) => input.debug(`Answering about the clipboard failed: ${errorMessage(error)}`))
         continue
       }
       result.following = true
@@ -237,12 +252,14 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
   // Its stdin stays open: the relay there stops when it closes, or when this stops saying it is there on it. ssh asks
   // for passwords on the terminal itself.
   const child = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "pipe" })
-  const beat = () => {
+  const tell = (line: string) => {
     try {
-      child.stdin.write(Relay.PLAYER_ALIVE)
+      child.stdin.write(line)
       void Promise.resolve(child.stdin.flush()).catch(() => {})
     } catch {}
   }
+  const alive = Relay.playerAlive(input.clipboard?.computer)
+  const beat = () => tell(alive)
   beat()
   const beats = setInterval(beat, input.aliveMs ?? Relay.ALIVE_MS)
   const stop = () => child.kill()
@@ -285,6 +302,11 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
       state.following = true
       input.following(line.url, line.version)
     }
+    if (line.type === "clipboard")
+      void input.clipboard
+        ?.asked(line)
+        .then((reply) => tell(Relay.encode({ type: "clipboard_reply", id: line.id, reply })))
+        .catch((error: unknown) => input.debug(`Answering about the clipboard failed: ${errorMessage(error)}`))
     if (line.type !== "occurrence") continue
     if (line.sound !== undefined)
       input.soundFile(

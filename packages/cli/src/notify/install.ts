@@ -50,6 +50,7 @@ export type Machine = {
 export type Player = {
   readonly route: Route
   readonly desktop: boolean
+  readonly noClipboard?: boolean
   readonly volume: number
   readonly verbose: boolean
 }
@@ -123,10 +124,48 @@ export function args(player: Player) {
     ...(player.route.type === "ssh" ? [player.route.target] : []),
     ...(player.route.type === "via" ? ["--via", player.route.command.join(" ")] : []),
     ...(player.desktop ? ["--desktop"] : []),
+    ...(player.noClipboard ? ["--no-clipboard"] : []),
     `--volume=${player.volume}`,
     ...(player.verbose ? ["--verbose"] : []),
     "--installed",
   ]
+}
+
+/** The players installed here, by the files `install` wrote: their routes and volumes. */
+export async function installed(machine: Machine) {
+  const { file } = names(machine, { type: "local" })
+  const folder = path.dirname(file)
+  const [prefix, suffix] = path.basename(file).split("local")
+  const files = await readdir(folder).catch(() => [])
+  const texts = await Promise.all(
+    files
+      .filter((name) => name.startsWith(prefix!) && name.endsWith(suffix!))
+      .map((name) => readFile(path.join(folder, name), "utf8").catch(() => "")),
+  )
+  return texts.flatMap((text) => {
+    const words = started(machine, text)
+    const from = words.indexOf("notify")
+    if (from === -1) return []
+    const [first, second] = words.slice(from + 1)
+    const volume = Number(words.find((word) => word.startsWith("--volume="))?.slice("--volume=".length) ?? 0.4)
+    if (first === "--via" && second !== undefined) return [{ route: via(second), volume }]
+    if (first === undefined || first.startsWith("-")) return []
+    return [{ route: { type: "ssh", target: first } as Route, volume }]
+  })
+}
+
+const via = (text: string): Route => ({ type: "via", command: text.split(" ") })
+
+/** The words of a unit's or an agent's command, unquoted. */
+function started(machine: Machine, text: string) {
+  if (machine.platform === "darwin")
+    return [...text.matchAll(/<string>([^<]*)<\/string>/g)].map(([, word]) =>
+      word!.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&amp;", "&"),
+    )
+  const line = text.split("\n").find((one) => one.startsWith("ExecStart=")) ?? ""
+  return [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(([, word]) =>
+    word!.replace(/\\(.)/g, "$1").replaceAll("%%", "%").replaceAll("$$", "$"),
+  )
 }
 
 /** The environment the service gets: the installing shell's PATH and folders, nothing else. */

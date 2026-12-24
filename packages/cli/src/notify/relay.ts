@@ -35,14 +35,23 @@ const SoundFile = Schema.Union([
 ])
 
 export const Line = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("hello"), version: Schema.Number }),
+  /** `at`: the relay's machine and home, `<host>:<home>`, by which `--find` knows whose service it follows. */
+  Schema.Struct({ type: Schema.Literal("hello"), version: Schema.Number, at: Schema.optionalKey(Schema.String) }),
   /** For the person at the player: no service runs, the service went away. */
   Schema.Struct({ type: Schema.Literal("status"), text: Schema.String }),
   /** Only with --verbose. */
   Schema.Struct({ type: Schema.Literal("debug"), text: Schema.String }),
   /** The relay follows its service. */
   Schema.Struct({ type: Schema.Literal("following"), url: Schema.String, version: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("alive") }),
+  /** From a player also with `clipboard`: the name of its computer, whose clipboard it can read. */
+  Schema.Struct({ type: Schema.Literal("alive"), clipboard: Schema.optionalKey(Schema.String) }),
+  /** The service asks about the clipboard of the player's computer, and the player answers on its relay's stdin. */
+  Schema.Struct({
+    type: Schema.Literal("clipboard"),
+    id: Schema.String,
+    ask: Schema.Literals(["where", "content"]),
+  }),
+  Schema.Struct({ type: Schema.Literal("clipboard_reply"), id: Schema.String, reply: Attention.ClipboardReply }),
   Schema.Struct({
     type: Schema.Literal("occurrence"),
     occurrence: Attention.Occurrence,
@@ -64,14 +73,64 @@ export function decode(text: string) {
   return Option.getOrUndefined(decodeLine(text))
 }
 
-/** What a player writes on its relay's stdin every ALIVE_MS, from the start. */
-export const PLAYER_ALIVE = encode({ type: "alive" })
+/** What a player writes on its relay's stdin every ALIVE_MS, from the start; `clipboard`: its computer's name. */
+export const playerAlive = (clipboard?: string) =>
+  encode({ type: "alive", ...(clipboard === undefined ? {} : { clipboard }) })
+export const PLAYER_ALIVE = playerAlive()
+
+/** How long a relay waits for its player's first line, which says whether the player reads a clipboard. */
+const FIRST_LINE_MS = 1_000
+
+/**
+ * The relay's side of its player's clipboard: `said` takes the player's lines, `player` answers once the first one is
+ * there (or a second passed) with the clipboard to follow the service with, whose questions go to the player.
+ */
+export function clipboard(write: (line: Encoded) => void) {
+  const first = Promise.withResolvers<string | undefined>()
+  const waiting = new Map<string, (reply: Attention.ClipboardReply) => void>()
+  const asked = (ask: Extract<Attention.FollowEvent, { readonly type: "clipboard" }>) =>
+    new Promise<Attention.ClipboardReply>((resolve) => {
+      waiting.set(ask.id, resolve)
+      write(ask)
+    })
+  return {
+    said(line: Line) {
+      if (line.type === "alive") first.resolve(line.clipboard)
+      if (line.type !== "clipboard_reply") return
+      waiting.get(line.id)?.(line.reply)
+      waiting.delete(line.id)
+    },
+    async player() {
+      const timer = setTimeout(() => first.resolve(undefined), FIRST_LINE_MS)
+      const computer = await first.promise
+      clearTimeout(timer)
+      return computer === undefined ? undefined : { computer, asked }
+    },
+  }
+}
 
 /**
  * Resolves once the player is gone: the relay's stdin closed, or, after the player said it is there, nothing came for
  * `quietMs`. A player from before PLAYER_ALIVE says nothing, so for it only the close counts.
  */
-export function playerGone(stdin: ReadableStream<Uint8Array>, quietMs = PLAYER_QUIET_MS) {
+export function playerGone(
+  stdin: ReadableStream<Uint8Array>,
+  quietMs = PLAYER_QUIET_MS,
+  said: (line: Line) => void = () => {},
+) {
+  const rest = { parts: [] as string[] }
+  const text = new TextDecoder()
+  // A clipboard's line can be tens of MB, in many chunks: joined once, at its end.
+  const read = (chunk: Uint8Array) => {
+    const split = text.decode(chunk, { stream: true }).split("\n")
+    split.forEach((part, index) => {
+      rest.parts.push(part)
+      if (index === split.length - 1) return
+      const line = decode(rest.parts.join(""))
+      rest.parts = []
+      if (line !== undefined) said(line)
+    })
+  }
   return new Promise<"closed" | "quiet">((resolve) => {
     const reader = stdin.getReader()
     const timer = { id: undefined as ReturnType<typeof setTimeout> | undefined }
@@ -87,6 +146,7 @@ export function playerGone(stdin: ReadableStream<Uint8Array>, quietMs = PLAYER_Q
         const chunk = await reader.read().catch(() => ({ done: true as const }))
         if (chunk.done) break
         heard()
+        read(chunk.value)
       }
       clearTimeout(timer.id)
       resolve("closed")

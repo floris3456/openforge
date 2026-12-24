@@ -686,6 +686,8 @@ export function createData(config: CreateDataInput) {
   // Text and reasoning parts whose start this client saw. A part already open when its message was
   // read comes back empty and missed its earlier deltas, so it waits for its ended event's full text.
   // A part that arrives with text already has its prefix, so later deltas still extend it.
+  // openforge: this is for thoughts, and for a text from a service whose deltas don't say their place (`offset`); one that
+  // does needs no start, for a text is read as far as it is written.
   // openforge: a read keeps what the screen had of a part and the events that came meanwhile, so it doesn't end a
   // stream this client follows; a lost connection does: `cut` then holds the part, whose text stays as it is until its
   // ended event, since deltas may have been missed.
@@ -1621,8 +1623,14 @@ export function createData(config: CreateDataInput) {
         return
       case "session.text.delta":
         message.editText(event.data.sessionID, event.data.assistantMessageID, (text) => {
-          if (!follows(streamKey("text", event.data), text.text)) return
-          text.text += event.data.delta
+          const { delta, offset } = event.data
+          if (offset === undefined) {
+            if (follows(streamKey("text", event.data), text.text)) text.text += delta
+            return
+          }
+          // openforge: it says its place, so only what the text lacks is added, whatever a read held of it. After a gap
+          // the text waits for a read or its end.
+          if (text.text.length >= offset) text.text += delta.slice(text.text.length - offset)
         })
         return
       case "session.text.ended":

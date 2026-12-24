@@ -1234,16 +1234,18 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
     }
     if (event.type === "session.text.delta") {
       const fragment = fragmentRef(event.data.assistantMessageID, "text", event.data.ordinal)
-      if (!state.fragments.delta(fragment, event.data.delta)) return
+      const update = state.fragments.delta(fragment, event.data.delta, event.data.offset)
+      if (!update) return
+      const text = update.text.slice(update.previous.length)
       if (!showTools()) {
-        bufferQuietText(event.data.assistantMessageID, fragment.partID, event.data.delta, false)
+        bufferQuietText(event.data.assistantMessageID, fragment.partID, text, false)
         return
       }
       write([
         {
           kind: "assistant",
           source: "assistant",
-          text: event.data.delta,
+          text,
           phase: "progress",
           messageID: event.data.assistantMessageID,
           partID: fragment.partID,

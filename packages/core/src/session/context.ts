@@ -375,10 +375,12 @@ const layer = Layer.effect(
         ...(full && replFlag ? { repl: true, ...(session.parentID !== undefined ? { subagent: true } : {}) } : {}),
       }
       const available = modelTools({ model: policyModel, websearch: hasWebSearch, fullCodeMode: mode.full })
-      const delegate =
-        !Permission.Policy.isActionDenied(policy, "subagent") &&
-        (yield* SubagentDepth.reached(session, store, config, agents)) === undefined
-      if (!delegate) available.hidden.add("subagent")
+      const allowed = !Permission.Policy.isActionDenied(policy, "subagent")
+      const delegate = allowed && (yield* SubagentDepth.reached(session, store, config, agents)) === undefined
+      // openforge: a follow-up adds no level, so a chat at its limit keeps the tool for the subagents it has; a new one is
+      // refused there (`tool/plugin/subagent.ts`).
+      const follows = allowed && !delegate && (yield* store.list({ parentID: session.id, limit: 1 })).length > 0
+      if (!delegate && !follows) available.hidden.add("subagent")
       const tools = yield* registry
         .snapshot(policy, {
           mode,

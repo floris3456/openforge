@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber } from "effect"
 import { eq } from "drizzle-orm"
 import { StreamEvent } from "@opencode/ai/effect"
 import { Money } from "@opencode/schema/money"
@@ -21,6 +21,7 @@ import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath, RelativePath } from "@opencode/core/schema"
 import { Snapshot } from "@opencode/core/snapshot"
+import { LiveText } from "@opencode/core/session/runner/live-text"
 import { createStreamEventPublisher } from "@opencode/core/session/runner/publish-stream-event"
 import { HOSTED_JSON_RESULT_KEY } from "@opencode/core/session/runner/to-llm-message"
 import { SessionUsage } from "@opencode/core/session/usage"
@@ -477,6 +478,43 @@ it.effect("batches text deltas and flushes pending text before the terminal even
     const count = published.length
     yield* TestClock.adjust("1 second")
     expect(published).toHaveLength(count)
+  }),
+)
+
+it.effect("a text's deltas say their place in it, and a read holds each before it is sent", () =>
+  Effect.gen(function* () {
+    // What a read of the message shows of its last text as each delta goes out.
+    const read: string[] = []
+    const seen = Effect.sync(() => {
+      const started = published.find((event) => event.type === "session.step.started.1")?.data as {
+        readonly assistantMessageID: SessionMessage.ID
+      }
+      const message = SessionMessage.Assistant.make({
+        id: started.assistantMessageID,
+        type: "assistant",
+        agent: Agent.ID.make("build"),
+        model: { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") },
+        content: [{ type: "text", text: "" }],
+        time: { created: DateTime.makeUnsafe(0) },
+      })
+      const shown = LiveText.overlay(message)
+      read.push(shown.type === "assistant" && shown.content[0]?.type === "text" ? shown.content[0].text : "?")
+    })
+    const { published, publisher } = capture("anthropic", { beforeTextDelta: Effect.suspend(() => seen) })
+    const say = (id: string, ...parts: string[]) =>
+      Effect.forEach(parts, (text) => publisher.publish(StreamEvent.textDelta({ id, text })), { discard: true })
+    yield* publisher.publish(StreamEvent.textStart({ id: "one" }))
+    yield* say("one", "ha ", "ha ", "ha ")
+    yield* publisher.publish(StreamEvent.textEnd({ id: "one" }))
+    yield* publisher.publish(StreamEvent.textStart({ id: "two" }))
+    yield* say("two", "and")
+    yield* publisher.publish(StreamEvent.textEnd({ id: "two" }))
+    expect(published.filter((event) => event.type === "session.text.delta").map((event) => event.data)).toMatchObject([
+      { ordinal: 0, offset: 0, delta: "ha " },
+      { ordinal: 0, offset: 3, delta: "ha ha " },
+      { ordinal: 1, offset: 0, delta: "and" },
+    ])
+    expect(read).toEqual(["ha ", "ha ha ha ", "and"])
   }),
 )
 

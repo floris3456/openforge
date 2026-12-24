@@ -683,6 +683,7 @@ export function createSubagentTracker(input: SubagentTrackerInput): SubagentTrac
       const update = child.fragments.delta(
         fragmentRef(event.data.assistantMessageID, "text", event.data.ordinal),
         event.data.delta,
+        event.data.offset,
       )
       if (!update) return
       setFrame(child, update.key, {

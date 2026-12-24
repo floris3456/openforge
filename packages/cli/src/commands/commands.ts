@@ -202,6 +202,26 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         automatic: Flag.Boolean("automatic").pipe(Flag.withDefault(false), Flag.withHidden),
       },
     }),
+    Spec.make("release", {
+      description: `Manage the ${Product.name} releases kept on this machine`,
+      commands: [
+        Spec.make("list", {
+          description: "List them, with the database copy made when each was last left",
+        }),
+        Spec.make("keep", {
+          description: "Keep a release and its database copy, however many newer ones are installed",
+          params: {
+            version: Argument.String("version").pipe(Argument.withDescription("Installed version")),
+          },
+        }),
+        Spec.make("unkeep", {
+          description: "Let a release go again once enough newer ones are installed",
+          params: {
+            version: Argument.String("version").pipe(Argument.withDescription("Installed version")),
+          },
+        }),
+      ],
+    }),
     Spec.make("uninstall", {
       description: `Uninstall ${Product.name}, keeping session data, configuration, and state`,
       params: {

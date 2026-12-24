@@ -43,15 +43,18 @@ describe("a picture's view", () => {
     expect(viewOf(PICTURE, ROOM, 0.1, { x: 0, y: 0 }).scale).toBe(0.5)
   })
 
-  test("not zoomed, it fits below the words over the room's top; centred where it already clears them", () => {
-    // 600 × 400 centred in 714 px starts at 157: words of 100 px leave it where it is.
-    expect(viewOf(PICTURE, ROOM, 1, { x: 0.5, y: 0.5 }, 100).top).toBe((714 - 400) / 2)
+  test("not zoomed, it stands right under the words over the room's top, and fits below them", () => {
+    // 600 × 400 in 714 px: under words of 100 px, not in the middle between two bands.
+    expect(viewOf(PICTURE, ROOM, 1, { x: 0.5, y: 0.5 }, 100).top).toBe(100)
+    expect(viewOf(PICTURE, ROOM, 1, { x: 0.5, y: 0.5 }, 0).top).toBe(0)
     // Words of 400 px leave 314: the picture shrinks to fit there, right under them.
     const low = viewOf(PICTURE, ROOM, 1, { x: 0.5, y: 0.5 }, 400)
     expect(low.scale).toBe(314 / 800)
     expect(low.top).toBe(400)
     expect(low.top + low.height).toBeLessThanOrEqual(714)
-    // Zoomed, the words don't count.
+    // Zoomed, it stays there while it fits, goes up to the room's end as it grows, and then the words don't count.
+    expect(viewOf(PICTURE, ROOM, 1.5, { x: 0.5, y: 0.5 }, 100).top).toBe(100)
+    expect(viewOf(PICTURE, ROOM, 1.75, { x: 0.5, y: 0.5 }, 100).top).toBeCloseTo(714 - 700)
     expect(Math.abs(viewOf(PICTURE, ROOM, 2, { x: 0.5, y: 0 }, 400).top)).toBe(0)
   })
 })
@@ -80,13 +83,28 @@ describe("marks from cells", () => {
   })
 
   test("an outline needs 3 points, its box their bounds, at most 64 kept", () => {
-    expect(outline([[1, 1], [5, 5]])).toBeUndefined()
-    expect(outline([[10, 20], [40, 20], [25, 60]])).toEqual({
+    expect(
+      outline([
+        [1, 1],
+        [5, 5],
+      ]),
+    ).toBeUndefined()
+    expect(
+      outline([
+        [10, 20],
+        [40, 20],
+        [25, 60],
+      ]),
+    ).toEqual({
       x: 10,
       y: 20,
       w: 30,
       h: 40,
-      points: [[10, 20], [40, 20], [25, 60]],
+      points: [
+        [10, 20],
+        [40, 20],
+        [25, 60],
+      ],
     })
     const many = Array.from({ length: 70 }, (_, at) => [at, at % 2] as const)
     expect(outline(many)?.points).toHaveLength(64)
@@ -96,7 +114,20 @@ describe("marks from cells", () => {
     const marks = [
       { id: "big", shape: { x: 0, y: 0, w: 500, h: 500 } },
       { id: "small", shape: { x: 100, y: 100, w: 50, h: 50 } },
-      { id: "tri", shape: { x: 600, y: 0, w: 100, h: 100, points: [[600, 0], [700, 0], [600, 100]] as const } },
+      {
+        id: "tri",
+        shape: {
+          x: 600,
+          y: 0,
+          w: 100,
+          h: 100,
+          points: [
+            [600, 0],
+            [700, 0],
+            [600, 100],
+          ] as const,
+        },
+      },
     ]
     expect(markAt(marks, [120, 120])?.id).toBe("small")
     expect(markAt(marks, [300, 300])?.id).toBe("big")
@@ -119,14 +150,22 @@ describe("marks by key", () => {
   })
 
   test("an outline moves with its points", () => {
-    const tri = outline([[10, 20], [40, 20], [25, 60]])!
+    const tri = outline([
+      [10, 20],
+      [40, 20],
+      [25, 60],
+    ])!
     const view = viewOf(PICTURE, ROOM, 2, { x: 0, y: 0 })
     expect(nudge(tri, PICTURE, view, "move", [1, 1])).toEqual({
       x: 11,
       y: 21,
       w: 30,
       h: 40,
-      points: [[11, 21], [41, 21], [26, 61]],
+      points: [
+        [11, 21],
+        [41, 21],
+        [26, 61],
+      ],
     })
   })
 
@@ -156,7 +195,14 @@ describe("drawing into the pixels", () => {
         closed: true,
         color: [0, 128, 255],
       },
-      { points: [[-50, -50], [-40, -40]], closed: false, color: [255, 0, 0] },
+      {
+        points: [
+          [-50, -50],
+          [-40, -40],
+        ],
+        closed: false,
+        color: [255, 0, 0],
+      },
     ])
     const at = (x: number, y: number) => Array.from(rgba.slice((y * width + x) * 4, (y * width + x) * 4 + 4))
     expect(at(10, 5)).toEqual([0, 128, 255, 255])

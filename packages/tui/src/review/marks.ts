@@ -31,8 +31,10 @@ export const zoomed = (z: number) => Math.min(ZOOM_MAX, Math.max(1, z))
  * than its pixels; each axis' `place` a share from its start (0) to its end (1), centred where it fits. Not zoomed,
  * it fits below the room's top `clear` pixels.
  */
-export function viewOf(picture: Size, room: Size, zoom: number, place: { x: number; y: number }, clear = 0) {
-  // At rest the picture keeps clear of the room's top `clear` pixels (the words over it), as the dashboard's does.
+export function viewOf(picture: Size, room: Size, zoom: number, place: { x: number; y: number }, words?: number) {
+  // At rest the picture keeps clear of the room's top `words` pixels (the words over it), as the dashboard's does, and
+  // stands right under them; without words to speak of, as a small picture, in the room's middle.
+  const clear = words ?? 0
   const rest = zoomed(zoom) === 1
   const fit = Math.min(1, room.width / picture.width, (room.height - (rest ? clear : 0)) / picture.height)
   const scale = fit * zoomed(zoom)
@@ -43,7 +45,8 @@ export function viewOf(picture: Size, room: Size, zoom: number, place: { x: numb
   return {
     scale,
     left: offset(place.x, width, room.width),
-    top: rest ? Math.max(clear, top) : top,
+    // Zoomed in, it leaves its place under the words only as it needs their rows, then the room's end.
+    top: words === undefined || height > room.height ? top : Math.min(clear, room.height - height),
     width,
     height,
   }
@@ -90,7 +93,12 @@ export function toRoom(view: View, x: number, y: number): Point {
 
 /** The box a drag from one cell to another covers, both cells whole, in the picture's pixels; none outside it. */
 export function dragBox(view: View, picture: Size, cell: Size, from: Point, to: Point): Box | undefined {
-  const [x0, y0] = toPicture(view, picture, Math.min(from[0], to[0]) * cell.width, Math.min(from[1], to[1]) * cell.height)
+  const [x0, y0] = toPicture(
+    view,
+    picture,
+    Math.min(from[0], to[0]) * cell.width,
+    Math.min(from[1], to[1]) * cell.height,
+  )
   const [x1, y1] = toPicture(
     view,
     picture,
@@ -139,7 +147,8 @@ export function outline(points: readonly Point[]): Shape | undefined {
  * inside the picture: `move` all of it, `size` its right and bottom sides (an outline scaled from its corner).
  */
 export function nudge(shape: Shape, picture: Size, view: View, how: "move" | "size", by: Point): Shape {
-  const step = (screen: number) => (screen === 0 ? 0 : Math.sign(screen) * Math.max(1, Math.round(Math.abs(screen) / view.scale)))
+  const step = (screen: number) =>
+    screen === 0 ? 0 : Math.sign(screen) * Math.max(1, Math.round(Math.abs(screen) / view.scale))
   const dx = step(by[0])
   const dy = step(by[1])
   if (how === "move") {
@@ -150,7 +159,9 @@ export function nudge(shape: Shape, picture: Size, view: View, how: "move" | "si
       y,
       w: shape.w,
       h: shape.h,
-      ...(shape.points ? { points: shape.points.map(([px, py]) => [px + x - shape.x, py + y - shape.y] as const) } : {}),
+      ...(shape.points
+        ? { points: shape.points.map(([px, py]) => [px + x - shape.x, py + y - shape.y] as const) }
+        : {}),
     }
   }
   const w = clamp(shape.w + dx, 1, picture.width - shape.x)
@@ -254,7 +265,11 @@ export function paint(rgba: Uint8Array, width: number, height: number, strokes: 
   }
   const pairs = (stroke: Stroke) =>
     stroke.points.flatMap((point, at, all) =>
-      at + 1 < all.length ? [[point, all[at + 1]!] as const] : stroke.closed && all.length > 2 ? [[point, all[0]!] as const] : [],
+      at + 1 < all.length
+        ? [[point, all[at + 1]!] as const]
+        : stroke.closed && all.length > 2
+          ? [[point, all[0]!] as const]
+          : [],
     )
   const DARK: Rgb = [0, 0, 0]
   strokes.forEach((stroke) => {

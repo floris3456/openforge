@@ -14,6 +14,7 @@ import { useImageTerminal } from "../image/terminal"
 import { cellOf, shapePoints, toRoom, viewOf, type Point, type Rgb, type Shape, type Stroke, type View } from "./marks"
 import { firstWords } from "./notes"
 import { MarkedPicture } from "./picture"
+import { textColumns, textLines, wordsLines, wordsRoom, wordsSize, type Words } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version): the panel's panes. A picture
 // with its marks drawn into it and their numbered labels over it; a text by its numbered lines, its notes' lines
@@ -30,9 +31,6 @@ export type PaneMark = {
   /** Selected: drawn lit. */
   readonly lit: boolean
 }
-
-/** What shows over a pane's top left: its name and the agent's words on it; T hides it. */
-export type Words = { readonly title: string; readonly key?: string; readonly lines: readonly string[] }
 
 export type MouseKind = "down" | "drag" | "up" | "right" | "wheel-up" | "wheel-down" | "move"
 
@@ -69,6 +67,10 @@ export function PicturePane(props: {
   }
   readonly labels: boolean
   readonly words?: Words
+  /** Lines of them at most. */
+  readonly most: number
+  /** Rows of the words over both of two pictures side by side: each starts under the longer ones. */
+  readonly clear: number
   readonly editing?: string
   readonly menu?: { readonly id: string; readonly at: Point }
   readonly onTextarea: (textarea: TextareaRenderable) => void
@@ -83,55 +85,58 @@ export function PicturePane(props: {
   const terminal = useImageTerminal()
   let root: BoxRenderable | undefined
   const picture = () => ({ width: props.file.width ?? 1, height: props.file.height ?? 1 })
-  const covered = () => props.words && wordsSize(props.words, props.columns, props.rows)
+  const covered = () => props.words && wordsSize(props.words, props.columns, props.most)
   const view = createMemo(() => {
     const cell = terminal.cell()
-    const words = covered()
     return viewOf(
       picture(),
       { width: props.columns * cell.width, height: props.rows * cell.height },
       props.zoom,
       props.place,
-      words ? words.height * cell.height : 0,
+      props.clear * cell.height,
     )
   })
   createEffect(() => props.onView(view()))
 
   // Equal strokes are the same drawing: a pane whose marks didn't change doesn't go to the terminal again.
-  const strokes = createMemo((): Stroke[] => {
-    const current = view()
-    const drawn = props.marks.map((mark) => ({
-      points: shapePoints(current, mark.shape),
-      closed: true,
-      color: rgb(colours.mark(mark)),
-    }))
-    const draft = props.draft
-    if (!draft) return drawn
-    const white = rgb(theme.text.base)
-    if (draft.shape && draft.grid) {
-      const box = draft.shape
-      const thirds = [1, 2].flatMap((part) => {
-        const x = box.x + (box.w * part) / 3
-        const y = box.y + (box.h * part) / 3
-        return [
-          { points: [toRoom(current, x, box.y), toRoom(current, x, box.y + box.h)], closed: false, color: white },
-          { points: [toRoom(current, box.x, y), toRoom(current, box.x + box.w, y)], closed: false, color: white },
-        ]
-      })
-      return [...drawn, { points: shapePoints(current, box), closed: true, color: white }, ...thirds]
-    }
-    if (draft.shape) return [...drawn, { points: shapePoints(current, draft.shape), closed: true, color: white }]
-    if (!draft.points) return drawn
-    return [
-      ...drawn,
-      {
-        points: draft.points.map(([x, y]) => toRoom(current, x, y)),
-        closed: false,
-        color: white,
-        dots: draft.closing ? "first" : "points",
-      },
-    ]
-  }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
+  const strokes = createMemo(
+    (): Stroke[] => {
+      const current = view()
+      const drawn = props.marks.map((mark) => ({
+        points: shapePoints(current, mark.shape),
+        closed: true,
+        color: rgb(colours.mark(mark)),
+      }))
+      const draft = props.draft
+      if (!draft) return drawn
+      const white = rgb(theme.text.base)
+      if (draft.shape && draft.grid) {
+        const box = draft.shape
+        const thirds = [1, 2].flatMap((part) => {
+          const x = box.x + (box.w * part) / 3
+          const y = box.y + (box.h * part) / 3
+          return [
+            { points: [toRoom(current, x, box.y), toRoom(current, x, box.y + box.h)], closed: false, color: white },
+            { points: [toRoom(current, box.x, y), toRoom(current, box.x + box.w, y)], closed: false, color: white },
+          ]
+        })
+        return [...drawn, { points: shapePoints(current, box), closed: true, color: white }, ...thirds]
+      }
+      if (draft.shape) return [...drawn, { points: shapePoints(current, draft.shape), closed: true, color: white }]
+      if (!draft.points) return drawn
+      return [
+        ...drawn,
+        {
+          points: draft.points.map(([x, y]) => toRoom(current, x, y)),
+          closed: false,
+          color: white,
+          dots: draft.closing ? "first" : "points",
+        },
+      ]
+    },
+    undefined,
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
+  )
 
   const local = (event: MouseEvent): Point => [event.x - (root?.screenX ?? 0), event.y - (root?.screenY ?? 0)]
   const mouse = (kind: MouseKind) => (event: MouseEvent) => props.onMouse(kind, local(event), view())
@@ -204,9 +209,7 @@ export function PicturePane(props: {
         if (event.button === 0) mouse("up")(event)
       }}
       onMouseMove={mouse("move")}
-      onMouseScroll={(event: MouseEvent) =>
-        mouse(event.scroll?.direction === "up" ? "wheel-up" : "wheel-down")(event)
-      }
+      onMouseScroll={(event: MouseEvent) => mouse(event.scroll?.direction === "up" ? "wheel-up" : "wheel-down")(event)}
     >
       <Show
         when={props.bytes instanceof Uint8Array && props.file.width && props.file.height}
@@ -260,9 +263,7 @@ export function PicturePane(props: {
           </box>
         )}
       </For>
-      <Show when={props.words}>
-        {(words) => <WordsOver words={words()} width={props.columns} rows={props.rows} />}
-      </Show>
+      <Show when={props.words}>{(words) => <WordsOver words={words()} width={props.columns} most={props.most} />}</Show>
       <Show when={box()}>
         {(open) => (
           <box
@@ -315,10 +316,10 @@ export function PicturePane(props: {
 }
 
 /** A pane's name and the agent's words on it, over its top left on the panel's own background. */
-export function WordsOver(props: { readonly words: Words; readonly width: number; readonly rows: number }) {
+export function WordsOver(props: { readonly words: Words; readonly width: number; readonly most: number }) {
   const theme = useTheme().surface("dialog")
   const room = () => wordsRoom(props.width)
-  const lines = () => wordsLines(props.words, props.width, props.rows)
+  const lines = () => wordsLines(props.words, props.width, props.most)
   return (
     <box position="absolute" left={0} top={0} zIndex={3} backgroundColor={theme.background.base} paddingRight={1}>
       <text fg={theme.text.base} attributes={TextAttributes.BOLD} wrapMode="none" selectable={false}>
@@ -338,42 +339,6 @@ export function WordsOver(props: { readonly words: Words; readonly width: number
   )
 }
 
-const wordsRoom = (width: number) => Math.max(4, Math.min(width - 2, 80))
-
-/** Below this many rows a pane's words keep one line, so a picture keeps its room. */
-const WORDS_FULL_ROWS = 20
-
-/** The words wrapped to the pane, at most 4 lines (1 in a low pane), the last ending in "…" when more were cut. */
-function wordsLines(words: Words, width: number, rows: number) {
-  const room = wordsRoom(width)
-  const all = words.lines.flatMap((line) => wrap(line, room))
-  const most = rows < WORDS_FULL_ROWS ? 1 : 4
-  if (all.length <= most) return all
-  const last = all[most - 1]!
-  return [...all.slice(0, most - 1), last.length < room ? `${last}…` : `${last.slice(0, room - 1)}…`]
-}
-
-/** The cells the words over a pane `width` × `rows` cover from its top left, their padding included. */
-function wordsSize(words: Words, width: number, rows: number) {
-  const title = firstWords(words.title, wordsRoom(width) - (words.key ? 4 : 0)).length + (words.key ? words.key.length + 2 : 0)
-  const lines = wordsLines(words, width, rows)
-  return { width: Math.max(title, ...lines.map((line) => line.length)) + 1, height: 1 + lines.length }
-}
-
-/** A line of words wrapped at spaces to `width` columns. */
-function wrap(text: string, width: number) {
-  return text.split("\n").flatMap((paragraph) =>
-    paragraph.split(" ").reduce<string[]>((rows, word) => {
-      const last = rows.at(-1)
-      if (last !== undefined && last.length + 1 + word.length <= width) {
-        rows[rows.length - 1] = `${last} ${word}`
-        return rows
-      }
-      return [...rows, word.length > width ? `${word.slice(0, width - 1)}…` : word]
-    }, []),
-  )
-}
-
 export type LineMark = PaneMark & { readonly line: number; readonly to: number }
 
 export function TextPane(props: {
@@ -385,6 +350,8 @@ export function TextPane(props: {
   readonly draft?: { readonly from: number; readonly to: number }
   readonly labels: boolean
   readonly words?: Words
+  /** Lines of them at most. */
+  readonly most: number
   readonly editing?: string
   readonly onTextarea: (textarea: TextareaRenderable) => void
   /** A line pressed, dragged over, released or right-clicked (1-based); `moved` once the pointer moved since its press. */
@@ -394,9 +361,9 @@ export function TextPane(props: {
 }) {
   const colours = useColours()
   const theme = colours.theme
-  const lines = createMemo(() => (props.text ?? "").replace(/\n$/, "").split("\n"))
-  const gutter = () => String(lines().length).length + 1
-  const labelWidth = () => (props.columns >= 90 ? 34 : props.columns >= 60 ? 24 : 0)
+  const lines = createMemo(() => textLines(props.text ?? ""))
+  const gutter = () => textColumns(props.columns, lines().length).gutter
+  const labelWidth = () => textColumns(props.columns, lines().length).labels
   let moved = false
   // The pressed line takes the pointer while it is down (OpenTUI's capture): the line under it is found by its row.
   const rows: BoxRenderable[] = []
@@ -429,16 +396,12 @@ export function TextPane(props: {
         <Show when={props.words}>
           {(words) => (
             <box flexShrink={0} paddingBottom={1}>
-              <WordsOver words={words()} width={props.columns} rows={props.rows} />
-              <box height={wordsSize(words(), props.columns, props.rows).height} />
+              <WordsOver words={words()} width={props.columns} most={props.most} />
+              <box height={wordsSize(words(), props.columns, props.most).height} />
             </box>
           )}
         </Show>
-        <scrollbox
-          ref={props.onScroll}
-          flexGrow={1}
-          scrollbarOptions={{ visible: false }}
-        >
+        <scrollbox ref={props.onScroll} flexGrow={1} scrollbarOptions={{ visible: false }}>
           <For each={lines()}>
             {(text, at) => {
               const line = () => at() + 1

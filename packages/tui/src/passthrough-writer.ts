@@ -7,7 +7,7 @@ import type { CliRenderer } from "@opentui/core"
 // output, once everything written before them is out and a quiet gap has passed. That frame waits for them.
 
 /** The quiet gap after the earlier output: 5 ms was always enough in tmux 3.7c. */
-const GAP_MS = 10
+export const GAP_MS = 10
 /** The longest a frame waits for the earlier output to be written. */
 const IDLE_LIMIT_MS = 200
 

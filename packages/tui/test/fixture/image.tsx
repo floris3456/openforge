@@ -36,6 +36,8 @@ export function imageTerminal(input: {
     resolution: null,
     terminalWidth: 100,
     terminalHeight: 30,
+    setFrameCallback: () => {},
+    removeFrameCallback: () => {},
     prependInputHandler: () => {},
     removeInputHandler: () => {},
     keyInput: new EventEmitter(),

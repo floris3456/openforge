@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show } fr
 import { promisify } from "node:util"
 import { deflate } from "node:zlib"
 import { cells, LIMIT, randomNumber } from "../image/placeholder"
+import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { decodeImage } from "../image/view"
 import { paint, REDRAW_MS, throttle, type Size, type Stroke, type View } from "./marks"
@@ -14,6 +15,8 @@ import { paint, REDRAW_MS, throttle, type Size, type Stroke, type View } from ".
 // view or room goes at once.
 
 const pack = promisify(deflate)
+
+const UNREADABLE = "This picture can't be shown: its file is damaged."
 
 export function MarkedPicture(props: {
   readonly bytes: Uint8Array
@@ -28,31 +31,31 @@ export function MarkedPicture(props: {
   readonly onSend?: (size: Size) => void
 }) {
   const terminal = useImageTerminal()
-  const [image, setImage] = createSignal<NativeImage>()
+  const theme = useTheme().surface("dialog")
+  const [image, setImage] = createSignal<NativeImage | "unreadable">()
 
   // The same bytes given again (a parent drawn anew) are not decoded and sent again.
   const bytes = createMemo(() => props.bytes)
   createEffect(
-    on(
-      bytes,
-      (bytes) => {
-        setImage(undefined)
-        let active = true
-        let decoded: NativeImage | undefined
-        onCleanup(() => {
-          active = false
-          decoded?.dispose()
-        })
-        decodeImage(bytes).then(
-          (result) => {
-            if (!active) return result.dispose()
-            decoded = result
-            setImage(result)
-          },
-          () => {},
-        )
-      },
-    ),
+    on(bytes, (bytes) => {
+      setImage(undefined)
+      let active = true
+      let decoded: NativeImage | undefined
+      onCleanup(() => {
+        active = false
+        decoded?.dispose()
+      })
+      decodeImage(bytes).then(
+        (result) => {
+          if (!active) return result.dispose()
+          decoded = result
+          setImage(result)
+        },
+        () => {
+          if (active) setImage("unreadable")
+        },
+      )
+    }),
   )
 
   const room = createMemo(
@@ -73,12 +76,22 @@ export function MarkedPicture(props: {
     equals: (a, b) => a.scale === b.scale && a.left === b.left && a.top === b.top,
   })
 
-  // The picture without its marks: the part the view shows, at its scale, in the room's pixels.
-  const base = createMemo(() => {
+  // The picture without its marks: the part the view shows, at its scale, in the room's pixels. A damaged file can have
+  // a sound header, which is all that decoding it reads: only its pixels, asked for here, tell, and by throwing.
+  const frame = createMemo(() => {
     const decoded = image()
     const current = room()
     if (!decoded || current.columns <= 0 || current.rows <= 0) return
-    return { rgba: framed(decoded, picture(), view(), current), room: current }
+    if (decoded === "unreadable") return decoded
+    try {
+      return { rgba: framed(decoded, picture(), view(), current), room: current }
+    } catch {
+      return "unreadable" as const
+    }
+  })
+  const base = createMemo(() => {
+    const current = frame()
+    return current === "unreadable" ? undefined : current
   })
 
   const [placed, setPlaced] = createSignal<{ readonly columns: number; readonly rows: number }>()
@@ -88,32 +101,36 @@ export function MarkedPicture(props: {
   onCleanup(() => terminal.hide(number))
   let sending = 0
 
-  const send = throttle(props.clock, REDRAW_MS, (shown: NonNullable<ReturnType<typeof base>>, strokes: readonly Stroke[]) => {
-    const rgba = shown.rgba.slice()
-    paint(rgba, shown.room.width, shown.room.height, strokes)
-    props.onSend?.({ width: shown.room.width, height: shown.room.height })
-    if (!terminal.placeholders) {
-      const next = NativeImage.fromRgba(rgba, shown.room.width, shown.room.height)
-      setDrawn((previous) => {
-        previous?.dispose()
-        return next
-      })
-      return
-    }
-    const ticket = ++sending
-    void pack(rgba).then(
-      (deflated) => {
-        if (ticket !== sending) return
-        terminal.show(number, {
-          pixels: { width: shown.room.width, height: shown.room.height, deflated },
-          columns: shown.room.columns,
-          rows: shown.room.rows,
+  const send = throttle(
+    props.clock,
+    REDRAW_MS,
+    (shown: NonNullable<ReturnType<typeof base>>, strokes: readonly Stroke[]) => {
+      const rgba = shown.rgba.slice()
+      paint(rgba, shown.room.width, shown.room.height, strokes)
+      props.onSend?.({ width: shown.room.width, height: shown.room.height })
+      if (!terminal.placeholders) {
+        const next = NativeImage.fromRgba(rgba, shown.room.width, shown.room.height)
+        setDrawn((previous) => {
+          previous?.dispose()
+          return next
         })
-        setPlaced({ columns: shown.room.columns, rows: shown.room.rows })
-      },
-      () => {},
-    )
-  })
+        return
+      }
+      const ticket = ++sending
+      void pack(rgba).then(
+        (deflated) => {
+          if (ticket !== sending) return
+          terminal.show(number, {
+            pixels: { width: shown.room.width, height: shown.room.height, deflated },
+            columns: shown.room.columns,
+            rows: shown.room.rows,
+          })
+          setPlaced({ columns: shown.room.columns, rows: shown.room.rows })
+        },
+        () => {},
+      )
+    },
+  )
   onCleanup(() => {
     send.cancel()
     drawn()?.dispose()
@@ -138,22 +155,33 @@ export function MarkedPicture(props: {
 
   return (
     <Show
-      when={terminal.placeholders}
+      when={frame() !== "unreadable"}
       fallback={
-        <Show when={drawn()}>
-          {(current) => (
-            <image source={current()} fit="fit" protocol="auto" width={room().columns} height={room().rows} />
-          )}
-        </Show>
+        <box width={room().columns} height={room().rows} alignItems="center" justifyContent="center">
+          <text fg={theme.text.feedback.error.base} wrapMode="word" selectable={false}>
+            {room().columns < UNREADABLE.length ? "Damaged" : UNREADABLE}
+          </text>
+        </box>
       }
     >
-      <Index each={lines()}>
-        {(line) => (
-          <text fg={color} wrapMode="none" selectable={false} flexShrink={0}>
-            {line()}
-          </text>
-        )}
-      </Index>
+      <Show
+        when={terminal.placeholders}
+        fallback={
+          <Show when={drawn()}>
+            {(current) => (
+              <image source={current()} fit="fit" protocol="auto" width={room().columns} height={room().rows} />
+            )}
+          </Show>
+        }
+      >
+        <Index each={lines()}>
+          {(line) => (
+            <text fg={color} wrapMode="none" selectable={false} flexShrink={0}>
+              {line()}
+            </text>
+          )}
+        </Index>
+      </Show>
     </Show>
   )
 }

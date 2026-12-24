@@ -948,23 +948,22 @@ export const layer = Layer.effect(
 
     /** Asks CPP for a chat it didn't list, and drops what waits to be told when it has none; false when unanswered. */
     const confirm = Effect.fnUntraced(function* (chat: Chat) {
-      // A step made it CPP's meanwhile.
-      if (chat.on) {
-        chat.ask = false
-        return true
-      }
       const waiting = chat.events
       chat.read = false
       // A chat begun in this run has gone to CPP by no step yet: nothing to ask.
       if (allHeld && chat.info?.created !== undefined && chat.info.created >= began) chat.missing = true
       else if (!(yield* readView(chat))) return false
       chat.ask = false
-      if (chat.on && !chat.missing) return true
+      // By its view, or by a step that began while CPP was asked.
+      if (chat.on) {
+        chat.missing = false
+        return true
+      }
       chat.events = chat.events.filter((event) => !waiting.includes(event))
       chat.stopped.clear()
       chat.model = undefined
       chat.label = undefined
-      if (!chat.on) chat.count = false
+      chat.count = false
       return true
     })
 
@@ -1696,6 +1695,12 @@ export const layer = Layer.effect(
           if (!chat) return
           chat.step = cpp
           if (!cpp) return
+          // Its step makes it CPP's: what waited for that to be known is told by the step's own request, its label after.
+          if (chat.ask) {
+            chat.ask = false
+            chat.events = []
+            chat.label = undefined
+          }
           chat.on = true
           chat.missing = false
           // A view without an account is out of date once a step went out: CPP routes it to one.

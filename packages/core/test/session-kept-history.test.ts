@@ -109,28 +109,37 @@ describe("a chat at work keeps the history it read", () => {
         Effect.gen(function* () {
           yield* step(db)
           // Another process on the same database: its change raises the chat's number, and nothing here notes it.
-          const seq = yield* Bus.latestSequence(db, sessionID)
-          yield* db.transaction(() =>
-            Effect.gen(function* () {
-              yield* db
-                .update(SessionPartTable)
-                .set({ data: { type: "text", text: "written elsewhere" } })
-                .where(
-                  and(
-                    eq(SessionPartTable.message_id, SessionMessage.ID.make("msg_first")),
-                    eq(SessionPartTable.ordinal, 0),
-                  ),
-                )
-                .run()
-              yield* Bus.reserveSequence(db, sessionID, seq + 1)
-            }),
-          )
+          const elsewhere = Effect.fnUntraced(function* (text: string) {
+            const seq = yield* Bus.latestSequence(db, sessionID)
+            yield* db.transaction(() =>
+              Effect.gen(function* () {
+                yield* db
+                  .update(SessionPartTable)
+                  .set({ data: { type: "text", text } })
+                  .where(
+                    and(
+                      eq(SessionPartTable.message_id, SessionMessage.ID.make("msg_first")),
+                      eq(SessionPartTable.ordinal, 0),
+                    ),
+                  )
+                  .run()
+                yield* Bus.reserveSequence(db, sessionID, seq + 1)
+              }),
+            )
+          })
+          yield* elsewhere("written elsewhere")
           const messages = yield* step(db)
           expect(JSON.stringify(messages)).toContain("written elsewhere")
           expect(messages).toEqual(yield* whole(db))
           // Events noted again after it count again.
           yield* reply("third")
           expect(yield* step(db)).toEqual(yield* whole(db))
+          // One noted right after it doesn't hide it.
+          yield* elsewhere("written elsewhere again")
+          yield* reply("fourth")
+          const next = yield* step(db)
+          expect(JSON.stringify(next)).toContain("written elsewhere again")
+          expect(next).toEqual(yield* whole(db))
         }),
       )
     }),
@@ -201,6 +210,26 @@ describe("a chat at work keeps the history it read", () => {
           const messages = yield* step(db)
           expect(JSON.stringify(messages)).toContain("silent again")
           expect(messages).toEqual(yield* whole(db))
+        }),
+      )
+    }),
+  )
+
+  it.live("what a step read before a write without an event isn't kept after it", () =>
+    Effect.gen(function* () {
+      const db = yield* seed
+      const read = Effect.sync(() => SessionKept.reading<string>(db, sessionID, "model", 1)!)
+      yield* SessionKept.during(
+        db,
+        sessionID,
+        Effect.gen(function* () {
+          const before = yield* read
+          yield* SessionKept.unrecorded(db, Effect.void)
+          before.keep("read before the write", 1)
+          const after = yield* read
+          expect(after.since).toBeUndefined()
+          after.keep("read after the write", 1)
+          expect((yield* read).since?.window).toBe("read after the write")
         }),
       )
     }),

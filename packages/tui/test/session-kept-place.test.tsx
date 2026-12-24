@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
+import { ScrollBoxRenderable } from "@opentui/core"
 import type { SessionMessageInfo } from "@opencode/client"
 import { createAppFixture } from "./fixture/app"
 import { tmpdir } from "./fixture/fixture"
@@ -15,6 +16,50 @@ test("scrolling up inside a long turn shows its older steps, though no prompt is
   await app.shows("ses_a note 89")
   await app.pageUp("ses_a", 12)
   expect(app.notes()[0]!.index).toBeLessThan(65)
+})
+
+test("a chat that was let go comes back at the place it was left, though its newest page doesn't hold it", async () => {
+  const helpers = ["ses_h1", "ses_h2", "ses_h3", "ses_h4", "ses_h5"]
+  await using app = await window({
+    chats: { ses_a: 30, ...Object.fromEntries(helpers.map((id) => [id, 300])) },
+    tabs: ["ses_a"],
+    parent: "ses_a",
+  })
+  await app.shows("ses_a note 29")
+  app.setup.mockInput.pressArrow("down")
+  await app.shows("Subagents")
+  app.setup.mockInput.pressKey("a", { ctrl: true })
+  await app.shows("Title ses_h1")
+  const open = async (id: string) => {
+    app.setup.mockInput.pressEnter()
+    await app.shows(`${id} note`)
+  }
+  const back = async () => {
+    app.setup.mockInput.pressBackspace()
+    await app.shows("ses_a note 29")
+  }
+  await open("ses_h1")
+  // As far as can be above the 20 messages a chat opens with.
+  app.setup.mockInput.pressKey("HOME")
+  await app.shows("ses_h1 note 0 ")
+  await app.setup.waitForVisualIdle({ quietFrames: 5 })
+  const place = app.notes()
+  await back()
+  for (const id of helpers.slice(1)) {
+    app.setup.mockInput.pressArrow("down")
+    await app.setup.renderOnce()
+    await open(id)
+    await back()
+  }
+  for (const _ of helpers.slice(1)) {
+    app.setup.mockInput.pressArrow("up")
+    await app.setup.renderOnce()
+  }
+  using mounted = spyOn(ScrollBoxRenderable.prototype, "add")
+  await open("ses_h1")
+  await app.at(place)
+  // The end it opens at and the rows around the place, never all between them: on a long chat that froze the window.
+  expect(mounted.mock.calls.length).toBeLessThan(250)
 })
 
 type Note = { index: number; y: number }

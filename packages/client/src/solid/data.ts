@@ -2649,13 +2649,17 @@ export function createData(config: CreateDataInput) {
           sessionID: string,
           options?: {
             all?: boolean
+            /** openforge: reads on until this message is held, or to the chat's start. */
+            until?: string
             signal?: AbortSignal
             /** Runs synchronously inside the store-publication batch. */
             beforePublish?: () => void
           },
         ) {
           const signal = options?.signal
-          if (signal?.aborted) return
+          const until = options?.until
+          const reached = () => until !== undefined && messageIndex.get(sessionID)?.has(until) === true
+          if (signal?.aborted || reached()) return
           while (messageLoads.has(sessionID)) {
             const published = await (() => {
               const pending = messageLoads.get(sessionID)
@@ -2669,7 +2673,7 @@ export function createData(config: CreateDataInput) {
                 })
                 .finally(() => signal.removeEventListener("abort", cancel))
             })()
-            if ((!options?.all && published) || signal?.aborted) return
+            if ((!options?.all && !until && published) || signal?.aborted || reached()) return
           }
           const cursor = store.session.messageCursor[sessionID]
           if (!cursor || signal?.aborted) return
@@ -2683,7 +2687,7 @@ export function createData(config: CreateDataInput) {
                 const response = await api().message.list(
                   {
                     sessionID,
-                    limit: options?.all ? 200 : messagePageLimit,
+                    limit: options?.all || until ? 200 : messagePageLimit,
                     cursor: next,
                   },
                   { signal },
@@ -2691,7 +2695,7 @@ export function createData(config: CreateDataInput) {
                 if (signal?.aborted) return
                 pages.push({ seq: response.seq ?? undefined, messages: response.data.map(stored) })
                 next = response.cursor.next ?? undefined
-                if (!options?.all) break
+                if (until ? response.data.some((item) => item.id === until) : !options?.all) break
               } while (next)
               // A newer read replaced the transcript this page continues, so the page no longer adjoins it.
               if (store.session.messageCursor[sessionID] !== cursor) return

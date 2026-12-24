@@ -14,6 +14,11 @@ export function anchorKey(target: AnchorTarget) {
     : JSON.stringify(["group", target.groupID])
 }
 
+/** The message a target is in; for a group, the one it starts in. */
+export function anchorMessageID(target: AnchorTarget): string {
+  return target.type === "part" ? target.ref.messageID : JSON.parse(target.groupID)[0]
+}
+
 /** Whole non-assistant messages have one canonical UI body part. Derived
  * footer/usage rows use the preceding entry as their scroll reference. */
 export function entryRef(entry: SessionEntry): PartRef | undefined {

@@ -65,6 +65,26 @@ test("leaves a transcript that was never read alone", async () => {
   }
 })
 
+test("reads back to a message, and no further", async () => {
+  const setup = fixture(900)
+  try {
+    await setup.data.session.message.sync(sessionID)
+    await setup.data.session.message.loadMore(sessionID, { until: "msg_600" })
+    // In the server's largest pages, published once.
+    expect(ids(setup)[0]).toBe("msg_480")
+    expect(setup.data.session.message.get(sessionID, "msg_600")).toBeDefined()
+    expect(setup.data.session.message.more(sessionID)).toBe(true)
+    const asked = setup.requests.length
+    await setup.data.session.message.loadMore(sessionID, { until: "msg_600" })
+    expect(setup.requests).toHaveLength(asked)
+    // One that is gone ends at the chat's start.
+    await setup.data.session.message.loadMore(sessionID, { until: "msg_gone" })
+    expect(ids(setup)).toEqual(setup.history.map((message) => message.id))
+  } finally {
+    setup.dispose()
+  }
+})
+
 function ids(setup: ReturnType<typeof fixture>) {
   return setup.data.session.message.list(sessionID).map((message) => message.id)
 }

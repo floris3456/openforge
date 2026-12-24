@@ -154,7 +154,7 @@ import { defaultVerbosity, type GroupKind, type SessionEntry } from "./grouping/
 import { SessionGroupView } from "./group-view"
 import { explorationLabel } from "./activity-summary"
 import { useEntryAnchor } from "./anchor-view"
-import { containsAnchor, createTimelineAnchors, groupID } from "./anchors"
+import { anchorMessageID, containsAnchor, createTimelineAnchors, groupID } from "./anchors"
 import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
 import { useRetryWait } from "../../util/retry-wait"
 import { findMatches, findParts, findPattern, sameFindMatch, type FindMatch } from "./find"
@@ -450,14 +450,24 @@ export function Session(props: {
 
   let seeded = false
   let sent = false
-  let restored = false
+  const [restored, setRestored] = createSignal(false)
+  const restoring = new AbortController()
+  onCleanup(() => restoring.abort())
   let scroll: ScrollBoxRenderable
-  createEffect(() => {
-    if (restored || !synced() || !rowsSynced() || !scroll || scroll.isDestroyed) return
-    restored = true
-    // Initial synchronization can finish after the reader has already navigated.
-    if (!isAwayFromBottom()) restoreScrollPosition()
-  })
+  createEffect(
+    on([synced, rowsSynced], () => {
+      const restore = () => {
+        if (restored() || restoring.signal.aborted || !scroll || scroll.isDestroyed) return
+        // Initial synchronization can finish after the reader has already navigated.
+        if (!isAwayFromBottom()) restoreScrollPosition()
+        setRestored(true)
+      }
+      if (restored() || !synced() || !rowsSynced() || !scroll || scroll.isDestroyed) return
+      const loading = loadScrollPosition()
+      if (!loading) return restore()
+      void loading.catch(() => undefined).then(restore)
+    }),
+  )
   let awayTimer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => {
     if (awayTimer) clearTimeout(awayTimer)
@@ -516,6 +526,8 @@ export function Session(props: {
   createTranscriptBound({
     sessionID: () => route.sessionID,
     atBottom: () =>
+      // Until then the reader's place may be further up than the bottom the chat opens at.
+      restored() &&
       !awayFromBottom() &&
       hiddenRows() === undefined &&
       visibleRowsEnd() === undefined &&
@@ -638,7 +650,7 @@ export function Session(props: {
   }
   function saveScrollAnchor(unmounting = false) {
     // Initial layout must not overwrite the saved position before synchronization restores it.
-    if (!restored) return
+    if (!restored()) return
     const mounted = anchors.list()
     // Solid disposes child registrations before the route's cleanup. Keep the
     // last scroll-event anchor once those children have gone away.
@@ -666,6 +678,24 @@ export function Session(props: {
     if (anchor) sessionTabs.setScrollAnchor(sessionID, anchor)
     else sessionTabs.setScrollAnchor(sessionID, undefined)
   }
+  /** A chat the window let go holds its newest page again: reads on to the place it was left at. */
+  function loadScrollPosition() {
+    const anchor = sessionTabs.scrollAnchor(sessionID)
+    if (!anchor || rows.some((row) => containsAnchor(row, anchor.target))) return
+    if (!data.session.message.more(sessionID)) return
+    const signal = restoring.signal
+    return data.session.message
+      .loadMore(sessionID, { until: anchorMessageID(anchor.target), signal, beforePublish: pinAbove })
+      .then(() =>
+        completeGroupBoundary({
+          rows,
+          messages: () => data.session.message.list(sessionID).length,
+          more: () => data.session.message.more(sessionID),
+          loadMore: () => data.session.message.loadMore(sessionID, { signal, beforePublish: pinAbove }),
+          active: () => !signal.aborted,
+        }),
+      )
+  }
   function restoreScrollPosition() {
     const anchor = sessionTabs.scrollAnchor(sessionID)
     const index = anchor ? rows.findIndex((row) => containsAnchor(row, anchor.target)) : -1
@@ -674,9 +704,12 @@ export function Session(props: {
       setAwayFromBottom(false)
       return
     }
-    setHiddenRows(rowsBefore(weights(), index, TRANSCRIPT_BACKFILL_CHUNK))
     const end = rowsAfter(weights(), index, TRANSCRIPT_BACKFILL_CHUNK)
-    setVisibleRowsEnd(end === rows.length ? undefined : end)
+    // Both ends at once, or every row from the place to the chat's end mounts in between.
+    batch(() => {
+      setHiddenRows(rowsBefore(weights(), index, TRANSCRIPT_BACKFILL_CHUNK))
+      setVisibleRowsEnd(end === rows.length ? undefined : end)
+    })
     scroll.stickyScroll = false
     const restore = () =>
       afterLayout(() => {

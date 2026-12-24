@@ -286,6 +286,7 @@ export interface Interface {
   readonly clear: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /** Whether the previous process stopped after a completed pause. */
   readonly rested: Effect.Effect<boolean>
+  /** The restart sweep is done with that stop. A pause of this process that ended meanwhile keeps its own mark. */
   readonly settleRested: Effect.Effect<void>
   /** Permission requests and questions a surviving wait asked, kept for the rerun of the call after a restart. */
   readonly requests: {
@@ -323,6 +324,8 @@ export const layer = (options: Options = {}) =>
       let deadline: number | undefined
       let version: string | undefined
       let stopping = false
+      // Whether RESTED stands for a pause of this process, not for the stop before it.
+      let marked = false
       let changes = Deferred.makeUnsafe<void>()
       let outcome: Deferred.Deferred<Continuity.PauseResult> | undefined
 
@@ -385,6 +388,7 @@ export const layer = (options: Options = {}) =>
             state = "paused"
             deadline = undefined
             const sessions = rested()
+            marked = true
             yield* kv.set(RESTED, true)
             yield* bus.publish(Continuity.Event.Paused, {
               rested: sessions,
@@ -438,7 +442,10 @@ export const layer = (options: Options = {}) =>
         gate.openUnsafe()
         wake()
         // After a paused start the restart sweep reads the marker; otherwise nothing stopped and it is stale.
-        if (!restart) yield* kv.remove(RESTED)
+        if (!restart) {
+          marked = false
+          yield* kv.remove(RESTED)
+        }
         yield* bus.publish(Continuity.Event.Resumed, {})
         return yield* status
       })
@@ -769,7 +776,7 @@ export const layer = (options: Options = {}) =>
         clearStep,
         clear,
         rested: Effect.map(kv.get(RESTED), (value) => value !== undefined),
-        settleRested: kv.remove(RESTED),
+        settleRested: Effect.suspend(() => (marked ? Effect.void : kv.remove(RESTED))),
         requests,
       })
     }),

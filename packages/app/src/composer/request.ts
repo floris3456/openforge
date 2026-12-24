@@ -123,12 +123,24 @@ export function quoteComment(item: QuoteContextItem) {
   return quote
 }
 
+/**
+ * The text without line breaks at its end: on a phone Return only adds a line, so one pressed before Send stays there.
+ * Mentions keep their places, which count from the start.
+ */
+export function trimEndingBreaks(text: string) {
+  const trimmed = text.trimEnd()
+
+  return text.slice(trimmed.length).includes("\n") ? trimmed : text
+}
+
 export function buildPromptRequest(input: BuildPromptRequestInput): PromptRequest {
   const prompt = serializePrompt(input.prompt)
 
-  const text = input.prompt.some((part) => part.type === "session")
-    ? prompt.map((part) => ("content" in part ? part.content : "")).join("")
-    : input.text
+  const text = trimEndingBreaks(
+    input.prompt.some((part) => part.type === "session")
+      ? prompt.map((part) => ("content" in part ? part.content : "")).join("")
+      : input.text,
+  )
 
   const skills = prompt.filter(isSkillAttachment).map((attachment) => ({
     id: attachment.id,

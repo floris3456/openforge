@@ -29,6 +29,23 @@ describe("buildPromptRequest", () => {
     expect(result.files[0]?.mention).toEqual({ start: 40, end: 45, text: "@a.ts" })
   })
 
+  // A phone's Return only adds a line, so one pressed before Send stays at the end of the draft.
+  test("leaves out line breaks at the end and keeps those in the middle", () => {
+    const build = (text: string) =>
+      buildPromptRequest({
+        prompt: [{ type: "text", content: text, start: 0, end: text.length }],
+        context: [],
+        images: [],
+        text,
+        sessionDirectory: "/repo",
+      })
+
+    expect(build("And this one?\n\n")).toMatchObject({ text: "And this one?", displayText: "And this one?" })
+    expect(build("first\n\n  second\n")).toMatchObject({ text: "first\n\n  second", displayText: "first\n\n  second" })
+    expect(build("\n")).toMatchObject({ text: "", displayText: "" })
+    expect(build("@a.ts ")).toMatchObject({ text: "@a.ts ", displayText: "@a.ts " })
+  })
+
   test("builds text, files, and agents from the prompt", () => {
     const prompt: Prompt = [
       { type: "text", content: "hello", start: 0, end: 5 },

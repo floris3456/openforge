@@ -12,7 +12,7 @@ import type {
   ComposerSession,
   ComposerSubmissionHandle,
 } from "./adapter"
-import { buildPromptRequest, commentMentions, noteComment, quoteComment } from "./request"
+import { buildPromptRequest, commentMentions, noteComment, quoteComment, trimEndingBreaks } from "./request"
 import { getDirectory, getFilename } from "@opencode/util/path"
 import { setCursorPosition } from "./editor/dom"
 import { blobDataUrl, resolveBlobUrl } from "@/runtime/persistence/drafts"
@@ -599,7 +599,7 @@ function submissionText(prompt: Prompt) {
 function handoffMessage(
   value: Pick<ComposerSubmission, "id" | "prompt" | "context" | "images"> & { selection?: ComposerSelection },
 ): SessionMessageUser {
-  const text = submissionText(serializePrompt(value.prompt))
+  const text = trimEndingBreaks(submissionText(serializePrompt(value.prompt)))
 
   return {
     id: value.id,

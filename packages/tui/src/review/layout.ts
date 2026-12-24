@@ -239,6 +239,10 @@ function barIn(room: Size, least: number, items: readonly PacerReviewItem[], cel
   const under = room.height - 1
   // A small picture stays small beside the large one: a third of the columns at most, no higher than its shape then is.
   const third = Math.floor((room.width - 1) / 3)
+  // Without a picture a tile holds only words: no higher than they are, and as wide as makes them a few rows.
+  const words = items.some((item) => item.kind === "picture")
+    ? undefined
+    : wordsTiles(items, Math.max(TILE.width, third))
   const widest = (height: number) => Math.max(0, ...items.map((item) => tileWidth(item, height, cell)))
   // The count and the comment box right of the strip, the box under the count, or in a low bar beside it; the count
   // under the strip and the box right of both; or the box below both, over the whole width.
@@ -253,15 +257,26 @@ function barIn(room: Size, least: number, items: readonly PacerReviewItem[], cel
       ? [{ place: "below" as const, columns: room.width - 1 - count, rows: under - COMMENT }]
       : []),
   ]
-  const tried = places.flatMap(({ place, columns, rows }) =>
+  // Under tiles as low as words the box takes the whole width where it can, so that no corner stays empty.
+  const below = places.filter((one) => one.place === "below")
+  const tried = (words && below.length > 0 ? below : places).flatMap(({ place, columns, rows }) =>
     Array.from({ length: Math.floor(rows / TILE.height) }, (_, at) => at + 1).flatMap((most) =>
-      [
-        // Each height the lines can have, and the smallest tiles, of one width as they always were.
-        ...Array.from({ length: Math.floor(rows / most) - TILE.height + 1 }, (_, more) => TILE.height + more)
-          .filter((height) => height === TILE.height || widest(height) <= third)
-          .map((height) => linesOf(items, height, columns, cell)),
-        linesOf(items, TILE.height, columns),
-      ].map((tiles) => {
+      (words
+        ? words.map((tile) =>
+            tilesIn(
+              items.map(() => tile.width),
+              Math.min(tile.height, Math.floor(rows / most)),
+              columns,
+            ),
+          )
+        : [
+            // Each height the lines can have, and the smallest tiles, of one width as they always were.
+            ...Array.from({ length: Math.floor(rows / most) - TILE.height + 1 }, (_, more) => TILE.height + more)
+              .filter((height) => height === TILE.height || widest(height) <= third)
+              .map((height) => linesOf(items, height, columns, cell)),
+            linesOf(items, TILE.height, columns),
+          ]
+      ).map((tiles) => {
         const shown = Math.min(most, tiles.lines.length)
         const seen = tiles.lines.slice(0, shown)
         const width = Math.max(0, ...tiles.lines.map((line) => lineWidth(line, tiles.widths)))
@@ -275,7 +290,8 @@ function barIn(room: Size, least: number, items: readonly PacerReviewItem[], cel
           place,
           tiles: { ...tiles, shown, width },
           all: seen.length === tiles.lines.length,
-          worth: 1.5 * drawn - ragged - empty + SEEN * seen.flat().length,
+          // Words fill no tile however large it is: the first that shows as many items is the best.
+          worth: SEEN * seen.flat().length + (words ? 0 : 1.5 * drawn - ragged - empty),
         }
       }),
     ),
@@ -328,10 +344,27 @@ const tileWidth = (item: PacerReviewItem, height: number, cell: Size) =>
  * The items' tiles `height` rows high in lines of at most `columns`, each as wide as its shape asks; without `cell`, all
  * of the smallest one's width.
  */
-function linesOf(items: readonly PacerReviewItem[], height: number, columns: number, cell?: Size) {
-  const widths = items.map((item) =>
-    cell ? Math.max(TILE.width, Math.min(columns, tileWidth(item, height, cell))) : TILE.width,
+const linesOf = (items: readonly PacerReviewItem[], height: number, columns: number, cell?: Size) =>
+  tilesIn(
+    items.map((item) => (cell ? Math.max(TILE.width, Math.min(columns, tileWidth(item, height, cell))) : TILE.width)),
+    height,
+    columns,
   )
+
+/**
+ * The tiles for words alone, a sign over an item's name, the best first: the narrowest that has every name in three
+ * rows, or where more of them are to be in view in five or eight; `most` columns wide where a name is longer.
+ */
+function wordsTiles(items: readonly PacerReviewItem[], most: number): readonly Size[] {
+  const rowsAt = (width: number) => Math.max(0, ...items.map((item) => wrap(item.name, width - 2).length))
+  const widths = Array.from({ length: most - TILE.width + 1 }, (_, more) => TILE.width + more)
+  return [3, 5, 8].map((rows) => {
+    const width = widths.find((width) => rowsAt(width) <= rows) ?? most
+    return { width, height: Math.max(TILE.height, 3 + rowsAt(width)) }
+  })
+}
+
+function tilesIn(widths: readonly number[], height: number, columns: number) {
   // In as few lines as they need, and those as even as they get: no single one on a line of its own beside a hole.
   const even = (lines: readonly (readonly number[])[]): readonly (readonly number[])[] => {
     const widest = Math.max(0, ...lines.map((line) => lineWidth(line, widths)))

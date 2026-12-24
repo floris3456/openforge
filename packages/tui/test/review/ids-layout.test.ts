@@ -180,6 +180,21 @@ describe("the review screen's room", () => {
     })
   })
 
+  test("a small box of words is no higher than they are, and the comment box takes the rest over the whole width", () => {
+    const named = (count: number) =>
+      roundOf(...times(count, { kind: "decision" })).map((item) => ({
+        ...item,
+        name: "Which light should stand for a low tyre?",
+      }))
+    // Its frame, the sign, and the name in three rows of 15.
+    const one = laid(127, 48, named(1))
+    expect(one.bar.tiles).toMatchObject({ widths: [17], height: 6, shown: 1 })
+    expect(one.bar.comment).toEqual({ left: 0, top: 7, width: 125, height: 13, indent: 0 })
+    // So many that three rows of a name don't fit: narrower and higher, and all of them in view.
+    const ten = laid(80, 48, named(10)).bar.tiles
+    expect(ten.lines.length).toBe(ten.shown)
+  })
+
   test("with F, and zoomed in, the panel takes the rows a larger picture can use", () => {
     const items = roundOf(...times(3, { compare: true }))
     expect(laid(127, 48, items, { single: true }).panel).toBe(38)

@@ -729,9 +729,9 @@ export const dict = {
   "server.connect.failed":
     "No s'ha pogut connectar. Comproveu l'adreça i la contrasenya del servidor i torneu-ho a provar.",
   "server.connect.scan": "Escaneja el codi QR",
-  "server.connect.scan.description": "Apunteu la càmera al codi QR que mostra opencode pair.",
+  "server.connect.scan.description": "Apunteu la càmera al codi QR que mostra openforge pair.",
   "server.connect.scan.invalid":
-    "Aquest no és un codi d'aparellament OpenCode. Escaneja el codi mostrat per opencode pair.",
+    "Aquest no és un codi d'aparellament OpenCode. Escaneja el codi mostrat per openforge pair.",
   "server.connect.camera": "Càmera d'aparellament",
   "server.connect.camera.starting": "Obertura de la càmera...",
   "server.connect.mixedContent":
@@ -843,7 +843,7 @@ export const dict = {
   "toast.migration.progress.working.current": "Migració de dades {{current}}",
   "toast.migration.progress.working.progress": "S'estan migrant dades {{current}}/{{total}}",
   "command.session.location.cycle": "Canvia la ubicació de la sessió",
-  "dialog.provider.anthropic.note": "Accés directe als models Claude mitjançant una clau d’API",
+  "dialog.provider.anthropic.note": "Accés directe als models Claude",
   "prompt.toast.uploading.percent": "{{percent}}%",
   "prompt.toast.uploading.cancelFile": "Cancel·la la pujada de {{filename}}",
   "prompt.toast.uploadFailed.title": "Ha fallat la pujada",
@@ -924,7 +924,6 @@ export const dict = {
   "dialog.provider.connected": "Connectat",
   "dialog.provider.connections.count.one": "{{count}} connexió",
   "dialog.provider.connections.count.other": "{{count}} connexions",
-  "dialog.provider.claudeAgent.note": "Utilitzeu el vostre pla de Claude o un altre inici de sessió de Claude Code",
   "dialog.model.unavailable": "{{model}} (no disponible)",
   "dialog.model.chatgptPlan": "Amb el pla de ChatGPT",
   "dialog.model.chatgptManageUsage": "Gestiona l'ús",
@@ -1089,10 +1088,10 @@ export const dict = {
   "server.connect.link": "Enllaç d'aparellament",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Enganxeu l'enllaç d'aparellament complet d'opencode pair o de Configuració → Aparellament a l'ordinador del servidor.",
+    "Enganxeu l'enllaç d'aparellament complet d'openforge pair o de Configuració → Aparellament a l'ordinador del servidor.",
   "server.connect.password.prompt": "No teniu cap enllaç d'aparellament?",
   "server.connect.password.use": "Utilitza una contrasenya",
-  "server.connect.password.hint": "Per veure-la, executeu opencode service get password a l'ordinador del servidor.",
+  "server.connect.password.hint": "Per veure-la, executeu openforge service get password a l'ordinador del servidor.",
   "server.connect.link.prompt": "Teniu un enllaç d'aparellament?",
   "server.connect.link.use": "Utilitza un enllaç d'aparellament",
   "server.connect.pair.link":
@@ -1100,11 +1099,11 @@ export const dict = {
   "server.connect.scan.failed":
     "Aquest navegador no ha pogut llegir el codi QR. Introduïu els detalls de connexió manualment.",
   "server.connect.link.expired":
-    "Aquest enllaç d'aparellament ha caducat o ja s'ha utilitzat. Executeu opencode pair per obtenir-ne un de nou.",
+    "Aquest enllaç d'aparellament ha caducat o ja s'ha utilitzat. Executeu openforge pair per obtenir-ne un de nou.",
   "server.connect.link.unreachable":
     "No s'ha pogut accedir a {{url}}. Comproveu que aquest dispositiu pot accedir al servidor i torneu-ho a provar.",
   "server.connect.link.legacy":
-    "Aquest codi d'aparellament és d'una versió antiga d'OpenCode. Actualitzeu OpenCode al servidor i torneu a executar opencode pair.",
+    "Aquest codi d'aparellament és d'una versió antiga d'OpenCode. Actualitzeu OpenCode al servidor i torneu a executar openforge pair.",
   "server.connect.camera.native":
     "Aquesta pàgina no pot utilitzar la càmera per HTTP. Enganxeu l'enllaç d'aparellament a dalt.",
   "dialog.server.signedOut":
@@ -1160,6 +1159,30 @@ export const dict = {
   "session.goLimit.reset": "Es restableix a les {{time}}.",
   "session.goLimit.extraUsage": "Activa l'ús addicional",
   "session.goLimit.switchFree": "Canvia a un model gratuït",
+  "session.goLimit.titleWindow": "S'ha arribat al límit d'ús de {{product}} ({{name}}).",
+  "session.goLimit.window.fiveHour": "5 hores",
+  "session.goLimit.window.weekly": "setmanal",
+  "session.goLimit.window.monthly": "mensual",
+  "session.goLimit.ownerOrAdmin": "Un propietari o administrador pot activar Use balance.",
+  "session.goAccess.ended": "{{product}} ha finalitzat.",
+  "session.goAccess.unchanged": "Les sessions i la configuració no canvien.",
+  "session.goAccess.lapsed": "{{product}} està pendent de renovació.",
+  "session.goAccess.lapsedPay": "Tornarà tan bon punt es pagui el mes següent.",
+  "session.goAccess.lapsedUpdatePayment": "Tornarà quan s’actualitzi el mètode de pagament.",
+  "session.goAccess.paused": "{{product}} està en pausa fins al {{date}}.",
+  "session.goAccess.pausedUndated": "{{product}} està en pausa.",
+  "session.goAccess.pausedBody": "Aleshores es reprendrà automàticament.",
+  "session.goAction.renew": "Renova {{product}}",
+  "session.goAction.pay": "Paga el mes següent",
+  "session.goAction.updatePayment": "Actualitza el mètode de pagament",
+  "session.goAction.resume": "Reprèn {{product}}",
+  "session.goAction.extraUsage": "Activa Use balance",
+  "session.goAction.upgrade": "Passa a Go Plus",
+  "session.goAction.addBalance": "Afegeix saldo",
+  "session.goBalance.goTitle": "Límit de OpenCode Go esgotat.",
+  "session.goBalance.title": "El teu saldo és buit.",
+  "session.goBalance.empty": "El teu saldo s'ha esgotat.",
+  "session.goBalance.ownerOrAdmin": "Un propietari o administrador pot afegir saldo.",
   "session.queue.first": "Posa al principi de la cua",
   "session.queue.undo": "Desfés",
   "session.queue.undoShell": "Sortiu del mode shell abans de desfer una indicació en cua",

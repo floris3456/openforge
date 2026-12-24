@@ -5,8 +5,6 @@ import {
   AssistantMessage,
   GenerationOptions,
   type GenerationOptionsFields,
-  LanguageModel,
-  type LLMRequestInput,
   type LLMRequest,
   Media,
   type MediaPart,
@@ -31,6 +29,7 @@ import type {
 import type { Agent } from "@opencode/schema/agent"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
 import type { Model } from "@opencode/schema/model"
+import type { Project } from "@opencode/schema/project"
 import type { Content } from "@opencode/schema/tool"
 import { Cause, Context, Effect, Layer, Option, Result, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
@@ -51,6 +50,7 @@ import type { PacerPins } from "../pacer/pins.js"
 import { PacerProject } from "../pacer/project.js"
 import { PacerTools } from "../pacer/tools.js"
 import { SubagentProject } from "./execution/subagent-project.js"
+import { Flag } from "../flag.js"
 import { Instructions } from "../instructions/index.js"
 import { Mime } from "../mime.js"
 import { Pdf } from "../pdf.js"
@@ -88,13 +88,16 @@ export const WINDOW_HEADROOM = 0.01
 // Never ask for less; only reachable with automatic compaction off, since it keeps the window from filling this far.
 const OUTPUT_TOKEN_MIN = 1_024
 
-/** Tool errors, plus the user declining a permission or dismissing a question. */
-export type ExecuteError = Tool.Error | Permission.DeclinedError | QuestionTool.CancelledError
+export type InteractionError = Permission.DeclinedError | Permission.CancelledError | QuestionTool.CancelledError
+/** Tool failures and interactions that stop the step or require a new Location. */
+export type ExecuteError = Tool.Error | InteractionError
 
 export interface Prepared<Event = SessionRequest> {
   readonly event: Event
   readonly request: LLMRequest
   readonly options: StreamOptions
+  /** Provide around the call: the WebSocket pool and this request's plugin taps, when it uses WebSocket. */
+  readonly context?: Context.Context<never>
   readonly retry: (event: PluginHooks.Domains["session"]["retry"]) => Effect.Effect<void>
   /** The proxy's ID of this request, once its answer arrived; undefined for other providers (`proxyRequestID`). */
   readonly proxyRequestID?: () => string | undefined
@@ -136,13 +139,7 @@ export interface Input {
    * warm chat's changes calls so (`SessionPromptStart`).
    */
   readonly start?: string
-  /**
-   * openforge: a request outside the chat's history (Code Mode's llm()) keeps its own system and tools, never the chat's
-   * recorded start (`SessionPromptStart`).
-   */
-  readonly alone?: boolean
   readonly messages: Array<SessionHookMessage.RequestMessage>
-  readonly toolChoice?: LLMRequestInput["toolChoice"]
   /** Only the durable runner may use a stateful WebSocket. */
   readonly webSocket?: "session"
   /** Prompt size, measured by the provider or estimated. The default output limit leaves room for it. */
@@ -180,21 +177,39 @@ export const outputLimit = (limit: Model.Info["limit"], inputTokens?: Input["inp
   return Math.min(requested, Math.max(OUTPUT_TOKEN_MIN, room))
 }
 
-export const baseTranscript = (input: {
-  readonly agent: Agent.Info
+interface History {
   readonly model: SessionRunnerModel.Resolved
-  readonly tools: Tool.Snapshot
-  readonly initial: ReadonlyArray<Instructions.Rendered>
   readonly messages: ReadonlyArray<SessionMessage.Info>
   /** openforge: the request carries the reasoning of other models of the maker (`SessionPromptStart.Point.shares`). */
   readonly shares?: boolean
-}) => {
+}
+
+export const replay = (input: History) => {
   const metadataKey = input.model.model.api.metadataKey ?? input.model.model.provider
+  return {
+    metadataKey,
+    // Hooks read each stored message's metadata on the messages built from it; `prepare` strips it before the request.
+    messages: input.messages.flatMap((message) =>
+      toLLMMessages([message], input.model.ref, metadataKey, input.shares, input.model.credentialID).map(
+        (item): SessionHookMessage.RequestMessage =>
+          message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
+      ),
+    ),
+  }
+}
+
+export const baseTranscript = (
+  input: History & {
+    readonly agent: Agent.Info
+    readonly tools: Tool.Snapshot
+    readonly initial: ReadonlyArray<Instructions.Rendered>
+  },
+) => {
   const start = input.agent.system
     ? input.agent.system
     : SessionSystemPrompt.make(input.tools.definitions.map((tool) => tool.name))
   return {
-    metadataKey,
+    ...replay(input),
     /** The agent's prompt: `system`'s first part. */
     start,
     system: [
@@ -204,13 +219,6 @@ export const baseTranscript = (input: {
         metadata: { experimental: { instructions: input.initial } },
       },
     ].filter((part) => part.text.length > 0),
-    // Hooks read each stored message's metadata on the messages built from it; `prepare` strips it before the request.
-    messages: input.messages.flatMap((message) =>
-      toLLMMessages([message], input.model.ref, metadataKey, input.shares).map(
-        (item): SessionHookMessage.RequestMessage =>
-          message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
-      ),
-    ),
   }
 }
 
@@ -224,9 +232,10 @@ const mimeToModality = (mime: string) => {
 // xAI rejects any other image type (e.g. GIF) with invalid_image, and the stored image would fail every later turn.
 const XAI_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp"])
 
-// Only Gemini's protocols carry audio and video; other protocols reject them, even for a model that lists the modality
-// (e.g. a Gemini model behind an OpenAI Chat-compatible route).
-const AUDIO_VIDEO_APIS = new Set(["generate-content", "interactions"])
+// Which APIs can carry audio and video at all; whether a model accepts them comes from its input modalities. Other
+// APIs reject them, even for a model that lists the modality (e.g. a Gemini model behind an OpenAI Chat-compatible route).
+const AUDIO_APIS = new Set(["generate-content", "interactions", "responses"])
+const VIDEO_APIS = new Set(["generate-content", "interactions"])
 
 type MediaUpdate = string | { readonly mime: string } | undefined
 
@@ -262,9 +271,10 @@ const unsupportedMedia = (
       return `ERROR: Cannot read ${label} (unsupported image format: ${detected}). Inform the user.`
     if (detected !== undefined) mime = detected
   }
+  const apis = modality === "audio" ? AUDIO_APIS : modality === "video" ? VIDEO_APIS : undefined
   const unsupported =
     !capabilities.input.some((item) => item.startsWith(modality)) ||
-    ((modality === "audio" || modality === "video") && api !== undefined && !AUDIO_VIDEO_APIS.has(api))
+    (apis !== undefined && api !== undefined && !apis.has(api))
       ? modality
       : provider === "xai" && modality === "image" && !XAI_IMAGE_MIMES.has(mime)
         ? mime
@@ -493,7 +503,11 @@ const bound = (
   let index = 0
   return replaceMedia(messages, (media) => {
     if (!matches(media.mime)) return
-    return index++ < cut ? removedNote(media) : undefined
+    const position = index++
+    if (position >= cut) return
+    // Remote media in the trimmed prefix only helps satisfy a count limit.
+    if (trigger.count === undefined && sizes[position] === 0) return
+    return removedNote(media)
   })
 }
 
@@ -559,6 +573,21 @@ const hooked = Effect.fnUntraced(function* <S extends SessionRequest & { tools?:
 
 /** Builds the model request for each session flow. Each entry runs its own plugin hook. */
 export interface Interface {
+  /** Apply provider routing and HTTP hooks to a prepared request without changing its prompt. */
+  readonly provider: (
+    scope: Omit<PluginHooks.Domains["session"]["model.request"], "baseURL" | "headers">,
+    projectID: Project.ID,
+    base: LLMRequest,
+  ) => Effect.Effect<Pick<Prepared, "request" | "options">>
+  /** openforge: `provider` for a request beside the chat's history (Code Mode's llm()), told to CPP as the chat's. */
+  readonly oneShot: (
+    scope: {
+      readonly session: SessionSchema.Info
+      readonly agent: Agent.ID
+      readonly model: SessionRunnerModel.Resolved
+    },
+    base: LLMRequest,
+  ) => Effect.Effect<Pick<Prepared, "request" | "options">>
   readonly primary: (input: Input) => Effect.Effect<Prepared<SessionContext>>
   readonly compaction: (input: Input) => Effect.Effect<Prepared<SessionCompaction>>
   readonly generate: (input: Input) => Effect.Effect<Prepared<SessionGenerate>>
@@ -566,6 +595,14 @@ export interface Interface {
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionModelRequest") {}
+
+const replaceCodeModeParallel = (system: Array<SystemPart>): Array<SystemPart> => {
+  const first = system[0]
+  if (first === undefined) return system
+  const text = first.text.replace(SessionSystemPrompt.PARALLEL_TOOLS_LINE, SessionSystemPrompt.CODEMODE_PARALLEL_LINE)
+  if (text === first.text) return system
+  return [{ ...first, text }, ...system.slice(1)]
+}
 
 export const layer = Layer.effect(
   Service,
@@ -604,26 +641,29 @@ export const layer = Layer.effect(
             ),
             Effect.provideService(ImageBank.Current, { db: database.value.db, sessionID, model }),
           )
+    const flags = Option.getOrUndefined(yield* Effect.serviceOption(Flag.Service))
     const mediaLimits = Option.getOrUndefined(yield* Effect.serviceOption(MediaLimit.Service))
+    /** openforge: what CPP is told of the chat a request belongs to, and the .env values it hides from the model. */
+    const attributed = Effect.fnUntraced(function* (session: SessionSchema.Info, model: SessionRunnerModel.Resolved) {
+      const projected = yield* pacerProject.session(session)
+      const pacer = String(model.ref.providerID) === PacerEndpoint.id
+      const place = pacer && Option.isSome(where) ? yield* where.value.folder(session.location.directory) : undefined
+      // The .env values CPP hides as exact ones are its project's repository's, else its own folder's.
+      const envPlace =
+        projected.project !== undefined && projected.repository !== undefined
+          ? { root: projected.repository, deep: true }
+          : { root: session.location.directory, deep: false }
+      const envHttp = pacer && Option.isSome(env) ? env.value.http(envPlace) : undefined
+      return { project: projected.headers, place, envPlace, envHttp }
+    })
+
     const prepare = Effect.fn("SessionModelRequest.prepare")(function* <
       S extends SessionRequest & { tools?: Definitions },
     >(kind: SessionRequestKind, input: Input, shape: (draft: SessionRequest, tools: Definitions) => Effect.Effect<S>) {
       const session = input.session
       const model = input.model
       const scope = { sessionID: session.id, agent: input.agent, model: model.ref, kind }
-      const projected = yield* pacerProject.session(session)
-      const project = projected.headers
-      const place =
-        String(model.ref.providerID) === PacerEndpoint.id && Option.isSome(where)
-          ? yield* where.value.folder(session.location.directory)
-          : undefined
-      // openforge: the .env values CPP hides as exact ones are its project's repository's, else its own folder's.
-      const envPlace =
-        projected.project !== undefined && projected.repository !== undefined
-          ? { root: projected.repository, deep: true }
-          : { root: session.location.directory, deep: false }
-      const envHttp =
-        String(model.ref.providerID) === PacerEndpoint.id && Option.isSome(env) ? env.value.http(envPlace) : undefined
+      const { project, place, envPlace, envHttp } = yield* attributed(session, model)
       const tools: Tool.Snapshot = input.tools ?? {
         definitions: [],
         execute: () => new Tool.Error({ message: "Tools are not available for this request" }),
@@ -656,8 +696,7 @@ export const layer = Layer.effect(
       const chat = SessionPromptStart.chat(session.id, input.agent, model)
       // A chat recorded before the system parts were builds this step's start as 0.0.50 did, from its record: the
       // bytes 0.0.50 sent, so the upgrade costs no cache (`SessionPromptStart.legacy`).
-      const legacy =
-        Option.isSome(starts) && input.alone !== true ? yield* starts.value.legacy({ ...chat, kind }) : undefined
+      const legacy = Option.isSome(starts) ? yield* starts.value.legacy({ ...chat, kind }) : undefined
       // Hooks change the parts list in place; the start as it is now takes it as it came.
       const parts = legacy === undefined ? input.system : [...input.system]
       // Hooks see messages in hook shape; with none to run, the history isn't converted at all.
@@ -689,6 +728,10 @@ export const layer = Layer.effect(
         legacy?.definitions ?? definitions,
       )
       const shaped = sending.shaped
+      const fullCodeMode = flags !== undefined && (yield* flags.enabled("full_codemode"))
+      const inCodeMode = (system: Array<SystemPart>, sent: ReadonlyArray<{ readonly name: string }>) =>
+        fullCodeMode && sent.some((t) => t.name === "execute") ? replaceCodeModeParallel(system) : system
+      const system = inCodeMode(shaped.system, sending.sent)
       // The start as it is now, which the reminder compares: its hooks see the messages as the step sends them, so
       // what a hook adds to them it finds there and adds no second time.
       const current =
@@ -707,19 +750,20 @@ export const layer = Layer.effect(
             )
       // A warm chat sends its start as recorded at its latest cold point, every system part and tool definition as
       // they were sent then, whatever changed since (`SessionPromptStart`).
-      const start: SessionPromptStart.Start =
-        Option.isSome(starts) && input.alone !== true
-          ? yield* starts.value.resolve({
-              kind,
-              ...chat,
-              system: shaped.system,
-              definitions: sending.sent,
-              prompt: input.start !== undefined,
-              moved: PacerOffer.codemode(yield* pacerTools.known()),
-              ...(tools.denied === undefined ? {} : { denied: tools.denied }),
-              ...(current ? { now: { system: current.shaped.system, definitions: current.sent } } : {}),
-            })
-          : { system: shaped.system, definitions: sending.sent }
+      const start: SessionPromptStart.Start = Option.isSome(starts)
+        ? yield* starts.value.resolve({
+            kind,
+            ...chat,
+            system,
+            definitions: sending.sent,
+            prompt: input.start !== undefined,
+            moved: PacerOffer.codemode(yield* pacerTools.known()),
+            ...(tools.denied === undefined ? {} : { denied: tools.denied }),
+            ...(current
+              ? { now: { system: inCodeMode(current.shaped.system, current.sent), definitions: current.sent } }
+              : {}),
+          })
+        : { system, definitions: sending.sent }
       const reshaped = current?.reshaped ?? sending.reshaped
       // Calls run the current tools; a recorded one no longer offered is kept, so its call answers that it is
       // unavailable, or runs from Code Mode when it moved there.
@@ -776,7 +820,7 @@ export const layer = Layer.effect(
       const pictures = images ? 0 : ImageCut.cut(ImageCut.sizes(supported), held?.cut, ImageCut.limits(model.model))
       // A chat that keeps its start keeps the cut of a record from before cuts were, too: replayed, it would move.
       const uncut = held === undefined || (start.keeps === true && held.cut === undefined)
-      if (!images && uncut && kind === "primary" && Option.isSome(starts) && input.alone !== true)
+      if (!images && uncut && kind === "primary" && Option.isSome(starts))
         yield* starts.value.keepImages(session.id, pictures)
       const built = ai.request({
         model: model.model,
@@ -787,10 +831,7 @@ export const layer = Layer.effect(
             "x-session-affinity": affinity,
             "X-Session-Id": affinity,
             ...(session.parentID ? { "x-parent-session-id": session.parentID } : {}),
-            "User-Agent": App.useragent(app),
-            "x-opencode-project": session.projectID,
             "x-opencode-session": affinity,
-            "x-opencode-client": app.name,
             ...PacerHeaders.make({
               providerID: model.ref.providerID,
               kind,
@@ -810,6 +851,7 @@ export const layer = Layer.effect(
                   : undefined,
             }),
           },
+          fetch: model.fetch,
         },
         // TODO: Persist cache lineage so nested forks reuse the root session's cache key.
         affinity: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
@@ -821,7 +863,6 @@ export const layer = Layer.effect(
         ),
         // The AI package decides each tool's freeform format from the model's capabilities.
         tools: [...start.definitions],
-        toolChoice: input.toolChoice,
         ...generation,
         native: Object.keys(native).length === 0 ? undefined : native,
       })
@@ -837,24 +878,128 @@ export const layer = Layer.effect(
             })
           : built
 
+      const prepared = yield* provider(scope, session.projectID, base)
+      // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
+      // which transport actually carries the request, so both hook families are always offered.
+      const interceptor: SessionModelTransport.Interceptor | undefined =
+        input.webSocket === "session" && model.transport === "websocket"
+          ? {
+              handshake: (connect) =>
+                hooks
+                  .trigger("session", "experimental.ws.handshake", {
+                    ...scope,
+                    url: connect.url,
+                    headers: connect.headers,
+                  })
+                  .pipe(Effect.map((event) => ({ url: event.url, headers: event.headers }))),
+              send: (frame) =>
+                hooks
+                  .trigger("session", "experimental.ws.send", { ...scope, frame })
+                  .pipe(Effect.map((event) => event.frame)),
+              receive: (frame) =>
+                hooks
+                  .trigger("session", "experimental.ws.receive", { ...scope, frame })
+                  .pipe(Effect.map((event) => event.frame)),
+            }
+          : undefined
+
+      // The proxy's request ID is read on native HTTP routes only, which CLIProxyPacer's models use: any HTTP
+      // middleware on the AI SDK route copies the request body, and a WebSocket step gets no HTTP answer.
+      const proxy =
+        protocolOf(prepared.request.model) === "ai-sdk" || interceptor
+          ? undefined
+          : SessionProxyRequest.capture(prepared.options.http, (version) => pacerTools.seen(session.id, version))
+      // The set goes nearest the wire: the hooks and the request ID see one request and its last answer.
+      const http = composeMiddleware(proxy?.http ?? prepared.options.http, envHttp)
+
+      return {
+        event: system === shaped.system ? shaped : { ...shaped, system },
+        request: prepared.request,
+        options: {
+          ...(http ? { http } : {}),
+          ...(interceptor
+            ? {
+                webSocket: {
+                  session: session.id,
+                  idleTimeout: model.chunkTimeout ?? SessionModelTransport.IDLE_TIMEOUT_MS,
+                },
+              }
+            : {}),
+        },
+        context: transport.context(interceptor),
+        ...(proxy
+          ? {
+              proxyRequestID: proxy.current,
+              responded: proxy.responded,
+              reached: proxy.reached,
+              sending: proxy.sending,
+            }
+          : {}),
+        ...(kind === "primary" && Option.isSome(starts) ? { refused: starts.value.refused(session.id) } : {}),
+        ...(kind === "primary" && Option.isSome(starts) && placed >= 0
+          ? {
+              toolsRefused: (failure: unknown) =>
+                SessionPromptStart.toolsRefused(failure, fresh)
+                  ? starts.value.refused(session.id).pipe(Effect.as(true))
+                  : Effect.succeed(false),
+            }
+          : {}),
+        ...(kind === "primary" && start.keeps && held?.cut !== undefined && pictures > held.cut
+          ? { crowded: true }
+          : {}),
+        retry: (event: Parameters<Prepared["retry"]>[0]) =>
+          hooks.trigger("session", "retry", event).pipe(Effect.asVoid),
+        // Permission and question tools raise interaction errors as defects. Promise plugins
+        // can also rethrow them wrapped in a Tool.Error.
+        executeTool: (call: Parameters<Prepared["executeTool"]>[0]) =>
+          tools.execute({ ...call, definitions: runs }).pipe(
+            (execution) => (input.images ? bankImages(execution, session.id, input.images, call.call.name) : execution),
+            (execution) =>
+              envHttp && Option.isSome(env)
+                ? Effect.ensuring(execution, env.value.named(envPlace, call.call.input, session.location.directory))
+                : execution,
+            Effect.catchCauseFilter(
+              (cause) => {
+                const interaction = cause.reasons
+                  .map((r) => (Cause.isDieReason(r) ? r.defect : Cause.isFailReason(r) ? r.error.error : undefined))
+                  .find(
+                    (value): value is InteractionError =>
+                      value instanceof Permission.DeclinedError ||
+                      value instanceof Permission.CancelledError ||
+                      value instanceof QuestionTool.CancelledError,
+                  )
+                return interaction ? Result.succeed(interaction) : Result.fail(cause)
+              },
+              (interaction) => Effect.fail(interaction),
+            ),
+          ),
+      }
+    })
+
+    const provider: Interface["provider"] = Effect.fnUntraced(function* (scope, projectID, base) {
       const baseURL = base.model.api.baseURL
       const modelHook = yield* hooks.trigger("session", "model.request", {
         ...scope,
         baseURL,
-        headers: { ...base.http?.headers },
+        headers: {
+          ...base.http?.headers,
+          "User-Agent": App.useragent(app),
+          "x-opencode-project": projectID,
+          "x-opencode-client": app.name,
+        },
       })
       const request = {
         ...base,
         model:
           modelHook.baseURL !== undefined && modelHook.baseURL !== baseURL
-            ? LanguageModel.update(base.model, { api: base.model.api.with({ baseURL: modelHook.baseURL }) })
+            ? { ...base.model, api: base.model.api.with({ baseURL: modelHook.baseURL }) }
             : base.model,
         http: { ...base.http, headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers },
       }
       const hasHttpHooks =
-        (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
-        (yield* hooks.has("session", "http.response", model.ref.providerID))
-      const httpHooks: StreamOptions["http"] = hasHttpHooks
+        (yield* hooks.has("session", "http.request", scope.model.providerID)) ||
+        (yield* hooks.has("session", "http.response", scope.model.providerID))
+      const http: StreamOptions["http"] = hasHttpHooks
         ? (req, handler) =>
             Effect.gen(function* () {
               const request = yield* HttpClientRequest.toWeb(req)
@@ -884,93 +1029,38 @@ export const layer = Layer.effect(
               return yield* reply(sent, response)
             })
         : undefined
-      // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
-      // which transport actually carries the request, so both hook families are always offered.
-      const webSocket =
-        input.webSocket === "session" && model.transport === "websocket"
-          ? transport.bind(
-              session.id,
-              {
-                handshake: (connect) =>
-                  hooks
-                    .trigger("session", "experimental.ws.handshake", {
-                      ...scope,
-                      url: connect.url,
-                      headers: connect.headers,
-                    })
-                    .pipe(Effect.map((event) => ({ url: event.url, headers: event.headers }))),
-                send: (frame) =>
-                  hooks
-                    .trigger("session", "experimental.ws.send", { ...scope, frame })
-                    .pipe(Effect.map((event) => event.frame)),
-                receive: (frame) =>
-                  hooks
-                    .trigger("session", "experimental.ws.receive", { ...scope, frame })
-                    .pipe(Effect.map((event) => event.frame)),
-              },
-              model.chunkTimeout,
-            )
-          : undefined
-      // The proxy's request ID is read on native HTTP routes only, which CLIProxyPacer's models use: any HTTP
-      // middleware on the AI SDK route copies the request body, and a WebSocket step gets no HTTP answer.
-      const proxy =
-        protocolOf(request.model) === "ai-sdk" || webSocket
-          ? undefined
-          : SessionProxyRequest.capture(httpHooks, (version) => pacerTools.seen(session.id, version))
-      // The set goes nearest the wire: the hooks and the request ID see one request and its last answer.
-      const http = composeMiddleware(proxy?.http ?? httpHooks, envHttp)
+      return { request, options: http ? { http } : {} }
+    })
 
-      return {
-        event: shaped,
-        request,
-        options: { ...(http ? { http } : {}), ...(webSocket ? { webSocket } : {}) },
-        ...(proxy
-          ? {
-              proxyRequestID: proxy.current,
-              responded: proxy.responded,
-              reached: proxy.reached,
-              sending: proxy.sending,
-            }
-          : {}),
-        ...(kind === "primary" && Option.isSome(starts) ? { refused: starts.value.refused(session.id) } : {}),
-        ...(kind === "primary" && Option.isSome(starts) && placed >= 0
-          ? {
-              toolsRefused: (failure: unknown) =>
-                SessionPromptStart.toolsRefused(failure, fresh)
-                  ? starts.value.refused(session.id).pipe(Effect.as(true))
-                  : Effect.succeed(false),
-            }
-          : {}),
-        ...(kind === "primary" && start.keeps && held?.cut !== undefined && pictures > held.cut
-          ? { crowded: true }
-          : {}),
-        retry: (event: Parameters<Prepared["retry"]>[0]) =>
-          hooks.trigger("session", "retry", event).pipe(Effect.asVoid),
-        // Permission.assert and the question tool throw declines as defects so tools cannot
-        // catch them and turn a "no" into model-visible output. Recover them here as failures,
-        // including declines a tool rethrew and its wrapper attached to a Tool.Error, as Promise
-        // plugin tools do.
-        executeTool: (call: Parameters<Prepared["executeTool"]>[0]) =>
-          tools.execute({ ...call, definitions: runs }).pipe(
-            (execution) => (input.images ? bankImages(execution, session.id, input.images, call.call.name) : execution),
-            (execution) =>
-              envHttp && Option.isSome(env)
-                ? Effect.ensuring(execution, env.value.named(envPlace, call.call.input, session.location.directory))
-                : execution,
-            Effect.catchCauseFilter(
-              (cause) => {
-                const decline = cause.reasons
-                  .map((r) => (Cause.isDieReason(r) ? r.defect : Cause.isFailReason(r) ? r.error.error : undefined))
-                  .find(
-                    (value): value is Permission.DeclinedError | QuestionTool.CancelledError =>
-                      value instanceof Permission.DeclinedError || value instanceof QuestionTool.CancelledError,
-                  )
-                return decline ? Result.succeed(decline) : Result.fail(cause)
-              },
-              (decline) => Effect.fail(decline),
-            ),
-          ),
-      }
+    const oneShot: Interface["oneShot"] = Effect.fnUntraced(function* (scope, base) {
+      const { session, agent, model } = scope
+      const { project, place, envHttp } = yield* attributed(session, model)
+      const prepared = yield* provider(
+        { sessionID: session.id, agent, model: model.ref, kind: "generate" },
+        session.projectID,
+        {
+          ...base,
+          http: {
+            ...base.http,
+            headers: {
+              ...base.http?.headers,
+              ...PacerHeaders.make({
+                providerID: model.ref.providerID,
+                kind: "generate",
+                sessionID: session.id,
+                parentID: session.parentID,
+                auto: false,
+                project,
+                where: place,
+                install: Option.isSome(install) ? install.value.id : undefined,
+                agent,
+              }),
+            },
+          },
+        },
+      )
+      const http = composeMiddleware(prepared.options.http, envHttp)
+      return { request: prepared.request, options: http ? { http } : {} }
     })
 
     const agentHook =
@@ -978,6 +1068,8 @@ export const layer = Layer.effect(
         hooks.trigger("session", name, { ...draft, agent, tools })
 
     return Service.of({
+      provider,
+      oneShot,
       primary: (input) => prepare("primary", input, agentHook("context", input.agent)),
       compaction: (input) => prepare("compaction", input, agentHook("compaction", input.agent)),
       generate: (input) => prepare("generate", input, agentHook("generate", input.agent)),
@@ -993,6 +1085,7 @@ export const node = makeLocationNode({
     PluginHooks.node,
     SessionModelTransport.node,
     App.node,
+    Flag.node,
     PacerTools.node,
     PacerProject.node,
     SubagentProject.node,

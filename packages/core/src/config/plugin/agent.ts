@@ -77,7 +77,10 @@ export const Plugin = define({
       for (const current of editor.list()) {
         editor.update(current.id, (agent) =>
           agent.permissions.push(
-            ...ConfigOwnDenies.under(agent.permissions.slice(Agent.Info.default(agent.id).permissions.length), permissions),
+            ...ConfigOwnDenies.under(
+              agent.permissions.slice(Agent.Info.default(agent.id).permissions.length),
+              permissions,
+            ),
           ),
         )
       }

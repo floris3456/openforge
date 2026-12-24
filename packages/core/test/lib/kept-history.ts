@@ -55,23 +55,16 @@ export const seed = Effect.gen(function* () {
 })
 
 /** What a step of the chat reads. The runner prepares the instructions before it, which a revert may have cleared. */
-export const step = (
-  db: Database.Interface["db"],
-  boundary: SessionHistory.Boundary = model,
-  id: Session.ID = sessionID,
-) =>
+export const step = (db: Database.Interface["db"], ref: Model.Ref = model, id: Session.ID = sessionID) =>
   Effect.gen(function* () {
     if (!(yield* InstructionState.row(db, id))) yield* InstructionState.initialize(db, id, 0, {})
-    const history = yield* SessionHistory.entriesForRunner(db, id, [], boundary)
+    const history = yield* SessionHistory.entriesForRunner(db, id, [], { ref })
     return history.entries.map((entry) => entry.message)
   })
 
 /** The same history read whole. */
-export const whole = (
-  db: Database.Interface["db"],
-  boundary: SessionHistory.Boundary = model,
-  id: Session.ID = sessionID,
-) => SessionHistory.load(db, id, boundary)
+export const whole = (db: Database.Interface["db"], ref: Model.Ref = model, id: Session.ID = sessionID) =>
+  SessionHistory.load(db, id, { ref })
 
 /** Without the comparison of every kept window with a full read (`test/isolation.ts`), whose statements a count sees. */
 export const unchecked = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

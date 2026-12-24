@@ -20,13 +20,15 @@ import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { BlobStore } from "@opencode/core/blob-store"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionInbox } from "@opencode/core/session/inbox"
+import { SessionDoorbell } from "@opencode/core/session/doorbell"
 import {
-  BlobRefTable,
-  BlobTable,
+  LegacyBlobRefTable,
+  LegacyBlobTable,
   SessionInboxTable,
   SessionMessageTable,
   SessionTable,
@@ -70,6 +72,10 @@ const execution = Layer.succeed(
         return activeSessions.delete(sessionID)
       }),
     wake: (sessionID) =>
+      Effect.sync(() => {
+        wakeCalls.push(sessionID)
+      }),
+    poke: (sessionID) =>
       Effect.sync(() => {
         wakeCalls.push(sessionID)
       }),
@@ -600,10 +606,12 @@ describe("Session.prompt", () => {
         .where(eq(SessionInboxTable.id, message.id))
         .get()
         .pipe(Effect.orDie)
-      const [hash] = (yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).map((blob) => blob.hash)
+      const [hash] = (yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).map((blob) => blob.hash)
       expect(hash).toBeDefined()
-      expect(row?.payload).toMatchObject({ files: [{ uri: SessionStored.ref(hash!), mime: "image/png" }] })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([
+      expect(row?.payload).toMatchObject({
+        files: [{ uri: SessionStored.ref(BlobStore.Hash.make(hash!)), mime: "image/png" }],
+      })
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([
         { session_id: mediaSessionID, message_id: message.id, seq: expect.any(Number), hash },
       ])
     }),
@@ -617,7 +625,7 @@ describe("Session.prompt", () => {
 
       const hash = SessionBlob.hashBytes(Buffer.from(pngBase64, "base64"))
       expect(child.data).toMatchObject({ files: [{ uri: SessionStored.ref(hash), mime: "image/png" }] })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([
         { session_id: child.session_id, message_id: child.id, seq: 1, hash },
       ])
     }),
@@ -643,7 +651,9 @@ describe("Session.prompt", () => {
       expect(yield* session.messages({ sessionID: imported.id, order: "asc" })).toEqual(
         mediaMessages("ses_import_broken"),
       )
-      expect(yield* db.select({ hash: BlobTable.hash }).from(BlobTable).all().pipe(Effect.orDie)).toEqual([{ hash }])
+      expect(yield* db.select({ hash: LegacyBlobTable.hash }).from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([
+        { hash },
+      ])
     }),
   )
 
@@ -654,9 +664,9 @@ describe("Session.prompt", () => {
       const session = yield* Session.Service
       const transfer = yield* SessionTransfer.Service
       // A blob no session references, awaiting sweep; the import names it but never held its bytes.
-      const orphan = "d".repeat(64)
+      const orphan = BlobStore.Hash.make("d".repeat(64))
       yield* db
-        .insert(BlobTable)
+        .insert(LegacyBlobTable)
         .values({ hash: orphan, mime: "image/png", bytes: 3, data: Buffer.from("abc"), time_created: 1 })
         .run()
         .pipe(Effect.orDie)
@@ -672,8 +682,8 @@ describe("Session.prompt", () => {
       const hash = SessionBlob.hashBytes(Buffer.from(pngBase64, "base64"))
       expect(
         yield* db
-          .select({ session: BlobRefTable.session_id, hash: BlobRefTable.hash })
-          .from(BlobRefTable)
+          .select({ session: LegacyBlobRefTable.session_id, hash: LegacyBlobRefTable.hash })
+          .from(LegacyBlobRefTable)
           .all()
           .pipe(Effect.orDie),
       ).toEqual([{ session: imported.id, hash }])
@@ -708,7 +718,9 @@ describe("Session.prompt", () => {
         .get()
         .pipe(Effect.orDie)
       expect(inboxRow?.payload).toMatchObject({ files: [{ uri: SessionStored.ref(hash), mime: "image/png" }] })
-      expect(yield* db.select({ hash: BlobTable.hash }).from(BlobTable).all().pipe(Effect.orDie)).toEqual([{ hash }])
+      expect(yield* db.select({ hash: LegacyBlobTable.hash }).from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([
+        { hash },
+      ])
       expect(yield* session.messages({ sessionID: imported.id, order: "asc" })).toEqual(mediaMessages("ses_import_dev"))
     }),
   )
@@ -747,12 +759,18 @@ describe("Session.prompt", () => {
       ])
       const plainRows = yield* rows(plain.id)
       expect(JSON.stringify([...mediaRows, ...plainRows])).not.toContain(pngBase64)
-      expect(yield* db.select({ hash: BlobTable.hash }).from(BlobTable).all().pipe(Effect.orDie)).toEqual([{ hash }])
+      expect(yield* db.select({ hash: LegacyBlobTable.hash }).from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([
+        { hash },
+      ])
       expect(
         yield* db
-          .select({ session: BlobRefTable.session_id, message: BlobRefTable.message_id, seq: BlobRefTable.seq })
-          .from(BlobRefTable)
-          .orderBy(BlobRefTable.session_id, BlobRefTable.seq)
+          .select({
+            session: LegacyBlobRefTable.session_id,
+            message: LegacyBlobRefTable.message_id,
+            seq: LegacyBlobRefTable.seq,
+          })
+          .from(LegacyBlobRefTable)
+          .orderBy(LegacyBlobRefTable.session_id, LegacyBlobRefTable.seq)
           .all()
           .pipe(Effect.orDie),
       ).toEqual([
@@ -1019,16 +1037,19 @@ describe("Session.prompt", () => {
     Effect.gen(function* () {
       yield* setup
       const session = yield* Session.Service
+      const { db } = yield* Database.Service
       const input = {
         sessionID,
         id: messageID,
         text: "Recover committed prompt",
-        resume: false,
+        resume: true,
       }
+      // The first admission rang the doorbell, but its poke was lost before execution saw it.
       const first = yield* session.prompt(input)
+      expect(yield* SessionDoorbell.peek(db, sessionID)).toBe(true)
       wakeCalls.length = 0
 
-      const retried = yield* session.prompt({ ...input, resume: true })
+      const retried = yield* session.prompt(input)
 
       expect(retried).toEqual(first)
       expect(wakeCalls).toEqual([sessionID])

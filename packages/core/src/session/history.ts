@@ -3,6 +3,7 @@ import { and, asc, desc, eq, getTableColumns, gt, gte, inArray, lt, or, sql, typ
 import { Message } from "@opencode/ai/effect"
 import { EventLoop } from "@opencode/ai/openforge"
 import { Effect, Option, Schema, SchemaGetter } from "effect"
+import type { Credential } from "@opencode/schema/credential"
 import type { Model } from "@opencode/schema/model"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
 import { isRecord } from "@opencode/util/record"
@@ -31,9 +32,17 @@ export const encodePart = Schema.encodeSync(SessionMessage.AssistantContent)
 /**
  * Which completed compactions bound a history read. Local summaries always do. Native
  * windows do for model-neutral readers (`latest`), never for the original transcript
- * (`local`), and only when the target model can replay them.
+ * (`local`), and only when the target model and its credential can replay them.
  */
-export type Boundary = "latest" | "local" | Model.Ref
+export type Boundary = "latest" | "local" | { readonly ref: Model.Ref; readonly credentialID?: Credential.ID }
+
+/**
+ * Provider state (item IDs, encrypted reasoning, signatures, native windows) belongs to the account that produced it,
+ * so it is withheld only when both credentials are known and differ. A record from before credentials were recorded,
+ * and a request served by an environment key or an identity token, replay as they always have.
+ */
+export const sameCredential = (recorded: Credential.ID | undefined, current: Credential.ID | undefined) =>
+  recorded === undefined || current === undefined || recorded === current
 
 /** A completed provider compaction, which replays `native.messages` instead of a summary. */
 export const isNativeCompaction = (
@@ -79,8 +88,9 @@ const replayable = (message: SessionMessage.Info, boundary: Boundary) =>
   !isNativeCompaction(message) ||
   boundary === "latest" ||
   (boundary !== "local" &&
-    message.model?.providerID === boundary.providerID &&
-    message.model.id === boundary.id &&
+    message.model?.providerID === boundary.ref.providerID &&
+    message.model.id === boundary.ref.id &&
+    sameCredential(message.credentialID, boundary.credentialID) &&
     decodesWindow(message.native.messages))
 
 const latestCompaction = Effect.fnUntraced(function* (
@@ -106,8 +116,8 @@ const latestCompaction = Effect.fnUntraced(function* (
               boundary === "local"
                 ? undefined
                 : and(
-                    sql`json_extract(${SessionMessageTable.data}, '$.model.providerID') = ${boundary.providerID}`,
-                    sql`json_extract(${SessionMessageTable.data}, '$.model.id') = ${boundary.id}`,
+                    sql`json_extract(${SessionMessageTable.data}, '$.model.providerID') = ${boundary.ref.providerID}`,
+                    sql`json_extract(${SessionMessageTable.data}, '$.model.id') = ${boundary.ref.id}`,
                   ),
             ),
       ),
@@ -403,7 +413,10 @@ const readTextOnce = Effect.fnUntraced(function* (
   seq: number,
 ) {
   if (!SessionKept.keeps(db, sessionID)) return yield* readText(db, sessionID, boundary)
-  const key = typeof boundary === "string" ? boundary : JSON.stringify([boundary.providerID, boundary.id])
+  const key =
+    typeof boundary === "string"
+      ? boundary
+      : JSON.stringify([boundary.ref.providerID, boundary.ref.id, boundary.credentialID])
   const reading = SessionKept.reading<TextWindow>(db, sessionID, key, seq)
   const changed = reading?.since && (yield* readChanged(db, sessionID, reading.since))
   if (changed && SessionKept.checks()) {
@@ -552,10 +565,11 @@ export const load = Effect.fn("SessionHistory.load")(function* (
   return (yield* decodeWindow(window, boundary)).map((entry) => entry.message)
 })
 
+/** Message-only replay skips loading and rendering the instruction baseline. */
 export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
-  instructions: Instructions.List,
+  instructions: Instructions.List | undefined,
   boundary: Boundary,
 ) {
   const stored = yield* db
@@ -566,7 +580,9 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
         const window = yield* fillWindow(db, yield* readTextOnce(db, sessionID, boundary, seq), state)
         return {
           window,
-          initial: yield* InstructionState.initialOf(db, sessionID, window.instruction, instructions),
+          initial: instructions
+            ? yield* InstructionState.initialOf(db, sessionID, window.instruction, instructions)
+            : [],
         }
       }),
     )
@@ -662,6 +678,33 @@ export const incompleteAssistants = Effect.fn("SessionHistory.incompleteAssistan
     .all()
     .pipe(Effect.orDie)
   return yield* decodeMessageRows(db, rows)
+})
+
+/** The latest completed compaction, only if no assistant message has followed it. */
+export const compactionBeforeStep = Effect.fn("SessionHistory.compactionBeforeStep")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+) {
+  const row = yield* db
+    .select({ id: SessionMessageTable.id, type: SessionMessageTable.type })
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        or(
+          eq(SessionMessageTable.type, "assistant"),
+          and(
+            eq(SessionMessageTable.type, "compaction"),
+            sql`json_extract(${SessionMessageTable.data}, '$.status') = 'completed'`,
+          ),
+        ),
+      ),
+    )
+    .orderBy(desc(SessionMessageTable.seq))
+    .limit(1)
+    .get()
+    .pipe(Effect.orDie)
+  return row?.type === "compaction" ? row.id : undefined
 })
 
 /** The id and text of the session's first user message. */

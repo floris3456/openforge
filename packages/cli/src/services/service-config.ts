@@ -54,6 +54,19 @@ export function filename(channel = OPENCODE_CHANNEL) {
   return `service-${channel.replace(/[^a-zA-Z0-9._-]/g, "-")}.json`
 }
 
+// Explicit connections to the registered service (including dev:live) share the managed TUI's existing layout.
+export const storageKey = Effect.fn("ServiceConfig.storageKey")(function* (server: string, channel: string) {
+  const global = yield* Global.Service
+  const fs = yield* FileSystem.FileSystem
+  const registration = yield* fs
+    .readFileString(path.join(global.state, filename(channel)))
+    .pipe(Effect.flatMap(decodeRegistration), Effect.option)
+  const url = new URL(server)
+  const address = url.origin + url.pathname.replace(/\/+$/, "")
+  if (Option.isSome(registration) && registration.value.url.replace(/\/+$/, "") === address) return undefined
+  return Hash.sha256(address)
+})
+
 // openforge's own ports, so it runs beside opencode (49374, 49375 and 10000-59999 for its other channels) and
 // OpenCodePlus (40375). 3674 spells FORG on a phone keypad; below 10000 it is also outside the Linux and macOS ephemeral
 // ranges and the blocks Windows and WSL reserve.

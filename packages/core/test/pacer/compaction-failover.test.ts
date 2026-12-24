@@ -1,6 +1,6 @@
 import { afterAll, expect } from "bun:test"
 import { type LanguageModel } from "@opencode/ai/effect"
-import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { ServiceClient } from "@opencode/core/service-client"
@@ -103,7 +103,9 @@ const resolved = (model: LanguageModel) =>
 /** A model of CPP's as the provider pins it, at `root`. */
 const pinnedAt = (root: string) =>
   resolved(
-    openaiCompatibleResponses({ apiKey: key, baseURL: `${root}/v1`, provider: "cliproxypacer" }).model("kimi-e2e"),
+    openaiCompatible({ apiKey: key, baseURL: `${root}/v1`, provider: "cliproxypacer" }).model("kimi-e2e", {
+      api: "responses",
+    }),
   )
 
 const it = testEffect(

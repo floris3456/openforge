@@ -3,7 +3,7 @@ import fs from "fs"
 import path from "path"
 import { Clock, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { AI, LanguageModel, StreamEvent, type LLMRequest } from "@opencode/ai/effect"
+import { AI, StreamEvent, type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { SessionArrival } from "@opencode/schema/session-arrival"
@@ -65,6 +65,7 @@ import { advance, trackSleeps } from "./lib/clock"
 import { TestDatabase } from "./lib/database"
 import { testEffect } from "./lib/effect"
 import { noToolCalls, registerToolPlugin } from "./lib/tool"
+import { languageModel } from "../../ai/test/lib/model"
 
 // Messages reach busy agents (the workspace's spec docs/specs/messages-reach-busy-agents.md). The grace a call gets is
 // held on the test's clock, never waited for. A command's restart in between is in continuity-shell.test.ts, a chat on a
@@ -153,7 +154,7 @@ const fixedModel = SessionRunnerModel.node.replace(
     resolve: (_session, _available, request) =>
       Effect.succeed(
         SessionRunnerModel.resolved(
-          LanguageModel.make({
+          languageModel({
             id: request.agent,
             provider: "test",
             api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -217,7 +218,7 @@ const board = () => {
   }
 }
 
-const it = testEffect(Layer.mergeAll(TestLLM.testLayer(), tempGlobalLayer))
+const it = testEffect(Layer.mergeAll(TestLLM.layer(), tempGlobalLayer))
 
 /** The SQL each service in memory has sent. */
 const statements: string[] = []

@@ -13,7 +13,8 @@
 /** @jsxImportSource @opentui/solid */
 import { Product } from "@opencode/schema/product"
 import { TextAttributes, measureEditText, type ScrollBoxRenderable, type TextareaRenderable } from "@opentui/core"
-import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { useKeyboard, useRenderer } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js"
 import {
   createPermissionBodyState,

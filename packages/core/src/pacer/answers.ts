@@ -119,7 +119,8 @@ const decodeErrorAnswer = Schema.decodeUnknownOption(ErrorAnswer)
 export function outage(model: Model.Ref, failure: AIError) {
   if (model.providerID !== provider) return false
   const reason = failure.reason
-  if (reason._tag === "Transport") return reason.code !== "Timeout" && reason.operation !== "read"
+  if (reason._tag === "Timeout") return false
+  if (reason._tag === "Network") return reason.operation !== "read"
   const status = reason.http?.status
   if (status === 502 || status === 504)
     return (
@@ -141,7 +142,7 @@ export function outage(model: Model.Ref, failure: AIError) {
 export function repeatable(model: Model.Ref, failure: AIError) {
   if (model.providerID !== provider || outage(model, failure)) return false
   const reason = failure.reason
-  if (reason._tag === "Transport" || reason._tag === "RateLimit") return false
+  if (reason._tag === "Network" || reason._tag === "Timeout" || reason._tag === "RateLimit") return false
   const status = reason.http?.status
   return status !== 429 && status !== 503 && status !== 529
 }

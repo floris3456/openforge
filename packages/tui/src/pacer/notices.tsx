@@ -1,6 +1,7 @@
 import type { PacerNotice } from "@opencode/client"
 import { TextAttributes } from "@opentui/core"
-import { useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { useRenderer } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { createMemo, For, Show } from "solid-js"
 import { useConfig, type Info } from "../config"
 import { useData } from "../context/data"

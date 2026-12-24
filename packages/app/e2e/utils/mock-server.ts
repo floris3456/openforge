@@ -170,6 +170,8 @@ export interface MockServerConfig {
   onBackground?: (input: { sessionID: string }) => void
   // Serves `/api/experimental/automation*`; defaults to an empty list.
   automations?: AutomationInfo[]
+  // Serves `/api/experimental/flag`; every flag is off unless named here.
+  flags?: Record<string, boolean>
   // Serves the session-scoped persistent PTY routes and their connect WebSockets (`e2e/utils/persistent-pty.ts`).
   // Without it, the server has a working daemon and no terminals; `capability: false` makes the routes answer 503.
   persistentPty?: MockPersistentPtyConfig
@@ -417,20 +419,6 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
       status: response.status,
       headers: { ...Object.fromEntries(response.headers), ...corsHeaders },
       body: payload,
-    })
-  })
-
-  // The page asks its own server for a code of its own once it is signed in without a password.
-  await page.route(`${server}/api/pair`, (route) => {
-    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: corsHeaders })
-
-    if (config.pairing)
-      return route.fulfill({ headers: corsHeaders, json: { code: config.pairing.code, expires_in: 300 } })
-
-    return route.fulfill({
-      status: 401,
-      headers: corsHeaders,
-      json: Schema.encodeSync(MockUnauthorized)(new MockUnauthorized({ message: "Authentication required" })),
     })
   })
 
@@ -945,7 +933,7 @@ function mockHandlers(
 
             return {
               location: location(config, directory),
-              data: Predicate.isFunction(config.commands) ? config.commands(directory) : (config.commands ?? []),
+              data: Predicate.isFunction(config.commands) ? config.commands(directory) : config.commands ?? [],
             }
           }),
         skill: () => Effect.sync(() => ({ location: location(config), data: resolve(config.skills ?? []) })),
@@ -992,7 +980,10 @@ function mockHandlers(
           Effect.succeed({ data: { state: "running", startedPaused: false, waiting: [], rested: [], active: [] } }),
         // No scenario turns on a feature flag, so every flag is off.
         flagList: (ctx) =>
-          Effect.sync(() => ({ location: location(config, requestDirectory(config, ctx.request)), data: {} })),
+          Effect.sync(() => ({
+            location: location(config, requestDirectory(config, ctx.request)),
+            data: config.flags ?? {},
+          })),
         // No scenario runs background jobs (Code Mode scripts or subagent work), so none is running.
         jobList: () => Effect.succeed({ data: [] }),
         automationList: (ctx) =>
@@ -1007,13 +998,8 @@ function mockHandlers(
             const list = config.automations ?? []
             const index = list.findIndex((item) => item.id === ctx.params.automationID)
 
-            if (index === -1)
-              return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
-            const updated: AutomationInfo = {
-              ...list[index]!,
-              status: "paused",
-              time: { ...list[index]!.time, updated: Date.now() },
-            }
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            const updated: AutomationInfo = { ...list[index]!, status: "paused", time: { ...list[index]!.time, updated: Date.now() } }
             list[index] = updated
 
             return Effect.succeed({ data: updated })
@@ -1023,13 +1009,8 @@ function mockHandlers(
             const list = config.automations ?? []
             const index = list.findIndex((item) => item.id === ctx.params.automationID)
 
-            if (index === -1)
-              return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
-            const updated: AutomationInfo = {
-              ...list[index]!,
-              status: "active",
-              time: { ...list[index]!.time, updated: Date.now() },
-            }
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            const updated: AutomationInfo = { ...list[index]!, status: "active", time: { ...list[index]!.time, updated: Date.now() } }
             list[index] = updated
 
             return Effect.succeed({ data: updated })
@@ -1039,8 +1020,7 @@ function mockHandlers(
             const list = config.automations ?? []
             const index = list.findIndex((item) => item.id === ctx.params.automationID)
 
-            if (index === -1)
-              return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
 
             const item = list[index]!
 
@@ -1063,8 +1043,7 @@ function mockHandlers(
             const list = config.automations ?? []
             const index = list.findIndex((item) => item.id === ctx.params.automationID)
 
-            if (index === -1)
-              return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
             list.splice(index, 1)
 
             return noContent

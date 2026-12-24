@@ -46,7 +46,7 @@ const withEnv = (catalog: PacerModels.Catalog): PacerModels.Catalog =>
 const capable = withEnv(catalogOf(true))
 
 const transport = SessionModelTransport.Service.of({
-  bind: () => ({ execute: () => Effect.die("unused WebSocket execution") }),
+  context: () => Context.empty(),
   close: () => Effect.void,
   closeAll: Effect.void,
 })

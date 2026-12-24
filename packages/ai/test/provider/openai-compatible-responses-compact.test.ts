@@ -2,7 +2,7 @@ import { expect } from "bun:test"
 import { Effect } from "effect"
 import { ai, LanguageModel, type LLMRequest, Message, ToolDefinition } from "../../src/effect.js"
 import { OpenAICompatibleResponses as Protocol } from "../../src/protocols/openai-compatible-responses.js"
-import { anthropicCompatible, openaiCompatibleResponses } from "../../src/providers/index.js"
+import { anthropicCompatible, openaiCompatible } from "../../src/providers.js"
 import { testEffect } from "../lib/effect.js"
 import { dynamicResponse, json, observe, type Call } from "../lib/http.js"
 import { generateResponse } from "../lib/response.js"
@@ -45,13 +45,13 @@ const it = testEffect(
 )
 
 const host = { apiKey: "test-key", baseURL: "https://proxy.example/v1", provider: "cliproxypacer" }
-const model = openaiCompatibleResponses(host).model("fixture-model")
+const model = openaiCompatible(host).model("fixture-model", { api: "responses" })
 
 const request = ai.request({
   model,
   system: "You are a coding agent.",
-  promptCacheKey: "fixture-cache-key",
-  generation: { maxTokens: 4_000 },
+  affinity: "fixture-cache-key",
+  maxTokens: 4_000,
   tools: [
     ToolDefinition.make({
       name: "read",

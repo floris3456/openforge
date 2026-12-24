@@ -11,7 +11,6 @@ import {
   ToolDefinition,
   Usage,
   MediaPart,
-  LanguageModel,
 } from "../../src/effect.js"
 import { Auth } from "../../src/route/auth.js"
 import { compileRequest } from "../../src/route/client.js"
@@ -21,6 +20,7 @@ import { it } from "../lib/effect.js"
 import { dynamicResponse, fixedResponse } from "../lib/http.js"
 import { sseEvents, sseRaw } from "../lib/sse.js"
 import { generateResponse, protocolStream } from "../lib/response.js"
+import { languageModel } from "../lib/model.js"
 
 const geminiApi = Gemini.api.with({
   baseURL: "https://generativelanguage.test/v1beta/",
@@ -28,7 +28,7 @@ const geminiApi = Gemini.api.with({
   metadataKey: "google",
 })
 
-const geminiModel = (id: string) => LanguageModel.make({ id, provider: "google", api: geminiApi })
+const geminiModel = (id: string) => languageModel({ id, provider: "google", api: geminiApi })
 
 const model = geminiModel("gemini-2.5-flash")
 
@@ -1249,7 +1249,7 @@ describe("Gemini route", () => {
       )
 
       expect(error).toBeInstanceOf(AIError)
-      expect(error.reason).toMatchObject({ _tag: "InvalidProviderOutput" })
+      expect(error.reason).toMatchObject({ _tag: "InvalidOutput" })
       expect(error.message).toContain("Invalid google/generate-content stream event")
     }),
   )
@@ -1876,14 +1876,18 @@ describe("Gemini route", () => {
       ]) {
         const event = { candidates: [{ finishReason: raw, finishMessage: "Provider detail" }], responseId: "failure" }
         const error = yield* ai.generate(request).pipe(Effect.provide(fixedResponse(sseEvents(event))), Effect.flip)
+        const recoverable =
+          raw === "MALFORMED_RESPONSE" || raw === "MALFORMED_FUNCTION_CALL" || raw === "UNEXPECTED_TOOL_CALL"
         expect(error).toMatchObject({
           _tag: "AI.Error",
-          reason: { _tag: "InvalidProviderOutput", body: JSON.stringify(event), http: { status: 200 } },
+          reason: {
+            _tag: recoverable ? "Provider" : "InvalidOutput",
+            body: JSON.stringify(event),
+            http: { status: 200 },
+          },
           message: `Gemini stopped with ${raw}`,
         })
-        expect(error.isRetryable).toBe(
-          raw === "MALFORMED_RESPONSE" || raw === "MALFORMED_FUNCTION_CALL" || raw === "UNEXPECTED_TOOL_CALL",
-        )
+        expect(error.isRetryable).toBe(recoverable)
       }
     }),
   )
@@ -1971,7 +1975,7 @@ describe("Gemini route", () => {
         .pipe(Effect.provide(fixedResponse(sseRaw("data: {not json}"))), Effect.flip)
 
       expect(error).toBeInstanceOf(AIError)
-      expect(error.reason).toMatchObject({ _tag: "InvalidProviderOutput" })
+      expect(error.reason).toMatchObject({ _tag: "InvalidOutput" })
       expect(error.message).toContain("Invalid google/generate-content stream event")
     }),
   )
@@ -2212,7 +2216,7 @@ describe("Gemini response continuation", () => {
       const server = scripted([{ dropped: chunks(text("Partial")) }])
       const error = yield* ai.generate(continuedRequest).pipe(Effect.provide(server.layer), Effect.flip)
 
-      expect(error.reason._tag).toBe("Transport")
+      expect(error.reason._tag).toBe("Network")
       expect(server.bodies).toHaveLength(1)
     }),
   )
@@ -2242,7 +2246,7 @@ describe("Gemini response continuation", () => {
       yield* TestClock.adjust("1 second")
       const error = yield* Fiber.join(fiber)
 
-      expect(error.reason).toMatchObject({ _tag: "Transport", code: "Timeout" })
+      expect(error.reason).toMatchObject({ _tag: "Timeout" })
       expect(server.bodies).toHaveLength(1)
     }),
   )
@@ -2253,7 +2257,7 @@ describe("Gemini response continuation", () => {
       const error = yield* ai.generate(continuedRequest).pipe(Effect.provide(server.layer), Effect.flip)
 
       expect(error).toMatchObject({
-        reason: { _tag: "InvalidProviderOutput", http: { status: 200 } },
+        reason: { _tag: "InvalidOutput", http: { status: 200 } },
         message: "Gemini continued the response without a token",
       })
       expect(server.bodies).toHaveLength(1)

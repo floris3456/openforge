@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createMemo, createSignal, Show } from "solid-js"
 import type { BoxRenderable } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { FilePath } from "../../ui/file-path"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { usePromptMove } from "../../component/prompt/move"

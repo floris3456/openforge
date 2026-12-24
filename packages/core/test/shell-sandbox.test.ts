@@ -69,6 +69,7 @@ const executionNode = makeGlobalNode({
       isActive: () => Effect.succeed(false),
       resume: () => Effect.void,
       wake: () => Effect.void,
+      poke: () => Effect.void,
       interrupt: () => Effect.succeed(false),
       awaitIdle: () => Effect.void,
     }),

@@ -148,6 +148,9 @@ type State = {
   finishedTools: Set<string>
   toolMessages: Set<string>
   quietText: Map<string, Array<{ partID: string; text: string }>>
+  // Replies whose text already rendered with tools hidden. Settlement and the live terminal event can both reach a
+  // reply, in either order; only the first renders it.
+  quietRendered: Set<string>
   skillMessages: Set<string>
   shellCommands: Map<string, string>
   shellStarted: Set<string>
@@ -166,6 +169,9 @@ type State = {
   admitted: Set<string>
   stepModel: RunInput["model"]
   activeCompaction?: string
+  sessionCost?: number
+  fallbackCost?: number
+  lastUsage?: { tokens: number; percent?: number }
 }
 
 export function formatUnknownError(error: unknown): string {
@@ -511,6 +517,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
     finishedTools: new Set(),
     toolMessages: new Set(),
     quietText: new Map(),
+    quietRendered: new Set(),
     skillMessages: new Set(),
     shellCommands: new Map(),
     shellStarted: new Set(),
@@ -716,7 +723,8 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
   const flushQuietText = (messageID: string) => {
     const parts = state.quietText.get(messageID)
     state.quietText.delete(messageID)
-    if (!parts || state.toolMessages.has(messageID)) return
+    if (!parts || state.toolMessages.has(messageID) || state.quietRendered.has(messageID)) return
+    state.quietRendered.add(messageID)
     write(
       parts
         .filter((part) => part.text)
@@ -862,6 +870,10 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
     state.messageIDs.add(message.id)
     const hasTools = message.content.some((item) => item.type === "tool")
     if (hasTools) rememberToolMessage(message.id)
+    // With tools hidden, live text was buffered rather than rendered, so a finished reply renders whole, once, and
+    // drops its buffer. A running one is left to the live terminal event.
+    const quiet = !showTools() && !hasTools && render
+    const quietWhole = quiet && message.time.completed !== undefined && !state.quietRendered.has(message.id)
     let textOrdinal = 0
     let reasoningOrdinal = 0
     for (const item of message.content) {
@@ -869,12 +881,13 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
         const fragment = fragmentRef(message.id, "text", textOrdinal++)
         const visible = render && (showTools() || !hasTools)
         const update = state.fragments.project(fragment, item.text, visible)
-        if (visible && item.text.length > update.previous.length)
+        const text = !quiet ? item.text.slice(update.previous.length) : quietWhole ? item.text : ""
+        if (visible && text)
           write([
             {
               kind: "assistant",
               source: "assistant",
-              text: item.text.slice(update.previous.length),
+              text,
               phase: "progress",
               messageID: message.id,
               partID: fragment.partID,
@@ -899,6 +912,10 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
         continue
       }
       renderTool(message.id, item, render)
+    }
+    if (quietWhole) {
+      state.quietRendered.add(message.id)
+      state.quietText.delete(message.id)
     }
     if (message.error && !state.errors.has(message.id)) {
       state.errors.add(message.id)
@@ -1405,6 +1422,20 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       syncBlockers()
       return
     }
+    if (event.type === "session.usage.updated") {
+      if (event.data.sessionID !== input.sessionID) return
+      state.sessionCost = event.data.cost > 0 ? event.data.cost : undefined
+      if (state.lastUsage || state.sessionCost) {
+        write([], {
+          usage: {
+            tokens: state.lastUsage?.tokens ?? 0,
+            ...(state.lastUsage?.percent !== undefined ? { percent: state.lastUsage.percent } : {}),
+            ...(state.sessionCost !== undefined ? { cost: state.sessionCost } : {}),
+          },
+        })
+      }
+      return
+    }
     if (event.type === "session.step.ended") {
       const total =
         event.data.tokens.input +
@@ -1415,13 +1446,26 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       const limit = state.stepModel ? input.contextLimit?.(state.stepModel) : undefined
       state.stepModel = undefined
       if (!showTools()) flushQuietText(event.data.assistantMessageID)
+      const stepUsage =
+        total > 0
+          ? {
+              tokens: total,
+              percent: limit ? Math.round((total / limit) * 100) : undefined,
+            }
+          : undefined
+      if (stepUsage) state.lastUsage = stepUsage
+      if (event.data.cost > 0) state.fallbackCost = (state.fallbackCost ?? 0) + event.data.cost
+      // Never add step cost onto authoritative sessionCost (avoids double-counting when usage.updated arrives before step.ended).
+      const nextCost =
+        state.sessionCost !== undefined ? Math.max(state.sessionCost, state.fallbackCost ?? 0) : state.fallbackCost
+      if (!stepUsage) state.lastUsage = undefined
       write([], {
         usage:
-          total > 0 || event.data.cost
+          stepUsage || (nextCost !== undefined && nextCost > 0)
             ? {
-                tokens: total,
-                percent: limit ? Math.round((total / limit) * 100) : undefined,
-                cost: event.data.cost || undefined,
+                tokens: stepUsage?.tokens ?? 0,
+                ...(stepUsage?.percent !== undefined ? { percent: stepUsage.percent } : {}),
+                ...(nextCost !== undefined && nextCost > 0 ? { cost: nextCost } : {}),
               }
             : undefined,
       })
@@ -1719,6 +1763,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       state.finishedTools.clear()
       state.toolMessages.clear()
       state.quietText.clear()
+      state.quietRendered.clear()
       state.skillMessages.clear()
       state.shellCommands.clear()
       state.shellStarted.clear()

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect } from "bun:test"
-import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
@@ -164,11 +164,11 @@ const models = Layer.mock(SessionRunnerModel.Service)({
   resolve: () =>
     Effect.sync(() =>
       SessionRunnerModel.resolved(
-        openaiCompatibleResponses({
+        openaiCompatible({
           apiKey: key,
           baseURL: pair.instances[0]!.address.baseURL,
           provider: "cliproxypacer",
-        }).model("claude-cpp"),
+        }).model("claude-cpp", { api: "responses" }),
         {
           capabilities: { tools: true, input: ["text"], output: ["text"] },
           cost: [],
@@ -227,6 +227,7 @@ const execution = Layer.effect(
       isActive: coordinator.isActive,
       resume: coordinator.run,
       wake: coordinator.wake,
+      poke: coordinator.poke,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
     })

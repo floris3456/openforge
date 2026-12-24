@@ -3,11 +3,11 @@ import { Effect, Layer, Schema } from "effect"
 import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Session } from "@opencode/schema/session"
+import { chatModel } from "../../core/test/fixture/ai-models"
 import * as TestMachine from "../../core/test/fixture/test-machine"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
-import { LanguageModel, AI } from "../../ai/src/effect"
-import { ChatCompletions } from "../../ai/src/apis"
+import { AI } from "../../ai/src/effect"
 import { TestAI, TestLLM } from "../../ai/src/testing"
 import { ServerFetch } from "../src/fetch"
 
@@ -40,11 +40,7 @@ const options = {
 const Info = Schema.Struct({ data: Session.Info })
 
 const model = SessionRunnerModel.resolved(
-  LanguageModel.make({
-    id: "box",
-    provider: "test",
-    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
-  }),
+  chatModel("box", { provider: "test" }),
   {
     capabilities: { tools: true, input: ["text"], output: ["text"] },
     cost: [],
@@ -59,7 +55,7 @@ describe.skipIf(!TestMachine.available)("the person's enter and leave through th
       Effect.gen(function* () {
         const home = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("openforge-enter-home-")))
         const llm = yield* TestLLM.Test.pipe(
-          Effect.provide(TestLLM.testLayer({ fallback: TestLLM.text("Done", "done") })),
+          Effect.provide(TestLLM.layer({ fallback: TestLLM.text("Done", "done") })),
         )
         const handler = yield* ServerFetch.make(
           { ...options, config: { directory: home.path } },

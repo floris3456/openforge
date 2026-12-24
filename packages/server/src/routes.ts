@@ -15,7 +15,6 @@ import { ServiceClient } from "@opencode/core/service-client"
 import { EventLogger } from "@opencode/core/event-logger"
 import { FileSystemSearch } from "@opencode/core/filesystem/search"
 import { Credential } from "@opencode/core/credential"
-import { EnvSecret } from "@opencode/core/env-secret"
 import { Config } from "@opencode/core/config"
 import { PermissionSaved } from "@opencode/core/permission/saved"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
@@ -28,6 +27,7 @@ import { Worktree } from "@opencode/core/worktree"
 import { Session } from "@opencode/core/session"
 import { Instance } from "@opencode/core/instance/service"
 import { SessionPlacement } from "@opencode/core/session/placement"
+import { SessionAsset } from "@opencode/core/session/asset"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { ShellRunner } from "@opencode/core/shell/runner"
@@ -126,6 +126,7 @@ const applicationServiceNodes = [
   SessionPlacement.repairNode,
   Instance.node,
   SessionTransfer.node,
+  SessionAsset.node,
   InstructionEntry.node,
   SdkPlugins.node,
   PluginUpdate.node,
@@ -133,7 +134,6 @@ const applicationServiceNodes = [
   PtyTicket.node,
   BrowserTunnelGateway.node,
   Credential.node,
-  EnvSecret.node,
   WellKnown.node,
   ServerPairing.node,
   SpaceStore.node,

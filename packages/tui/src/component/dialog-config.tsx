@@ -2,7 +2,7 @@ import type { AutoUpdateStatus, PacerSettings } from "@opencode/client"
 import { Attention } from "@opencode/schema/attention"
 import { Schema } from "effect"
 import { createEffect, createMemo, createSignal, on, useContext } from "solid-js"
-import { attentionEventDefaults, useConfig, useNewDesigns, type AttentionEvent } from "../config"
+import { attentionEventDefaults, copyMode, useConfig, useNewDesigns, type AttentionEvent } from "../config"
 import { useOptionalAttention } from "../context/attention"
 import { ClientContext } from "../context/client"
 import { usePacer } from "../context/pacer"
@@ -664,10 +664,10 @@ export const settings: Setting[] = [
     category: "Terminal",
     path: ["terminal", "copy"],
     description: "Whether selecting text copies it",
-    help: '"select" copies text to the clipboard as soon as you finish selecting it with the mouse; "manual" copies a selection when you right-click.',
-    default: process.platform === "win32" ? "manual" : "select",
-    values: ["manual", "select"],
-    keywords: ["selection", "clipboard"],
+    help: '"select" copies text to the clipboard as soon as you finish selecting it with the mouse; "manual" copies a selection when you right-click; "primary" copies it for a middle click only, and "both" to the clipboard as well.',
+    default: copyMode({}),
+    values: ["manual", "select", "primary", "both"],
+    keywords: ["selection", "clipboard", "primary selection", "middle click"],
   },
   {
     title: "Compact cold chats first",

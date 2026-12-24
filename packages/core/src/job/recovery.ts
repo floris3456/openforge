@@ -1,5 +1,6 @@
 import { Agent } from "@opencode/schema/agent"
 import { VideoID } from "@opencode/schema/generate"
+import { ShellPersistent } from "@opencode/schema/shell-persistent"
 import { Tool } from "@opencode/schema/tool"
 import { Schema } from "effect"
 import { Environment } from "../environment/index.js"
@@ -14,6 +15,7 @@ const Shell = Schema.Struct({
   command: Schema.String,
   /** openforge: its time limit moved it to the background, on this computer (`ShellRunaway`). */
   overran: Schema.optionalKey(Schema.Literal(true)),
+  ...ShellPersistent.fields,
 })
 const Image = Schema.Struct({
   kind: Schema.Literal("image"),
@@ -73,6 +75,8 @@ export const RecoverySchema = Schema.Union([
     owed: Schema.optionalKey(Schema.Literal(true)),
     /** openforge: its parent waited for the answer until a message moved the wait: it gets it whatever its header. */
     awaited: Schema.optionalKey(Schema.Literal(true)),
+    /** Report cursor: only turns after this sequence belong to a held subagent's next report. */
+    afterSeq: Schema.optionalKey(Schema.Number),
   }),
 ])
 

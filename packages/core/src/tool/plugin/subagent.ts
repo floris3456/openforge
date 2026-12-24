@@ -352,7 +352,12 @@ export const Plugin = {
                 }
               }
 
-              const model = override ?? agent.model ?? parent.model
+              // A subagent is an independent conversation; don't implicitly inherit persistent reasoning.
+              const inherited =
+                parent.model?.variant === "persistent"
+                  ? Model.Ref.make({ id: parent.model.id, providerID: parent.model.providerID })
+                  : parent.model
+              const model = override ?? agent.model ?? inherited
               // A child started or continued on a task moves into the task as a new one does, and its maker gets the
               // task's state in its reports once the task is no longer active.
               const taskID = input.taskID
@@ -372,7 +377,8 @@ export const Plugin = {
                       (error) =>
                         new ToolFailure({
                           message:
-                            error._tag === "Session.MachineFolderUnavailableError"
+                            error._tag === "Session.MachineFolderUnavailableError" ||
+                            error._tag === "Session.FolderNotFoundError"
                               ? error.message
                               : `Parent session not found: ${context.sessionID}`,
                           error,

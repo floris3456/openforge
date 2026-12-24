@@ -48,7 +48,6 @@ import { SessionStep } from "./step.js"
 import { ToolOutput } from "../../tool-output.js"
 import { Plugin } from "../../plugin.js"
 import { PluginHooks } from "../../plugin/hooks.js"
-import { MAX_STEPS_PROMPT } from "./max-steps.js"
 import { ImageBudget } from "../../image/budget.js"
 import { MemoryStart } from "../../memory/start.js"
 import { PacerEndpoint } from "../../pacer/endpoint.js"
@@ -56,6 +55,9 @@ import { PacerNews } from "../../pacer/news.js"
 import { StepReads } from "../../database/step-reads.js"
 
 const MAX_MEDIA_RECOVERIES = 4
+
+const MAX_STEPS_PROMPT =
+  "This is your last step: tools won't run. Reply with what you did, what's left, and what to do next."
 
 const CONTINUE_AFTER_OUTPUT_LIMIT =
   "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces."
@@ -66,6 +68,12 @@ const CONTINUE_AFTER_OUTPUT_LIMIT =
  * most.
  */
 const MAX_MOVES = 3
+
+const CONTINUE_AFTER_EMPTY_RESPONSE =
+  "Your previous response had no visible output. Continue and produce a visible response."
+
+const hasVisibleAssistantOutput = (message: SessionMessage.Assistant) =>
+  message.content.some((part) => part.type === "tool" || (part.type === "text" && part.text.trim() !== ""))
 
 type DrainInput = Parameters<Interface["drain"]>[0]
 
@@ -117,6 +125,8 @@ const layer = Layer.effect(
       // that step, which records the next position, before the next handoff can happen.
       let step = at._tag === "Continue" ? at.step : 1
       let entering = true
+      // A control can take over a boundary after its step hook ran; the rerun isn't the first step again.
+      let hooked = false
       if (at._tag === "Fresh" && !at.forced) {
         const pending = yield* SessionInbox.boundary(db, sessionID, reach(at, entering, promotable), holdsSilent(at))
         if (pending._tag === "Empty" || pending._tag === "Parked") return DrainResult.Complete()
@@ -224,7 +234,7 @@ const layer = Layer.effect(
                     if (yield* context.cold(selected))
                       yield* InstructionState.rebase(db, bus, selected.instructions, sessionID)
                     // Preview updates without admitting them after the already-delivered compaction marker.
-                    const history = yield* SessionHistory.preview(db, sessionID, selected.instructions, model.ref)
+                    const history = yield* SessionHistory.preview(db, sessionID, selected.instructions, model)
                     const result = yield* compaction.compact({
                       reason: "manual",
                       inputID,
@@ -285,6 +295,12 @@ const layer = Layer.effect(
               const ready = yield* restore(
                 Effect.gen(function* () {
                   const prepared = yield* prepareContext(sessionID)
+                  // Before the prompt this step delivers, so taking back an interrupted prompt still finds it unanswered.
+                  yield* recordStep(
+                    sessionID,
+                    !hooked && (at._tag === "Fresh" || (at._tag === "BetweenTurns" && !steered)),
+                  )
+                  hooked = true
                   // Delivery re-plans after preparation; only a fresh turn's entry may take a queued prompt.
                   const delivered = yield* inbox.deliver(
                     sessionID,
@@ -322,6 +338,7 @@ const layer = Layer.effect(
           Effect.gen(function* () {
             const next = yield* advanceToStep()
             if (next._tag !== "Ready") return { next }
+            hooked = false
             return {
               next,
               continuing: yield* runStep(sessionID, next.context, step, input.interruption, input.stopReason),
@@ -334,6 +351,20 @@ const layer = Layer.effect(
         at = continuing ? { _tag: "Continue", step } : { _tag: "BetweenTurns" }
         entering = false
       }
+    })
+
+    // Hook output is context, not input: written straight to history, so it never wakes the session or counts as a prompt.
+    const recordStep = Effect.fn("SessionRunner.recordStep")(function* (sessionID: SessionSchema.ID, first: boolean) {
+      const event = yield* hooks.trigger("session", "experimental.step", { sessionID, first, messages: [] })
+      yield* Effect.forEach(event.messages, (item) =>
+        bus.publish(SessionEvent.Synthetic, {
+          sessionID,
+          text: item.text,
+          description: item.description,
+          metadata: item.metadata,
+        }),
+      )
+      return event.messages.length > 0
     })
 
     const prepareContext = Effect.fn("SessionRunner.prepareContext")(function* (sessionID: SessionSchema.ID) {
@@ -427,13 +458,14 @@ const layer = Layer.effect(
         if (resume.rest.mode === "continue") assistantMessageID = SessionMessage.ID.create()
       }
       let retryAttempt: number | undefined
+      let compactedSinceStep = false
       while (true) {
         // Reuse boundary preparation once; retries refresh context without delivering more input.
-        const loaded =
+        const checked =
           initial ??
           (yield* prepareContext(sessionID).pipe(Effect.flatMap(retryAttempt === undefined ? loadContext : load)))
         initial = undefined
-        const estimate = SessionCompaction.estimatePrompt(loaded)
+        const checkedEstimate = SessionCompaction.estimatePrompt(checked)
         const finish = finishing && (yield* unsettled(finishing, resume?.tools))
         if (finishing && !finish) {
           // The step already settled; continue with a new one, as after any restart.
@@ -442,24 +474,44 @@ const layer = Layer.effect(
         }
         finishing = undefined
         if (!finish) {
-          const compacted = yield* compaction.compact({ reason: "auto", context: loaded, estimate })
+          const compacted = yield* compaction.compact({ reason: "auto", context: checked, estimate: checkedEstimate })
           if (compacted.status === "failed") return yield* new StepFailedError({ error: compacted.error })
           if (compacted.status === "completed") {
             assistantMessageID = SessionMessage.ID.create()
+            compactedSinceStep = true
             continue
           }
           // openforge: an image that would not fit compacts first; the warning before it (ImageBudget).
-          const images = loaded.images
+          const images = checked.images
           if (
             images &&
-            (yield* ImageBudget.before({ loaded: { ...loaded, images }, estimate, compaction, bus, inbox }))
+            (yield* ImageBudget.before({
+              loaded: { ...checked, images },
+              estimate: checkedEstimate,
+              compaction,
+              bus,
+              inbox,
+            }))
           ) {
             assistantMessageID = SessionMessage.ID.create()
+            compactedSinceStep = true
             continue
           }
-          yield* compaction.precompute(Effect.succeed(loaded), estimate)
         }
+        // Only once the check has passed, so what the hook records can't start another compaction.
+        const loaded =
+          !finish && compactedSinceStep && (yield* recordStep(sessionID, false))
+            ? yield* prepareContext(sessionID).pipe(Effect.flatMap(load))
+            : checked
+        compactedSinceStep = false
+        const estimate = loaded === checked ? checkedEstimate : SessionCompaction.estimatePrompt(loaded)
+        if (!finish) yield* compaction.precompute(Effect.succeed(loaded), estimate)
         const stepLimitReached = loaded.agent.info.steps !== undefined && step >= loaded.agent.info.steps
+        const endsTurnTool =
+          (yield* flags.enabled("codemode_agents")) &&
+          CodeModeAgents.sessionMarker(loaded.session.id, loaded.session.metadata)?.structured === true
+            ? CodeModeAgents.OUTPUT_TOOL
+            : undefined
         const transcript = SessionModelRequest.baseTranscript({
           agent: loaded.agent.info,
           model: loaded.model,
@@ -483,10 +535,15 @@ const layer = Layer.effect(
             system: transcript.system,
             start: transcript.start,
             messages: stepLimitReached
-              ? [...transcript.messages, Message.assistant(MAX_STEPS_PROMPT)]
+              ? [
+                  ...transcript.messages,
+                  Message.assistant(
+                    endsTurnTool === undefined
+                      ? MAX_STEPS_PROMPT
+                      : `This is your last step: only ${endsTurnTool} will run. Call ${endsTurnTool} now with your result.`,
+                  ),
+                ]
               : transcript.messages,
-            // Keep tool definitions on the final Step to preserve the provider's cached prefix.
-            toolChoice: stepLimitReached ? "none" : undefined,
             webSocket: "session",
             inputTokens: estimate,
             peak: SessionThinkingBudget.peak(loaded.messages, loaded.model.ref),
@@ -502,6 +559,7 @@ const layer = Layer.effect(
             Effect.map((prepared) => ({
               request: prepared.request,
               options: prepared.options,
+              context: prepared.context,
               retry: prepared.retry,
               proxyRequestID: prepared.proxyRequestID,
               responded: prepared.responded,
@@ -519,15 +577,11 @@ const layer = Layer.effect(
           const compacted = yield* compaction.compact({ reason: "auto", context: loaded, estimate, images: true })
           if (compacted.status === "completed") {
             assistantMessageID = SessionMessage.ID.create()
+            compactedSinceStep = true
             continue
           }
         }
         const activeCwd = yield* cwd.current(sessionID)
-        const endsTurnTool =
-          (yield* flags.enabled("codemode_agents")) &&
-          CodeModeAgents.sessionMarker(loaded.session.id, loaded.session.metadata)?.structured === true
-            ? CodeModeAgents.OUTPUT_TOOL
-            : undefined
         const late = yield* routes.late(loaded.model.ref)
         const outcome = yield* steps
           .attempt({
@@ -552,6 +606,7 @@ const layer = Layer.effect(
             thinksUnseen: late ?? loaded.model.ref.variant !== undefined,
             ...(late === undefined ? {} : { lateThinking: late }),
             sawThinking: (tokens, came) => routes.learn(loaded.model.ref, tokens, came),
+            ...(stepLimitReached ? { lastStep: true } : {}),
             retryAttempt,
             retry: (cause, error, proposed) =>
               retry.decide({
@@ -576,9 +631,12 @@ const layer = Layer.effect(
             recoverAsk: (ask) =>
               Effect.suspend(() =>
                 asks++ < MAX_MOVES
-                  ? compaction
-                      .compact({ reason: ask.reason, context: loaded, models: ask.models })
-                      .pipe(Effect.as(true))
+                  ? compaction.compact({ reason: ask.reason, context: loaded, models: ask.models }).pipe(
+                      Effect.map((result) => {
+                        if (result.status === "completed") compactedSinceStep = true
+                        return true
+                      }),
+                    )
                   : Effect.succeed(false),
               ),
             step,
@@ -587,7 +645,7 @@ const layer = Layer.effect(
               Effect.sync(() => {
                 if (mediaRecoveries <= 0) return false
                 const media = SessionModelRequest.measureMedia(request.messages)
-                if (failure.details.kind === "media-limit") {
+                if (failure.reason._tag === "MediaLimit") {
                   const detail = [failure.message, failure.reason.body]
                     .filter((v): v is string => Boolean(v))
                     .join("\n")
@@ -661,10 +719,32 @@ const layer = Layer.effect(
             yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: CONTINUE_AFTER_OUTPUT_LIMIT })
             assistantMessageID = SessionMessage.ID.create()
           }),
+          EmptyResponse: Effect.fn("SessionRunner.continueEmptyResponse")(function* () {
+            // The current response is included. User input or any step with visible output breaks the streak.
+            const recent = (yield* store.context(sessionID))
+              .filter((message) => message.type === "user" || message.type === "assistant")
+              .slice(-3)
+            const exhausted =
+              recent.length === 3 &&
+              recent.every(
+                (message) =>
+                  message.type === "assistant" && message.finish === "stop" && !hasVisibleAssistantOutput(message),
+              )
+            if (exhausted)
+              return yield* new StepFailedError({
+                error: {
+                  type: "empty-response",
+                  message: "Response remained empty after two continuations",
+                },
+              })
+            yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: CONTINUE_AFTER_EMPTY_RESPONSE })
+            assistantMessageID = SessionMessage.ID.create()
+          }),
           Compacted: Effect.fnUntraced(function* () {
             recoverOverflow = false
             mediaLimits.clearSession(sessionID)
             assistantMessageID = SessionMessage.ID.create()
+            compactedSinceStep = true
             retry.decide.changed()
           }),
           Asked: Effect.fnUntraced(function* () {

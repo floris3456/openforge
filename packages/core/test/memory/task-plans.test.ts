@@ -4,7 +4,7 @@ import { Flag } from "@opencode/core/flag"
 import os from "os"
 import path from "path"
 import { afterAll, describe, expect } from "bun:test"
-import { LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
@@ -74,6 +74,7 @@ import { permissionLayer } from "../lib/permission"
 import { registerToolPlugin } from "../lib/tool"
 import { texts } from "../pacer/memory-harness"
 import { catalogOf, codeModeList, endpointAt, key, pacerToolsNode, poll, primeTools, startProxied } from "./fixture"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // Task plans' enforcement through the real runner (the workspace's spec `docs/specs/task-plans.md`, sections 6, 8 and
 // 10): an edit, write or patch in a chat in no task changes nothing, and a turn inside a task that changed something
@@ -99,14 +100,14 @@ const endpointRef = Effect.runSync(SubscriptionRef.make<PacerEndpoint.Endpoint |
 const catalogRef = Effect.runSync(SubscriptionRef.make<PacerModels.Catalog | undefined>(planned()))
 
 const requests: LLMRequest[] = []
-const testLLM = TestLLM.testLayer({
+const testLLM = TestLLM.layer({
   fallback: TestLLM.text("Done.", "done"),
   transformRequest: (request) => {
     requests.push(request)
     return request
   },
 })
-const model = LanguageModel.make({
+const model = languageModel({
   id: "fake-model",
   provider: "fake",
   api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -217,6 +218,7 @@ const execution = Layer.effect(
       isActive: coordinator.isActive,
       resume: coordinator.run,
       wake: coordinator.wake,
+      poke: coordinator.poke,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
     })

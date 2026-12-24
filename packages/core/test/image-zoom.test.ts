@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test"
 import { ToolDefinition } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
-import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -36,7 +35,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer, Option, Stream } from "effect"
 import { chatModel, messagesModel, responsesModel } from "./fixture/ai-models"
 import { it, testEffect } from "./lib/effect"
-import { noToolCalls, registerToolPlugin, toolIdentity } from "./lib/tool"
+import { codeModeListings, noToolCalls, registerToolPlugin, toolIdentity } from "./lib/tool"
 
 // Spec image-zoom: for a model whose entry has `zoom`, image.show enlarges the region by the largest whole factor from
 // 4× down that keeps the zoom image, with the ruler's margin when it has one, within the model's box and visual tokens;
@@ -531,7 +530,7 @@ const listing = (variant: Tool.Variant | undefined) =>
   Effect.gen(function* () {
     const registry = yield* Tool.Service
     const tools = yield* registry.snapshot(undefined, { variant })
-    return { tools, line: CodeModeCatalog.lookup(tools.codeModeCatalog!)("image.show")!.line }
+    return { tools, line: codeModeListings(tools.codeModeCatalog!).find((item) => item.path === "image.show")!.line }
   })
 
 describe("the description per model", () => {

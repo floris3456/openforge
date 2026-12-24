@@ -1114,7 +1114,7 @@ export const InstructionsUpdatedMultiple = {
 
 export const ChangeNotices = {
   render: () => (
-    <CurrentSessionTimelineStory
+    <CurrentSessionTimelineLab
       title="Change notices"
       description="A change of the chat's prompt, a tool and an instruction file: the changed lines in red and green, the changed words marked."
       document={changeNoticesDocument}

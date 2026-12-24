@@ -698,7 +698,7 @@ function staying(
 export const toolsRefused = (failure: unknown, fresh: boolean) =>
   failure instanceof AIError &&
   failure.reason.http?.status === 400 &&
-  !failure.isContextOverflow &&
+  failure.reason._tag !== "ContextOverflow" &&
   (fresh || /tool|role|system/i.test(`${failure.reason.message} ${failure.reason.body ?? ""}`))
 
 /**

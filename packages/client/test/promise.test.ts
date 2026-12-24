@@ -66,7 +66,6 @@ test("exposes every standard HTTP API group", () => {
     "browser",
     "automation",
     "artifacts",
-    "secret",
     "job",
     "service",
     "attention",
@@ -77,6 +76,7 @@ test("exposes every standard HTTP API group", () => {
     "machine",
     "push",
     "space",
+    "location",
     "shell",
     "migration",
     "usage",
@@ -84,6 +84,7 @@ test("exposes every standard HTTP API group", () => {
     "config",
   ])
   expect(Object.keys(client.experimental.job)).toEqual(["list", "cancel"])
+  expect(Object.keys(client.experimental.location)).toEqual(["scratch"])
   expect(Object.keys(client.experimental.machine)).toEqual([
     "list",
     "add",
@@ -137,6 +138,7 @@ test("exposes every standard HTTP API group", () => {
     "wait",
     "contextUsage",
     "contextRaw",
+    "asset",
     "instructions",
     "log",
   ])
@@ -151,6 +153,7 @@ test("exposes every standard HTTP API group", () => {
     "create",
     "list",
     "get",
+    "update",
     "pause",
     "resume",
     "run",

@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
 import os from "node:os"
 import { Effect, Layer } from "effect"
-import { LanguageModel } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -32,6 +31,7 @@ import * as TestMachine from "./fixture/test-machine"
 import { tmpdir } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
+import { languageModel } from "../../ai/test/lib/model"
 
 // Workspace spec `docs/specs/enter-remote-folder.md`, sections 3, 6 and 7, on a test machine reached by `docker exec`:
 // a chat at home enters a folder there, every tool works there with results marked [box], and it leaves for home; a
@@ -55,7 +55,7 @@ afterAll(async () => {
   await scratch?.[Symbol.asyncDispose]()
 })
 
-const llm = TestLLM.testLayer({ fallback: TestLLM.text("Done", "done") })
+const llm = TestLLM.layer({ fallback: TestLLM.text("Done", "done") })
 
 const services = () =>
   Layer.merge(
@@ -84,7 +84,7 @@ const services = () =>
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({
+                  languageModel({
                     id: "box",
                     provider: "test",
                     api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),

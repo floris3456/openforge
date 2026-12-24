@@ -9,7 +9,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Bus } from "@opencode/core/bus"
 import { Event } from "@opencode/schema/event"
-import { EventTable } from "@opencode/core/event/sql"
+import { EventSequenceTable, EventTable } from "@opencode/core/event/sql"
 import { Model } from "@opencode/core/model"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
@@ -34,8 +34,8 @@ import { SessionHistory } from "@opencode/core/session/history"
 import { Shell } from "@opencode/schema/shell"
 import {
   InstructionStateTable,
-  BlobRefTable,
-  BlobTable,
+  LegacyBlobRefTable,
+  LegacyBlobTable,
   SessionInboxTable,
   SessionMessageTable,
   SessionPartTable,
@@ -358,6 +358,57 @@ describe("SessionProjector", () => {
       expect(fromRow(after).time.idle).toEqual(DateTime.makeUnsafe(10))
       expect(fromRow(after).time.busy).toEqual(DateTime.makeUnsafe(30))
     }),
+  )
+
+  it.effect("publishes after existing messages when the session counter is missing", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      yield* db.insert(SessionMessageTable).values(assistantRow(SessionMessage.ID.create(), 9)).run()
+
+      const event = yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: "after recovery" })
+      expect(event.durable?.seq).toBe(Event.Seq.make(10))
+      expect(
+        yield* db.select().from(EventSequenceTable).where(eq(EventSequenceTable.aggregate_id, sessionID)).get(),
+      ).toMatchObject({ seq: 10 })
+    }).pipe(Effect.provide(sessionsLayer)),
+  )
+
+  it.effect("respects reserved sequences and retained events without a message projection", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      yield* Bus.reserveSequence(db, sessionID, 8)
+      yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "renamed" })
+      yield* db.update(EventSequenceTable).set({ seq: 0 }).where(eq(EventSequenceTable.aggregate_id, sessionID)).run()
+
+      expect(yield* Bus.latestSequence(db, sessionID)).toBe(9)
+      const event = yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: "after rename" })
+      expect(event.durable?.seq).toBe(Event.Seq.make(10))
+    }),
+  )
+
+  it.effect("keeps batches above pending inputs after a session counter is rewound", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: "first" })
+      yield* bus.publish(SessionEvent.InboxEnqueued, {
+        sessionID,
+        inboxID: SessionMessage.ID.create(),
+        item: { type: "user", payload: { text: "pending" }, delivery: "queue" },
+      })
+      // Without retained events the pending inbox entry is the only record of sequence 1.
+      yield* db.delete(EventTable).where(eq(EventTable.aggregate_id, sessionID)).run()
+      yield* db.update(EventSequenceTable).set({ seq: 0 }).where(eq(EventSequenceTable.aggregate_id, sessionID)).run()
+
+      const events = yield* bus.publishAll([
+        [SessionEvent.Synthetic, { sessionID, text: "second" }],
+        [SessionEvent.Synthetic, { sessionID, text: "third" }],
+      ])
+      expect(events.map((event) => event.durable.seq)).toEqual([Event.Seq.make(2), Event.Seq.make(3)])
+      expect(yield* Bus.latestSequence(db, sessionID)).toBe(3)
+    }).pipe(Effect.provide(sessionsLayer)),
   )
 
   it.effect("orders projected messages and context by durable aggregate sequence", () =>
@@ -1460,7 +1511,7 @@ describe("SessionProjector", () => {
       const pathUri = `/api/media/${hash}`
 
       yield* db
-        .insert(BlobTable)
+        .insert(LegacyBlobTable)
         .values({
           hash,
           mime: "application/pdf",
@@ -1789,8 +1840,8 @@ describe("SessionProjector", () => {
         .get()
         .pipe(Effect.orDie)
       expect(row?.payload).toEqual({ text: "inline", files: [file] })
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
 
@@ -1868,19 +1919,23 @@ describe("SessionProjector", () => {
       expect(
         yield* db
           .select({
-            hash: BlobTable.hash,
-            mime: BlobTable.mime,
-            bytes: BlobTable.bytes,
+            hash: LegacyBlobTable.hash,
+            mime: LegacyBlobTable.mime,
+            bytes: LegacyBlobTable.bytes,
           })
-          .from(BlobTable)
+          .from(LegacyBlobTable)
           .all()
           .pipe(Effect.orDie),
       ).toEqual([{ hash, mime: "image/png", bytes: png.byteLength }])
       expect(
         yield* db
-          .select({ message: BlobRefTable.message_id, hash: BlobRefTable.hash, seq: BlobRefTable.seq })
-          .from(BlobRefTable)
-          .orderBy(asc(BlobRefTable.seq))
+          .select({
+            message: LegacyBlobRefTable.message_id,
+            hash: LegacyBlobRefTable.hash,
+            seq: LegacyBlobRefTable.seq,
+          })
+          .from(LegacyBlobRefTable)
+          .orderBy(asc(LegacyBlobRefTable.seq))
           .all()
           .pipe(Effect.orDie),
       ).toEqual([
@@ -1900,12 +1955,12 @@ describe("SessionProjector", () => {
         sessionID,
         item: { type: "user", payload: { text: "later", files: [attachment("shot.png")] }, delivery: "queue" },
       })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toHaveLength(1)
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
 
       yield* inbox.cancel({ id, sessionID })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
 
@@ -1926,17 +1981,17 @@ describe("SessionProjector", () => {
       yield* deliver(kept, [attachment("shot.png")])
       yield* deliver(reverted, [attachment("notes.txt", text, "text/plain")])
       yield* deliver(shared, [attachment("again.png")])
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toHaveLength(3)
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toHaveLength(3)
 
       yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: reverted })
       expect(
         yield* db
-          .select({ message: BlobRefTable.message_id, hash: BlobRefTable.hash })
-          .from(BlobRefTable)
+          .select({ message: LegacyBlobRefTable.message_id, hash: LegacyBlobRefTable.hash })
+          .from(LegacyBlobRefTable)
           .all()
           .pipe(Effect.orDie),
       ).toEqual([{ message: kept, hash: SessionBlob.hashBytes(png) }])
-      expect(yield* db.select({ hash: BlobTable.hash }).from(BlobTable).all().pipe(Effect.orDie)).toEqual([
+      expect(yield* db.select({ hash: LegacyBlobTable.hash }).from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([
         { hash: SessionBlob.hashBytes(png) },
       ])
     }),
@@ -1961,18 +2016,18 @@ describe("SessionProjector", () => {
         boundary: { type: "through", messageID: id },
       })
       expect(
-        yield* db.select({ session: BlobRefTable.session_id }).from(BlobRefTable).all().pipe(Effect.orDie),
+        yield* db.select({ session: LegacyBlobRefTable.session_id }).from(LegacyBlobRefTable).all().pipe(Effect.orDie),
       ).toEqual(expect.arrayContaining([{ session: sessionID }, { session: childID }]))
 
       yield* bus.publish(SessionEvent.Deleted, { sessionID })
       expect(
-        yield* db.select({ session: BlobRefTable.session_id }).from(BlobRefTable).all().pipe(Effect.orDie),
+        yield* db.select({ session: LegacyBlobRefTable.session_id }).from(LegacyBlobRefTable).all().pipe(Effect.orDie),
       ).toEqual([{ session: childID }])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
 
       yield* bus.publish(SessionEvent.Deleted, { sessionID: childID })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
 
@@ -2013,12 +2068,12 @@ describe("SessionProjector", () => {
 
       yield* bus.publish(SessionEvent.Deleted, { sessionID })
       expect(
-        yield* db.select({ session: BlobRefTable.session_id }).from(BlobRefTable).all().pipe(Effect.orDie),
+        yield* db.select({ session: LegacyBlobRefTable.session_id }).from(LegacyBlobRefTable).all().pipe(Effect.orDie),
       ).toEqual([{ session: childID }])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
 
       yield* bus.publish(SessionEvent.Deleted, { sessionID: childID })
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
 
@@ -2043,12 +2098,12 @@ describe("SessionProjector", () => {
         content: [{ type: "file", uri: `data:image/png;base64,${png.toString("base64")}`, mime: "image/png" }],
         executed: true,
       })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toHaveLength(1)
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
 
       yield* bus.publish(SessionEvent.MessageContentUpdated, { sessionID, messageID: assistantMessageID, content: [] })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
 
@@ -2532,12 +2587,18 @@ describe("SessionProjector", () => {
           .all()
           .pipe(Effect.orDie),
       ).toEqual(parentParts)
-      expect(yield* db.select({ hash: BlobTable.hash }).from(BlobTable).all().pipe(Effect.orDie)).toEqual([{ hash }])
+      expect(yield* db.select({ hash: LegacyBlobTable.hash }).from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([
+        { hash },
+      ])
       expect(
         yield* db
-          .select({ session: BlobRefTable.session_id, message: BlobRefTable.message_id, hash: BlobRefTable.hash })
-          .from(BlobRefTable)
-          .orderBy(asc(BlobRefTable.seq))
+          .select({
+            session: LegacyBlobRefTable.session_id,
+            message: LegacyBlobRefTable.message_id,
+            hash: LegacyBlobRefTable.hash,
+          })
+          .from(LegacyBlobRefTable)
+          .orderBy(asc(LegacyBlobRefTable.seq))
           .all()
           .pipe(Effect.orDie),
       ).toEqual(childRows.map((row) => ({ session: childID, message: row.id, hash })))
@@ -2640,8 +2701,12 @@ describe("SessionProjector", () => {
       expect(JSON.stringify(yield* SessionHistory.withParts(db, childRows))).not.toContain(png.toString("base64"))
       expect(
         yield* db
-          .select({ session: BlobRefTable.session_id, message: BlobRefTable.message_id, hash: BlobRefTable.hash })
-          .from(BlobRefTable)
+          .select({
+            session: LegacyBlobRefTable.session_id,
+            message: LegacyBlobRefTable.message_id,
+            hash: LegacyBlobRefTable.hash,
+          })
+          .from(LegacyBlobRefTable)
           .all()
           .pipe(Effect.orDie),
       ).toEqual([{ session: childID, message: childRows[0]!.id, hash: SessionBlob.hashBytes(png) }])
@@ -2672,12 +2737,12 @@ describe("SessionProjector", () => {
         executed: true,
       })
       expect(yield* db.select().from(SessionPartTable).all().pipe(Effect.orDie)).toHaveLength(1)
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
 
       yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: assistantMessageID })
       expect(yield* db.select().from(SessionPartTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
     }).pipe(Effect.provide(partRows)),
   )
 
@@ -2712,11 +2777,13 @@ describe("SessionProjector", () => {
         { data: { type: "text", text: "rewritten" } },
         { data: { type: "tool", state: { content: [{ type: "file", uri: SessionStored.ref(hash) }] } } },
       ])
-      expect(yield* db.select({ hash: BlobTable.hash }).from(BlobTable).all().pipe(Effect.orDie)).toEqual([{ hash }])
+      expect(yield* db.select({ hash: LegacyBlobTable.hash }).from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([
+        { hash },
+      ])
       expect(
         yield* db
-          .select({ message: BlobRefTable.message_id, hash: BlobRefTable.hash })
-          .from(BlobRefTable)
+          .select({ message: LegacyBlobRefTable.message_id, hash: LegacyBlobRefTable.hash })
+          .from(LegacyBlobRefTable)
           .all()
           .pipe(Effect.orDie),
       ).toEqual([{ message: messageID, hash }])

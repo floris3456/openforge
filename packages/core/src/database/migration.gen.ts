@@ -82,8 +82,14 @@ import m79 from "./migration/20261203211648_session_parent_time_updated.js"
 import m80 from "./migration/20261206024613_codemode_repl.js"
 import m81 from "./migration/20261206082423_codemode_repl_metadata.js"
 import m82 from "./migration/20261209143635_add_env_secret.js"
-import m83 from "./migration/20261220222646_prompt_start_images_cut.js"
-import m84 from "./migration/20261222151804_prompt_start_marks.js"
+import m83 from "./migration/20261209191917_session_media_blobs.js"
+import m84 from "./migration/20261210063519_automation_timeout.js"
+import m85 from "./migration/20261211112203_session_asset.js"
+import m86 from "./migration/20261218030000_session_doorbell.js"
+import m87 from "./migration/20261220221803_clear_env_secret.js"
+import m88 from "./migration/20261220222646_prompt_start_images_cut.js"
+import m89 from "./migration/20261222151804_prompt_start_marks.js"
+import m90 from "./migration/20261224060000_owed_notes_ring.js"
 
 export const migrations = [
   m00,
@@ -171,4 +177,10 @@ export const migrations = [
   m82,
   m83,
   m84,
+  m85,
+  m86,
+  m87,
+  m88,
+  m89,
+  m90,
 ] satisfies DatabaseMigration.Migration[]

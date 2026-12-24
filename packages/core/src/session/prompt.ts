@@ -47,7 +47,6 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
   messageID: SessionMessage.ID
   input: Input
 }) {
-  const fs = yield* FSUtil.Service
   yield* Plugin.awaitActivation
   const hooks = yield* PluginHooks.Service
   const event = yield* hooks.trigger("session", "prompt", {
@@ -62,17 +61,44 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
     metadata: structuredClone(request.input.metadata),
     delivery: request.input.delivery ?? "steer",
   })
-  const input = event.prompt
   // openforge: a chat with optimized images fits them once here instead (ImageBank).
-  const bank = input.files?.length ? yield* imageBank(request.session) : undefined
+  const bank = event.prompt.files?.length ? yield* imageBank(request.session) : undefined
+  const { lines, ...prompt } = yield* materialize(event.prompt, bank && { ...bank, sessionID: request.session.id })
+  const metadata = lines ? { ...event.metadata, imageLines: lines } : event.metadata
+  return {
+    type: "user",
+    payload: SessionInbox.UserPayload.make({
+      ...prompt,
+      pastes: pastes(request.input, prompt.text),
+      metadata: request.input.sender
+        ? {
+            ...metadata,
+            ...SessionSender.mark(request.input.sender),
+            // From the request: a hook may replace the metadata.
+            ...(SessionSender.made(request.input.metadata) || prompt.text !== request.input.text
+              ? SessionSender.MADE
+              : {}),
+          }
+        : metadata,
+    }),
+    delivery: event.delivery,
+  } satisfies SessionInbox.Item
+})
+
+/** What a prompt says, its files and skills read; with a `bank`, its images are fitted and numbered there. */
+export const materialize = Effect.fn("SessionPrompt.materialize")(function* (
+  input: PromptInput.Prompt,
+  bank?: Bank & { readonly sessionID: Session.ID },
+) {
   const materialized = input.files
     ? yield* Effect.forEach(input.files, (file) => materializeAttachment(file, bank !== undefined), { concurrency: 8 })
     : undefined
-  const arrived = bank && materialized ? yield* arriveImages(bank, request.session.id, materialized) : undefined
+  const arrived = bank && materialized ? yield* arriveImages(bank, bank.sessionID, materialized) : undefined
   const files = arrived?.files ?? materialized
   const requested = input.skills
   const selected = yield* Effect.gen(function* () {
     if (!requested?.length) return undefined
+    const fs = yield* FSUtil.Service
     const skillService = yield* Skill.Service
     const prepared = new Map<Skill.ID, Skill.Name>()
     return yield* Effect.forEach(requested, (attachment) =>
@@ -94,28 +120,13 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       }),
     )
   })
-  const metadata = arrived?.lines ? { ...event.metadata, imageLines: arrived.lines } : event.metadata
   return {
-    type: "user",
-    payload: SessionInbox.UserPayload.make({
-      text: input.text,
-      agents: input.agents,
-      files,
-      skills: selected?.length ? selected : undefined,
-      pastes: pastes(request.input, input.text),
-      metadata: request.input.sender
-        ? {
-            ...metadata,
-            ...SessionSender.mark(request.input.sender),
-            // From the request: a hook may replace the metadata.
-            ...(SessionSender.made(request.input.metadata) || input.text !== request.input.text
-              ? SessionSender.MADE
-              : {}),
-          }
-        : metadata,
-    }),
-    delivery: event.delivery,
-  } satisfies SessionInbox.Item
+    text: input.text,
+    agents: input.agents,
+    files,
+    skills: selected?.length ? selected : undefined,
+    lines: arrived?.lines,
+  }
 })
 
 const materializeAttachment = Effect.fn("SessionPrompt.materializeAttachment")(function* (
@@ -202,6 +213,11 @@ const normalizeImageAttachment = Effect.fn("SessionPrompt.normalizeImageAttachme
   return { data: Base64.make(normalized.content), mime: normalized.mime }
 })
 
+interface Bank {
+  readonly db: Database.Interface["db"]
+  readonly model: ImageFit.Model
+}
+
 /** Where a chat with optimized images banks them, and its model's entry. */
 const imageBank = Effect.fnUntraced(function* (session: Session.Info) {
   const config = yield* Effect.serviceOption(Config.Service)
@@ -222,7 +238,7 @@ const imageBank = Effect.fnUntraced(function* (session: Session.Info) {
 
 /** Fits and numbers a prompt's images in order; the lines go in the message's `metadata.imageLines`. */
 const arriveImages = Effect.fnUntraced(function* (
-  bank: { readonly db: Database.Interface["db"]; readonly model: ImageFit.Model },
+  bank: Bank,
   sessionID: Session.ID,
   files: ReadonlyArray<FileAttachment>,
 ) {

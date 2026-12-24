@@ -185,7 +185,6 @@ const graph = (fixture: Fixture, realPermissions = false) =>
       Session.node.replace(
         Layer.mock(Session.Service, {
           revert,
-          get: (sessionID) => Effect.fail(new Session.NotFoundError({ sessionID })),
           synthetic: (input) => Effect.sync(() => void fixture.notes.push(input) as never),
         }),
       ),

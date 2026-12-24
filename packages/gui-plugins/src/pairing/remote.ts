@@ -7,7 +7,7 @@ export function remoteAddress(urls: readonly string[]) {
 }
 
 /**
- * An address the user typed for pairing, read as `opencode pair --url` reads it (`parseServerURL`): no user name,
+ * An address the user typed for pairing, read as `openforge pair --url` reads it (`parseServerURL`): no user name,
  * password, query or fragment, and no trailing slashes. Only HTTPS, as another device reaches it from outside.
  * An empty field returns to remote access; undefined means the address can't be used.
  */

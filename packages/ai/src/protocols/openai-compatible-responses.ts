@@ -1,8 +1,8 @@
 import { Effect } from "effect"
 import { Api } from "../api.js"
-import { internal } from "../api-internal.js"
+import { httpApi, view } from "../api-internal.js"
 import { statelessResponses } from "../providers/open-responses-options.js"
-import { LanguageModel, type LLMRequest } from "../schema/index.js"
+import type { LanguageModel, LLMRequest } from "../schema/index.js"
 import type { CompactOperation } from "../route/client.js"
 import { Protocol } from "../route/protocol.js"
 import type { ToolUpdateEncoding } from "../tool-updates.js"
@@ -13,7 +13,7 @@ import { ProviderShared } from "./shared.js"
 import { StartBinding } from "./start-binding.js"
 import { ResponsesCompaction } from "./utils/responses-compaction.js"
 
-// openforge: the Responses API as an endpoint the config names as compatible serves it (`openaiCompatibleResponses`),
+// openforge: the Responses API as an endpoint the config names as compatible serves it (`openaiCompatible().responses`),
 // CLIProxyPacer's among them: Open Responses, with tool changes where they happened and `/compact`.
 
 // A tool added, changed or removed mid-chat goes as OpenAI's `additional_tools` item where it happened, the tools the
@@ -30,9 +30,9 @@ const turnAdapter = (request: LLMRequest): OpenResponses.ProviderAdapter => ({
   id: "open-responses",
   name: "Open Responses",
   lowerToolChanges: OpenAIResponses.toolChangeLowering(request.tools.length > 0, OpenAIFreeform.tools(request)),
-  // A chat's next request begins with the bytes of its last one, across an update too: a call with a status its earlier
-  // requests lacked costs every running chat its cache, and GPT from 6.2 its reasoning.
-  omitCallStatus: true,
+  // A chat's next request begins with the bytes of its last one, across an update too: a call with a status or an image
+  // with a detail its earlier requests lacked costs every running chat its cache, and GPT from 6.2 its reasoning.
+  plainReplay: true,
 })
 
 const protocol = Protocol.make({
@@ -61,12 +61,14 @@ const placed = { place: true }
 const compactEndpoint = ResponsesCompaction.make(
   identity,
   lowerTools,
+  undefined,
   (request) => OpenResponses.lowerConversation(request, turnAdapter(request)),
   placed,
 )
 const systemPartsEndpoint = ResponsesCompaction.make(
   identity,
   lowerTools,
+  undefined,
   (request) => {
     // As a Messages turn has them: one system block per part with text.
     const parts = request.system.filter((part) => part.text.length > 0)
@@ -97,8 +99,8 @@ const systemPartsEndpoint = ResponsesCompaction.make(
  * tools are the turn's bytes as far as `/compact` takes them, and a warm prompt cache is read. Not on `api`, since few
  * such endpoints have it: {@link compacting} gives it to one whose endpoint does.
  */
-const compact: CompactOperation = (request, executor, options) =>
-  compactEndpoint(ProviderShared.flattenRequest(request), executor, options)
+const compact: CompactOperation = (request, api, executor, options) =>
+  compactEndpoint(ProviderShared.flattenRequest(request), api, executor, options)
 
 /**
  * {@link compact} for a turn that went out in another format, which the endpoint renders back into it (CLIProxyPacer's
@@ -107,15 +109,17 @@ const compact: CompactOperation = (request, executor, options) =>
  * block of each such part (`claude_responses.rs`), so the summary request's system blocks are the turn's, and so is the
  * prefix a cache reads. Their cache hints have no Responses form and stay out.
  */
-const compactSystemParts: CompactOperation = (request, executor, options) =>
-  systemPartsEndpoint(ProviderShared.flattenRequest(request), executor, options)
+const compactSystemParts: CompactOperation = (request, api, executor, options) =>
+  systemPartsEndpoint(ProviderShared.flattenRequest(request), api, executor, options)
 
 /**
  * `model` with a `/compact` that its address takes with its credential: the model itself where it speaks Responses, else
- * the same model behind the same address on Responses, whose requests the endpoint renders back.
+ * the same model behind the same address on Responses, whose requests the endpoint renders back. A model that runs its
+ * requests itself (`Api.make`) has no address, and stays as it is.
  */
-export const compacting = (model: LanguageModel) => {
-  const record = internal(model.api)
+export const compacting = (model: LanguageModel): LanguageModel => {
+  const record = httpApi(model)
+  if (record === undefined) return model
   const host = { baseURL: record.baseURL, query: record.query, auth: record.auth, metadataKey: record.metadataKey }
   const over = (endpoint: CompactOperation) =>
     Api.http({
@@ -126,16 +130,17 @@ export const compacting = (model: LanguageModel) => {
       transport: OpenResponses.httpTransport,
       compact: { endpoint },
     }).with(host)
-  if (record.protocol.id === protocol.id) return LanguageModel.update(model, { api: over(compact), auth: model.auth })
-  return LanguageModel.make({
+  if (record.protocol.id === protocol.id) return { ...model, api: view(over(compact) as Api.Language, model.id) }
+  return {
+    kind: "language",
     id: model.id,
     provider: model.provider,
-    api: over(compactSystemParts),
+    api: view(over(compactSystemParts) as Api.Language, model.id),
     auth: model.auth,
     options: statelessResponses,
     // The endpoint turns them back into the step's own messages, whatever the Responses protocol gives this model.
     capabilities: { tools: { updates: StartBinding.of(model)?.tools ? toolUpdates.kinds : [] } },
-  })
+  }
 }
 
 export * as OpenAICompatibleResponses from "./openai-compatible-responses.js"

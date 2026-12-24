@@ -54,7 +54,7 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
       })
     }
 
-    // Never write a terminal's cached list back.
+    // Use the same file key and lock directory as the Rust TUI. Never write a terminal's cached list back.
     function update<T>(edit: (entries: StashEntry[]) => T) {
       const result = pending.then(() =>
         Flock.withLock(
@@ -96,10 +96,8 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
     })
 
     return {
-      /** Settles once the entries are read and the kept videos none of them name are pruned. */
       loaded,
       list,
-      /** Returns once the entry is written, and the kept videos it no longer names are pruned. */
       async push(entry: Omit<StashEntry, "timestamp">) {
         const stash = structuredClone({
           prompt: persistablePrompt(unwrap(entry.prompt), paths.state, promptServer(client?.url)),

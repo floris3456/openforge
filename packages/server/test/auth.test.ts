@@ -12,24 +12,22 @@ test("accepts only the fixed openforge username, and opencode, which clients bef
   expect(ServerAuth.authorized({ username: "opencode", password: Redacted.make("wrong") }, config)).toBe(false)
 })
 
-test("session tokens do not expire, resist tampering, and are revoked by changing the password", () => {
+test("session tokens expire, resist tampering, and are revoked by changing the password", () => {
   const config = { password: Option.some("secret"), username: ServerAuth.USERNAME }
   const now = Date.now()
   const token = ServerAuth.issueSession(config, now)
   if (!token) throw new Error("Expected a session token")
-  expect(ServerAuth.verifySession(token, config)).toBe(true)
+  const end = (Math.floor(now / 1000) + ServerAuth.SESSION_TTL_SECONDS) * 1000
+  expect(ServerAuth.SESSION_TTL_SECONDS).toBe(30 * 24 * 60 * 60)
+  expect(ServerAuth.sessionEnd(token, config, now)).toBe(end)
+  expect(ServerAuth.verifySession(token, config, now)).toBe(true)
+  expect(ServerAuth.verifySession(token, config, end - 1)).toBe(true)
+  expect(ServerAuth.verifySession(token, config, end)).toBe(false)
   expect(ServerAuth.authorized({ username: "opencode", password: Redacted.make(token) }, config)).toBe(true)
-  const past = ServerAuth.issueSession(config, now - (ServerAuth.SESSION_COOKIE_SECONDS + 60) * 1000)
-  if (!past) throw new Error("Expected a past session token")
-  expect(Number(past.split(".")[0]) * 1000).toBeLessThan(now)
-  expect(ServerAuth.verifySession(past, config)).toBe(true)
-  expect(ServerAuth.authorized({ username: "opencode", password: Redacted.make(past) }, config)).toBe(true)
-  expect(ServerAuth.verifySession(past, { ...config, password: Option.some("rotated") })).toBe(false)
-  expect(ServerAuth.verifySession(`${token}x`, config)).toBe(false)
+  expect(ServerAuth.verifySession(`${token}x`, config, now)).toBe(false)
   const parts = token.split(".")
-  expect(Number(parts[0])).toBe(Math.floor(now / 1000) + ServerAuth.SESSION_COOKIE_SECONDS)
-  expect(ServerAuth.verifySession(`${Number(parts[0]) + 1}.${parts[1]}`, config)).toBe(false)
-  expect(ServerAuth.verifySession(token, { ...config, password: Option.some("rotated") })).toBe(false)
+  expect(ServerAuth.verifySession(`${Number(parts[0]) + 1}.${parts[1]}`, config, now)).toBe(false)
+  expect(ServerAuth.verifySession(token, { ...config, password: Option.some("rotated") }, now)).toBe(false)
   expect(ServerAuth.issueSession({ ...config, password: Option.none() })).toBeUndefined()
 })
 
@@ -53,6 +51,15 @@ test("file tickets are scoped to one path, expire, resist tampering, and never p
   const session = ServerAuth.issueSession(config, now)
   if (!session) throw new Error("Expected a session token")
   expect(ServerAuth.verifyFileTicket(session, path, config, now)).toBe(false)
+  // A paired device's ticket ends with its session, however much of the hour is left.
+  const capped = ServerAuth.issueFileTicket(config, path, now, now + 5_000)
+  if (!capped) throw new Error("Expected a file ticket")
+  expect(capped.expires).toBeLessThanOrEqual(now + 5_000)
+  expect(ServerAuth.verifyFileTicket(capped.ticket, path, config, now)).toBe(true)
+  expect(ServerAuth.verifyFileTicket(capped.ticket, path, config, now + 5_000)).toBe(false)
+  expect(ServerAuth.issueFileTicket(config, path, now, ServerAuth.sessionEnd(session, config, now))?.expires).toBe(
+    issued.expires,
+  )
   expect(ServerAuth.issueFileTicket({ ...config, password: Option.none() }, path)).toBeUndefined()
 })
 

@@ -32,7 +32,7 @@ const it = testEffect(PluginTestLayer)
 const decodeConfig = Schema.decodeUnknownSync(Info)
 const providerID = Provider.ID.make("cliproxypacer")
 const MESSAGES = "@opencode/ai/providers/anthropic-compatible"
-const RESPONSES = "@opencode/ai/providers/openai-compatible-responses"
+const RESPONSES = "@opencode/ai/providers/openai-compatible/responses"
 const IMAGES = "@opencode/ai/providers/openai-compatible/images"
 const usd = Money.USDPerMillionTokens.make
 const rates = (input: number, output: number, read: number, write: number, write1h?: number) => ({
@@ -765,7 +765,7 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
           "claude-test-1",
           failing(Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" })),
         )
-        expect(failure.reason).toMatchObject({ _tag: "Transport", operation: "request", code: "ECONNREFUSED" })
+        expect(failure.reason).toMatchObject({ _tag: "Network", operation: "request", code: "ECONNREFUSED" })
         const { decisions, times } = yield* decided(model, Array(400).fill(failure), { wait: true })
         expect(decisions.at(-1)).toEqual({ retry: false })
         expect(times.at(-2)).toBeLessThan(MINUTES_30)
@@ -817,7 +817,7 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
           expect(decisions.at(-1)).toEqual({ retry: false })
         }
         const timeout = yield* failed("claude-test-1", failing(new Cause.TimeoutError("timed out")))
-        expect(timeout.failure.reason).toMatchObject({ _tag: "Transport", code: "Timeout" })
+        expect(timeout.failure.reason).toMatchObject({ _tag: "Timeout" })
         expect(
           (yield* decided(timeout.model, Array(20).fill(timeout.failure), { wait: true })).decisions.map(
             (decision) => decision.retry,
@@ -901,7 +901,7 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
         ["gpt-test-1", sse(...responsesStart)],
       ] as const) {
         const { failure, decisions } = yield* answered(id, reply)
-        expect(failure.reason._tag).toBe("InvalidProviderOutput")
+        expect(failure.reason).toMatchObject({ _tag: "Provider", problem: "incomplete-stream" })
         expect(decisions).toMatchObject([{ retry: true, attempt: 2 }])
       }
     }),

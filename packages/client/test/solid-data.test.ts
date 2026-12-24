@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { getEventListeners } from "node:events"
 import { createRoot, createSignal } from "solid-js"
+import { unwrap } from "solid-js/store"
 import { createData, type CreateDataInput } from "../src/solid"
 import {
   OpenCode,
@@ -1943,10 +1944,12 @@ test("a committed revert removes the messages from its boundary, not from an aut
   }
 })
 
-test("a committed revert at an automation message reads the inbox again for prompts queued after it", async () => {
+test("a committed revert at a synthetic automation message reads the inbox again for prompts queued after it", async () => {
   const automation: SessionMessageInfo = {
     id: "msg_aut_1_1",
-    type: "user",
+    type: "synthetic",
+    description: 'Automation "Build"',
+    metadata: { source: "automation" },
     text: "Automation prompt",
     time: { created: 2 },
   }
@@ -2585,6 +2588,356 @@ function activityFixture(read: () => Response | Promise<Response>, sessions: Ses
     dispose,
   }))
 }
+
+function stream() {
+  const setup = transcript(notes(1, 1))
+  const sessionID = "ses_refresh"
+  setup.data.session.remember(session(0))
+  const assistantMessageID = "msg_assistant"
+  let seq = 0
+  const send = (type: OpenCodeEvent["type"], data: object) => {
+    const event = {
+      id: `evt_${++seq}`,
+      created: seq,
+      type,
+      location: { directory: "/project" },
+      ...(!type.endsWith(".delta") && {
+        durable: {
+          aggregateID: sessionID,
+          seq,
+          version: type === "session.tool.success" || type === "session.tool.failed" ? 2 : 1,
+        },
+      }),
+      data:
+        type.startsWith("session.execution.") || type.startsWith("session.inbox.")
+          ? { sessionID, ...data }
+          : { sessionID, assistantMessageID, ...data },
+    } as OpenCodeEvent
+    setup.emit(event)
+    return event
+  }
+  const model = { providerID: "demo", id: "model" }
+  return {
+    ...setup,
+    [Symbol.dispose]: setup.dispose,
+    send,
+    async hold(path = "message?") {
+      const requested = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      setup.server.hold = (request) => {
+        if (!request.startsWith(path)) return
+        requested.resolve()
+        return release.promise
+      }
+      const message = setup.data.session.message
+      // openforge: a page says the newest event it holds, and a client applies only what came after it.
+      setup.server.seq = seq
+      message.invalidate(sessionID)
+      const reading = message.sync(sessionID)
+      await requested.promise
+      return () => {
+        release.resolve()
+        return reading
+      }
+    },
+    start: (started = 1) => send("session.step.started", { started, agent: "build", model }),
+    end: () => send("session.step.ended", { finish: "stop", rawFinish: "end", cost: 0, tokens: session(0).tokens }),
+    assistant: () => {
+      const row = setup.data.session.message.get(sessionID, assistantMessageID)
+      if (row?.type !== "assistant") throw new Error("Missing assistant message")
+      return unwrap(row)
+    },
+  }
+}
+
+test.each(["text", "reasoning"] as const)(
+  "a read brings a missed %s start, and its end after the read",
+  async (kind) => {
+    using setup = stream()
+    setup.start()
+    setup.server.messages.push({ ...structuredClone(setup.assistant()), content: [{ type: kind, text: "" }] })
+    const release = await setup.hold()
+    setup.send(`session.${kind}.ended`, { ordinal: 0, text: "Full answer" })
+    setup.end()
+    setup.send("session.execution.succeeded", {})
+    await release()
+    expect(setup.assistant()).toMatchObject({ content: [{ text: "Full answer" }], finish: "stop" })
+    expect(setup.server.requests).toHaveLength(1)
+  },
+)
+
+test.each(["text", "reasoning"] as const)(
+  "a read brings a missed %s block before the one that follows",
+  async (kind) => {
+    using setup = stream()
+    setup.start()
+    const first = { type: kind, text: "First", ...(kind === "reasoning" && { time: { created: 1, completed: 2 } }) }
+    setup.server.messages.push({ ...structuredClone(setup.assistant()), content: [first] } as SessionMessageInfo)
+    const release = await setup.hold()
+    setup.send(`session.${kind}.started`, { ordinal: 1 })
+    setup.send(`session.${kind}.delta`, { ordinal: 1, delta: "Second" })
+    setup.send(`session.${kind}.ended`, { ordinal: 1, text: "Second" })
+    await release()
+    expect(setup.assistant().content).toMatchObject([first, { type: kind, text: "Second" }])
+  },
+)
+
+test("a read keeps a text apart from the missed start of the next", async () => {
+  using setup = stream()
+  setup.start()
+  setup.send("session.text.started", { ordinal: 0 })
+  setup.send("session.text.ended", { ordinal: 0, text: "First" })
+  const row = structuredClone(setup.assistant())
+  row.content.push({ type: "text", text: "" })
+  setup.server.messages.push(row)
+  const release = await setup.hold()
+  setup.send("session.text.delta", { ordinal: 1, delta: "Partial" })
+  setup.send("session.text.ended", { ordinal: 1, text: "Second" })
+  await release()
+  expect(setup.assistant().content).toEqual([
+    { type: "text", text: "First" },
+    { type: "text", text: "Second" },
+  ])
+})
+
+test.each(["start", "call"])("a read brings a tool's missed %s, and its result after the read", async (missed) => {
+  using setup = stream()
+  setup.start()
+  if (missed === "call") setup.send("session.tool.input.started", { id: "one", name: "read" })
+  const row = structuredClone(setup.assistant())
+  const tool = { type: "tool" as const, id: "one", name: "read", time: { created: 2, ran: 3 } }
+  setup.server.messages.push({ ...row, content: [{ ...tool, state: { status: "running", input: {}, metadata: {} } }] })
+  const release = await setup.hold()
+  const content = [{ type: "text" as const, text: "Result" }]
+  setup.send("session.tool.success", { id: "one", executed: true, content })
+  setup.end()
+  if (missed === "start") setup.send("session.execution.succeeded", {})
+  await release()
+  expect(setup.assistant().content).toMatchObject([{ id: "one", state: { status: "completed", content } }])
+  expect(setup.server.requests).toHaveLength(1)
+})
+
+test("reconnect preserves a missed text ending when the next block streams during the read", async () => {
+  using setup = stream()
+  setup.start()
+  setup.send("session.text.started", { ordinal: 0 })
+  setup.send("session.text.delta", { ordinal: 0, delta: "Draft reply" })
+  setup.server.messages.push({ ...structuredClone(setup.assistant()), content: [{ type: "text", text: "Final" }] })
+  const release = await setup.hold()
+  setup.send("session.text.started", { ordinal: 1 })
+  setup.send("session.text.ended", { ordinal: 1, text: "More" })
+  setup.end()
+  setup.send("session.execution.succeeded", {})
+  await release()
+  expect(setup.assistant().content).toEqual([
+    { type: "text", text: "Final" },
+    { type: "text", text: "More" },
+  ])
+  expect(setup.server.requests).toHaveLength(1)
+})
+
+test("a read keeps what was written of a block while another one ends", async () => {
+  using setup = stream()
+  setup.start()
+  setup.send("session.tool.input.started", { id: "one", name: "read" })
+  setup.send("session.tool.called", { id: "one", input: {}, executed: false })
+  setup.send("session.text.started", { ordinal: 0 })
+  setup.server.messages.push(structuredClone(setup.assistant()))
+  setup.send("session.text.delta", { ordinal: 0, delta: "Hel" })
+  const release = await setup.hold()
+  setup.send("session.tool.success", { id: "one", executed: true, content: [{ type: "text", text: "Done" }] })
+  await release()
+  setup.send("session.text.delta", { ordinal: 0, delta: "lo" })
+  expect(setup.assistant().content[1]).toEqual({ type: "text", text: "Hello" })
+  setup.send("session.text.ended", { ordinal: 0, text: "Hello!" })
+  expect(setup.assistant().content[1]).toEqual({ type: "text", text: "Hello!" })
+})
+
+test("a read brings a retry's missed start, and its answer after the read", async () => {
+  using setup = stream()
+  setup.start()
+  setup.send("session.retry.scheduled", { attempt: 2, at: 3, error: { type: "aborted", message: "Cancelled" } })
+  const row = { ...setup.assistant(), retry: undefined, time: { created: 3 }, content: [] }
+  setup.server.messages.push(row)
+  const release = await setup.hold()
+  setup.send("session.step.first-token", {})
+  setup.send("session.text.started", { ordinal: 0 })
+  setup.send("session.text.ended", { ordinal: 0, text: "Full answer" })
+  setup.end()
+  setup.send("session.execution.succeeded", {})
+  await release()
+  expect(setup.assistant()).toMatchObject({
+    time: { created: 3, firstToken: 3, completed: 6 },
+    finish: "stop",
+    content: [{ text: "Full answer" }],
+  })
+  expect(setup.ids()).toEqual(["msg_001", "msg_assistant", "msg_7"])
+  expect(setup.server.requests).toHaveLength(1)
+})
+
+test("a same-ID retry that finishes during a read survives until a later refresh", async () => {
+  using setup = stream()
+  setup.start()
+  setup.send("session.retry.scheduled", { attempt: 2, at: 3, error: { type: "aborted", message: "Cancelled" } })
+  setup.server.messages.push(structuredClone(setup.assistant()))
+  const release = await setup.hold()
+  setup.start(3)
+  setup.send("session.text.started", { ordinal: 0 })
+  setup.send("session.text.ended", { ordinal: 0, text: "Done" })
+  setup.end()
+  setup.send("session.execution.succeeded", {})
+  await release()
+  expect(setup.ids()).toEqual(["msg_001", "msg_assistant", "msg_7"])
+  expect(setup.assistant().retry).toBeUndefined()
+  expect(setup.assistant()).toMatchObject({
+    time: { created: 3, completed: 6 },
+    finish: "stop",
+    content: [{ text: "Done" }],
+  })
+  const message = setup.data.session.message
+  message.invalidate("ses_refresh")
+  await message.sync("ses_refresh")
+  expect(setup.assistant().retry?.attempt).toBe(2)
+  expect(setup.assistant().content).toEqual([])
+})
+
+test("a delayed read cannot restore a retry cleared after a failed step", async () => {
+  using setup = stream()
+  setup.start()
+  const error = { type: "provider.transport", message: "Disconnected" }
+  setup.send("session.step.failed", { error })
+  setup.send("session.retry.scheduled", { attempt: 2, at: 4, error })
+  setup.server.messages.push(structuredClone(setup.assistant()))
+  const release = await setup.hold()
+  setup.send("session.execution.interrupted", { reason: "user" })
+  await release()
+  expect(setup.assistant().retry).toBeUndefined()
+})
+
+test.each(["new", "existing", "kept"])("a delayed read merges tool settlements (%s assistant)", async (row) => {
+  using setup = stream()
+  const start = () => {
+    setup.start()
+    for (const id of ["server", "local"]) {
+      setup.send("session.tool.input.started", { id, name: "read" })
+      setup.send("session.tool.called", { id, input: {}, executed: false })
+    }
+    const snapshot = structuredClone(setup.assistant())
+    setup.server.messages.push(snapshot)
+    return snapshot
+  }
+  const before = row === "new" ? undefined : start()
+  if (row === "kept") {
+    setup.server.messages.push(...notes(2, 21))
+    const message = setup.data.session.message
+    await message.sync("ses_refresh")
+    await message.loadMore("ses_refresh", { all: true })
+  }
+  const release = await setup.hold(row === "kept" ? "message/msg_assistant" : "message?")
+  const snapshot = before ?? start()
+  const tool = snapshot.content[0]
+  if (tool.type !== "tool") throw new Error("Missing tool")
+  const file = { type: "file" as const, uri: "data:image/png;base64,YQ==", mime: "image/png" }
+  tool.state = { status: "completed", input: {}, content: [file] }
+  tool.time.completed = 6
+  const content = [{ type: "text", text: "Local" }]
+  setup.send("session.tool.success", { id: "local", executed: true, content })
+  await release()
+  expect(setup.assistant().content).toMatchObject([
+    { id: "server", state: { status: "completed", content: [file] } },
+    { id: "local", state: { status: "completed", content } },
+  ])
+  expect(setup.ids()).toEqual(setup.server.messages.map((item) => item.id))
+})
+
+test.each(["final", "done"])("an open snapshot cannot undo authoritative text %s", async (text) => {
+  using setup = stream()
+  setup.start()
+  setup.send("session.text.started", { ordinal: 0 })
+  // A page holds an empty text until it is whole.
+  setup.server.messages.push(structuredClone(setup.assistant()))
+  setup.send("session.text.delta", { ordinal: 0, delta: "draft" })
+  const release = await setup.hold()
+  setup.send("session.text.ended", { ordinal: 0, text })
+  if (text === "done") setup.end()
+  await release()
+  expect(setup.assistant().content).toEqual([{ type: "text", text }])
+})
+
+test("delivery, answer and idle boundary survive an earlier transcript read in order", async () => {
+  using setup = stream()
+  const release = await setup.hold()
+  setup.send("session.inbox.enqueued", {
+    inboxID: "msg_prompt",
+    item: { type: "user", delivery: "steer", payload: { text: "Continue" } },
+  })
+  setup.send("session.inbox.delivered", { inboxID: "msg_prompt" })
+  setup.start(3)
+  setup.send("session.text.started", { ordinal: 0 })
+  setup.send("session.text.ended", { ordinal: 0, text: "Done" })
+  setup.end()
+  setup.send("session.execution.succeeded", {})
+  await release()
+  expect(unwrap(setup.data.session.message.list("ses_refresh"))).toMatchObject([
+    { id: "msg_001" },
+    { id: "msg_prompt", type: "user", text: "Continue", time: { created: 2 } },
+    { type: "assistant", content: [{ text: "Done" }], finish: "stop" },
+    { type: "idle", outcome: "succeeded" },
+  ])
+})
+
+test("joining mid-step shows the answer that settled before the first page loaded", async () => {
+  using setup = stream()
+  setup.server.messages.push({
+    id: "msg_assistant",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "demo", id: "model" },
+    time: { created: 1 },
+    content: [],
+  })
+  const release = await setup.hold()
+  setup.send("session.text.started", { ordinal: 0 })
+  setup.send("session.text.ended", { ordinal: 0, text: "Done" })
+  setup.end()
+  setup.send("session.execution.succeeded", {})
+  await release()
+  expect(setup.assistant()).toMatchObject({ content: [{ text: "Done" }], finish: "stop", time: { completed: 3 } })
+  expect(setup.ids()).toEqual(["msg_001", "msg_assistant", "msg_4"])
+  expect(setup.server.requests).toHaveLength(1)
+})
+
+test("a delayed read keeps the text written meanwhile", async () => {
+  using setup = stream()
+  const release = await setup.hold()
+  setup.start()
+  setup.send("session.text.started", { ordinal: 0 })
+  setup.send("session.text.delta", { ordinal: 0, delta: "Hello" })
+  await release()
+  setup.send("session.text.delta", { ordinal: 0, delta: "!" })
+  expect(setup.assistant().content).toEqual([{ type: "text", text: "Hello!" }])
+})
+
+test("a delayed transcript keeps a step that began meanwhile, until a later one lacks it", async () => {
+  using setup = stream()
+  const message = setup.data.session.message
+  const release = await setup.hold()
+  setup.send("session.execution.started", {})
+  setup.start()
+  setup.send("session.text.started", { ordinal: 0 })
+  await release()
+  setup.send("session.text.delta", { ordinal: 0, delta: "Hi" })
+  expect(setup.ids()).toEqual(["msg_001", "msg_assistant"])
+  expect(setup.assistant()).toMatchObject({ content: [{ text: "Hi" }] })
+  setup.send("session.text.ended", { ordinal: 0, text: "Hi!" })
+  setup.end()
+  setup.send("session.execution.succeeded", {})
+  expect(setup.assistant()).toMatchObject({ finish: "stop", content: [{ text: "Hi!" }] })
+  await (
+    await setup.hold()
+  )()
+  expect(setup.ids()).toEqual(["msg_001"])
+})
 
 function notes(first: number, last: number): SessionMessageInfo[] {
   return Array.from({ length: last - first + 1 }, (_, index) => ({

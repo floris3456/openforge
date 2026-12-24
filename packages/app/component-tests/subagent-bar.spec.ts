@@ -1,6 +1,6 @@
 import { expect, test } from "../../lab/playwright/test"
 
-test("a subagent session shows its model where the composer would be", async ({ mount, page }) => {
+test("a subagent session shows its model above the composer that writes to it", async ({ mount, page }) => {
   await mount("app-current-session-surface--child-session")
 
   const bar = page.locator('[data-component="subagent-bar"]')
@@ -8,7 +8,7 @@ test("a subagent session shows its model where the composer would be", async ({ 
   const model = bar.locator('[data-slot="subagent-model"]')
   await expect(model).toHaveText("Anthropic / Claude Opus 5.5 high")
   await expect(model.getByText("high", { exact: true })).toHaveCSS("opacity", "0.66")
-  await expect(page.locator('[data-component="composer"]')).toHaveCount(0)
+  await expect(page.locator('[data-component="composer"]')).toHaveCount(1)
 
   // A status line, not a second composer card.
   await expect(bar).toHaveCSS("border-top-left-radius", "0px")

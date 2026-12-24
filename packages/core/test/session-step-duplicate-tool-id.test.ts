@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { ai, AI, LanguageModel } from "@opencode/ai/effect"
+import { ai, AI } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -7,7 +7,6 @@ import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { EventTable } from "@opencode/core/event/sql"
-import { Location } from "@opencode/core/location"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -24,8 +23,8 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { eq } from "drizzle-orm"
-import { tempLocationLayer } from "./fixture/location"
 import { testEffect } from "./lib/effect"
+import { languageModel } from "../../ai/test/lib/model"
 
 const chunk = (delta: object, finish: string | null = null) => ({
   id: "chatcmpl-test",
@@ -56,7 +55,6 @@ const layers = (body: string) => {
   return Layer.mergeAll(
     AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SessionProjector.node, ToolOutput.node]), [
       Bus.node.replace(Bus.configured({ persist: true })),
-      Location.node.replace(tempLocationLayer),
     ]),
     AI.layer.pipe(Layer.provide(http)),
     SessionContinuity.noopLayer,
@@ -64,7 +62,7 @@ const layers = (body: string) => {
 }
 
 const model = SessionRunnerModel.resolved(
-  LanguageModel.make({
+  languageModel({
     id: "test-model",
     provider: "test",
     api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),

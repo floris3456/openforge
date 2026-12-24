@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import { ai } from "@opencode/ai/effect"
 import { baseURLOf } from "@opencode/ai/openforge"
-import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerRoute } from "@opencode/core/pacer/route"
 import { Effect, Stream } from "effect"
@@ -24,7 +24,7 @@ const endpoints = (addresses: ReadonlyArray<PacerEndpoint.Address>, now: PacerEn
 
 const request = (baseURL: string, provider = "cliproxypacer") =>
   ai.request({
-    model: openaiCompatibleResponses({ apiKey: key, baseURL, provider }).model("gpt-route-1"),
+    model: openaiCompatible({ apiKey: key, baseURL, provider }).model("gpt-route-1", { api: "responses" }),
     prompt: "Hello",
   })
 

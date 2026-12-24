@@ -14,7 +14,7 @@ import { here } from "../../util/here"
 const handler = Effect.fn("cli.stats")(function* (input: Runtime.Input<typeof Commands.commands.stats>) {
   const days = Option.getOrUndefined(input.days)
   const year = Option.getOrUndefined(input.year)
-  const project = Option.getOrUndefined(input.project)
+  const project = Option.getOrUndefined(input.project) || undefined
   if ([days !== undefined, year !== undefined, input.all].filter(Boolean).length > 1)
     yield* Effect.fail(new Error("--days, --year, and --all cannot be combined"))
 

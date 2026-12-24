@@ -53,7 +53,7 @@ describe("SkillPlugin.Plugin", () => {
           id: "opencode",
           name: "OpenCode",
           path: "skill://opencode/SKILL.md",
-          description: expect.stringContaining("any question about OpenCode itself"),
+          description: expect.stringContaining("any question about openforge or OpenCode"),
         }),
       )
       expect(skills).toContainEqual(
@@ -61,7 +61,7 @@ describe("SkillPlugin.Plugin", () => {
           id: "report",
           name: "Report",
           path: "skill://report/SKILL.md",
-          description: expect.stringContaining("opencode issue"),
+          description: expect.stringContaining("openforge (OpenCode) issue"),
         }),
       )
       expect(report?.content).toContain("- openforge version: 1.2.3")

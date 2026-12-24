@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { createRoot } from "solid-js"
+import { unwrap } from "solid-js/store"
 import { createData, type CreateDataInput } from "../src/solid"
 import { OpenCode, type OpenCodeEvent, type SessionInboxCompaction, type SessionInboxInfo } from "../src/promise"
 import { until } from "./fixture/turn"
@@ -109,6 +110,7 @@ test.each(["started", "cancelled", "failed"])(
           sessionID,
           reason: "manual",
           model,
+          credentialID: "cred_demo",
           native,
           text: "Summary",
           cost: 0.01,
@@ -122,6 +124,7 @@ test.each(["started", "cancelled", "failed"])(
           status: "completed",
           summary: "Summary",
           model,
+          credentialID: "cred_demo",
           native,
           cost: 0.01,
           tokens,

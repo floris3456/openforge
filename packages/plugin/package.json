@@ -1,16 +1,15 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@opencode/plugin",
-  "version": "2.5.1",
+  "version": "2.6.7",
   "type": "module",
   "license": "MIT",
   "scripts": {
     "test": "bun test --only-failures",
     "typecheck": "bun check --no-script",
     "typecheck:tsc": "tsc --noEmit",
-    "build": "tsc -p tsconfig.build.json",
-    "pack": "bun run script/pack.ts",
-    "generate": "bun script/icon-name.ts"
+    "build": "bun run script/sync-gui-types.ts && tsc -p tsconfig.build.json",
+    "pack": "bun run script/pack.ts"
   },
   "exports": {
     ".": "./src/promise/index.ts",
@@ -18,6 +17,10 @@
     "./host": "./src/host.ts",
     "./runtime": "./src/runtime.ts",
     "./tui": "./src/tui/index.ts",
+    "./gui-experimental/tsconfig.json": "./gui-experimental/tsconfig.json",
+    "./gui-experimental/plugin.schema.json": "./gui-experimental/plugin.schema.json",
+    "./gui-experimental/opencode.d.ts": "./gui-experimental/opencode.d.ts",
+    "./gui-experimental/types/*": "./gui-experimental/types/*",
     "./gui": "./src/gui/index.ts",
     "./gui/main": "./src/gui/main.ts",
     "./gui/host": "./src/gui/host.ts",
@@ -38,7 +41,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "gui-experimental"
   ],
   "dependencies": {
     "@ai-sdk/provider": "3.0.19",
@@ -53,8 +57,8 @@
     "@opencode/theme": "workspace:*",
     "@opentui/core": ">=0.8.0",
     "@opentui/solid": ">=0.8.0",
-    "electron": "*",
     "solid-js": ">=1.9.0",
+    "electron": "*",
     "vite": ">=6",
     "vite-plugin-solid": ">=2.11"
   },
@@ -68,10 +72,10 @@
     "@opentui/solid": {
       "optional": true
     },
-    "electron": {
+    "solid-js": {
       "optional": true
     },
-    "solid-js": {
+    "electron": {
       "optional": true
     },
     "vite": {
@@ -88,12 +92,12 @@
     "@tsconfig/bun": "catalog:",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
-    "electron": "44.9.1",
     "solid-js": "catalog:",
     "typescript": "catalog:",
+    "@typescript/native": "catalog:",
+    "electron": "44.9.1",
     "vite": "catalog:",
-    "vite-plugin-solid": "catalog:",
-    "@typescript/native": "catalog:"
+    "vite-plugin-solid": "catalog:"
   },
   "repository": {
     "type": "git",

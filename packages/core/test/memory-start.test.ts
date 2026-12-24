@@ -1,7 +1,6 @@
 import { afterAll, describe, expect } from "bun:test"
 import { StreamEvent, type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
-import { LanguageModel } from "@opencode/ai/effect"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -74,6 +73,7 @@ import {
   type Received,
 } from "./memory/fixture"
 import { startFakeEmbedding } from "./pacer/memory-embedding"
+import { languageModel } from "../../ai/test/lib/model"
 
 // The start block through the real runner: what each model request holds, over the small memory server. One server
 // for the file; each test works in a project of its own.
@@ -110,7 +110,7 @@ class LLMRequests extends Context.Service<LLMRequests, LLMRequest[]>()("test/Mem
 const testLLM = Layer.unwrap(
   Effect.sync(() => {
     const requests: LLMRequest[] = []
-    return TestLLM.testLayer({
+    return TestLLM.layer({
       fallback: [],
       transformRequest: (request) => {
         requests.push(request)
@@ -120,7 +120,7 @@ const testLLM = Layer.unwrap(
   }),
 )
 
-const model = LanguageModel.make({
+const model = languageModel({
   id: "fake-model",
   provider: "fake",
   api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -228,6 +228,7 @@ const execution = Layer.effect(
       isActive: coordinator.isActive,
       resume: coordinator.run,
       wake: coordinator.wake,
+      poke: coordinator.poke,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
     })

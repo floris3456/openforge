@@ -19,6 +19,7 @@ import {
 } from "@opentui/core"
 import { isFallbackTitle } from "@opencode/util/session-title-fallback"
 import { Product } from "@opencode/schema/product"
+import { createSignal } from "solid-js"
 import { setTerminalTitle } from "../util/renderer"
 import { monoSnapshot } from "./mono"
 import { entrySplash, exitSplash } from "./splash"
@@ -180,7 +181,9 @@ export async function createRuntimeLifecycle(input: LifecycleInput): Promise<Lif
     clearOnShutdown: false,
   })
   if (mono) renderer.on(CliRenderEvents.EXTERNAL_OUTPUT, monoSnapshot)
+  const [session, setSession] = createSignal({ id: input.sessionID, title: input.sessionTitle })
   const setTitle = (title?: string) => {
+    setSession({ id: input.getSessionID?.() ?? input.sessionID, title })
     if (input.host.platform !== "linux") return
     if (!title || isFallbackTitle(title)) return setTerminalTitle(renderer, Product.name)
     setTerminalTitle(renderer, `${Product.short} | ${title.length > 40 ? title.slice(0, 37) + "…" : title}`)
@@ -218,6 +221,7 @@ export async function createRuntimeLifecycle(input: LifecycleInput): Promise<Lif
   let detachSigintListener: (() => void) | undefined
 
   const footer = new RunFooter(renderer, {
+    session,
     directory: input.getDirectory,
     findFiles: input.findFiles,
     readFile: input.readFile,

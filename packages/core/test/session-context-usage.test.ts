@@ -16,8 +16,8 @@ import { routeSystemUpdate } from "@opencode/core/session/context-usage-classify
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionSchema } from "@opencode/core/session/schema"
 import {
-  BlobRefTable,
-  BlobTable,
+  LegacyBlobRefTable,
+  LegacyBlobTable,
   InstructionBlobTable,
   InstructionStateTable,
   SessionMessageTable,
@@ -89,13 +89,13 @@ const seedBlob = (
     const raw = Buffer.from(`blob-${mime}-${bytes}-${seq}`)
     const hash = SessionBlob.hashBytes(raw)
     yield* db
-      .insert(BlobTable)
+      .insert(LegacyBlobTable)
       .values({ hash, mime, bytes, width: dims?.width ?? null, height: dims?.height ?? null, data: raw })
       .onConflictDoNothing()
       .run()
       .pipe(Effect.orDie)
     yield* db
-      .insert(BlobRefTable)
+      .insert(LegacyBlobRefTable)
       .values({ session_id: sessionID, message_id: messageID, hash, seq })
       .onConflictDoNothing()
       .run()

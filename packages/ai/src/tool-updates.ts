@@ -1,4 +1,4 @@
-import { internal } from "./api-internal.js"
+import { httpApi } from "./api-internal.js"
 // A request's top-level `tools` is shorthand for a leading `Message.tools({ add: tools })`: tool state is one
 // ordered list of declarations, that leading one and then each marker in message order. Folding the whole list
 // gives the tools a route without in-place changes sends. A protocol that can send some changes in place keeps
@@ -35,7 +35,7 @@ export const addsTools = (request: LLMRequest) =>
 
 /** The changes this route sends in place: the model's `tools.updates` that the protocol's encoding covers. */
 export const toolUpdateKinds = (request: Pick<LLMRequest, "model">) => {
-  const encoding = internal(request.model.api).protocol.toolUpdates
+  const encoding = httpApi(request.model)?.protocol.toolUpdates
   const updates = request.model.capabilities?.tools?.updates ?? encoding?.defaults?.(request.model) ?? []
   return updates.filter((kind) => encoding?.kinds.includes(kind))
 }
@@ -69,7 +69,7 @@ const plan = (request: LLMRequest, supported: ReadonlyArray<ToolUpdate>): LLMReq
     message.role === "system" && message.tools !== undefined ? [{ index, ...message.tools }] : [],
   )
   if (changes.length === 0) return request
-  const encoding = internal(request.model.api).protocol.toolUpdates
+  const encoding = httpApi(request.model)?.protocol.toolUpdates
   const declarable = (tool: ToolEntry) => encoding?.declarable?.(tool) ?? true
   const firstTurn = request.messages.findIndex((message) => message.role !== "system")
   const steps = changes.reduce<{
@@ -105,7 +105,7 @@ const plan = (request: LLMRequest, supported: ReadonlyArray<ToolUpdate>): LLMReq
   const kept = new Map(steps.slice(cut + 1).map((step) => [step.index, step.changes]))
   return {
     ...request,
-    tools: cut === -1 ? request.tools : steps[cut]!.tools,
+    tools: steps[cut]?.tools ?? request.tools,
     messages: request.messages.flatMap((message, index) => {
       if (message.role !== "system" || message.tools === undefined) return [message]
       const tools = kept.get(index)

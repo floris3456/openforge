@@ -24,9 +24,9 @@ export const dict = {
   "server.connect.failed":
     "Impossible de se connecter. Vérifiez l'adresse et le mot de passe du serveur, puis réessayez.",
   "server.connect.scan": "Scanner le code QR",
-  "server.connect.scan.description": "Pointez votre appareil photo vers le code QR affiché par opencode pair.",
+  "server.connect.scan.description": "Pointez votre appareil photo vers le code QR affiché par openforge pair.",
   "server.connect.scan.invalid":
-    "Il ne s'agit pas d'un code d'appairage OpenCode. Scannez le code affiché par opencode pair.",
+    "Il ne s'agit pas d'un code d'appairage OpenCode. Scannez le code affiché par openforge pair.",
   "server.connect.camera": "Caméra de couplage",
   "server.connect.camera.starting": "Ouverture de la caméra…",
   "server.connect.mixedContent":
@@ -858,7 +858,7 @@ export const dict = {
   "session.background.moveInline": "Appuyez sur {{keybind}} pour placer la tâche en cours en arrière-plan",
   "session.background.runningCount.many": "{{count}} de tâches en cours d'exécution en arrière-plan",
   "command.session.location.cycle": "Changer l’emplacement de la session",
-  "dialog.provider.anthropic.note": "Accès direct aux modèles Claude avec une clé API",
+  "dialog.provider.anthropic.note": "Accès direct aux modèles Claude",
   "prompt.toast.uploading.percent": "{{percent}} %",
   "prompt.toast.uploading.cancelFile": "Annuler le téléversement de {{filename}}",
   "prompt.toast.uploadFailed.title": "Échec du téléversement",
@@ -940,7 +940,6 @@ export const dict = {
   "dialog.provider.connections.count.one": "{{count}} connexion",
   "dialog.provider.connections.count.many": "{{count}} connexions",
   "dialog.provider.connections.count.other": "{{count}} connexions",
-  "dialog.provider.claudeAgent.note": "Utilisez votre forfait Claude ou une autre connexion Claude Code",
   "dialog.model.unavailable": "{{model}} (indisponible)",
   "dialog.model.chatgptPlan": "Forfait ChatGPT utilisé",
   "dialog.model.chatgptManageUsage": "Gérer l’utilisation",
@@ -1105,11 +1104,11 @@ export const dict = {
   "server.connect.link": "Lien d’appairage",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Collez le lien d’appairage complet fourni par opencode pair, ou depuis Paramètres → Appairage sur l’ordinateur du serveur.",
+    "Collez le lien d’appairage complet fourni par openforge pair, ou depuis Paramètres → Appairage sur l’ordinateur du serveur.",
   "server.connect.password.prompt": "Pas de lien d’appairage ?",
   "server.connect.password.use": "Utiliser un mot de passe",
   "server.connect.password.hint":
-    "Pour l’afficher, exécutez opencode service get password sur l’ordinateur du serveur.",
+    "Pour l’afficher, exécutez openforge service get password sur l’ordinateur du serveur.",
   "server.connect.link.prompt": "Vous avez un lien d’appairage ?",
   "server.connect.link.use": "Utiliser un lien d’appairage",
   "server.connect.pair.link":
@@ -1117,11 +1116,11 @@ export const dict = {
   "server.connect.scan.failed":
     "Ce navigateur n’a pas pu lire le code QR. Saisissez manuellement vos informations de connexion.",
   "server.connect.link.expired":
-    "Ce lien d’appairage a expiré ou a déjà été utilisé. Exécutez opencode pair pour en obtenir un nouveau.",
+    "Ce lien d’appairage a expiré ou a déjà été utilisé. Exécutez openforge pair pour en obtenir un nouveau.",
   "server.connect.link.unreachable":
     "Impossible de joindre {{url}}. Vérifiez que cet appareil peut accéder au serveur, puis réessayez.",
   "server.connect.link.legacy":
-    "Ce code d’appairage provient d’une ancienne version d’OpenCode. Mettez à jour OpenCode sur le serveur, puis exécutez à nouveau opencode pair.",
+    "Ce code d’appairage provient d’une ancienne version d’OpenCode. Mettez à jour OpenCode sur le serveur, puis exécutez à nouveau openforge pair.",
   "server.connect.camera.native":
     "Cette page ne peut pas utiliser la caméra via HTTP. Collez le lien d’appairage ci-dessus.",
   "dialog.server.signedOut":
@@ -1177,6 +1176,30 @@ export const dict = {
   "session.goLimit.reset": "Elle se réinitialise à {{time}}.",
   "session.goLimit.extraUsage": "Activer l’utilisation supplémentaire",
   "session.goLimit.switchFree": "Passer à un modèle gratuit",
+  "session.goLimit.titleWindow": "Limite d’utilisation {{name}} de {{product}} atteinte.",
+  "session.goLimit.window.fiveHour": "sur 5 heures",
+  "session.goLimit.window.weekly": "hebdomadaire",
+  "session.goLimit.window.monthly": "mensuelle",
+  "session.goLimit.ownerOrAdmin": "Un propriétaire ou un administrateur peut activer Use balance.",
+  "session.goAccess.ended": "{{product}} est terminé.",
+  "session.goAccess.unchanged": "Vos sessions et vos paramètres restent inchangés.",
+  "session.goAccess.lapsed": "{{product}} est en attente de renouvellement.",
+  "session.goAccess.lapsedPay": "Il revient dès que le mois suivant est payé.",
+  "session.goAccess.lapsedUpdatePayment": "Il revient une fois le mode de paiement mis à jour.",
+  "session.goAccess.paused": "{{product}} est en pause jusqu’au {{date}}.",
+  "session.goAccess.pausedUndated": "{{product}} est en pause.",
+  "session.goAccess.pausedBody": "Il reprendra alors automatiquement.",
+  "session.goAction.renew": "Renouveler {{product}}",
+  "session.goAction.pay": "Payer le mois suivant",
+  "session.goAction.updatePayment": "Mettre à jour le mode de paiement",
+  "session.goAction.resume": "Reprendre {{product}}",
+  "session.goAction.extraUsage": "Activer Use balance",
+  "session.goAction.upgrade": "Passer à Go Plus",
+  "session.goAction.addBalance": "Ajouter du solde",
+  "session.goBalance.goTitle": "Limite OpenCode Go épuisée.",
+  "session.goBalance.title": "Votre solde est vide.",
+  "session.goBalance.empty": "Votre solde est épuisé.",
+  "session.goBalance.ownerOrAdmin": "Un propriétaire ou un administrateur peut ajouter du solde.",
   "session.queue.first": "Placer en tête de file",
   "session.queue.undo": "Annuler",
   "session.queue.undoShell": "Quittez le mode shell avant d’annuler une invite en attente",

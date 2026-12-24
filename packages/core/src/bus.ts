@@ -9,6 +9,7 @@ import { EventSequenceTable, EventTable } from "./event/sql.js"
 import { EventCommit } from "./event/commit.js"
 import { EventCall } from "./event/store-call.js"
 import { StoredCommit } from "./event/stored-commit.js"
+import { SessionInboxTable, SessionMessageTable } from "./session/sql.js"
 import type { Location } from "@opencode/schema/location"
 import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { SessionKept } from "./session/kept-history.js"
@@ -17,18 +18,48 @@ import { isSqlError } from "effect/sql/SqlError"
 import { Durable } from "@opencode/schema/durable-event-manifest"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
-import type { SessionID } from "@opencode/schema/session-id"
+import { SessionID } from "@opencode/schema/session-id"
 import { AbsolutePath } from "@opencode/schema/schema"
 
 export type Subscriber<D extends Event.Definition = Event.Definition> = (event: Event.Payload<D>) => Effect.Effect<void>
 export type Unsubscribe = Effect.Effect<void>
 
-export const latestSequence = Effect.fnUntraced(function* (db: Database.Interface["db"], aggregateID: string) {
-  const row = yield* db
-    .select({ seq: EventSequenceTable.seq })
+const isSession = Schema.is(SessionID)
+
+const cursor = (db: Database.Interface["db"], aggregateID: string) =>
+  db
+    .select({ seq: EventSequenceTable.seq, ownerID: EventSequenceTable.owner_id })
     .from(EventSequenceTable)
     .where(eq(EventSequenceTable.aggregate_id, aggregateID))
     .get()
+    .pipe(Effect.orDie)
+
+/**
+ * The highest sequence an aggregate's rows hold, -1 without one: a missing or rewound cursor must not reuse a sequence
+ * still occupied by a projection.
+ */
+export const occupied = (aggregateID: string) =>
+  isSession(aggregateID)
+    ? sql<number>`max(
+        coalesce((SELECT max(seq) FROM ${EventTable} WHERE aggregate_id = ${aggregateID}), -1),
+        coalesce((SELECT max(seq) FROM ${SessionMessageTable} WHERE session_id = ${aggregateID}), -1),
+        coalesce((SELECT max(enqueued_seq) FROM ${SessionInboxTable} WHERE session_id = ${aggregateID}), -1)
+      )`
+    : sql<number>`-1`
+
+export const latestSequence = Effect.fnUntraced(function* (db: Database.Interface["db"], aggregateID: string) {
+  if (!isSession(aggregateID)) return (yield* cursor(db, aggregateID))?.seq ?? -1
+
+  // Event retention is optional, so check each indexed tail in the same statement.
+  const row = yield* db
+    .get<{ seq: number }>(
+      sql`
+        SELECT max(
+          coalesce((SELECT seq FROM ${EventSequenceTable} WHERE aggregate_id = ${aggregateID}), -1),
+          ${occupied(aggregateID)}
+        ) AS seq
+      `,
+    )
     .pipe(Effect.orDie)
   return row?.seq ?? -1
 })
@@ -523,13 +554,7 @@ export function configured(options?: Options) {
                     .transaction(
                       () =>
                         Effect.gen(function* () {
-                          const row = yield* db
-                            .select({ seq: EventSequenceTable.seq })
-                            .from(EventSequenceTable)
-                            .where(eq(EventSequenceTable.aggregate_id, aggregateID))
-                            .get()
-                            .pipe(Effect.orDie)
-                          const firstSeq = (row?.seq ?? -1) + 1
+                          const firstSeq = (yield* latestSequence(db, aggregateID)) + 1
                           const finalSeq = firstSeq + payloads.length - 1
                           const queued = payloads.map((item, index) => ({
                             ...item.event,

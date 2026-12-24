@@ -452,9 +452,7 @@ function placeOf(note: typeof WireNote.Type) {
   if (note.line != null)
     return { line: note.line, to: note.to ?? note.line, ...(note.quote ? { quote: note.quote } : {}) }
   if (note.x == null || note.y == null || note.w == null || note.h == null) return {}
-  const points = note.points?.flatMap((point) =>
-    point.length >= 2 ? [[point[0]!, point[1]!] as const] : [],
-  )
+  const points = note.points?.flatMap((point) => (point.length >= 2 ? [[point[0]!, point[1]!] as const] : []))
   return { x: note.x, y: note.y, w: note.w, h: note.h, ...(points && points.length >= 3 ? { points } : {}) }
 }
 
@@ -476,7 +474,11 @@ function endOf(round: WireRound): Pick<Pacer.ReviewRound, "verdict" | "closed"> 
  * its items may have gone on in several steps; so each is found by the rule CPP replaces a round by (`replace_older`):
  * another version of it, an item of its name, or one compared with its file, in the round CPP names first.
  */
-function newerOf(item: typeof WireItem.Type, round: WireRound, wire: typeof WireReview.Type): Pacer.ReviewItem["newer"] {
+function newerOf(
+  item: typeof WireItem.Type,
+  round: WireRound,
+  wire: typeof WireReview.Type,
+): Pacer.ReviewItem["newer"] {
   if (round.closed?.why !== "replaced" || item.kind === "decision") return
   const named = (part: { readonly task: string }) => (part.task === round.closed?.task ? 0 : 1)
   const waiting = [...(wire.stream?.parts ?? [])]

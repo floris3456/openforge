@@ -30,6 +30,12 @@ import automationEventPosition from "@opencode/core/database/migration/202611161
 import automationActiveIndex from "@opencode/core/database/migration/20261116213417_automation_active_index"
 import artifactMigration from "@opencode/core/database/migration/20261125001949_artifact"
 import artifactProviderMigration from "@opencode/core/database/migration/20261125002931_artifact-provider"
+import inboxWakeOnRestartMigration from "@opencode/core/database/migration/20261201211559_inbox_wake_on_restart"
+import sessionDoorbellMigration from "@opencode/core/database/migration/20261218030000_session_doorbell"
+import automationTimeout from "@opencode/core/database/migration/20261210063519_automation_timeout"
+import sessionAssetMigration from "@opencode/core/database/migration/20261211112203_session_asset"
+import clearEnvSecretMigration from "@opencode/core/database/migration/20261220221803_clear_env_secret"
+import owedNotesRingMigration from "@opencode/core/database/migration/20261224060000_owed_notes_ring"
 import { Global } from "@opencode/util/global"
 
 const run = <A, E>(
@@ -277,6 +283,73 @@ describe("DatabaseMigration", () => {
             }),
           },
           { id: "shell", check: JSON.stringify(shell) },
+        ])
+      }),
+    )
+  })
+
+  // openforge: 0.0.166 marks what a restart wakes a chat for with `owed`, which nothing reads from here on.
+  test("rings the doorbell of a chat 0.0.166 was waking for a note it hasn't read", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`CREATE TABLE session_v2 (id text PRIMARY KEY, doorbell integer DEFAULT false NOT NULL)`)
+        yield* db.run(
+          sql`CREATE TABLE session_inbox (id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, payload text NOT NULL)`,
+        )
+        yield* db.run(sql`INSERT INTO session_v2 (id) VALUES ('ses_owed'), ('ses_plain'), ('ses_silent')`)
+        yield* db.run(sql`
+          INSERT INTO session_inbox (id, session_id, type, payload) VALUES
+            ('msg_owed', 'ses_owed', 'synthetic', '{"text":"lost","metadata":{"source":"restart","owed":true}}'),
+            ('msg_plain', 'ses_plain', 'synthetic', '{"text":"note"}'),
+            ('msg_silent', 'ses_silent', 'synthetic', '{"text":"end","metadata":{"owed":true,"silent":true}}')
+        `)
+        yield* DatabaseMigration.applyOnly(db, [owedNotesRingMigration])
+        expect(yield* db.all(sql`SELECT id, doorbell FROM session_v2 ORDER BY id`)).toEqual([
+          { id: "ses_owed", doorbell: 1 },
+          { id: "ses_plain", doorbell: 0 },
+          { id: "ses_silent", doorbell: 0 },
+        ])
+      }),
+    )
+  })
+
+  test("backfills wake_on_restart marks into doorbells, clears the marks, and retains the column", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`CREATE TABLE session_v2 (id text PRIMARY KEY, revert text)`)
+        yield* db.run(
+          sql`CREATE TABLE session_inbox (id text PRIMARY KEY, session_id text NOT NULL, delivery text NOT NULL)`,
+        )
+        yield* DatabaseMigration.applyOnly(db, [inboxWakeOnRestartMigration])
+        yield* db.run(sql`
+          INSERT INTO session_v2 (id, revert) VALUES
+            ('ses_marked', NULL),
+            ('ses_queued', NULL),
+            ('ses_reverted', '{}')
+        `)
+        yield* db.run(sql`
+          INSERT INTO session_inbox (id, session_id, delivery, wake_on_restart) VALUES
+            ('msg_marked', 'ses_marked', 'steer', 1),
+            ('msg_queued', 'ses_queued', 'queue', 1),
+            ('msg_reverted', 'ses_reverted', 'steer', 1)
+        `)
+        yield* DatabaseMigration.applyOnly(db, [sessionDoorbellMigration])
+        expect(yield* db.all(sql`SELECT id, doorbell FROM session_v2 ORDER BY id`)).toEqual([
+          { id: "ses_marked", doorbell: 1 },
+          { id: "ses_queued", doorbell: 1 },
+          { id: "ses_reverted", doorbell: 1 },
+        ])
+        expect(
+          (yield* db.all<{ name: string }>(sql`SELECT name FROM pragma_table_info('session_inbox')`)).map(
+            (column) => column.name,
+          ),
+        ).toEqual(["id", "session_id", "delivery", "wake_on_restart"])
+        expect(yield* db.all(sql`SELECT id, wake_on_restart FROM session_inbox ORDER BY id`)).toEqual([
+          { id: "msg_marked", wake_on_restart: 0 },
+          { id: "msg_queued", wake_on_restart: 0 },
+          { id: "msg_reverted", wake_on_restart: 0 },
         ])
       }),
     )
@@ -833,6 +906,67 @@ describe("DatabaseMigration", () => {
           { id: "key", value: JSON.stringify({ type: "key", key: "secret" }) },
           { id: "other", value: JSON.stringify(oauth) },
         ])
+      }),
+    )
+  })
+
+  test("empties the retained env_secret table without dropping it", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* DatabaseMigration.apply(db)
+        const now = Date.now()
+        yield* db.run(sql`
+          INSERT INTO env_secret (id, name, scope, scope_key, value, time_created, time_updated)
+          VALUES ('one', 'API_KEY', 'global', 'global', 'plain', ${now}, ${now})
+        `)
+        const rerun = Effect.gen(function* () {
+          yield* db.run(sql`DELETE FROM migration WHERE id = ${clearEnvSecretMigration.id}`)
+          yield* DatabaseMigration.applyOnly(db, [clearEnvSecretMigration])
+          return yield* db.get(sql`SELECT count(*) AS count FROM env_secret`)
+        })
+
+        expect(yield* rerun).toEqual({ count: 0 })
+        // The table is already empty on a database that never stored a secret.
+        expect(yield* rerun).toEqual({ count: 0 })
+      }),
+    )
+  })
+  test.each([
+    ["20261210185440_session_asset", "present"],
+    ["20261211110435_session_asset", "dropped"],
+    ["20261211110435_session_asset", "unapplied"],
+  ] as const)("upgrades draft %s with automation timeout %s", async (id, timeout) => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`CREATE TABLE automation (id text PRIMARY KEY)`)
+        yield* db.run(sql`INSERT INTO automation VALUES ('task')`)
+        yield* db.run(sql`CREATE TABLE session_v2 (id text PRIMARY KEY)`)
+        yield* db.run(sql`CREATE TABLE blob_v2 (id text PRIMARY KEY)`)
+        yield* db.run(sql`INSERT INTO session_v2 VALUES ('session')`)
+        yield* db.run(sql`INSERT INTO blob_v2 VALUES ('blob')`)
+        yield* DatabaseMigration.applyOnly(db, timeout === "unapplied" ? [] : [automationTimeout])
+        if (timeout === "dropped") yield* db.run(sql`ALTER TABLE automation DROP COLUMN timeout`)
+        if (timeout === "present") yield* db.run(sql`UPDATE automation SET timeout = '5m'`)
+        yield* db.run(
+          sql`CREATE TABLE session_asset (
+            id text PRIMARY KEY, session_id text REFERENCES session_v2(id) ON DELETE CASCADE,
+            blob_id text REFERENCES blob_v2(id) ON DELETE SET NULL, seq integer, position integer
+          )`,
+        )
+        yield* db.run(sql`INSERT INTO session_asset VALUES ('asset', 'session', 'blob', 1, 0)`)
+        yield* db.run(sql`CREATE INDEX session_asset_session_seq_idx ON session_asset(session_id, seq, position)`)
+        yield* db.run(sql`INSERT INTO migration VALUES (${id}, 1)`)
+
+        yield* DatabaseMigration.applyOnly(db, [automationTimeout, sessionAssetMigration])
+        yield* DatabaseMigration.applyOnly(db, [automationTimeout, sessionAssetMigration])
+        expect(yield* db.all(sql`SELECT environment_id, text FROM session_asset`)).toEqual([])
+        expect(yield* db.all(sql`SELECT * FROM automation`)).toEqual([
+          { id: "task", timeout: timeout === "present" ? "5m" : null },
+        ])
+        expect(yield* db.all(sql`SELECT * FROM session_v2`)).toEqual([{ id: "session" }])
+        expect(yield* db.all(sql`SELECT * FROM blob_v2`)).toEqual([{ id: "blob" }])
       }),
     )
   })

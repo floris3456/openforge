@@ -49,9 +49,6 @@ const layer = Layer.effect(
                   projectDirectory: location.project.directory,
                   git: location.vcs?.type === "git" ? "yes" : "no",
                   platform: process.platform,
-                  // openforge: a chat on a machine gets a temp folder there; this server's is closed to its changes.
-                  temporary: location.machine ? MachinePlacePath.temporary(global.home) : global.tmp,
-                  machine: location.machine,
                 }),
               ),
               render: {
@@ -59,6 +56,24 @@ const layer = Layer.effect(
                   ["Here is some useful information about the environment you are running in:", environment].join("\n"),
                 changed: (_previous, environment) =>
                   ["The environment you are running in is now:", environment].join("\n"),
+              },
+            }),
+            Instructions.make({
+              key: Instructions.Key.make("core/temp-dir"),
+              codec: Schema.toCodecJson(Schema.String),
+              // openforge: a chat on a machine gets a temp folder there; this server's is closed to its changes.
+              read: Effect.succeed(
+                location.machine
+                  ? MachinePlacePath.temporary(global.home)
+                  : input?.cwd?.machine
+                    ? Instructions.removed
+                    : global.tmp,
+              ),
+              render: {
+                initial: (path) => preferTemporary(path, location.machine),
+                changed: (_previous, path) => preferTemporary(path, location.machine),
+                removed: (path) =>
+                  `The server temporary directory ${path} no longer applies while running on another machine.`,
               },
             }),
           ]),
@@ -78,8 +93,6 @@ function environment(
     readonly projectDirectory: string
     readonly git: string
     readonly platform: string
-    readonly temporary: string
-    readonly machine?: string
   },
 ) {
   if (!cwd || (cwd.machine === undefined && cwd.path === local.directory))
@@ -88,9 +101,6 @@ function environment(
       `  Workspace root folder: ${local.projectDirectory}`,
       `  Is directory a git repo: ${local.git}`,
       `  Platform: ${local.platform}`,
-      local.machine
-        ? `  Prefer ${local.temporary} over generic system temporary directories such as /tmp (create it when it is missing); it is on ${local.machine}, where your shell and file tools both reach it.`
-        : preferTemporary(local.temporary),
     ])
   if (cwd.machine)
     return box([
@@ -98,12 +108,14 @@ function environment(
       `  Machine: ${cwd.machine}`,
       `  Commands and relative paths run on ${cwd.machine}, not on this server.`,
     ])
-  return box([`  Working directory: ${cwd.path}`, `  Platform: ${local.platform}`, preferTemporary(local.temporary)])
+  return box([`  Working directory: ${cwd.path}`, `  Platform: ${local.platform}`])
 }
 
 const box = (lines: ReadonlyArray<string>) => ["<env>", ...lines, "</env>"].join("\n")
 
-const preferTemporary = (path: string) =>
-  `  Prefer ${path} over generic system temporary directories such as /tmp; it is pre-created and approved for external access.`
+const preferTemporary = (path: string, machine?: string) =>
+  machine
+    ? `Prefer ${path} over generic system temporary directories such as /tmp (create it when it is missing); it is on ${machine}, where your shell and file tools both reach it.`
+    : `Prefer ${path} over generic system temporary directories such as /tmp; it is pre-created and approved for external access.`
 
 export const node = makeLocationNode({ service: Service, layer, deps: [Global.node, Location.node] })

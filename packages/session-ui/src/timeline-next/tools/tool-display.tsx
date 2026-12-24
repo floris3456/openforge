@@ -22,7 +22,6 @@ import { ErrorCard } from "./error-card"
 import { GlobTool, GrepTool, ListTool, WebFetchTool, WebSearchTool } from "./explore"
 import { PatchTool } from "./patch"
 import { canViewExecuteCode, ExecuteCodeAction, ScriptTool } from "./script"
-import { isCancelledSecretError, SecretRequestTool } from "../../tools/secret"
 import { ShellTool } from "./shell"
 
 /** The tools the New timeline draws its own way. Every other tool draws as it does in the current timeline. */
@@ -37,7 +36,6 @@ const tools = new Map<string, Component<ToolProps>>([
   ["execute", ScriptTool],
   [CODEMODE_SEARCH_TOOL, CodeModeSearchTool],
   [CODEMODE_LLM_TOOL, CodeModeLlmTool],
-  ["request_secret", SecretRequestTool],
 ])
 
 /**
@@ -136,10 +134,6 @@ export function ToolDisplay(
           </Match>
           <Match when={error()}>
             {(error) => {
-              if (toolProps.tool === "request_secret" && isCancelledSecretError(toolProps.metadata, error())) {
-                return <SecretRequestTool {...toolProps} />
-              }
-
               if (toolProps.tool === "question" && error().replace("Error: ", "").includes("dismissed this question")) {
                 return (
                   <div style="width: 100%; display: flex; justify-content: flex-end;">

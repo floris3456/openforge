@@ -22,9 +22,9 @@ import { SessionMessage } from "@opencode/core/session/message"
 import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
-import { BlobTable, SessionMessageTable, SessionPartTable, SessionTable } from "@opencode/core/session/sql"
+import { LegacyBlobTable, SessionMessageTable, SessionPartTable, SessionTable } from "@opencode/core/session/sql"
 import { Money } from "@opencode/schema/money"
-import { DateTime, Effect, Stream } from "effect"
+import { Context, DateTime, Effect, Stream } from "effect"
 import { testEffect } from "./lib/effect"
 import { PluginTestLayer } from "./plugin/fixture"
 
@@ -324,7 +324,7 @@ const insert = Effect.fnUntraced(function* (sessionID: Session.ID, messages: Rea
     })
     .run()
   yield* db
-    .insert(BlobTable)
+    .insert(LegacyBlobTable)
     .values({ hash, mime: "image/png", bytes: stored.length, data: stored })
     .onConflictDoNothing()
     .run()
@@ -358,7 +358,7 @@ const insert = Effect.fnUntraced(function* (sessionID: Session.ID, messages: Rea
 })
 
 const transport = SessionModelTransport.Service.of({
-  bind: () => ({ execute: () => Effect.die("unused WebSocket execution") }),
+  context: () => Context.empty(),
   close: () => Effect.void,
   closeAll: Effect.void,
 })
@@ -374,7 +374,7 @@ const body = Effect.fnUntraced(function* (chat: (typeof chats)[number]) {
   })
   const sessionID = Session.ID.make(`ses_${chat.name.replaceAll("-", "_")}`)
   const db = yield* insert(sessionID, chat.messages)
-  const messages = yield* SessionHistory.load(db, sessionID, model.ref)
+  const messages = yield* SessionHistory.load(db, sessionID, { ref: model.ref })
   const tools = { definitions: [], execute: () => Effect.die("no tool runs here") }
   const transcript = SessionModelRequest.baseTranscript({
     agent: { ...Agent.Info.default(Agent.ID.make("build")), system: "You are a test." },

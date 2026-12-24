@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { LanguageModel } from "@opencode/ai/effect"
-import { Api } from "@opencode/ai/internal"
+import { Api } from "@opencode/ai/effect"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
 import { eq } from "drizzle-orm"
-import { DateTime, Effect, Schema } from "effect"
+import { Context, DateTime, Effect, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
@@ -29,6 +28,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { chatModel } from "./fixture/ai-models"
 import { testEffect } from "./lib/effect"
 import { PluginTestLayer } from "./plugin/fixture"
+import { languageModel } from "../../ai/test/lib/model"
 
 // CLIProxyPacer's own form: `<yyyymmddhhmmss>-<auth_index, 16 hex digits>-<request ID, a UUID v7>`.
 const requestID = "019a5c3e-8f21-7b40-9c2d-4e5f60718293"
@@ -135,25 +135,7 @@ const session = Session.Info.make({
 })
 const native = chatModel("claude-opus-5-5", { provider: "cliproxypacer" })
 // As `AISDK` gives a model whose requests an AI SDK package sends.
-const aiSDK = Api.http({
-  name: "ai-sdk",
-  kind: "language",
-  protocol: {
-    id: "ai-sdk",
-    body: { from: () => Effect.succeed({}) },
-    stream: {
-      event: Schema.Never,
-      initial: () => undefined,
-      step: (state: undefined) => Effect.succeed([state, []] as const),
-    },
-  },
-  path: "/",
-  transport: {
-    id: "ai-sdk",
-    prepare: () => Effect.succeed({}),
-    execute: () => Effect.die("unused AI SDK execution"),
-  },
-}).with({ baseURL: "https://ai-sdk.local" })
+const aiSDK = Api.make({ name: "ai-sdk", kind: "language", stream: () => Stream.die("unused AI SDK execution") })
 const resolved = (model: typeof native) =>
   SessionRunnerModel.resolved(model, {
     capabilities: { tools: true, input: ["text"], output: ["text"] },
@@ -161,7 +143,7 @@ const resolved = (model: typeof native) =>
     limit: { context: 200_000, output: 32_000 },
   })
 const transport = SessionModelTransport.Service.of({
-  bind: () => ({ execute: () => Effect.die("unused WebSocket execution") }),
+  context: () => Context.empty(),
   close: () => Effect.void,
   closeAll: Effect.void,
 })
@@ -195,7 +177,7 @@ describe("SessionModelRequest proxy request ID", () => {
 
   it.effect("adds nothing on the AI SDK route, where middleware copies the body", () =>
     Effect.gen(function* () {
-      const prepared = yield* prepare(LanguageModel.update(native, { api: aiSDK }))
+      const prepared = yield* prepare(languageModel({ ...native, api: aiSDK }))
       expect(prepared.options.http).toBeUndefined()
       expect(prepared.proxyRequestID).toBeUndefined()
     }),

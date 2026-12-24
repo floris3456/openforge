@@ -1,5 +1,6 @@
 export * as SessionContext from "./context.js"
 
+import type { Message } from "@opencode/ai/effect"
 import { Model } from "../model.js"
 import { Permission } from "../permission.js"
 import { Context, Effect, Layer, Option } from "effect"
@@ -33,7 +34,6 @@ import { MachineInstructions } from "../machine/instructions.js"
 import { Environments } from "../environments.js"
 import { McpInstructions } from "../mcp/instructions.js"
 import { McpTool } from "../tool/mcp.js"
-import { EnvSecretInstructions } from "../env-secret/instructions.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerLeads } from "../pacer/leads.js"
 import { PacerInstructions } from "../pacer/instructions.js"
@@ -61,6 +61,7 @@ import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { SubagentQuestions } from "./subagent-questions.js"
 import { ThinkingSignature } from "./thinking-signature.js"
+import { SubagentDepth } from "./subagent-depth.js"
 
 export interface Selection {
   readonly session: SessionSchema.Info
@@ -96,6 +97,11 @@ export interface Loaded {
 export interface Interface {
   /** Selects the Session, agent, instructions, and tools used by subsequent work. */
   readonly select: (sessionID: SessionSchema.ID) => Effect.Effect<Selection, AgentNotFoundError>
+  /** Replay a primary checkpoint without tool or instruction preflight. A skipped native checkpoint returns undefined. */
+  readonly replay: (
+    sessionID: SessionSchema.ID,
+    checkpoint: SessionMessage.ID,
+  ) => Effect.Effect<ReadonlyArray<Message> | undefined, AgentNotFoundError | SessionRunnerModel.Error>
   /** Resolves the model and active history for that selection. */
   readonly load: (selection: Selection) => Effect.Effect<Loaded, SessionRunnerModel.Error>
   /**
@@ -135,6 +141,7 @@ const layer = Layer.effect(
     const discovery = yield* InstructionDiscovery.Service
     const entries = yield* InstructionEntry.Service
     const flags = yield* Flag.Service
+    const config = yield* Config.Service
     const environment = yield* Environment.Service
     const location = yield* Location.Service
     const sessionCwd = yield* SessionPlace.make
@@ -144,18 +151,16 @@ const layer = Layer.effect(
     const mcpTools = yield* McpTool.Service
     const models = yield* SessionRunnerModel.Service
     const request = yield* SessionModelRequest.Service
-    const envSecretInstructions = yield* EnvSecretInstructions.Service
     const referenceInstructions = yield* ReferenceInstructions.Service
     const skillInstructions = yield* SkillInstructions.Service
     const store = yield* SessionStore.Service
     const registry = yield* Tool.Service
-    const config = yield* Effect.serviceOption(Config.Service)
     const agentSources = yield* ConfigAgentSources.Service
     const pacerTools = yield* PacerTools.Service
     const leads = yield* Effect.serviceOption(PacerLeads.Service)
     const pacerProject = yield* PacerProject.Service
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
-    const images = (model: SessionRunnerModel.Resolved) => ImageBank.applies(config, model)
+    const images = (model: SessionRunnerModel.Resolved) => ImageBank.applies(Option.some(config), model)
     const services = yield* CodeModeTool.services
     const api = yield* CodeModeApi.Service
     const agentRunner = yield* CodeModeAgents.Service
@@ -213,7 +218,12 @@ const layer = Layer.effect(
     const selectTitle = Effect.fn("SessionContext.selectTitle")(function* (session: SessionSchema.Info) {
       const agent = yield* agents.get(Agent.ID.make("title"))
       if (!agent) return
-      const primary = yield* resolveModel(session, { kind: "title", agent: agent.id }).pipe(
+      // Never use persistent reasoning just to generate a session title.
+      const titleSession =
+        session.model?.variant === "persistent"
+          ? { ...session, model: Model.Ref.make({ id: session.model.id, providerID: session.model.providerID }) }
+          : session
+      const primary = yield* resolveModel(titleSession, { kind: "title", agent: agent.id }).pipe(
         Effect.orElseSucceed(() => undefined),
       )
       const candidate = yield* Effect.gen(function* () {
@@ -288,14 +298,16 @@ const layer = Layer.effect(
       }
     })
 
-    const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
+    const selectSession = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
       const here = Location.ref(location)
       if (session.location.directory !== here.directory || session.location.workspaceID !== here.workspaceID)
         return yield* Effect.interrupt
+      return session
+    })
 
-      yield* mcpTools.flush
+    const selectAgent = Effect.fnUntraced(function* (session: SessionSchema.Info) {
       const own = yield* agents.select(session.agent)
       // openforge: a subagent inside a folder runs as the folder's agent of its name, as it was started (spec
       // `docs/specs/enter-remote-folder.md`, section 4); a primary agent stays the home's.
@@ -305,6 +317,13 @@ const layer = Layer.effect(
           : undefined
       const agent = folderAgent ? { id: own.id, info: folderAgent } : own
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
+      return { ...agent, info: agent.info }
+    })
+
+    const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
+      const session = yield* selectSession(sessionID)
+      yield* mcpTools.flush
+      const agent = yield* selectAgent(session)
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
       const permissions = [...agent.info.permissions, ...(session.permissions ?? [])]
       const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
@@ -317,7 +336,7 @@ const layer = Layer.effect(
       const { point, resolved } = yield* coldPoint(session, agent.info.id)
       const reread = point.cold || point.returned
       if (reread) pacerTools.cold(session.id)
-      const configured = Option.isSome(config) ? yield* config.value.entries() : []
+      const configured = yield* config.entries()
       const reported = PacerPins.of(CodeModePins.sourced(configured, agent.info, agentSources.documents()), {
         project: location.project.directory,
         home: Global.Path.home,
@@ -355,6 +374,11 @@ const layer = Layer.effect(
         agents: codeModeAgents,
         ...(full && replFlag ? { repl: true, ...(session.parentID !== undefined ? { subagent: true } : {}) } : {}),
       }
+      const available = modelTools({ model: policyModel, websearch: hasWebSearch, fullCodeMode: mode.full })
+      const delegate =
+        !Permission.Policy.isActionDenied(policy, "subagent") &&
+        (yield* SubagentDepth.reached(session, store, config, agents)) === undefined
+      if (!delegate) available.hidden.add("subagent")
       const tools = yield* registry
         .snapshot(policy, {
           mode,
@@ -369,8 +393,8 @@ const layer = Layer.effect(
               : CodeModeApi.unavailable,
           ).pipe(Context.add(Location.Service, location)),
           agents: agentRunner,
-          // An agent that can't run `execute` (such as explore) keeps every tool direct, so give it the flag-off policy.
-          tools: modelTools({ model: policyModel, websearch: hasWebSearch, fullCodeMode: mode.full }),
+          // An agent that can't run `execute` keeps every tool direct, so give it the flag-off policy.
+          tools: available,
           pins,
           ...(variant === undefined ? {} : { variant }),
         })
@@ -380,7 +404,6 @@ const layer = Layer.effect(
         {
           builtins: builtins.load({ cwd: cwd && SessionPlace.describe(cwd, environment.id) }),
           cwd: cwdInstructions.load(session.inside, session.id),
-          secrets: envSecretInstructions.load(),
           discovery: discovery.load(),
           skills: skillInstructions.load(policy),
           references: referenceInstructions.load(),
@@ -392,7 +415,7 @@ const layer = Layer.effect(
       )
       const selection: Selection = {
         session,
-        agent: { ...agent, info: agent.info },
+        agent,
         // Ordered from most to least shared across sessions so the baseline stays a reusable
         // prompt-cache prefix: user-level catalog and guidance, then project instructions, then
         // the date and environment, which vary by day and directory.
@@ -400,10 +423,7 @@ const layer = Layer.effect(
           CodeModeInstructions.make(
             tools.codeModeCatalog && (yield* catalogOf(session, agent.id, tools.codeModeCatalog, resolved)),
           ),
-          CodeModeAgents.instructions(
-            codeModeAgents && tools.codeModeCatalog !== undefined,
-            !Permission.Policy.isActionDenied(policy, "subagent"),
-          ),
+          CodeModeAgents.instructions(codeModeAgents && tools.codeModeCatalog !== undefined, delegate),
           // CLIProxyPacer's, as the chat's list holds them: one text for every chat of one server, near the top.
           PacerInstructions.make(pacerTools.held(session.id)),
           loaded.mcp,
@@ -414,7 +434,6 @@ const layer = Layer.effect(
           loaded.builtins,
           SubagentQuestions.instructions(session, pacerTools.holds(session.id, "task") === true),
           loaded.cwd,
-          loaded.secrets,
           loaded.entries,
           // Last: it changes whenever the user switches agents, so the sources above stay cached.
           AgentInstructions.make(agent.info),
@@ -436,30 +455,47 @@ const layer = Layer.effect(
       return point.cold
     })
 
+    const primary = Effect.fnUntraced(function* (
+      session: SessionSchema.Info,
+      agent: Selection["agent"],
+      instructions?: Instructions.List,
+      resolved?: SessionRunnerModel.Resolved,
+    ) {
+      const model = resolved ?? (yield* resolveModel(session, { kind: "primary", agent: agent.id }))
+      const history = yield* SessionHistory.entriesForRunner(db, session.id, instructions, model)
+      return { model, initial: history.initial, messages: history.entries.map((entry) => entry.message) }
+    })
+
+    const replay = Effect.fn("SessionContext.replay")(function* (
+      sessionID: SessionSchema.ID,
+      checkpoint: SessionMessage.ID,
+    ) {
+      const session = yield* selectSession(sessionID)
+      const agent = yield* selectAgent(session)
+      const loaded = yield* primary(session, agent)
+      if (loaded.messages[0]?.id !== checkpoint) return
+      return SessionModelRequest.replay(loaded).messages
+    })
+
     const load = Effect.fn("SessionContext.load")(function* (selection: Selection) {
-      const model =
-        resolvedFor.get(selection) ??
-        (yield* resolveModel(selection.session, { kind: "primary", agent: selection.agent.id }))
-      const history = yield* SessionHistory.entriesForRunner(
-        db,
-        selection.session.id,
+      const loaded = yield* primary(
+        selection.session,
+        selection.agent,
         selection.instructions,
-        model.ref,
+        resolvedFor.get(selection),
       )
       return {
         session: selection.session,
         agent: selection.agent,
-        model,
-        initial: history.initial,
-        messages: history.entries.map((entry) => entry.message),
         tools: selection.tools,
+        ...loaded,
         ...(selection.pins === undefined ? {} : { pins: selection.pins }),
-        images: yield* images(model),
+        images: yield* images(loaded.model),
         ...(coldFor.get(selection)?.shares ? { shares: true } : {}),
       }
     })
 
-    return Service.of({ select, load, cold, resolveModel, images, selectTitle, request })
+    return Service.of({ select, load, replay, cold, resolveModel, images, selectTitle, request })
   }),
 )
 
@@ -483,10 +519,10 @@ export const node = makeLocationNode({
   layer,
   deps: [
     Agent.node,
-    Config.node,
     ConfigAgentSources.node,
     CodeModeAgents.node,
     CodeModeApi.node,
+    Config.node,
     Model.node,
     Database.node,
     Environment.node,
@@ -502,7 +538,6 @@ export const node = makeLocationNode({
     Environments.node,
     McpInstructions.node,
     McpTool.node,
-    EnvSecretInstructions.node,
     PacerLeads.node,
     PacerProject.node,
     PacerTools.node,

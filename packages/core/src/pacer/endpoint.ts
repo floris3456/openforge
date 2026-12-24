@@ -26,6 +26,7 @@ import { App } from "../app.js"
 import { Bus } from "../bus.js"
 import { Config } from "../config.js"
 import { Credential } from "../credential.js"
+import { EnvironmentHost } from "../environment/host.js"
 import { Watcher } from "../filesystem/watcher.js"
 import { KV } from "../kv.js"
 import { Location } from "../location.js"
@@ -411,6 +412,7 @@ export function configured(options?: Config.Options) {
     deps: [
       Bus.node,
       Credential.node,
+      EnvironmentHost.node,
       Global.node,
       FSUtil.node,
       Watcher.node,

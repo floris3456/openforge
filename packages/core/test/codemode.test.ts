@@ -17,7 +17,7 @@ import { Context, Effect, Layer, Schema } from "effect"
 import type { Info as ToolInfo } from "@opencode/schema/tool"
 import { it } from "./lib/effect"
 import { readInitial, readUpdate } from "./lib/instructions"
-import { toolIdentity } from "./lib/tool"
+import { codeModeListed, toolIdentity } from "./lib/tool"
 
 // A registry, beside a config the test holds: its pins reach a snapshot as the session's context passes them
 // (`configPins`), so no config on this machine decides what a catalog pins.
@@ -60,6 +60,7 @@ describe("CodeMode", () => {
             description: "Echo text",
             signature: "tools.echo({\n  text: string,\n}): Promise<string>",
             pinned: true,
+            order: 0,
           },
           {
             type: "namespace",
@@ -141,6 +142,7 @@ describe("CodeMode", () => {
             "}>",
           ].join("\n"),
           pinned: false,
+          order: 0,
         },
       ])
       // Provider definitions keep Effect's plain JSON Schema encoding.
@@ -219,10 +221,7 @@ describe("CodeMode pins", () => {
   const pinned = (...maps: Array<Record<string, boolean>>) =>
     maps.map((pins) => new Document({ type: "document", info: new Info({ codemode: { pinned: pins } }) }))
   /** The listed entries when no budget is left: only the pinned ones are shown. */
-  const listed = (catalog: CodeModeCatalog.Inventory | undefined) =>
-    CodeModeCatalog.summarize(catalog!, { budget: 0 })
-      .namespaces.flatMap((namespace) => namespace.entries.map((entry) => entry.path))
-      .toSorted()
+  const listed = (catalog: CodeModeCatalog.Inventory | undefined) => codeModeListed(catalog!, { whole: 0 }).toSorted()
   const tool = (name: string, options?: Tool.Options): ToolInfo<any, any> => ({
     name,
     description: `${name} does something`,
@@ -259,11 +258,7 @@ describe("CodeMode pins", () => {
       const catalog = (yield* tools.snapshot(undefined, { pins: yield* configPins })).codeModeCatalog!
       // Nothing is pinned, though `openforge.worktree_list` is by its registration; a budget that fits it shows it.
       expect(listed(catalog)).toEqual([])
-      expect(
-        CodeModeCatalog.summarize(catalog, { budget: Infinity })
-          .namespaces.flatMap((namespace) => namespace.entries)
-          .some((item) => item.path === "openforge.worktree_list"),
-      ).toBe(true)
+      expect(codeModeListed(catalog)).toContain("openforge.worktree_list")
     }).pipe(Effect.scoped, Effect.provide(toolNode(pinned({ "openforge.worktree_list": false })))),
   )
 
@@ -347,8 +342,8 @@ describe("CodeMode: a tool the catalog does not list", () => {
       const tools = yield* Tool.Service
       yield* register(tools)
       const snapshot = yield* tools.snapshot()
-      const instructions = CodeModeInstructions.render(CodeModeCatalog.summarize(snapshot.codeModeCatalog!))
-      expect(instructions).toContain("- openforge (1 tool, none shown) // Tools for managing openforge itself")
+      const instructions = CodeModeInstructions.render(CodeModeCatalog.build(snapshot.codeModeCatalog!))
+      expect(instructions).toContain("- openforge // Tools for managing openforge itself")
       expect(instructions).not.toContain("tools.openforge.worktree_create(")
       expect(JSON.parse(yield* run(snapshot, 'return (await search("create a worktree")).items[0]'))).toEqual({
         path: "tools.openforge.worktree_create",
@@ -369,7 +364,7 @@ describe("CodeMode: a tool the catalog does not list", () => {
         yield* tools.snapshot(),
         'return await tools.openforge.worktree_create({ title: "trim" })',
       )
-      expect(answer).toContain(`Call it as ${signature}`)
+      expect(answer).toContain("Expected input: {\n  name: string,\n}")
     }).pipe(Effect.scoped, Effect.provide(toolNode())),
   )
 
@@ -543,11 +538,11 @@ describe("CodeMode: a tool the catalog does not list", () => {
       expect(
         yield* run(["// @input: script <<'EOF'", "cat <<EOF", "hi", "EOF", "echo done", "EOF", "return 1"].join("\n")),
       ).toBe(
-        "SyntaxError: Unexpected token. Code must be plain JavaScript written as a program body. Line 6 equals the tag of the input block opened at line 1; if the block ended early before line 6, pick a tag the text doesn't contain.\n    at <program>:5:6",
+        "SyntaxError: Unexpected identifier 'done'. Code must be plain JavaScript written as a program body. Line 6 equals the tag of the input block opened at line 1; if the block ended early before line 6, pick a tag the text doesn't contain.\n    at <program>:5:6\n\n  4 | \n> 5 | echo done\n    |      ^",
       )
       expect(
         yield* run(["// @input: x <<'EOF'", "1", "EOF", "const t = `", "EOF", "`", "const y = ;"].join("\n")),
-      ).toEndWith("\n    at <program>:7:11")
+      ).toContain("\n    at <program>:7:11\n\n  6 | `\n> 7 | const y = ;\n")
       // A program that parses never has a collision.
       expect(
         yield* run(["// @input: x <<'result'", "1", "result", "const result = inputs.x", "result"].join("\n")),

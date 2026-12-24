@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { ai, LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { ai, type LanguageModel, type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions, Converse, Messages } from "@opencode/ai/apis"
 import { compileRequest } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
@@ -10,6 +10,7 @@ import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { SessionThinkingBudget } from "@opencode/core/session/thinking-budget"
 import { DateTime, Effect, Schema } from "effect"
 import { it } from "./lib/effect"
+import { languageModel } from "../../ai/test/lib/model"
 
 type Limit = SessionThinkingBudget.Chat["limit"]
 const limit = { context: 200_000, output: 32_000 }
@@ -18,7 +19,7 @@ const threshold = 170_000
 const messages = Messages.with({ baseURL: "https://api.anthropic.com/v1", metadataKey: "anthropic" })
 const converse = Converse.with({ baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com", metadataKey: "bedrock" })
 const claude = (thinking: unknown, api: typeof messages | typeof converse = messages) =>
-  LanguageModel.make({
+  languageModel({
     id: "claude-sonnet-4-5",
     provider: "anthropic",
     api,
@@ -69,7 +70,7 @@ describe("SessionThinkingBudget.keep", () => {
       claude({ type: "adaptive", display: "summarized" }),
       claude({ type: "disabled" }),
       claude(undefined),
-      LanguageModel.make({
+      languageModel({
         id: "gpt-5",
         provider: "openai",
         api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),

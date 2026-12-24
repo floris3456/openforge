@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { AIError, HttpContext, TransportError, UnknownProviderError } from "@opencode/ai/effect"
+import { AIError, HttpContext } from "@opencode/ai/effect"
 import { classifyProviderFailure } from "@opencode/ai/openforge"
 import { PacerAnswers } from "@opencode/core/pacer/answers"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
@@ -55,7 +55,7 @@ describe("PacerAnswers.compactAsk", () => {
   test("reads CPP's ask to compact before a move, with its models on the chat's provider, first first", () => {
     const failure = move()
     // Upstream reads a 409 as a provider failure worth retrying, which would resend without compacting.
-    expect(failure.reason._tag).toBe("ProviderInternal")
+    expect(failure.reason).toMatchObject({ _tag: "Provider", problem: "internal" })
     expect(failure.isRetryable).toBe(true)
     expect(PacerAnswers.compactAsk(chat, failure)?.reason).toBe("move")
     expect(ids(PacerAnswers.compactAsk(chat, failure))).toEqual([
@@ -103,7 +103,7 @@ describe("PacerAnswers.compactAsk", () => {
 const other = Model.Ref.make({ id: Model.ID.make("claude-test-1"), providerID: Provider.ID.make("anthropic") })
 const cppDown = "CPP is down: the active instance could not be reached from here"
 const transport = (fields: { readonly operation: "request" | "read"; readonly code?: string }) =>
-  new AIError({ reason: new TransportError({ message: "transport", transport: "http", ...fields }) })
+  new AIError({ reason: new AIError.Network({ message: "transport", transport: "http", ...fields }) })
 
 // pair_health.rs's answer for a model whose accounts the pair's network rule blocks: before its code, and since.
 const blockedBefore =
@@ -361,7 +361,9 @@ describe("PacerAnswers.repeatable", () => {
     expect(
       PacerAnswers.repeatable(
         chat,
-        new AIError({ reason: new UnknownProviderError({ message: "CommandCode stream ended before it finished" }) }),
+        new AIError({
+          reason: new AIError.Provider({ problem: "unknown", message: "CommandCode stream ended before it finished" }),
+        }),
       ),
     ).toBe(true)
   })

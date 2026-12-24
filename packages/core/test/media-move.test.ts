@@ -31,8 +31,8 @@ import { Session } from "@opencode/core/session"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionMessage } from "@opencode/core/session/message"
 import {
-  BlobRefTable,
-  BlobTable,
+  LegacyBlobRefTable,
+  LegacyBlobTable,
   SessionInboxTable,
   SessionMessageTable,
   SessionPartTable,
@@ -153,7 +153,7 @@ const seed = (updated?: number) =>
       .run()
       .pipe(Effect.orDie)
     yield* db
-      .insert(BlobTable)
+      .insert(LegacyBlobTable)
       .values([
         ...originals.map((data) => ({
           hash: hash(data),
@@ -167,7 +167,7 @@ const seed = (updated?: number) =>
       .run()
       .pipe(Effect.orDie)
     yield* db
-      .insert(BlobRefTable)
+      .insert(LegacyBlobRefTable)
       .values(
         [...originals.map(hash), corrupt.hash].map((item) => ({
           session_id: sessionID,
@@ -275,9 +275,9 @@ const expectMoved = Effect.fnUntraced(function* (folder: string) {
   expect(rows).toContain(mismatched)
   expect(
     yield* db
-      .select({ message: sql<string>`message_id`, hash: BlobRefTable.hash, seq: BlobRefTable.seq })
-      .from(BlobRefTable)
-      .orderBy(asc(BlobRefTable.seq), asc(BlobRefTable.hash))
+      .select({ message: sql<string>`message_id`, hash: LegacyBlobRefTable.hash, seq: LegacyBlobRefTable.seq })
+      .from(LegacyBlobRefTable)
+      .orderBy(asc(LegacyBlobRefTable.seq), asc(LegacyBlobRefTable.hash))
       .all()
       .pipe(Effect.orDie),
   ).toEqual(
@@ -466,7 +466,7 @@ describe("MediaKeeper", () => {
             .run()
             .pipe(Effect.orDie)
           yield* db
-            .insert(BlobRefTable)
+            .insert(LegacyBlobRefTable)
             .values({
               session_id: warmID,
               message_id: SessionMessage.ID.make("msg_image_bank"),
@@ -576,13 +576,13 @@ describe("MediaKeeper", () => {
             { files: [{ data: PictureRemoved.data, mime: "text/plain", name: "w.png" }] },
           ])
           yield* waitUntil(files().pipe(Effect.map((list) => list.length === 0)))
-          expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+          expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
           yield* Fiber.interrupt(running)
 
           // The move ran once: a later start doesn't scan again, while it still goes through chats.
           const later = bytes(31, 1_000)
           yield* db
-            .insert(BlobTable)
+            .insert(LegacyBlobTable)
             .values({ hash: hash(later), mime: "image/png", bytes: later.byteLength, data: later, time_created: 1 })
             .run()
             .pipe(Effect.orDie)
@@ -629,7 +629,7 @@ describe("MediaKeeper", () => {
             .pipe(Effect.orDie)
           const original = randomBytes(24 * 1024 * 1024)
           yield* db
-            .insert(BlobTable)
+            .insert(LegacyBlobTable)
             .values({
               hash: hash(original),
               mime: "image/png",

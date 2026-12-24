@@ -634,6 +634,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
               isActive: (sessionID) => Effect.sync(() => execution.active.has(sessionID)),
               resume: () => Effect.void,
               wake: (sessionID) => Effect.sync(() => void execution.woken.push(sessionID)),
+              poke: (sessionID) => Effect.sync(() => void execution.woken.push(sessionID)),
               interrupt: () => Effect.succeed(false),
               awaitIdle: () => Effect.void,
             }),

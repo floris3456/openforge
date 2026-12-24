@@ -1,9 +1,9 @@
 import { describe, expect } from "bun:test"
 import { Effect } from "effect"
 import { HttpClientRequest } from "effect/http"
-import { ai, LanguageModel, Message, ToolCallPart, ToolDefinition } from "../src/effect.js"
+import { ai, type LanguageModel, Message, ToolCallPart, ToolDefinition } from "../src/effect.js"
 import { OpenAICompatibleResponses } from "../src/protocols/openai-compatible-responses.js"
-import { anthropicCompatible, openai, openaiCompatibleResponses } from "../src/providers.js"
+import { anthropicCompatible, openai, openaiCompatible } from "../src/providers.js"
 import { compileRequest } from "../src/route/client.js"
 import { it } from "./lib/effect.js"
 import { dynamicResponse } from "./lib/http.js"
@@ -17,7 +17,7 @@ const read = defineTool("read")
 const edit = defineTool("edit")
 const track = defineTool("track")
 const base = { baseURL: "https://cpp.test/v1", provider: "cliproxypacer", apiKey: "test" }
-const gpt = openaiCompatibleResponses(base).model("gpt-6.2-sol")
+const gpt = openaiCompatible(base).model("gpt-6.2-sol", { api: "responses" })
 const claude = anthropicCompatible(base).model("claude-haiku-5-5")
 
 const turns = [
@@ -88,8 +88,8 @@ describe("tools at the end, by the model's version", () => {
   it.effect("a model that takes none has them in its tools, as before", () =>
     Effect.gen(function* () {
       for (const model of [
-        openaiCompatibleResponses(base).model("gemini-4-neon-xhigh"),
-        openaiCompatibleResponses(base).model("gpt-6.1"),
+        openaiCompatible(base).model("gemini-4-neon-xhigh", { api: "responses" }),
+        openaiCompatible(base).model("gpt-6.1", { api: "responses" }),
       ]) {
         const last = (yield* bodies(model))[3]!
         expect(last.tools.map((tool: any) => tool.description)).toEqual(["read tool", "edit v2"])

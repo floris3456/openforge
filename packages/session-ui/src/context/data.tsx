@@ -2,9 +2,9 @@ import type { JSX } from "solid-js"
 import type {
   ExperimentalMcpAppCallInput,
   FileDiffInfo,
+  SessionMessageInfo,
   McpAppCallResult,
   McpResourceContent,
-  SessionMessageInfo,
   SessionInfo,
   SessionStatus,
   ShellOutputInput,
@@ -99,34 +99,6 @@ export type McpAppSource = {
   version: string
 }
 
-export type SecretRequestPending = {
-  readonly formID: string
-  readonly sessionID: string
-  readonly name: string
-  readonly reason?: string
-  readonly defaultScope: "global" | "project"
-  readonly projectID?: string
-  readonly location?: { readonly directory: string; readonly workspaceID?: string }
-}
-
-export type SecretRequestHost = {
-  readonly pending: (input: { readonly callID?: string; readonly name?: string }) => SecretRequestPending | undefined
-  readonly save: (input: {
-    readonly formID: string
-    readonly sessionID: string
-    readonly name: string
-    readonly value: string
-    readonly scope: "global" | "project"
-    readonly projectID?: string
-    readonly location?: { readonly directory: string; readonly workspaceID?: string }
-  }) => Promise<void>
-  readonly dismiss: (input: {
-    readonly formID: string
-    readonly sessionID: string
-    readonly location?: { readonly directory: string; readonly workspaceID?: string }
-  }) => Promise<void>
-}
-
 export const {
   use: useData,
   provider: DataProvider,
@@ -146,7 +118,6 @@ export const {
     peekMedia?: PeekMediaUrlFn
     toolFile?: ToolFileSource
     mcpApp?: McpAppSource
-    secretRequest?: SecretRequestHost
     onNavigateToSession?: NavigateToSessionFn
     onSessionHref?: SessionHrefFn
     noticeAction?: NoticeActionFn
@@ -185,9 +156,6 @@ export const {
       peekMedia: props.peekMedia,
       toolFile: props.toolFile,
       mcpApp: props.mcpApp,
-      get secretRequest() {
-        return props.secretRequest
-      },
     }
   },
 })

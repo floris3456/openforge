@@ -59,8 +59,7 @@ export const Plugin = {
                 sessions && (yield* sessions.place(context.sessionID).pipe(Effect.orElseSucceed(() => undefined)))
               const there = folder && inside ? yield* folder.skills(inside) : undefined
               const fromFolder =
-                there &&
-                (yield* SkillParts.find(there.skills, input.id).pipe(Effect.orElseSucceed(() => undefined)))
+                there && (yield* SkillParts.find(there.skills, input.id).pipe(Effect.orElseSucceed(() => undefined)))
               const skills = fromFolder && there ? there.skills : homeSkills
               const fs = (fromFolder && there?.fs) || homeFs
               // openforge: `<skill>/<part>` loads one part of a skill (SkillParts), under the skill's permission.

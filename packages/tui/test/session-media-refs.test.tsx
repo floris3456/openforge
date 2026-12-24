@@ -488,7 +488,7 @@ const media: SessionMessageInfo[] = [
 
 test("with rich media, each tile opens the viewer at its file in the session's media", async () => {
   await using app = await openSession({
-    config: { experimental: { rich_media: true }, session: { image_preview: false } },
+    config: { experimental: { rich_media: true } },
     height: 80,
     revert: { messageID: "msg_undone" },
     messages: media,
@@ -498,15 +498,7 @@ test("with rich media, each tile opens the viewer at its file in the session's m
       "GET /api/fs/list": () => json({ location, data: [{ path: "out/demo.mp4", type: "file" }] }),
     },
   })
-  expect(tiles(app)).toEqual([])
-
-  await palette(app, "Transcript images")
-  app.mockInput.pressEnter()
-  await app.waitForFrame((frame) => /Transcript images +off /.test(frame))
-  app.mockInput.pressArrow("right")
   await until(app, () => tiles(app).length === 6)
-  app.mockInput.pressEscape()
-  await app.waitForFrame((frame) => !frame.includes("Transcript images"))
   const gallery = collectSessionMedia(media.slice(1).toReversed(), { directory }, { exists: () => true }, false)
   // "+3 more" stands in for the tool's last three files, after its text.
   const shown = gallery.filter((item) => !/:tool:call_shots:[4-6]$/.test(item.id))

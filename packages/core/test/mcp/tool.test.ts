@@ -3,6 +3,7 @@ import fs from "node:fs/promises"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
+import { Skill } from "@opencode/core/skill"
 import { Tool } from "@opencode/core/tool"
 import { McpTool } from "@opencode/core/tool/mcp"
 import { McpEventTools } from "@opencode/core/tool/plugin/mcp-events"
@@ -58,6 +59,14 @@ describe("MCP tools", () => {
         status: "error",
         error: { message: "search index unavailable" },
       })
+      expect(yield* result({ isError: true, content: [], structuredContent: { code: "CONFLICT" } })).toMatchObject({
+        status: "error",
+        error: { message: '{"code":"CONFLICT"}' },
+      })
+      const failure = { isError: true, content: [text("Conflict")], structuredContent: { code: "CONFLICT" } }
+      expect(yield* result(failure)).toMatchObject({ status: "error", error: { message: "Conflict" } })
+      const code = `try { await tools.fixture.result({ result: ${JSON.stringify(failure)} }) } catch (e) { return e.message }`
+      expect((yield* run(code)).output?.output).toBe('{"code":"CONFLICT"}')
       expect(
         yield* result({
           content: [text("rendered chart"), { type: "image", data: "aGVsbG8=", mimeType: "image/png" }],
@@ -217,10 +226,11 @@ describe("MCP tools", () => {
 
   it.live("list and read resources and events through Code Mode", () =>
     Effect.gen(function* () {
-      const { tools, run, asked, place, permission } = yield* setup
+      const { tools, call, run, asked, place, permission } = yield* setup
       yield* registerToolPlugin(McpResourceTools.Plugin).pipe(
         Effect.provideService(Tool.Service, tools),
         Effect.provideService(Mcp.Service, place.mcp),
+        Effect.provideService(Skill.Service, place.skills),
         Effect.provide(permission),
       )
       yield* registerToolPlugin(McpEventTools.Plugin).pipe(
@@ -245,6 +255,12 @@ describe("MCP tools", () => {
         action: "openforge_read_mcp_resource",
         resources: ["fixture:docs://readme"],
       })
+      // Called directly, the model reads only `content`, so the text parts come along with the image.
+      expect((yield* call("openforge_read_mcp_resource", { server: "fixture", uri: README.uri })).content).toEqual([
+        text("[Resource docs://readme]\nhello"),
+        text("[Resource docs://logo (image/png)]"),
+        { type: "file", uri: "data:image/png;base64,aGVsbG8=", mime: "image/png" },
+      ])
       const missing = yield* run(
         'return await tools.openforge.read_mcp_resource({ server: "missing", uri: "docs://readme" })',
       )
@@ -281,6 +297,7 @@ describe("MCP tools", () => {
       yield* registerToolPlugin(McpResourceTools.Plugin).pipe(
         Effect.provideService(Tool.Service, place.tools),
         Effect.provideService(Mcp.Service, place.mcp),
+        Effect.provideService(Skill.Service, place.skills),
         Effect.provide(permission),
       )
       yield* place.settled("ready")

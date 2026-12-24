@@ -6,7 +6,7 @@ import { isIconName, resolveIconName } from "../src/icons/catalog"
 
 type ArtworkName = ReturnType<typeof resolveIconName>
 
-const roots = ["app", "desktop", "gui-plugins", "session-ui", "ui"].map((name) => `packages/${name}/src`)
+const roots = ["app", "gui-plugins", "session-ui", "ui"].map((name) => `packages/${name}/src`)
 
 const sourceFiles = new Bun.Glob("**/*.{ts,tsx}")
 

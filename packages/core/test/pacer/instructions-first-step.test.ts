@@ -1,6 +1,6 @@
 import { afterAll, describe, expect } from "bun:test"
 import path from "path"
-import { LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
@@ -50,6 +50,7 @@ import { Context, Effect, Layer, Schema, SubscriptionRef } from "effect"
 import { testEffect } from "../lib/effect"
 import { promptLocationNode } from "../fixture/prompt-location"
 import { permissionLayer } from "../lib/permission"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // A chat on CLIProxyPacer reads its tool list before its instructions, so the text CPP writes for agents is in the
 // chat's first request, part of the start recorded for it: an agent makes its first task in that request, and the task
@@ -124,7 +125,7 @@ class LLMRequests extends Context.Service<LLMRequests, LLMRequest[]>()("test/Fir
 const testLLM = Layer.unwrap(
   Effect.sync(() => {
     const requests: LLMRequest[] = []
-    return TestLLM.testLayer({
+    return TestLLM.layer({
       fallback: [],
       transformRequest: (request) => {
         requests.push(request)
@@ -146,7 +147,7 @@ const models = Layer.mock(SessionRunnerModel.Service)({
     Effect.sync(() => {
       resolutions.count++
       return SessionRunnerModel.resolved(
-        LanguageModel.make({
+        languageModel({
           id: named(session)?.id ?? "fake-model",
           provider: named(session)?.providerID ?? "fake",
           api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -220,6 +221,7 @@ const execution = Layer.effect(
       isActive: coordinator.isActive,
       resume: coordinator.run,
       wake: coordinator.wake,
+      poke: coordinator.poke,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
     })

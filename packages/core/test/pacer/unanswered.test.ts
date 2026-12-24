@@ -3,7 +3,7 @@ import os from "os"
 import path from "path"
 import { afterAll, afterEach, beforeEach, describe, expect } from "bun:test"
 import { AIError, ai, AI } from "@opencode/ai/effect"
-import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
@@ -165,7 +165,9 @@ const paired = (...roots: string[]) =>
 const real = (ms: number) => Effect.promise(() => Bun.sleep(ms))
 
 const model = SessionRunnerModel.resolved(
-  openaiCompatibleResponses({ apiKey: key, baseURL: `${a.root}/v1`, provider: "cliproxypacer" }).model(modelID),
+  openaiCompatible({ apiKey: key, baseURL: `${a.root}/v1`, provider: "cliproxypacer" }).model(modelID, {
+    api: "responses",
+  }),
   {
     capabilities: { tools: true, input: ["text"], output: ["text"] },
     cost: [],

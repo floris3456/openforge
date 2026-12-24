@@ -5,7 +5,7 @@ import { readdir, stat, writeFile } from "node:fs/promises"
 import path from "path"
 import { Context, Deferred, Effect, Exit, Layer, Option, Schema, Scope, Stream } from "effect"
 import type { ChildProcess } from "effect/process"
-import { AI, LanguageModel, StreamEvent, type LLMRequest } from "@opencode/ai/effect"
+import { AI, StreamEvent, type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
@@ -52,6 +52,7 @@ import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
+import { languageModel } from "../../ai/test/lib/model"
 
 const it = testEffect(tempGlobalLayer)
 
@@ -61,7 +62,7 @@ const model = SessionRunnerModel.node.replace(
     resolve: () =>
       Effect.succeed(
         SessionRunnerModel.resolved(
-          LanguageModel.make({
+          languageModel({
             id: "restart",
             provider: "test",
             api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -95,7 +96,7 @@ const makeWorld = (fullCodemode = true) =>
       repos: path.join(data, "repos"),
     })
     const database = yield* Layer.build(Database.layer())
-    const llm = yield* Layer.build(TestLLM.testLayer({ fallback: TestLLM.text("Done", "done") }))
+    const llm = yield* Layer.build(TestLLM.layer({ fallback: TestLLM.text("Done", "done") }))
     const project = (yield* tmpdirScoped()).path
     // Every command the servers spawn instead of handing to a tool runner.
     const spawns: ChildProcess.Command[] = []
@@ -1098,15 +1099,15 @@ describe("Code Mode scripts across a graceful restart", () => {
     }),
   )
 
-  // The server saves its snapshot under the build's real version. The job that resumes it runs outside the session's
-  // Location services, so it must still see that version instead of taking the snapshot for another build's.
-  it.live("resumes a script whose snapshot was saved under a real build version", () =>
+  // A planned update hands the script to a server of another version, which resumes it: only the run state format and
+  // the program's own engine build decide whether a snapshot resumes.
+  it.live("resumes a script saved by the previous OpenCode version", () =>
     Effect.gen(function* () {
       const built = yield* world
       const gate = yield* Deferred.make<void>()
-      const { tool, session, calls } = yield* bootScript(built, gate, undefined, "local")
+      const { tool, session, calls } = yield* bootScript(built, gate, undefined, "1.0.0")
       const runID = calls[0]!.runID
-      const { app, sessions } = yield* bootNext(built, session, tool, "local")
+      const { app, sessions } = yield* bootNext(built, session, tool, "2.0.0")
       yield* Deferred.succeed(gate, undefined)
       yield* Context.get(app, SessionRestart.Service).resumeSuspendedSessions
 
@@ -1388,13 +1389,16 @@ describe("Code Mode scripts across a graceful restart", () => {
     }),
   )
 
-  it.live("discards a snapshot from another build and ends its call as interrupted", () =>
+  it.live("discards a snapshot in another run state format and ends its call as interrupted", () =>
     Effect.gen(function* () {
       const built = yield* world
       const gate = yield* Deferred.make<void>()
-      const { tool, session, calls, store } = yield* bootScript(built, gate, undefined, "1.0.0")
+      const { tool, session, calls, store } = yield* bootScript(built, gate)
       const runID = calls[0]!.runID
-      const { app, sessions } = yield* bootNext(built, session, tool, "2.0.0")
+      // Builds before the run state format saved their OpenCode version in its place.
+      const saved = Option.getOrThrow(yield* store.read(runID))
+      yield* store.write(runID, { ...saved.header, fingerprint: "1.0.0" }, saved.bytes).pipe(Effect.orDie)
+      const { app, sessions } = yield* bootNext(built, session, tool)
       yield* Context.get(app, SessionRestart.Service).resumeSuspendedSessions
 
       // openforge: the call says so itself, and its chat goes on and reads it, so no notice comes beside it.
@@ -1403,8 +1407,8 @@ describe("Code Mode scripts across a graceful restart", () => {
         { id: "call-execute", state: { status: "error", error: { message: "Interrupted by server restart." } } },
       ])
       expect(yield* codeModeNotices(sessions, session.id)).toEqual([])
-      // The build that saved it cannot resume it, so its snapshot is discarded through the cancel and the saved work
-      // is never reconnected.
+      // This build cannot resume its run state, so its snapshot is discarded through the cancel and the saved work is
+      // never reconnected.
       expect(Option.isNone(yield* store.read(runID))).toBe(true)
       expect(tool.waits).toHaveLength(1)
       expect(tool.starts).toEqual(["work-1"])
@@ -1642,10 +1646,7 @@ describe("Code Mode scripts across a graceful restart", () => {
         yield* Effect.promise(() => writeFile(signal, ""))
         yield* Deferred.await(childResumed)
         expect(yield* shellCall).toMatchObject({
-          state: {
-            status: "completed",
-            content: expect.arrayContaining([{ type: "text", text: expect.stringContaining("shell-done") }]),
-          },
+          state: { status: "completed", content: [{ type: "text", text: expect.stringContaining("shell-done") }] },
         })
         yield* Deferred.succeed(childRelease, undefined)
         yield* waitFor(() => Effect.map(codeModeNotices(resumed, session.id), (notices) => notices.length > 0))
@@ -1748,7 +1749,7 @@ describe("Code Mode scripts across a graceful restart", () => {
         yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(Effect.provide(next))
         yield* Context.get(two, SessionRestart.Service).resumeSuspendedSessions
 
-        yield* waitFor(() => codeModeNotices(resumed, session.id).pipe(Effect.map((notices) => notices.length > 0)))
+        yield* waitFor(() => codeModeNotices(resumed, session.id).pipe(Effect.map((notices) => notices.length >= 2)))
         const notices = yield* codeModeNotices(resumed, session.id)
         expect(notices).toMatchObject(
           expect.arrayContaining([
@@ -1770,13 +1771,9 @@ describe("Code Mode scripts across a graceful restart", () => {
           .get()
           .pipe(Effect.orDie)
         expect(claimB?.suspended).toBeNull()
-        // openforge: the call with no snapshot says itself that it was interrupted, without a notice, and its child never
-        // resumed.
+        // The run with no snapshot was reported interrupted, and its child never resumed.
         expect(childTurns.get("B")).toBe(1)
-        expect((yield* toolParts(resumed, session.id)).find((part) => part.id === "call-execute-b")).toMatchObject({
-          state: { status: "error", error: { message: "Interrupted by server restart." } },
-        })
-        expect(yield* codeModeNotices(resumed, session.id)).toHaveLength(1)
+        expect(yield* codeModeNotices(resumed, session.id)).toHaveLength(2)
       }),
     30_000,
   )
@@ -1881,6 +1878,114 @@ describe("Code Mode scripts across a graceful restart", () => {
         // The parent receives the child's final turn, not the interim text it ended while its script still ran.
         expect(notices[0]?.text).toContain("child-final")
         expect(notices[0]?.text).not.toContain("Still running")
+        expect(notices[0]?.metadata).toMatchObject({ jobID: parentRun, state: "completed" })
+      }),
+    30_000,
+  )
+
+  // A durable agent() child that delegated through SubagentTool to a grandchild must keep that grandchild and wait
+  // for it after a restart: its job is registered before the resumed script waits, and the sweep does not kill it.
+  it.live(
+    "keeps a SubagentTool grandchild of a kept agent() child alive across restart and waits for it",
+    () =>
+      Effect.gen(function* () {
+        const built = yield* world
+        const grandchildStarted = yield* Deferred.make<void>()
+        const grandchildResumed = yield* Deferred.make<void>()
+        const grandchildGate = yield* Deferred.make<void>()
+        let parentTurns = 0
+        let childTurns = 0
+        let grandchildTurns = 0
+        yield* built.llm.serve((request) => {
+          const body = JSON.stringify(request.messages)
+          if (body.includes("Run the slow grandchild") && body.includes("spawned by another session")) {
+            grandchildTurns += 1
+            if (grandchildTurns === 1)
+              return Stream.fromEffect(Deferred.succeed(grandchildStarted, undefined)).pipe(
+                Stream.flatMap(() => Stream.never),
+              )
+            return Stream.fromEffect(Deferred.succeed(grandchildResumed, undefined)).pipe(
+              Stream.flatMap(() => Stream.fromEffect(Deferred.await(grandchildGate))),
+              Stream.flatMap(() => Stream.fromIterable(TestLLM.text("grandchild done", "grandchild-done"))),
+            )
+          }
+          if (body.includes("You are a subagent started by a Code Mode script") && body.includes("Check the draft")) {
+            childTurns += 1
+            if (childTurns === 1)
+              return TestLLM.toolCall("call-subagent", "subagent", {
+                agent: "general",
+                description: "slow grandchild",
+                prompt: "Run the slow grandchild",
+              })
+            if (childTurns === 2) return TestLLM.text("child interim", "child-interim")
+            return TestLLM.text("child final", "child-final")
+          }
+          if (!request.tools.some((tool) => tool.name === "execute")) return TestLLM.text("Done", "done")
+          parentTurns += 1
+          return parentTurns === 1
+            ? TestLLM.toolCall("call-execute", "execute", {
+                code: 'return await agent("Check the draft", { agent: "general" })',
+              })
+            : TestLLM.text("Done", "done")
+        })
+        const flags = "full_codemode,codemode_agents,subagent_join"
+        const first = yield* Scope.make()
+        const store = yield* built.snapshots(first)
+        const one = yield* built.server(first, true, undefined, undefined, flags)
+        const sessions = Context.get(one, Session.Service)
+        const session = yield* create(sessions, built.project)
+        const located = Context.get(one, LocationServiceMap.Service).get(session.location)
+        yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(Effect.provide(located))
+        yield* sessions.prompt({ sessionID: session.id, text: "run it" })
+        yield* Deferred.await(grandchildStarted)
+        yield* waitFor(() =>
+          sessions
+            .list({ parentID: session.id })
+            .pipe(Effect.map((list) => list.data.some((child) => child.agent === Agent.ID.make("general")))),
+        )
+        const [agentChild] = (yield* sessions.list({ parentID: session.id })).data
+        if (agentChild === undefined) return yield* Effect.die(new Error("agent() started no child"))
+        yield* waitFor(() =>
+          sessions.context(agentChild.id).pipe(
+            Effect.orDie,
+            Effect.map((messages) =>
+              messages.some(
+                (message) =>
+                  message.type === "assistant" &&
+                  message.content.some((part) => part.type === "text" && part.text.includes("child interim")),
+              ),
+            ),
+          ),
+        )
+        const parentRun = (yield* toolParts(sessions, session.id)).flatMap((part) => {
+          if (part.name !== "execute" || part.state.status !== "running") return []
+          const data = part.state.data as { runID?: unknown } | undefined
+          return typeof data?.runID === "string" ? [data.runID] : []
+        })[0]
+        if (parentRun === undefined) return yield* Effect.die(new Error("execute saved no run ID"))
+        expect(yield* Context.get(one, PersistentPty.Service).handoff()).not.toBeNull()
+        expect(yield* suspendRun(store, parentRun)).toBe(true)
+        yield* Scope.close(first, Exit.void)
+
+        const second = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(second, Exit.void))
+        const two = yield* built.server(second, true, undefined, undefined, flags)
+        const resumed = Context.get(two, Session.Service)
+        const next = Context.get(two, LocationServiceMap.Service).get(session.location)
+        yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(Effect.provide(next))
+        yield* Context.get(two, SessionRestart.Service).resumeSuspendedSessions
+
+        // The grandchild survived restart and is running its resumed turn; the parent wait has not closed its child.
+        const resumedTurn = yield* Deferred.await(grandchildResumed).pipe(Effect.timeoutOption("3 seconds"))
+        expect(Option.isSome(resumedTurn)).toBe(true)
+        const keptChild = yield* resumed.get(agentChild.id)
+        expect(CodeModeAgents.isClosedWorker(keptChild.id, keptChild.metadata)).toBe(false)
+        expect(yield* codeModeNotices(resumed, session.id)).toEqual([])
+        yield* Deferred.succeed(grandchildGate, undefined)
+        yield* waitFor(() => Effect.map(codeModeNotices(resumed, session.id), (notices) => notices.length > 0))
+        const notices = yield* codeModeNotices(resumed, session.id)
+        expect(notices).toHaveLength(1)
+        expect(notices[0]?.text).toContain("child final")
         expect(notices[0]?.metadata).toMatchObject({ jobID: parentRun, state: "completed" })
       }),
     30_000,

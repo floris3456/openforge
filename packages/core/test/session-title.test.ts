@@ -3,18 +3,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, beforeEach, expect } from "bun:test"
-import {
-  ai,
-  AI,
-  AIError,
-  InvalidRequestError,
-  StreamEvent,
-  LanguageModel,
-  Message,
-  SystemPart,
-  TransportError,
-  type LLMRequest,
-} from "@opencode/ai/effect"
+import { ai, AI, AIError, StreamEvent, Message, SystemPart, type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { openai } from "@opencode/ai/providers/openai"
 import { Agent } from "@opencode/core/agent"
@@ -46,6 +35,7 @@ import { Money } from "@opencode/schema/money"
 import { Deferred, Effect, Fiber, Layer, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { testEffect } from "./lib/effect"
+import { languageModel } from "../../ai/test/lib/model"
 
 // The store thread is off by default: these tests turn it on.
 const switched = { before: process.env.OPENFORGE_STORE_THREAD }
@@ -60,12 +50,12 @@ let selectedSmall: Model.Info | undefined
 let selectedPrimary: Model.Info | undefined
 let configuredTitle: Model.Info | undefined
 let selections: Array<Session.Info["model"]> = []
-const model = LanguageModel.make({
+const model = languageModel({
   id: "title-model",
   provider: "test",
   api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
 })
-const smallModel = LanguageModel.make({
+const smallModel = languageModel({
   id: "title-small",
   provider: "test",
   api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -81,7 +71,7 @@ const cost = [
   },
 ]
 const providerRejected = (input: { readonly message: string }) =>
-  new AIError({ reason: new InvalidRequestError(input) })
+  new AIError({ reason: new AIError.InvalidRequest(input) })
 
 const successfulTitle = () =>
   Stream.make(
@@ -353,7 +343,7 @@ for (const timing of ["start", "end"] as const)
       ]
       titleStream = (request) =>
         ai.stream({ ...request, model: openai({ apiKey: "test" }).model("title-model") }).pipe(
-          Stream.provide(AI.fetchLayer),
+          Stream.provide(AI.layerFetch),
           Stream.provideService(
             FetchHttpClient.Fetch,
             Object.assign(
@@ -889,7 +879,7 @@ it.effect("does not rename after a failed title stream", () =>
     titleStream = () =>
       Stream.fail(
         new AIError({
-          reason: new TransportError({ message: "Disconnected", transport: "http", operation: "request" }),
+          reason: new AIError.Network({ message: "Disconnected", transport: "http", operation: "request" }),
         }),
       )
 

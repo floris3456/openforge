@@ -169,11 +169,6 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
         "integration.oauth.status",
         Effect.fnUntraced(function* (ctx) {
           const service = yield* Integration.Service
-          if (!(yield* service.get(ctx.params.integrationID)))
-            return yield* new IntegrationNotFoundError({
-              integrationID: ctx.params.integrationID,
-              message: `Integration not found: ${ctx.params.integrationID}`,
-            })
           return yield* response(
             service.oauth
               .status({
@@ -197,11 +192,6 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
         "integration.oauth.complete",
         Effect.fnUntraced(function* (ctx) {
           const service = yield* Integration.Service
-          if (!(yield* service.get(ctx.params.integrationID)))
-            return yield* new IntegrationNotFoundError({
-              integrationID: ctx.params.integrationID,
-              message: `Integration not found: ${ctx.params.integrationID}`,
-            })
           yield* service.oauth
             .complete({
               integrationID: ctx.params.integrationID,
@@ -276,11 +266,6 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
         "integration.command.status",
         Effect.fnUntraced(function* (ctx) {
           const service = yield* Integration.Service
-          if (!(yield* service.get(ctx.params.integrationID)))
-            return yield* new IntegrationNotFoundError({
-              integrationID: ctx.params.integrationID,
-              message: `Integration not found: ${ctx.params.integrationID}`,
-            })
           return yield* response(
             service.command
               .status({

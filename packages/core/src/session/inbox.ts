@@ -1,6 +1,6 @@
 export * as SessionInbox from "./inbox.js"
 
-import { and, asc, eq, or } from "drizzle-orm"
+import { and, asc, eq, inArray, or } from "drizzle-orm"
 import { absurd, Array, Context, DateTime, Effect, Layer, Option, Schema } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import {
@@ -23,6 +23,8 @@ import {
 import { Database } from "../database/database.js"
 import { Bus } from "../bus.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
+import { SessionDoorbell } from "./doorbell.js"
+import { NotFoundError } from "./error.js"
 import { SessionEvent } from "./event.js"
 import { SessionPlace } from "@opencode/schema/session-place"
 import { SessionBlob } from "./blob.js"
@@ -30,12 +32,10 @@ import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStoreCommits } from "./store-commits.js"
 import { SessionStored } from "./stored.js"
-import { SessionInboxTable, SessionMessageTable } from "./sql.js"
+import { SessionInboxTable, SessionMessageTable, SessionTable } from "./sql.js"
 import { SessionHistory } from "./history.js"
 
 type DatabaseService = Database.Interface["db"]
-
-export const retireWakes = SessionStoreCommits.retireWakesBody
 
 export {
   Compaction,
@@ -194,19 +194,28 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     return existing
   })
 
+  /**
+   * Admits pending work. `wake` rings the doorbell atomically with the admission; a reconciled
+   * duplicate never rings again, so replaying an outbox cannot revive a stopped Session.
+   */
   const admit = Effect.fn("SessionInbox.admit")(function* <Type extends Item["type"]>(request: {
     readonly id: SessionMessage.ID
     readonly sessionID: SessionSchema.ID
     readonly item: Item & { readonly type: Type }
+    readonly wake?: boolean
   }) {
     const existing = yield* reconcile({ ...request, type: request.item.type, delivery: request.item.delivery })
     if (existing !== undefined) return existing
     const admitted = yield* bus
-      .publish(SessionEvent.InboxEnqueued, {
-        inboxID: request.id,
-        sessionID: request.sessionID,
-        item: request.item,
-      })
+      .publish(
+        SessionEvent.InboxEnqueued,
+        {
+          inboxID: request.id,
+          sessionID: request.sessionID,
+          item: request.item,
+        },
+        request.wake ? { commit: SessionStoreCommits.ringing(db, request.sessionID) } : undefined,
+      )
       .pipe(
         Effect.map((event) =>
           Info.make({
@@ -216,12 +225,15 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
             ...request.item,
           }),
         ),
-        Effect.catchDefect((defect) =>
-          defect instanceof LifecycleConflict
-            ? find(db, request.id).pipe(
-                Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
-              )
-            : Effect.die(defect),
+        Effect.catchDefect(
+          (defect): Effect.Effect<Info, LifecycleConflict | NotFoundError> =>
+            defect instanceof NotFoundError
+              ? Effect.fail(defect)
+              : defect instanceof LifecycleConflict
+                ? find(db, request.id).pipe(
+                    Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
+                  )
+                : Effect.die(defect),
         ),
       )
     if (!matches(admitted, { ...request, type: request.item.type }))
@@ -229,19 +241,24 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     return admitted
   })
 
+  /** Admits a compaction request, coalescing with a pending one. Every accepted request rings the doorbell. */
   const admitCompaction = Effect.fn("SessionInbox.admitCompaction")(function* (input: {
     readonly id: SessionMessage.ID
     readonly sessionID: SessionSchema.ID
     readonly delivery: Delivery
     /** The models to write the summary (`CompactionPayload.models`). A compaction already waiting keeps its own. */
     readonly models?: CompactionPayload["models"]
+    readonly wake?: boolean
   }) {
+    const wake = input.wake ?? true
+    const coalesced = <A>(item: A) =>
+      (wake ? SessionDoorbell.ring(db, input.sessionID) : Effect.void).pipe(Effect.as(item))
     return yield* serialized(
       input.sessionID,
       Effect.gen(function* () {
         const exact = yield* find(db, input.id)
         if (exact) {
-          if (exact.type === "compaction" && exact.sessionID === input.sessionID) return exact
+          if (exact.type === "compaction" && exact.sessionID === input.sessionID) return yield* coalesced(exact)
           return yield* new LifecycleConflict({ id: input.id })
         }
         const promoted = yield* promotedFromMessage(db, input.sessionID, input.id, input.delivery)
@@ -258,7 +275,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
           .pipe(Effect.orDie)
         if (pending) {
           const item = fromRow(pending)
-          if (item.type === "compaction") return item
+          if (item.type === "compaction") return yield* coalesced(item)
           return yield* Effect.die(new Error(`Expected pending compaction ${pending.id}`))
         }
         return yield* admit({
@@ -269,6 +286,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
             payload: input.models ? { models: input.models } : {},
             delivery: input.delivery,
           },
+          wake,
         })
       }),
     )
@@ -285,8 +303,8 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
   )
 
   /**
-   * openforge: takes the silence off those of `ids` still waiting silently, before the chat is woken for them: from then
-   * on each starts a turn as any message does, also after a restart (`plan`). `metadata` goes on them with it. Gives
+   * openforge: takes the silence off those of `ids` still waiting silently and rings the doorbell for them in the same
+   * transaction: from then on each starts a turn as any message does, also after a restart (`plan`). `metadata` goes on them with it. Gives
    * whether there was one. A note keeps its ID and goes behind what waits already.
    */
   const rouse = Effect.fn("SessionInbox.rouse")(function* (
@@ -317,6 +335,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
                   delivery: item.delivery,
                 },
               },
+              { commit: () => SessionDoorbell.ring(db, sessionID) },
             ] as const,
           ]
         })
@@ -330,11 +349,15 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
   const steer = Effect.fn("SessionInbox.steer")((input: PendingRef) =>
     publishMutation(
       input,
-      bus.publish(SessionEvent.InboxDeliveryChanged, {
-        sessionID: input.sessionID,
-        inboxID: input.id,
-        delivery: "steer",
-      }),
+      bus.publish(
+        SessionEvent.InboxDeliveryChanged,
+        {
+          sessionID: input.sessionID,
+          inboxID: input.id,
+          delivery: "steer",
+        },
+        { commit: SessionStoreCommits.ringing(db, input.sessionID) },
+      ),
     ),
   )
 
@@ -394,6 +417,15 @@ export const projectAdmitted = Effect.fn("SessionInbox.projectAdmitted")(functio
     readonly timeCreated: number
   },
 ) {
+  // Abort the publish transaction with NotFoundError (via defect channel, matching LifecycleConflict)
+  // if the Session was removed concurrently, instead of dying on the session_inbox foreign-key constraint.
+  const session = yield* db
+    .select({ id: SessionTable.id })
+    .from(SessionTable)
+    .where(eq(SessionTable.id, request.sessionID))
+    .get()
+    .pipe(Effect.orDie)
+  if (session === undefined) return yield* Effect.die(new NotFoundError({ sessionID: request.sessionID }))
   const message = yield* db
     .select({ id: SessionMessageTable.id })
     .from(SessionMessageTable)
@@ -514,6 +546,32 @@ const listRows = (db: DatabaseService, sessionID: SessionSchema.ID) =>
 
 export const list = Effect.fn("SessionInbox.list")(function* (db: DatabaseService, sessionID: SessionSchema.ID) {
   return (yield* SessionBlob.hydrateInbox(db, yield* listRows(db, sessionID))).map(fromRow)
+})
+
+/** Promotable inbox rows across Sessions, oldest first by admission order. */
+export const listPromotable = Effect.fn("SessionInbox.listPromotable")(function* (
+  db: DatabaseService,
+  sessionIDs: ReadonlyArray<SessionSchema.ID>,
+) {
+  if (sessionIDs.length === 0) return []
+  const rows = yield* db
+    .select({
+      sessionID: SessionInboxTable.session_id,
+      type: SessionInboxTable.type,
+      delivery: SessionInboxTable.delivery,
+    })
+    .from(SessionInboxTable)
+    .where(
+      and(inArray(SessionInboxTable.session_id, sessionIDs), inArray(SessionInboxTable.type, ["user", "synthetic"])),
+    )
+    .orderBy(asc(SessionInboxTable.enqueued_seq))
+    .all()
+    .pipe(Effect.orDie)
+  return rows.flatMap((row) => {
+    if (row.type !== "user" && row.type !== "synthetic") return []
+    if (row.delivery !== "steer" && row.delivery !== "queue") return []
+    return [{ sessionID: row.sessionID, type: row.type, delivery: row.delivery }]
+  })
 })
 
 /** {@link list} for clients that fetch media themselves: files stored in `blob` stay `media:` refs. */
@@ -638,6 +696,13 @@ export function plan(pending: ReadonlyArray<Promotion>, reach: Reach, held = fal
   if (isPrompt(queued)) return reach === "input" ? { _tag: "Promote", items: [queued] } : { _tag: "Parked" }
   return reach === "steer" ? { _tag: "Parked" } : { _tag: "Control", item: queued }
 }
+
+/** Whether a drain has work at this boundary. */
+export const drainable = (boundary: Boundary) => boundary._tag === "Control" || boundary._tag === "Promote"
+
+/** The item this boundary handles first, if any. */
+export const head = (boundary: Boundary): Promotion | undefined =>
+  boundary._tag === "Control" ? boundary.item : boundary._tag === "Promote" ? boundary.items[0] : undefined
 
 const kind = (type: Item["type"]): "prompt" | "control" => {
   switch (type) {

@@ -37,8 +37,24 @@ export const toolDefinitions = (registry: Tool.Interface, permissions?: Permissi
     .snapshot(permissions ? PermissionPolicy.fromRules(permissions) : undefined)
     .pipe(Effect.map((toolSet) => toolSet.definitions))
 
-export const codeModeListings = (catalog: CodeModeCatalog.Inventory) =>
-  CodeModeCatalog.summarize(catalog, { budget: Infinity }).namespaces.flatMap((namespace) => namespace.entries)
+/** The paths of the tools a catalog lists with their signatures; with `whole` 0 only the pinned ones. */
+export const codeModeListed = (catalog: CodeModeCatalog.Inventory, options?: { readonly whole?: number }) =>
+  CodeModeCatalog.build(catalog, options).blocks.flatMap((block) =>
+    block._tag === "tool" ? [block.path.join(".")] : [],
+  )
+
+/** Every Code Mode tool's path, signature and description, listed or not. */
+export const codeModeListings = (catalog: CodeModeCatalog.Inventory) => listings(catalog.tools, [])
+
+const listings = (
+  entries: CodeModeCatalog.Inventory["tools"],
+  parent: ReadonlyArray<string>,
+): ReadonlyArray<{ readonly path: string; readonly line: string }> =>
+  entries.flatMap((entry) =>
+    entry.type === "tool"
+      ? [{ path: [...parent, entry.name].join("."), line: `${entry.signature} // ${entry.description}` }]
+      : listings(entry.tools, [...parent, entry.name]),
+  )
 
 export function waitForTool(registry: Tool.Interface, name: string, remaining = 1000): Effect.Effect<void, Error> {
   return Effect.gen(function* () {

@@ -100,8 +100,9 @@ const Quarter = 15 * 60 * 1_000
 /** `between` runs after each statement; it must give the thread a turn. */
 export const read = Effect.fn("StatsRead.read")(function* (db: Db, input: Input, between: Effect.Effect<void>) {
   const to = input.to
-  const project = input.projectID === undefined ? sql`` : sql`AND session.project_id = ${input.projectID}`
-  const from = input.from ?? (yield* firstMessage(db, to, input.projectID)) ?? to
+  const projectID = input.projectID || undefined
+  const project = projectID === undefined ? sql`` : sql`AND session.project_id = ${projectID}`
+  const from = input.from ?? (yield* firstMessage(db, to, projectID)) ?? to
   const toolMode = input.tools ?? "summary"
   const sessions = new Set<string>()
   const subagents = new Set<string>()
@@ -287,9 +288,9 @@ export const read = Effect.fn("StatsRead.read")(function* (db: Db, input: Input,
     start += Math.floor((next - start) / Window) * Window
     const window = { from: start, to: Math.min(to, start + Window) }
     const pieces =
-      input.projectID === undefined
+      projectID === undefined
         ? yield* timePieces(db, window, between)
-        : yield* chatPieces(db, window, between, input.projectID)
+        : yield* chatPieces(db, window, between, projectID)
     for (const readPiece of reads)
       for (const piece of pieces) {
         yield* readPiece(piece).pipe(Effect.orDie)
@@ -301,7 +302,7 @@ export const read = Effect.fn("StatsRead.read")(function* (db: Db, input: Input,
   const ids = yield* db
     .select({ id: SessionTable.id })
     .from(SessionTable)
-    .where(input.projectID === undefined ? undefined : eq(SessionTable.project_id, input.projectID))
+    .where(projectID === undefined ? undefined : eq(SessionTable.project_id, projectID))
     .all()
     .pipe(Effect.orDie)
   const events = (yield* Effect.forEach(
@@ -483,12 +484,14 @@ const chatPieces = Effect.fnUntraced(function* (
   return pieces
 })
 
+// Stored rows can predate the non-negative clamp in SessionUsage (e.g. migrated from v1), so clamp them here too.
 function rowTokens(row: MessageRow): Tokens {
+  const count = (value: number | null) => Math.max(0, value ?? 0)
   return {
-    input: row.input ?? 0,
-    output: row.output ?? 0,
-    reasoning: row.reasoning ?? 0,
-    cache: { read: row.cacheRead ?? 0, write: row.cacheWrite ?? 0 },
+    input: count(row.input),
+    output: count(row.output),
+    reasoning: count(row.reasoning),
+    cache: { read: count(row.cacheRead), write: count(row.cacheWrite) },
   }
 }
 

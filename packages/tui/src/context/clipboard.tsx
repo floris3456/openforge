@@ -1,9 +1,12 @@
+import type { ClipboardSelection } from "@opentui/core"
 import { createContext, type JSX, useContext } from "solid-js"
 
 export type ClipboardContent = Readonly<{ data: string; mime: string }>
+// The first selection decides whether a write succeeds; later selections are best effort.
+export type ClipboardSelections = readonly [ClipboardSelection, ...ClipboardSelection[]]
 export type ClipboardService = Readonly<{
   read(): Promise<ClipboardContent | undefined>
-  write(text: string): Promise<void>
+  write(text: string, selections?: ClipboardSelections): Promise<void>
   /** Empties the clipboard on every route it was written to. */
   clear?(): Promise<void>
   /**

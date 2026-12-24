@@ -12,7 +12,7 @@ import type { PluginInternal } from "../internal.js"
 export const providerID = Provider.ID.make(PacerEndpoint.id)
 const name = "CLIProxyPacer"
 // Claude speaks Anthropic Messages, every other model OpenAI Responses; both packages are HTTP only.
-const RESPONSES = "@opencode/ai/providers/openai-compatible-responses"
+const RESPONSES = "@opencode/ai/providers/openai-compatible/responses"
 const MESSAGES = "@opencode/ai/providers/anthropic-compatible"
 // A model that answers only images goes to CPP's /v1/images/generations and /v1/images/edits (spec image-tools).
 const IMAGES = "@opencode/ai/providers/openai-compatible/images"

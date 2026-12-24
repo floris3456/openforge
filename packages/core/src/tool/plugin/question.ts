@@ -3,6 +3,7 @@ export * as QuestionTool from "./question.js"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Schema } from "effect"
+import { CodeModeTool } from "../../codemode/tool.js"
 import { Config } from "../../config.js"
 import { Form } from "../../form.js"
 import { Permission } from "../../permission.js"
@@ -62,6 +63,7 @@ export const Plugin = {
     // question withdraws the chat's open one (the workspace's spec docs/specs/questions-dont-block.md).
     const ask = (
       context: Tool.Context,
+      parent: string | undefined,
       fields: Form.Fields,
     ): Effect.Effect<
       Form.TerminalState | Form.Open<ReadonlyArray<string>>,
@@ -71,7 +73,7 @@ export const Plugin = {
         const request: Form.CreateInput = {
           sessionID: context.sessionID,
           title: "Questions",
-          metadata: { kind: "question", tool: { messageID: context.messageID, id: context.id } },
+          metadata: { kind: "question", tool: { messageID: context.messageID, id: parent ?? context.id } },
           fields,
         }
         yield* open.withdraw(context.sessionID)
@@ -100,8 +102,9 @@ export const Plugin = {
               })
               .pipe(
                 Effect.mapError((error) => new ToolFailure({ message: "Permission denied: question", error })),
-                Effect.andThen(
-                  ask(context, [
+                Effect.andThen(CodeModeTool.Parent),
+                Effect.andThen((parent) =>
+                  ask(context, parent, [
                     toField(input.questions[0], 0),
                     ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
                   ]).pipe(Effect.orDie),

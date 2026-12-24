@@ -4,7 +4,7 @@ import { and, eq, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import type { Database } from "../database/database.js"
 import { SessionBlob } from "../session/blob.js"
-import { BlobTable, SessionInboxTable, SessionMessageTable, SessionPartTable } from "../session/sql.js"
+import { LegacyBlobTable, SessionInboxTable, SessionMessageTable, SessionPartTable } from "../session/sql.js"
 import { MediaFiles } from "./files.js"
 import type { MediaGate } from "./gate.js"
 
@@ -77,8 +77,8 @@ const moveBlob = Effect.fnUntraced(function* (
   gate: MediaGate.Interface,
 ) {
   const blob = yield* db
-    .select({ hash: BlobTable.hash, data: BlobTable.data })
-    .from(BlobTable)
+    .select({ hash: LegacyBlobTable.hash, data: LegacyBlobTable.data })
+    .from(LegacyBlobTable)
     .where(sql`rowid = ${rowid}`)
     .get()
     .pipe(Effect.orDie)
@@ -93,9 +93,9 @@ const moveBlob = Effect.fnUntraced(function* (
   yield* Effect.promise(() => MediaFiles.put(folder, blob.hash, blob.data))
   yield* gate.write(
     db
-      .update(BlobTable)
+      .update(LegacyBlobTable)
       .set({ data: SessionBlob.EMPTY })
-      .where(and(eq(BlobTable.hash, blob.hash), sql`length(${BlobTable.data}) > 0`))
+      .where(and(eq(LegacyBlobTable.hash, blob.hash), sql`length(${LegacyBlobTable.data}) > 0`))
       .run()
       .pipe(Effect.orDie),
   )
@@ -238,7 +238,7 @@ const moveInbox = Effect.fnUntraced(function* (
   )
 })
 
-const write = (folder: string, blobs: ReadonlyArray<typeof BlobTable.$inferInsert>) =>
+const write = (folder: string, blobs: ReadonlyArray<typeof LegacyBlobTable.$inferInsert>) =>
   Effect.forEach(blobs, (blob) => Effect.promise(() => MediaFiles.put(folder, blob.hash, blob.data)), {
     discard: true,
   })

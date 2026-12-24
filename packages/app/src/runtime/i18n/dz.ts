@@ -727,9 +727,9 @@ export const dict = {
   "server.connect.address.invalid": "ནུས་ཅན་ HTTP ཡང་ན་ HTTPS སར་བར་ཁ་བྱང་ཅིག་བཙུགས།",
   "server.connect.failed": "མཐུད་མ་ཚུགས། སར་བར་ཁ་བྱང་དང་ཆོག་ཡིག་ཞིབ་དཔྱད་འབད་ཞིནམ་ལས་ ལོག་སྟེ་འབད་རྩོལ་བསྐྱེད།",
   "server.connect.scan": "QR གསང་གྲངས་པར་བཤུས་",
-  "server.connect.scan.description": "ཁྱོད་རའི་པར་ཆས་འདི་ opencode pair གིས་སྟོན་མི་ QR གསང་ཡིག་ལུ་སྟོན་དགོ།",
+  "server.connect.scan.description": "ཁྱོད་རའི་པར་ཆས་འདི་ openforge pair གིས་སྟོན་མི་ QR གསང་ཡིག་ལུ་སྟོན་དགོ།",
   "server.connect.scan.invalid":
-    "འདི་ OpenCode ཆ་སྒྲིག་ཨང་རྟགས་ཅིག་མེན། opencode pair གིས་སྟོན་ཡོད་པའི་ཨང་རྟགས་འདི་པར་བཤུས་འབད།",
+    "འདི་ OpenCode ཆ་སྒྲིག་ཨང་རྟགས་ཅིག་མེན། openforge pair གིས་སྟོན་ཡོད་པའི་ཨང་རྟགས་འདི་པར་བཤུས་འབད།",
   "server.connect.camera": "པར་ཆས་ཆ་སྒྲིག་འབད་དོ།",
   "server.connect.camera.starting": "པར་ཆས་ཁ་ཕྱེ་དོ...",
   "server.connect.mixedContent":
@@ -835,7 +835,7 @@ export const dict = {
   "toast.migration.progress.working.current": "གནད་སྡུད་གནས་སྤོ་འབད་དོ་ {{current}}",
   "toast.migration.progress.working.progress": "གནད་སྡུད་གནས་སྤོ་འབད་དོ་ {{current}}/{{total}}",
   "command.session.location.cycle": "ལཱ་ཡུན་གྱི་ས་གནས་སོར།",
-  "dialog.provider.anthropic.note": "API ལྡེ་མིག་བརྒྱུད་དེ་ Claude དཔེ་ཚད་ཚུ་ལུ་ཐད་ཀར་འཛུལ་སྤྱོད།",
+  "dialog.provider.anthropic.note": "Claude དཔེ་ཚད་ཚུ་ལུ་ཐད་ཀར་འཛུལ་སྤྱོད།",
   "prompt.toast.uploading.percent": "{{percent}}%",
   "prompt.toast.uploading.cancelFile": "{{filename}} སྐྱེལ་བཙུགས་འབད་ནི་ཆ་མེད་བཏང་།",
   "prompt.toast.uploadFailed.title": "སྐྱེལ་བཙུགས་འཐུས་ཤོར།",
@@ -916,7 +916,6 @@ export const dict = {
   "dialog.provider.connected": "མཐུད་ཡོདཔ།",
   "dialog.provider.connections.count.one": "མཐུད་ལམ་ {{count}}",
   "dialog.provider.connections.count.other": "མཐུད་ལམ་ {{count}}",
-  "dialog.provider.claudeAgent.note": "ཁྱོད་ཀྱི་ Claude འཆར་གཞི་ ཡང་ན་ Claude Code ནང་བསྐྱོད་གཞན་ཅིག་ལག་ལེན་འཐབ།",
   "dialog.model.unavailable": "{{model}} (འཐོབ་མི་ཚུགས)",
   "dialog.model.chatgptPlan": "ChatGPT འཆར་གཞི་ལག་ལེན་འཐབ་དོ།",
   "dialog.model.chatgptManageUsage": "ལག་ལེན་འཛིན་སྐྱོང་།",
@@ -1081,10 +1080,11 @@ export const dict = {
   "server.connect.link": "ཆ་སྒྲིག་འབྲེལ་མཐུད།",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "opencode pair ལས་ ཡང་ན་ སར་བར་གྱི་གློག་རིག་གུ་ Settings → Pairing ལས་ ཆ་སྒྲིག་འབྲེལ་མཐུད་ཆ་ཚང་འདི་སྦྱར།",
+    "openforge pair ལས་ ཡང་ན་ སར་བར་གྱི་གློག་རིག་གུ་ Settings → Pairing ལས་ ཆ་སྒྲིག་འབྲེལ་མཐུད་ཆ་ཚང་འདི་སྦྱར།",
   "server.connect.password.prompt": "ཆ་སྒྲིག་འབྲེལ་མཐུད་མེད་ག?",
   "server.connect.password.use": "ཆོག་ཡིག་ལག་ལེན་འཐབ།",
-  "server.connect.password.hint": "དེ་བལྟ་ནིའི་དོན་ལུ་ སར་བར་གྱི་གློག་རིག་གུ་ opencode service get password གཡོག་བཀོལ།",
+  "server.connect.password.hint":
+    "དེ་བལྟ་ནིའི་དོན་ལུ་ སར་བར་གྱི་གློག་རིག་གུ་ openforge service get password གཡོག་བཀོལ།",
   "server.connect.link.prompt": "ཆ་སྒྲིག་འབྲེལ་མཐུད་ཡོད་ག?",
   "server.connect.link.use": "ཆ་སྒྲིག་འབྲེལ་མཐུད་ལག་ལེན་འཐབ།",
   "server.connect.pair.link":
@@ -1092,11 +1092,11 @@ export const dict = {
   "server.connect.scan.failed":
     "བརའུ་ཟར་འདི་གིས་ QR ཨང་རྟགས་ལྷག་མ་ཚུགས། ཁྱོད་ཀྱི་མཐུད་ལམ་རྒྱས་བཤད་ཚུ་ ལག་ཐོག་ལས་བཙུགས།",
   "server.connect.link.expired":
-    "ཆ་སྒྲིག་འབྲེལ་མཐུད་འདི་ དུས་ཚོད་ཡོལ་ཡོདཔ་ ཡང་ན་ ཧེ་མ་ལས་ལག་ལེན་འཐབ་ཡོདཔ། གསརཔ་ཐོབ་ནིའི་དོན་ལུ་ opencode pair གཡོག་བཀོལ།",
+    "ཆ་སྒྲིག་འབྲེལ་མཐུད་འདི་ དུས་ཚོད་ཡོལ་ཡོདཔ་ ཡང་ན་ ཧེ་མ་ལས་ལག་ལེན་འཐབ་ཡོདཔ། གསརཔ་ཐོབ་ནིའི་དོན་ལུ་ openforge pair གཡོག་བཀོལ།",
   "server.connect.link.unreachable":
     "{{url}} ལུ་ལྷོད་མ་ཚུགས། ཐབས་འཕྲུལ་འདི་གིས་ སར་བར་ལུ་ལྷོད་ཚུགསཔ་ཨིན་ན་ ཞིབ་དཔྱད་འབད་ཞིནམ་ལས་ ལོག་འབད་རྩོལ་བསྐྱེད།",
   "server.connect.link.legacy":
-    "ཆ་སྒྲིག་ཨང་རྟགས་འདི་ OpenCode གི་ཐོན་རིམ་རྙིངམ་ལས་ཨིན། སར་བར་གུ་ OpenCode དུས་མཐུན་བཟོ་ཞིནམ་ལས་ opencode pair ལོག་གཡོག་བཀོལ།",
+    "ཆ་སྒྲིག་ཨང་རྟགས་འདི་ OpenCode གི་ཐོན་རིམ་རྙིངམ་ལས་ཨིན། སར་བར་གུ་ OpenCode དུས་མཐུན་བཟོ་ཞིནམ་ལས་ openforge pair ལོག་གཡོག་བཀོལ།",
   "server.connect.camera.native":
     "ཤོག་ལེབ་འདི་གིས་ HTTP གུ་ པར་ཆས་ལག་ལེན་འཐབ་མི་ཚུགས། གོང་གི་ཆ་སྒྲིག་འབྲེལ་མཐུད་འདི་སྦྱར།",
   "dialog.server.signedOut":
@@ -1151,6 +1151,30 @@ export const dict = {
   "session.goLimit.reset": "དེ་ {{time}} ལུ་སླར་སྒྲིག་འབདཝ་ཨིན།",
   "session.goLimit.extraUsage": "Extra Usage ཁ་ཕྱེ།",
   "session.goLimit.switchFree": "རིན་མེད་དཔེ་ཚད་ཅིག་ལུ་སོར།",
+  "session.goLimit.titleWindow": "{{product}} {{name}} ལག་ལེན་ཚད་ལུ་ལྷོད་ཡོདཔ།",
+  "session.goLimit.window.fiveHour": "ཆུ་ཚོད་ 5",
+  "session.goLimit.window.weekly": "བདུན་ཕྲག་རེའི",
+  "session.goLimit.window.monthly": "ཟླ་རིམ",
+  "session.goLimit.ownerOrAdmin": "བདག་པོའམ་བདག་སྐྱོང་པ་གིས་ Use balance ཁ་ཕྱེ་ཚུགས།",
+  "session.goAccess.ended": "{{product}} མཇུག་བསྡུ་ཡོདཔ།",
+  "session.goAccess.unchanged": "ཁྱོད་ཀྱི་ལཱ་ཡུན་དང་སྒྲིག་སྟངས་ཚུ་འགྱུར་བ་མེད།",
+  "session.goAccess.lapsed": "{{product}} བསྐྱར་གསོ་ལུ་བསྒུག་སྡོད་ཡོདཔ།",
+  "session.goAccess.lapsedPay": "ཤུལ་མའི་ཟླ་བའི་དངུལ་སྤྲོད་ཚརཝ་ཅིག་ལོག་འོང་།",
+  "session.goAccess.lapsedUpdatePayment": "དངུལ་སྤྲོད་ཐབས་ལམ་དུས་མཐུན་བཟོ་ཞིནམ་ལས་ལོག་འོང་།",
+  "session.goAccess.paused": "{{product}} ཚེས་ {{date}} ཚུན་བཀག་བཞག་ཡོདཔ།",
+  "session.goAccess.pausedUndated": "{{product}} བཀག་བཞག་ཡོདཔ།",
+  "session.goAccess.pausedBody": "དེ་བསྒང་རང་གིས་འཕྲོ་མཐུད་འོང་།",
+  "session.goAction.renew": "{{product}} བསྐྱར་གསོ་འབད།",
+  "session.goAction.pay": "ཤུལ་མའི་ཟླ་བའི་དངུལ་སྤྲོད།",
+  "session.goAction.updatePayment": "དངུལ་སྤྲོད་ཐབས་ལམ་དུས་མཐུན་བཟོ།",
+  "session.goAction.resume": "{{product}} འཕྲོ་མཐུད།",
+  "session.goAction.extraUsage": "Use balance ཁ་ཕྱེ།",
+  "session.goAction.upgrade": "Go Plus ལུ་ཡར་སེང་འབད།",
+  "session.goAction.addBalance": "ལྷག་ལུས་ཁ་སྐོང་།",
+  "session.goBalance.goTitle": "OpenCode Go ཚད་མཐའ་ལག་ལེན་འཐབ་ཚར་ཡི།",
+  "session.goBalance.title": "ཁྱོད་ཀྱི་ལྷག་ལུས་སྟོངམ་ཨིན།",
+  "session.goBalance.empty": "ཁྱོད་ཀྱི་ལྷག་ལུས་རྫོགས་ཡི།",
+  "session.goBalance.ownerOrAdmin": "བདག་པོའམ་བདག་སྐྱོང་པ་གིས་ལྷག་ལུས་ཁ་སྐོང་འབད་ཚུགས།",
   "session.queue.first": "བསྒུག་ཐོ་ནང་དང་པ་བཙུགས།",
   "session.queue.undo": "འབད་བཤོལ།",
   "session.queue.undoShell": "བསྒུག་ཐོ་ནང་གི་བརྡ་སྟོན་འབད་བཤོལ་མ་འབད་བའི་ཧེ་མ་ Shell ཐབས་ལམ་ལས་ཕྱིར་ཐོན།",

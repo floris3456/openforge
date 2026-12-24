@@ -6,7 +6,7 @@ import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 import { getOpenCodeClassicTheme } from "../../../src/theme"
 import opencodeSource from "../../../src/theme/assets/opencode.json" with { type: "json" }
 import type { ThemeV1Json } from "@opencode/theme/tui/v1"
-import { ConfigProvider } from "../../../src/config"
+import { ConfigProvider, type Info } from "../../../src/config"
 import { ThemeContextProvider, ThemeProvider, type ThemeError, useTheme, useThemes } from "../../../src/context/theme"
 import { until } from "../../fixture/turn"
 
@@ -40,9 +40,18 @@ test("uses an available mode while retaining the pinned preference", async () =>
     return themes
   }
 
+  // openforge: a chosen theme stays once the config has it.
+  const info: Info = { theme: { name: "light-only", mode: "dark" } }
+  const service = {
+    get: async () => info,
+    update: async (update: (draft: Info) => void) => {
+      update(info)
+      return info
+    },
+  }
   const app = await testRender(
     () => (
-      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "light-only", mode: "dark" } })}>
+      <ConfigProvider config={createTuiResolvedConfig(info)} service={service}>
         <ThemeProvider
           mode="dark"
           source={{ discover: () => Promise.resolve({ "light-only": lightOnly, "dark-only": darkOnly, dual, native }) }}

@@ -1,7 +1,7 @@
+import { $ } from "bun"
 import { expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
 import { Location } from "@opencode/core/location"
@@ -279,6 +279,14 @@ worktreeIt.live("creates, lists, and removes worktrees for the plugin's project"
       { action: "edit", resources: [resource], save: ["*"], sessionID: session.id },
     ])
     expect((yield* run("worktree_list", {})).worktrees).not.toContainEqual({ directory, strategy: "git" })
+
+    // External git worktree changes are reconciled on list in both directions.
+    const external = path.join(parent.path, "external")
+    yield* Effect.promise(() => $`git worktree add --detach ${external} HEAD`.cwd(location.directory).quiet())
+    expect((yield* run("worktree_list", {})).worktrees).toContainEqual({ directory: external, strategy: "git" })
+    yield* Effect.promise(() => $`git worktree remove ${external}`.cwd(location.directory).quiet())
+    yield* Effect.promise(() => $`git worktree prune`.cwd(location.directory).quiet())
+    expect((yield* run("worktree_list", {})).worktrees).toEqual([{ directory: location.directory }])
   }),
 )
 
@@ -308,11 +316,7 @@ it.effect("leaves a group out of Code Mode's catalog when the agent's rules deny
     const groups = (rules: Permission.Ruleset) =>
       registry
         .snapshot(Permission.Policy.fromRules(rules))
-        .pipe(
-          Effect.map((snapshot) =>
-            CodeModeCatalog.summarize(snapshot.codeModeCatalog ?? { tools: [] }).namespaces.map((group) => group.name),
-          ),
-        )
+        .pipe(Effect.map((snapshot) => (snapshot.codeModeCatalog?.tools ?? []).map((group) => group.name)))
     expect(yield* groups([])).toContain("openforge")
     expect(yield* groups([{ action: "openforge_*", resource: "*", effect: "deny" }])).not.toContain("openforge")
   }),

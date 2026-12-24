@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Context, Effect, Exit, Layer, Scope, SubscriptionRef } from "effect"
-import { AI, LanguageModel } from "@opencode/ai/effect"
+import { AI } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -34,11 +34,12 @@ import { record } from "../fixture/continuity"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { catalogOf, endpointAt, key } from "../memory/fixture"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // Each tool call's own start and end (workspace spec `docs/specs/measured-time-limits.md`, section 1) through the real
 // session service, execution and runner: a fake CPP records each `POST /pacer/v1/chats/calls`.
 
-const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer(), tempGlobalLayer))
+const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer(), tempGlobalLayer))
 
 interface Notice {
   readonly session: string | null
@@ -135,7 +136,7 @@ const start = (input: {
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({
+                  languageModel({
                     id: "model",
                     provider: input.provider,
                     api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),

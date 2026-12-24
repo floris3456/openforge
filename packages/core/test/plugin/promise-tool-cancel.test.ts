@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { ai, LanguageModel, StreamEvent } from "@opencode/ai/effect"
+import { ai, StreamEvent } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
@@ -24,11 +24,12 @@ import { TestClock } from "effect/testing"
 import { testEffect } from "../lib/effect"
 import { tempLocationLayer } from "../fixture/location"
 import { PluginTestLayer } from "./fixture"
+import { languageModel } from "../../../ai/test/lib/model"
 
-const it = testEffect(Layer.mergeAll(PluginTestLayer, TestLLM.testLayer(), SessionContinuity.noopLayer))
+const it = testEffect(Layer.mergeAll(PluginTestLayer, TestLLM.layer(), SessionContinuity.noopLayer))
 
 const model = SessionRunnerModel.resolved(
-  LanguageModel.make({
+  languageModel({
     id: "test-model",
     provider: "test",
     api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),

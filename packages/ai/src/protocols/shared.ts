@@ -3,12 +3,8 @@ import { Effect, Option, Predicate, Schema, SchemaGetter, SchemaTransformation }
 import { Headers, HttpBody, HttpClientRequest } from "effect/http"
 import { Media } from "../media.js"
 import {
-  InvalidProviderOutputError,
-  InvalidRequestError,
-  UnsupportedOperationError,
   AIError,
   AssistantMessage,
-  type LanguageModel,
   type LLMRequest,
   SystemMessage,
   ToolMessage,
@@ -27,6 +23,7 @@ import { giveWay, SLICE_CHARS } from "../utils/event-loop.js"
 import { Json, decodeJson, encodeJson, encodeJsonFor, encodeJsonInSlices } from "../utils/json.js"
 import { isRecord } from "../utils/record.js"
 import { flattenTools, foldTools, toolsUpdate, withdrawnTools } from "../tool-updates.js"
+import { reportedCode } from "../utils/provider-codes.js"
 export { Json, decodeJson, encodeJson, encodeJsonFor, encodeJsonInSlices, isRecord }
 export { flattenTools }
 
@@ -256,7 +253,7 @@ export const fitThinkingBudget = (budget: number, maxTokens: number | undefined,
 
 export const eventError = (route: string, message: string, body?: string, cause?: unknown) =>
   new AIError({
-    reason: new InvalidProviderOutputError({ route, message, body, cause }),
+    reason: new AIError.InvalidOutput({ route, message, body, cause, code: reportedCode(body, undefined) }),
   })
 
 export const parseJson = (route: string, input: string, message: string) =>
@@ -358,15 +355,8 @@ export const mediaReference = (
  * Lift a tool-result file into a `MediaPart`. Tool files carry either a data URL, a URI, or raw base64 in
  * `uri`; the declared `mime` wins over any data-URL prefix so tool authors control the type the model sees.
  */
-export const toolFileMedia = (item: Tool.FileContent): MediaPart => {
-  const parsed = Media.parseDataUrl(item.uri)
-  const asset = parsed
-    ? Media.from({ ...parsed.source, mediaType: item.mime })
-    : item.uri.includes("://")
-      ? Media.url(item.uri, { mediaType: item.mime })
-      : Media.base64(item.uri, item.mime)
-  return MediaPart.make(asset, { filename: item.name })
-}
+export const toolFileMedia = (item: Tool.FileContent): MediaPart =>
+  MediaPart.make(Media.fromToolFile(item), { filename: item.name })
 
 export const toolResultText = (part: ToolResultPart) => {
   if (part.result.type === "text") return String(part.result.value)
@@ -394,7 +384,7 @@ export const errorText = (error: unknown) => {
  */
 export const invalidRequest = (message: string, cause?: unknown) =>
   new AIError({
-    reason: new InvalidRequestError({ message, cause }),
+    reason: new AIError.InvalidRequest({ message, cause }),
   })
 
 /**
@@ -411,7 +401,7 @@ export const unsupportedOperation = (input: {
   readonly cause?: unknown
 }) =>
   new AIError({
-    reason: new UnsupportedOperationError({
+    reason: new AIError.Unsupported({
       operation: input.operation,
       message: input.message,
       provider: input.provider,
@@ -519,7 +509,7 @@ const formatContentTypes = (types: ReadonlyArray<ContentType>) => {
 export const supportsContent = <const Type extends ContentType>(
   part: ContentPart,
   types: ReadonlyArray<Type>,
-): part is Extract<ContentPart, { readonly type: Type }> => (types as ReadonlyArray<ContentType>).includes(part.type)
+): part is Extract<ContentPart, { readonly type: Type }> => types.some((type) => type === part.type)
 
 export const unsupportedContent = (
   route: string,
@@ -571,14 +561,9 @@ const buildJsonPost = (
  * send JSON with a stale content type. The body is passed pre-encoded so
  * routes can choose between
  * `Schema.encodeSync(payload)` and `ProviderShared.encodeJson(payload)`.
- * A `zstd` or `gzip` encoding compresses the body and sets `content-encoding`;
+ * A `zstd` or `gzip` encoding compresses the body off the JS event loop via async `node:zlib`, so large
+ * multimodal payloads do not stall concurrent sessions, PTYs, or UI streams, and sets `content-encoding`;
  * it falls back to plain JSON when the runtime has no zlib.
- */
-export const jsonPost = (input: JsonPostInput) => buildJsonPost(input, compressBody(input.body, input.encoding))
-
-/**
- * Effectful variant of `jsonPost` that runs gzip/zstd compression off the JS event loop via async `node:zlib`
- * so large multimodal payloads do not stall concurrent sessions, PTYs, or UI streams.
  */
 export const jsonPostEffect = (input: JsonPostInput) =>
   Effect.flatMap(compressBodyAsync(input.body, input.encoding), (compressed) =>
@@ -622,25 +607,13 @@ const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff
 const fastGzipThreshold = 2 * 1024 * 1024
 const gzipOptions = (text: string) => (text.length > fastGzipThreshold ? { level: 1 } : {})
 
-function compressBody(text: string, encoding: RequestEncoding | undefined) {
-  if (encoding === undefined || encoding === "none") return undefined
-  // Looked up at call time instead of imported: a runtime without node:zlib or its zstd export
-  // (browsers, older Node, some workerd setups) sends plain JSON rather than failing to load this module.
-  const zlib = globalThis.process?.getBuiltinModule?.("node:zlib")
-  try {
-    const body = encoding === "zstd" ? zlib?.zstdCompressSync?.(text) : zlib?.gzipSync(text, gzipOptions(text))
-    return body && { encoding, body }
-  } catch {
-    // Compression is an optimization, so a failure sends plain JSON instead of failing the request.
-    return undefined
-  }
-}
-
-function compressBodyAsync(
+export function compressBodyAsync(
   text: string,
   encoding: RequestEncoding | undefined,
 ): Effect.Effect<{ readonly encoding: RequestEncoding; readonly body: Uint8Array } | undefined> {
   if (encoding === undefined || encoding === "none") return Effect.succeed(undefined)
+  // Looked up at call time instead of imported: a runtime without node:zlib or its zstd export
+  // (browsers, older Node, some workerd setups) sends plain JSON rather than failing to load this module.
   const zlib = globalThis.process?.getBuiltinModule?.("node:zlib")
   if (!zlib) return Effect.succeed(undefined)
   return Effect.callback((resume) => {
@@ -660,12 +633,6 @@ function compressBodyAsync(
       resume(Effect.succeed(undefined))
     }
   })
-}
-
-/** The model's base URL once it is read; protocols see requests whose model URL is resolved. */
-export const baseURL = (model: LanguageModel) => {
-  const url = model.api.baseURL
-  return typeof url === "string" ? url : undefined
 }
 
 export * as ProviderShared from "./shared.js"

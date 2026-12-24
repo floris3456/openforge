@@ -14,7 +14,7 @@ export const REMOTE_CHANGE_TIMEOUT_MS = 180_000
 
 /**
  * The service attaches the tunnel in the background after it starts, so the dialog asks again this many times, a
- * second apart, about three minutes, as `opencode pair --remote` waits.
+ * second apart, about three minutes, as `openforge pair --remote` waits.
  */
 export const TUNNEL_RETRIES = 180
 
@@ -126,7 +126,7 @@ export type PairingState = {
   /** Whether the local server is listed. Codes come from it, so they never wait for main. */
   readonly server: boolean
   /**
-   * The HTTPS address the user chose for pairing, such as Tailscale Serve's, as `opencode pair --url` takes it. While
+   * The HTTPS address the user chose for pairing, such as Tailscale Serve's, as `openforge pair --url` takes it. While
    * it is set, the dialog pairs through it and never reads or changes remote access.
    */
   readonly address: string | undefined
@@ -869,7 +869,7 @@ export type DialogView =
   | {
       readonly kind: "ready"
       readonly url: string
-      /** The QR code's content, as `opencode pair --remote` prints it: {"code","urls"} JSON the app's scanner reads. */
+      /** The QR code's content, as `openforge pair --remote` prints it: {"code","urls"} JSON the app's scanner reads. */
       readonly qr: string
       readonly refreshing: boolean
     }

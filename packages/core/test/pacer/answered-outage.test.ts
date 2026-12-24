@@ -2,8 +2,8 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 import { afterAll, afterEach, describe, expect } from "bun:test"
-import { AIError, ai, AI, TransportError } from "@opencode/ai/effect"
-import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
+import { AIError, ai, AI } from "@opencode/ai/effect"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
@@ -234,7 +234,9 @@ const at = (endpoints: PacerEndpoint.Interface) => endpoints.get().pipe(Effect.m
 /** A model of CPP's, as the provider builds it at `a`'s address. */
 const resolved = (id: string) =>
   SessionRunnerModel.resolved(
-    openaiCompatibleResponses({ apiKey: key, baseURL: `${a.root}/v1`, provider: "cliproxypacer" }).model(id),
+    openaiCompatible({ apiKey: key, baseURL: `${a.root}/v1`, provider: "cliproxypacer" }).model(id, {
+      api: "responses",
+    }),
     {
       capabilities: { tools: true, input: ["text"], output: ["text"] },
       cost: [],
@@ -366,7 +368,7 @@ describe("a step whose side of the pair stops as it begins", () => {
       Effect.gen(function* () {
         const pair = yield* paired
         const failure = new AIError({
-          reason: new TransportError({
+          reason: new AIError.Network({
             message: "Unable to connect",
             transport,
             operation: "request",

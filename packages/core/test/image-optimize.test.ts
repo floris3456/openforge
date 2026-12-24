@@ -5,7 +5,6 @@ import {
   Media,
   Message,
   ToolResultPart,
-  UnknownProviderError,
   type LLMRequest,
   type UserMessage,
 } from "@opencode/ai/effect"
@@ -36,7 +35,7 @@ import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import { ImageTable } from "@opencode/core/image/sql"
-import { BlobTable, SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
+import { LegacyBlobTable, SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Money } from "@opencode/schema/money"
@@ -767,8 +766,8 @@ describe("arrival in a chat", () => {
       ])
       const blob = yield* db
         .select()
-        .from(BlobTable)
-        .where(eq(BlobTable.hash, new Bun.CryptoHasher("sha256").update(photo).digest("hex")))
+        .from(LegacyBlobTable)
+        .where(eq(LegacyBlobTable.hash, new Bun.CryptoHasher("sha256").update(photo).digest("hex")))
         .get()
         .pipe(Effect.orDie)
       expect(blob).toMatchObject({ mime: "image/png", width: 4000, height: 3000, bytes: photo.length })
@@ -1032,7 +1031,7 @@ describe("before a step, a compaction that is cut every time", () => {
   })
   const chat = { model: deepseekResolved, images: deepseek }
   const streamCut = new AIError({
-    reason: new UnknownProviderError({ message: "CommandCode stream ended before it finished" }),
+    reason: new AIError.Provider({ problem: "unknown", message: "CommandCode stream ended before it finished" }),
   })
   /** A step of the chat's own model whose tool returned these images. */
   const stepWith = (images: ReadonlyArray<{ line: string; data: string }>) => ({

@@ -1,14 +1,16 @@
 export * as SessionRunnerModel from "./model.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { LanguageModel } from "@opencode/ai/effect"
-import { Provider } from "@opencode/schema/provider"
+import type { LanguageModel } from "@opencode/ai/effect"
 import { Context, Effect, Layer, Schema } from "effect"
 import type { SessionRequestKind } from "@opencode/plugin/effect/session"
 import { Agent } from "../../agent.js"
 import { Model } from "../../model.js"
+import { Identity } from "../../identity.js"
+import { Integration } from "../../integration.js"
 import { ModelResolver } from "../../model-resolver.js"
 import { PluginHooks } from "../../plugin/hooks.js"
+import { Provider } from "../../provider.js"
 import { SessionSchema } from "../schema.js"
 import { SessionNamedModel } from "./named-model.js"
 import { SessionStore } from "../store.js"
@@ -43,7 +45,7 @@ export interface Interface {
     available: () => Effect.Effect<ReadonlyArray<Model.Info>>,
   ) => Effect.Effect<
     { readonly info: Model.Info; readonly variant: Model.VariantID | undefined },
-    ModelNotSelectedError | ModelUnavailableError
+    ModelNotSelectedError | ModelUnavailableError | Integration.AuthorizationError
   >
   /** Availability is sampled lazily for each explicitly selected model resolution. */
   readonly resolve: (
@@ -61,6 +63,7 @@ export const resolved = (
   options: {
     readonly capabilities: Model.Capabilities
     readonly variant?: Model.VariantID
+    readonly credentialID?: Resolved["credentialID"]
     readonly cost: Model.Info["cost"]
     readonly limit: Model.Info["limit"]
     readonly compaction?: Provider.Compaction
@@ -73,6 +76,7 @@ export const resolved = (
     providerID: Provider.ID.make(model.provider),
     ...(options.variant === undefined ? {} : { variant: options.variant }),
   }),
+  credentialID: options.credentialID,
   capabilities: options.capabilities,
   cost: options.cost,
   limit: options.limit,
@@ -106,6 +110,8 @@ const layer = Layer.effect(
     const models = yield* Model.Service
     const late = yield* SessionNamedModel.Service
     const store = yield* SessionStore.Service
+    const providers = yield* Provider.Service
+    const identities = yield* Identity.Service
     // Location plugins populate and filter the catalog asynchronously during layer startup.
     // openforge: a chat runs on the model it, its agent, its parent (a subagent) or the default names, in that order, and
     // a named model that isn't there is an error, never a run on another provider's model: a home's free models once
@@ -138,6 +144,12 @@ const layer = Layer.effect(
       // (`SessionNamedModel`); only one still missing then fails.
       const info = (yield* find(ref)) ?? (yield* late.wait(session.id, ref, () => find(ref)))
       if (info) return { info, variant: ref.variant }
+      // A provider that uses an identity has no models while it is signed out, so it asks for the sign-in, as chat does.
+      const identity = (yield* providers.get(ref.providerID))?.experimental?.identity
+      if (identity !== undefined)
+        yield* identities
+          .token(identity)
+          .pipe(Effect.mapError((cause) => new Integration.AuthorizationError({ cause })))
       return yield* new ModelUnavailableError({ providerID: ref.providerID, modelID: ref.id })
     })
     return Service.of({
@@ -169,5 +181,14 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [ModelResolver.node, Agent.node, PluginHooks.node, Model.node, SessionNamedModel.node, SessionStore.node],
+  deps: [
+    ModelResolver.node,
+    Agent.node,
+    PluginHooks.node,
+    Model.node,
+    SessionNamedModel.node,
+    SessionStore.node,
+    Provider.node,
+    Identity.node,
+  ],
 })

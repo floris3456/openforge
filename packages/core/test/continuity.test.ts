@@ -4,16 +4,7 @@ import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
-import {
-  AI,
-  ai,
-  AIError,
-  LanguageModel,
-  StreamEvent,
-  ToolFailure,
-  TransportError,
-  type LLMRequest,
-} from "@opencode/ai/effect"
+import { AI, ai, AIError, StreamEvent, ToolFailure, type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { Continuity } from "@opencode/schema/continuity"
@@ -63,6 +54,7 @@ import { record, succeeded, transcript } from "./fixture/continuity"
 import { testEffect } from "./lib/effect"
 import { waitUntil } from "./lib/eventually"
 import { registerToolPlugin } from "./lib/tool"
+import { languageModel } from "../../ai/test/lib/model"
 
 // One process generation after another over the same database, with one fake model that counts every request.
 // Stopping a generation closes its scope, which is what a SIGTERM does to the service.
@@ -219,7 +211,7 @@ const fixedModel = (provider = "test") =>
       resolve: () =>
         Effect.succeed(
           SessionRunnerModel.resolved(
-            LanguageModel.make({
+            languageModel({
               id: "model",
               provider,
               api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -247,7 +239,7 @@ const nodes = LayerNode.group([
   LayerNodePlatform.aiClient,
 ])
 
-const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer(), tempGlobalLayer))
+const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer(), tempGlobalLayer))
 
 /**
  * Starts a service generation over the shared database; `stop` is the SIGTERM. `wrap` stands between the services and
@@ -358,7 +350,7 @@ const asked = (generation: Generation, sessionID: Session.ID) =>
 
 const transportError = () =>
   new AIError({
-    reason: new TransportError({ message: "Provider unavailable", transport: "http", operation: "request" }),
+    reason: new AIError.Network({ message: "Provider unavailable", transport: "http", operation: "request" }),
   })
 
 const pausedAndStopped = (generation: Generation) =>
@@ -1210,7 +1202,7 @@ describe("SessionContinuity", () => {
       const release = yield* Deferred.make<void>()
       yield* script(llm, [held(release, TestLLM.text("first", "t1")), TestLLM.text("second", "t2")])
       const request = ai.request({
-        model: LanguageModel.make({
+        model: languageModel({
           id: "model",
           provider: "test",
           api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),

@@ -59,7 +59,8 @@ import { expandPastedTextPlaceholders, expandTrackedPastedText, expandTrackedPas
 import { usePromptStash } from "../../prompt/stash"
 import { DialogStash } from "../dialog-stash"
 import { type AutocompleteOption, type AutocompleteRef, Autocomplete } from "./autocomplete"
-import { useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { useRenderer } from "@opentui/solid"
+import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { Locale } from "../../util/locale"
 import { errorMessage, notSentToast } from "../../util/error"
 import { Product } from "@opencode/schema/product"
@@ -1182,6 +1183,9 @@ export function Prompt(props: PromptProps) {
           bind: "!",
           title: "Shell mode",
           group: "Prompt",
+          // The layer's enabled state can lag behind a burst of typed keys, so check the live input at dispatch:
+          // only a `!` typed into an empty prompt enters shell mode.
+          enabled: () => input?.plainText === "" && input.visualCursor.offset === 0,
           run: () => {
             setStore("placeholder", randomIndex(shell().length))
             setStore("mode", "shell")
@@ -1416,7 +1420,11 @@ export function Prompt(props: PromptProps) {
       return false
     }
     const usesModel = !props.sessionID || store.mode !== "shell"
-    if (usesModel && !local.model.available(selection)) {
+    // A provider that uses an identity has no models while signed out; the server's answer asks for the sign-in.
+    const identity = (data.location.provider.list(currentLocation.ref) ?? []).find(
+      (provider) => provider.id === selection.providerID,
+    )?.experimental?.identity
+    if (usesModel && !identity && !local.model.available(selection)) {
       if (local.model.delivered(selection)) unavailable(selection)
       else modelHold.hold(selection, () => void submit(delivery, typed))
       return false

@@ -299,6 +299,8 @@ function createSync() {
     const entry: Pending = { promise: Promise.resolve(), invalidated: false, started: !wait }
     state.set(key, entry)
     const run = () => {
+      // Forgotten while it waited: whoever asks again starts a read of its own.
+      if (state.get(key) !== entry) return Promise.resolve()
       entry.started = true
       return load()
     }
@@ -329,6 +331,9 @@ function createSync() {
     pending(key: string) {
       const active = state.get(key)
       return active !== undefined && active !== true
+    },
+    forget(key: string) {
+      state.delete(key)
     },
     invalidate(key?: string) {
       if (key) {
@@ -563,6 +568,9 @@ export function createData(config: CreateDataInput) {
   // the next.
   const sending = new Map<string, Promise<unknown>>()
   const messageLoads = new Map<string, Promise<unknown>>()
+  // The moves that came while a chat's or a family's info was read, by chat; which chats a family holds shows only then.
+  type Move = Pick<SessionInfo, "location" | "projectID" | "subpath">
+  const sessionReads = new Set<Map<string, Move>>()
   const compacting = new Map<string, { id: string; observed: Set<string>; request: Promise<SessionInboxCompaction> }>()
   onCleanup(() => compacting.clear())
 
@@ -866,8 +874,7 @@ export function createData(config: CreateDataInput) {
   function evictSession(sessionID: string) {
     if (sessionOutbox.has(sessionID)) return
     sync.invalidate(`session.pending:${sessionID}`)
-    sync.invalidate(`session.message:${sessionID}`)
-    messageLoads.delete(sessionID)
+    retireReads(sessionID)
     anchored.delete(sessionID)
     stranded.delete(sessionID)
     lastRead.delete(sessionID)
@@ -890,6 +897,7 @@ export function createData(config: CreateDataInput) {
   }
 
   let deletionEpoch = 0
+  const evictedAt = new Map<string, number>()
   const deletedAt = new Map<string, number>()
 
   function clearDeleted(sessionID: string) {
@@ -912,6 +920,18 @@ export function createData(config: CreateDataInput) {
       setStore("session", "missing", sessionID, true)
       removeSession(sessionID)
     })
+  }
+
+  /** Whether the chat was deleted or its transcript dropped since `started`: what a read asked then belongs to nobody. */
+  const retired = (sessionID: string, started: number) =>
+    Math.max(deletedAt.get(sessionID) ?? 0, evictedAt.get(sessionID) ?? 0) > started
+
+  /** Lets go of the reads of a chat's transcript that run, so that the next one neither waits for them nor meets them. */
+  function retireReads(sessionID: string) {
+    const key = `session.message:${sessionID}`
+    if (sync.pending(key) || messageLoads.has(sessionID)) evictedAt.set(sessionID, ++deletionEpoch)
+    sync.forget(key)
+    messageLoads.delete(sessionID)
   }
 
   function evictMissing(error: unknown): never {
@@ -1060,7 +1080,7 @@ export function createData(config: CreateDataInput) {
     sync.invalidate(`session:${sessionID}`)
     sync.invalidate(`session.family:${sessionID}`)
     sync.invalidate(`session.pending:${sessionID}`)
-    sync.invalidate(`session.message:${sessionID}`)
+    retireReads(sessionID)
     sync.invalidate(`session.permission:${sessionID}`)
     sync.invalidate(`session.form:${sessionID}:`)
     setStore(
@@ -1358,6 +1378,12 @@ export function createData(config: CreateDataInput) {
           setStore("session", "info", event.data.sessionID, "time", "archived", undefined)
         return
       case "session.moved": {
+        const move = {
+          location: event.data.location,
+          projectID: event.data.projectID,
+          subpath: event.data.subpath,
+        }
+        sessionReads.forEach((moves) => moves.set(event.data.sessionID, move))
         const current = store.session.info[event.data.sessionID]
         if (current) {
           const previous = {
@@ -1365,9 +1391,8 @@ export function createData(config: CreateDataInput) {
             projectID: current.projectID,
             subpath: current.subpath,
           }
-          setStore("session", "info", event.data.sessionID, "location", event.data.location)
-          setStore("session", "info", event.data.sessionID, "projectID", event.data.projectID)
-          setStore("session", "info", event.data.sessionID, "subpath", event.data.subpath)
+          // The whole location: one written into the old would keep what the new one lacks.
+          setStore("session", "info", event.data.sessionID, move)
           message.insert(event.data.sessionID, {
             id: SessionMessage.ID.fromEvent(event.id),
             type: "location-switched",
@@ -1508,6 +1533,7 @@ export function createData(config: CreateDataInput) {
           if (existing?.type === "assistant") {
             existing.agent = event.data.agent
             existing.model = event.data.model
+            existing.credentialID = event.data.credentialID
             existing.retry = undefined
             existing.error = undefined
             existing.finish = undefined
@@ -1532,6 +1558,7 @@ export function createData(config: CreateDataInput) {
             type: "assistant",
             agent: event.data.agent,
             model: event.data.model,
+            credentialID: event.data.credentialID,
             metadata: event.metadata,
             content: [],
             snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,
@@ -1836,6 +1863,7 @@ export function createData(config: CreateDataInput) {
               status: "completed",
               reason: event.data.reason,
               model: event.data.model,
+              credentialID: event.data.credentialID,
               native: event.data.native,
               summary: event.data.text,
               writer: event.data.writer,
@@ -1853,6 +1881,7 @@ export function createData(config: CreateDataInput) {
             status: "completed",
             reason: event.data.reason,
             model: event.data.model,
+            credentialID: event.data.credentialID,
             native: event.data.native,
             summary: event.data.text,
             writer: event.data.writer,
@@ -2530,25 +2559,31 @@ export function createData(config: CreateDataInput) {
       sync(sessionID: string, options?: { children?: boolean }) {
         return sync.run(options?.children ? `session.family:${sessionID}` : `session:${sessionID}`, async () => {
           const started = deletionEpoch
-          const [info, children] = await Promise.all([
-            api().session.get({ sessionID }).catch(evictMissing),
-            options?.children ? listChildren({ parentID: sessionID, order: "desc", limit: CHILD_PAGE }) : [],
-          ])
-          const sessions = [info, ...children].filter((session) => (deletedAt.get(session.id) ?? 0) <= started)
-          batch(() => {
-            setStore(
-              "session",
-              "info",
-              produce((draft) => {
-                for (const session of sessions) draft[session.id] = session
-              }),
-            )
-            for (const session of sessions) {
-              clearDeleted(session.id)
-              sync.complete(`session:${session.id}`)
-              registerSession(session.id)
-            }
-          })
+          const moves = new Map<string, Move>()
+          sessionReads.add(moves)
+          try {
+            const [info, children] = await Promise.all([
+              api().session.get({ sessionID }).catch(evictMissing),
+              options?.children ? listChildren({ parentID: sessionID, order: "desc", limit: CHILD_PAGE }) : [],
+            ])
+            const sessions = [info, ...children].filter((session) => (deletedAt.get(session.id) ?? 0) <= started)
+            batch(() => {
+              setStore(
+                "session",
+                "info",
+                produce((draft) => {
+                  for (const session of sessions) draft[session.id] = { ...session, ...moves.get(session.id) }
+                }),
+              )
+              for (const session of sessions) {
+                clearDeleted(session.id)
+                sync.complete(`session:${session.id}`)
+                registerSession(session.id)
+              }
+            })
+          } finally {
+            sessionReads.delete(moves)
+          }
         })
       },
       invalidate(sessionID: string) {
@@ -2602,7 +2637,7 @@ export function createData(config: CreateDataInput) {
                   order: "desc",
                 })
                 .catch(evictMissing)
-              if ((deletedAt.get(sessionID) ?? 0) > started) return
+              if (retired(sessionID, started)) return
               const pages = [newest]
               const read = () => pages.flatMap((page) => page.data).toReversed()
               // More than one page arrived while its events were missed, so messages lie between the newest page and
@@ -2612,7 +2647,7 @@ export function createData(config: CreateDataInput) {
                 const next = pages.at(-1)?.cursor.next
                 if (!next || !apart(history(), read())) break
                 pages.push(await api().message.list({ sessionID, limit, cursor: next }).catch(evictMissing))
-                if ((deletedAt.get(sessionID) ?? 0) > started) return
+                if (retired(sessionID, started)) return
               }
               const fetched = read().map(stored)
               // A kept message that was still running may have changed while its events were missed.
@@ -2628,7 +2663,7 @@ export function createData(config: CreateDataInput) {
                   )
                 ).flatMap((item) => (item ? [[item.id, item] as const] : [])),
               )
-              if ((deletedAt.get(sessionID) ?? 0) > started) return
+              if (retired(sessionID, started)) return
               // Same protection as the pending sync: a re-fetch racing an
               // admission must not wipe its local transcript row.
               const ids = new Set(fetched.map((item) => item.id))
@@ -2692,7 +2727,7 @@ export function createData(config: CreateDataInput) {
           if (busy() || !anchored.has(sessionID)) return
           const started = deletionEpoch
           const page = await api().message.list({ sessionID, limit: keep, order: "desc" })
-          if ((deletedAt.get(sessionID) ?? 0) > started || busy() || options?.when?.() === false) return
+          if (retired(sessionID, started) || busy() || options?.when?.() === false) return
           const oldest = page.data.at(-1)
           const held = store.session.message[sessionID] ?? []
           const at = oldest ? held.findIndex((item) => item.id === oldest.id) : -1
@@ -2735,6 +2770,7 @@ export function createData(config: CreateDataInput) {
           }
           const cursor = store.session.messageCursor[sessionID]
           if (!cursor || signal?.aborted) return
+          const started = deletionEpoch
           setStore("session", "messageLoading", sessionID, true)
           const key = `session.message:${sessionID}`
           const request = reads
@@ -2750,7 +2786,7 @@ export function createData(config: CreateDataInput) {
                   },
                   { signal },
                 )
-                if (signal?.aborted) return
+                if (signal?.aborted || retired(sessionID, started)) return
                 pages.push({ seq: response.seq ?? undefined, messages: response.data.map(stored) })
                 next = response.cursor.next ?? undefined
                 if (!options?.all) break
@@ -2785,7 +2821,9 @@ export function createData(config: CreateDataInput) {
             .catch((error) => {
               if (!signal?.aborted) throw error
             })
-            .finally(() => setStore("session", "messageLoading", sessionID, false))
+            .finally(() => {
+              if (!retired(sessionID, started)) setStore("session", "messageLoading", sessionID, false)
+            })
           track(messageLoads, sessionID, request)
           await request
         },
@@ -2817,7 +2855,10 @@ export function createData(config: CreateDataInput) {
               const started = deletionEpoch
               const list = await api().permission.list({ sessionID }).catch(evictMissing)
               if ((deletedAt.get(sessionID) ?? 0) > started) return
-              setRequests(() => setStore("session", "permission", sessionID, list), meanwhile(key))
+              const events = meanwhile(key)
+              // Most synced sessions have nothing pending; storing an empty list still wakes every family reader.
+              if (!list.length && !events.length && !store.session.permission[sessionID]?.length) return
+              setRequests(() => setStore("session", "permission", sessionID, list), events)
             }),
           )
         },
@@ -2892,7 +2933,9 @@ export function createData(config: CreateDataInput) {
               const started = deletionEpoch
               const list = await api().session.form.list({ sessionID }).catch(evictMissing)
               if ((deletedAt.get(sessionID) ?? 0) > started) return
-              setRequests(() => setStore("session", "form", sessionID, list), meanwhile(about))
+              const events = meanwhile(about)
+              if (!list.length && !events.length && !store.session.form[sessionID]?.length) return
+              setRequests(() => setStore("session", "form", sessionID, list), events)
             }),
           )
         },

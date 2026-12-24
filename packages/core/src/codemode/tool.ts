@@ -23,10 +23,9 @@ import {
   isIdempotent,
 } from "@opencode/schema/tool"
 import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Option, Ref, Schema, Scope, Semaphore } from "effect"
-import { App } from "../app.js"
 import type { SessionSchema } from "../session/schema.js"
 import { toSessionError } from "../session/to-session-error.js"
-import { definition, InvalidInput, normalizedName } from "../tool/runtime.js"
+import { definition, normalizedName } from "../tool/runtime.js"
 import { Environment } from "../environment/index.js"
 import { FileAccess } from "../file-access.js"
 import { FileMutation } from "../file-mutation.js"
@@ -135,6 +134,7 @@ class Run extends Context.Service<
     ) => Effect.Effect<unknown, unknown>
     readonly durable?: DurablePhases
     readonly hooks: CodeMode.Hooks
+    readonly offers: (id: string) => boolean
   }
 >()("@opencode/CodeModeTool/Run") {}
 
@@ -142,6 +142,12 @@ class Run extends Context.Service<
 export const Parent = Context.Reference<CallID | undefined>("@opencode/CodeModeTool/Parent", {
   defaultValue: () => undefined,
 })
+
+/** Per-execution override for offered direct tools (e.g. post-hook `input.definitions`). */
+export const DirectOffers = Context.Reference<((id: string) => boolean) | undefined>(
+  "@opencode/CodeModeTool/DirectOffers",
+  { defaultValue: () => undefined },
+)
 
 /**
  * How a request runs Code Mode, decided once by its caller: `full` (`full_codemode`) adds the `path` and `Bun` globals
@@ -169,6 +175,14 @@ export function prepare(
   return { ok: true, script: compiled.value, inputs: blocks.inputs }
 }
 
+function bindings(
+  sessionID: SessionSchema.ID,
+  inputs: Record<string, string> | undefined,
+  extra?: Readonly<Record<string, CodeMode.DataValue>>,
+) {
+  return { ...extra, sessionID, ...(inputs && { inputs }) }
+}
+
 /** The session's Location and file services, which a run with the experimental `path` and `Bun` globals acts through. */
 export type Services = Location.Service | CodeModeBun.Services
 
@@ -185,6 +199,7 @@ export type Api = CodeModeApi.Service | Location.Service
 
 export type Inventory = {
   readonly tools: ReadonlyMap<string, Info>
+  readonly registry?: ReadonlyMap<string, Info>
   readonly namespaces?: ReadonlyMap<string, ToolNamespace>
   /** Each tool's registered direct definition, by registry ID. */
   readonly definitions?: ReadonlyMap<string, ToolDefinition>
@@ -227,18 +242,19 @@ const description = (full: boolean, repl: boolean) =>
       ? "Run JavaScript in a confined Code Mode runtime to work with files and data, script tool calls and HTTP requests, and compose results."
       : "Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.",
     "Send plain JavaScript exactly as written: no code fence, JSON or other wrapper.",
+    "The `sessionID` global is the calling session's ID.",
     repl
-      ? "Persistent REPL: top-level variables, functions and classes persist across calls (redeclarable); keep reused data in variables instead of re-reading files or re-running commands."
+      ? "Persistent REPL: top-level variables, functions and classes persist across calls (redeclarable, no `globalThis` needed).\nReturned values and logs enter conversation context; variables stay in the REPL. Keep intermediate results in variables, process them programmatically, and return only what you need for the next decision. Inspect stored results in subsequent calls instead of repeating work."
       : "Each call is a fresh program; nothing carries over from earlier calls.",
     full
-      ? "`fetch` does HTTP; `Bun.file`, `Bun.write` and `Bun.Glob` replace Node's `fs`. No imports or timers (no `setTimeout` or sleep). All other external access is via `tools`."
-      : "`fetch` does HTTP. No imports, direct filesystem access or timers (no `setTimeout` or sleep). All other external access is via `tools`.",
+      ? "Use `fetch` for HTTP requests, and `Bun.file`, `Bun.write`, and `Bun.Glob` instead of Node's `fs`. Imports and timers (`setTimeout`, sleep) aren't available; all other external access goes through `tools`."
+      : "Use `fetch` for HTTP requests. Imports, direct filesystem access, and timers (`setTimeout`, sleep) aren't available; all other external access goes through `tools`.",
     'Inside `execute`, call only tools listed in the Code Mode catalog instructions or returned by `search`, via `tools` with their exact paths and signatures; ignore tools shown outside that catalog, which this runtime lacks. Don\'t infer or normalize names; keep bracket notation like `tools.<namespace>["tool-name"](input)`.',
     "Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.",
     "Await every call whose completion matters; pending calls are interrupted when the script ends. Do as much as you can in one script: independent calls together with `Promise.allSettled`, dependent steps in order.",
     ...(full
       ? [
-          "If a script is still running after its timeout (2 minutes by default), it moves to the background and keeps going; `background: true` starts it there. Its result arrives later as a <background-result> message that wakes this session, even after your turn ends. Until then, do other work or end your turn. Don't poll, sleep, or run it again.",
+          "If a script is still running after its timeout (2 minutes by default), it moves to the background and keeps going; `background: true` starts it there. You will be notified when it finishes. Don't poll, sleep, or run it again.",
           // Only described with full Code Mode, where scripts can call write, edit and shell.
           "Put multi-line text in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag absent from the text and close with a line of just that tag, not a comment; for a trailing newline, leave an empty line before it.",
           "// @input: readme <<'END'",
@@ -347,13 +363,22 @@ const RunData = Schema.Struct({
 })
 type RunData = typeof RunData.Type
 
-/** A snapshot is resumed only by the exact build that saved it. */
-const fingerprint = Effect.map(Effect.serviceOption(App.Service), (app) =>
-  Option.isSome(app) ? app.value.version : "unknown",
-)
+/**
+ * The format of the run state saved beside a snapshot. Bump it on any change to the data a saved run holds: `RunState`
+ * and the calls it records, `agent()`'s `AgentData`, any durable tool's start data, what a durable wait or cancel
+ * expects to receive, or what the extensions expect on resume. psychoscript pins the program bytes to the engine build
+ * that wrote them and refuses another's with a `SnapshotError`, so no OpenCode version check is needed and a run saved
+ * before an update resumes after it. It does not pin OpenCode's host data: without a bump, old snapshots resume with
+ * stale data. On the update that bumps it, the new build still cancels the old run's in-flight durable work by passing
+ * the old saved data to the new cancel (when the old `RunState` still decodes), so cancel must accept the previous
+ * shape; its errors are ignored, so the work could be left running.
+ */
+const RUN_STATE_FORMAT = "run-state/1"
 
 const lost = (runID: string) =>
-  new ToolError({ message: `Script ${runID} was lost: its saved state is gone or from another OpenCode build.` })
+  new ToolError({
+    message: `Script ${runID} was lost: its saved state is gone or can't be resumed by this OpenCode build.`,
+  })
 
 /** A saved run this build can resume. */
 type Resumable = {
@@ -408,16 +433,15 @@ const read = (input: {
       })
       return Option.none<Resumable>()
     }
-    const version = yield* fingerprint
     const decoded = decodeRunState(header.state)
-    if (Option.isNone(decoded) || header.fingerprint !== version) {
+    if (Option.isNone(decoded) || header.fingerprint !== RUN_STATE_FORMAT) {
       yield* Effect.logDebug("Code Mode snapshot cannot be resumed by this server", {
         runID: input.runID,
         sessionID,
         snapshotRunID: header.runID,
         snapshotSessionID: header.sessionID,
-        snapshotVersion: header.fingerprint,
-        version,
+        snapshotFormat: header.fingerprint,
+        format: RUN_STATE_FORMAT,
       })
       // The state was decoded from the only read, so discarding it needs no second one.
       if (Option.isSome(decoded)) yield* input.cancel(decoded.value, input.context).pipe(Effect.ignoreCause)
@@ -464,8 +488,8 @@ export const discard = (input: {
     if (store === undefined) return
     const snapshot = yield* store.read(input.runID)
     if (Option.isNone(snapshot)) return
-    // Another run's or session's snapshot belongs to its own caller. The build fingerprint isn't checked, since
-    // another build may still know the tool: this is best effort.
+    // Another run's or session's snapshot belongs to its own caller. The run state format isn't checked, since
+    // another format may still name the tool: this is best effort.
     if (snapshot.value.header.runID !== input.runID || snapshot.value.header.sessionID !== input.context.sessionID)
       return
     if (repl !== undefined && snapshot.value.header.repl !== false) {
@@ -507,7 +531,6 @@ export const suspend: (
     if (sibling?.status === "live" && sibling.saving === undefined) group.push([id, sibling])
   }
   const store = yield* CodeModeSnapshots.Service
-  const version = yield* fingerprint
   const saving = yield* Deferred.make<void>()
   // Uninterruptible, so a waiter or cancel blocked on `saving` always learns how the save ended.
   const saved = yield* Effect.uninterruptible(
@@ -529,7 +552,7 @@ export const suspend: (
           store.write(
             id,
             {
-              fingerprint: version,
+              fingerprint: RUN_STATE_FORMAT,
               runID: id,
               sessionID: entry.sessionID,
               state: Schema.encodeSync(RunState)(entry.state()) as Schema.Json,
@@ -614,18 +637,16 @@ export const discardSaved: Effect.Effect<void> = Effect.gen(function* () {
 
 // A nested call runs as the execute call's child. The program sees the same failure text the model gets for a
 // direct call.
-const nestedCall = <A, E>(parentID: CallID, effect: Effect.Effect<A, E>, explain?: (error: E) => string | undefined) =>
+const nestedCall = <A, E>(parentID: CallID, effect: Effect.Effect<A, E>) =>
   effect.pipe(
     Effect.provideService(Parent, parentID),
-    Effect.mapError((error) => new ToolFailure({ message: explain?.(error) ?? toSessionError(error).message, error })),
+    Effect.mapError((error) => new ToolFailure({ message: toSessionError(error).message, error })),
   )
 
 // A durable tool's phases as nested calls of the execute call `context` runs under (already marked `codemode`).
-const nestedPhases = (durable: Durable, context: ToolContext, inventory?: Inventory) => ({
+const nestedPhases = (durable: Durable, context: ToolContext) => ({
   start: (name: string, tool: Info, input: unknown) =>
-    nestedCall(context.id, durable.start(name, tool, input, context), (error) =>
-      inventory === undefined ? undefined : withSignature(inventory, tool, error),
-    ),
+    nestedCall(context.id, durable.start(name, tool, input, context)),
   wait: (name: string, tool: Info, data: Schema.Json) =>
     nestedCall(context.id, durable.wait(name, tool, data, context)),
   cancel: (name: string, tool: Info, data: Schema.Json) =>
@@ -656,6 +677,7 @@ export const create = (options: {
   readonly db?: Database.Interface["db"]
   /** Scoped REPL service when `mode.repl` is enabled. */
   readonly repl?: CodeModeRepl.Interface
+  readonly offers?: (id: string) => boolean
 }) => {
   const locationInfo =
     (options.services && Option.getOrUndefined(Context.getOption(options.services, Location.Service))) ??
@@ -663,14 +685,16 @@ export const create = (options: {
   const location = locationInfo
     ? { directory: locationInfo.directory, workspaceID: locationInfo.workspaceID }
     : undefined
+  const cancelTools = options.inventory.registry ?? options.inventory.tools
   // Stops the inner durable work a saved run still had in flight, as its own abort would: through the registry runner,
   // so the tool's cancel runs with the call's ID and span. A failure is dropped, since the run is gone either way.
   const cancelSaved = (state: RunState, context: ToolContext) =>
-    cancelWork({ state, context, tools: options.inventory.tools, durable: options.durable })
+    cancelWork({ state, context, tools: cancelTools, durable: options.durable })
 
   // Runs a program, or a saved one resumed with its rows, in a fiber of its own that outlives the call that started it.
   const launch = <E>(runID: string, context: ToolContext, run: CodeMode.Program<RunServices, E>, restored?: RunState) =>
     Effect.gen(function* () {
+      const offers = (yield* DirectOffers) ?? options.offers ?? (() => false)
       const callIndex = yield* Ref.make(restored?.callIndex ?? 0)
       const nextIndex = Ref.getAndUpdate(callIndex, (index) => index + 1)
       const files = yield* Ref.make<Array<CollectedFiles>>(
@@ -727,9 +751,7 @@ export const create = (options: {
       // Durable phases run as nested calls of the execute call. The registry's runner sets their ID, progress and
       // cancel itself, so only the execute call's context is passed on.
       const phases =
-        options.durable === undefined
-          ? undefined
-          : nestedPhases(options.durable, { ...context, codemode: true }, options.inventory)
+        options.durable === undefined ? undefined : nestedPhases(options.durable, { ...context, codemode: true })
       const collect = (index: number, tool: Info, executed: Result) => {
         const content = resultContent(executed)
         if (tool.options?.reported === true) {
@@ -771,6 +793,7 @@ export const create = (options: {
               : Effect.die(error),
           ),
           Effect.provideService(Run, {
+            offers,
             executeTool: (name, tool, input, callContext) =>
               Effect.gen(function* () {
                 const index = yield* nextIndex
@@ -806,7 +829,6 @@ export const create = (options: {
                       },
                     })
                     .pipe(Effect.tapError((error) => view(key, input, error.metadata))),
-                  (error) => withSignature(options.inventory, tool, error),
                 )
                 // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
                 const executed = yield* CodeModeDiffs.around(diffs, name, input, call).pipe(
@@ -933,7 +955,7 @@ export const create = (options: {
         cancel: discard({
           runID,
           context,
-          tools: options.inventory.tools,
+          tools: cancelTools,
           durable: options.durable,
           repl: options.repl,
         }),
@@ -1025,7 +1047,7 @@ export const create = (options: {
       : discard({
           runID: data.runID,
           context,
-          tools: options.inventory.tools,
+          tools: cancelTools,
           durable: options.durable,
           repl: options.repl,
         })
@@ -1056,7 +1078,7 @@ export const create = (options: {
               location,
               subagent: options.mode.subagent,
               code: blocks.code,
-              bindings: blocks.inputs && { inputs: blocks.inputs },
+              bindings: bindings(context.sessionID, blocks.inputs),
               onParseError: (error) => CodeModeInputBlocks.explain(blocks, error),
             }),
           )
@@ -1067,7 +1089,7 @@ export const create = (options: {
         yield* launch(
           runID,
           context,
-          runtime(options.inventory).program(program.script, program.inputs && { inputs: program.inputs }, {
+          runtime(options.inventory).program(program.script, bindings(context.sessionID, program.inputs), {
             extensions: runExtensions(options.mode),
             runId: runID,
           }),
@@ -1216,6 +1238,7 @@ export const catalog = (inventory: Inventory, configured: Readonly<Record<string
   // otherwise.
   const pinned = (path: string) =>
     configured[path] ?? configured[`${path.split(".", 1)[0] ?? path}.*`] ?? registered.has(path)
+  const order = new Map(Array.from(inventory.tools.values(), (tool, index) => [qualifiedName(tool), index]))
   const root: CatalogNode = { children: new Map() }
   for (const namespace of inventory.namespaces?.values() ?? []) getNode(root, namespace.name).namespace = namespace
   for (const tool of runtime(inventory).catalog)
@@ -1228,6 +1251,7 @@ export const catalog = (inventory: Inventory, configured: Readonly<Record<string
         return tool.signature
       },
       pinned: pinned(tool.path),
+      order: order.get(tool.path) ?? order.size,
     }
   return {
     tools: renderCatalog(root),
@@ -1260,10 +1284,36 @@ function renderCatalog(root: CatalogNode): ReadonlyArray<CodeModeCatalog.Tool | 
 // once per inventory and shared by its catalog and every execution.
 const runtimes = new WeakMap<Inventory, CodeMode.Runtime<RunServices>>()
 
+function unlisted(inventory: Inventory): ((path: string) => CodeMode.Unlisted<Run> | undefined) | undefined {
+  const registry = inventory.registry
+  if (registry === undefined) return undefined
+  const cache = new Map<string, CodeMode.Unlisted<Run>>()
+  return (path) => {
+    const id = path.replaceAll(".", "_")
+    const registration = registry.get(id)
+    if (!registration || inventory.tools.has(id)) return undefined
+    if (path !== id && path !== qualifiedName(registration)) return undefined
+    let entry = cache.get(id)
+    if (entry === undefined) {
+      entry = {
+        tool: adaptTool(inventory, id, registration),
+        offered: Run.use((run) => Effect.succeed(run.offers(id))),
+      }
+      cache.set(id, entry)
+    }
+    return entry
+  }
+}
+
 function runtime(inventory: Inventory) {
   const cached = runtimes.get(inventory)
   if (cached) return cached
-  const created = CodeMode.make({ tools: inventoryTools(inventory), extensions, hooks: runHooks })
+  const created = CodeMode.make({
+    tools: inventoryTools(inventory),
+    unlisted: unlisted(inventory),
+    extensions,
+    hooks: runHooks,
+  })
   runtimes.set(inventory, created)
   return created
 }
@@ -1301,7 +1351,7 @@ export const check = (
     hooks: runHooks,
     limits: input.limits,
   })
-    .execute(program.script, program.inputs ? { ...input.bindings, inputs: program.inputs } : input.bindings, {
+    .execute(program.script, bindings(context.sessionID, program.inputs, input.bindings), {
       extensions: runExtensions(input.mode),
     })
     .pipe(
@@ -1309,6 +1359,7 @@ export const check = (
         executeTool: (name, tool, input) => executeTool(name, tool, input).pipe(Effect.map(resultValue)),
         durable: phases,
         hooks: {},
+        offers: () => false,
       }),
       (program) =>
         Effect.flatMap(executionServices(input.context, input.permission, input.mode, input.services), (services) =>
@@ -1318,59 +1369,54 @@ export const check = (
     )
 }
 
-// openforge: the catalog lists few signatures, so a call its tool's schema refuses is told the signature it needed (the
-// workspace's task apwm0ahjafbz) rather than left to search for it.
-function withSignature(inventory: Inventory, tool: Info, error: unknown) {
-  if (!(error instanceof InvalidInput)) return undefined
-  const path = qualifiedName(tool)
-  const signature = runtime(inventory).catalog.find((item) => item.path === path)?.signature
-  return signature === undefined ? undefined : `${error.message}\n\nCall it as ${signature}`
-}
-
 /** Whether a registered tool's Code Mode call may run again after a suspend. */
 export const codeModeIdempotent = (tool: Info): boolean =>
   isIdempotent(tool.execute) || codemodeOverrides(tool)?.idempotent === true
+
+function adaptTool(inventory: Inventory, name: string, registration: Info): Tool.Tool<Run> {
+  // Without Code Mode overrides, the Code Mode definition is the direct one.
+  const child =
+    (codemodeOverrides(registration) === undefined ? inventory.definitions?.get(name) : undefined) ??
+    definition(registration, true)
+  const execute = (input: unknown, context: Tool.ToolContext) =>
+    Run.use((run) => run.executeTool(name, registration, input, context))
+  const idempotent = codeModeIdempotent(registration)
+  const durable = durablePhases(registration.execute)
+  // Without a registry runner there is nothing to start, settle or cancel the work through.
+  const phase = <A>(run: (durable: DurablePhases) => Effect.Effect<A, unknown>) =>
+    Run.use((service) =>
+      service.durable === undefined
+        ? Effect.fail(new globalThis.Error(`Durable tool "${name}" is not available in this runtime.`))
+        : run(service.durable),
+    )
+  return Tool.make({
+    description: child.description,
+    input: child.inputSchema,
+    freeform: registration.freeform !== undefined,
+    // JSON Schema, which Code Mode renders but does not check: Core has validated the result of the tool that ran,
+    // and a plugin may have renamed the call to a tool with another output.
+    output: child.outputSchema ?? { type: ["string", "null"] },
+    // Durable work keeps running across a suspend and reconnects through its JSON data. An idempotent call may be
+    // interrupted at a suspend and run again on resume with the same key.
+    execute:
+      durable !== undefined
+        ? Tool.durable({
+            start: (input, { key }) => phase((runner) => runner.start(name, registration, input, key)),
+            wait: (data, { key }) => phase((runner) => runner.wait(name, registration, data, key)),
+            cancel: (data) => phase((runner) => runner.cancel(name, registration, data)),
+          })
+        : idempotent
+          ? Tool.idempotent(execute)
+          : execute,
+  })
+}
 
 export function inventoryTools(inventory: Inventory) {
   // A path may carry namespace metadata, a callable tool, child tools, or all three.
   const root: ToolNode = { children: new Map() }
   for (const namespace of inventory.namespaces?.values() ?? []) getNode(root, namespace.name).namespace = namespace
   for (const [name, registration] of inventory.tools) {
-    // Without Code Mode overrides, the Code Mode definition is the direct one.
-    const child =
-      (codemodeOverrides(registration) === undefined ? inventory.definitions?.get(name) : undefined) ??
-      definition(registration, true)
-    const execute = (input: unknown, context: Tool.ToolContext) =>
-      Run.use((run) => run.executeTool(name, registration, input, context))
-    const idempotent = codeModeIdempotent(registration)
-    const durable = durablePhases(registration.execute)
-    // Without a registry runner there is nothing to start, settle or cancel the work through.
-    const phase = <A>(run: (durable: DurablePhases) => Effect.Effect<A, unknown>) =>
-      Run.use((service) =>
-        service.durable === undefined
-          ? Effect.fail(new globalThis.Error(`Durable tool "${name}" is not available in this runtime.`))
-          : run(service.durable),
-      )
-    getNode(root, qualifiedName(registration)).tool = Tool.make({
-      description: child.description,
-      input: child.inputSchema,
-      freeform: registration.freeform !== undefined,
-      // JSON Schema, which Code Mode renders but does not check: Core has validated the result of the tool that ran,
-      // and a plugin may have renamed the call to a tool with another output.
-      output: child.outputSchema ?? { type: ["string", "null"] },
-      // Durable work keeps running across a suspend and reconnects through its JSON data. An idempotent call may be
-      // interrupted at a suspend and run again on resume with the same key.
-      execute:
-        durable !== undefined
-          ? Tool.durable({
-              start: (input, { key }) => phase((runner) => runner.start(name, registration, input, key)),
-              wait: (data, { key }) => phase((runner) => runner.wait(name, registration, data, key)),
-              cancel: (data) => phase((runner) => runner.cancel(name, registration, data)),
-            })
-          : idempotent
-            ? Tool.idempotent(execute)
-            : execute,
-    })
+    getNode(root, qualifiedName(registration)).tool = adaptTool(inventory, name, registration)
   }
   return renderTools(root)
 }
@@ -1454,6 +1500,9 @@ function flattenTools(node: ToolNode, path: ReadonlyArray<string>, tools: Tools)
 export const find = (inventory: Inventory, name: string) => {
   const registration = inventory.tools.get(name)
   if (registration) return { id: name, registration }
+  const id = name.replaceAll(".", "_")
+  const candidate = inventory.tools.get(id)
+  if (candidate && qualifiedName(candidate) === name) return { id, registration: candidate }
   const entry = Array.from(inventory.tools).find(([, item]) => qualifiedName(item) === name)
   return entry && { id: entry[0], registration: entry[1] }
 }
@@ -1512,6 +1561,7 @@ function formatResult(
         result.error.message,
         ...(result.error.suggestions ?? []).filter((hint) => !result.error.message.includes(hint)),
         ...(result.error.kind === "ToolFailure" ? failedCall(calls) : []),
+        ...ranCalls(calls),
       ]
         .join("\n")
         .trim()
@@ -1539,21 +1589,38 @@ function formatResult(
   return parts.filter((part) => part !== undefined && part !== "").join("\n\n")
 }
 
-// Which call failed and what already ran, since a script's earlier calls aren't undone. Only when one of several calls
-// failed: the row is then the one that stopped the script, and a single call needs no pointing out.
+// Which call failed, only when one of several calls failed: the row is then the one that stopped the script, and a
+// single call needs no pointing out.
 function failedCall(calls: ReadonlyArray<ExecuteCall>) {
   const failed = calls.filter((call) => call.status === "error")
   if (failed.length !== 1 || calls.length < 2) return []
-  const [call] = failed
-  const input = JSON.stringify(call.input ?? {})
-  const completed = calls.filter((call) => call.status === "completed").length
+  return ["", `Failed call: ${callLine(failed[0], 300)}`]
+}
+
+const RAN_CALLS_SHOWN = 10
+
+// What already ran, whatever stopped the script, since a failed script's earlier calls aren't undone and rerunning it
+// would repeat them. The latest calls are closest to the failure, so those are the ones listed.
+function ranCalls(calls: ReadonlyArray<ExecuteCall>) {
+  const ran = calls.filter((call) => call.status === "completed" || call.status === "interrupted")
+  if (ran.length === 0) return []
   return [
     "",
-    `Failed call: ${call.tool}(${input.length > 300 ? `${TextBoundary.head(input, 300)}…` : input})`,
-    ...(completed > 0 ? [`Other calls completed: ${completed}. A failed script doesn't undo them.`] : []),
+    "Tool calls that already ran; a failed script doesn't undo them:",
+    ...(ran.length > RAN_CALLS_SHOWN ? [`- … ${ran.length - RAN_CALLS_SHOWN} earlier calls`] : []),
+    ...ran
+      .slice(-RAN_CALLS_SHOWN)
+      .map(
+        (call) =>
+          `- ${callLine(call, 150)}${call.status === "interrupted" ? " (interrupted; it may have partly run)" : ""}`,
+      ),
   ]
 }
 
+function callLine(call: ExecuteCall, limit: number) {
+  const input = JSON.stringify(call.input ?? {})
+  return `${call.tool}(${input.length > limit ? `${TextBoundary.head(input, limit)}…` : input})`
+}
 // Compact JSON: indentation adds tokens on every later step without helping the model. Clients pretty-print it.
 function formatValue(value: CodeMode.DataValue) {
   if (typeof value === "string") return value

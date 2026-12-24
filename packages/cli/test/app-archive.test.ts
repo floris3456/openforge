@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { buildAppArchive } from "../script/app-assets"
 import { AppArchive } from "../src/app-archive"
 
 describe("app archive", () => {
@@ -25,5 +26,9 @@ describe("app archive", () => {
 
   test("reads an empty archive as no assets", () => {
     expect(AppArchive.decode(AppArchive.encode([]))).toEqual({})
+  })
+
+  test("builds no archive for a binary without the web UI", async () => {
+    expect(AppArchive.decode(await buildAppArchive("beta", "0.0.0-test", { skipBuild: true }))).toEqual({})
   })
 })

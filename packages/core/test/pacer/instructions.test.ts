@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { LanguageModel, ToolDefinition } from "@opencode/ai/effect"
+import { ToolDefinition } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -32,6 +32,7 @@ import { asc, eq } from "drizzle-orm"
 import { Effect, Layer, Stream } from "effect"
 import { testEffect } from "../lib/effect"
 import { readInitial, readUpdate } from "../lib/instructions"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // CLIProxyPacer's instructions for agents (workspace spec `docs/specs/codemode-pinning.md`, item 3): the chat's own
 // list carries one text for the server, put in its instructions as its own section; a change arrives as an update and
@@ -49,7 +50,7 @@ const list = (instructions?: { readonly text: string; readonly version: string }
 })
 
 const model = SessionRunnerModel.resolved(
-  LanguageModel.make({
+  languageModel({
     id: "pacer-instructions-model",
     provider: "test",
     api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),

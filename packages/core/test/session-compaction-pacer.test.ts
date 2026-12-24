@@ -1,7 +1,7 @@
 import { afterAll, expect } from "bun:test"
-import { ai, CacheHint, AI, LanguageModel, Message, ModelID, ToolDefinition } from "@opencode/ai/effect"
+import { ai, CacheHint, AI, type LanguageModel, Message, ModelID, ToolDefinition } from "@opencode/ai/effect"
 import { type AnthropicNativeOptionsInput, anthropicCompatible } from "@opencode/ai/providers/anthropic-compatible"
-import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
@@ -41,6 +41,7 @@ import { DateTime, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { testEffect } from "./lib/effect"
+import { languageModel } from "../../ai/test/lib/model"
 
 // Spec cliproxypacer-server-summaries, section 3: CLIProxyPacer writes a chat's summary through
 // `POST /v1/responses/compact`, a Claude chat's too, and openforge keeps it as its own; openforge writes it when it is
@@ -261,7 +262,7 @@ const resolved = (model: LanguageModel) =>
   })
 // CLIProxyPacer's models as the provider builds them: Claude speaks Messages, every other model Responses.
 const responses = (id: string) =>
-  openaiCompatibleResponses({ apiKey: key, baseURL, provider: "cliproxypacer" }).model(id)
+  openaiCompatible({ apiKey: key, baseURL, provider: "cliproxypacer" }).model(id, { api: "responses" })
 const kimi = resolved(responses("kimi-e2e"))
 const kimiMini = resolved(responses("kimi-e2e-mini"))
 const claude = resolved(anthropicCompatible({ authToken: key, baseURL, provider: "cliproxypacer" }).model("claude-e2e"))
@@ -623,7 +624,7 @@ it.effect("a Responses chat: CLIProxyPacer writes it from the step's request, ke
 
     // The chat's next step opens with that summary.
     const db = (yield* Database.Service).db
-    const history = yield* SessionHistory.load(db, session.id, kimi.ref)
+    const history = yield* SessionHistory.load(db, session.id, { ref: kimi.ref })
     const next = JSON.stringify(toLLMMessages(history, kimi.ref)[0])
     expect(next).toContain(cppSummary)
     expect(next).not.toContain("Context summary from previous turns")
@@ -938,7 +939,7 @@ it.effect("a Messages chat's summary request has its step's tools, the added one
     const names = (tools: unknown) => (tools as Array<{ name: string }>).map((item) => item.name)
     const request = (id: string) =>
       ai.request({
-        model: LanguageModel.update(claude.model, { id: ModelID.make(id) }),
+        model: languageModel({ ...claude.model, id: ModelID.make(id) }),
         system: "You are an agent.",
         tools: [tool("read")],
         messages: [
@@ -1724,7 +1725,9 @@ it.effect(
 it.effect("a chat on another provider never asks CLIProxyPacer", () =>
   Effect.gen(function* () {
     reset()
-    const other = resolved(openaiCompatibleResponses({ apiKey: key, baseURL, provider: "elsewhere" }).model("kimi-e2e"))
+    const other = resolved(
+      openaiCompatible({ apiKey: key, baseURL, provider: "elsewhere" }).model("kimi-e2e", { api: "responses" }),
+    )
     const { session, context } = yield* chat("elsewhere", other)
     yield* (yield* SessionCompaction.Service).compact({
       reason: "auto",

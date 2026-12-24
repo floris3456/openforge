@@ -89,29 +89,23 @@ export function inspectToken(request: HttpServerRequest.HttpServerRequest, path:
 }
 
 export function authorizedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
-  return credentialFromRequest(request).pipe(
-    Effect.map((credential) => ServerAuth.authorized(credential, config) || authorizedSessionCookie(request, config)),
-  )
+  return credentialFromRequest(request).pipe(Effect.map((credential) => ServerAuth.authorized(credential, config)))
 }
 
-/** Whether the request signs in with a session a pairing link issued rather than the server password, which wins. */
+/** Whether the request signs in with a session token issued by a pairing link rather than the server password. */
 export function pairedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
-  return credentialFromRequest(request).pipe(
-    Effect.map((credential) => {
-      const session = ServerAuth.verifySession(Redacted.value(credential.password), config)
-      if (!session && ServerAuth.authorized(credential, config)) return false
-      return session || authorizedSessionCookie(request, config)
-    }),
-  )
+  return pairedUntil(request, config).pipe(Effect.map((end) => end !== undefined))
 }
 
-function authorizedSessionCookie(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
-  const token = request.cookies[ServerAuth.sessionCookieName(request.headers.host)]
-  if (!token) return false
-  // Same-site pages on other ports still send this cookie, so only same-origin requests may use it.
-  const origin = request.headers.origin
-  if (origin !== undefined && URL.parse(origin)?.host !== request.headers.host) return false
-  return ServerAuth.verifySession(token, config)
+/** When the paired session the request signs in with ends, in milliseconds; undefined without one. */
+export function pairedUntil(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
+  return credentialFromRequest(request).pipe(
+    Effect.map((credential) =>
+      ServerAuth.accepts(credential.username, config)
+        ? ServerAuth.sessionEnd(Redacted.value(credential.password), config)
+        : undefined,
+    ),
+  )
 }
 
 export const authorizationLayer = Layer.effect(

@@ -18,18 +18,20 @@ export type {
 } from "./route/client.js"
 export * as EventLoop from "./utils/event-loop.js"
 
-import { internal } from "./api-internal.js"
-import { LanguageModel } from "./schema/index.js"
+import { httpApi, view } from "./api-internal.js"
+import type { LanguageModel } from "./schema/index.js"
 
-/** The wire protocol a model's API speaks. */
-export const protocolOf = (model: LanguageModel): string => internal(model.api).protocol.id
+/** The wire protocol a model's API speaks; the API's name where it runs its requests itself (`Api.make`). */
+export const protocolOf = (model: LanguageModel): string => httpApi(model)?.protocol.id ?? model.api.name
 
 /** The base URL a model's requests go to; undefined where its API makes it from the environment or the model's ID. */
 export const baseURLOf = (model: LanguageModel): string | undefined => {
-  const { baseURL } = internal(model.api)
+  const baseURL = httpApi(model)?.baseURL
   return typeof baseURL === "string" ? baseURL : undefined
 }
 
 /** `model` at another base URL, with the same API and credential. */
-export const withBaseURL = <Model extends LanguageModel>(model: Model, baseURL: string): Model =>
-  LanguageModel.update(model, { api: internal(model.api).with({ baseURL }), auth: model.auth }) as Model
+export const withBaseURL = <Model extends LanguageModel>(model: Model, baseURL: string): Model => {
+  const api = httpApi(model)
+  return api === undefined ? model : { ...model, api: view(api.with({ baseURL }), model.id) }
+}

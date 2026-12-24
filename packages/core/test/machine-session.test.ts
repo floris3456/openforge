@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
 import path from "node:path"
 import { Context, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect"
-import { LanguageModel } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Global } from "@opencode/util/global"
@@ -35,6 +34,7 @@ import { tmpdir } from "./fixture/tmpdir"
 import { legacyMachineChat } from "./fixture/legacy-machine-chat"
 import { it } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
+import { languageModel } from "../../ai/test/lib/model"
 
 // Spec, sections 3 and 8: a whole chat turn in a folder on a machine, as the TUI starts one: the prompt is delivered,
 // the model's tool calls act on the machine, its answer arrives, and the Location's event feed (the TUI's) carries it.
@@ -65,7 +65,7 @@ afterAll(async () => {
   await scratch?.[Symbol.asyncDispose]()
 })
 
-const llm = TestLLM.testLayer({ fallback: TestLLM.text("On the box: done", "done") })
+const llm = TestLLM.layer({ fallback: TestLLM.text("On the box: done", "done") })
 
 const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, database?: string) =>
   Layer.merge(
@@ -97,7 +97,7 @@ const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, databas
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({
+                  languageModel({
                     id: "box",
                     provider: "test",
                     api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),

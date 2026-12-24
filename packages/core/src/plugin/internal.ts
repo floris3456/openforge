@@ -15,8 +15,8 @@ import { Provider } from "../provider.js"
 import { Command } from "../command.js"
 import { Config } from "../config.js"
 import { Credential } from "../credential.js"
-import { EnvSecret } from "../env-secret.js"
-import { aiClient } from "../effect/app-node-platform.js"
+import { Database } from "../database/database.js"
+import { aiClient, aiHttpClient } from "../effect/app-node-platform.js"
 import { ConfigAgentPlugin } from "../config/plugin/agent.js"
 import { ConfigAgentSources } from "../config/agent-sources.js"
 import { ConfigCommandPlugin } from "../config/plugin/command.js"
@@ -84,10 +84,12 @@ import { SessionCompaction } from "../session/compaction.js"
 import { SessionHomeRefresh } from "../session/home-refresh.js"
 import { SessionArrivals } from "../session/arrivals.js"
 import { SessionPlaceInstructions } from "../session/place-instructions.js"
+import { SessionContext } from "../session/context.js"
 import { SessionInstructions } from "../session/instructions.js"
 import { SessionOpenQuestions } from "../session/open-questions.js"
 import { SessionSearch } from "../session/search.js"
 import { SessionSearchBuild } from "../session/search-build.js"
+import { SessionStore } from "../session/store.js"
 import { SubagentJob } from "../session/subagent-job.js"
 import { SessionContinuity } from "../continuity.js"
 import { SharedCache } from "../shared-cache.js"
@@ -99,7 +101,6 @@ import { SkillDiscovery } from "../skill/discovery.js"
 import { Watcher } from "../filesystem/watcher.js"
 import { PatchTool } from "../tool/plugin/patch.js"
 import { EditTool } from "../tool/plugin/edit.js"
-import { EnvSecretTool } from "../tool/plugin/env-secret.js"
 import { GlobTool } from "../tool/plugin/glob.js"
 import { GrepTool } from "../tool/plugin/grep.js"
 import { ClassifyTool } from "../tool/plugin/classify.js"
@@ -146,8 +147,11 @@ import { GoalPlugin } from "./goal.js"
 import { ModelsDevPlugin } from "./models-dev.js"
 import { McpCodeModeDefaultsPlugin } from "./mcp-codemode-defaults.js"
 import { ProviderPlugins } from "./provider.js"
+import { ProviderRefresh } from "./provider/refresh.js"
+import { GatewayDiscoveryPlugin } from "./provider/discovery.js"
 import { DynamicProviderPlugin } from "./provider/dynamic.js"
 import { OpencodePlugin } from "./provider/opencode.js"
+import { ClaudeWebSearch } from "./provider/claude-agent/claude/websearch.js"
 import { WebSearchPlugins } from "./websearch/index.js"
 import { SkillPlugin } from "./skill.js"
 import { EditInstructionsPlugin } from "./edit-instructions.js"
@@ -170,6 +174,7 @@ const nodes = [
   AppProcess.node,
   BrowserTunnelGateway.node,
   BlobStore.node,
+  ClaudeWebSearch.node,
   CodeModeAgents.node,
   CodeModeRepl.node,
   Provider.node,
@@ -178,7 +183,7 @@ const nodes = [
   Config.node,
   ConfigAgentSources.node,
   Credential.node,
-  EnvSecret.node,
+  Database.node,
   Bus.node,
   Environment.node,
   Environments.node,
@@ -202,6 +207,7 @@ const nodes = [
   Job.node,
   KV.node,
   aiClient,
+  aiHttpClient,
   Location.node,
   MachineCommand.node,
   MachinePlace.node,
@@ -221,6 +227,7 @@ const nodes = [
   PacerTools.node,
   Permission.node,
   Form.node,
+  ProviderRefresh.node,
   Reference.node,
   WebSearch.node,
   Ripgrep.node,
@@ -229,6 +236,7 @@ const nodes = [
   Session.node,
   SessionCompaction.node,
   SessionHomeRefresh.node,
+  SessionContext.node,
   SessionInstructions.node,
   SessionPlaceInstructions.node,
   SessionContinuity.node,
@@ -236,6 +244,7 @@ const nodes = [
   SessionOpenQuestions.node,
   SessionSearch.node,
   SessionSearchBuild.node,
+  SessionStore.node,
   SubagentJob.node,
   SubagentEnded.node,
   SubagentCaps.node,
@@ -284,7 +293,6 @@ const pre = [
   VerbosityPlugin.Plugin,
   IdentityPlugin.Plugin,
   EditTool.Plugin,
-  EnvSecretTool.Plugin,
   GlobTool.Plugin,
   GrepTool.Plugin,
   ImageGenerateTool.Plugin,
@@ -338,6 +346,8 @@ const post = [
   McpSkillPlugin.Plugin,
   ConfigIdentityPlugin.Plugin,
   ConfigProviderPlugin.Plugin,
+  // After config's plugin, so the providers it discovers for already carry their configured settings and headers.
+  GatewayDiscoveryPlugin,
   // Run the dynamic npm SDK loader after SDK, instance, and external plugins register their `sdk` hooks.
   DynamicProviderPlugin,
   ConfigObservers.websearch,

@@ -113,6 +113,9 @@ const CHANGES = {
   "session.compaction.failed": "edits",
   "session.revert.committed": "edits",
   "session.archived": "neither",
+  "session.asset.added": "neither",
+  "session.asset.removed": "neither",
+  "session.asset.updated": "neither",
   "session.created": "neither",
   "session.deleted": "neither",
   "session.execution.started": "neither",
@@ -236,6 +239,9 @@ function holds(event: PartEvent, held: Held) {
   return /\.(delta|ended)$/.test(event.type) && held.whole.has(key)
 }
 
+/** Whether the chat's work is over by `event`, and with it the retry its last answer waited on. */
+const endsExecution = (event: SessionEvent) => /^session\.execution\.(succeeded|failed|interrupted)$/.test(event.type)
+
 /** Whether the summary's text begins with `event`: what came before is an earlier try's, or an earlier compaction's. */
 const beginsText = (event: SessionEvent) =>
   event.type === "session.compaction.started" || event.type === "session.compaction.writing"
@@ -347,6 +353,11 @@ export function replay(input: {
       if (!read.has(id)) {
         if (!inRead) begin(id)
       } else if (event.type === "session.step.started" && !inRead) input.apply(event)
+      if (!inRead && endsExecution(event))
+        input.edit((messages) => {
+          const latest = messages.findLast((message) => message.type === "assistant")
+          if (latest?.type === "assistant") latest.retry = undefined
+        })
       if (id === running) started = true
       continue
     }

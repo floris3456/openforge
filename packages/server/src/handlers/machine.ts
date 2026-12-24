@@ -43,7 +43,7 @@ import { HttpApiSchema } from "effect/http-api"
 import { Socket } from "effect/socket"
 import { IncomingMessage } from "node:http"
 import { ServerAuth } from "../auth"
-import { authorizedRequest } from "../middleware/authorization"
+import { authorizedRequest, pairedUntil } from "../middleware/authorization"
 import { ContentHeaders } from "../content-headers"
 import { serveFile } from "./fs"
 
@@ -561,10 +561,15 @@ export const makeMachine = Effect.gen(function* () {
     )
 
   return {
-    fileTicket: Effect.fn("MachineHandler.fileTicket")(function* (text: string) {
+    fileTicket: Effect.fn("MachineHandler.fileTicket")(function* (
+      text: string,
+      request: HttpServerRequest.HttpServerRequest,
+    ) {
       yield* parse(text)
       // Without a password the read takes no credentials, so the URL needs no ticket.
-      const issued = ServerAuth.required(auth) ? ServerAuth.issueFileTicket(auth, text) : undefined
+      const issued = ServerAuth.required(auth)
+        ? ServerAuth.issueFileTicket(auth, text, Date.now(), yield* pairedUntil(request, auth))
+        : undefined
       if (!issued) return { data: { url: `${MACHINE_FILE_READ_PATH}?${new URLSearchParams({ path: text })}` } }
       const query = new URLSearchParams({ path: text, [MACHINE_FILE_TICKET_QUERY]: issued.ticket })
       return { data: { url: `${MACHINE_FILE_READ_PATH}?${query}`, expires: issued.expires } }

@@ -3,7 +3,7 @@ export * as SubagentDepth from "./subagent-depth.js"
 import { Effect } from "effect"
 import type { Agent } from "../agent.js"
 import { Config } from "../config.js"
-import type { Session } from "../session.js"
+import type { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 
 // openforge (workspace spec `docs/specs/nested-agents.md`, section 2): how many levels may sit below a tree's top chat
@@ -18,15 +18,23 @@ export interface Reached {
 }
 
 /** The limit another generation of children below `parent` would exceed, if any. */
-export const reached = Effect.fnUntraced(function* (
+export const reached = Effect.fnUntraced(function* <E>(
   parent: SessionSchema.Info,
-  sessions: Session.Interface,
+  sessions: {
+    readonly get: (id: SessionSchema.ID) => Effect.Effect<SessionSchema.Info | undefined, E>
+    readonly messages: (input: {
+      readonly sessionID: SessionSchema.ID
+      readonly type: "agent-switched"
+    }) => Effect.Effect<ReadonlyArray<SessionMessage.Info>, unknown>
+  },
   config: Config.Interface,
   agents: Agent.Interface,
 ) {
   const chain = [parent]
   for (let current = parent; current.parentID; ) {
-    current = yield* sessions.get(current.parentID)
+    const next = yield* sessions.get(current.parentID)
+    if (!next) return undefined
+    current = next
     chain.push(current)
   }
   // A new child sits `index + 1` levels below `chain[index]`.

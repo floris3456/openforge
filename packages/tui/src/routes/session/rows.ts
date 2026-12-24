@@ -1,5 +1,5 @@
 import type { SessionInboxEnqueued, SessionMessageAssistant, SessionMessageInfo } from "@opencode/client"
-import { createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
+import { batch, createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
 import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import { useConfig } from "../../config"
 import { useData } from "../../context/data"
@@ -49,6 +49,7 @@ export function createSessionRows(
   sessionID: Accessor<string>,
   onSynced?: (sessionID: string) => void,
   beforePublish?: () => void,
+  onRebuilt?: (delta: number) => void,
 ) {
   const data = useData()
   const client = useClient()
@@ -103,19 +104,23 @@ export function createSessionRows(
   // row into another store object whenever older history is prepended, remounting the whole transcript.
   // Rows inserted live carry no key, so key the current rows too before matching.
   function rebuild() {
-    setRows(
-      produce((draft) => {
-        draft.forEach((row) => {
-          row.key = rowKey(row)
-        })
-      }),
-    )
-    setRows(
-      reconcile(
-        reduce().map((row) => ({ ...row, key: rowKey(row) })),
-        { key: "key" },
-      ),
-    )
+    const before = rows.length
+    batch(() => {
+      setRows(
+        produce((draft) => {
+          draft.forEach((row) => {
+            row.key = rowKey(row)
+          })
+        }),
+      )
+      setRows(
+        reconcile(
+          reduce().map((row) => ({ ...row, key: rowKey(row) })),
+          { key: "key" },
+        ),
+      )
+      onRebuilt?.(rows.length - before)
+    })
     shown.clear()
     unwrap(rows).forEach((row) => {
       if (row.type === "part") shown.add(partKey(row.ref))

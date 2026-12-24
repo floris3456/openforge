@@ -68,13 +68,12 @@ const readToolNode = makeLocationNode({
 
 const permission = permissionLayer({ assert: () => Effect.void })
 // openforge: the install opens this computer to a chat whose folder is on a machine, or no `local:` path is read there.
-const entries = [
+const config = Config.testLayer([
   new Document({
     type: "document",
     info: Schema.decodeUnknownSync(Info)({ machines: { server_access: true } }),
   }),
-]
-const config = Config.testLayer(entries)
+])
 const imageLayer = AppNodeBuilder.build(Image.node, [Config.node.replace(config)])
 
 const testLayer = AppNodeBuilder.build(
@@ -103,7 +102,7 @@ const testLayer = AppNodeBuilder.build(
     Permission.node.replace(permission),
     Config.node.replace(config),
     Image.node.replace(imageLayer),
-    Flag.node.replace(Flag.testLayer(entries, { overrides: "machines" })),
+    Flag.node.replace(Flag.testLayer([], { overrides: "machines" })),
   ],
 )
 

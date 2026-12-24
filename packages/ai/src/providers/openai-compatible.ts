@@ -1,11 +1,15 @@
-import { OpenAICompatibleChat } from "../protocols/openai-compatible-chat.js"
+import { OpenAIChat } from "../protocols/openai-chat.js"
 import { OpenAIEmbeddings, type OptionsInput as OpenAIEmbeddingOptions } from "../protocols/openai-embeddings.js"
 import { OpenAIImages } from "../protocols/openai-images.js"
 import { OpenAISpeech } from "../protocols/openai-speech.js"
 import { OpenAITranscription } from "../protocols/openai-transcription.js"
+import { OpenAICompatibleResponses } from "../protocols/openai-compatible-responses.js"
 import { SystemOne } from "../protocols/system-one.js"
 import { Provider } from "../provider.js"
+import { statelessResponses, type OpenResponsesNativeOptionsInput } from "./open-responses-options.js"
 import type { OpenAINativeOptionsInput } from "./openai-options.js"
+
+export type { OpenResponsesOptionsInput, OpenResponsesNativeOptionsInput } from "./open-responses-options.js"
 
 /** A host that serves the OpenAI API at `baseURL`. */
 export const openaiCompatible = (
@@ -22,7 +26,11 @@ export const openaiCompatible = (
     requireBaseURL: true,
     auth: Provider.apiKey([]),
     apis: {
-      language: OpenAICompatibleChat.api.with<OpenAINativeOptionsInput>({}),
+      language: [
+        OpenAIChat.api.with<OpenAINativeOptionsInput>({}),
+        // openforge: tool changes where they happened, and a chat's earlier bytes as they were.
+        OpenAICompatibleResponses.api.with<OpenResponsesNativeOptionsInput>({ options: statelessResponses }),
+      ],
       image: OpenAIImages.api,
       embedding: OpenAIEmbeddings.api.with<OpenAIEmbeddingOptions>({}),
       speech: OpenAISpeech.api,

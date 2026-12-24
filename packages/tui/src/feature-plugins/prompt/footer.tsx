@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
 import { contextUsage, formatContextUsage } from "../../util/session"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { TextAttributes } from "@opentui/core"
 import { useInteractivity } from "../../context/interactivity"
 import { stringWidth } from "../../util/string-width"
@@ -28,9 +28,11 @@ export function PromptFooter(props: {
   const counts = createMemo(() =>
     props.sessionID
       ? busyCounts({ data: props.context.data, sessionID: props.sessionID, location: props.context.location })
-      : { scripts: 0, subagents: 0, shells: 0 },
+      : { scripts: 0, images: 0, videos: 0, subagents: 0, shells: 0 },
   )
   const scripts = createMemo(() => label(counts().scripts, "script"))
+  const images = createMemo(() => label(counts().images, "image"))
+  const videos = createMemo(() => label(counts().videos, "video"))
   const subagents = createMemo(() => label(counts().subagents, "subagent"))
   const shells = createMemo(() => label(counts().shells, "shell"))
   const status = createMemo(() => {
@@ -48,7 +50,9 @@ export function PromptFooter(props: {
       cost > 0 ? money.format(cost) : undefined,
     ].filter((item): item is string => Boolean(item))
   })
-  const live = createMemo(() => [scripts(), subagents(), shells()].filter((item): item is string => Boolean(item)))
+  const live = createMemo(() =>
+    [scripts(), images(), videos(), subagents(), shells()].filter((item): item is string => Boolean(item)),
+  )
   const cache = usePacerCache(
     () => props.sessionID,
     () => {
@@ -112,7 +116,7 @@ export function PromptFooter(props: {
                 </Show>
                 <GoalStatus context={props.context} sessionID={props.sessionID ?? ""} goal={goal} />
               </Show>
-              <Show when={props.showDetails && layout().usage && status().length > 0}>
+              <Show when={props.showDetails && layout().usage}>
                 <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
                   <Show when={live().length > 0 || goal()}> · </Show>
                   {status().join(" · ")}

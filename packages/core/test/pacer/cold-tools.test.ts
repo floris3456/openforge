@@ -1,5 +1,5 @@
 import { afterAll, describe, expect } from "bun:test"
-import { LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
@@ -50,6 +50,7 @@ import { Context, Effect, Layer, Schema, SubscriptionRef } from "effect"
 import { testEffect } from "../lib/effect"
 import { promptLocationNode } from "../fixture/prompt-location"
 import { permissionLayer } from "../lib/permission"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // A chat's tool list follows its cold points: where its start is recorded anew (`SessionPromptStart.cold`), as after a
 // compaction, its step reads the list again, so the start holds what CPP offers now; a warm step reads nothing and
@@ -127,7 +128,7 @@ class LLMRequests extends Context.Service<LLMRequests, LLMRequest[]>()("test/Col
 const testLLM = Layer.unwrap(
   Effect.sync(() => {
     const requests: LLMRequest[] = []
-    return TestLLM.testLayer({
+    return TestLLM.layer({
       fallback: [],
       transformRequest: (request) => {
         requests.push(request)
@@ -141,7 +142,7 @@ const models = Layer.mock(SessionRunnerModel.Service)({
   resolve: (session) =>
     Effect.succeed(
       SessionRunnerModel.resolved(
-        LanguageModel.make({
+        languageModel({
           id: session.model?.id ?? "fake-model",
           provider: session.model?.providerID ?? "fake",
           api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -234,6 +235,7 @@ const harness = (extra: LayerNode.Replacements) => {
         isActive: coordinator.isActive,
         resume: coordinator.run,
         wake: coordinator.wake,
+        poke: coordinator.poke,
         interrupt: (sessionID) => coordinator.interrupt(sessionID),
         awaitIdle: coordinator.awaitIdle,
       })

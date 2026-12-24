@@ -6,7 +6,7 @@ import type {
   PacerReviewRound,
 } from "@opencode/client"
 import type { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { Keymap } from "../context/keymap"
@@ -37,7 +37,19 @@ import {
 import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
 import { openReview } from "./open"
 import { DecisionPane, PicturePane, TextPane, type MouseKind, type Words } from "./panes"
-import { ago, Comment, Count, countWidth, cut, Header, KeysLine, Strip, type Button, type Ended, type Key } from "./parts"
+import {
+  ago,
+  Comment,
+  Count,
+  countWidth,
+  cut,
+  Header,
+  KeysLine,
+  Strip,
+  type Button,
+  type Ended,
+  type Key,
+} from "./parts"
 import { useReview } from "./store"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed
@@ -1093,10 +1105,7 @@ export function DialogReview(props: {
     mode: "modal",
     enabled: field() !== undefined,
     priority: 3,
-    commands: [
-      command("return", "Keep", submitField),
-      command("escape", "Leave the field", () => leaveField(true)),
-    ],
+    commands: [command("return", "Keep", submitField), command("escape", "Leave the field", () => leaveField(true))],
   }))
 
   onCleanup(() => textarea?.blur())
@@ -1106,7 +1115,8 @@ export function DialogReview(props: {
     const shown = item()
     if (!shown || !texts()) return
     const file = fileOf(pane)
-    const size = file?.width && file.height ? ` ${file.width}×${file.height}` : file?.lines ? ` ${file.lines} lines` : ""
+    const size =
+      file?.width && file.height ? ` ${file.width}×${file.height}` : file?.lines ? ` ${file.lines} lines` : ""
     if (pane === "compare")
       return {
         title: `Compared with · ${shown.compareName ?? "comparison"}${size}`,
@@ -1159,7 +1169,12 @@ export function DialogReview(props: {
         { word: short ? "↩ D" : "Send back D", verdict: "deny", lit: lit("deny") },
         { word: short ? "– X" : "Dismiss X", verdict: "dismiss", lit: lit("dismiss") },
         chosen
-          ? { word: short ? `✓ Option ${chosen}` : `✓ Option ${chosen} taken`, verdict: "pass", choice: chosen, lit: true }
+          ? {
+              word: short ? `✓ Option ${chosen}` : `✓ Option ${chosen} taken`,
+              verdict: "pass",
+              choice: chosen,
+              lit: true,
+            }
           : { word: short ? "Option 1 P" : "Take option 1 P", verdict: "pass", choice: 1, lit: false },
       ]
     }
@@ -1220,15 +1235,25 @@ export function DialogReview(props: {
     const shown = item()
     return shown ? `Comment on ${WORD[shown.kind]} ${shown.n}` : "Comment"
   }
-  const commentText = () => closed() ? closedWords() : (ending() ? whole() : item() ? (comments[item()!.n]?.text ?? "") : "")
+  const commentText = () =>
+    closed() ? closedWords() : ending() ? whole() : item() ? (comments[item()!.n]?.text ?? "") : ""
 
   // The line of keys: what each key does now, those of the drawing while one is drawn.
   const keys = (): Key[] => {
     const current = draft()
     const shown = item()
     const esc: Key = { keys: ["Esc"], words: "back", run: escape }
-    if (field() === "note") return [{ keys: ["Enter"], words: "keep" }, { keys: ["Shift Enter"], words: "new line" }, { keys: ["Esc"], words: "close" }]
-    if (field()) return [{ keys: ["Enter"], words: field() === "whole" ? endWords().replace(/^Enter /, "") : "keep" }, { keys: ["Esc"], words: "leave the field" }]
+    if (field() === "note")
+      return [
+        { keys: ["Enter"], words: "keep" },
+        { keys: ["Shift Enter"], words: "new line" },
+        { keys: ["Esc"], words: "close" },
+      ]
+    if (field())
+      return [
+        { keys: ["Enter"], words: field() === "whole" ? endWords().replace(/^Enter /, "") : "keep" },
+        { keys: ["Esc"], words: "leave the field" },
+      ]
     if (current?.kind === "outline")
       return [
         { keys: ["Click"], words: "a point" },
@@ -1267,9 +1292,7 @@ export function DialogReview(props: {
         { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
         { keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) },
         ...(moved() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
-        ...(picture
-          ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }]
-          : []),
+        ...(picture ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }] : []),
         ...(shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
         ...(text ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
         { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: () => setTexts((value) => !value) },
@@ -1282,12 +1305,15 @@ export function DialogReview(props: {
       ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0
         ? [{ keys: [(shown.options ?? []).map((_, at) => String(at + 1)).join(" ")], words: "option" }]
         : []),
-      ...(picture ? [{ keys: ["Drag"], words: "box" }, { keys: ["Click"], words: "outline" }] : []),
+      ...(picture
+        ? [
+            { keys: ["Drag"], words: "box" },
+            { keys: ["Click"], words: "outline" },
+          ]
+        : []),
       ...(text ? [{ keys: ["Drag"], words: "note on lines" }] : []),
       ...(shown && shown.kind !== "decision" ? [{ keys: ["N"], words: "note", run: startGrid }] : []),
-      ...(picture
-        ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }]
-        : []),
+      ...(picture ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }] : []),
       ...(shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
       { keys: ["C"], words: "comment", run: openComment },
       ...(text ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
@@ -1482,7 +1508,13 @@ export function DialogReview(props: {
                     <PaneOf side="result" width={panes().result} />
                   </Show>
                   <Show when={panes().result > 0 && panes().compare > 0}>
-                    <box width={1} height={layout().inner.height} flexShrink={0} border={["left"]} borderColor={theme.border.base} />
+                    <box
+                      width={1}
+                      height={layout().inner.height}
+                      flexShrink={0}
+                      border={["left"]}
+                      borderColor={theme.border.base}
+                    />
                   </Show>
                   <Show when={panes().compare > 0}>
                     <PaneOf side="compare" width={panes().compare} />
@@ -1493,12 +1525,22 @@ export function DialogReview(props: {
                 <box height={layout().gap} flexShrink={0} />
               </Show>
               <box flexDirection="row" height={BAR} flexShrink={0}>
-                <Count n={item()?.n ?? 0} at={Math.min(index() + 1, items().length)} of={items().length} answered={closed() ? undefined : answered()} />
+                <Count
+                  n={item()?.n ?? 0}
+                  at={Math.min(index() + 1, items().length)}
+                  of={items().length}
+                  answered={closed() ? undefined : answered()}
+                />
                 <Strip
                   width={
                     layout().width -
                     layout().comment -
-                    countWidth(item()?.n ?? 0, Math.min(index() + 1, items().length), items().length, closed() ? undefined : answered())
+                    countWidth(
+                      item()?.n ?? 0,
+                      Math.min(index() + 1, items().length),
+                      items().length,
+                      closed() ? undefined : answered(),
+                    )
                   }
                   index={index()}
                   tiles={tiles()}
@@ -1517,7 +1559,11 @@ export function DialogReview(props: {
                   warn={why() !== undefined || closed() !== undefined}
                   cap={closed() ? (moved() ? "Enter" : undefined) : "C"}
                   text={commentText()}
-                  placeholder={ending() ? "What you think of the whole review" : `What you think of this ${item() ? WORD[item()!.kind] : "review"}`}
+                  placeholder={
+                    ending()
+                      ? "What you think of the whole review"
+                      : `What you think of this ${item() ? WORD[item()!.kind] : "review"}`
+                  }
                   open={field() === "item" || field() === "whole"}
                   onOpen={openComment}
                   onTextarea={(value) => (textarea = value)}
@@ -1532,7 +1578,12 @@ export function DialogReview(props: {
   )
 }
 
-const partOf = (entry: string, parts: readonly Part[], at: number): Target => ({ entry, task: parts[at]!.task, parts, at })
+const partOf = (entry: string, parts: readonly Part[], at: number): Target => ({
+  entry,
+  task: parts[at]!.task,
+  parts,
+  at,
+})
 
 /** The round a review opens on: the open one, else the last with items, decided or closed. */
 const roundOf = (read: PacerReview) =>
@@ -1604,4 +1655,3 @@ function topLine(scroll: ScrollBoxRenderable) {
   const at = rows.findIndex((row) => row.screenY + row.height > top)
   return Math.max(1, at + 1)
 }
-

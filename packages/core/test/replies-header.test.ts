@@ -1,7 +1,7 @@
 import type { FileSystem } from "@opencode/core/filesystem"
 import { Database as Sqlite } from "bun:sqlite"
 import { describe, expect } from "bun:test"
-import { AIError, TransportError } from "@opencode/ai/effect"
+import { AIError } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
@@ -442,7 +442,7 @@ describe("replies to the parent: what reaches it whatever the reply says", () =>
       yield* h.turn(failed.lead, () =>
         Effect.fail(
           new AIError({
-            reason: new TransportError({ message: "Disconnected", transport: "http", operation: "request" }),
+            reason: new AIError.Network({ message: "Disconnected", transport: "http", operation: "request" }),
           }),
         ),
       )

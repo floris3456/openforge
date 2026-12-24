@@ -75,7 +75,7 @@ const resolved = (model: string | LanguageModel) =>
     limit: { context: 200_000, output: 32_000 },
   })
 const transport = SessionModelTransport.Service.of({
-  bind: () => ({ execute: () => Effect.die("unused WebSocket execution") }),
+  context: () => Context.empty(),
   close: () => Effect.void,
   closeAll: Effect.void,
 })

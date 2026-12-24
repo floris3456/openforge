@@ -346,7 +346,13 @@ describe("PacerReview", () => {
   it.live("names the item that waits in the place of each of a replaced round's, by CPP's own rule", () =>
     Effect.gen(function* () {
       const file = (letter: string) => ({ sha256: letter.repeat(64), mime: "image/png", width: 80, height: 60 })
-      const picture = (n: number, name: string, sha: string, more = {}) => ({ n, kind: "picture", name, file: file(sha), ...more })
+      const picture = (n: number, name: string, sha: string, more = {}) => ({
+        n,
+        kind: "picture",
+        name,
+        file: file(sha),
+        ...more,
+      })
       const part = { state: "review", step: true, handed: false, notes: [], proposals: [] }
       const [round] = wireReview.rounds as [(typeof wireReview.rounds)[number]]
       const cpp = yield* serve(() =>
@@ -370,7 +376,13 @@ describe("PacerReview", () => {
           ],
           stream: {
             parts: [
-              { ...part, task: "s2", title: "Inside", round: 3, items: [picture(8, "inside.png", "f"), picture(9, "corner.png", "0")] },
+              {
+                ...part,
+                task: "s2",
+                title: "Inside",
+                round: 3,
+                items: [picture(8, "inside.png", "f"), picture(9, "corner.png", "0")],
+              },
               {
                 ...part,
                 task: "s1",
@@ -410,9 +422,23 @@ describe("PacerReview", () => {
       expect(yield* review.mark(chat, TASK, 1, { verdict: "deny" })).toEqual({})
       expect(yield* review.mark(chat, TASK, 2, { verdict: "pass", choice: 2 })).toEqual({})
       expect(yield* review.note(chat, TASK, "abcdefghjkmn", { item: 1, pane: "item", text: "too small" })).toEqual({})
-      const outline = { x: 10, y: 20, w: 30, h: 40, points: [[10, 20], [40, 20], [25, 60]] as const }
-      expect(yield* review.note(chat, TASK, "outline00001", { item: 1, pane: "result", text: "", ...outline })).toEqual({})
-      expect(yield* review.note(chat, TASK, "lines0000001", { item: 3, pane: "text", text: "", line: 2, to: 4, quote: "a" })).toEqual({})
+      const outline = {
+        x: 10,
+        y: 20,
+        w: 30,
+        h: 40,
+        points: [
+          [10, 20],
+          [40, 20],
+          [25, 60],
+        ] as const,
+      }
+      expect(yield* review.note(chat, TASK, "outline00001", { item: 1, pane: "result", text: "", ...outline })).toEqual(
+        {},
+      )
+      expect(
+        yield* review.note(chat, TASK, "lines0000001", { item: 3, pane: "text", text: "", line: 2, to: 4, quote: "a" }),
+      ).toEqual({})
       expect(yield* review.unnote(chat, TASK, "abcdefghjkmn")).toEqual({})
       expect(yield* review.comment(chat, TASK, "ok")).toEqual({ withdrawn: 2 })
       const refused = yield* review.verdict(chat, TASK, { verdict: "pass", comment: "" }).pipe(Effect.flip)

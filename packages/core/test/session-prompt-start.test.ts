@@ -1,18 +1,12 @@
 import { describe, expect } from "bun:test"
-import {
-  AIError,
-  HttpContext,
-  LanguageModel,
-  StreamEvent,
-  type LLMRequest,
-  Media,
-  Message,
-  SystemPart,
-} from "@opencode/ai/effect"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { AIError, HttpContext, StreamEvent, type LLMRequest, Media, Message, SystemPart } from "@opencode/ai/effect"
 import { classifyProviderFailure } from "@opencode/ai/openforge"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { anthropicCompatible } from "@opencode/ai/providers/anthropic-compatible"
-import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { compileRequest, TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -70,6 +64,7 @@ import { TestClock } from "effect/testing"
 import { testEffect } from "./lib/effect"
 import { promptLocationNode } from "./fixture/prompt-location"
 import { permissionLayer } from "./lib/permission"
+import { languageModel } from "../../ai/test/lib/model"
 
 // A warm chat's prompt never changes (the workspace's spec `docs/specs/frozen-prefix.md`): what each model request
 // starts with, through the real runner, as things change between its steps.
@@ -90,7 +85,7 @@ class LLMRequests extends Context.Service<LLMRequests, LLMRequest[]>()("test/Pro
 const testLLM = Layer.unwrap(
   Effect.sync(() => {
     const requests: LLMRequest[] = []
-    return TestLLM.testLayer({
+    return TestLLM.layer({
       fallback: [],
       transformRequest: (request) => {
         requests.push(request)
@@ -106,8 +101,8 @@ const point: { compact?: number } = {}
 const modelOf = (id: string, provider: string) => {
   const config = { baseURL: "https://test.invalid/v1", apiKey: "test", provider }
   if (/^claude-\w+-\d/.test(id)) return anthropicCompatible(config).model(id)
-  if (/^(gpt|gemini)-/.test(id)) return openaiCompatibleResponses(config).model(id)
-  return LanguageModel.make({
+  if (/^(gpt|gemini)-/.test(id)) return openaiCompatible(config).model(id, { api: "responses" })
+  return languageModel({
     id,
     provider,
     api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -203,6 +198,7 @@ const execution = Layer.effect(
       isActive: coordinator.isActive,
       resume: coordinator.run,
       wake: coordinator.wake,
+      poke: coordinator.poke,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
     })
@@ -2040,4 +2036,125 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       expect(shown(h.requests().at(-1))).toBe(1)
     }),
   )
+
+  // A chat that ran on the release before goes on with this one: its next request begins with the bytes of its last. The
+  // store is one 0.0.166 wrote (`fixtures/running-chats/`), its migrations run here as at an update.
+  // RUNNING_CHATS_WRITE=1 on a release's source writes the store and the requests its chats sent last.
+  describe("a chat that ran on 0.0.166 goes on", () => {
+    const folder = path.join(import.meta.dir, "fixtures/running-chats")
+    const running = [
+      { name: "claude", model: ref("claude-opus-5-6", "cliproxypacer") },
+      { name: "gpt", model: ref("gpt-6.3-astra", "cliproxypacer") },
+      { name: "gemini", model: ref("gemini-4-neon", "cliproxypacer") },
+      { name: "claude-summary", model: ref("claude-opus-5-6", "cliproxypacer") },
+    ]
+    const dot =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    /** What changed while the chats ran, which the release that goes on with them has too. */
+    const changes = (h: Harness) =>
+      h
+        .prompted(BASE.replace("Work carefully.", "Work very carefully."))
+        .pipe(Effect.andThen(h.tools((editor) => editor.add(extra()))))
+    const last = (h: Harness, sessionID: Session.ID) =>
+      wire(h.requests().findLast((request) => request.http?.headers?.["x-opencode-session-id"] === sessionID))
+
+    if (process.env.RUNNING_CHATS_WRITE === "1")
+      it.live("writes the store", () =>
+        Effect.gen(function* () {
+          yield* SubscriptionRef.set(catalogRef, catalogOf(true))
+          const chats = yield* Effect.forEach(running, (chat) =>
+            Effect.map(setup({ model: chat.model }), (h) => ({ ...chat, h })),
+          )
+          yield* SubscriptionRef.set(catalogRef, catalogOf(true))
+          for (const { h, model } of chats) {
+            yield* h.llm.push(TestLLM.toolCall("call-1", "echo", { text: "hi" }), TestLLM.text("Echoed.", "echoed"))
+            yield* h.prompt("one")
+            const key = modelOf(model.id, model.providerID).api.metadataKey ?? "anthropic"
+            const left = model.id.startsWith("claude")
+              ? { signature: "proof" }
+              : { itemId: "rs_1", reasoningEncryptedContent: "sealed" }
+            yield* h.llm.push(
+              TestLLM.stop(
+                StreamEvent.reasoningStart({ id: "r" }),
+                StreamEvent.reasoningDelta({ id: "r", text: "Hm." }),
+                StreamEvent.reasoningEnd({ id: "r", native: { [key]: left } }),
+                StreamEvent.textStart({ id: "t" }),
+                StreamEvent.textDelta({ id: "t", text: "Yes." }),
+                StreamEvent.textEnd({ id: "t" }),
+              ),
+            )
+            yield* h.prompt("two")
+          }
+          yield* changes(chats[0]!.h)
+          for (const { h, name } of chats) {
+            yield* h.llm.push(TestLLM.toolCall("call-2", "extra", { value: 1 }), TestLLM.text("It failed.", "failed"))
+            yield* h.session.prompt({
+              sessionID: h.sessionID,
+              text: "three [Image 1]",
+              files: [{ uri: dot, name: "dot.png" }],
+              resume: false,
+            })
+            yield* h.session.resume(h.sessionID)
+            if (name === "claude-summary") yield* h.compact
+            yield* ask(h, "four")
+          }
+          const sent = yield* Effect.forEach(chats, ({ h, name }) =>
+            Effect.map(last(h, h.sessionID), (request) => ({ name, sessionID: h.sessionID, ...request })),
+          )
+          yield* Effect.promise(() => mkdir(folder, { recursive: true }))
+          const store = path.join(folder, "store.sqlite")
+          yield* (yield* Database.Service).db.run(sql.raw(`VACUUM INTO '${store}'`))
+          yield* Effect.promise(async () => {
+            await Bun.write(`${store}.gz`, Bun.gzipSync(await Bun.file(store).bytes(), { level: 9 }))
+            await rm(store)
+            await Bun.write(path.join(folder, "sent.json"), `${JSON.stringify(sent, null, 2)}\n`)
+          })
+        }),
+      )
+
+    it.live("with the bytes it had sent", () =>
+      Effect.gen(function* () {
+        const temporary = yield* Effect.acquireRelease(
+          Effect.promise(() => mkdtemp(path.join(tmpdir(), "running-chats-"))),
+          (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
+        )
+        const store = path.join(temporary, "store.sqlite")
+        const before: ReadonlyArray<Wire & { readonly name: string; readonly sessionID: string }> =
+          yield* Effect.promise(async () => {
+            await Bun.write(store, Bun.gunzipSync(await Bun.file(path.join(folder, "store.sqlite.gz")).bytes()))
+            return Bun.file(path.join(folder, "sent.json")).json()
+          })
+        yield* Layer.build(Database.layer({ path: store }).pipe(Layer.provide(Global.layerWith({})))).pipe(
+          Effect.scoped,
+        )
+        const { db } = yield* Database.Service
+        yield* db.run(sql.raw("PRAGMA foreign_keys = OFF"))
+        yield* db.run(sql.raw(`ATTACH '${store}' AS ran`))
+        const tables = yield* db.all<{ name: string }>(
+          sql.raw("SELECT name FROM ran.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"),
+        )
+        for (const { name } of tables) {
+          const columns = yield* db.all<{ name: string }>(sql.raw(`SELECT name FROM pragma_table_info('${name}')`))
+          const list = columns.map((column) => `"${column.name}"`).join(", ")
+          yield* db.run(sql.raw(`INSERT OR REPLACE INTO main."${name}" (${list}) SELECT ${list} FROM ran."${name}"`))
+        }
+        yield* db.run(sql.raw("DETACH ran"))
+        yield* db.run(sql.raw("PRAGMA foreign_keys = ON"))
+
+        const h = yield* setup()
+        yield* SubscriptionRef.set(catalogRef, catalogOf(true))
+        yield* changes(h)
+        expect(before.map((chat) => chat.name)).toEqual(running.map((chat) => chat.name))
+        for (const chat of before) {
+          const sessionID = Session.ID.make(chat.sessionID)
+          yield* h.llm.push(TestLLM.text("Went on.", "went-on"))
+          yield* h.session.prompt({ sessionID, text: "go on", resume: false })
+          yield* h.session.resume(sessionID)
+          const next = yield* last(h, sessionID)
+          expect(next.sent.length).toBeGreaterThan(chat.sent.length)
+          appendOnly([chat, next])
+        }
+      }),
+    )
+  })
 })

@@ -1,14 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import {
-  AIError,
-  CompactionPart,
-  HttpContext,
-  InvalidProviderOutputError,
-  InvalidRequestError,
-  Message,
-  ProviderID,
-  TransportError,
-} from "@opencode/ai/effect"
+import { AIError, CompactionPart, HttpContext, Message, ProviderID } from "@opencode/ai/effect"
 import { Context, Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import type { Pacer } from "@opencode/schema/pacer"
@@ -83,7 +74,7 @@ describe("PacerSummaries, read", () => {
   test("why CLIProxyPacer couldn't write it, short", () => {
     const http = (status: number) =>
       new AIError({
-        reason: new InvalidRequestError({
+        reason: new AIError.InvalidRequest({
           message: "refused",
           http: new HttpContext({ url: "http://cpp.test/v1/responses/compact", status, headers: {} }),
         }),
@@ -94,14 +85,14 @@ describe("PacerSummaries, read", () => {
     expect(
       PacerSummaries.fallback(
         new AIError({
-          reason: new InvalidProviderOutputError({ message: "Compaction response did not contain a checkpoint" }),
+          reason: new AIError.InvalidOutput({ message: "Compaction response did not contain a checkpoint" }),
         }),
       ),
     ).toBe("no readable summary")
     expect(
       PacerSummaries.fallback(
         new AIError({
-          reason: new TransportError({ message: "connection refused", transport: "http", operation: "request" }),
+          reason: new AIError.Network({ message: "connection refused", transport: "http", operation: "request" }),
         }),
       ),
     ).toBe("it could not be reached")

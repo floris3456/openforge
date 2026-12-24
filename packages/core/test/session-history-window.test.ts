@@ -6,12 +6,13 @@ import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionBlob } from "@opencode/core/session/blob"
 import { SessionHistory } from "@opencode/core/session/history"
 import { InstructionState } from "@opencode/core/session/instruction-state"
 import { SessionMessage } from "@opencode/core/session/message"
 import {
-  BlobRefTable,
-  BlobTable,
+  LegacyBlobRefTable,
+  LegacyBlobTable,
   SessionMessageTable,
   SessionPartTable,
   SessionTable,
@@ -51,7 +52,7 @@ const signature = (seed: number) =>
 /** A small picture's bytes that differ by `seed`, and the hash its blob is stored under. */
 const picture = (seed: number) => {
   const data = Buffer.from(new Uint8Array(20_000).map((_, index) => (index * 31 + seed * 17) & 255))
-  return { data, hash: new Bun.CryptoHasher("sha256").update(data).digest("hex") }
+  return { data, hash: SessionBlob.hashBytes(data) }
 }
 
 type Stored = {
@@ -245,7 +246,7 @@ const storeChat = Effect.fnUntraced(function* (name: string, kept: number, windo
             .run()
         if (row.picture) {
           yield* db
-            .insert(BlobTable)
+            .insert(LegacyBlobTable)
             .values({
               hash: row.picture.hash,
               mime: "image/png",
@@ -256,7 +257,7 @@ const storeChat = Effect.fnUntraced(function* (name: string, kept: number, windo
             .onConflictDoNothing()
             .run()
           yield* db
-            .insert(BlobRefTable)
+            .insert(LegacyBlobRefTable)
             .values({ session_id: id, message_id: rowID, hash: row.picture.hash, seq })
             .run()
         }
@@ -306,7 +307,7 @@ const longestWait = Effect.fnUntraced(function* (id: Session.ID) {
   Bun.gc(true)
   yield* Effect.sleep("5 millis")
   const start = performance.now()
-  yield* SessionHistory.entriesForRunner(db, id, [], model)
+  yield* SessionHistory.entriesForRunner(db, id, [], { ref: model })
   const load = performance.now() - start
   state.loading = false
   yield* Fiber.join(reader)
@@ -316,7 +317,7 @@ const longestWait = Effect.fnUntraced(function* (id: Session.ID) {
 it.live("the runner's history window is the one main read, byte for byte", () =>
   Effect.gen(function* () {
     const id = yield* storeChat("fixed", 60, 120)
-    const history = yield* SessionHistory.entriesForRunner((yield* Database.Service).db, id, [], model)
+    const history = yield* SessionHistory.entriesForRunner((yield* Database.Service).db, id, [], { ref: model })
     const messages = history.entries.map((entry) => entry.message)
     // What the fixture covers: the summary rebuilds its recent text and sends the two messages no request carried
     // after it, the prompt's picture read whole; the window's pictures are read whole too; the instruction update and
@@ -361,7 +362,7 @@ it.live("a request that reads the database waits under 0.7 of a long chat's hist
   Effect.gen(function* () {
     const id = yield* storeChat("long", 25, 300)
     // Once on warm code, as a long-running service runs it.
-    yield* SessionHistory.entriesForRunner((yield* Database.Service).db, id, [], model)
+    yield* SessionHistory.entriesForRunner((yield* Database.Service).db, id, [], { ref: model })
     const runs = [yield* longestWait(id), yield* longestWait(id), yield* longestWait(id)]
     expect(Math.min(...runs.map((run) => run.wait / run.load))).toBeLessThan(0.7)
   }),

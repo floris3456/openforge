@@ -131,29 +131,39 @@ const settlementMessage = (error: Permission.Error) => {
   }
 }
 
-/** openforge: a call whose input its tool's schema refuses; Code Mode adds the signature the call needed. */
-export class InvalidInput extends Tool.Error {}
-
-/** openforge: a call whose only fault is a field its tool doesn't have; the message names those it has. */
-export class UnknownFields extends Tool.Error {}
-
 // openforge: a program's call with a field the tool doesn't have is refused. Left out without a word, the call did
 // something else than it said: `image.show({ path })` listed the chat's images (workspace task 68f66q4c6jw6).
 const decodeInput = (
   tool: Pick<Tool.Info, "name" | "options">,
   schema: Tool.ValueSchema<any>,
   value: unknown,
-  exact: boolean,
+  codemode: boolean,
 ) =>
   Effect.gen(function* () {
-    const result = yield* validateInput(schema, value, exact)
-    const unknown = result.issues ? unknownFields(result.issues) : exact ? fieldsOfNone(schema, value) : []
+    const result = yield* validateInput(schema, value, codemode)
+    const unknown = result.issues ? unknownFields(result.issues) : codemode ? fieldsOfNone(schema, value) : []
     if (unknown.length > 0)
-      return yield* new UnknownFields({ message: formatUnknownFields(effectiveName(tool), unknown, fieldsOf(schema)) })
-    if (result.issues)
-      return yield* new InvalidInput({ message: formatInputIssues(effectiveName(tool), result.issues, value) })
-    return result.value
+      return yield* new Tool.Error({ message: formatUnknownFields(effectiveName(tool), unknown, fieldsOf(schema)) })
+    if (!result.issues) return result.value
+    return yield* new Tool.Error({
+      message: codemode
+        ? yield* formatCodeModeIssues(tool, schema, result.issues, value)
+        : formatInputIssues(effectiveName(tool), result.issues, value),
+    })
   })
+
+// A program sees only the error, so it also names the input the program should have sent.
+const formatCodeModeIssues = (
+  tool: Pick<Tool.Info, "name" | "options">,
+  schema: Tool.ValueSchema<any>,
+  issues: ReadonlyArray<StandardSchemaV1.Issue>,
+  value: unknown,
+) =>
+  Effect.promise(() => import("@opencode/codemode")).pipe(
+    Effect.map((codemode) =>
+      formatInputIssues(effectiveName(tool), issues, value, codemode.jsonSchemaToTypeScript(inputJsonSchema(schema))),
+    ),
+  )
 
 const validateInput = (
   schema: Tool.ValueSchema<any>,
@@ -208,7 +218,12 @@ const formatUnknownFields = (tool: string, unknown: ReadonlyArray<string>, field
   return `${tool} did not run: it has no ${unknown.length === 1 ? "field" : "fields"} ${list(unknown, "and")}. ${has} ${list(fields, "and")}.`
 }
 
-const formatInputIssues = (tool: string, issues: ReadonlyArray<StandardSchemaV1.Issue>, value: unknown) => {
+const formatInputIssues = (
+  tool: string,
+  issues: ReadonlyArray<StandardSchemaV1.Issue>,
+  value: unknown,
+  signature?: string,
+) => {
   const details = issues.slice(0, 5).map((issue) => {
     const path =
       issue.path?.reduce<string>((path, segment) => {
@@ -219,7 +234,7 @@ const formatInputIssues = (tool: string, issues: ReadonlyArray<StandardSchemaV1.
     return `- ${path}: ${issue.message}`
   })
   if (issues.length > 5) details.push(`- ...and ${issues.length - 5} more ${issues.length === 6 ? "issue" : "issues"}`)
-  return `Invalid arguments for tool "${tool}":\n${details.join("\n")}\n\nArguments provided:\n${JSON.stringify(value, null, 2)}\n\nUpdate the arguments and call the tool again.`
+  return `Invalid arguments for tool "${tool}":\n${details.join("\n")}${signature === undefined ? "" : `\n\nExpected input: ${signature}`}\n\nArguments provided:\n${JSON.stringify(value, null, 2)}\n\nUpdate the arguments and call the tool again.`
 }
 
 const jsonSchema = (schema: JsonSchema.JsonSchema) => {

@@ -79,6 +79,12 @@ export const Unattended = Context.Reference<Permission.Ruleset | undefined>("@op
 
 export class DeclinedError extends Schema.TaggedError<DeclinedError>()("Permission.DeclinedError", {}) {}
 
+export class CancelledError extends Schema.TaggedError<CancelledError>()("Permission.CancelledError", {}) {
+  override get message() {
+    return "Permission request cancelled because the location shut down."
+  }
+}
+
 export class CorrectedError extends Schema.TaggedError<CorrectedError>()("Permission.CorrectedError", {
   feedback: Schema.String,
 }) {
@@ -196,7 +202,7 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pe
 interface Pending {
   readonly request: Request
   readonly agent?: Agent.ID
-  readonly deferred: Deferred.Deferred<void, DeclinedError | CorrectedError>
+  readonly deferred: Deferred.Deferred<void, DeclinedError | CancelledError | CorrectedError>
   /** Stored, so the rerun of the asking tool after a restart finds it, and its answer. */
   readonly durable: boolean
 }
@@ -254,7 +260,7 @@ const layer = Layer.effect(
             reply: "reject",
           })
           .pipe(
-            Effect.ensuring(Deferred.fail(item.deferred, new DeclinedError())),
+            Effect.ensuring(Deferred.fail(item.deferred, new CancelledError())),
             Effect.ensuring(item.durable ? continuity.requests.remove(item.request.id) : Effect.void),
           ),
       )
@@ -385,7 +391,7 @@ const layer = Layer.effect(
       restoring.withPermit(
         Effect.uninterruptible(
           Effect.gen(function* () {
-            const deferred = yield* Deferred.make<void, DeclinedError | CorrectedError>()
+            const deferred = yield* Deferred.make<void, DeclinedError | CancelledError | CorrectedError>()
             const before = durable ? yield* stored(request) : undefined
             const previous = before && Option.getOrUndefined(decodeRequest(before.request))
             // The rerun asks what it asked before: the same request, shown with the same id, and any answer applies.
@@ -399,7 +405,7 @@ const layer = Layer.effect(
               return item
             }
             if (closed) {
-              yield* Deferred.fail(deferred, new DeclinedError())
+              yield* Deferred.fail(deferred, new CancelledError())
               return item
             }
             if (pending.has(value.id)) return yield* new AlreadyExistsError({ requestID: value.id })
@@ -432,7 +438,7 @@ const layer = Layer.effect(
 
     const assert = Effect.fn("Permission.assert")((input: AssertInput) =>
       Effect.gen(function* () {
-        if (closed) return yield* Effect.die(new DeclinedError())
+        // A running step still borrows this Location after reload. Only creating a prompt needs an open Location.
         const result = yield* evaluateInput(input)
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
@@ -445,12 +451,9 @@ const layer = Layer.effect(
               Effect.catchTag("Permission.AlreadyExistsError", (error) => Effect.die(error)),
             )
             return yield* restore(continuity.wait(input.source?.id, Deferred.await(item.deferred))).pipe(
-              // Deliberate defect tunnel: leaves wrap execution in blanket `mapError`, which
-              // must not convert a user's decline into model-facing tool output. The decline
-              // resurfaces as a typed failure at SessionModelRequest.executeTool. A decline
-              // WITH feedback (CorrectedError) intentionally stays typed so the leaf can turn
-              // it into ToolFailure and the model continues.
-              Effect.catchTag("Permission.DeclinedError", (error) => Effect.die(error)),
+              // Raise defects so tool mapError handlers can't turn a stop into a regular tool result.
+              // SessionModelRequest recovers them. Corrections stay typed so the model gets the feedback.
+              Effect.catchTag(["Permission.DeclinedError", "Permission.CancelledError"], Effect.die),
               Effect.onExit((exit) =>
                 Effect.gen(function* () {
                   // A stop keeps the request, and any answer, for the next process.
@@ -478,7 +481,6 @@ const layer = Layer.effect(
     })
 
     const allows = Effect.fn("Permission.allows")(function* (input: AssertInput) {
-      if (closed) return false
       return (yield* evaluateInput(input)).effect === "allow"
     })
 

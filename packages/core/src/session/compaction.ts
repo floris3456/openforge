@@ -5,12 +5,9 @@ import {
   ai,
   AIError,
   type ContentPart,
-  InvalidProviderOutputError,
   type LLMRequest,
   Message,
   type ToolEntry,
-  UnknownProviderError,
-  type StreamOptions,
   type Usage,
 } from "@opencode/ai/effect"
 import { applyCachePolicy, EventLoop } from "@opencode/ai/openforge"
@@ -739,7 +736,11 @@ export const layer = Layer.effect(
       const first = context.messages.find((message) => hasMeasuredPrompt(message, context.model.ref))
       const cycleStart = first?.type === "assistant" && first.tokens ? promptTokens(first.tokens) : 0
       if (total(estimate) < ceiling - Math.min(PRECOMPUTE_LEAD, (ceiling - cycleStart) / 2)) return
+      yield* startSummary(context)
+    })
 
+    const startSummary = Effect.fnUntraced(function* (context: SessionContext.Loaded) {
+      const settings = state.get()
       const anchorIndex = context.messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model.ref))
       const anchor = context.messages[anchorIndex]
       if (anchorIndex <= 0 || anchor?.type !== "assistant" || !anchor.tokens) return
@@ -763,7 +764,12 @@ export const layer = Layer.effect(
         precomputed.delete(sessionID)
       }
       // After a model switch nothing is cached for the new model yet; wait until its first response has written it.
-      if (anchor.model.id !== context.model.ref.id || anchor.model.variant !== context.model.ref.variant) return
+      if (
+        anchor.model.providerID !== context.model.ref.providerID ||
+        anchor.model.id !== context.model.ref.id ||
+        anchor.model.variant !== context.model.ref.variant
+      )
+        return
       // The same once the latest response is older than the cache lifetime, as when the user comes back from a
       // break: the summary would write the whole prefix again, at the same time as the next request.
       const age = (yield* Clock.currentTimeMillis) - DateTime.toEpochMillis(anchor.time.created)
@@ -955,7 +961,7 @@ export const layer = Layer.effect(
             ),
             chat,
           )
-          const reply = yield* stream(context, prompted, prepared.options, background)
+          const reply = yield* stream(context, prompted, prepared, background)
           if (filled(reply.text)) return reply
 
           const nudged = SessionThinkingBudget.keep(
@@ -966,7 +972,7 @@ export const layer = Layer.effect(
             ),
             chat,
           )
-          const retry = yield* stream(context, nudged, prepared.options, background)
+          const retry = yield* stream(context, nudged, prepared, background)
           if (filled(retry.text)) return retry
           return yield* Effect.fail<Failure>({
             error: {
@@ -1017,7 +1023,7 @@ export const layer = Layer.effect(
      *   [U U][item][new messages…]
      *
      * window = the previous compaction and everything since. item = one encrypted compaction item, which only
-     * replays on the model that made it. U = a user message as typed.
+     * replays on the model that made it. U = a user message or automation task.
      */
     const compactNatively = Effect.fnUntraced(function* (
       trigger: Trigger,
@@ -1045,7 +1051,9 @@ export const layer = Layer.effect(
           return Effect.gen(function* () {
             const history = yield* SessionHistory.load(db, context.session.id, "local").pipe(Effect.orDie)
             const retained = recentUserMessages(history, context.model, keep)
-            const response = yield* llm.compact(request, { ...prepared.options, mechanism: "trigger" })
+            const response = yield* llm
+              .compact(request, { ...prepared.options, mechanism: "trigger" })
+              .pipe(Effect.provideContext(prepared.context ?? Context.empty()))
             return yield* toResult([...retained, Message.assistant(response.checkpoint)], response.usage)
           })
         }
@@ -1135,10 +1143,10 @@ export const layer = Layer.effect(
         const cause = attempt.failure
         if (!(cause instanceof AIError)) return yield* Effect.fail(cause)
         const error = toSessionError(cause)
-        const tooLarge = cause.details.kind === "payload-too-large"
+        const tooLarge = cause.reason._tag === "PayloadTooLarge"
 
         if (
-          (tooLarge || cause.details.kind === "media-limit") &&
+          (tooLarge || cause.reason._tag === "MediaLimit") &&
           (request === prepared.request || request === shrink.history)
         ) {
           asText = true
@@ -1146,7 +1154,7 @@ export const layer = Layer.effect(
           continue
         }
 
-        if (tooLarge || cause.details.kind === "context-overflow") {
+        if (tooLarge || cause.reason._tag === "ContextOverflow") {
           const step = SHRINK_STEPS[rejections]
           if (step === undefined) return yield* Effect.fail<Failure>({ error })
           rejected ??= size ? total(size) : estimateRequest(request)
@@ -1269,7 +1277,7 @@ export const layer = Layer.effect(
     const stream = (
       context: SessionContext.Loaded,
       request: LLMRequest,
-      options: StreamOptions,
+      prepared: Pick<SessionModelRequest.Prepared, "options" | "context">,
       background?: Background,
     ) => {
       const sessionID = context.session.id
@@ -1277,7 +1285,8 @@ export const layer = Layer.effect(
       let usage: Usage | undefined
       let thought = false
 
-      return llm.stream(request, options).pipe(
+      return llm.stream(request, prepared.options).pipe(
+        Stream.provideContext(prepared.context ?? Context.empty()),
         Stream.runFoldEffect(
           (): Streamed => ({ text: "" }),
           (streamed, event): Effect.Effect<Streamed, AIError | Failure> => {
@@ -1296,15 +1305,17 @@ export const layer = Layer.effect(
                   case "unknown":
                     return Effect.fail(
                       new AIError({
-                        reason: new InvalidProviderOutputError({
+                        reason: new AIError.Provider({
                           message: "The provider response ended with an unknown finish reason.",
-                          classification: "incomplete-stream",
+                          problem: "incomplete-stream",
                         }),
                       }),
                     )
                   case "error":
                     return Effect.fail(
-                      new AIError({ reason: new UnknownProviderError({ message: "Compaction generation failed" }) }),
+                      new AIError({
+                        reason: new AIError.Provider({ message: "Compaction generation failed", problem: "unknown" }),
+                      }),
                     )
                   case "length":
                     return unusable({
@@ -1445,6 +1456,7 @@ export const layer = Layer.effect(
           sessionID,
           reason,
           model: outcome.model ?? context.model.ref,
+          credentialID: outcome.model === undefined ? context.model.credentialID : undefined,
           native: outcome.native,
           text: outcome.text,
           ...(outcome.writer ? { writer: outcome.writer } : {}),
@@ -1647,6 +1659,9 @@ const stepBreakpoint = (request: LLMRequest, reply: SessionMessage.ID | undefine
   return { ...request, messages: [...step.messages, ...request.messages.slice(end)] }
 }
 
+const isTaskInput = (message: SessionMessage.Info) =>
+  message.type === "user" || (message.type === "synthetic" && message.metadata?.source === "automation")
+
 const recentStart = (
   entries: ReadonlyArray<{ readonly message: SessionMessage.Info; readonly text: string }>,
   keep: number,
@@ -1659,8 +1674,8 @@ const recentStart = (
   if (start > 0) return start
 
   // Everything fits. Keep only the latest exchange rather than duplicating the whole conversation beside the summary.
-  const latestUser = entries.findLastIndex((entry) => entry.message.type === "user")
-  if (latestUser > 0) return latestUser
+  const latestInput = entries.findLastIndex((entry) => isTaskInput(entry.message))
+  if (latestInput > 0) return latestInput
 
   // One exchange, nothing older. Summarize it all and keep nothing, unless a previous summary already
   // kept recent text, in which case keep everything and summarize only the summary before it. What no request carried
@@ -1722,15 +1737,13 @@ const clip = (value: string) => {
   return `${chars.slice(0, half).join("")}\n[… ${omitted} characters omitted …]\n${chars.slice(-half).join("")}`
 }
 
-/** The newest whole, real user messages within `keep` tokens: no synthetic guidance, no half of an attachment. */
+/** Keep whole user messages and automation tasks within the token budget, excluding other synthetic context. */
 export const recentUserMessages = (
   messages: ReadonlyArray<SessionMessage.Info>,
   model: Pick<SessionContext.Loaded["model"], "ref" | "capabilities" | "model">,
   keep: number,
 ) => {
-  const users = messages
-    .filter((message) => message.type === "user")
-    .map((message) => ({ ...message, skills: undefined }))
+  const users = messages.filter(isTaskInput).map((message) => ({ ...message, skills: undefined }))
   const sendable = SessionModelRequest.boundStateless(
     SessionModelRequest.boundMedia(
       SessionModelRequest.unsupportedParts(

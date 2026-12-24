@@ -48,7 +48,12 @@ export const sparseHome = Effect.gen(function* () {
   git(origin, "config", "uploadpack.allowFilter", "true")
   git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
   git(tmp.path, "clone", "-q", origin, writer)
-  yield* push({ "AGENTS.md": "# first\n", ".opencode/agent/lead.md": "first\n", "main.ts": "code\n", "src/main.ts": "first\n" })
+  yield* push({
+    "AGENTS.md": "# first\n",
+    ".opencode/agent/lead.md": "first\n",
+    "main.ts": "code\n",
+    "src/main.ts": "first\n",
+  })
   git(tmp.path, "clone", "-q", "--filter=blob:none", "--no-checkout", "-b", "main", `file://${origin}`, home)
   git(home, "sparse-checkout", "set", "--no-cone", "/AGENTS.md", "/.opencode/")
   git(home, "checkout", "-q")
@@ -78,15 +83,14 @@ exec git-upload-pack "$@"
   const remote = (answer: "ends" | "hangs" | "serves") =>
     Effect.promise(async () => {
       for (const file of ["answer", "asked", "downloading"]) await fs.rm(`${tmp.path}/${file}`, { force: true })
-      if (answer !== "serves") await Bun.write(`${tmp.path}/answer`, answer === "hangs" ? "exec sleep 300\n" : "exit 1\n")
+      if (answer !== "serves")
+        await Bun.write(`${tmp.path}/answer`, answer === "hangs" ? "exec sleep 300\n" : "exit 1\n")
     })
   const exists = (file: string) => Effect.promise(() => Bun.file(`${tmp.path}/${file}`).exists())
   return {
     /** How often the home asked its remote: once for a fetch, and once more for a checkout's files. */
     requests: Effect.promise(async () =>
-      (await Bun.file(`${tmp.path}/requests`).exists())
-        ? (await Bun.file(`${tmp.path}/requests`).text()).length
-        : 0,
+      (await Bun.file(`${tmp.path}/requests`).exists()) ? (await Bun.file(`${tmp.path}/requests`).text()).length : 0,
     ),
     /** Lets the remote answer nothing until `release`; `waiting` tells that the home asks. */
     hold: Effect.promise(() => Bun.write(`${tmp.path}/held`, "")).pipe(Effect.asVoid),
@@ -98,7 +102,9 @@ exec git-upload-pack "$@"
     remote,
     downloading: `${tmp.path}/downloading`,
     file: (name: string) =>
-      Effect.promise(async () => ((await Bun.file(`${home}/${name}`).exists()) ? Bun.file(`${home}/${name}`).text() : undefined)),
+      Effect.promise(async () =>
+        (await Bun.file(`${home}/${name}`).exists()) ? Bun.file(`${home}/${name}`).text() : undefined,
+      ),
     entries: [
       new Document({
         type: "document",

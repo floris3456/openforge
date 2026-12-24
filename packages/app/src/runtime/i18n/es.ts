@@ -24,9 +24,9 @@ export const dict = {
   "server.connect.failed":
     "No se pudo conectar. Verifique la dirección y la contraseña del servidor y vuelva a intentarlo.",
   "server.connect.scan": "Escanea el código QR",
-  "server.connect.scan.description": "Apunte su cámara al código QR mostrado por opencode pair.",
+  "server.connect.scan.description": "Apunte su cámara al código QR mostrado por openforge pair.",
   "server.connect.scan.invalid":
-    "Este no es un código de emparejamiento OpenCode. Escanea el código mostrado por opencode pair.",
+    "Este no es un código de emparejamiento OpenCode. Escanea el código mostrado por openforge pair.",
   "server.connect.camera": "Emparejamiento de cámara",
   "server.connect.camera.starting": "Abriendo cámara...",
   "server.connect.mixedContent":
@@ -904,7 +904,7 @@ export const dict = {
   "session.background.moveInline": "Pulsa {{keybind}} para pasar el trabajo en curso a segundo plano",
   "session.background.runningCount.many": "{{count}} de elementos en curso en segundo plano",
   "command.session.location.cycle": "Cambiar la ubicación de la sesión",
-  "dialog.provider.anthropic.note": "Acceso directo a los modelos Claude mediante una clave de API",
+  "dialog.provider.anthropic.note": "Acceso directo a los modelos Claude",
   "prompt.toast.uploading.percent": "{{percent}}%",
   "prompt.toast.uploading.cancelFile": "Cancelar carga de {{filename}}",
   "prompt.toast.uploadFailed.title": "Error al cargar",
@@ -984,7 +984,6 @@ export const dict = {
   "dialog.provider.connected": "Conectado",
   "dialog.provider.connections.count.one": "{{count}} conexión",
   "dialog.provider.connections.count.other": "{{count}} conexiones",
-  "dialog.provider.claudeAgent.note": "Usa tu plan de Claude u otro inicio de sesión de Claude Code",
   "dialog.model.unavailable": "{{model}} (no disponible)",
   "dialog.model.chatgptPlan": "Usando el plan de ChatGPT",
   "dialog.model.chatgptManageUsage": "Administrar uso",
@@ -1149,10 +1148,10 @@ export const dict = {
   "server.connect.link": "Enlace de emparejamiento",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Pega el enlace de emparejamiento completo de opencode pair o de Ajustes → Emparejamiento en el equipo del servidor.",
+    "Pega el enlace de emparejamiento completo de openforge pair o de Ajustes → Emparejamiento en el equipo del servidor.",
   "server.connect.password.prompt": "¿No tienes enlace de emparejamiento?",
   "server.connect.password.use": "Usar contraseña",
-  "server.connect.password.hint": "Para verla, ejecuta opencode service get password en el equipo del servidor.",
+  "server.connect.password.hint": "Para verla, ejecuta openforge service get password en el equipo del servidor.",
   "server.connect.link.prompt": "¿Tienes un enlace de emparejamiento?",
   "server.connect.link.use": "Usar enlace de emparejamiento",
   "server.connect.pair.link":
@@ -1160,11 +1159,11 @@ export const dict = {
   "server.connect.scan.failed":
     "Este navegador no pudo leer el código QR. Introduce los datos de conexión manualmente.",
   "server.connect.link.expired":
-    "Este enlace de emparejamiento caducó o ya se usó. Ejecuta opencode pair para obtener uno nuevo.",
+    "Este enlace de emparejamiento caducó o ya se usó. Ejecuta openforge pair para obtener uno nuevo.",
   "server.connect.link.unreachable":
     "No se pudo acceder a {{url}}. Comprueba que este dispositivo puede acceder al servidor e inténtalo de nuevo.",
   "server.connect.link.legacy":
-    "Este código de emparejamiento es de una versión anterior de OpenCode. Actualiza OpenCode en el servidor y vuelve a ejecutar opencode pair.",
+    "Este código de emparejamiento es de una versión anterior de OpenCode. Actualiza OpenCode en el servidor y vuelve a ejecutar openforge pair.",
   "server.connect.camera.native":
     "Esta página no puede usar la cámara a través de HTTP. Pega el enlace de emparejamiento arriba.",
   "dialog.server.signedOut":
@@ -1220,6 +1219,30 @@ export const dict = {
   "session.goLimit.reset": "Se restablece a las {{time}}.",
   "session.goLimit.extraUsage": "Activar uso adicional",
   "session.goLimit.switchFree": "Cambiar a un modelo gratuito",
+  "session.goLimit.titleWindow": "Se alcanzó el límite de uso de {{product}} {{name}}.",
+  "session.goLimit.window.fiveHour": "de 5 horas",
+  "session.goLimit.window.weekly": "semanal",
+  "session.goLimit.window.monthly": "mensual",
+  "session.goLimit.ownerOrAdmin": "Un propietario o administrador puede activar Use balance.",
+  "session.goAccess.ended": "{{product}} ha finalizado.",
+  "session.goAccess.unchanged": "Tus sesiones y ajustes no cambian.",
+  "session.goAccess.lapsed": "{{product}} está pendiente de renovación.",
+  "session.goAccess.lapsedPay": "Volverá en cuanto se pague el mes siguiente.",
+  "session.goAccess.lapsedUpdatePayment": "Volverá cuando se actualice el método de pago.",
+  "session.goAccess.paused": "{{product}} está en pausa hasta el {{date}}.",
+  "session.goAccess.pausedUndated": "{{product}} está en pausa.",
+  "session.goAccess.pausedBody": "Entonces se reanudará automáticamente.",
+  "session.goAction.renew": "Renovar {{product}}",
+  "session.goAction.pay": "Pagar el mes siguiente",
+  "session.goAction.updatePayment": "Actualizar el método de pago",
+  "session.goAction.resume": "Reanudar {{product}}",
+  "session.goAction.extraUsage": "Activar Use balance",
+  "session.goAction.upgrade": "Mejorar a Go Plus",
+  "session.goAction.addBalance": "Añadir saldo",
+  "session.goBalance.goTitle": "Límite de OpenCode Go agotado.",
+  "session.goBalance.title": "Tu saldo está vacío.",
+  "session.goBalance.empty": "Tu saldo se ha agotado.",
+  "session.goBalance.ownerOrAdmin": "Un propietario o administrador puede añadir saldo.",
   "session.queue.first": "Poner primero en la cola",
   "session.queue.undo": "Deshacer",
   "session.queue.undoShell": "Sal del modo shell antes de deshacer un prompt en cola",

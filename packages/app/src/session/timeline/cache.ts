@@ -128,9 +128,6 @@ export function createTimelineCache(
                 navigateToSession: data.navigateToSession,
                 sessionHref: data.sessionHref,
                 noticeAction: data.noticeAction,
-                get secretRequest() {
-                  return data.secretRequest
-                },
                 readMedia: data.readMedia,
                 peekMedia: data.peekMedia,
                 toolFile: data.toolFile,

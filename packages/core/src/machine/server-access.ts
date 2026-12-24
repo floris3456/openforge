@@ -128,9 +128,7 @@ export const confine = (info: Info, into: Skipped, here = false): Info => {
     mcp: info.mcp
       ? new ConfigMCP.Info({
           ...info.mcp,
-          ...(info.mcp.servers
-            ? { servers: Object.fromEntries(servers.filter(([, server]) => kept(server))) }
-            : {}),
+          ...(info.mcp.servers ? { servers: Object.fromEntries(servers.filter(([, server]) => kept(server))) } : {}),
         })
       : undefined,
   })

@@ -45,6 +45,17 @@ and `openforge uninstall` removes openforge but keeps your sessions, configurati
 
 Open the openforge web interface with the `openforge pair` command, which prints one-time links.
 
+## System requirements
+
+OpenCode runs on macOS, Linux, and Windows, on ARM64 and x64 CPUs.
+
+On x64, the CPU must support SSE4.2 and POPCNT: Intel Nehalem (first-generation Core i3, i5, and i7) or AMD Bulldozer
+or newer. Intel Macs also need AVX (Sandy Bridge or newer). OpenCode does not run on older CPUs, such as Intel Core 2 or
+AMD Athlon II and Phenom II, and there is no build for them. The install script and npm package stop with an error on
+these CPUs.
+
+The `baseline` downloads are for x64 CPUs without AVX2. The install script and npm package choose them automatically.
+
 ---
 
 ## Connect

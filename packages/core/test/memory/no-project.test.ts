@@ -2,7 +2,7 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 import { afterAll, describe, expect } from "bun:test"
-import { LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
@@ -63,6 +63,7 @@ import { it } from "../lib/effect"
 import { permissionLayer } from "../lib/permission"
 import { codeModeListings } from "../lib/tool"
 import { catalogOf, codeModeList, endpointAt, key, pacerToolsNode, poll, primeTools, startProxied } from "./fixture"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // The tools of a chat in no project (the workspace's spec `docs/specs/cpp-projects.md`, "What a project is": a chat
 // outside git "names none, makes none and gets no memory and no task tools"), through the real runner over the small
@@ -105,14 +106,14 @@ const client = Layer.fresh(MemoryClient.layer).pipe(
 )
 
 const requests: LLMRequest[] = []
-const testLLM = TestLLM.testLayer({
+const testLLM = TestLLM.layer({
   fallback: TestLLM.text("Done.", "done"),
   transformRequest: (request) => {
     requests.push(request)
     return request
   },
 })
-const model = LanguageModel.make({
+const model = languageModel({
   id: "fake-model",
   provider: "fake",
   api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -238,6 +239,7 @@ const layerAt = (
         isActive: coordinator.isActive,
         resume: coordinator.run,
         wake: coordinator.wake,
+        poke: coordinator.poke,
         interrupt: (sessionID) => coordinator.interrupt(sessionID),
         awaitIdle: coordinator.awaitIdle,
       })

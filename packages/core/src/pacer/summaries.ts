@@ -209,10 +209,11 @@ export function fallback(failure: Failure | unknown) {
   if (!(failure instanceof AIError)) return "it failed"
   if (rootCause(failure) instanceof PacerSummaryStream.Cut) return "its answer broke off"
   const reason = failure.reason
-  if (reason._tag === "InvalidProviderOutput") return "no readable summary"
+  if (reason._tag === "InvalidOutput" || (reason._tag === "Provider" && reason.problem === "incomplete-stream"))
+    return "no readable summary"
   if (reason.http?.status !== undefined && (reason.http.status < 200 || reason.http.status >= 300))
     return `it answered ${PacerSummaryStream.status(reason.http.status)}`
-  if (reason._tag === "Transport") return "it could not be reached"
+  if (reason._tag === "Network" || reason._tag === "Timeout") return "it could not be reached"
   return "it failed"
 }
 

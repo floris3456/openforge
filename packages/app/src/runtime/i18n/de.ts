@@ -28,9 +28,9 @@ export const dict = {
   "server.connect.failed":
     "Es konnte keine Verbindung hergestellt werden. Überprüfen Sie die Serveradresse und das Passwort und versuchen Sie es dann erneut.",
   "server.connect.scan": "Scannen Sie den QR-Code",
-  "server.connect.scan.description": "Richten Sie Ihre Kamera auf den von opencode pair angezeigten Code QR.",
+  "server.connect.scan.description": "Richten Sie Ihre Kamera auf den von openforge pair angezeigten Code QR.",
   "server.connect.scan.invalid":
-    "Dies ist kein OpenCode-Pairing-Code. Scannen Sie den von opencode pair angezeigten Code.",
+    "Dies ist kein OpenCode-Pairing-Code. Scannen Sie den von openforge pair angezeigten Code.",
   "server.connect.camera": "Kamera koppeln",
   "server.connect.camera.starting": "Kamera wird geöffnet…",
   "server.connect.mixedContent":
@@ -845,7 +845,7 @@ export const dict = {
     "Auf {{server}} wird OpenCode {{version}} ausgeführt, das mit dieser App nicht kompatibel ist. Aktualisieren Sie den Server auf OpenCode V2, um fortzufahren.",
   "session.background.moveInline": "Drücken Sie {{keybind}}, um laufende Arbeit in den Hintergrund zu verschieben",
   "command.session.location.cycle": "Sitzungsort wechseln",
-  "dialog.provider.anthropic.note": "Direkter Zugriff auf Claude-Modelle per API-Schlüssel",
+  "dialog.provider.anthropic.note": "Direkter Zugriff auf Claude-Modelle",
   "prompt.toast.uploading.percent": "{{percent}}%",
   "prompt.toast.uploading.cancelFile": "Upload von {{filename}} abbrechen",
   "prompt.toast.uploadFailed.title": "Upload fehlgeschlagen",
@@ -926,7 +926,6 @@ export const dict = {
   "dialog.provider.connected": "Verbunden",
   "dialog.provider.connections.count.one": "{{count}} Verbindung",
   "dialog.provider.connections.count.other": "{{count}} Verbindungen",
-  "dialog.provider.claudeAgent.note": "Ihr Claude-Abo oder eine andere Claude-Code-Anmeldung verwenden",
   "dialog.model.unavailable": "{{model}} (nicht verfügbar)",
   "dialog.model.chatgptPlan": "ChatGPT-Abo wird verwendet",
   "dialog.model.chatgptManageUsage": "Nutzung verwalten",
@@ -1090,11 +1089,11 @@ export const dict = {
   "server.connect.link": "Kopplungslink",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Fügen Sie den vollständigen Kopplungslink aus opencode pair oder aus Einstellungen → Kopplung auf dem Computer des Servers ein.",
+    "Fügen Sie den vollständigen Kopplungslink aus openforge pair oder aus Einstellungen → Kopplung auf dem Computer des Servers ein.",
   "server.connect.password.prompt": "Kein Kopplungslink?",
   "server.connect.password.use": "Passwort verwenden",
   "server.connect.password.hint":
-    "Führen Sie opencode service get password auf dem Computer des Servers aus, um es anzuzeigen.",
+    "Führen Sie openforge service get password auf dem Computer des Servers aus, um es anzuzeigen.",
   "server.connect.link.prompt": "Haben Sie einen Kopplungslink?",
   "server.connect.link.use": "Kopplungslink verwenden",
   "server.connect.pair.link":
@@ -1102,11 +1101,11 @@ export const dict = {
   "server.connect.scan.failed":
     "Dieser Browser konnte den QR-Code nicht lesen. Geben Sie Ihre Verbindungsdaten manuell ein.",
   "server.connect.link.expired":
-    "Dieser Kopplungslink ist abgelaufen oder wurde bereits verwendet. Führen Sie opencode pair aus, um einen neuen zu erhalten.",
+    "Dieser Kopplungslink ist abgelaufen oder wurde bereits verwendet. Führen Sie openforge pair aus, um einen neuen zu erhalten.",
   "server.connect.link.unreachable":
     "{{url}} ist nicht erreichbar. Prüfen Sie, ob dieses Gerät den Server erreichen kann, und versuchen Sie es erneut.",
   "server.connect.link.legacy":
-    "Dieser Kopplungscode stammt aus einer älteren OpenCode-Version. Aktualisieren Sie OpenCode auf dem Server und führen Sie dann erneut opencode pair aus.",
+    "Dieser Kopplungscode stammt aus einer älteren OpenCode-Version. Aktualisieren Sie OpenCode auf dem Server und führen Sie dann erneut openforge pair aus.",
   "server.connect.camera.native":
     "Diese Seite kann die Kamera über HTTP nicht verwenden. Fügen Sie oben den Kopplungslink ein.",
   "dialog.server.signedOut":
@@ -1162,6 +1161,30 @@ export const dict = {
   "session.goLimit.reset": "Es wird um {{time}} zurückgesetzt.",
   "session.goLimit.extraUsage": "Zusätzliche Nutzung aktivieren",
   "session.goLimit.switchFree": "Zu einem kostenlosen Modell wechseln",
+  "session.goLimit.titleWindow": "Nutzungslimit für {{product}} ({{name}}) erreicht.",
+  "session.goLimit.window.fiveHour": "5 Stunden",
+  "session.goLimit.window.weekly": "wöchentlich",
+  "session.goLimit.window.monthly": "monatlich",
+  "session.goLimit.ownerOrAdmin": "Ein Inhaber oder Administrator kann Use balance aktivieren.",
+  "session.goAccess.ended": "{{product}} ist beendet.",
+  "session.goAccess.unchanged": "Ihre Sitzungen und Einstellungen bleiben unverändert.",
+  "session.goAccess.lapsed": "{{product}} wartet auf die Verlängerung.",
+  "session.goAccess.lapsedPay": "Es ist wieder verfügbar, sobald der nächste Monat bezahlt wurde.",
+  "session.goAccess.lapsedUpdatePayment": "Es ist wieder verfügbar, sobald die Zahlungsmethode aktualisiert wurde.",
+  "session.goAccess.paused": "{{product}} ist bis {{date}} pausiert.",
+  "session.goAccess.pausedUndated": "{{product}} ist pausiert.",
+  "session.goAccess.pausedBody": "Dann wird es automatisch fortgesetzt.",
+  "session.goAction.renew": "{{product}} verlängern",
+  "session.goAction.pay": "Nächsten Monat bezahlen",
+  "session.goAction.updatePayment": "Zahlungsmethode aktualisieren",
+  "session.goAction.resume": "{{product}} fortsetzen",
+  "session.goAction.extraUsage": "Use balance aktivieren",
+  "session.goAction.upgrade": "Auf Go Plus upgraden",
+  "session.goAction.addBalance": "Guthaben aufladen",
+  "session.goBalance.goTitle": "OpenCode-Go-Limit aufgebraucht.",
+  "session.goBalance.title": "Dein Guthaben ist leer.",
+  "session.goBalance.empty": "Ihr Guthaben ist aufgebraucht.",
+  "session.goBalance.ownerOrAdmin": "Ein Inhaber oder Administrator kann Guthaben aufladen.",
   "session.queue.first": "Als Erstes einreihen",
   "session.queue.undo": "Rückgängig",
   "session.queue.undoShell":

@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Context, Effect, Exit, Fiber, Layer, Scope, SubscriptionRef } from "effect"
-import { AI, AIError, InvalidRequestError, LanguageModel, StreamEvent } from "@opencode/ai/effect"
+import { AI, AIError, StreamEvent } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -35,13 +35,14 @@ import { record } from "../fixture/continuity"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { catalogOf, endpointAt, key } from "../memory/fixture"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // openforge's idle notice (workspace reference `docs/reference/goals-board-api.md`, "openforge's idle notice") through
 // the real session service, execution and runner: a fake CPP records each `POST /pacer/v1/chats/idle`, and can hold its
 // answer forever to show the chat never waits on it. CPP ends a chat's stretch itself at an answer that ends the turn,
 // so a notice goes only where it may still count the chat as working.
 
-const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer(), tempGlobalLayer))
+const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer(), tempGlobalLayer))
 
 interface Notice {
   readonly session: string | null
@@ -138,7 +139,7 @@ const start = (input: {
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({
+                  languageModel({
                     id: "model",
                     provider: input.provider,
                     api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -205,7 +206,7 @@ const settle = Effect.promise(() => Bun.sleep(300))
 /** The start of an answer: a text part that has begun. */
 const begun = (id: string) => [StreamEvent.textStart({ id }), StreamEvent.textDelta({ id, text: "Working" })]
 
-const invalid = () => new AIError({ reason: new InvalidRequestError({ message: "Invalid request" }) })
+const invalid = () => new AIError({ reason: new AIError.InvalidRequest({ message: "Invalid request" }) })
 
 /**
  * A turn whose last answer ends in a tool call: the agent's last allowed step asks for no tool, and the model calls one

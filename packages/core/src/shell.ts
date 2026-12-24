@@ -21,7 +21,6 @@ import { SessionStore } from "./session/store.js"
 import { Project } from "./project.js"
 import { Config } from "./config.js"
 import { ToolOutput } from "./tool-output.js"
-import { ShellCut } from "./shell/cut.js"
 import { ShellInProcess } from "./shell/in-process.js"
 import { ShellPipe } from "./shell/pipe.js"
 import { ShellResult } from "./shell/result.js"
@@ -42,6 +41,36 @@ export const Event = Shell.Event
 export const RETENTION = Duration.days(7)
 const SPAN_COMMAND_LIMIT = 200
 export const DIRECTORY = ShellRunner.DIRECTORY
+
+/** The most of a command's output one read asks its runner for: the answer travels as one line. */
+const READ_BYTES = 1024 * 1024
+
+// Non-interactive defaults for pipe-backed shell commands so pagers, prompts, ANSI styling, and progress bars
+// do not hang or pollute captured output. Interactive PTYs keep their own terminal settings in `pty.ts`.
+const NON_INTERACTIVE_ENV = {
+  TERM: "dumb",
+  NO_COLOR: "1",
+  COLORTERM: "",
+  PAGER: "cat",
+  GIT_PAGER: "cat",
+  GH_PAGER: "cat",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_EDITOR: "false",
+  GIT_SEQUENCE_EDITOR: "false",
+  DEBIAN_FRONTEND: "noninteractive",
+  CARGO_TERM_PROGRESS_WHEN: "never",
+  PIP_NO_INPUT: "1",
+  PIP_PROGRESS_BAR: "off",
+  OPENCODE_TERMINAL: "1",
+} as const
+
+export type ResultOptions = {
+  readonly wait?: Duration.Input
+  // Acts as a floor against config.tool_output.max_bytes.
+  readonly maxBytes?: number
+  // null disables line capping.
+  readonly maxLines?: number | null
+}
 
 type CreateInput = Shell.CreateInput & {
   shell?: string
@@ -77,7 +106,7 @@ export interface Interface {
   // With `wait`, stops waiting for the exit after that long and returns the output so far, still running.
   readonly result: (
     started: Shell.Info,
-    options?: { readonly wait?: Duration.Input },
+    options?: ResultOptions,
   ) => Effect.Effect<ShellResult.Result, ShellRunner.RunnerStoppedError>
   // Replaces the running command's timeout from now; zero clears it. Ignored once the command has ended.
   readonly timeout: (id: Shell.ID, duration: number) => Effect.Effect<Shell.Info, ShellRunner.NotFoundError>
@@ -173,13 +202,21 @@ const layer = () =>
       const withTools = ShellTools.make(toolsDir)
 
       /** A page of output as bytes, with where it starts: the runner leaves out a character `from` falls inside. */
-      const page = (id: Shell.ID, from: number, limit: number) =>
-        runner.output(id, { cursor: from, limit }).pipe(
-          Effect.map((page) => {
-            const bytes = Buffer.from(page.output)
-            return { bytes, from: Math.max(0, page.cursor - bytes.length), size: page.size }
-          }),
-        )
+      const page = Effect.fnUntraced(function* (id: Shell.ID, from: number, limit: number) {
+        const parts: Buffer[] = []
+        let length = 0
+        let cursor = from
+        while (length < limit) {
+          const read = yield* runner.output(id, { cursor, limit: Math.min(limit - length, READ_BYTES) })
+          const bytes = Buffer.from(read.output)
+          parts.push(bytes)
+          length += bytes.length
+          const more = read.cursor > cursor && read.cursor < read.size
+          cursor = read.cursor
+          if (!more) break
+        }
+        return { bytes: Buffer.concat(parts), from: Math.max(0, cursor - length) }
+      })
 
       const pipeNote = Effect.fnUntraced(
         function* (info: Shell.Info) {
@@ -195,10 +232,7 @@ const layer = () =>
         Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)),
       )
 
-      const result = Effect.fn("Shell.result")(function* (
-        started: Shell.Info,
-        options?: { readonly wait?: Duration.Input },
-      ) {
+      const result = Effect.fn("Shell.result")(function* (started: Shell.Info, options?: ResultOptions) {
         const waited =
           options?.wait === undefined
             ? runner.wait(started.id)
@@ -218,14 +252,23 @@ const layer = () =>
         yield* annotate(info)
         const capture = yield* Effect.gen(function* () {
           const limits = Config.latest(yield* config.entries(), "tool_output")
-          const maxLines = limits?.max_lines ?? ToolOutput.MAX_LINES
-          const maxBytes = limits?.max_bytes ?? ToolOutput.MAX_BYTES
+          const maxLines =
+            options?.maxLines === null ? undefined : (options?.maxLines ?? limits?.max_lines ?? ToolOutput.MAX_LINES)
+          const configuredBytes = limits?.max_bytes
+          const maxBytes =
+            options?.maxBytes !== undefined && configuredBytes !== undefined
+              ? Math.max(options.maxBytes, configuredBytes)
+              : (options?.maxBytes ?? configuredBytes ?? ToolOutput.MAX_BYTES)
           const half = Math.ceil(maxBytes / 2)
           const written = (yield* runner.output(info.id, { cursor: Number.MAX_SAFE_INTEGER })).size
           // Output within the byte limit is read once; longer output only at its two ends.
           const whole = written <= maxBytes ? yield* page(info.id, 0, maxBytes) : undefined
           const text = whole?.bytes
-          if (text && ShellCut.newlinesIn(text) + (text.at(-1) === 10 || text.length === 0 ? 0 : 1) <= maxLines)
+          if (
+            text &&
+            (maxLines === undefined ||
+              ToolOutput.newlinesIn(text) + (text.at(-1) === 10 || text.length === 0 ? 0 : 1) <= maxLines)
+          )
             return { output: text.toString("utf8"), truncated: false }
           // Each end is read with 3 bytes more, to cut on whole characters and see the line breaks next to the cut.
           const [head, tail] = whole
@@ -235,13 +278,13 @@ const layer = () =>
                 yield* page(info.id, Math.max(0, written - Math.floor(maxBytes / 2) - 3), half + 3),
               ]
           const size = whole ? whole.bytes.length : tail.from + tail.bytes.length
-          const ends = ShellCut.keepEnds(head.bytes, tail.bytes, tail.from, size, maxBytes, maxLines)
+          const ends = ToolOutput.keepEnds(head.bytes, tail.bytes, tail.from, size, maxBytes, maxLines)
           // Counted by the runner while the command printed, so a notice never rescans the output file.
           const total = (yield* runner.lines(info.id)) + (tail.bytes.at(-1) === 10 ? 0 : 1)
           return {
             output: [
               ends.start.toString("utf8"),
-              ShellCut.cutNote(ends, total, ShellResult.named(info, location.machine)),
+              ToolOutput.cutNote(ends, total, `full output saved to ${ShellResult.named(info, location.machine)}`),
               ends.end.toString("utf8"),
             ]
               .filter((part) => part !== "")
@@ -310,11 +353,7 @@ const layer = () =>
           timeout: input.timeout ?? 0,
           // An environment that names its shell runs every command under it.
           shell: named ?? input.shell ?? (yield* shell.resolve({ priority: "config" })),
-          env: {
-            ...baseEnv,
-            TERM: "xterm-256color",
-            OPENCODE_TERMINAL: "1",
-          },
+          env: { ...baseEnv, ...NON_INTERACTIVE_ENV },
         }
         yield* hooks.trigger("shell", "create.before", invocation)
         if (before) yield* before(invocation)

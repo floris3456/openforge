@@ -13,7 +13,12 @@ export interface Message {
     readonly streamed?: number
     readonly completed?: number
   }
-  readonly tokens?: { readonly output: number; readonly reasoning: number }
+  readonly tokens?: {
+    readonly input?: number
+    readonly output: number
+    readonly reasoning: number
+    readonly cache?: { readonly read: number; readonly write: number }
+  }
   readonly content?: ReadonlyArray<{
     readonly type: string
     readonly time?: { readonly created: number; readonly completed?: number }
@@ -55,11 +60,15 @@ export function tokensPerSecond(messages: readonly Message[], message: Message, 
     step.time.streamed === undefined ? [] : [Math.max(0, step.time.streamed - writingSince(step))],
   )
   if (steps.length === 0 || durations.length !== steps.length) return
-  const output = steps.reduce((total, step) => total + (step.tokens?.output ?? 0) + (step.tokens?.reasoning ?? 0), 0)
+  const output = steps.reduce((total, step) => total + stepTokens(step), 0)
   const total = durations.reduce((sum, value) => sum + value, 0)
   if (output <= 0 || total <= 0) return
   // Aggregate before dividing so each step is weighted by its provider-active duration.
   return output / (total / 1_000)
+}
+
+function stepTokens(step: Message) {
+  return (step.tokens?.output ?? 0) + (step.tokens?.reasoning ?? 0)
 }
 
 /** More reasoning tokens a millisecond than any model writes: they were written before they came. */
@@ -80,7 +89,7 @@ function writingSince(step: Message) {
   const since = thinkingSince(step)
   if (since !== undefined) return Math.min(firstToken, since)
   const stream = (streamed ?? firstToken) - firstToken
-  const tokens = (step.tokens?.output ?? 0) + (step.tokens?.reasoning ?? 0)
+  const tokens = stepTokens(step)
   return firstToken - created > stream && tokens > HELD_TOKENS_PER_MS * stream ? created : firstToken
 }
 
@@ -96,6 +105,30 @@ function thinkingSince(step: Message) {
   if (!burst(tokens, first.time.completed - firstToken)) return
   // Steps recorded before the start was corrected say their thinking began as it came.
   return burst(tokens, firstToken - first.time.created) ? created : first.time.created
+}
+
+/**
+ * Prompt cache hit percentage `cache.read / (input + cache.read + cache.write) * 100`,
+ * or undefined when the step has no prompt tokens. Keeps one decimal between 99% and 100%
+ * (e.g. `99.9`) so near-full warm cache hits stay visibly distinct from 100%.
+ */
+export function cacheHitPercent(
+  tokens:
+    | {
+        readonly input?: number
+        readonly cache?: { readonly read: number; readonly write: number }
+      }
+    | undefined,
+): number | undefined {
+  if (!tokens?.cache) return undefined
+  const read = Math.max(0, tokens.cache.read)
+  const write = Math.max(0, tokens.cache.write)
+  const input = Math.max(0, tokens.input ?? 0)
+  const prompt = input + read + write
+  if (prompt <= 0) return undefined
+  const raw = (read / prompt) * 100
+  if (raw >= 99 && raw < 100) return Math.floor(raw * 10) / 10
+  return Math.round(raw)
 }
 
 export function legacy(messages: readonly Message[]) {

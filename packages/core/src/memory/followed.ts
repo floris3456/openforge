@@ -314,7 +314,9 @@ const layer = Layer.effect(
       const call = yield* db
         .select({ seq: SessionMessageTable.seq })
         .from(SessionMessageTable)
-        .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "assistant"), calledRecall))
+        .where(
+          and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "assistant"), calledRecall),
+        )
         .limit(1)
         .get()
         .pipe(Effect.orDie)

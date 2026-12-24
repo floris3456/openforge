@@ -6,7 +6,7 @@ import { SessionLegacy } from "@opencode/schema/session-legacy"
 import { and, eq, sql } from "drizzle-orm"
 import { isDeepStrictEqual } from "node:util"
 import type { Database } from "../database/database.js"
-import { InvalidDurableEventError, type Subscriber } from "../bus.js"
+import { InvalidDurableEventError, occupied, type Subscriber } from "../bus.js"
 import { EventSequenceTable, EventTable } from "./sql.js"
 
 // openforge (task evak8bv5tsq2): the body of a durable event's transaction, Bus.publish's and replay's, moved here from
@@ -47,7 +47,7 @@ export const run = <E, R>(
     const { definition, event, aggregateID, input, persist, commit } = args
     const durable = definition.durable!
     // openforge (task 30sr9bzsn6xm): an event of this process takes the next sequence in one
-    // statement, read and raised together; a replayed one reads it to check it first.
+    // statement, read and raised together, past what its rows already hold; a replayed one reads it to check it first.
     const row = input
       ? yield* db
           .select({ seq: EventSequenceTable.seq, ownerID: EventSequenceTable.owner_id })
@@ -57,10 +57,10 @@ export const run = <E, R>(
           .pipe(Effect.orDie)
       : yield* db
           .insert(EventSequenceTable)
-          .values([{ aggregate_id: aggregateID, seq: 0 }])
+          .values([{ aggregate_id: aggregateID, seq: sql`${occupied(aggregateID)} + 1` }])
           .onConflictDoUpdate({
             target: EventSequenceTable.aggregate_id,
-            set: { seq: sql`${EventSequenceTable.seq} + 1` },
+            set: { seq: sql`max(${EventSequenceTable.seq}, ${occupied(aggregateID)}) + 1` },
           })
           .returning({
             seq: sql<number>`${EventSequenceTable.seq} - 1`,

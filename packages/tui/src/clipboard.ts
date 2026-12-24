@@ -78,15 +78,17 @@ export function createClipboardAdapter(
       }
       throw new Error(`Unexpected clipboard MIME type: ${result.representation.mimeType}`)
     },
-    async write(text) {
+    async write(text, selections = ["clipboard"]) {
       // OpenTUI rejects NUL before any destination; host clipboard text cannot contain it.
       const clean = text.replaceAll("\0", "")
-      const result = await clipboard.writeText(clean, {
-        destination: "all-available",
-        selection: "clipboard",
-      })
+      const [first] = await Promise.allSettled(
+        selections.map((selection) => clipboard.writeText(clean, { destination: "all-available", selection })),
+      )
+      if (!first) return
+      if (first.status === "rejected") throw first.reason
+      const result = first.value
       if (result.host.status === "written" || result.terminal.status === "attempted") {
-        last = clean
+        if (selections.includes("clipboard")) last = clean
         return
       }
       if (result.host.status === "failed") throw result.host.error

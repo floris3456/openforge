@@ -142,8 +142,8 @@ describe("SkillInstructions", () => {
     return Effect.gen(function* () {
       const instructions = yield* SkillInstructions.Service
       expect(
-        (yield* instructions.load(PermissionPolicy.fromRules(agent.permissions)).pipe(Effect.flatMap(readInitial)))
-          .text.split("\n")
+        (yield* instructions.load(PermissionPolicy.fromRules(agent.permissions)).pipe(Effect.flatMap(readInitial))).text
+          .split("\n")
           .slice(1),
       ).toEqual(["- effect: Build applications with Effect. Load it before writing a service."])
     }).pipe(Effect.provide(layer(() => [wrapped])))

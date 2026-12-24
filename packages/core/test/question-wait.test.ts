@@ -6,7 +6,7 @@ import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { eq } from "drizzle-orm"
 import { Context, Deferred, Effect, Exit, Layer, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { AI, LanguageModel, type StreamEvent, type LLMRequest } from "@opencode/ai/effect"
+import { AI, type StreamEvent, type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -52,6 +52,7 @@ import { tmpdirScoped } from "./fixture/tmpdir"
 import { record, transcript } from "./fixture/continuity"
 import { testEffect } from "./lib/effect"
 import { registerToolPlugin } from "./lib/tool"
+import { languageModel } from "../../ai/test/lib/model"
 
 // Questions don't block (the workspace's spec docs/specs/questions-dont-block.md, section 4): with `question.wait:
 // background`, the default, a chat's question stops holding the chat when one of its background subagents ends its
@@ -108,7 +109,7 @@ const fixedModel = SessionRunnerModel.node.replace(
     resolve: () =>
       Effect.succeed(
         SessionRunnerModel.resolved(
-          LanguageModel.make({
+          languageModel({
             id: "model",
             provider: "test",
             api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
@@ -136,7 +137,7 @@ const nodes = LayerNode.group([
   LayerNodePlatform.aiClient,
 ])
 
-const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer(), tempGlobalLayer))
+const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer(), tempGlobalLayer))
 
 /** Starts a service generation over the shared database; `stop` is the SIGTERM. */
 const start = (options: { readonly paused?: boolean } = {}) =>

@@ -387,3 +387,63 @@ test("unmatched leader sequences do not type into the focused input", async () =
     app.renderer.destroy()
   }
 })
+
+// openforge: the program's commands change by themselves, with a title or with one command more, also while a person is
+// between the two keys of a chord.
+test.each([
+  ["the layer of its command", { command: true, sibling: false }],
+  ["another layer with keys after the leader", { command: false, sibling: true }],
+])("a chord runs its command though %s changes between its keys", async (_, changing) => {
+  const calls: string[] = []
+  const [title, setTitle] = createSignal("before")
+  let input!: TextareaRenderable
+
+  function Harness() {
+    Keymap.createLayer(() => ({
+      mode: "global",
+      commands: [
+        {
+          id: "tab.close",
+          title: changing.command ? title() : "Close",
+          bind: false,
+          run: () => void calls.push("close"),
+        },
+      ],
+    }))
+    Keymap.createLayer(() => ({ mode: "global", bindings: ["tab.close"] }))
+    Keymap.createLayer(() => ({
+      commands: [
+        {
+          id: "other.command",
+          title: changing.sibling ? title() : "Other",
+          bind: "<leader>a",
+          run: () => void calls.push("other"),
+        },
+      ],
+    }))
+    return <textarea ref={(value: TextareaRenderable) => (input = value)} focused />
+  }
+
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig({ keybinds: { "tab.close": "<leader>w" } })}>
+        <Keymap.Provider>
+          <Harness />
+        </Keymap.Provider>
+      </ConfigProvider>
+    ),
+    { width: 40, height: 5, kittyKeyboard: true },
+  )
+  try {
+    app.mockInput.pressKey("x", { ctrl: true })
+    setTitle("after")
+    app.mockInput.pressKey("w")
+    app.mockInput.pressKey("x", { ctrl: true })
+    setTitle("later")
+    app.mockInput.pressKey("a")
+    expect(calls).toEqual(["close", "other"])
+    expect(input.plainText).toBe("")
+  } finally {
+    app.renderer.destroy()
+  }
+})

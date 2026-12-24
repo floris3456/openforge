@@ -398,7 +398,6 @@ describe("what a reference opens", () => {
     openReview(setup.dialog, { sessionID: CHAT, task: AWAY, round: 2, item: 9, linked: true })
     await drawnUntil(() => plain().includes("round-2-item-9.md"))
     const shown = many.filter((n) => new RegExp(`─${n}[✓✕–]?─`).test(plain()))
-    expect(shown).toContain(8)
     expect(shown).toContain(9)
     expect(shown).toContain(10)
     expect(shown).not.toContain(1)

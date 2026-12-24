@@ -10,6 +10,9 @@ import {
 import type { ClipboardContent, ClipboardService } from "./context/clipboard"
 import type { PassthroughWriter } from "./passthrough-writer"
 
+/** The largest clipboard a paste takes, a picture of a large screen among them; the same through a player (cli's notify/clipboard.ts). */
+export const CLIPBOARD_LIMIT_BYTES = 32 * 1024 * 1024
+
 export type OwnedClipboardService = Required<ClipboardService> & Readonly<{ dispose(): Promise<void> }>
 
 /**
@@ -21,7 +24,10 @@ export function createTuiClipboard(
   writer?: Pick<PassthroughWriter, "later">,
 ): OwnedClipboardService {
   const terminal = createRendererClipboardAdapter(writer ? apart(renderer, writer) : renderer)
-  return createClipboardAdapter(createClipboard({ host: createHostClipboard(), terminal }), terminal)
+  return createClipboardAdapter(
+    createClipboard({ host: createHostClipboard({ maxReadBytes: CLIPBOARD_LIMIT_BYTES }), terminal }),
+    terminal,
+  )
 }
 
 function apart(renderer: RendererClipboardBoundary, writer: Pick<PassthroughWriter, "later">) {

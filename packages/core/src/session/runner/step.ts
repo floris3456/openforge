@@ -367,7 +367,11 @@ export const make = Effect.gen(function* () {
         if (Exit.isFailure(joined) && checkpointed && continuity.stopping()) {
           // The process is stopping: calls waiting or not yet started stay open for the next process, which
           // finishes this step. Calls cut off mid-run fail as before.
-          const kept = activity?.kept() ?? new Set<string>()
+          // During a handoff a script's call stays open too: the next process takes its saved run over, or ends the call.
+          const kept = new Set([
+            ...(activity?.kept() ?? []),
+            ...(handingOff() ? toolRuns.filter((run) => run.call.name === "execute").map((run) => run.call.id) : []),
+          ])
           yield* interruptTools
           yield* publisher.failUnsettledTools(TOOLS_INTERRUPTED, "all", kept)
           return yield* Effect.failCause(joined.cause)

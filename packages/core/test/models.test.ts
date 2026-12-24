@@ -2066,6 +2066,41 @@ describe("ModelsDev Service", () => {
     }),
   )
 
+  it.effect("the list with speeds holds the plain list's own models beside its speeds, and says the same", () =>
+    Effect.gen(function* () {
+      const catalog = JSON.stringify({
+        acme: {
+          ...fixture.acme,
+          models: {
+            ...fixture.acme.models,
+            "acme-tiers": sourceModel("acme-tiers", {
+              capabilities: {
+                tools: { supported: true },
+                reasoning: { supported: false },
+                temperature: true,
+                service_tier: ["priority"],
+              },
+              cost: {
+                text: { input: { price: 2 }, output: { price: 10 } },
+                multipliers: [{ when: { service_tier: { equals: "priority" } }, factor: { text: 2 } }],
+              },
+              experimental: { modes: { pro: { body: { mode: "pro" } }, fast: { body: { service_tier: "priority" } } } },
+            }),
+          },
+        },
+      })
+      const { snapshots } = yield* ModelsDev.decodeSnapshotForCompile(catalog)
+      const [acme] = yield* ModelsDev.decodeCompiledSnapshot(
+        yield* Effect.promise(() => compileModelsSnapshot(catalog)),
+      )
+      expect(acme?.speeds).toEqual(JSON.parse(JSON.stringify(snapshots[0]?.speeds)))
+      const plain = new Set(acme?.models)
+      const own = acme?.speeds?.filter((model) => !plain.has(model)).map((model) => String(model.id))
+      expect(own).toEqual(["acme-tiers-fast"])
+      expect(acme?.speeds?.map((model) => String(model.id))).toContain("acme-tiers-pro")
+    }),
+  )
+
   it.effect("refresh() ignores an empty catalog and skips If-None-Match without a digest", () =>
     Effect.gen(function* () {
       const cache = makeCache()

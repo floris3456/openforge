@@ -1038,7 +1038,24 @@ function promoted(experimental: Model.Info["experimental"], promotion: Model.Pro
   return Object.keys(next).length > 0 ? next : undefined
 }
 
-function applyDateCosts(snapshots: readonly Snapshot[], overrides: readonly DateCost[], today: string) {
+const applyDateCosts = (snapshots: readonly Snapshot[], overrides: readonly DateCost[], today: string) =>
+  shared(priceDates(snapshots, overrides, today))
+
+/**
+ * openforge: `speeds` lists what `models` does, and each speed beside it. Read back from JSON, every model it repeats is
+ * an object of its own, a few megabytes for as long as the service runs; so the one from `models` stands in for it.
+ */
+export const shared = (snapshots: readonly Snapshot[]): readonly Snapshot[] =>
+  snapshots.map((snapshot) => {
+    if (!snapshot.speeds) return snapshot
+    const models = new Map(snapshot.models.map((model) => [model.id, model]))
+    return {
+      ...snapshot,
+      speeds: snapshot.speeds.map((model) => (model.experimental?.speed ? model : (models.get(model.id) ?? model))),
+    }
+  })
+
+function priceDates(snapshots: readonly Snapshot[], overrides: readonly DateCost[], today: string) {
   if (overrides.length === 0) return snapshots
   const byProvider = new Map<string, Map<string, DateCost["cases"][number]>>()
   for (const override of overrides) {

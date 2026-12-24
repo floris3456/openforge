@@ -1,4 +1,4 @@
-import { OpenCode } from "@opencode/client"
+import { isConflictError, OpenCode } from "@opencode/client"
 import { Service } from "@opencode/client/effect/service"
 import { Session } from "@opencode/schema/session"
 import { Effect, Option, Schema } from "effect"
@@ -49,6 +49,11 @@ export default Runtime.handler(
       }),
     )
     if (response.status === 409) {
+      const conflict: unknown = yield* Effect.promise(() => response.json().catch(() => undefined))
+      // openforge: not the session is here already but one of its messages, in another one.
+      const id = Schema.is(Schema.Struct({ id: Schema.String }))(data.info) ? data.info.id : undefined
+      if (isConflictError(conflict) && conflict.resource !== undefined && conflict.resource !== id)
+        return yield* Effect.fail(new Error(conflict.message))
       process.stderr.write(`Session already exists${EOL}`)
       return
     }

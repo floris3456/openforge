@@ -3,7 +3,7 @@ export * as SessionTransfer from "./transfer.js"
 import { SessionTransfer } from "@opencode/schema/session-transfer"
 import { Tool } from "@opencode/schema/tool"
 import { Skill } from "@opencode/schema/skill"
-import { eq } from "drizzle-orm"
+import { eq, inArray } from "drizzle-orm"
 import { Clock, Context, DateTime, Effect, Layer, Schema } from "effect"
 import { map } from "effect/Array"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -20,6 +20,7 @@ import { Session } from "../session.js"
 import { Slug } from "../util/slug.js"
 import { SessionBlob } from "./blob.js"
 import { SessionEvent } from "./event.js"
+import { SessionInPieces } from "./in-pieces.js"
 import { SessionMessage } from "./message.js"
 import { SessionPlacement } from "./placement.js"
 import { SessionProjector } from "./projector.js"
@@ -30,14 +31,24 @@ export type Data = SessionTransfer.Data
 
 export class ImportConflictError extends Schema.TaggedError<ImportConflictError>()(
   "SessionTransfer.ImportConflictError",
-  { sessionID: Session.ID },
+  // openforge: `messageID` when it isn't the chat that is here already but one of its messages, in another chat.
+  { sessionID: Session.ID, messageID: Schema.optional(SessionMessage.ID) },
 ) {}
 
 export interface Interface {
-  readonly export: (input: {
+  /**
+   * openforge: the chat's settled messages, each as `each` makes it, read in pieces while other chats go on
+   * (`SessionInPieces`). A long chat is far larger decoded than as the text an export is.
+   */
+  readonly export: <A = SessionMessage.Info>(input: {
     sessionID: Session.ID
     sanitize?: boolean
-  }) => Effect.Effect<Data, Session.NotFoundError | Session.MessageDecodeError>
+    /** The message itself unless given. */
+    each?: (message: SessionMessage.Info) => A
+  }) => Effect.Effect<
+    { readonly info: Session.Info; readonly messages: ReadonlyArray<A> },
+    Session.NotFoundError | Session.MessageDecodeError | Session.ReadUnsettledError
+  >
   readonly import: (input: {
     data: Data
     location: Location.Ref
@@ -61,12 +72,20 @@ const layer = Layer.effect(
     const encodeMessage = Schema.encodeSync(SessionMessage.Info)
 
     return Service.of({
-      export: Effect.fn("SessionTransfer.export")(function* (input) {
-        const data = {
-          info: yield* sessions.get(input.sessionID),
-          messages: (yield* sessions.messages({ sessionID: input.sessionID, order: "asc" })).filter(isSettled),
-        }
-        return input.sanitize ? sanitize(data) : data
+      export: Effect.fn("SessionTransfer.export")(function* <A>(input: {
+        sessionID: Session.ID
+        sanitize?: boolean
+        each?: (message: SessionMessage.Info) => A
+      }) {
+        const each = input.each ?? ((message: SessionMessage.Info) => message as A)
+        yield* sessions.get(input.sessionID)
+        const read = yield* SessionInPieces.read(
+          db,
+          input.sessionID,
+          (message) => (isSettled(message) ? each(input.sanitize ? sanitizeMessage(message) : message) : undefined),
+          sessions.get(input.sessionID),
+        )
+        return { info: input.sanitize ? sanitizeInfo(read.beside) : read.beside, messages: read.messages }
       }),
       import: Effect.fn("SessionTransfer.import")(function* (input) {
         const sessionID = input.data.info.id
@@ -179,9 +198,27 @@ const layer = Layer.effect(
           )
           .pipe(
             Effect.catchDefect((defect) =>
-              defect instanceof SessionProjector.SessionAlreadyProjected
-                ? Effect.fail(new ImportConflictError({ sessionID }))
-                : Effect.die(defect),
+              Effect.gen(function* () {
+                if (defect instanceof SessionProjector.SessionAlreadyProjected)
+                  return yield* new ImportConflictError({ sessionID })
+                // A message's ID is one of its own in the whole database; looked for only once the import failed.
+                for (const ids of DatabaseBatch.batches(messages, 1)) {
+                  const taken = yield* db
+                    .select({ id: SessionMessageTable.id })
+                    .from(SessionMessageTable)
+                    .where(
+                      inArray(
+                        SessionMessageTable.id,
+                        ids.map((message) => message.id),
+                      ),
+                    )
+                    .limit(1)
+                    .get()
+                    .pipe(Effect.orDie)
+                  if (taken) return yield* new ImportConflictError({ sessionID, messageID: taken.id })
+                }
+                return yield* Effect.die(defect)
+              }),
             ),
           )
         return yield* sessions.get(sessionID).pipe(Effect.orDie)
@@ -211,31 +248,28 @@ function metadata(kind: string, id: string, value: Readonly<Record<string, unkno
   return Object.keys(value).length > 0 ? { redacted: `${kind}:${id}` } : value
 }
 
-function sanitize(data: Data): Data {
+function sanitizeInfo(info: Session.Info): Session.Info {
   return {
-    info: {
-      ...data.info,
-      title: data.info.title === undefined ? undefined : redact("session-title", data.info.id, data.info.title),
-      metadata:
-        data.info.metadata && Object.keys(data.info.metadata).length > 0
-          ? { redacted: `session-metadata:${data.info.id}` }
-          : data.info.metadata,
-      location: {
-        ...data.info.location,
-        directory: AbsolutePath.make(`/${redact("session-directory", data.info.id, data.info.location.directory)}`),
-      },
-      revert: data.info.revert
-        ? {
-            ...data.info.revert,
-            files: data.info.revert.files?.map((file, index) => ({
-              ...file,
-              file: redact("revert-file", String(index), file.file),
-              patch: redact("revert-patch", String(index), file.patch),
-            })),
-          }
-        : undefined,
+    ...info,
+    title: info.title === undefined ? undefined : redact("session-title", info.id, info.title),
+    metadata:
+      info.metadata && Object.keys(info.metadata).length > 0
+        ? { redacted: `session-metadata:${info.id}` }
+        : info.metadata,
+    location: {
+      ...info.location,
+      directory: AbsolutePath.make(`/${redact("session-directory", info.id, info.location.directory)}`),
     },
-    messages: data.messages.map(sanitizeMessage),
+    revert: info.revert
+      ? {
+          ...info.revert,
+          files: info.revert.files?.map((file, index) => ({
+            ...file,
+            file: redact("revert-file", String(index), file.file),
+            patch: redact("revert-patch", String(index), file.patch),
+          })),
+        }
+      : undefined,
   }
 }
 

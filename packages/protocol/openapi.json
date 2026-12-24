@@ -1552,6 +1552,16 @@
               }
             }
           },
+          "409": {
+            "description": "SessionBusyError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionBusyErrorEncoded"
+                }
+              }
+            }
+          },
           "500": {
             "description": "UnknownError",
             "content": {

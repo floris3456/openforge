@@ -17,7 +17,7 @@ import { resolveOpencodePty } from "./opencode-pty"
 import { resolveRipgrep } from "./ripgrep"
 import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, modelsSnapshotPlugin } from "../../core/script/models-snapshot"
-import { bundleStoreWorker } from "../../core/script/store-worker-bundle"
+import { bundleStoreWorker, storeWorkerPlugin } from "../../core/script/store-worker-bundle"
 
 const dir = path.resolve(import.meta.dirname, "..")
 const binary = Product.binary
@@ -43,13 +43,6 @@ const highlights = Script.preview ? undefined : embed(process.env.OPENCODE_RELEA
 const releaseAssets = new Map<string, Promise<Map<string, string>>>()
 const modelsSnapshot = modelsSnapshotPlugin(await bundledModelsSnapshot())
 const storeWorker = await bundleStoreWorker()
-const storeWorkerPlugin: BunPlugin = {
-  name: "openforge-store-worker",
-  setup(build) {
-    build.onLoad({ filter: /cli[/\\]src[/\\]store-worker\.ts$/ }, () => ({ loader: "js", contents: storeWorker.code }))
-  },
-}
-
 const allTargets: {
   os: string
   arch: "arm64" | "x64"
@@ -234,7 +227,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       wsReexportPlugin,
       simulationGraphPlugin,
       modelsSnapshot,
-      storeWorkerPlugin,
+      storeWorkerPlugin(storeWorker),
     ],
     external: ["node-gyp"],
     metafile: true,

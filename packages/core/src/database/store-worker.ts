@@ -92,8 +92,12 @@ if (port) {
             return execute(db, sql, params, flags)
           }),
         )
-        // Without what runs them, every event is declined: the main thread runs each itself.
-        .catch((): Events => ({ run: () => [[], false], unit: () => [[], false] }))
+        // Without what runs them, every event is declined: the main thread runs each itself, which costs far more than no
+        // thread at all (load-5 of 24 Dec 2026: half again as slow), so it is said.
+        .catch((cause): Events => {
+          console.error("The store thread can't run events, so the service's thread runs them:", cause)
+          return { run: () => [[], false], unit: () => [[], false] }
+        })
         .then((loaded) => {
           events.loaded = loaded
           const waiting = events.loading!

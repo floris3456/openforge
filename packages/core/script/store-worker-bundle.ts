@@ -46,3 +46,11 @@ export async function bundleStoreWorker() {
   if (!output || result.outputs.length !== 1) throw new Error("the store thread's bundle isn't one file")
   return { code: await output.text(), inputs: Object.keys(result.metafile!.inputs) }
 }
+
+/** Puts the bundle in place of the program's own entrypoint for the thread, whose build then minifies it. */
+export const storeWorkerPlugin = (worker: { readonly code: string }): BunPlugin => ({
+  name: "openforge-store-worker",
+  setup(build) {
+    build.onLoad({ filter: /cli[/\\]src[/\\]store-worker\.ts$/ }, () => ({ loader: "js", contents: worker.code }))
+  },
+})

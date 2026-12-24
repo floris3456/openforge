@@ -699,6 +699,70 @@ describe("a call to a subagent", () => {
     }),
   )
 
+  // The workspace's task y5030vqqa60c.
+  it.effect("a quiet line moves nothing, and is in the step after the call", () =>
+    Effect.gen(function* () {
+      const its = board()
+      const app = yield* setup({ board: its })
+      const release = yield* Deferred.make<void>()
+      const seen = yield* team(app, {
+        build: [helperCall("call_sub")],
+        reviewer: [later(release, TestLLM.text("the plain answer", "c1"))],
+      })
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate" })
+      yield* real(() => seen.count("reviewer") === 1)
+      its.items.push(news("news-1"))
+      yield* app.news.quiet(app.session.id)
+      yield* minute
+      expect(seen.count("build")).toBe(1)
+      expect(yield* moved(app)).toEqual([])
+      expect(its.claims).toEqual([])
+
+      yield* Deferred.succeed(release, undefined)
+      yield* real(() => seen.count("build") === 2)
+      expect(seen.text("build", 1)).toContain("the plain answer")
+      expect(seen.text("build", 1).split("Item 3 was denied")).toHaveLength(2)
+      yield* app.sessions.wait(app.session.id)
+      expect(its.claims).toEqual([{ working: true, news: true }])
+      expect(seen.count("build")).toBe(2)
+    }),
+  )
+
+  it.effect("a quiet line that comes during a compaction waits for the first step after it", () =>
+    Effect.gen(function* () {
+      const its = board()
+      const app = yield* setup({ board: its })
+      const summary = yield* Deferred.make<void>()
+      const seen = yield* team(app, {
+        build: [
+          TestLLM.text("ready", "p1"),
+          later(summary, TestLLM.text("## Objective\n- go on", "s1")),
+          TestLLM.text("went on", "p2"),
+        ],
+        reviewer: [],
+      })
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "begin" })
+      yield* app.sessions.wait(app.session.id)
+      yield* app.sessions.compact({ sessionID: app.session.id })
+      yield* real(() => seen.count("build") === 2)
+      its.items.push(news("news-1"))
+      yield* app.news.quiet(app.session.id)
+      yield* Deferred.succeed(summary, undefined)
+      yield* app.sessions.wait(app.session.id)
+      yield* minute
+      // The chat sleeps on, its line still with the board.
+      expect(its.claims).toEqual([])
+      expect(seen.count("build")).toBe(2)
+
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "go on" })
+      yield* real(() => seen.count("build") === 3)
+      yield* app.sessions.wait(app.session.id)
+      expect(its.told).toEqual(["news-1"])
+      expect(seen.text("build", 2).split("Item 3 was denied")).toHaveLength(2)
+      expect(seen.text("build", 2).indexOf("Item 3 was denied")).toBeGreaterThan(seen.text("build", 2).indexOf("go on"))
+    }),
+  )
+
   for (const [name, header] of [
     ["with a header", "[parent: done] "],
     ["without one", ""],

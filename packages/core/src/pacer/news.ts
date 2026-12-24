@@ -39,12 +39,19 @@ import { PacerSessionID } from "./session-id.js"
 // answers with rule news only, never with what wakes), puts it in at the chat's end as one synthetic message, so the
 // request's bytes before it stay (spec `frozen-prefix.md`), then acks it. A chat at work hears it after the step under
 // way; an idle one at its next step, unless its next task answer or prompt told it first.
+//
+// Quiet lines (the workspace's task y5030vqqa60c): news that wakes nobody, as a job's line. CPP names a chat with nothing
+// else as `quiet`, on the stream and beside the pending list at each connect. The chat is marked (`Interface.quiet`),
+// idle or not, and nothing is claimed, woken or moved for it: its next step, whatever starts it, claims them as above.
 
 /** A chat CPP names: its UUID (`sessions.ext`), and the client's own id of it when CPP knows it. */
 export const Named = Schema.Struct({ session: Schema.String, chat: Schema.optional(Schema.NullOr(Schema.String)) })
 export type Named = typeof Named.Type
-/** `GET /pacer/v1/news`: the key's chats with news not told. */
-export const Pending = Schema.Struct({ sessions: Schema.Array(Named) })
+/**
+ * `GET /pacer/v1/news`: the key's chats with news not told that would wake them, and those with quiet lines only
+ * (`quiet`, absent from a CPP before them).
+ */
+export const Pending = Schema.Struct({ sessions: Schema.Array(Named), quiet: Schema.optional(Schema.Array(Named)) })
 
 /** One news item as a claim answers it: its line for the TUI (`summary`) and the text the chat is told. */
 export const Item = Schema.Struct({
@@ -147,6 +154,12 @@ export interface Interface {
    */
   readonly defer: (sessionID: SessionID, wakes?: boolean) => Effect.Effect<void>
   /**
+   * The connection's: CPP named a chat, at work or idle, with news that wakes nobody. Its next step takes them in
+   * ({@link Interface.between}); no call it waits in moves for them, and a run's end leaves the mark
+   * ({@link Interface.take}).
+   */
+  readonly quiet: (sessionID: SessionID) => Effect.Effect<void>
+  /**
    * The connection's, once a chat's run ended: whether it was still marked by {@link Interface.defer}, no step having
    * taken its news; the mark goes. The connection then wakes it with its news as an idle chat.
    */
@@ -159,7 +172,7 @@ export interface Interface {
   /**
    * A step's, before its request is built: the rule news of a chat held, and the news of one marked by
    * {@link Interface.defer}, claimed as a working chat's, go in at the chat's end as one synthetic message, each item
-   * once, and are acked. A chat neither held nor marked costs nothing. Never fails, and waits at most {@link TIMEOUT}
+   * once, and are acked; so do its quiet lines ({@link Interface.quiet}). A chat neither held nor marked costs nothing. Never fails, and waits at most {@link TIMEOUT}
    * for the claim; a marked chat whose claim failed stays marked.
    */
   readonly between: (sessionID: SessionID) => Effect.Effect<void>
@@ -174,22 +187,34 @@ export const layer = Layer.effect(
     const db = (yield* Database.Service).db
     const http = yield* PacerHttp.Service
     const endpoints = yield* PacerEndpoint.Service
-    // Oldest first: the chats with rule news, and those marked with news a step takes in.
+    // Oldest first: the chats with rule news, those marked with news a step takes in, and those with quiet lines.
     const held = new Set<SessionID>()
     const due = new Set<SessionID>()
+    const quiet = new Set<SessionID>()
     // Those of `due` whose news would wake them.
     const waking = yield* PacerNewsWaking.Service
 
     const between = Effect.fnUntraced(function* (sessionID: SessionID) {
       const news = due.delete(sessionID)
+      const lines = quiet.delete(sessionID)
       const wakes = yield* waking.unmark(sessionID)
-      if (!held.delete(sessionID) && !news) return
+      if (!held.delete(sessionID) && !news && !lines) return
       const endpoint = yield* endpoints.get()
       if (endpoint === undefined) return
       const path = `/pacer/v1/sessions/${encodeURIComponent(PacerSessionID.make(sessionID))}/news`
       const items = (yield* http
-        .post(path, news ? { working: true, news: true } : { working: true }, Claimed, { endpoint, timeout: TIMEOUT })
-        .pipe(Effect.onError(() => (news ? defer(sessionID, wakes) : Effect.void)))).body.items
+        .post(path, news || lines ? { working: true, news: true } : { working: true }, Claimed, {
+          endpoint,
+          timeout: TIMEOUT,
+        })
+        .pipe(
+          Effect.onError(() =>
+            Effect.suspend(() => {
+              if (lines) add(quiet, sessionID)
+              return news ? defer(sessionID, wakes) : Effect.void
+            }),
+          ),
+        )).body.items
       if (items.length === 0) return
       // A claim answered again after a lost ack holds items the chat already has.
       const known = yield* delivered(db, sessionID)
@@ -215,6 +240,7 @@ export const layer = Layer.effect(
     return Service.of({
       hold: (sessionID) => Effect.sync(() => add(held, sessionID)),
       defer,
+      quiet: (sessionID) => Effect.sync(() => add(quiet, sessionID)),
       take: (sessionID) => Effect.map(waking.unmark(sessionID), () => due.delete(sessionID)),
       known: (sessionID) => delivered(db, sessionID),
       // A help, never a condition of the step: a failure is logged and the step goes on.

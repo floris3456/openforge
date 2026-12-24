@@ -185,6 +185,7 @@ export const make = Effect.fn("Session.make")(function* () {
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const messageID = input.id ?? SessionMessage.ID.create()
+          const started = { turn: false }
           // openforge (task hwhy5dzpn3xr): the chat's row and whether the message is there are asked for several times.
           const admitted = yield* Effect.gen(function* () {
             const session = yield* get(sessionID)
@@ -202,11 +203,22 @@ export const make = Effect.fn("Session.make")(function* () {
               const item = yield* restore(SessionPrompt.prepare({ session, messageID, input }))
               // Commit a staged revert only after preparation succeeds, before admitting new work.
               if (session.revert) yield* SessionRevert.commit(bus, session)
+              // openforge (task e6satmz6yr7f): at rest, the prompt is stored in one commit with its turn's start and its
+              // delivery. A subagent's turn starts bound to its job, which is read as that start is stored.
+              const rests = !session.parentID && !(yield* execution.isActive(sessionID))
               return yield* admission.admit({
                 id: messageID,
                 sessionID: session.id,
                 item,
                 wake: input.resume === false ? undefined : true,
+                ...(rests && input.resume !== false
+                  ? {
+                      begin: execution.poke(sessionID).pipe(
+                        Effect.andThen(execution.isActive(sessionID)),
+                        Effect.tap((active) => Effect.sync(() => void (started.turn = active))),
+                      ),
+                    }
+                  : {}),
               })
             }).pipe(
               instances.provide(session),
@@ -217,7 +229,7 @@ export const make = Effect.fn("Session.make")(function* () {
             Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
             (work) => StepReads.request("session.prompt", [sessionID, messageID], work),
           )
-          if (input.resume !== false) yield* execution.poke(sessionID)
+          if (input.resume !== false && !started.turn) yield* execution.poke(sessionID)
           // Checkpoint an accepted handoff before observing cancellation. Prompt preparation above stays interruptible.
           if (onAccepted) yield* onAccepted
           return admitted

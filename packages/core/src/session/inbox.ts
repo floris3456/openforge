@@ -203,47 +203,69 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     readonly sessionID: SessionSchema.ID
     readonly item: Item & { readonly type: Type }
     readonly wake?: boolean
+    /**
+     * openforge: the chat is at rest, and this starts its turn, and says whether one started. The item is stored in one
+     * commit with what the turn stores first (`Bus.hold`); until then only the turn sees it (`pending`).
+     */
+    readonly begin?: Effect.Effect<boolean>
   }) {
     const existing = yield* reconcile({ ...request, type: request.item.type, delivery: request.item.delivery })
     if (existing !== undefined) return existing
-    const admitted = yield* bus
-      .publish(
-        SessionEvent.InboxEnqueued,
-        {
-          inboxID: request.id,
+    const enqueued = { inboxID: request.id, sessionID: request.sessionID, item: request.item }
+    const rings = request.wake ? { commit: SessionStoreCommits.ringing(db, request.sessionID) } : undefined
+    const publish = bus.publish(SessionEvent.InboxEnqueued, enqueued, rings).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (request.wake) SessionDoorbell.note(db, request.sessionID, true)
+        }),
+      ),
+    )
+    const admitted = yield* (request.begin ? begun(enqueued, request.begin, rings) : publish).pipe(
+      Effect.map((event) =>
+        Info.make({
+          id: request.id,
           sessionID: request.sessionID,
-          item: request.item,
-        },
-        request.wake ? { commit: SessionStoreCommits.ringing(db, request.sessionID) } : undefined,
-      )
-      .pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (request.wake) SessionDoorbell.note(db, request.sessionID, true)
-          }),
-        ),
-        Effect.map((event) =>
-          Info.make({
-            id: request.id,
-            sessionID: request.sessionID,
-            time: { created: DateTime.makeUnsafe(event.created) },
-            ...request.item,
-          }),
-        ),
-        Effect.catchDefect(
-          (defect): Effect.Effect<Info, LifecycleConflict | NotFoundError> =>
-            defect instanceof NotFoundError
-              ? Effect.fail(defect)
-              : defect instanceof LifecycleConflict
-                ? find(db, request.id).pipe(
-                    Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
-                  )
-                : Effect.die(defect),
-        ),
-      )
+          time: { created: DateTime.makeUnsafe(event.created) },
+          ...request.item,
+        }),
+      ),
+      Effect.catchDefect(
+        (defect): Effect.Effect<Info, LifecycleConflict | NotFoundError> =>
+          defect instanceof NotFoundError
+            ? Effect.fail(defect)
+            : defect instanceof LifecycleConflict
+              ? find(db, request.id).pipe(
+                  Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
+                )
+              : Effect.die(defect),
+      ),
+    )
     if (!matches(admitted, { ...request, type: request.item.type }))
       return yield* new LifecycleConflict({ id: request.id })
     return admitted
+  })
+
+  /** Holds an item, starts the turn that delivers it and waits until it is stored. */
+  const begun = Effect.fnUntraced(function* (
+    enqueued: { readonly inboxID: SessionMessage.ID; readonly sessionID: SessionSchema.ID; readonly item: Item },
+    begin: Effect.Effect<boolean>,
+    rings: { readonly commit: () => Effect.Effect<void> } | undefined,
+  ) {
+    const { inboxID: id, sessionID, item } = enqueued
+    const forget = keep(db, sessionID, promotion({ id, ...item } as Parameters<typeof promotion>[0]))
+    return yield* Effect.gen(function* () {
+      const held = yield* bus.hold(SessionEvent.InboxEnqueued, enqueued, { ...rings, told: forget })
+      SessionDoorbell.note(db, sessionID, true)
+      if (!(yield* begin)) yield* bus.flush(sessionID)
+      return yield* held!.stored
+    }).pipe(
+      Effect.onError(() =>
+        Effect.sync(() => {
+          forget()
+          SessionDoorbell.note(db, sessionID, undefined)
+        }),
+      ),
+    )
   })
 
   /** Admits a compaction request, coalescing with a pending one. Every accepted request rings the doorbell. */
@@ -771,10 +793,14 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
     items,
     (item) =>
       bus
-        .publish(SessionEvent.InboxDelivered, {
-          sessionID,
-          inboxID: item.id,
-        })
+        .publish(
+          SessionEvent.InboxDelivered,
+          {
+            sessionID,
+            inboxID: item.id,
+          },
+          { follows: true },
+        )
         .pipe(
           Effect.catchDefect((defect) =>
             defect instanceof LifecycleConflict
@@ -844,7 +870,37 @@ export const promote = Effect.fn("SessionInbox.promote")(function* (
   return (yield* inbox.serialized(sessionID, deliverUnlocked(db, bus, sessionID, scope)))?.promoted
 })
 
-export const pending = (db: DatabaseService, sessionID: SessionSchema.ID) =>
+// openforge (task e6satmz6yr7f): the items that are held until the turn they start stores them (`admit`'s `begin`), by
+// store and chat.
+const kept = new WeakMap<DatabaseService, Map<SessionSchema.ID, ReadonlyArray<Promotion>>>()
+
+/** Keeps an item for its chat's turn, until what it gives back is called. */
+const keep = (db: DatabaseService, sessionID: SessionSchema.ID, item: Promotion) => {
+  const chats = kept.get(db) ?? new Map<SessionSchema.ID, ReadonlyArray<Promotion>>()
+  kept.set(db, chats)
+  chats.set(sessionID, [...(chats.get(sessionID) ?? []), item])
+  return () => {
+    const left = (chats.get(sessionID) ?? []).filter((other) => other !== item)
+    if (left.length === 0) chats.delete(sessionID)
+    else chats.set(sessionID, left)
+  }
+}
+
+/** A chat's pending items in their order, with those held for its turn, which come last. */
+export const pending = (db: DatabaseService, sessionID: SessionSchema.ID): Effect.Effect<ReadonlyArray<Promotion>> =>
+  Effect.suspend(() => {
+    const before = kept.get(db)?.get(sessionID) ?? []
+    return stored(db, sessionID).pipe(
+      Effect.flatMap((items) => {
+        const held = before.filter((item) => !items.some((other) => other.id === item.id))
+        // One stored while the inbox was read is in neither: it is read again.
+        const now = kept.get(db)?.get(sessionID) ?? []
+        return held.every((item) => now.includes(item)) ? Effect.succeed([...items, ...held]) : pending(db, sessionID)
+      }),
+    )
+  })
+
+const stored = (db: DatabaseService, sessionID: SessionSchema.ID) =>
   db
     .select({
       id: SessionInboxTable.id,

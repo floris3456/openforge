@@ -53,6 +53,21 @@ export const fakeModel = (asked: (text: string) => void = () => {}) =>
     (server) => Effect.promise(() => server.stop(true)),
   )
 
+/** Writes the settings of a server in `directory` whose models are the fake one's. */
+export const configure = (directory: string, port: number, provider = "fake") =>
+  fs.writeFile(
+    path.join(directory, "opencode.json"),
+    JSON.stringify({
+      providers: {
+        [provider]: {
+          package: "aisdk:@ai-sdk/openai-compatible",
+          settings: { apiKey: "fake", baseURL: `http://127.0.0.1:${port}/v1` },
+          models: { chat: {} },
+        },
+      },
+    }),
+  )
+
 /** A chat of a server of its own, whose turns a fake model answers, with the store at `store`. */
 export const chat = (
   store: (tmp: string) => string,
@@ -63,20 +78,7 @@ export const chat = (
   Effect.gen(function* () {
     const model = yield* fakeModel(asked)
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("turn-statements-")))
-    yield* Effect.promise(() =>
-      fs.writeFile(
-        path.join(tmp.path, "opencode.json"),
-        JSON.stringify({
-          providers: {
-            [provider]: {
-              package: "aisdk:@ai-sdk/openai-compatible",
-              settings: { apiKey: "fake", baseURL: `http://127.0.0.1:${model.port}/v1` },
-              models: { chat: {} },
-            },
-          },
-        }),
-      ),
-    )
+    yield* Effect.promise(() => configure(tmp.path, model.port!, provider))
     const server = yield* serveRoutes(
       {
         database: { path: store(tmp.path) },
@@ -136,7 +138,9 @@ export const chat = (
       Effect.promise(async () => {
         const done = new Promise<void>((resolve) => ended.set(session.data.id, resolve))
         await Effect.runPromise(post(`/api/session/${session.data.id}/prompt`, { text }))
+        const answered = performance.now()
         await done
+        return { answered }
       })
     // A turn's last statements can come after its end is told: the count starts and stops once the chat has settled.
     const settled = Effect.promise(async () => {

@@ -74,9 +74,11 @@ if (port) {
       const answer =
         "unit" in request
           ? events.loaded!.unit(request.unit)
-          : "events" in request
-            ? ranWhole(request)
-            : ranWith(request)
+          : "reads" in request
+            ? ([[], db.inTransaction, undefined, undefined, request.reads.map(readAhead)] satisfies Answer)
+            : "events" in request
+              ? ranWhole(request)
+              : ranWith(request)
       start.answers.postMessage(answer)
       Atomics.add(start.answered, 0, 1)
       Atomics.notify(start.answered, 0)

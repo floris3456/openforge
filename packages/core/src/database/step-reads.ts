@@ -59,6 +59,8 @@ export interface Turn {
   /** What came after each of its events until the same one comes again or the turn ends: only then is it learned. */
   readonly places: Map<string, Asked>
   learn?: (asked: Asked) => void
+  /** What its next read takes along, after an event that is stored later (`EventCall.Runner.opened`). */
+  along?: ReadonlyArray<ReadAhead.Read>
   /** The turn ended: work it left behind, such as a background job, reads for itself. */
   over?: true
 }

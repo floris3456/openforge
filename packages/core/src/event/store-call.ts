@@ -32,12 +32,16 @@ export interface Runner {
   /**
    * The sequences of an aggregate's events, once their transaction committed; undefined when the thread declined one or
    * the transaction failed and was rolled back: nothing of them was written, and the caller runs them itself, as before.
-   * `sending` is asked as they are sent (`StoredCommit.make`): false sends nothing.
+   * `sending` is asked as they are sent (`StoredCommit.make`): false sends nothing. `apart` answers as soon as they are
+   * committed: what is read ahead with them comes after it, for whom that is needed.
    */
   readonly run: (
     calls: readonly [Call, ...Call[]],
     sending?: () => boolean,
+    apart?: boolean,
   ) => Effect.Effect<ReadonlyArray<number> | undefined>
+  /** Says that an event of this type comes later than what is read after it: the turn's next read takes the others along. */
+  readonly opened: (aggregateID: string, type: string) => Effect.Effect<void>
 }
 
 const key = Symbol.for("@openforge/EventCall")

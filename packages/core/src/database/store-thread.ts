@@ -2,7 +2,7 @@ export * as StoreThread from "./store-thread.js"
 
 import { receiveMessageOnPort, type Worker } from "node:worker_threads"
 import type { SqliteClient } from "@effect/sql-sqlite-bun"
-import { Context, Duration, Effect, type Fiber, Layer, Option, Semaphore, Stream } from "effect"
+import { Context, Deferred, Duration, Effect, type Fiber, Layer, Option, Semaphore, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient, Statement } from "effect/sql"
 import type { SqlConnection } from "effect/sql"
@@ -120,6 +120,11 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       watching.on = sent.length > 0
       if (watching.on) setTimeout(watch, millis, Math.min(millis * 2, WATCH_MILLIS)).unref()
     }
+    const watchSoon = () => {
+      if (watching.on) return
+      watching.on = true
+      setTimeout(watch, 1, 2).unref()
+    }
     answers.on("message", receive)
     answers.unref()
     thread.on("error", (error) => stop(error))
@@ -149,7 +154,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     }
     const write = (request: NonNullable<Request>) => {
       if ("events" in request) return ++written.count
-      if ("unit" in request) return
+      if ("unit" in request || "reads" in request) return
       const tables = StepReads.writtenBy(request[0], request[1])
       if (tables === undefined) return
       written.count++
@@ -202,8 +207,13 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       ReadAhead.learn(plan, asked.place, names, asked.reads.values())
       asked.late = (read) => ReadAhead.late(plan, asked.place, names, read)
     }
-    /** The reads that go along with a request's first. */
-    const alongOf = (request: StepReads.Request | undefined): ReadonlyArray<ReadAhead.Read> => {
+    /** The reads that go along with a request's first, or with the first after an event that is stored later. */
+    const alongOf = ({ request, turn }: StepReads.Interface): ReadonlyArray<ReadAhead.Read> => {
+      if (turn?.along) {
+        const along = turn.along
+        turn.along = undefined
+        return along
+      }
       if (!request || request.begun) return []
       request.begun = true
       request.learn = learning(request.names)
@@ -224,6 +234,38 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       }
       return entries
     }
+    // openforge (task e6satmz6yr7f): what is on its way after an event's own answer, by where it is kept and its read:
+    // who asks for such a read waits for it instead of asking again.
+    const coming = new WeakMap<StepReads.Interface["entries"], Map<string, Deferred.Deferred<void>>>()
+    const comingTo = (entries: StepReads.Interface["entries"] | undefined, key: string | undefined) => {
+      const later = entries && key !== undefined ? coming.get(entries)?.get(key) : undefined
+      return later && Effect.uninterruptible(Deferred.await(later))
+    }
+    const expected = (
+      reads: ReadonlyArray<ReadAhead.Read>,
+      slot: Slot,
+      when: Pick<StepReads.Entry, "at" | "sent" | "epoch" | "ahead">,
+      keepers: ReadonlyArray<StepReads.Interface["entries"]>,
+    ) => {
+      const arrived = Deferred.makeUnsafe<void>()
+      const keep = () => {
+        const read = kept(reads, slot, when)
+        for (const entries of keepers) {
+          const waited = coming.get(entries)
+          for (const [key, entry] of read) if (waited?.get(key) === arrived) entries.set(key, entry)
+          for (const [key, later] of waited ?? []) if (later === arrived) waited!.delete(key)
+        }
+        Deferred.doneUnsafe(arrived, Effect.void)
+      }
+      for (const entries of keepers) {
+        const waited = coming.get(entries) ?? new Map<string, Deferred.Deferred<void>>()
+        coming.set(entries, waited)
+        for (const read of reads) waited.set(keyOf(read), arrived)
+      }
+      if (slot.reply) return keep()
+      slot.resume = keep
+      watchSoon()
+    }
     // Sends a statement; its slot gets the reply.
     const count = { sent: 0 }
     const send = (request: NonNullable<Request>): Slot => {
@@ -231,7 +273,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       count.sent = (count.sent + 1) | 0
       const slot: Slot = { number: count.sent, ...(event === undefined ? {} : { event }) }
       if (sent.push(slot) === 1) answers.ref()
-      if (state.begin === undefined || "events" in request || "unit" in request) thread.postMessage(request)
+      if (state.begin === undefined || !isStatement(request)) thread.postMessage(request)
       else {
         thread.postMessage([request[0], request[1], request[2], state.begin, request[4]] satisfies Request)
         state.begin = undefined
@@ -272,9 +314,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
         Effect.callback<A, E>((resume) => {
           if (slot.reply) return resume(decide(slot.reply))
           slot.resume = (reply) => resume(decide(reply))
-          if (watching.on) return
-          watching.on = true
-          setTimeout(watch, 1, 2).unref()
+          watchSoon()
         }),
       )
     }
@@ -310,12 +350,19 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     // A statement of its own: sent once no transaction or reservation holds the connection, which is then free again
     // at once. The thread runs statements in the order sent, so the next one can go while this one runs.
     const permit = yield* Semaphore.make(1)
-    const borrowed = (sql: string, params: ReadonlyArray<unknown>, values: boolean, operation: string) =>
+    const borrowed = (
+      sql: string,
+      params: ReadonlyArray<unknown>,
+      values: boolean,
+      operation: string,
+    ): Effect.Effect<Array<any>, SqlError> =>
       Effect.withFiber<Array<any>, SqlError>((fiber) => {
         const memo = StepReads.of(fiber.context)
         const reads = memo && readsOf(sql)
         const sending = request(fiber, sql, params, values)
         const key = reads && keyOf(sending)
+        const later = comingTo(memo?.entries, key)
+        if (later) return Effect.andThen(later, borrowed(sql, params, values, operation))
         const reused = key === undefined ? undefined : memo!.entries.get(key)
         const usable = reused && fresh(reused)
         // One read ahead is asked for there; one sent now is asked for after the turn's newest event, or by its request.
@@ -324,7 +371,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
           : (memo?.reaction ?? memo?.turn?.asked ?? memo?.request?.after.at(-1) ?? memo?.request?.asked)
         if (key !== undefined) StepReads.ask(asked, key, [sql, params, sending[2]])
         if (usable) return Effect.succeed(copyOf(reused.rows))
-        const along = key === undefined ? [] : alongOf(memo!.request).filter((other) => keyOf(other) !== key)
+        const along = key === undefined ? [] : alongOf(memo!).filter((other) => keyOf(other) !== key)
         const read =
           key === undefined ? undefined : { at: performance.now(), sent: written.count, epoch: StepReads.epoch() }
         const slot: { sent?: Slot } = {}
@@ -344,7 +391,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
                 // What reacts to an event may go on for long: it keeps nothing of its own.
                 if (!read || !key || memo!.reaction) return
                 memo!.entries.set(key, entryOf([sql, params, sending[2]], reads!, copyOf(rows), read))
-                for (const [other, entry] of kept(along, slot.sent, { ...read, ahead: memo!.request?.asked }))
+                for (const [other, entry] of kept(along, slot.sent, { ...read, ahead: asked }))
                   memo!.entries.set(other, entry)
               }),
             ),
@@ -385,9 +432,16 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       available: Effect.withFiber((fiber) =>
         Effect.succeed(!state.stopped && Option.isNone(Context.getOption(fiber.context, client.transactionService))),
       ),
-      run: (calls, sending) =>
+      opened: (aggregateID, type) =>
+        Effect.withFiber((fiber) =>
+          Effect.sync(() => {
+            const memo = StepReads.of(fiber.context)
+            if (memo?.turn) memo.turn.along = nextOf(memo, aggregateID, type)?.reads
+          }),
+        ),
+      run: (calls, sending, apart) =>
         Effect.withFiber((fiber) => {
-          const slot: { sent?: Slot } = {}
+          const slot: { sent?: Slot; reads?: Slot } = {}
           const memo = StepReads.of(fiber.context)
           const ahead = nextOf(memo, calls[0].aggregateID, calls.map((call) => call.type).join("+"))
           const when = { at: performance.now(), epoch: StepReads.epoch() }
@@ -395,7 +449,10 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
             .withPermit(
               Effect.sync(() => {
                 if (state.stopped || !(sending?.() ?? true)) return
-                slot.sent = send(ahead?.reads.length ? { events: calls, ahead: ahead.reads } : { events: calls })
+                slot.sent = send(
+                  ahead?.reads.length && !apart ? { events: calls, ahead: ahead.reads } : { events: calls },
+                )
+                if (ahead?.reads.length && apart) slot.reads = send({ reads: ahead.reads })
               }),
             )
             .pipe(
@@ -405,11 +462,9 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
               Effect.tap(() =>
                 Effect.sync(() => {
                   if (!ahead) return
-                  const read = kept(ahead.reads, slot.sent, {
-                    ...when,
-                    sent: slot.sent?.event ?? 0,
-                    ahead: ahead.asked,
-                  })
+                  const from = { ...when, sent: slot.sent?.event ?? 0, ahead: ahead.asked }
+                  const read = kept(slot.reads ? [] : ahead.reads, slot.sent, from)
+                  if (slot.reads) expected(ahead.reads, slot.reads, from, [memo!.entries, read])
                   for (const [key, entry] of read) memo!.entries.set(key, entry)
                   for (const call of calls) StepReads.reacting(call.id, ahead.asked, read)
                 }),
@@ -426,6 +481,8 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
           const slot: { sent?: Slot } = {}
           const memo = StepReads.of(fiber.context)
           const read = memo && StoreUnit.rowsOf(call) ? StoreUnit.asRead(call) : undefined
+          const later = comingTo(memo?.entries, read && keyOf(read))
+          if (later) return Effect.andThen(later, units(client).run(call))
           const found = read && memo!.entries.get(keyOf(read))
           const usable = found && fresh(found)
           if (read) StepReads.ask(usable ? found.ahead : memo!.turn?.asked, keyOf(read), read)
@@ -536,6 +593,8 @@ const MOST_CHATS = 1_000
 const MOST_STATEMENTS = 1_000
 
 type StatementRequest = Extract<Request, ReadonlyArray<unknown>>
+
+const isStatement = (request: NonNullable<Request>): request is StatementRequest => Array.isArray(request)
 
 type Slot = { readonly number: number; readonly event?: number; reply?: Answer; resume?: (reply: Answer) => void }
 

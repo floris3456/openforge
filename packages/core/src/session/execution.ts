@@ -1,6 +1,7 @@
 export * as SessionExecution from "./execution.js"
 
 import { Cause, Clock, Context, Effect, Exit, Layer, Option } from "effect"
+import type { Event } from "@opencode/schema/event"
 import { Bus } from "../bus.js"
 import { StepReads } from "../database/step-reads.js"
 import { StoredCommit } from "../event/stored-commit.js"
@@ -241,18 +242,23 @@ export const layer = Layer.effect(
       jobs.onSettled(() => subagentReport.recheckAll()),
       (unsubscribe) => unsubscribe,
     )
+    // openforge (task e6satmz6yr7f): the starts that wait to be stored with the prompt they start for (`Bus.hold`).
+    const starts = new Map<SessionSchema.ID, Effect.Effect<Event.Payload<typeof SessionEvent.Execution.Started>>>()
     // Why a Session's execution is being interrupted, read from the coordinator once it exists.
     let interruption: (sessionID: SessionSchema.ID) => InterruptReason | undefined = () => undefined
     // Stops a running execution as a user's stop, silencing its doorbell without resuming control work.
     const stop = (sessionID: SessionSchema.ID, reason: InterruptReason) =>
-      db
-        .transaction(() =>
-          Effect.gen(function* () {
-            yield* SessionDoorbell.silence(db, sessionID)
-            return yield* coordinator.interrupt(sessionID, reason)
-          }),
-        )
-        .pipe(Effect.orDie)
+      bus.flush(sessionID).pipe(
+        Effect.andThen(
+          db.transaction(() =>
+            Effect.gen(function* () {
+              yield* SessionDoorbell.silence(db, sessionID)
+              return yield* coordinator.interrupt(sessionID, reason)
+            }),
+          ),
+        ),
+        Effect.orDie,
+      )
     const drain = Effect.fnUntraced(function* (
       sessionID: SessionSchema.ID,
       at: SessionRunner.Position,
@@ -322,6 +328,23 @@ export const layer = Layer.effect(
           // Bind before the started publication yields to SQLite so a cancel arriving during
           // that window still matches this generation.
           const before = yield* jobs.currentGeneration(sessionID)
+          const boundGeneration = before?.running ? before.generation : undefined
+          if (force || continued) yield* bus.flush(sessionID)
+          else {
+            const held = yield* bus.hold(
+              SessionEvent.Execution.Started,
+              { sessionID },
+              {
+                ...claimOnCommit(sessionID, force, live, continued),
+                joining: true,
+                told: (event) => subagentReport.started(sessionID, { startedSeq: event.durable.seq, boundGeneration }),
+              },
+            )
+            if (held) {
+              starts.set(sessionID, held.stored)
+              return true
+            }
+          }
           const event = yield* bus
             .publish(SessionEvent.Execution.Started, { sessionID }, claimOnCommit(sessionID, force, live, continued))
             .pipe(
@@ -350,6 +373,8 @@ export const layer = Layer.effect(
           const reach = SessionRunner.reach(at, true, "input")
           const entered: { items?: ReadonlyArray<SessionInbox.Promotion> } = {}
           const exit = yield* drain(sessionID, at, (items) => void (entered.items ??= items)).pipe(Effect.exit)
+          // openforge: a turn that delivered nothing left its prompt and its start held.
+          yield* bus.flush(sessionID)
           if (Exit.isFailure(exit) && !Cause.hasInterrupts(exit.cause)) {
             // A failed drain that consumed work can leave a control item or a queued prompt behind
             // with no ring of its own, so settlement would end the busy period and strand it. Ring
@@ -379,6 +404,11 @@ export const layer = Layer.effect(
             yield* continuity.end(sessionID)
             const outcome = terminal(exit, reason)
             const stopped = stops.delete(sessionID)
+            yield* bus.flush(sessionID)
+            const start = starts.get(sessionID)
+            starts.delete(sessionID)
+            // openforge: a turn whose start couldn't be stored has no end either.
+            if (start && Exit.isFailure(yield* Effect.exit(start))) return subagentReport.clear(sessionID)
             if (outcome.type === "interrupted" && outcome.reason === "shutdown") {
               subagentReport.clear(sessionID)
               // Shutdown keeps the claim and the running Job row for restart continuity.
@@ -437,6 +467,8 @@ export const layer = Layer.effect(
       interrupt: (sessionID, options) =>
         Effect.gen(function* () {
           if (options?.parent) stops.add(sessionID)
+          // openforge: what came before this stop is stored before it.
+          yield* bus.flush(sessionID)
           const { interrupted, resumable } = yield* db
             .transaction(() =>
               Effect.gen(function* () {

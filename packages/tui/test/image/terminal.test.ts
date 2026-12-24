@@ -324,7 +324,7 @@ describe("sending", () => {
     terminal.show(number, image)
     await settle()
     expect(written.length).toBeGreaterThan(0)
-    expect(written.filter((sequence) => !/[_,]q=2,/.test(sequence))).toEqual([])
+    expect(written.filter((sequence) => !/(_G|,)q=2,/.test(sequence))).toEqual([])
   })
 
   test("an image that goes is deleted from the terminal, and not sent again", async () => {

@@ -53,6 +53,7 @@ import {
   Scope,
   Stream,
 } from "effect"
+import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
 import fs from "fs"
 import path from "path"
@@ -1382,6 +1383,174 @@ describe("SessionRestart background recovery", () => {
       expect(yield* restarted.pendingBackground).toEqual([])
       yield* restart.resumeSuspendedSessions
       expect(yield* SessionInbox.list(database.db, parent)).toHaveLength(1)
+    }),
+  )
+
+  // openforge (task gnw179y7pvnd): a job's row that nobody took over at one start ran an idle subagent at the next.
+  const leftover = Effect.fnUntraced(function* (name: string, values: Parameters<typeof seedSessions>[2] = {}) {
+    const database = yield* Database.Service
+    const parent = Session.ID.make(`ses_leftover_${name}_parent`)
+    const child = Session.ID.make(`ses_leftover_${name}_child`)
+    yield* seedSessions(database, [parent])
+    yield* seedSessions(database, [child], { parent_id: parent, ...values })
+    const row = Effect.fnUntraced(function* (description: string) {
+      const scope = yield* Scope.make()
+      const jobs = yield* Job.make.pipe(Effect.provideService(Scope.Scope, scope))
+      yield* jobs.start({
+        id: child,
+        type: "subagent",
+        recovery: { kind: "subagent", parentSessionID: parent, childSessionID: child, agent: "explore", description },
+        run: Effect.never,
+      })
+      yield* jobs.background(child)
+      yield* Scope.close(scope, Exit.void)
+    })
+    const drained: Session.ID[] = []
+    const start = Effect.fnUntraced(function* (turn: Effect.Effect<void, never, SessionInbox.Service> = Effect.void) {
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const jobs = yield* Job.make.pipe(Effect.provideService(Scope.Scope, scope))
+      const context = yield* buildExecution(
+        scope,
+        ({ sessionID }) =>
+          Effect.suspend(() => {
+            drained.push(sessionID)
+            return sessionID === child ? turn : Effect.void
+          }),
+        undefined,
+        jobs,
+      )
+      return {
+        jobs,
+        scope,
+        restart: Context.get(context, SessionRestart.Service),
+        execution: Context.get(context, SessionExecution.Service),
+      }
+    })
+    return { database, parent, child, row, drained, start }
+  })
+
+  it.effect("a subagent at work before the sweep keeps its job, whose row goes with that turn", () =>
+    Effect.gen(function* () {
+      const h = yield* leftover("working")
+      yield* seedInbox(h.database, h.child, ["steer"])
+      yield* h.row("The order")
+      const working = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const first = yield* h.start(
+        Deferred.succeed(working, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(record(h.database, h.child, step([said("[parent: done] Inspected.")], { finish: "stop" }))),
+        ),
+      )
+      yield* first.execution.wake(h.child)
+      yield* Deferred.await(working)
+      yield* first.restart.resumeSuspendedSessions
+      expect(yield* first.jobs.get(h.child)).toMatchObject({ status: "running" })
+      yield* Deferred.succeed(release, undefined)
+      yield* first.execution.awaitIdle(h.child)
+      yield* first.execution.awaitIdle(h.parent)
+      expect(yield* SessionInbox.list(h.database.db, h.parent)).toMatchObject([
+        { payload: { description: "The order · done" } },
+      ])
+      expect(yield* first.jobs.pendingBackground).toEqual([])
+
+      // The next start finds nothing to continue.
+      h.drained.length = 0
+      yield* Scope.close(first.scope, Exit.void)
+      const second = yield* h.start()
+      yield* second.restart.resumeSuspendedSessions
+      expect(h.drained).toEqual([])
+      expect(yield* SessionInbox.list(h.database.db, h.parent)).toHaveLength(1)
+    }),
+  )
+
+  it.effect("an idle subagent whose job's row was left over isn't run for it, and the row goes", () =>
+    Effect.gen(function* () {
+      const h = yield* leftover("idle")
+      yield* h.row("An earlier order")
+      const app = yield* h.start()
+      yield* app.restart.resumeSuspendedSessions
+      yield* app.execution.awaitIdle(h.child)
+      expect(h.drained).toEqual([])
+      expect(yield* app.jobs.pendingBackground).toEqual([])
+      expect(yield* SessionInbox.list(h.database.db, h.parent)).toEqual([])
+    }),
+  )
+
+  it.effect("an idle subagent with a message that waits is woken for it, and its job goes on", () =>
+    Effect.gen(function* () {
+      const h = yield* leftover("message")
+      yield* seedInbox(h.database, h.child, ["steer"])
+      yield* h.row("The order")
+      const reached = yield* Deferred.make<void>()
+      const app = yield* h.start(Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never)))
+      yield* app.restart.resumeSuspendedSessions
+      yield* Deferred.await(reached)
+      expect(h.drained).toEqual([h.child])
+      expect(yield* app.jobs.get(h.child)).toMatchObject({ status: "running" })
+      expect(yield* app.jobs.pendingBackground).toHaveLength(1)
+    }),
+  )
+
+  // The order to an idle subagent is saved without ringing its doorbell: the job's resume claims the chat a moment later.
+  it.effect(`an order saved for an idle subagent that hadn't begun runs once, and is answered`, () =>
+    Effect.gen(function* () {
+      const h = yield* leftover("order")
+      yield* seedInbox(h.database, h.child, ["steer"])
+      yield* h.row("The order")
+      const app = yield* h.start(
+        SessionInbox.Service.use((inbox) => inbox.promote(h.child, "input")).pipe(
+          Effect.andThen(record(h.database, h.child, step([said("[parent: done] Inspected.")], { finish: "stop" }))),
+          Effect.orDie,
+        ),
+      )
+      yield* app.restart.resumeSuspendedSessions
+      yield* app.execution.awaitIdle(h.child)
+      yield* app.execution.awaitIdle(h.parent)
+      expect(h.drained.filter((id) => id === h.child)).toHaveLength(1)
+      const told = yield* SessionInbox.list(h.database.db, h.parent)
+      expect(told).toMatchObject([{ payload: { description: "The order · done" } }])
+      expect(JSON.stringify(told)).toContain("Inspected.")
+      expect(yield* app.jobs.pendingBackground).toEqual([])
+    }),
+  )
+
+  it.effect("a silent note that waits in an idle subagent doesn't run it for a left-over row", () =>
+    Effect.gen(function* () {
+      const h = yield* leftover("note")
+      yield* SessionInbox.Service.use((inbox) =>
+        inbox.admit({
+          id: SessionMessage.ID.create(),
+          sessionID: h.child,
+          item: {
+            type: "synthetic",
+            delivery: "steer",
+            payload: SessionInbox.SyntheticPayload.make({ text: "its helper is idle", metadata: { silent: true } }),
+          },
+        }),
+      )
+      yield* h.row("An earlier order")
+      const app = yield* h.start()
+      yield* app.restart.resumeSuspendedSessions
+      yield* app.execution.awaitIdle(h.child)
+      expect(h.drained).toEqual([])
+      expect(yield* app.jobs.pendingBackground).toEqual([])
+      expect(yield* SessionInbox.list(h.database.db, h.child)).toHaveLength(1)
+    }),
+  )
+
+  it.effect("of two running rows of one subagent the newest goes on alone", () =>
+    Effect.gen(function* () {
+      const h = yield* leftover("two", { time_suspended: Date.now() })
+      yield* h.row("An earlier order")
+      yield* Effect.sleep("5 millis").pipe(TestClock.withLive)
+      yield* h.row("The order")
+      const reached = yield* Deferred.make<void>()
+      const app = yield* h.start(Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never)))
+      yield* app.restart.resumeSuspendedSessions
+      yield* Deferred.await(reached)
+      expect(yield* app.jobs.pendingBackground).toMatchObject([{ recovery: { description: "The order" } }])
     }),
   )
 

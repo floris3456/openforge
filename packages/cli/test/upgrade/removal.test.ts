@@ -91,7 +91,7 @@ test("a step is as short on a file in many pieces, and is followed by a longer r
   const took: number[] = []
   const rested: number[] = []
   let done = 0
-  let flushed = 0
+  const flushed: number[] = []
   const spend = (time: number) => {
     const until = performance.now() + time
     while (performance.now() < until);
@@ -105,13 +105,16 @@ test("a step is as short on a file in many pieces, and is followed by a longer r
     },
     // On a busy disk a flush takes long whatever it writes, which says nothing about the step.
     flush: () => {
-      flushed++
+      flushed.push(took.length)
       spend(50)
     },
     rest: async (time) => void rested.push(time),
   })
   expect(done).toBe(100 * megabyte)
-  expect(flushed).toBe(Math.ceil(took.length / 16))
+  // The first ones read what the disk has not in memory yet: little at once, then up to 16 steps.
+  expect(took[0]).toBe(1)
+  expect(flushed.slice(0, 6)).toEqual([1, 3, 7, 15, 31, 47])
+  expect(flushed.at(-1)).toBe(took.length)
   // 64 MB in one step would be 1,024 ms.
   expect(Math.max(...took)).toBeLessThanOrEqual(40)
   expect(took.length).toBeLessThan(700)

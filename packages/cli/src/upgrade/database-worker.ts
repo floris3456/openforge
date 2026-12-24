@@ -61,15 +61,16 @@ export type Reply =
 
 // A step's size follows the time the one before took, as what holds up everything else on the disk is a file's pieces,
 // not its bytes: a database cloned at every switch lies in hundreds of thousands, 64 MB of it in thousands. After every
-// `flush` steps what they did goes to the disk (`flusher`), so that no large part of it is written at once. After each
-// step comes a rest of a `share` times as long as it took, its flush included: a busy disk is left alone longer. A
-// removal takes its time; for a copy somebody waits, and the write-ahead log grows meanwhile. Times in milliseconds.
-// Measured with 570,000 pieces on a disk with the pace of a busy PC's, beside other programs: a removal took 60 s, in
-// which none of them waited over 0.2 s; in steps of 64 MB, each with an fsync, one waited 4.7 s (workspace task
-// ds393szv547t).
+// `flush` steps what they did goes to the disk (`flusher`), so that no large part of it is written at once. The first
+// steps read what of the file system isn't in memory yet, while others wait: so they begin with the least, and flush
+// after 1 step, then 2, 4, up to `flush`. After each step comes a rest of a `share` times as long as it took, its flush
+// included: a busy disk is left alone longer. A removal takes its time; for a copy somebody waits, and the write-ahead
+// log grows meanwhile. Times in milliseconds.
+// Measured with 570,000 pieces on a disk with the pace of a busy PC's, another program's longest wait while a copy is
+// removed: 0.2 s, with the removal taking about a minute; 0.4 to 0.8 s when it began with 16 steps from 1 MB on; 4.7 s
+// in steps of 64 MB, each with an fsync (workspace task ds393szv547t).
 const steps = {
   least: 64 * 1024,
-  first: 1024 * 1024,
   most: 64 * 1024 * 1024,
   flush: 16,
   aim: 5,
@@ -435,14 +436,19 @@ export async function paced(
   kind: keyof typeof steps.share,
   on: { readonly work: (at: number, length: number) => void; readonly flush: () => void; readonly rest: Rest },
 ) {
-  let step = steps.first
-  for (let at = 0, done = 1; at < bytes; done++) {
+  let step = steps.least
+  let group = 1
+  for (let at = 0, unflushed = 1; at < bytes; unflushed++) {
     const length = Math.min(step, bytes - at)
     const from = performance.now()
     on.work(at, length)
     const worked = performance.now() - from
     at += length
-    if (done % steps.flush === 0 || at === bytes) on.flush()
+    if (unflushed === group || at === bytes) {
+      on.flush()
+      unflushed = 0
+      group = Math.min(steps.flush, group * 2)
+    }
     const next = step * Math.min(2, Math.max(0.25, steps.aim / worked))
     // Whole 64 KB, as a clone takes only whole blocks.
     step = Math.min(steps.most, Math.max(1, Math.round(next / steps.least)) * steps.least)
@@ -573,7 +579,7 @@ async function discard(file: string, rest: Rest) {
   const left = info?.size ?? 0
   // A file with a second name is still in use under it: a switch that ended between linking the live database to its
   // `.replaced` name and renaming the new one over it leaves both. Only the name goes then.
-  if (info?.nlink === 1 && left > steps.first) {
+  if (info?.nlink === 1 && left > steps.least) {
     const target = fs.openSync(file, "r+")
     try {
       const system = process.platform === "linux" ? await linux() : undefined

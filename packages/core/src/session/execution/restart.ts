@@ -28,6 +28,7 @@ import { ShellResult } from "../../shell/result.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 import { SubagentJob } from "../subagent-job.js"
 import { SessionOpenQuestions } from "../open-questions.js"
+import { RestartLost } from "./restart-lost.js"
 import { RestartNote } from "./restart-note.js"
 import { SubagentOwed } from "./subagent-owed.js"
 
@@ -51,7 +52,11 @@ export interface Options {
 
 const DEFAULT_MAX_ATTEMPTS = 10
 
-type Notices = Pick<Session.Interface, "synthetic">
+type Notices = Pick<Session.Interface, "synthetic"> & {
+  /** openforge: wakes a chat for a marked note, once every resumed one has counted its attempt. */
+  readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  readonly lost: RestartLost.Interface
+}
 
 export interface Interface {
   /**
@@ -194,13 +199,20 @@ export const layer = (options?: Options) =>
       const recoverToolJob = Effect.fnUntraced(function* (
         background: Job.Background,
         recovery: Exclude<Job.Recovery, { kind: "subagent" }>,
+        notices: Notices,
       ) {
+        // openforge: a cancelled job was given up, not lost.
+        const told = background.status === "cancelled" ? undefined : yield* notices.lost.told(recovery.sessionID)
+        const own = told === recovery.sessionID
+        const message = restartMessage(background, recovery)
         const delivered = yield* sessions
           .synthetic({
             id: background.notificationID,
             sessionID: recovery.sessionID,
-            ...restartMessage(background, recovery),
-            // Restart notices must not revive idle owners of long-lived background tools.
+            ...message,
+            // openforge: marked, so that a stop before the turn that reads it wakes the chat at the next start.
+            ...(own ? { metadata: { ...message.metadata, [SubagentOwed.NOTE]: true } } : {}),
+            // Restart notices must not revive idle owners of long-lived background tools: `RestartLost` says who hears.
             // Interrupted executions resume separately after their notices are admitted.
             resume: false,
           })
@@ -229,7 +241,9 @@ export const layer = (options?: Options) =>
             ),
           )
         if (!delivered) return
+        if (told !== undefined && !own) return notices.lost.add(told, { background, recovery })
         yield* jobs.completeBackground(background.notificationID)
+        if (own) yield* notices.wake(recovery.sessionID)
       })
 
       // The video service keeps polling a running video itself, here or in another server, so the tool's wait, copy and
@@ -239,7 +253,7 @@ export const layer = (options?: Options) =>
         recovery: Extract<Job.Recovery, { kind: "video" }>,
         notices: Notices,
       ) {
-        if (background.status !== "running") return yield* recoverToolJob(background, recovery)
+        if (background.status !== "running") return yield* recoverToolJob(background, recovery, notices)
         const session = yield* store.get(recovery.sessionID)
         const services = session
           ? yield* Effect.all([
@@ -256,7 +270,7 @@ export const layer = (options?: Options) =>
               }),
             )
           : Option.none()
-        if (Option.isNone(services)) return yield* recoverToolJob(background, recovery)
+        if (Option.isNone(services)) return yield* recoverToolJob(background, recovery, notices)
         const [videos, blobs, fs, environment] = services.value
         yield* VideoGenerateTool.track({
           jobs,
@@ -300,7 +314,7 @@ export const layer = (options?: Options) =>
           shell && Schema.is(ID)(recovery.shellID)
             ? yield* shell.get(recovery.shellID).pipe(Effect.option)
             : Option.none()
-        if (!shell || Option.isNone(info)) return yield* recoverToolJob(background, recovery)
+        if (!shell || Option.isNone(info)) return yield* recoverToolJob(background, recovery, notices)
         yield* ShellTool.reattach({
           shell,
           continuity,
@@ -426,10 +440,11 @@ export const layer = (options?: Options) =>
           const state = { defer: true }
           const wakes = new Set<SessionSchema.ID>()
           // openforge: a stop between the wake for a note and the turn that reads it left the note alone.
-          for (const sessionID of yield* SubagentOwed.woken(db)) {
+          const wakeNoted = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
             const outcome = (yield* store.get(sessionID))?.outcome
             if (!suspended.has(sessionID) && outcome !== "interrupted") wakes.add(sessionID)
-          }
+          })
+          yield* Effect.forEach(yield* SubagentOwed.woken(db), wakeNoted, { discard: true })
           yield* Effect.addFinalizer(() =>
             Effect.gen(function* () {
               state.defer = false
@@ -451,6 +466,14 @@ export const layer = (options?: Options) =>
                 }),
                 Effect.uninterruptible,
               ),
+            wake: wakeNoted,
+            lost: RestartLost.make({
+              store,
+              bus,
+              jobs,
+              goesOn: (sessionID) => active.has(sessionID) || suspended.has(sessionID),
+              wake: wakeNoted,
+            }),
           }
           const recoverable = Effect.fnUntraced(function* (background: Job.Background) {
             return (yield* jobs.get(background.id))?.status !== "running"
@@ -464,10 +487,11 @@ export const layer = (options?: Options) =>
               if (recovery.kind === "subagent" || !(yield* recoverable(background))) return
               if (recovery.kind === "shell") return yield* recoverShellJob(background, recovery, notices)
               if (recovery.kind === "video") return yield* recoverVideoJob(background, recovery, notices)
-              yield* recoverToolJob(background, recovery)
+              yield* recoverToolJob(background, recovery, notices)
             }),
             { discard: true },
           )
+          yield* notices.lost.deliver
           // `!` commands a stop left running.
           yield* sessions.recoverShells()
           const resumable: ResumableSubagent[] = []

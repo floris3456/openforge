@@ -513,14 +513,16 @@ const layer = (options: Options) =>
             const linked = yield* Effect.scope
             const argv = current.argv
             const version = options.worker?.version ?? "local"
-            const facts = parseFacts(
-              yield* shell(argv, probe(version)).pipe(
-                Effect.timeoutOrElse({
-                  duration: PROBE_DEADLINE,
-                  orElse: () => Effect.fail(new Attempt({ reason: "the machine did not answer within 60 seconds" })),
-                }),
-              ),
+            const answer = yield* shell(argv, probe(version)).pipe(
+              Effect.timeoutOrElse({
+                duration: PROBE_DEADLINE,
+                orElse: () => Effect.fail(new Attempt({ reason: "the machine did not answer within 60 seconds" })),
+              }),
             )
+            const facts = parseFacts(answer)
+            // The command ended well, but no shell of the machine's answered: that says nothing of its system.
+            if (!facts.os)
+              return yield* new Attempt({ reason: MachineReason.said(answer) ?? MachineReason.silent(argv, 0) })
             const worker = posix.join(MachinePlacePath.workerData(facts.home), version, "openforge")
             if (!facts.worker) {
               if (!options.worker)

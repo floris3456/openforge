@@ -577,6 +577,28 @@ describe("machine command", () => {
   )
 
   it.live(
+    "a link that ends well without a word, or with another's, is told as that, not as a system without a build",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup({}, () => [
+          MachineBuilds.node.replace(
+            MachineBuilds.configured({ get: () => Effect.die("its system isn't known, so no build is asked for") }),
+          ),
+        ])
+        const reason = () =>
+          machine.command.ready(machine.id).pipe(
+            Effect.flip,
+            Effect.map((error) => error.reason),
+          )
+        yield* machine.command.set(machine.id, ["sh", "-c", "exit 0"])
+        expect(yield* reason()).toBe("`sh -c exit 0` ended with code 0 and said nothing")
+        yield* machine.command.set(machine.id, ["sh", "-c", "echo This account is not available."])
+        expect(yield* reason()).toBe("This account is not available.")
+      }),
+    60_000,
+  )
+
+  it.live(
     "keeps that a machine has answered through a service restart and while it is down, until it is removed",
     () =>
       Effect.gen(function* () {

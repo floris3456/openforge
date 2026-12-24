@@ -201,6 +201,40 @@ describe("worker", () => {
     },
   )
 
+  test.skipIf(process.platform !== "linux")(
+    "says that memory ended a command that nothing holds at its start, also when the worker is slow to go on",
+    async () => {
+      await using dir = await tmpdir()
+      const machine = path.join(dir.path, "vmstat")
+      await fs.writeFile(machine, "oom_kill 1\n")
+      let slow = 0
+      const worker = WorkerServe.make({
+        memory: {
+          groups: dir.path,
+          // Asked for as the count is about to be read: by then a command that was started already has ended.
+          get machine() {
+            Bun.sleepSync(slow)
+            return machine
+          },
+        },
+      })
+      const wire = link()
+      const served = worker.connect(wire.end)
+      const run = id()
+      slow = 300
+      served.receive({
+        type: "start",
+        id: run,
+        argv: ["env", "sh", "-c", `echo "oom_kill 2" > ${machine}; kill -9 $$`],
+        cwd: os.tmpdir(),
+        env: {},
+        stdin: false,
+      })
+      await wire.until(is("exit", (message) => message.id === run))
+      expect(text(wire.messages, run)).toContain("ended this command because memory ran out")
+    },
+  )
+
   test("writes a copy of a command's output where x-output says, and removes week-old copies there", async () => {
     await using tmp = await tmpdir()
     const folder = path.join(tmp.path, "shell")

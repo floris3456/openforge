@@ -244,9 +244,10 @@ describe("a chat that starts at the home of a machine's folder", () => {
       yield* home.say(chat.id, "hi")
       expect(yield* home.told(chat.id)).toEqual([])
       yield* Effect.promise(() => fs.rename(home.origin, `${home.origin}.gone`))
-      yield* home.release
-      // Another start joins the refresh, or takes its result: once it has its reply, the refresh has failed.
+      // Another start joins the refresh, or takes its result, as it was made before the refresh ended: once it has its
+      // reply, the refresh has failed.
       const other = yield* home.start()
+      yield* home.release
       yield* home.say(other.id, "hi")
       expect(yield* home.told(other.id)).toHaveLength(1)
       expect(yield* home.told(chat.id)).toEqual([])

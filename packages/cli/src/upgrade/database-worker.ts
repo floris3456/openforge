@@ -401,7 +401,7 @@ async function counted(db: Database) {
   for (let tries = 0; tries < 50; tries++) {
     const found = frames(db)
     if (found >= 0) return found
-    await Bun.sleep(pause)
+    await Bun.sleep(20)
   }
   return 0
 }

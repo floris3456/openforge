@@ -9,6 +9,7 @@ import { CodeModeTool } from "../../codemode/tool.js"
 import { SessionContinuity } from "../../continuity.js"
 import { Snapshot } from "../../snapshot.js"
 import { PacerAnswers } from "../../pacer/answers.js"
+import { PacerLinks } from "../../pacer/links.js"
 import { Tool } from "../../tool.js"
 import { ToolOutput } from "../../tool-output.js"
 import { StepFailedError } from "../error.js"
@@ -235,6 +236,8 @@ export const make = Effect.gen(function* () {
         })
         const cancel = makeCancel()
         const execute = executeTool(call, cancel)
+        // openforge: after the cut to size, which would drop it from the end of a long result.
+        const link = PacerLinks.note(input.model.ref.providerID, call.name, call.input)
         toolRuns.push({
           call,
           cancel,
@@ -243,13 +246,21 @@ export const make = Effect.gen(function* () {
               Effect.flatMap(toolOutput.truncate),
               Effect.flatMap((outcome) => {
                 if (input.endsTurnTool !== undefined && call.name === input.endsTurnTool) endsTurn = true
-                return publisher.toolExecution(call.id, call.name, outcome)
+                return publisher.toolExecution(
+                  call.id,
+                  call.name,
+                  link ? { ...outcome, content: [...outcome.content, { type: "text", text: link }] } : outcome,
+                )
               }),
               Effect.catchTag("Tool.Error", (error) =>
                 Effect.gen(function* () {
                   const failure = toSessionError(error)
                   const message = yield* ToolOutput.truncateText(toolOutput, failure.message)
-                  yield* publisher.failTool(call.id, { ...failure, message }, error.metadata)
+                  yield* publisher.failTool(
+                    call.id,
+                    { ...failure, message: link ? `${message}\n\n${link}` : message },
+                    error.metadata,
+                  )
                 }),
               ),
             ),

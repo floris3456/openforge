@@ -135,7 +135,38 @@ export const verify = Effect.fn("upgrade.layout.verify")(function* (file: string
 
 /**
  * Downloads `manifest`'s build for `platform` into a temporary folder, checks its SHA-256 against release.json and
- * SHA256SUMS, unpacks it and runs its `--version`. Only then does it become `releases/<version>/openforge`.
+ * SHA256SUMS, unpacks it and has `use` take the binary from there. The folder is gone afterwards.
+ */
+export const fetched = <A, E, R>(
+  input: {
+    readonly layout: Layout
+    readonly base: string
+    readonly manifest: Release.Manifest
+    readonly platform: Release.Platform
+  },
+  use: (file: string) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const asset = yield* Release.asset(input.base, input.manifest, input.platform)
+    yield* fs.makeDirectory(input.layout.releases, { recursive: true })
+    const temporary = yield* fs.makeTempDirectoryScoped({ directory: input.layout.releases, prefix: `.install-` })
+    const archive = path.join(temporary, asset.name)
+    const sha256 = yield* Release.download(asset.url, archive)
+    if (sha256 !== asset.sha256)
+      return yield* new UpgradeError({
+        reason: `the SHA-256 of the downloaded ${asset.name} is ${sha256}; the release lists ${asset.sha256}`,
+      })
+    const unpacked = path.join(temporary, "unpacked")
+    yield* fs.makeDirectory(unpacked)
+    const file = yield* unpack(archive, unpacked)
+    yield* fs.chmod(file, 0o755)
+    return yield* use(file)
+  }).pipe(Effect.scoped)
+
+/**
+ * Fetches `manifest`'s build for `platform` (`fetched`) and runs its `--version`. Only then does it become
+ * `releases/<version>/openforge`.
  */
 export const install = Effect.fn("upgrade.layout.install")(function* (input: {
   readonly layout: Layout
@@ -148,21 +179,8 @@ export const install = Effect.fn("upgrade.layout.install")(function* (input: {
   const target = binary(input.layout, version)
   const existing = yield* verify(target, version).pipe(Effect.option)
   if (Option.isSome(existing)) return target
-  const asset = yield* Release.asset(input.base, input.manifest, input.platform)
-  yield* fs.makeDirectory(input.layout.releases, { recursive: true })
-  yield* Effect.scoped(
+  yield* fetched(input, (file) =>
     Effect.gen(function* () {
-      const temporary = yield* fs.makeTempDirectoryScoped({ directory: input.layout.releases, prefix: `.install-` })
-      const archive = path.join(temporary, asset.name)
-      const sha256 = yield* Release.download(asset.url, archive)
-      if (sha256 !== asset.sha256)
-        return yield* new UpgradeError({
-          reason: `the SHA-256 of the downloaded ${asset.name} is ${sha256}; the release lists ${asset.sha256}`,
-        })
-      const unpacked = path.join(temporary, "unpacked")
-      yield* fs.makeDirectory(unpacked)
-      const file = yield* unpack(archive, unpacked)
-      yield* fs.chmod(file, 0o755)
       yield* verify(file, version)
       yield* fs.makeDirectory(folder(input.layout, version), { recursive: true })
       yield* fs.rename(file, target)

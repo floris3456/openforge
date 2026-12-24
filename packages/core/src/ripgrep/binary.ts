@@ -19,12 +19,6 @@ export namespace RipgrepBinary {
     readonly filepath: Effect.Effect<string, Error>
     /** The rg `filepath` finds without downloading one, if any. */
     readonly installed: Effect.Effect<string | undefined>
-    /**
-     * openforge: the pinned release's own build, bundled or downloaded and never the system's: the one to bring to
-     * another computer of this system, where a distribution's build may miss its libraries (Linux's is linked
-     * statically).
-     */
-    readonly pinned?: Effect.Effect<string, Error>
   }
 
   export class Service extends Context.Service<Service, Interface>()("@opencode/RipgrepBinary") {}
@@ -119,10 +113,11 @@ export namespace RipgrepBinary {
           catch: toError,
         })
 
-      const pinned = yield* Effect.cached(
+      const filepath = yield* Effect.cached(
         Effect.gen(function* () {
+          const found = yield* existing
+          if (found) return found
           if (bundled) return yield* installBundled(bundled)
-          if (yield* fs.isFile(target).pipe(Effect.orDie)) return target
 
           // ripgrep's glibc build can't run on musl, so musl arm64 machines, found by their loader, take the musl one.
           const musl =
@@ -152,11 +147,6 @@ export namespace RipgrepBinary {
           return target
         }),
       )
-      const filepath = yield* Effect.cached(
-        Effect.gen(function* () {
-          return (yield* existing) ?? (yield* pinned)
-        }),
-      )
 
       return Service.of({
         filepath,
@@ -168,7 +158,6 @@ export namespace RipgrepBinary {
           Effect.orElseSucceed(() => undefined),
           Effect.catchDefect(() => Effect.succeed(undefined)),
         ),
-        pinned,
       })
     }),
   )

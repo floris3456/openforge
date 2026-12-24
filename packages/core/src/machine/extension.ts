@@ -31,6 +31,8 @@ export const Call = Schema.Union([
    * started first when `start`, else "" when none runs.
    */
   Schema.Struct({ ...call, call: Schema.Literal("pty-daemon"), start: Schema.Boolean }),
+  /** The path of the search program the worker carries, "" when it carries none. */
+  Schema.Struct({ ...call, call: Schema.Literal("rg") }),
 ])
 export type Call = typeof Call.Type
 

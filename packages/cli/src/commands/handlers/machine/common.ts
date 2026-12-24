@@ -90,6 +90,15 @@ export function formatMachineList(machines: ReadonlyArray<MachineInfo>) {
     .join(EOL)
 }
 
+const time = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZoneName: "short",
+})
+
 export function formatMachineDetails(status: MachineStatus) {
   if (status.type === "online") {
     const connection = status.connection
@@ -101,6 +110,8 @@ export function formatMachineDetails(status: MachineStatus) {
       .filter((part) => part !== undefined)
       .join("  ")
   }
+  // openforge: why a machine reached by a command isn't up, as a call on it says.
+  if (status.type === "reconnecting") return `down since ${time.format(status.since)}: ${status.reason}`
   if (status.type !== "incompatible") return undefined
   const reason = status.reason
   if (reason.type === "protocol-error")

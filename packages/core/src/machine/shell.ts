@@ -139,6 +139,7 @@ const layer = Layer.effect(
 
           yield* commands.own(machine, id, {
             connected: found,
+            removed: () => fail(new Error(`${machine} was removed from this service while it ran`)),
             receive: (message) => {
               if (message.type === "started") return void Deferred.doneUnsafe(started, Exit.succeed(message.pid))
               if (message.type === "failed") {

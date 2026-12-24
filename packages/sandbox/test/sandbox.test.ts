@@ -473,3 +473,47 @@ function evaluate(program: Uint8Array, call: { arch: number; nr: number; domain:
   }
   throw new Error("the program fell off its end")
 }
+
+describe("the filter for signals", () => {
+  const ALLOW = Seccomp.Action.allow
+  const REFUSED = Seccomp.Action.errno | 1
+  /** What the kernel would do for one call: the five instructions the filters use. */
+  const answer = (program: Uint8Array, call: { nr: number; arch: number; args: [number, number] }) => {
+    const data = new DataView(new ArrayBuffer(64))
+    data.setInt32(Seccomp.Data.nr, call.nr, true)
+    data.setUint32(Seccomp.Data.arch, call.arch, true)
+    data.setBigInt64(Seccomp.Data.arg0, BigInt(call.args[0]), true)
+    data.setBigInt64(Seccomp.Data.arg1, BigInt(call.args[1]), true)
+    const code = new DataView(program.buffer)
+    let held = 0
+    for (let at = 0; ; at++) {
+      const k = code.getUint32(at * 8 + 4, true)
+      const op = code.getUint16(at * 8, true)
+      if (op === 0x06) return k
+      if (op === 0x20) held = data.getUint32(k, true)
+      else if (op === 0x15) at += code.getUint8(at * 8 + (held === k ? 2 : 3))
+      else throw new Error(`unknown instruction ${op}`)
+    }
+  }
+
+  test.each([
+    ["x64", 0xc000003e, 62],
+    ["x64", 0xc000003e, 0x40000000 | 62],
+    ["x64", 0x40000003, 37],
+    ["arm64", 0xc00000b7, 129],
+    ["arm64", 0x40000028, 37],
+  ])(
+    "%s, audit arch %i, kill() as %i: the spared numbers alone are refused, and signal 0 to nobody",
+    (arch, audit, nr) => {
+      const filter = Seccomp.signals([1, -1, 4242], arch)
+      const kill = (pid: number, signal = 15) => answer(filter, { nr, arch: audit, args: [pid, signal] })
+      for (const pid of [1, -1, 4242]) {
+        expect([pid, kill(pid), kill(pid, 9), kill(pid, 0)]).toEqual([pid, REFUSED, REFUSED, ALLOW])
+      }
+      for (const pid of [0, 2, 42, -4242, 4243, -1042]) expect([pid, kill(pid)]).toEqual([pid, ALLOW])
+      // Another call with the same arguments, and a call of another ABI with that number.
+      expect(answer(filter, { nr: nr + 1, arch: audit, args: [1, 15] })).toBe(ALLOW)
+      expect(answer(filter, { nr, arch: 0x1234, args: [1, 15] })).toBe(ALLOW)
+    },
+  )
+})

@@ -437,7 +437,14 @@ type Read = {
   /** The chat's latest number, and its instruction state, as of this read. */
   readonly seq: number
   readonly state: InstructionState.Row | undefined
-} & ({ readonly changed: Changed } | { readonly text: TextWindow })
+} & (
+  | {
+      readonly changed: Changed
+      /** For tests (`SessionKept.checks`): the whole history as of the same moment. */
+      readonly check?: TextWindow
+    }
+  | { readonly text: TextWindow }
+)
 
 /**
  * What a step reads of its chat at once: {@link readText}, or only the rows it asks for when the chat's number is still
@@ -449,11 +456,16 @@ const readStep = StoreUnit.define(
     db: DatabaseService,
     sessionID: SessionSchema.ID,
     boundary: Boundary,
-    asked: (Asked & { readonly through: number }) | undefined,
+    asked: (Asked & { readonly through: number; readonly check: boolean }) | undefined,
   ): Effect.Effect<Read, MessageDecodeError> =>
     Effect.gen(function* () {
       const at = yield* InstructionState.rowAt(db, sessionID)
-      if (asked?.through === at.seq) return { ...at, changed: yield* readChanged(db, sessionID, asked) }
+      if (asked?.through === at.seq)
+        return {
+          ...at,
+          changed: yield* readChanged(db, sessionID, asked),
+          ...(asked.check ? { check: yield* readText(db, sessionID, boundary) } : {}),
+        }
       return { ...at, text: yield* readText(db, sessionID, boundary) }
     }),
 )
@@ -478,12 +490,21 @@ const readTextOnce = Effect.fnUntraced(function* (
   const reading = SessionKept.reading<TextWindow>(db, sessionID, key)
   const since = reading?.since
   const asked = since && askedOf(since)
-  const first = yield* readStep(db, sessionID, plain, asked && { ...asked, through: since.through })
+  const first = yield* readStep(
+    db,
+    sessionID,
+    plain,
+    asked && {
+      ...asked,
+      through: since.through,
+      check: SessionKept.checks(),
+    },
+  )
   const changed =
     since && asked && "changed" in first && reading.holds() ? withChanged(since, asked.named, first.changed) : undefined
-  if (changed && SessionKept.checks()) {
+  if (changed && "check" in first) {
     SessionKept.checked.windows++
-    if (!isDeepStrictEqual(changed, yield* readText(db, sessionID, boundary))) {
+    if (!isDeepStrictEqual(changed, first.check)) {
       SessionKept.checked.differed.push(sessionID)
       return yield* Effect.die(new Error(`the history kept for ${sessionID} isn't the one the database holds`))
     }

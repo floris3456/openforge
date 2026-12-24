@@ -112,6 +112,33 @@ describe.skipIf(!linux).each(clients)("a registration that names its process's s
   })
 })
 
+describe.skipIf(!linux)("what can be told of a service that gives no answer", () => {
+  const look = async (started: (own: string) => string, pid: number) => {
+    await using fixture = await serviceFixture()
+    const own = started((await ServiceProcess.startOf(process.pid))!)
+    await writeFile(
+      fixture.registration,
+      JSON.stringify({ id: "mute", version: "test", url: await address(), pid, started: own }),
+    )
+    return run(EffectService.look({ file: fixture.registration }).pipe(Effect.provide(NodeFileSystem.layer)))
+  }
+  const ended = () => Bun.spawnSync(["true"]).pid
+
+  test("it is there while its process runs", async () => {
+    expect(await look((own) => own, process.pid)).toEqual({ type: "silent" })
+  })
+  test("there is none once its process has ended, or its PID is another's", async () => {
+    expect(await look((own) => own, ended())).toEqual({ type: "none" })
+    expect(await look((own) => `${own}0`, process.pid)).toEqual({ type: "none" })
+  })
+  test("one of another container or sandbox may well be there, though its PID is nobody's here", async () => {
+    expect(await look((own) => own.replace(/pid:\[\d+\]/, "pid:[1]"), ended())).toEqual({ type: "silent" })
+  })
+  test("after another boot that container is gone, and the service with it", async () => {
+    expect(await look((own) => anotherBoot(own).replace(/pid:\[\d+\]/, "pid:[1]"), ended())).toEqual({ type: "none" })
+  })
+})
+
 // As a container or a sandbox has, by bin/away's own arguments. Not every machine lets a user make one.
 const space = ["unshare", "--user", "--map-current-user", "--pid", "--fork", "--kill-child", "--mount-proc"]
 const spaces = linux && Bun.which("unshare") !== null && Bun.spawnSync([...space, "true"]).exitCode === 0

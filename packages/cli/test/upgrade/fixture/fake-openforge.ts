@@ -13,7 +13,8 @@
 //   FAKE_PRINT                what --version prints instead of the version
 // POST /fake/stall?at=<info|status|pause|handoff>&ms=<n> holds its main thread up for that long at the next such request,
 // so it answers nothing at all meanwhile, and records `stalls` as it begins,
-// and with `&late=<n>` reads that request only so long after what came meanwhile; POST /fake/hang makes it answer nothing any more.
+// and with `&late=<n>` reads that request only so long after what came meanwhile; POST /fake/hang makes it answer nothing any more,
+// and POST /fake/die ends it as a crash does, its registration left behind.
 // The service records `m-<version>` in the database's migration journal, as a release migrating it would, and appends
 // what happens to it to FAKE_LOG: `<version> started [paused]`, `paused`, `resumed`, `stopped`, `prompt <id>`.
 // Like the real releases, one before 0.0.2 has no pause, refuses `--paused` and answers 404 under
@@ -262,6 +263,7 @@ const server = Bun.serve({
       hangs = true
       return new Response("hanging")
     }
+    if (url.pathname === "/fake/die") process.kill(process.pid, "SIGKILL")
     if (url.pathname === "/fake/busy") {
       busy = true
       return new Response("busy")

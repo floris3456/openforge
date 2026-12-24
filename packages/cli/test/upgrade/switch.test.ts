@@ -492,10 +492,8 @@ describe("switch", () => {
   it.live("switches at once when the registered service's process is gone", () =>
     Effect.gen(function* () {
       const test = yield* installed("0.1.0", { version: "0.1.1" })
-      const { pid } = JSON.parse(yield* Effect.promise(() => fs.readFile(test.switching.service.file, "utf8"))) as {
-        pid: number
-      }
-      process.kill(pid, "SIGKILL")
+      // The request ends with the process that got it.
+      yield* Effect.promise(() => fake(test.url, "/fake/die").catch(() => undefined))
       const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
       expect(result).toEqual({ type: "switched", from: "0.1.0", to: "0.1.1" })
       const log = yield* Effect.promise(() => fs.readFile(test.switching.log, "utf8"))

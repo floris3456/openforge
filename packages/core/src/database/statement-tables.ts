@@ -20,8 +20,11 @@ export const writtenTable = (sql: string) => {
 /** A read's tables, and the parameters that confine every one of them to one chat's rows. */
 export interface Reads {
   readonly tables: ReadonlyArray<string>
-  /** For each table, the index of the parameter that names its chat; undefined when a table isn't confined to one. */
-  readonly owners: ReadonlyArray<number> | undefined
+  /**
+   * The chat all its rows belong to, or the indexes of the parameters that name it; undefined when a table isn't confined
+   * to one.
+   */
+  readonly owners: ReadonlyArray<number> | string | undefined
 }
 
 const OWNER = /"([a-z0-9_]+)"\."(id|session_id|aggregate_id)" = (?:\?|"session_v2"\."id")/gi

@@ -5,6 +5,7 @@ import { Effect, type Scope } from "effect"
 import type { Event } from "@opencode/schema/event"
 import type { SessionEvent } from "@opencode/schema/session-event"
 import type { Database } from "../database/database.js"
+import { StepReads } from "../database/step-reads.js"
 import { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 
@@ -291,8 +292,14 @@ const begin = (state: Registry) =>
     state.writing++
     state.writes++
     state.entries.clear()
+    // Also what a turn read ahead: the keeper writes on a connection of its own.
+    StepReads.unseen()
   })
-const finish = (state: Registry) => Effect.sync(() => state.writing--)
+const finish = (state: Registry) =>
+  Effect.sync(() => {
+    state.writing--
+    StepReads.unseen()
+  })
 
 /** Held for as long as a write without an event may run: nothing kept is used, and nothing is kept. */
 export const holdUnrecorded = (db: DatabaseService): Effect.Effect<void, never, Scope.Scope> =>

@@ -433,6 +433,9 @@ const withChanged = (
 const charsOf = (rows: ReadonlyArray<TextRow>) =>
   rows.reduce((sum, row) => sum + row.data.length + row.parts.reduce((chars, part) => chars + part.length, 0), 0)
 
+/** The tables a history and its instruction state are read from. */
+const HISTORY_TABLES = ["session_message", "session_part", "event_sequence", "event", "instruction_state"]
+
 type Read = {
   /** The chat's latest number, and its instruction state, as of this read. */
   readonly seq: number
@@ -468,6 +471,15 @@ const readStep = StoreUnit.define(
         }
       return { ...at, text: yield* readText(db, sessionID, boundary) }
     }),
+  (sessionID) => ({ tables: HISTORY_TABLES, sessionID }),
+)
+
+/** The history as text with the chat's instruction state, for a reader outside a step. */
+const readWhole = StoreUnit.define(
+  "session.history.whole",
+  (db: DatabaseService, sessionID: SessionSchema.ID, boundary: Boundary) =>
+    Effect.all({ text: readText(db, sessionID, boundary), state: InstructionState.row(db, sessionID) }),
+  (sessionID) => ({ tables: HISTORY_TABLES, sessionID }),
 )
 
 /** {@link readText} with the chat's instruction state; a chat at work reads only what changed since its last step. */
@@ -645,7 +657,11 @@ export const load = Effect.fn("SessionHistory.load")(function* (
   sessionID: SessionSchema.ID,
   boundary: Boundary,
 ) {
-  const window = yield* readWindow(db, sessionID, boundary)
+  // Another model's boundary holds more than the thread can take; the plain ones go whole.
+  const window =
+    typeof boundary === "string"
+      ? yield* readWhole(db, sessionID, boundary).pipe(Effect.flatMap(({ text, state }) => fillWindow(db, text, state)))
+      : yield* readWindow(db, sessionID, boundary)
   return (yield* decodeWindow(window, boundary)).map((entry) => entry.message)
 })
 

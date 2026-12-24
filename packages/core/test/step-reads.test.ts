@@ -139,7 +139,7 @@ it.live(
     withStore((s) =>
       Effect.gen(function* () {
         const request = StepReads.request("test", ["c1"], Effect.all([s.chat, s.credential, s.chat]))
-        const count = (work: typeof request) =>
+        const count = <A, E>(work: Effect.Effect<A, E>) =>
           Effect.suspend(() => {
             const before = s.sent.count
             return Effect.map(work, (rows) => ({ rows, sent: s.sent.count - before }))

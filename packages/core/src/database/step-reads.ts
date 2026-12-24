@@ -23,11 +23,18 @@ export interface Entry {
   readonly tables: ReadonlyArray<string>
   /** The chats all its rows belong to; undefined when they may be any's. */
   readonly owners: ReadonlyArray<string> | undefined
-  /** The client's write count when the read was sent. */
+  /** The client's write count when the read was sent, and how often the store was written past it (`unseen`). */
   readonly sent: number
+  readonly epoch: number
   /** The event it was read ahead with. */
   readonly ahead?: Asked
 }
+
+const written = { unseen: 0 }
+export const epoch = () => written.unseen
+
+/** Says that a connection the client doesn't see, such as the media keeper's, writes: nothing read before is reused. */
+export const unseen = () => void written.unseen++
 
 /** What a turn asked for after one of its events: its reads by key. */
 export interface Asked {
@@ -74,16 +81,41 @@ export const during = <A, E, R>(sessionID: string, effect: Effect.Effect<A, E, R
     return Effect.provideService(effect, Service, turn)
   })
 
-/** Forgets a turn that ended, once what it asked for is learned. */
+/**
+ * Runs `effect`, which reacts to one of the chat's events, with what was read ahead with it, when a turn of the chat
+ * runs; else as it is.
+ */
+export const beside = <A, E, R>(sessionID: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => {
+    const turn = turns.get(sessionID)
+    return turn ? Effect.provideService(effect, Service, turn) : effect
+  })
+
+const close = (sessionID: string, turn: Interface) => {
+  if (turns.get(sessionID) === turn) turns.delete(sessionID)
+  if (!turn.turn || turn.turn.over) return
+  for (const asked of turn.turn.places.values()) turn.turn.learn?.(asked)
+  turn.turn.over = true
+  turn.turn.places.clear()
+  turn.entries.clear()
+}
+
+/**
+ * Forgets a turn that ended, once what it asked for is learned: at the event loop's next turn, since what reacts to its
+ * last event still reads (`beside`).
+ */
 export const ended = (sessionID: string) =>
   Effect.sync(() => {
-    const found = turns.get(sessionID)
-    if (!found?.turn) return
-    turns.delete(sessionID)
-    for (const asked of found.turn.places.values()) found.turn.learn?.(asked)
-    found.turn.over = true
-    found.turn.places.clear()
-    found.entries.clear()
+    const turn = turns.get(sessionID)
+    if (turn) setTimeout(close, 0, sessionID, turn)
+  })
+
+/** Runs `effect` as the start of a chat's turn: nothing of the one before is left. */
+export const starting = <A, E, R>(sessionID: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => {
+    const before = turns.get(sessionID)
+    if (before) close(sessionID, before)
+    return during(sessionID, effect)
   })
 
 /**

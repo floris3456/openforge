@@ -1044,7 +1044,7 @@ export const layer = Layer.effectDiscard(
           (event.data.cost === undefined || event.data.tokens === undefined)
         )
           return Effect.void
-        return publishSessionUsage(db, bus, event.data.sessionID)
+        return StepReads.beside(event.data.sessionID, publishSessionUsage(db, bus, event.data.sessionID))
       }),
       Effect.forkScoped({ startImmediately: true }),
     )

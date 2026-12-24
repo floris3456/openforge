@@ -339,7 +339,7 @@ export const layer = Layer.effect(
           return true
         }).pipe(
           (effect) => logLifecycle(sessionID, effect),
-          (start) => StepReads.ended(sessionID).pipe(Effect.andThen(StepReads.during(sessionID, start))),
+          (start) => StepReads.starting(sessionID, start),
         ),
       drain: (sessionID, force, continued) =>
         Effect.gen(function* () {

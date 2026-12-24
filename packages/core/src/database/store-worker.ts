@@ -4,6 +4,7 @@ import { constants, Database, SQLiteError } from "bun:sqlite"
 import "./sqlite.bun.js"
 import { type Written, writtenBy } from "./statement-tables.js"
 import type { ReadAhead } from "./read-ahead.js"
+import { StoreUnit } from "./store-unit.js"
 import type { Events } from "./store-events.js"
 import {
   type Answer,
@@ -51,6 +52,12 @@ if (port) {
     }
     const readAhead = ([sql, params, flags]: ReadAhead.Read) => {
       try {
+        const unit = StoreUnit.fromRead(sql, params)
+        // One that needs what isn't loaded, or that failed, is asked for again by itself.
+        if (unit) {
+          const rows = events.loaded?.unit(unit)[0]
+          return rows?.length ? rows : null
+        }
         return execute(db, sql, params, flags)
       } catch {
         return null

@@ -11,6 +11,35 @@ const bound = (messages: Parameters<typeof boundStateless>[0]) =>
 const capabilities = (input: string[]) => ({ tools: true, input, output: ["text"] })
 
 describe("SessionModelRequest.unsupportedParts", () => {
+  test("an estimate's passes go by a picture's type and length and never read it", () => {
+    // Neither a pattern nor a comparison can read this one: it has a length and nothing else.
+    const uri = { length: 240_000 } as unknown as string
+    const messages = [
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            id: "call_1",
+            name: "read",
+            result: { type: "content", value: [{ type: "file", uri, mime: "image/png", name: "logo.png" }] },
+          },
+        ],
+      },
+    ] as unknown as Parameters<typeof boundStateless>[0]
+    const supported = unsupportedParts(messages, capabilities(["text", "image"]), "test", "chat-completions", {
+      content: false,
+    })
+    expect(bound(boundMedia(supported))).toBe(messages)
+    expect(() => unsupportedParts(messages, capabilities(["text", "image"]))).toThrow()
+    // What the types alone decide stays decided.
+    expect(
+      JSON.stringify(
+        unsupportedParts(messages, capabilities(["text"]), "test", "chat-completions", { content: false }),
+      ),
+    ).toContain("this model does not support image input")
+  })
+
   test("replaces unsupported user media with a visible error", () => {
     const messages = unsupportedParts(
       [

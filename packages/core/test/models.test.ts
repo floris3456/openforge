@@ -2086,6 +2086,8 @@ describe("ModelsDev Service", () => {
               },
               experimental: { modes: { pro: { body: { mode: "pro" } }, fast: { body: { service_tier: "priority" } } } },
             }),
+            // A model of its own under the ID that the mode of the one above has too.
+            "acme-tiers-pro": sourceModel("acme-tiers-pro"),
           },
         },
       })
@@ -2095,9 +2097,10 @@ describe("ModelsDev Service", () => {
       )
       expect(acme?.speeds).toEqual(JSON.parse(JSON.stringify(snapshots[0]?.speeds)))
       const plain = new Set(acme?.models)
-      const own = acme?.speeds?.filter((model) => !plain.has(model)).map((model) => String(model.id))
-      expect(own).toEqual(["acme-tiers-fast"])
-      expect(acme?.speeds?.map((model) => String(model.id))).toContain("acme-tiers-pro")
+      const ids = (own: boolean) =>
+        acme?.speeds?.filter((model) => plain.has(model) === own).map((model) => String(model.id))
+      expect(ids(true)).toEqual(["acme-1", "acme-tiers"])
+      expect(new Set(ids(false))).toEqual(new Set(["acme-tiers-fast", "acme-tiers-pro"]))
     }),
   )
 

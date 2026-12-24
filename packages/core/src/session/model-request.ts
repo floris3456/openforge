@@ -409,16 +409,17 @@ const removedNote = (media: { mime: string; name: string | undefined }) => {
   return `[This ${label} was removed to reduce the request size and is no longer available. Do not make claims about its contents from memory. If needed, read ${media.name ?? "the file"} again or ask the user to attach it again.]`
 }
 
-const forEachMedia = (messages: LLMRequest["messages"], visit: (mime: string, size: number) => void) => {
+// openforge: a size is asked for only where it counts, as finding it goes into the picture itself.
+const forEachMedia = (messages: LLMRequest["messages"], visit: (mime: string, size: () => number) => void) => {
   for (const message of messages) {
     for (const part of message.content) {
       if (part.type === "media") {
-        visit(part.media.mediaType, mediaBytes(part.media))
+        visit(part.media.mediaType, () => mediaBytes(part.media))
         continue
       }
       if (part.type !== "tool-result" || part.result.type !== "content") continue
       for (const item of part.result.value) {
-        if (item.type === "file") visit(item.mime, item.uri.startsWith("data:") ? item.uri.length : 0)
+        if (item.type === "file") visit(item.mime, () => (item.uri.startsWith("data:") ? item.uri.length : 0))
       }
     }
   }
@@ -432,7 +433,7 @@ export const measureMedia = (messages: LLMRequest["messages"]) => {
     const kind = mediaKind(mime)
     if (kind === undefined) return
     counts[kind]++
-    bytes += size
+    bytes += size()
   })
   return { counts, bytes }
 }
@@ -488,7 +489,7 @@ const bound = (
 ) => {
   const sizes: Array<number> = []
   forEachMedia(messages, (mime, size) => {
-    if (matches(mime)) sizes.push(size)
+    if (matches(mime)) sizes.push(size())
   })
   if (sizes.length === 0) return messages
   // Replay the media in order, dropping the oldest down to the target whenever the kept payload passes the trigger.

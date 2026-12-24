@@ -1044,11 +1044,13 @@ const applyDateCosts = (snapshots: readonly Snapshot[], overrides: readonly Date
 /**
  * openforge: `speeds` lists what `models` does, and each speed beside it. Read back from JSON, every model it repeats is
  * an object of its own, a few megabytes for as long as the service runs; so the one from `models` stands in for it.
+ * An ID two models have there says nothing about which one this is.
  */
 export const shared = (snapshots: readonly Snapshot[]): readonly Snapshot[] =>
   snapshots.map((snapshot) => {
     if (!snapshot.speeds) return snapshot
-    const models = new Map(snapshot.models.map((model) => [model.id, model]))
+    const models = new Map<Model.ID, Model.Info | undefined>()
+    for (const model of snapshot.models) models.set(model.id, models.has(model.id) ? undefined : model)
     return {
       ...snapshot,
       speeds: snapshot.speeds.map((model) => (model.experimental?.speed ? model : (models.get(model.id) ?? model))),

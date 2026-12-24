@@ -39,7 +39,7 @@ export type Timeouts = {
   readonly answer: number
   /** How long it gets to place the command once it has started it. */
   readonly placed: number
-  /** How long a service that went is waited for while it has a command's job. */
+  /** How long a service that went is waited for while it has a command's job: until it has given the job back. */
   readonly back: number
 }
 
@@ -104,8 +104,8 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
       job?: number
       phase: "asking" | "waiting" | "placing" | "running" | "done"
       since: number
-      /** The service went and is waited for until then. */
-      away?: number
+      /** The service went and is waited for: ends the wait, also while it takes the connection and stays silent. */
+      away?: ReturnType<typeof setTimeout>
       /** The command's end, not told yet. */
       end?: object
     } = { phase: "asking", since: Date.now() }
@@ -119,6 +119,7 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
     // Run as without a service: the connection goes, so a job it starts later ends as its client's gone.
     const without = (why: string) => {
       clearTimeout(timer)
+      clearTimeout(state.away)
       if (state.phase === "done") return
       state.phase = "done"
       socket.destroy()
@@ -128,6 +129,7 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
     const send = (value: object) => void (socket.destroyed || socket.write(JSON.stringify(value) + "\n"))
     const dial = (hello: object) => {
       const next = net.createConnection({ path: ask.socket })
+      if (state.end) next.unref()
       let pending = ""
       let failure = "closed the connection"
       next.setEncoding("utf8")
@@ -149,13 +151,14 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
       if (state.phase === "done") return
       if (state.job === undefined) return without(why)
       clearTimeout(timer)
-      state.away ??= Date.now() + timeouts.back
-      if (Date.now() >= state.away) return gone("did not come back")
-      timer = setTimeout(() => void (socket = dial({ op: "resume", job: state.job })), RETRY)
+      state.away ??= setTimeout(() => gone("did not come back"), timeouts.back).unref()
+      timer = setTimeout(() => void (socket = dial({ op: "resume", job: state.job })), RETRY).unref()
     }
     // It is back without the job, or not back at all: a command that runs goes on as it is.
     const gone = (why: string) => {
       if (state.phase !== "running") return without(why)
+      clearTimeout(timer)
+      clearTimeout(state.away)
       state.phase = "done"
       socket.destroy()
     }
@@ -196,6 +199,7 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
       if (state.away !== undefined && answer.op === "error") return gone(`answered an error: ${answer.why}`)
       if (answer.op === "error") return without(`answered an error: ${answer.why}`)
       if (answer.op === "resumed") {
+        clearTimeout(state.away)
         state.away = undefined
         if (state.end) return finish(state.end)
         if (state.phase === "placing") place()
@@ -249,6 +253,7 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
         opened.done = true
         if (job === undefined || (state.phase !== "running" && state.phase !== "placing")) {
           clearTimeout(timer)
+          clearTimeout(state.away)
           state.phase = "done"
           return void socket.destroy()
         }
@@ -261,9 +266,10 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
           clearTimeout(timer)
           return finish(end)
         }
-        // Told once the service is back; until then the look for it goes on.
+        // Told once the service is back; until then the look for it goes on, though it keeps no process alive.
         state.phase = "running"
         state.end = end
+        socket.unref()
       },
     }
   }

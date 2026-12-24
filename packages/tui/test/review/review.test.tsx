@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test"
+import { crc32, deflateSync } from "node:zlib"
 import type { PacerReview } from "@opencode/client"
 import { useToast, type ToastContext } from "../../src/ui/toast"
 import { openReview } from "../../src/review/open"
@@ -68,6 +69,31 @@ function review(extra: Partial<PacerReview> = {}): PacerReview {
 }
 
 const PNG = await new Bun.Image(diffImageFixture).resize(1200, 800, { filter: "nearest" }).png().bytes()
+
+/** A PNG that says its size and is whole as a file, with pixels for half its rows only. */
+function shortPicture(width: number, height: number) {
+  const chunk = (name: string, data: Uint8Array) => {
+    const body = Buffer.concat([Buffer.from(name), data])
+    const size = Buffer.alloc(4)
+    size.writeUInt32BE(data.length)
+    const sum = Buffer.alloc(4)
+    sum.writeUInt32BE(crc32(body))
+    return Buffer.concat([size, body, sum])
+  }
+  const head = Buffer.alloc(13)
+  head.writeUInt32BE(width, 0)
+  head.writeUInt32BE(height, 4)
+  // 8 bits a colour, RGB.
+  head.set([8, 2], 8)
+  return new Uint8Array(
+    Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      chunk("IHDR", head),
+      chunk("IDAT", deflateSync(Buffer.alloc((width * 3 + 1) * (height >> 1)))),
+      chunk("IEND", Buffer.alloc(0)),
+    ]),
+  )
+}
 
 async function screen(
   input: { width?: number; height?: number; offered?: boolean; tmux?: boolean; images?: boolean } = {},
@@ -500,6 +526,27 @@ describe("the review screen", () => {
     expect(toast()?.message ?? "").not.toContain("Not saved")
   })
 
+  // Workspace task d930g1095e70: one whose pixels were short closed the whole program.
+  test("a picture whose file is damaged says so in its place, and its item is answered like any other", async () => {
+    // The first is found when it is decoded, the second, sound but for its pixels, only when they are drawn.
+    for (const bytes of [PNG.slice(0, PNG.length >> 1), shortPicture(1200, 800)])
+      for (const tmux of [true, false]) {
+        const { setup, fake } = await screen({ tmux })
+        await using _ = setup
+        fake.review.files["a".repeat(64)] = bytes as Uint8Array<ArrayBuffer>
+        openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+        // In the panel, and in few columns on its small copy in the strip.
+        const frame = await setup.frame(
+          (frame) => frame.includes("This picture can't be shown: its file is damaged.") && /│ ?Damaged ?│/.test(frame),
+        )
+        expect(frame).toContain("Compared with · before.png")
+        setup.app.mockInput.pressKey("d")
+        await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+        await until(() => writes(fake).length === 1, 5_000)
+        expect(writes(fake)).toEqual([["PUT", `${TASK}/items/1`, { verdict: "deny" }]])
+      }
+  })
+
   test("80 × 24 still shows every control, one pane at a time; smaller asks for a larger window", async () => {
     const small = await screen({ width: 80, height: 24 })
     {
@@ -925,6 +972,7 @@ describe("whatever is in hand, an answer and a move do what they say", () => {
     setup.app.mockInput.pressKey("c")
     await typing(setup)
     await setup.app.mockInput.typeText("kept")
+    await setup.frame((frame) => frame.includes("│kept"))
     await press(setup, " Esc  leave the field")
     await setup.frame((frame) => frame.includes("Click  outline"))
     await until(() => noteWrites(fake).length === 1, 5_000)

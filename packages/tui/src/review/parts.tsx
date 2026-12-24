@@ -3,7 +3,7 @@ import { TextAttributes, type Clock, type RGBA, type TextareaRenderable } from "
 import { createMemo, For, Index, Match, Show, Switch } from "solid-js"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
-import { linesFrom, type Bar } from "./layout"
+import type { Bar } from "./layout"
 import { viewOf } from "./marks"
 import { MarkedPicture } from "./picture"
 import { wrap } from "./words"
@@ -276,11 +276,18 @@ export function StripLine(props: {
   )
 }
 
-/** The round's items as small pictures, in the lines the layout gives them, from the left edge on. */
+/**
+ * The round's items as small pictures, in one row of places of one size, each picture fitted into its place. As the row
+ * moves on, a picture keeps its pixels in the terminal and only its cells go elsewhere; with `ahead`, those as many places
+ * before and after the row are there too, unseen, so that none comes in empty.
+ */
 export function Strip(props: {
-  readonly bar: Bar
+  readonly row: Bar["row"]
+  /** The first item in view, and the one on show. */
+  readonly first: number
   readonly index: number
   readonly tiles: readonly Tile[]
+  readonly ahead: boolean
   readonly clock: Clock
   readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
   readonly sign: (verdict: PacerReviewAnswer | null | undefined) => string
@@ -288,65 +295,66 @@ export function Strip(props: {
 }) {
   const theme = useTheme().surface("dialog")
   const terminal = useImageTerminal()
-  const inner = (at: number) => ({ columns: props.bar.tiles.widths[at]! - 2, rows: props.bar.tiles.height - 2 })
-  const lines = createMemo(() => {
-    const from = linesFrom(props.bar.tiles, props.index)
-    return props.bar.tiles.lines.slice(from, from + props.bar.tiles.shown)
+  const inner = () => ({ columns: props.row.width - 2, rows: props.row.height - 2 })
+  const room = () => ({
+    width: inner().columns * terminal.cell().width,
+    height: inner().rows * terminal.cell().height,
+  })
+  const numbers = createMemo(() => {
+    const beside = props.ahead ? props.row.places : 0
+    return props.tiles
+      .slice(Math.max(0, props.first - beside), props.first + props.row.places + beside)
+      .map((tile) => tile.item.n)
   })
   return (
-    <box position="absolute" left={0} top={1} width={props.bar.tiles.width}>
-      <Index each={lines()}>
-        {(line) => (
-          <box flexDirection="row" height={props.bar.tiles.height} gap={1} flexShrink={0}>
-            <Index each={line().flatMap((at) => props.tiles[at] ?? [])}>
-              {(tile) => (
-                <box
-                  width={inner(tile().at).columns + 2}
-                  height={props.bar.tiles.height}
-                  flexShrink={0}
-                  border
-                  borderColor={tile().at === props.index ? theme.text.base : theme.border.base}
-                  titleColor={tile().at === props.index ? theme.text.base : theme.text.muted}
-                  title={`${tile().item.n}${props.sign(tile().verdict)}${tile().notes ? ` ✎${tile().notes}` : ""}`}
-                  titleAlignment="left"
-                  onMouseUp={() => props.onItem(tile().at)}
-                >
-                  <Show
-                    when={tile().item.kind === "picture" && tile().thumb instanceof Uint8Array && tile().item.file?.width}
-                    fallback={
-                      <text fg={theme.text.muted} wrapMode="none" selectable={false}>
-                        {tile().item.kind === "decision" ? "?" : tile().item.kind === "text" ? "¶" : "…"}
-                        {"\n"}
-                        {wrap(tile().item.name, inner(tile().at).columns)
-                          .slice(0, inner(tile().at).rows - 1)
-                          .join("\n")}
-                      </text>
-                    }
-                  >
-                    <MarkedPicture
-                      bytes={tile().thumb as Uint8Array}
-                      picture={{ width: tile().item.file!.width!, height: tile().item.file!.height! }}
-                      columns={inner(tile().at).columns}
-                      rows={inner(tile().at).rows}
-                      view={viewOf(
-                        { width: tile().item.file!.width!, height: tile().item.file!.height! },
-                        {
-                          width: inner(tile().at).columns * terminal.cell().width,
-                          height: inner(tile().at).rows * terminal.cell().height,
-                        },
-                        1,
-                        { x: 0.5, y: 0.5 },
-                      )}
-                      strokes={NONE}
-                      clock={props.clock}
-                    />
-                  </Show>
-                </box>
-              )}
-            </Index>
-          </box>
-        )}
-      </Index>
+    <box position="absolute" left={0} top={1} width={props.row.columns} height={props.row.height}>
+      <For each={numbers()}>
+        {(n) => {
+          const tile = createMemo((was: Tile | undefined) => props.tiles.find((one) => one.item.n === n) ?? was)
+          const file = () => tile()!.item.file
+          const place = () => tile()!.at - props.first
+          const size = () => ({ width: file()?.width ?? 1, height: file()?.height ?? 1 })
+          return (
+            <box
+              position="absolute"
+              left={place() * (props.row.width + 1)}
+              top={0}
+              visible={place() >= 0 && place() < props.row.places}
+              width={props.row.width}
+              height={props.row.height}
+              border
+              borderColor={tile()!.at === props.index ? theme.text.base : theme.border.base}
+              titleColor={tile()!.at === props.index ? theme.text.base : theme.text.muted}
+              title={`${n}${props.sign(tile()!.verdict)}${tile()!.notes ? ` ✎${tile()!.notes}` : ""}`}
+              titleAlignment="left"
+              onMouseUp={() => props.onItem(tile()!.at)}
+            >
+              <Show
+                when={tile()!.item.kind === "picture" && tile()!.thumb instanceof Uint8Array && file()?.width}
+                fallback={
+                  <text fg={theme.text.muted} wrapMode="none" selectable={false}>
+                    {tile()!.item.kind === "decision" ? "?" : tile()!.item.kind === "text" ? "¶" : "…"}
+                    {"\n"}
+                    {wrap(tile()!.item.name, inner().columns)
+                      .slice(0, inner().rows - 1)
+                      .join("\n")}
+                  </text>
+                }
+              >
+                <MarkedPicture
+                  bytes={tile()!.thumb as Uint8Array}
+                  picture={size()}
+                  columns={inner().columns}
+                  rows={inner().rows}
+                  view={viewOf(size(), room(), 1, { x: 0.5, y: 0.5 })}
+                  strokes={NONE}
+                  clock={props.clock}
+                />
+              </Show>
+            </box>
+          )
+        }}
+      </For>
     </box>
   )
 }

@@ -44,6 +44,18 @@ export async function claim(file: string, info: Info, timeout: number): Promise<
 }
 
 /**
+ * Whether the registered process still runs, for a service that gives no answer. One in another container or sandbox
+ * counts as running: its PID says nothing here.
+ */
+export async function lives(file: string, info: Info) {
+  if (info.started !== undefined && (await elsewhere(info.started))) return true
+  if (!runs(info.pid)) return false
+  const started = await startOf(info.pid)
+  if (info.started !== undefined) return info.started === started
+  return (await startedBefore(file, started)) !== false
+}
+
+/**
  * Whether the registered PID counts in another space than this process's: here it is nobody's, or a stranger's, while
  * the service may well run. After another boot its space is gone, and the service with it.
  */

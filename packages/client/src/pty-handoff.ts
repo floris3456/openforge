@@ -15,7 +15,7 @@ type Sidecar = {
  * Publish the ticket before stopping its owner so every replacement contender can adopt it.
  * Never throws: terminals are best-effort, so any failure replaces the service without a handoff.
  */
-export async function prepare(file: string, info: Info, timeout: number) {
+export async function prepare(file: string, info: Info, timeout: number, shutdownTimeout = timeout) {
   const existing = await read(file)
   if (existing !== undefined && existing.expiresAt > Date.now() && same(existing.source, info)) return
   const { OpenCode } = await import("./promise/index.js")
@@ -36,8 +36,11 @@ export async function prepare(file: string, info: Info, timeout: number) {
       // Another caller may already have prepared and stopped this server.
       const concurrent = await read(file)
       if (concurrent !== undefined && concurrent.expiresAt > Date.now() && same(concurrent.source, info)) return
-      console.warn("Background service cannot hand off persistent terminals; shutting them down before replacement", cause)
-      await client.experimental.persistentPty.shutdown({ signal: AbortSignal.timeout(timeout) }).catch(() => {})
+      console.warn(
+        "Background service cannot hand off persistent terminals; shutting them down before replacement",
+        cause,
+      )
+      await client.experimental.persistentPty.shutdown({ signal: AbortSignal.timeout(shutdownTimeout) }).catch(() => {})
       return null
     })
   if (handoff === undefined) return

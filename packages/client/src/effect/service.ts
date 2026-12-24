@@ -46,6 +46,23 @@ export const discover = Effect.fn("service.discover")(function* (options: Discov
   return found.endpoint
 })
 
+/**
+ * What can be told of the registered service: `none` without one, or once its process has ended; `silent` while that runs
+ * but gives no answer, its main thread held up or the service not ready yet. `discover` doesn't tell these two apart, so
+ * it is no way to know that nothing runs.
+ */
+export const look = Effect.fn("service.look")(function* (options: DiscoverOptions = {}) {
+  const found = yield* registered(options.file)
+  if (found.info === undefined) return { type: "none" as const }
+  if (found.service === undefined || found.service.state === "waiting")
+    return (yield* Effect.promise(() => ServiceProcess.lives(options.file ?? fallback(), found.info)))
+      ? { type: "silent" as const }
+      : { type: "none" as const }
+  if (found.service.state !== "ready" || !found.service.compatible) return { type: "none" as const }
+  if (!matchesVersion(found.service.version, options)) return { type: "none" as const }
+  return { type: "found" as const, endpoint: found.service.endpoint }
+})
+
 /** Wait until `discover` finds a service, without starting one: for a caller that knows another process starts it. */
 export const discovered = Effect.fn("service.discovered")(function* (options: DiscoverOptions = {}) {
   const timing = ensureTiming(options)
@@ -189,21 +206,22 @@ export const launch = Effect.fn("service.launch")(function* (options: {
 /** Stop the registered local service. */
 export const stop = Effect.fn("service.stop")(function* (options: StopOptions = {}) {
   const info = yield* read(options.file)
-  if (info !== undefined) yield* claim(options.file ?? fallback(), info, ensureTiming(options))
+  const timing = ensureTiming(options)
+  if (info !== undefined) yield* claim(options.file ?? fallback(), info, timing)
   const replacing = options.pty === "handoff" && info !== undefined
   const environment = Effect.promise(async () =>
     replacing
-      ? ServiceEnvironment.keep(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
+      ? ServiceEnvironment.keep(options.file ?? fallback(), info, timing.handoffTimeout)
       : ServiceEnvironment.forget(options.file ?? fallback()),
   )
   // Terminal handoff is best-effort; it must never keep the old service running.
   const terminals = Effect.tryPromise(() =>
     replacing
-      ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
+      ? PtyHandoff.prepare(options.file ?? fallback(), info, timing.handoffTimeout, defaultEnsureTiming.requestTimeout)
       : PtyHandoff.clear(options.file ?? fallback()),
   ).pipe(Effect.catch((cause) => Effect.logWarning("Failed to prepare persistent terminals for replacement", cause)))
   yield* Effect.all([terminals, environment], { concurrency: 2 })
-  if (info !== undefined) yield* terminate(info, options, ensureTiming(options), options.reason ?? "asked to stop")
+  if (info !== undefined) yield* terminate(info, options, timing, options.reason ?? "asked to stop")
 })
 
 /**
@@ -309,4 +327,16 @@ const terminate = Effect.fnUntraced(function* (
 })
 
 /** Effect-based local service lifecycle operations. */
-export const Service = { discover, discovered, incumbent, ensure, launch, stop, handoff, headers, Info, withChanges }
+export const Service = {
+  discover,
+  look,
+  discovered,
+  incumbent,
+  ensure,
+  launch,
+  stop,
+  handoff,
+  headers,
+  Info,
+  withChanges,
+}

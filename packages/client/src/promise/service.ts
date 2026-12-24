@@ -138,20 +138,20 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
 /** Stop the registered local service. */
 export async function stop(options: StopOptions = {}) {
   const info = await read(options.file)
-  if (info !== undefined)
-    await ServiceProcess.claim(options.file ?? fallback(), info, ensureTiming(options).requestTimeout)
+  const timing = ensureTiming(options)
+  if (info !== undefined) await ServiceProcess.claim(options.file ?? fallback(), info, timing.requestTimeout)
   const replacing = options.pty === "handoff" && info !== undefined
   const environment = replacing
-    ? ServiceEnvironment.keep(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
+    ? ServiceEnvironment.keep(options.file ?? fallback(), info, timing.handoffTimeout)
     : ServiceEnvironment.forget(options.file ?? fallback())
   // Terminal handoff is best-effort; it must never keep the old service running.
   await (
     replacing
-      ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
+      ? PtyHandoff.prepare(options.file ?? fallback(), info, timing.handoffTimeout, defaultEnsureTiming.requestTimeout)
       : PtyHandoff.clear(options.file ?? fallback())
   ).catch((cause: unknown) => console.warn("Failed to prepare persistent terminals for replacement", cause))
   await environment
-  if (info !== undefined) await terminate(info, options, ensureTiming(options), options.reason ?? "asked to stop")
+  if (info !== undefined) await terminate(info, options, timing, options.reason ?? "asked to stop")
 }
 
 async function read(file?: string) {

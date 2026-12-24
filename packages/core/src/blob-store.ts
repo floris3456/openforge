@@ -8,7 +8,7 @@ import { BlobStore } from "@opencode/schema/blob-store"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
-import { Context, Duration, Effect, Layer, Schedule, Schema, Stream } from "effect"
+import { Context, Duration, Effect, Layer, Queue, Schema, Stream } from "effect"
 import { Database } from "./database/database.js"
 import type { SessionSchema } from "./session/schema.js"
 import { BlobV2Table } from "./blob-store/sql.js"
@@ -367,9 +367,12 @@ const layer = Layer.effect(
     // committing a row with those bytes can't race it. Only hashes released here are touched, never the whole folder,
     // since other databases in the same data folder may use files this one doesn't know.
     const released = new Set<Hash>()
+    // openforge: a pass runs only once something was released, so that an idle service doesn't wake for it.
+    const due = yield* Queue.sliding<void>(1)
     const release = (hashes: Iterable<Hash>) =>
       Effect.sync(() => {
         for (const hash of hashes) released.add(hash)
+        if (released.size > 0) Queue.offerUnsafe(due, undefined)
       })
     const reclaim = Effect.gen(function* () {
       const hashes = [...released]
@@ -394,7 +397,14 @@ const layer = Layer.effect(
         { discard: true },
       )
     })
-    yield* reclaim.pipe(Effect.repeat(Schedule.spaced(RECLAIM_INTERVAL)), Effect.forkScoped)
+    yield* Queue.take(due).pipe(
+      Effect.andThen(Effect.sleep(RECLAIM_INTERVAL)),
+      Effect.andThen(reclaim),
+      // What a pass had to leave is due again.
+      Effect.andThen(release([])),
+      Effect.forever,
+      Effect.forkScoped,
+    )
     yield* Effect.addFinalizer(() => reclaim)
 
     const write = <E>(stream: Stream.Stream<Uint8Array, E>, options: WriteOptions = {}) =>

@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { beforeEach, describe, expect } from "bun:test"
 import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -8,6 +8,7 @@ import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
+import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
@@ -62,10 +63,20 @@ const openQuestions = Layer.mock(SessionOpenQuestions.Service, {
   arrived: () => Effect.never,
   withdraw: () => Effect.void,
 })
+/** What the check says of a question instead of letting it out, and the questions it was asked about. */
+let given: string | undefined
+const checked: unknown[] = []
+const questionCheck = Layer.mock(MemoryQuestionCheck.Service, {
+  check: (_sessionID, questions) =>
+    Effect.sync(() => {
+      checked.push(questions)
+      return given
+    }),
+})
 const questionToolNode = makeLocationNode({
   name: "test/question-tool-plugin",
   layer: Layer.effectDiscard(registerToolPlugin(QuestionTool.Plugin)),
-  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node],
+  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node, MemoryQuestionCheck.node],
 })
 
 const it = testEffect(
@@ -73,8 +84,14 @@ const it = testEffect(
     ...toolNodeReplacements(permission),
     Form.node.replace(form),
     SessionOpenQuestions.node.replace(openQuestions),
+    MemoryQuestionCheck.node.replace(questionCheck),
   ]),
 )
+
+beforeEach(() => {
+  given = undefined
+  checked.length = 0
+})
 
 describe("QuestionTool", () => {
   it.effect("emits one item schema for the nonempty questions array", () =>
@@ -131,6 +148,7 @@ describe("QuestionTool", () => {
         },
       })
       expect(capturedInput()).toBeUndefined()
+      expect(checked).toEqual([])
     }),
   )
 
@@ -262,6 +280,38 @@ describe("QuestionTool", () => {
         expect(error).toBeInstanceOf(QuestionTool.CancelledError)
         expect(error).toHaveProperty("message", "The user dismissed this question")
       }
+    }),
+  )
+
+  it.effect("gives a question back instead of asking it when the check says so, in Code Mode as the call's error", () =>
+    Effect.gen(function* () {
+      captured = undefined
+      reject = false
+      deny = false
+      given = "This states something he can't refuse."
+      const registry = yield* Tool.Service
+      expect(
+        yield* executeTool(registry, {
+          sessionID,
+          ...toolIdentity,
+          call: { type: "tool-call", id: "call-question", name: "question", input: questionInput },
+        }),
+      ).toEqual({
+        status: "completed",
+        output: { answers: [] },
+        content: [{ type: "text", text: given }],
+        metadata: { returned: true },
+      })
+      expect(checked).toEqual([questionInput.questions])
+
+      const code = `try { await tools.question(${JSON.stringify(questionInput)}); return "asked" } catch (error) { return error.message }`
+      const result = yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: { type: "tool-call", id: "call-ex-q", name: "execute", input: { code } },
+      })
+      expect(result).toMatchObject({ output: { output: given } })
+      expect(capturedInput()).toBeUndefined()
     }),
   )
 

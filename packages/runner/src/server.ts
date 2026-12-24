@@ -327,7 +327,7 @@ export async function serve(options: Options): Promise<Runner> {
         {
           pid: child.pid,
           open: openGate,
-          notice: (line) => append(Buffer.from(`${line}\n`)),
+          notice: (line) => append(Buffer.from(`${entry.line ? "" : "\n"}${line}\n`)),
           stop: (code) => {
             if (entry.ended) return
             entry.stopped = code

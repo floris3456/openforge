@@ -2114,6 +2114,7 @@ describe("ShellTool", () => {
             project: path.basename(tmp.path),
             lock: "auto",
             place: "later",
+            say: true,
           })
           // The shell and the script as the agent gave them, before any sandbox; zsh adds its options before `-c`.
           expect((asked.ask.cmd as string[]).slice(-2)).toEqual(["-c", "printf ran"])

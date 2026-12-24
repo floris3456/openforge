@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { PacerReviewItem } from "@opencode/client"
 import { taskMentions, taskWords } from "../../src/review/ids"
-import { linesFrom, reviewLayout, type LayoutInput } from "../../src/review/layout"
+import { linesFrom, reviewLayout, reviewLayouts, type LayoutInput } from "../../src/review/layout"
 import { viewOf } from "../../src/review/marks"
 import { textColumns, textRows, wordsSize } from "../../src/review/words"
 
@@ -142,6 +142,42 @@ describe("the review screen's room", () => {
       lines: pane === "compare" ? ["One row of words.", "And a second."] : ["One row of words."],
     })
     expect(laid(127, 48, roundOf({ compare: true }), { words: uneven }).panel).toBe(1 + 2 + 20 + 2)
+  })
+
+  describe("an item far higher than the usual ones has a height of its own", () => {
+    const wide: Shown = { compare: true }
+    const upright: Shown = { width: 675, height: 900, compare: true }
+    const phone: Shown = { width: 1080, height: 2340, compare: true }
+    const panels = (items: PacerReviewItem[], more: LayoutInput = {}) => {
+      const at = reviewLayouts(127, 48, { items, cell: CELL, words, ...more })
+      return items.map((_, index) => at(index).panel)
+    }
+
+    test("one among many, half and half, only such ones", () => {
+      expect(panels(roundOf(wide, wide, phone, wide, wide))).toEqual([24, 24, 38, 24, 24])
+      expect(panels(roundOf(wide, upright, wide, upright))).toEqual([24, 38, 24, 38])
+      expect(panels(roundOf(upright, phone, upright))).toEqual([38, 38, 38])
+    })
+
+    test("the others keep one height, whatever their words, and what needs less has it too", () => {
+      const items = roundOf(wide, { width: 1920, height: 1080, compare: true }, { kind: "decision" }, wide, phone)
+      const long = "The kerb now runs higher along the quay, from the ferry to the crossing. ".repeat(4)
+      items[3] = { ...items[3]!, comment: long }
+      // Four lines of words over the fourth picture, one over the others.
+      expect(panels(items)).toEqual([27, 27, 27, 27, 38])
+    })
+
+    test("so has a long text among pictures or among decisions", () => {
+      const text = { text: () => Array.from({ length: 300 }, () => "a line") }
+      expect(panels(roundOf(wide, { kind: "text" }, wide), text)).toEqual([24, 38, 24])
+      expect(panels(roundOf({ kind: "decision" }, { kind: "text" }), text)).toEqual([24, 38])
+    })
+
+    test("items of one height have the very same layout, so that a step among them draws nothing anew", () => {
+      const at = reviewLayouts(127, 48, { items: roundOf(wide, wide, phone), cell: CELL, words })
+      expect(at(1)).toBe(at(0))
+      expect(at(2)).not.toBe(at(0))
+    })
   })
 
   test("with F, and zoomed in, the panel takes the rows a larger picture can use", () => {

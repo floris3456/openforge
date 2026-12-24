@@ -7,10 +7,10 @@ import { textRows, wordsSize, wrap, type Words } from "./words"
 // "Same layout as the dashboard", and "No wasted space"): the review screen's rows and columns for the cells openforge
 // has. The header's line, the framed panel of the picture beside its comparison (a text, a decision), the bar under it
 // (the small pictures, the large count, the comment box) and the line of keys. The panel takes the rows that the item of
-// the round needs that needs most, so that no row of it stays empty and stepping through the items moves nothing;
-// the rows it leaves go to the small pictures first, then to the comment box. Designed at 127 × 48 (the owner's
-// 1280 × 1065 window, 10 × 21 px cells, inside tmux); usable from 80 × 24; below it, only a line asking for a larger
-// window.
+// the round needs that needs most, so that stepping through the items moves nothing, but for items far higher than the
+// usual ones, which have a height of their own; the rows it leaves go to the small pictures first, then to the comment
+// box. Designed at 127 × 48 (the owner's 1280 × 1065 window, 10 × 21 px cells, inside tmux); usable from 80 × 24; below
+// it, only a line asking for a larger window.
 
 export const MIN_WIDTH = 80
 export const MIN_HEIGHT = 24
@@ -32,6 +32,12 @@ const DIGIT = 4
 const SENT = 40
 /** What one more small picture in view is worth in cells drawn, where all don't fit. */
 const SEEN = 60
+/**
+ * From how much more than the lowest picture of its round an item has a height of its own: past it, the panel as high as
+ * that item would leave the lower one more than a quarter of it empty. The usual shapes with an agent's one line of words
+ * or four stay within it, so that the panel keeps still among them; an upright 3:4 beside a 3:2 needs over 1.5 times.
+ */
+const FAR = 4 / 3
 /** Below this many rows a pane's words keep one line, so a picture keeps its room. */
 const WORDS_FULL_ROWS = 20
 
@@ -103,8 +109,15 @@ export type LayoutInput = {
   readonly zoomed?: boolean
 }
 
-/** The layout in a window of `width` × `height` cells; the screen is the full dialog's, two columns and a row less. */
-export function reviewLayout(width: number, height: number, input: LayoutInput = {}): Layout {
+/** The layout for the item at `index` of the round; see `reviewLayouts`. */
+export const reviewLayout = (width: number, height: number, input: LayoutInput = {}, index = 0) =>
+  reviewLayouts(width, height, input)(index)
+
+/**
+ * The layouts of a round in a window of `width` × `height` cells, by the item on show; the screen is the full dialog's,
+ * two columns and a row less. Items of one height get the very same layout.
+ */
+export function reviewLayouts(width: number, height: number, input: LayoutInput = {}): (index: number) => Layout {
   const { items = [], cell = { width: 10, height: 21 } } = input
   const small = width < MIN_WIDTH || height < MIN_HEIGHT
   const columns = width - 2
@@ -145,26 +158,56 @@ export function reviewLayout(width: number, height: number, input: LayoutInput =
   })
   // A round without a picture has no less than half of the window: its few lines don't stand over an endless comment box.
   const least = items.some((item) => item.kind === "picture") ? PANEL_MIN + 2 : Math.round(rows / 2)
-  const need = items.length > 0 && !input.zoomed ? Math.max(least, Math.max(...needs) + 2) : Infinity
-  const panel = Math.min(most, need)
-  const spare = panel < most
-  return {
-    small,
-    width: columns,
-    beside,
-    shortButtons: !beside,
-    panel,
-    inner: { width: inner, height: panel - 2 },
-    words,
-    gap: spare ? 0 : gap,
-    bar: barIn(
-      { width: columns, height: BAR + (spare ? gap + most - panel : 0) },
-      width >= 160 ? 52 : beside ? 40 : 28,
-      items,
-      cell,
-    ),
-    ...(said ? { notice: said } : {}),
+  const panels =
+    items.length > 0 && !input.zoomed
+      ? heights(
+          needs.map((need) => Math.min(most, Math.max(least, need + 2))),
+          items.map((item) => item.kind === "picture"),
+        )
+      : [most]
+  const made = new Map<number, Layout>()
+  return (index) => {
+    const panel = panels[index] ?? panels[0]!
+    const layout = made.get(panel) ?? layoutOf(panel)
+    made.set(panel, layout)
+    return layout
   }
+
+  function layoutOf(panel: number): Layout {
+    const spare = panel < most
+    return {
+      small,
+      width: columns,
+      beside,
+      shortButtons: !beside,
+      panel,
+      inner: { width: inner, height: panel - 2 },
+      words,
+      gap: spare ? 0 : gap,
+      bar: barIn(
+        { width: columns, height: BAR + (spare ? gap + most - panel : 0) },
+        width >= 160 ? 52 : beside ? 40 : 28,
+        items,
+        cell,
+      ),
+      ...(said ? { notice: said } : {}),
+    }
+  }
+}
+
+/**
+ * The panel's rows for each item. The usual ones, up to `FAR` over the lowest picture, share the largest need among
+ * them, as does what needs less; those above share theirs in the same way.
+ */
+function heights(needs: readonly number[], pictures: readonly boolean[]) {
+  const drawn = needs.filter((_, at) => pictures[at])
+  const tops = (lowest: number): readonly number[] => {
+    const top = Math.max(...needs.filter((need) => need <= lowest * FAR))
+    const above = needs.filter((need) => need > top)
+    return above.length === 0 ? [top] : [top, ...tops(Math.min(...above))]
+  }
+  const shared = tops(Math.min(...(drawn.length > 0 ? drawn : needs)))
+  return needs.map((need) => shared.find((top) => need <= top)!)
 }
 
 /** The rows a decision takes: its question, the agent's words and each option, an empty row before each. */

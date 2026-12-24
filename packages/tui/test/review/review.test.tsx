@@ -1051,21 +1051,22 @@ describe("the room of a round of pictures", () => {
     expect(fake.calls.filter((call) => call.path === file).length).toBe(2)
   })
 
-  test("two pictures side by side start on one row, right under the longer words, however high the panel is", async () => {
+  test("a far higher item has a height of its own; two pictures side by side start on one row under the longer words", async () => {
     const made = await screen()
     await using _ = made.setup
     const first = review().rounds[0]!
     const [wide] = first.items
     const items = [
       { ...wide!, comment: "The counter sits top right, white on the card's blue, and reads from a metre away." },
-      // A phone's page keeps the panel high for the whole round.
+      // A phone's page.
       { ...wide!, n: 2, file: { ...wide!.file!, width: 1080, height: 2340 } },
     ]
     made.fake.review.reviews[TASK] = review({ rounds: [{ ...first, items, notes: [] }] })
     openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
     const frame = await made.setup.frame((frame) => frame.includes("reads from a metre") && frame.includes("Compared with"))
-    const rows = frame.split("\n")
-    expect(rows.findIndex((row) => row.startsWith(" └"))).toBe(39)
+    const end = (frame: string) => frame.split("\n").findIndex((row) => row.startsWith(" └"))
+    const usual = end(frame)
+    expect(usual).toBeLessThan(30)
     // Two lines of words on the left, one on the right.
     const large = () => transmitted(made.images!.sent).filter((one) => one.keys.s === "610")
     await until(() => large().length >= 2, 5_000)
@@ -1074,6 +1075,10 @@ describe("the room of a round of pictures", () => {
       expect(shown(3 * 21 - 1)).toBe(false)
       expect(shown(3 * 21)).toBe(true)
     }
+    made.setup.app.mockInput.pressArrow("right")
+    expect(end(await made.setup.frame((frame) => frame.includes("item 2 · 2 of 2")))).toBe(39)
+    made.setup.app.mockInput.pressArrow("left")
+    expect(end(await made.setup.frame((frame) => frame.includes("item 1 · 1 of 2")))).toBe(usual)
   })
 
   test("the panel is as high as a text's lines too, once they are read; the small pictures' numbers can be read", async () => {

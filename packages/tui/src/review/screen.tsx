@@ -14,7 +14,7 @@ import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
-import { linesFrom, reviewLayout } from "./layout"
+import { linesFrom, reviewLayouts } from "./layout"
 import {
   cellPoint,
   dragBox,
@@ -294,9 +294,9 @@ export function DialogReview(props: {
     read.set(bytes, lines)
     return lines
   }
-  // By the round, not the item on show: stepping through the items moves nothing.
-  const layoutAt = (zoomed: boolean) =>
-    reviewLayout(dimensions().width, dimensions().height, {
+  // Stepping through the items moves nothing, but onto one far higher than the usual ones and off it.
+  const layoutsAt = (zoomed: boolean) =>
+    reviewLayouts(dimensions().width, dimensions().height, {
       notice: round()?.notice,
       items: items(),
       cell: terminal.cell(),
@@ -305,7 +305,8 @@ export function DialogReview(props: {
       single: single() !== undefined,
       zoomed,
     })
-  const layout = createMemo(() => layoutAt(zoom() > 1))
+  const layouts = createMemo(() => layoutsAt(zoom() > 1))
+  const layout = createMemo(() => layouts()(index()))
   const item = (): PacerReviewItem | undefined => items()[index()]
   const answered = () => items().filter((one) => answers[one.n]?.verdict).length
   createEffect(on(index, () => resetView(), { defer: true }))
@@ -851,7 +852,7 @@ export function DialogReview(props: {
       const next = zoomed(zoom() * (kind === "wheel-up" ? ZOOM_STEP : 1 / ZOOM_STEP))
       const pointer: Point = [(at[0] + 0.5) * cell.width, (at[1] + 0.5) * cell.height]
       return batch(() => {
-        setPlace(zoomAt(picture, roomOf(pane, layoutAt(next > 1)), view, next, pointer))
+        setPlace(zoomAt(picture, roomOf(pane, layoutsAt(next > 1)(index())), view, next, pointer))
         setZoom(next)
       })
     }

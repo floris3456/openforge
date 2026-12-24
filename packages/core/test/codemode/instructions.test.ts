@@ -35,7 +35,7 @@ describe("CodeModeInstructions", () => {
       // The empty notice never explained Code Mode, so the first tools restate the whole catalog.
       const added = yield* readUpdate(CodeModeInstructions.make({ tools: [echo] }), initialized)
       expect(added.text).toContain("This catalog supersedes the previous Code Mode tool catalog.")
-      expect(added.text).toContain("- notes (1 tool, none shown)")
+      expect(added.text).toContain(echo.signature)
 
       expect(yield* readUpdate(CodeModeInstructions.make({ tools: [] }), { values: added.values })).toMatchObject({
         text:
@@ -49,16 +49,15 @@ describe("CodeModeInstructions", () => {
     Effect.gen(function* () {
       const initialized = yield* readInitial(CodeModeInstructions.make({ tools: [echo] }))
       expect(initialized.text).toContain(
-        "The tools listed below, and `search`, cannot be called directly: they only work as JavaScript inside the `execute` tool.",
+        "The tools listed below cannot be called directly: they only work as JavaScript inside the `execute` tool.",
       )
-      expect(initialized.text).toContain("The catalog is partial.")
+      expect(initialized.text).toContain("The catalog is complete.")
       expect(initialized.text).toContain("## Code Mode tools (call only inside `execute`)")
-      expect(initialized.text).toContain("- notes (1 tool, none shown)")
-      expect(initialized.text).not.toContain(echo.signature)
+      expect(initialized.text).toContain(`  - ${echo.signature} // Echo text`)
 
       const added = yield* readUpdate(CodeModeInstructions.make({ tools: [echo, lookup] }), initialized)
       expect(added.text).toBe(
-        "The Code Mode tool catalog has changed.\n\nNew tools are available:\n- orders (1 tool, none shown)",
+        `The Code Mode tool catalog has changed.\n\nNew tools are available:\n- orders (1 tool)\n  - ${lookup.signature} // Look up an order`,
       )
 
       const removed = yield* readUpdate(CodeModeInstructions.make({ tools: [echo] }), { values: added.values })
@@ -75,10 +74,22 @@ describe("CodeModeInstructions", () => {
 
   it.effect("reports an existing tool's listing once it becomes pinned", () =>
     Effect.gen(function* () {
-      const initialized = yield* readInitial(CodeModeInstructions.make({ tools: [echo] }))
-      expect(initialized.text).toContain("- notes (1 tool, none shown)")
+      // openforge: a catalog past the budget, which lists no tool that isn't pinned.
+      const rest: ReadonlyArray<CodeModeCatalog.Tool> = [
+        { ...echo, name: "notes.list", description: "List notes" },
+        {
+          ...echo,
+          name: "bulk.large",
+          signature: `tools.bulk.large({ ${"long".repeat(1_100)}: string }): Promise<string>`,
+        },
+      ]
+      const initialized = yield* readInitial(CodeModeInstructions.make({ tools: [echo, ...rest] }))
+      expect(initialized.text).toContain("- notes (2 tools, none shown)")
 
-      const pinned = yield* readUpdate(CodeModeInstructions.make({ tools: [{ ...echo, pinned: true }] }), initialized)
+      const pinned = yield* readUpdate(
+        CodeModeInstructions.make({ tools: [{ ...echo, pinned: true }, ...rest] }),
+        initialized,
+      )
       expect(pinned.text).toBe(
         "The Code Mode tool catalog has changed.\n\n" +
           "Changed tool listings supersede the previously listed ones:\n" +
@@ -146,7 +157,7 @@ describe("CodeModeInstructions", () => {
         }),
       )
 
-      expect(initialized.text).toContain("- tools (2 tools, none shown) // Project utilities")
+      expect(initialized.text).toContain("- tools (2 tools) // Project utilities")
       expect(reordered.changed).toBe(false)
       expect(reordered.text).toBe("")
     }).pipe(Effect.provide(layer))

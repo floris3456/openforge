@@ -208,9 +208,9 @@ describe("CodeModeCatalog.summarize", () => {
 })
 
 describe("CodeModeInstructions.render", () => {
-  test("lists only namespaces and pinned tools by default", () => {
+  test("lists only namespaces and pinned tools past the budget", () => {
     const pinned = entry("notes.read", "Read a note", undefined, true)
-    const instructions = render([lookup, pinned, entry("notes.write", "Write a note")])
+    const instructions = render([lookup, pinned, entry("notes.write", "Write a note")], 0)
     expect(instructions).toContain("- notes (2 tools, 1 shown)")
     expect(instructions).toContain(`  - ${pinned.signature} // Read a note`)
     expect(instructions).not.toContain("tools.notes.write(")

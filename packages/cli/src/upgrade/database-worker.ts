@@ -61,13 +61,15 @@ export type Reply =
   | { readonly type: "failed"; readonly error: string; readonly full?: boolean }
 
 // A step's size follows the time the one before took, as what holds up everything else on the disk is a file's pieces,
-// not its bytes: a database cloned at every switch lies in hundreds of thousands, 64 MB of it in thousands. After each
-// step comes a rest of `share` times as long as it took, so a busy disk, which makes steps slow, is left alone longer.
+// not its bytes: a database cloned at every switch lies in hundreds of thousands, 64 MB of it in thousands. The flush,
+// whose time a busy disk sets, comes once per `flush` bytes. After each step comes a rest of `share` times as long as it
+// took with its flush, so a busy disk is left alone longer. Times in milliseconds.
 const steps = {
   least: 64 * 1024,
   first: 1024 * 1024,
   most: 64 * 1024 * 1024,
-  aim: 10,
+  flush: 64 * 1024 * 1024,
+  aim: 5,
   share: 3,
   rest: 5,
   longest: 30_000,
@@ -432,18 +434,28 @@ function size(file: string) {
 type Rest = (time: number) => Promise<void>
 
 /** Has `work` do `bytes` bytes, a step at a time, each short enough to hold nothing else up for long. */
-export async function paced(bytes: number, work: (at: number, length: number) => void, rest: Rest) {
+export async function paced(
+  bytes: number,
+  on: { readonly work: (at: number, length: number) => void; readonly flush: () => void; readonly rest: Rest },
+) {
   let step = steps.first
+  let unflushed = 0
   for (let at = 0; at < bytes; ) {
     const length = Math.min(step, bytes - at)
     const from = performance.now()
-    work(at, length)
-    const took = performance.now() - from
+    on.work(at, length)
+    const worked = performance.now() - from
     at += length
-    const next = step * Math.min(2, Math.max(0.25, steps.aim / took))
+    unflushed += length
+    if (unflushed >= steps.flush || at === bytes) {
+      on.flush()
+      unflushed = 0
+    }
+    const next = step * Math.min(2, Math.max(0.25, steps.aim / worked))
     // Whole 64 KB, as a clone takes only whole blocks.
     step = Math.min(steps.most, Math.max(1, Math.round(next / steps.least)) * steps.least)
-    if (at < bytes) await rest(Math.min(steps.longest, Math.max(steps.rest, took * steps.share)))
+    const took = performance.now() - from
+    if (at < bytes) await on.rest(Math.min(steps.longest, Math.max(steps.rest, took * steps.share)))
   }
 }
 
@@ -463,9 +475,8 @@ async function duplicate(source: number, request: { from: string; to: string; be
     const cloned = clone?.(target, source, 0, Math.min(steps.least, bytes)) ?? false
     room(request, cloned ? 0 : bytes)
     const buffer = cloned ? undefined : Buffer.allocUnsafe(buffered)
-    await paced(
-      bytes,
-      (at, length) => {
+    await paced(bytes, {
+      work: (at, length) => {
         const end = at + length
         if (!buffer && !clone!(target, source, at, length)) throw new Error(`could not clone it past ${amount(at)}`)
         while (buffer && at < end) {
@@ -474,11 +485,10 @@ async function duplicate(source: number, request: { from: string; to: string; be
           write(target, buffer, read, at)
           at += read
         }
-        fs.fsyncSync(target)
       },
+      flush: () => fs.fsyncSync(target),
       rest,
-    )
-    fs.fsyncSync(target)
+    })
     return { cloned, bytes }
   } finally {
     fs.closeSync(target)
@@ -548,14 +558,11 @@ async function discard(file: string, rest: Rest) {
   if (info?.nlink === 1 && left > steps.first) {
     const target = fs.openSync(file, "r+")
     try {
-      await paced(
-        left,
-        (at, length) => {
-          fs.ftruncateSync(target, left - at - length)
-          fs.fsyncSync(target)
-        },
+      await paced(left, {
+        work: (at, length) => fs.ftruncateSync(target, left - at - length),
+        flush: () => fs.fsyncSync(target),
         rest,
-      )
+      })
     } finally {
       fs.closeSync(target)
     }

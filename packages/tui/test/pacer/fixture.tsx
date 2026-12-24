@@ -264,7 +264,7 @@ export function pacerFake(input: { delay?: number } = {}) {
     /** The cache notices the service holds, newest first; a dismissal drops one. */
     notices: [] as PacerNotice[],
     /** What CPP offers the TUI's commands: without identities, no `/identity`; without badges, no coloured titles. */
-    features: { identities: false, badges: false, review: false } as PacerFeatures,
+    features: { identities: false, badges: false, review: false, reviewLinks: false } as PacerFeatures,
     /**
      * Each chat's badge as the service knows it (workspace spec agent-badges, 3.3): `null` for a chat without an
      * identity; a chat not named here the service doesn't know yet, and leaves out of its answer.

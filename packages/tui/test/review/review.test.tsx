@@ -125,7 +125,7 @@ async function screen(
   }
   const fake = pacerFake()
   fake.status = status("on")
-  fake.features = { identities: false, badges: false, review: input.offered ?? true }
+  fake.features = { identities: false, badges: false, review: input.offered ?? true, reviewLinks: false }
   fake.review.reviews[TASK] = review()
   fake.review.files["c".repeat(64)] = new TextEncoder().encode(
     "# Summary\n\nThe counter is drawn.",
@@ -223,7 +223,15 @@ describe("the review screen", () => {
     const frame = await setup.frame((frame) => frame.includes("sent by floris's lead"))
     const rows = frame.split("\n")
     const header = rows.find((row) => row.includes("Draw the counter"))!
-    for (const word of ["Review 1 of 2", "● QuettaForge", "◌ Badges on every", " Deny D ", " Dismiss X ", " Pass P ", " ✕ "])
+    for (const word of [
+      "Review 1 of 2",
+      "● QuettaForge",
+      "◌ Badges on every",
+      " Deny D ",
+      " Dismiss X ",
+      " Pass P ",
+      " ✕ ",
+    ])
       expect(header).toContain(word)
     // Deny, Dismiss, Pass, in the dashboard's order.
     expect(header.indexOf("Deny D")).toBeLessThan(header.indexOf("Dismiss X"))
@@ -242,7 +250,15 @@ describe("the review screen", () => {
     expect(frame).toContain("Comment on picture 1  C")
     expect(frame).toContain("What you think of this picture")
     const keys = rows.findLast((row) => row.trim().length > 0)!
-    for (const word of ["← →  items", "↑ ↓  reviews", "Drag  box", "Click  outline", "N  note", "+ - 0  zoom", "Esc  back"])
+    for (const word of [
+      "← →  items",
+      "↑ ↓  reviews",
+      "Drag  box",
+      "Click  outline",
+      "N  note",
+      "+ - 0  zoom",
+      "Esc  back",
+    ])
       expect(keys).toContain(word)
   })
 
@@ -267,7 +283,8 @@ describe("the review screen", () => {
     const first = fake.review.reviews[TASK]!.rounds[0]!.items[0]!
     fake.review.reviews[TASK]!.rounds[0]!.items[0] = {
       ...first,
-      comment: "The counter sits top right, white on the card's blue, and reads from a metre away; judge its size, its place and its colour against the card it sits on.",
+      comment:
+        "The counter sits top right, white on the card's blue, and reads from a metre away; judge its size, its place and its colour against the card it sits on.",
     }
     openReview(setup.dialog, { sessionID: CHAT, task: TASK })
     const frame = await setup.frame((frame) => frame.includes("to go") && frame.includes("1 Main · make this bold"))
@@ -413,10 +430,18 @@ describe("the review screen", () => {
       expect(rows.findLast((row) => row.trim().length > 0)).toContain("1 2  option")
       const y = rows.findIndex((row) => row.includes("2. Small"))
       await setup.app.mockMouse.click(rows[y]!.indexOf("2. Small") + 1, y)
-      await until(() => writes(fake).some(([, path, body]) => path.endsWith("/items/2") && (body as { choice?: number }).choice === 2), 5_000)
+      await until(
+        () =>
+          writes(fake).some(
+            ([, path, body]) => path.endsWith("/items/2") && (body as { choice?: number }).choice === 2,
+          ),
+        5_000,
+      )
       expect(writes(fake).at(-1)).toEqual(["PUT", `${TASK}/items/2`, { verdict: "pass", choice: 2 }])
       setup.app.mockInput.pressArrow("left")
-      const back = await setup.frame((frame) => frame.includes("Which size should the counter be?") && frame.includes(taken))
+      const back = await setup.frame(
+        (frame) => frame.includes("Which size should the counter be?") && frame.includes(taken),
+      )
       expect(back.split("\n").find((row) => row.includes("Review 1 of 2"))).toContain(taken)
     }
   })
@@ -635,8 +660,7 @@ describe("the review screen", () => {
 
 // Workspace task jjzyr1tdtp4q: until 23 Dec 2026 a blind round's words stood in the box for the person's own comment.
 describe("what a round says to the person", () => {
-  const BLIND =
-    "Blind: a job has judged this round already. Give your verdict first; its answer shows after yours."
+  const BLIND = "Blind: a job has judged this round already. Give your verdict first; its answer shows after yours."
   /** The review, its round saying `notice`, or with the words in its comment as an older CLIProxyPacer has them. */
   const saying = (extra: { notice?: string; comment?: string }) =>
     review({ rounds: review().rounds.map((round) => ({ ...round, ...extra })) })
@@ -1073,7 +1097,9 @@ describe("the room of a round of pictures", () => {
       ],
     })
     openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
-    const frame = await made.setup.frame((frame) => frame.includes(`view-${on}.png  sent by`) && (on > 1 || frame.includes("make this bold")))
+    const frame = await made.setup.frame(
+      (frame) => frame.includes(`view-${on}.png  sent by`) && (on > 1 || frame.includes("make this bold")),
+    )
     return { ...made, frame }
   }
   const rowOf = (frame: string, words: string) => frame.split("\n").findIndex((row) => row.includes(words))
@@ -1081,7 +1107,11 @@ describe("the room of a round of pictures", () => {
   const placesOf = (frame: string) => {
     const rows = frame
       .split("\n")
-      .map((row) => [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(row)].map((one) => one.segment[0]!).join(""))
+      .map((row) =>
+        [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(row)]
+          .map((one) => one.segment[0]!)
+          .join(""),
+      )
     const panel = rows.findIndex((row) => row.startsWith(" └"))
     const places = rows.flatMap((row, top) =>
       [...row.matchAll(/┌─(\d+)[^┐│]*┐/g)].map((found) => {
@@ -1144,16 +1174,33 @@ describe("the room of a round of pictures", () => {
       const at = parts(frame)
       const fit = start.places.length
       let first = 0
-      const items = [...Array.from({ length: count - 1 }, (_, n) => n + 1), ...Array.from({ length: count - 1 }, (_, n) => count - 2 - n)]
+      const items = [
+        ...Array.from({ length: count - 1 }, (_, n) => n + 1),
+        ...Array.from({ length: count - 1 }, (_, n) => count - 2 - n),
+      ]
       for (const [step, index] of items.entries()) {
         const right = step < count - 1
         setup.app.mockInput.pressArrow(right ? "right" : "left")
         const shown = await setup.frame((frame) => frame.includes(`item ${index + 1} · ${index + 1} of ${count}`))
         // The mark stands on the last place but one, or going back on the second, and the row moves by one.
-        const place = right ? (index === count - 1 ? fit - 1 : Math.max(0, fit - 2)) : index === 0 ? 0 : Math.min(1, fit - 2)
-        first = Math.max(0, Math.min(count - fit, right ? Math.max(first, index - place) : Math.min(first, index - place)))
+        const place = right
+          ? index === count - 1
+            ? fit - 1
+            : Math.max(0, fit - 2)
+          : index === 0
+            ? 0
+            : Math.min(1, fit - 2)
+        first = Math.max(
+          0,
+          Math.min(count - fit, right ? Math.max(first, index - place) : Math.min(first, index - place)),
+        )
         const now = placesOf(shown)
-        expect({ step, index, panel: now.panel, frames: now.frames }).toEqual({ step, index, panel: start.panel, frames: start.frames })
+        expect({ step, index, panel: now.panel, frames: now.frames }).toEqual({
+          step,
+          index,
+          panel: start.panel,
+          frames: start.frames,
+        })
         expect(now.places.map((one) => one.n)).toEqual(start.places.map((_, at) => first + at + 1))
         expect(parts(shown)).toEqual(at)
       }
@@ -1168,8 +1215,13 @@ describe("the room of a round of pictures", () => {
       task: { id: OTHER, title: "Spec for approval", state: "review" },
       rounds: [{ ...review().rounds[0]!, items: [review().rounds[0]!.items[1]!], notes: [] }],
     })
-    for (const n of [...Array.from({ length: 39 }, (_, at) => at + 2), ...Array.from({ length: 39 }, (_, at) => 39 - at)]) {
-      setup.app.mockInput.pressArrow(n > 1 && setup.app.captureCharFrame().includes(`item ${n - 1} · `) ? "right" : "left")
+    for (const n of [
+      ...Array.from({ length: 39 }, (_, at) => at + 2),
+      ...Array.from({ length: 39 }, (_, at) => 39 - at),
+    ]) {
+      setup.app.mockInput.pressArrow(
+        n > 1 && setup.app.captureCharFrame().includes(`item ${n - 1} · `) ? "right" : "left",
+      )
       expect(await setup.frame((frame) => frame.includes(`item ${n} · ${n} of 40`))).toContain("Comment on")
     }
     // From a picture to a review of a decision alone, and back.
@@ -1213,7 +1265,15 @@ describe("the room of a round of pictures", () => {
     const small = () => transmitted(images!.sent).filter((one) => one.keys.s === "280").length
     // The four in view and the four after them.
     await until(() => small() === 8, 5_000)
-    for (const [index, sent] of [[2, 8], [3, 8], [4, 9], [5, 10], [6, 11], [7, 12], [8, 12]] as const) {
+    for (const [index, sent] of [
+      [2, 8],
+      [3, 8],
+      [4, 9],
+      [5, 10],
+      [6, 11],
+      [7, 12],
+      [8, 12],
+    ] as const) {
       setup.app.mockInput.pressArrow("right")
       await setup.frame((frame) => frame.includes(`item ${index} · `))
       await until(() => small() >= sent, 5_000)
@@ -1234,9 +1294,17 @@ describe("the room of a round of pictures", () => {
           ...round,
           items: [
             ...round.items,
-            ...Array.from({ length: 9 }, (_, at) => ({ ...round.items[0]!, n: at + 4, name: `view-${at + 4}.png`, ...tall })),
+            ...Array.from({ length: 9 }, (_, at) => ({
+              ...round.items[0]!,
+              n: at + 4,
+              name: `view-${at + 4}.png`,
+              ...tall,
+            })),
           ],
-          notes: [...round.notes, { id: "n9", item: 1, pane: "item", text: "One more word on it. ".repeat(20), by: "Main" }],
+          notes: [
+            ...round.notes,
+            { id: "n9", item: 1, pane: "item", text: "One more word on it. ".repeat(20), by: "Main" },
+          ],
         },
       ],
     })
@@ -1248,7 +1316,12 @@ describe("the room of a round of pictures", () => {
     // An item withdrawn, and new versions of the others in another shape.
     const now = fake.review.reviews[TASK]!.rounds[0]!
     fake.review.reviews[TASK] = review({
-      rounds: [{ ...now, items: now.items.filter((one) => one.n !== 2).map((one) => ({ ...one, ...tall, name: `new-${one.n}.png` })) }],
+      rounds: [
+        {
+          ...now,
+          items: now.items.filter((one) => one.n !== 2).map((one) => ({ ...one, ...tall, name: `new-${one.n}.png` })),
+        },
+      ],
     })
     fake.review.withdrawn = NOW + 1
     setup.app.mockInput.pressKey("d")
@@ -1374,7 +1447,8 @@ describe("the room of a round of pictures", () => {
   })
 
   test("a decision whose words all show offers no more of them", async () => {
-    const comment = "The warning light now reads at a glance, and nothing else is lit on the whole of the dashboard. ".repeat(3)
+    const comment =
+      "The warning light now reads at a glance, and nothing else is lit on the whole of the dashboard. ".repeat(3)
     const { setup } = await pictures(2, { width: 80, height: 24 }, (at) => (at ? { ...SHAPES[3]!, comment } : {}))
     await using _ = setup
     setup.app.mockInput.pressArrow("right")
@@ -1387,7 +1461,9 @@ describe("the room of a round of pictures", () => {
     await using _ = made.setup
     const first = review().rounds[0]!
     const wide = first.items[0]!
-    const items = [{ ...wide, comment: "The counter sits top right, white on the card's blue, and reads from a metre away." }]
+    const items = [
+      { ...wide, comment: "The counter sits top right, white on the card's blue, and reads from a metre away." },
+    ]
     made.fake.review.reviews[TASK] = review({ rounds: [{ ...first, items, notes: [] }] })
     openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
     await made.setup.frame((frame) => frame.includes("reads from a metre") && frame.includes("Compared with"))
@@ -1426,7 +1502,9 @@ describe("the room of a round of pictures", () => {
     setup.app.mockInput.pressEscape()
     setup.app.mockInput.pressKey("0")
     setup.app.mockInput.pressKey("f")
-    const large = placesOf(await setup.frame((frame) => !frame.includes("Compared with") && placesOf(frame).panel === 39))
+    const large = placesOf(
+      await setup.frame((frame) => !frame.includes("Compared with") && placesOf(frame).panel === 39),
+    )
     // It stays so from item to item, until F goes on or Esc.
     setup.app.mockInput.pressArrow("right")
     expect(placesOf(await setup.frame((frame) => frame.includes("item 2 · ")))).toEqual(large)
@@ -1793,7 +1871,10 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     const made = await stepped()
     const { setup, fake } = made
     await using _ = setup
-    const passed = [text(1, "street-one.md"), text(2, "street-two.md")].map((one) => ({ ...one, verdict: "pass" as const }))
+    const passed = [text(1, "street-one.md"), text(2, "street-two.md")].map((one) => ({
+      ...one,
+      verdict: "pass" as const,
+    }))
     fake.review.reviews[FIRST] = step(FIRST, "Street cards", [round(2, passed)])
     await look(made, { task: TASK })
     const frame = await setup.frame((frame) => frame.includes("2 answered · 0 to go"))
@@ -1812,7 +1893,9 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     const first = made.fake.review.reviews[FIRST]!
     made.fake.review.reviews[FIRST] = {
       ...first,
-      rounds: first.rounds.map((one) => (one.round === 2 ? { ...one, notice: "Blind: give your verdict first." } : one)),
+      rounds: first.rounds.map((one) =>
+        one.round === 2 ? { ...one, notice: "Blind: give your verdict first." } : one,
+      ),
     }
     openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
     await made.setup.frame((frame) => frame.includes("part 1 of 2") && frame.includes("─ Blind: give your verdict"))
@@ -1902,7 +1985,9 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     expect(writes(fake)).toEqual([])
     setup.app.mockInput.pressEnter()
     // The round it leads to is a part that waits: he goes on from there to the task's next one, as from the sidebar.
-    await setup.frame((frame) => frame.includes("street-one.md") && frame.includes("Pass P") && frame.includes("part 1 of 2"))
+    await setup.frame(
+      (frame) => frame.includes("street-one.md") && frame.includes("Pass P") && frame.includes("part 1 of 2"),
+    )
   })
 
   test("each item of a replaced round says where its own newer version waits, and Enter opens that one", async () => {
@@ -1911,7 +1996,10 @@ describe("a task whose steps' items wait, and closed rounds", () => {
       { ...text(1, "old-one.md"), ...newer(FIRST, "Street cards", 2, 2) },
       { ...text(2, "old-two.md"), ...newer(SECOND, "Loose cards", 1, 5) },
     ]
-    const made = await stepped({ rounds: [round(1, items, { closed: { why: "replaced", task: FIRST, round: 2 } })], waiting: [parts[0]!, { ...parts[1]!, items: [4, 5] }] })
+    const made = await stepped({
+      rounds: [round(1, items, { closed: { why: "replaced", task: FIRST, round: 2 } })],
+      waiting: [parts[0]!, { ...parts[1]!, items: [4, 5] }],
+    })
     const { setup, fake } = made
     await using _ = setup
     fake.review.reviews[SECOND] = step(SECOND, "Loose cards", [
@@ -1989,7 +2077,9 @@ describe("notes on a text's lines", () => {
       quote: "# Summary\n\nThe counter is drawn.",
     })
     // Its label, numbered, at the right of its first line.
-    await setup.frame((frame) => /# Summary.* 1 \s*│/.test(frame.split("\n").find((row) => row.includes("# Summary")) ?? ""))
+    await setup.frame((frame) =>
+      /# Summary.* 1 \s*│/.test(frame.split("\n").find((row) => row.includes("# Summary")) ?? ""),
+    )
   })
 
   test("N lights the top line, Shift+↓ stretches it, Enter keeps it and opens its words", async () => {

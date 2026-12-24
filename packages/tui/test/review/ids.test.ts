@@ -128,3 +128,14 @@ describe("the dashboard's copied lines", () => {
     ])
   })
 })
+
+describe("with references off", () => {
+  test("a reference is nothing, nor is the id in it; an id beside it or in copied lines is a task's as ever", () => {
+    const ids = (text: string) =>
+      mentions(text, { pasted: true, references: false }).map((one) => [one.id, one.round, !!one.named])
+    expect(ids(`${REF} and round 2 of m08pfywx4es4`)).toEqual([["m08pfywx4es4", 2, false]])
+    expect(ids("Project: TheorySnap\nTask: Draw the kerb (np9qsz1eh6j2)\nStep: its own review")).toEqual([
+      ["np9qsz1eh6j2", undefined, false],
+    ])
+  })
+})

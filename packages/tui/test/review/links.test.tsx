@@ -46,7 +46,7 @@ function Transcript(props: { text?: string; redrawn?: string }) {
 async function transcript(offered: boolean, show: { text?: string; redrawn?: string } = {}) {
   const fake = pacerFake()
   fake.status = status("on")
-  fake.features = { identities: false, badges: false, review: offered }
+  fake.features = { identities: false, badges: false, review: offered, reviewLinks: false }
   fake.review.known[TASK] = { id: TASK, title: "Review inside openforge", state: "active", round: 1, waiting: 0 }
   fake.review.known[SPEC] = { id: SPEC, title: "Spec for approval", state: "done", round: 2, waiting: 0 }
   fake.review.reviews[SPEC] = {

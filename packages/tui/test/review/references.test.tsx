@@ -36,10 +36,10 @@ const reviewOf = (id: string, title: string, project: string, rounds: PacerRevie
   ...more,
 })
 
-function fakeOf(offered = true) {
+function fakeOf(offered = true, references = true) {
   const fake = pacerFake()
   fake.status = status("on")
-  fake.features = { identities: false, badges: false, review: offered }
+  fake.features = { identities: false, badges: false, review: offered, reviewLinks: references }
   fake.review.refs[OWN] = { id: OWN, title: "Badge card", state: "review" }
   fake.review.refs[AWAY] = {
     id: AWAY,
@@ -59,9 +59,9 @@ function fakeOf(offered = true) {
 
 async function mounted(
   content: () => import("solid-js").JSX.Element,
-  input: { offered?: boolean; width?: number; answered?: Promise<unknown> } = {},
+  input: { offered?: boolean; references?: boolean; width?: number; answered?: Promise<unknown> } = {},
 ) {
-  const fake = fakeOf(input.offered)
+  const fake = fakeOf(input.offered, input.references)
   if (input.answered) fake.review.refsAnswered = input.answered
   const setup = await renderPacer({ fake, width: input.width ?? 100, height: 40, content })
   const plain = () => setup.app.captureCharFrame()
@@ -314,6 +314,51 @@ describe("a reference in an agent's text", () => {
     expect(linked()).toEqual([])
     expect(plain()).toContain(text)
     expect(fake.calls.filter((call) => call.path.includes("review"))).toEqual([])
+  })
+})
+
+describe("switched off", () => {
+  const text = `is ${OWN} done? and ${to("QuettaForge", OWN, "/round-1/item-2")} or ${to("TheorySnap", AWAY, "/round-2")}`
+  const refsRead = (fake: ReturnType<typeof fakeOf>) => fake.calls.filter((call) => call.path.endsWith("/review/refs"))
+
+  for (const [where, shown] of [
+    ["an agent's text", () => <Reply text={text} />],
+    ["his own message", () => <Message text={text} />],
+  ] as const)
+    test(`in ${where} a reference stays as written and nothing is asked about it; a task's id is a link`, async () => {
+      const { setup, fake, linked, plain, drawnUntil, click } = await mounted(shown, { references: false, width: 160 })
+      await using _ = setup
+      await drawnUntil(() => linked().length > 0)
+      expect(linked()).toEqual([OWN])
+      expect(plain()).toContain(text)
+      expect(refsRead(fake)).toEqual([])
+      await click(OWN)
+      await drawnUntil(() => plain().includes("round-1-item-1.md"))
+      expect(plain()).not.toContain("by itself")
+    })
+
+  test("lines copied from the dashboard stand as he pasted them, their id a link when it is a task of this project", async () => {
+    const pasted = LINES.replace(AWAY, OWN)
+    const { setup, fake, linked, plain, drawnUntil } = await mounted(() => <Message text={pasted} />, {
+      references: false,
+    })
+    await using _ = setup
+    await drawnUntil(() => linked().includes(OWN))
+    expect(plain()).toContain(`Task: Draw the kerb (${OWN})`)
+    expect(plain()).toContain("Step: its own review")
+    expect(refsRead(fake)).toEqual([])
+  })
+
+  test("on again, the references already on screen become links", async () => {
+    const { setup, fake, linked, drawnUntil } = await mounted(() => <Reply text={text} />, {
+      references: false,
+      width: 160,
+    })
+    await using _ = setup
+    await drawnUntil(() => linked().length === 1)
+    fake.features = { ...fake.features, reviewLinks: true }
+    setup.emit({ type: "pacer.models.updated", data: { models: null } })
+    await drawnUntil(() => linked().length === 3)
   })
 })
 

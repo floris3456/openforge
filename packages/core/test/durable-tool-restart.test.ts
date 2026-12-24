@@ -1901,6 +1901,16 @@ describe("Code Mode scripts across a graceful restart", () => {
     () =>
       Effect.gen(function* () {
         const built = yield* world
+        // openforge: one level of subagents by default, and `general` starts none of its own.
+        yield* Effect.promise(() =>
+          writeFile(
+            path.join(built.project, "opencode.json"),
+            JSON.stringify({
+              experimental: { subagent_depth: 2 },
+              agents: { general: { permissions: [{ action: "subagent", resource: "*", effect: "allow" }] } },
+            }),
+          ),
+        )
         const grandchildStarted = yield* Deferred.make<void>()
         const grandchildResumed = yield* Deferred.make<void>()
         const grandchildGate = yield* Deferred.make<void>()

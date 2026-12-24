@@ -43,6 +43,7 @@ import { Snapshot } from "../../snapshot.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { aiClient } from "../../effect/app-node-platform.js"
 import { AgentNotFoundError, StepFailedError } from "../error.js"
+import { LastAnswer } from "./last-answer.js"
 import { SessionRunnerRetry } from "./retry.js"
 import { SessionStep } from "./step.js"
 import { ToolOutput } from "../../tool-output.js"
@@ -71,9 +72,6 @@ const MAX_MOVES = 3
 
 const CONTINUE_AFTER_EMPTY_RESPONSE =
   "Your previous response had no visible output. Continue and produce a visible response."
-
-const hasVisibleAssistantOutput = (message: SessionMessage.Assistant) =>
-  message.content.some((part) => part.type === "tool" || (part.type === "text" && part.text.trim() !== ""))
 
 type DrainInput = Parameters<Interface["drain"]>[0]
 
@@ -172,6 +170,15 @@ const layer = Layer.effect(
         entering = false
       }
       yield* settleStaleToolCalls(sessionID)
+      if (at._tag === "Continue" && rest === undefined) {
+        const left = yield* LastAnswer.read(store, sessionID)
+        if (left === "length") yield* continueOutputLimit(sessionID, false)
+        if (left === "empty") yield* continueEmptyResponse(sessionID)
+        if (left === "nothing") {
+          at = { _tag: "BetweenTurns" }
+          entering = false
+        }
+      }
 
       const advanceToStep = Effect.fn("SessionRunner.advanceToStep")(() =>
         Effect.uninterruptibleMask((restore) =>
@@ -352,6 +359,62 @@ const layer = Layer.effect(
         at = continuing ? { _tag: "Continue", step } : { _tag: "BetweenTurns" }
         entering = false
       }
+    })
+
+    /** Nudges the model on after an answer cut at the length limit; `true` when the answer's calls take it on anyway. */
+    const continueOutputLimit = Effect.fn("SessionRunner.continueOutputLimit")(function* (
+      sessionID: SessionSchema.ID,
+      needsContinuation: boolean,
+    ) {
+      // The current response is included. User input or any other finish breaks the streak.
+      const recent = yield* db
+        .select({
+          type: SessionMessageTable.type,
+          finish: sql<string | null>`json_extract(${SessionMessageTable.data}, '$.finish')`,
+        })
+        .from(SessionMessageTable)
+        .where(
+          and(eq(SessionMessageTable.session_id, sessionID), inArray(SessionMessageTable.type, ["user", "assistant"])),
+        )
+        .orderBy(desc(SessionMessageTable.seq))
+        .limit(3)
+        .all()
+        .pipe(Effect.orDie)
+      const exhausted =
+        recent.length === 3 && recent.every((row) => row.type === "assistant" && row.finish === "length")
+      if (exhausted)
+        return yield* new StepFailedError({
+          error: {
+            type: "output-limit",
+            message: "Response still truncated after two output token limit continuations",
+          },
+        })
+      if (needsContinuation) return true
+      yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: CONTINUE_AFTER_OUTPUT_LIMIT })
+      return false
+    })
+
+    /** Nudges the model on after an answer with nothing to see. */
+    const continueEmptyResponse = Effect.fn("SessionRunner.continueEmptyResponse")(function* (
+      sessionID: SessionSchema.ID,
+    ) {
+      // The current response is included. User input or any step with visible output breaks the streak.
+      const recent = (yield* store.context(sessionID))
+        .filter((message) => message.type === "user" || message.type === "assistant")
+        .slice(-3)
+      const exhausted =
+        recent.length === 3 &&
+        recent.every(
+          (message) => message.type === "assistant" && message.finish === "stop" && !LastAnswer.visible(message),
+        )
+      if (exhausted)
+        return yield* new StepFailedError({
+          error: {
+            type: "empty-response",
+            message: "Response remained empty after two continuations",
+          },
+        })
+      yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: CONTINUE_AFTER_EMPTY_RESPONSE })
     })
 
     // Hook output is context, not input: written straight to history, so it never wakes the session or counts as a prompt.
@@ -689,56 +752,12 @@ const layer = Layer.effect(
               )
             if (outcome.freshAssistant) assistantMessageID = SessionMessage.ID.create()
           }),
-          OutputLimit: Effect.fn("SessionRunner.continueOutputLimit")(function* (outcome) {
-            // The current response is included. User input or any other finish breaks the streak.
-            const recent = yield* db
-              .select({
-                type: SessionMessageTable.type,
-                finish: sql<string | null>`json_extract(${SessionMessageTable.data}, '$.finish')`,
-              })
-              .from(SessionMessageTable)
-              .where(
-                and(
-                  eq(SessionMessageTable.session_id, sessionID),
-                  inArray(SessionMessageTable.type, ["user", "assistant"]),
-                ),
-              )
-              .orderBy(desc(SessionMessageTable.seq))
-              .limit(3)
-              .all()
-              .pipe(Effect.orDie)
-            const exhausted =
-              recent.length === 3 && recent.every((row) => row.type === "assistant" && row.finish === "length")
-            if (exhausted)
-              return yield* new StepFailedError({
-                error: {
-                  type: "output-limit",
-                  message: "Response still truncated after two output token limit continuations",
-                },
-              })
-            if (outcome.needsContinuation) return true
-            yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: CONTINUE_AFTER_OUTPUT_LIMIT })
+          OutputLimit: Effect.fnUntraced(function* (outcome) {
+            if (yield* continueOutputLimit(sessionID, outcome.needsContinuation)) return true
             assistantMessageID = SessionMessage.ID.create()
           }),
-          EmptyResponse: Effect.fn("SessionRunner.continueEmptyResponse")(function* () {
-            // The current response is included. User input or any step with visible output breaks the streak.
-            const recent = (yield* store.context(sessionID))
-              .filter((message) => message.type === "user" || message.type === "assistant")
-              .slice(-3)
-            const exhausted =
-              recent.length === 3 &&
-              recent.every(
-                (message) =>
-                  message.type === "assistant" && message.finish === "stop" && !hasVisibleAssistantOutput(message),
-              )
-            if (exhausted)
-              return yield* new StepFailedError({
-                error: {
-                  type: "empty-response",
-                  message: "Response remained empty after two continuations",
-                },
-              })
-            yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: CONTINUE_AFTER_EMPTY_RESPONSE })
+          EmptyResponse: Effect.fnUntraced(function* () {
+            yield* continueEmptyResponse(sessionID)
             assistantMessageID = SessionMessage.ID.create()
           }),
           Compacted: Effect.fnUntraced(function* () {

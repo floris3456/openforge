@@ -16,6 +16,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionDoorbell } from "./doorbell.js"
 import { SessionEvent } from "./event.js"
 import { SessionArrivals } from "./arrivals.js"
+import { SessionHistory } from "./history.js"
 import { SessionInbox } from "./inbox.js"
 import { SubagentReport } from "./execution/subagent-report.js"
 import { SubagentOwed } from "./execution/subagent-owed.js"
@@ -329,7 +330,9 @@ export const layer = Layer.effect(
           if (event === undefined) return "silenced" as const
           const bound = before?.running ? before : yield* jobs.currentGeneration(sessionID)
           subagentReport.started(sessionID, {
-            startedSeq: event.durable.seq,
+            // openforge (task wxwqxz7xy7k9): a turn taken up again began where the last one ended. Its answer may be
+            // stored already, before this start.
+            startedSeq: continued ? yield* SessionHistory.lastTurnEnd(db, sessionID) : event.durable.seq,
             boundGeneration: bound?.running ? bound.generation : undefined,
           })
           return true

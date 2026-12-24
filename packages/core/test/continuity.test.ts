@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
 import { SubagentCaps } from "@opencode/core/session/subagent-caps"
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
+import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
 import { AI, ai, AIError, StreamEvent, ToolFailure, type LLMRequest } from "@opencode/ai/effect"
@@ -35,7 +35,7 @@ import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionMessage } from "@opencode/core/session/message"
-import { SessionTable } from "@opencode/core/session/sql"
+import { SessionInboxTable, SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
@@ -64,6 +64,11 @@ import { languageModel } from "../../ai/test/lib/model"
 const model = Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.ID.make("test") })
 const RESTART_NOTICE = "The server restarted while you were working."
 
+interface Held {
+  readonly reached: Deferred.Deferred<void>
+  readonly release: Deferred.Deferred<void>
+}
+
 /** What the test tools did, across generations. */
 const world = {
   echoes: 0,
@@ -77,6 +82,8 @@ const world = {
   external: Deferred.makeUnsafe<string>(),
   /** The hold tool runs. */
   holding: Deferred.makeUnsafe<void>(),
+  /** Holds the Sessions it names once their last answer is stored, before their turn is marked as ended. */
+  beforeEnd: undefined as (Held & { readonly holds: (sessionID: Session.ID) => boolean }) | undefined,
 }
 const reset = () => {
   world.echoes = 0
@@ -88,6 +95,7 @@ const reset = () => {
   world.checkpointed = Deferred.makeUnsafe<void>()
   world.external = Deferred.makeUnsafe<string>()
   world.holding = Deferred.makeUnsafe<void>()
+  world.beforeEnd = undefined
 }
 
 const Checkpoint = Schema.Struct({ token: Schema.String })
@@ -103,6 +111,13 @@ const plugins = makeLocationNode({
       const agents = yield* Agent.Service
       yield* registerToolPlugin(SubagentTool.Plugin, {}, (name, callback) => hooks.register("tool", name, callback))
       yield* registerToolPlugin(QuestionTool.Plugin, {}, (name, callback) => hooks.register("tool", name, callback))
+      yield* hooks.register("session", "experimental.idle", (event) =>
+        Effect.suspend(() => {
+          const held = world.beforeEnd
+          if (!held?.holds(event.sessionID)) return Effect.void
+          return Deferred.succeed(held.reached, undefined).pipe(Effect.andThen(Deferred.await(held.release)))
+        }),
+      )
       yield* agents.transform((editor) => {
         for (const id of ["build", "reviewer"]) {
           editor.update(Agent.ID.make(id), (agent) => {
@@ -244,13 +259,8 @@ const nodes = LayerNode.group([
 
 const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer(), tempGlobalLayer))
 
-interface AtStepEnd {
-  readonly reached: Deferred.Deferred<void>
-  readonly release: Deferred.Deferred<void>
-}
-
 /** A step takes one snapshot as it starts and one between its calls' results and its end: that one waits. */
-const heldAtStepEnd = (held: AtStepEnd) =>
+const heldAtStepEnd = (held: Held) =>
   Snapshot.node.replace(
     Layer.effect(
       Snapshot.Service,
@@ -282,7 +292,7 @@ const start = (
     readonly paused?: boolean
     readonly wrap?: (continuity: SessionContinuity.Interface) => SessionContinuity.Interface
     readonly provider?: string
-    readonly atStepEnd?: AtStepEnd
+    readonly atStepEnd?: Held
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -422,6 +432,47 @@ const diesAtStepEnd = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Deferred.succeed(held.release, undefined))
   return { ...generation, atStepEnd: Deferred.await(held.reached) }
 })
+
+/** Holds the turns of the Sessions `holds` names between their last answer and their end; gives when one is there. */
+const holdBeforeEnd = (holds: (sessionID: Session.ID) => boolean) =>
+  Effect.gen(function* () {
+    const held = { reached: yield* Deferred.make<void>(), release: yield* Deferred.make<void>(), holds }
+    world.beforeEnd = held
+    yield* Effect.addFinalizer(() => Deferred.succeed(held.release, undefined))
+    // The next generation's turns end freely.
+    return Deferred.await(held.reached).pipe(Effect.andThen(Effect.sync(() => (world.beforeEnd = undefined))))
+  })
+
+const time = { created: DateTime.makeUnsafe(0), completed: DateTime.makeUnsafe(1) }
+const answer = (finish: SessionMessage.Assistant["finish"], ...content: SessionMessage.AssistantContent[]) =>
+  SessionMessage.Assistant.make({
+    id: SessionMessage.ID.create(),
+    type: "assistant",
+    agent: Agent.ID.make("build"),
+    model,
+    content,
+    finish,
+    time,
+  })
+const asks = (text: string) =>
+  SessionMessage.User.make({ id: SessionMessage.ID.create(), type: "user", text, time: { created: time.created } })
+const said = (text: string) => SessionMessage.AssistantText.make({ type: "text", text })
+
+/** Leaves a Session as a service that died in its turn does: these messages stored, the turn begun and not ended. */
+const leaveInTurn = (sessionID: Session.ID, messages: ReadonlyArray<SessionMessage.Info> = []) =>
+  Effect.gen(function* () {
+    const { db } = yield* Database.Service
+    for (const message of messages) {
+      const seq = (yield* Bus.latestSequence(db, sessionID)) + 1
+      yield* Bus.reserveSequence(db, sessionID, seq)
+      const { id, type, ...data } = Schema.encodeSync(SessionMessage.Info)(message)
+      yield* db
+        .insert(SessionMessageTable)
+        .values({ id: message.id, session_id: sessionID, type, seq, time_created: 0, data })
+        .run()
+    }
+    yield* db.update(SessionTable).set({ time_suspended: 1 }).where(eq(SessionTable.id, sessionID)).run()
+  }).pipe(Effect.orDie)
 
 /** Has the restart sweep run once more, to the end: whatever a start wakes is awake by then. */
 const swept = (generation: Generation) =>
@@ -1483,6 +1534,213 @@ describe("SessionContinuity", () => {
       const second = yield* start()
       yield* succeeded(second.events, session.id)
       expect(yield* counts(llm)).toEqual({ parent: 1, child: 0 })
+    }),
+  )
+
+  // The last answer is stored whole, its turn not marked as ended (task wxwqxz7xy7k9): nothing is left to ask.
+  for (const how of ["dies", "is stopped without a pause"] as const) {
+    it.effect(`a service that ${how} after a chat's last answer ends the turn at its next start`, () =>
+      Effect.gen(function* () {
+        reset()
+        const llm = yield* TestLLM.Test
+        yield* script(llm, [TestLLM.text("all done", "t1"), TestLLM.text("asked for nothing", "t2")])
+
+        const first = yield* start()
+        const session = yield* createSession(first)
+        const answered = yield* holdBeforeEnd((id) => id === session.id)
+        yield* first.sessions.prompt({ sessionID: session.id, text: "work" })
+        yield* answered
+        if (how !== "dies") yield* first.stop
+
+        const second = yield* start()
+        yield* succeeded(second.events, session.id)
+        yield* swept(second)
+        expect(yield* second.sessions.active).toEqual(new Set())
+        expect(yield* counts(llm)).toEqual({ parent: 1, child: 0 })
+        const text = yield* transcript(second.sessions, session.id)
+        expect(text).toContain("all done")
+        expect(text).not.toContain(RESTART_NOTICE)
+      }),
+    )
+
+    it.effect(`a service that ${how} after a subagent's last answer gives it to its parent once`, () =>
+      Effect.gen(function* () {
+        reset()
+        const llm = yield* TestLLM.Test
+        yield* script(
+          llm,
+          [
+            TestLLM.toolCall("call_sub", "subagent", {
+              agent: "reviewer",
+              description: "review",
+              prompt: "check it",
+              background: true,
+            }),
+            TestLLM.text("started it", "p2"),
+            TestLLM.text("noted", "p3"),
+            TestLLM.text("told twice", "p4"),
+          ],
+          [TestLLM.text("[parent: done] child done", "c1"), TestLLM.text("[parent: done] asked for nothing", "c2")],
+        )
+
+        const first = yield* start()
+        const parent = yield* createSession(first)
+        const answered = yield* holdBeforeEnd((id) => id !== parent.id)
+        yield* first.sessions.prompt({ sessionID: parent.id, text: "delegate" })
+        yield* succeeded(first.events, parent.id)
+        yield* answered
+        if (how !== "dies") yield* first.stop
+
+        const second = yield* start()
+        yield* succeeded(second.events, parent.id)
+        yield* swept(second)
+        yield* second.sessions.wait(parent.id)
+        expect(yield* counts(llm)).toEqual({ parent: 3, child: 1 })
+        expect((yield* transcript(second.sessions, parent.id)).split("child done")).toHaveLength(2)
+      }),
+    )
+  }
+
+  it.effect("a background subagent that answered during the pause gives its parent the answer after the stop", () =>
+    Effect.gen(function* () {
+      reset()
+      const llm = yield* TestLLM.Test
+      const release = yield* Deferred.make<void>()
+      yield* script(
+        llm,
+        [
+          TestLLM.toolCall("call_sub", "subagent", {
+            agent: "reviewer",
+            description: "review",
+            prompt: "check it",
+            background: true,
+          }),
+          TestLLM.text("started it", "p2"),
+          TestLLM.text("noted", "p3"),
+        ],
+        [held(release, TestLLM.text("[parent: done] child done", "c1"))],
+      )
+
+      const first = yield* start()
+      const parent = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: parent.id, text: "delegate" })
+      yield* succeeded(first.events, parent.id)
+      yield* llm.wait(3)
+      const pause = yield* first.continuity.pause().pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.succeed(release, undefined)
+      expect((yield* Fiber.join(pause)).paused).toBe(true)
+      yield* first.stop
+
+      const second = yield* start({ paused: true })
+      yield* second.continuity.resume
+      yield* second.events.waitFor(SessionEvent.Execution.Succeeded, (event) => event.data.sessionID !== parent.id)
+      yield* swept(second)
+      yield* second.sessions.wait(parent.id)
+      expect(yield* transcript(second.sessions, parent.id)).toContain("child done")
+      expect(yield* counts(llm)).toEqual({ parent: 3, child: 1 })
+    }),
+  )
+
+  for (const [name, last, nudge] of [
+    ["stopped at the length limit", answer("length", said("Half of it")), "hit the output token limit"],
+    [
+      "that is thinking alone",
+      answer("stop", SessionMessage.AssistantReasoning.make({ type: "reasoning", text: "The log comes first." })),
+      "had no visible output",
+    ],
+  ] as const)
+    it.effect(`an answer ${name} goes on after a restart as it would have without one`, () =>
+      Effect.gen(function* () {
+        reset()
+        const llm = yield* TestLLM.Test
+        yield* script(llm, [TestLLM.text("all done", "t1")])
+        const first = yield* start()
+        const session = yield* createSession(first)
+        yield* first.stop
+        yield* leaveInTurn(session.id, [asks("work"), last])
+
+        const second = yield* start()
+        yield* succeeded(second.events, session.id)
+        const [request, ...more] = yield* llm.requests()
+        expect(more).toEqual([])
+        expect(request?.messages.at(-1)).toMatchObject({ role: "user" })
+        expect(JSON.stringify(request?.messages.at(-1))).toContain(nudge)
+      }),
+    )
+
+  it.effect("the third answer in a row at the length limit fails its turn after a restart too", () =>
+    Effect.gen(function* () {
+      reset()
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.text("asked for nothing", "t1")])
+      const first = yield* start()
+      const session = yield* createSession(first)
+      yield* first.stop
+      const cut = () => answer("length", said("Half of it"))
+      yield* leaveInTurn(session.id, [asks("work"), cut(), cut(), cut()])
+
+      const second = yield* start()
+      const failed = yield* second.events.waitFor(SessionEvent.Execution.Failed)
+      expect(failed.data).toMatchObject({ sessionID: session.id, error: { type: "output-limit" } })
+      expect(yield* counts(llm)).toEqual({ parent: 0, child: 0 })
+    }),
+  )
+
+  it.effect("an answer whose call has its result goes on with a step that reads it after a restart", () =>
+    Effect.gen(function* () {
+      reset()
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.text("read", "t1")])
+      const first = yield* start()
+      const session = yield* createSession(first)
+      yield* first.stop
+      const call = SessionMessage.AssistantTool.make({
+        type: "tool",
+        id: "call_echo",
+        name: "echo",
+        state: { status: "completed", input: {}, content: [{ type: "text", text: "echoed" }] },
+        time: { created: time.created, ran: time.created, completed: time.completed },
+      })
+      yield* leaveInTurn(session.id, [asks("work"), answer("tool-calls", said("I look."), call)])
+
+      const second = yield* start()
+      yield* succeeded(second.events, session.id)
+      expect(yield* counts(llm)).toEqual({ parent: 1, child: 0 })
+      expect(yield* lastRequest(llm)).toContain("echoed")
+    }),
+  )
+
+  it.effect("a queued prompt whose turn had only begun runs after a restart, and nothing is asked before it", () =>
+    Effect.gen(function* () {
+      reset()
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.text("all done", "t1"), TestLLM.text("that too", "t2"), TestLLM.text("more", "t3")])
+      const first = yield* start()
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "work" })
+      yield* succeeded(first.events, session.id)
+      yield* first.stop
+      const { db } = yield* Database.Service
+      yield* db
+        .insert(SessionInboxTable)
+        .values({
+          id: SessionMessage.ID.create(),
+          session_id: session.id,
+          type: "user",
+          payload: { text: "and that" },
+          delivery: "queue",
+          enqueued_seq: 1000,
+        })
+        .run()
+        .pipe(Effect.orDie)
+      yield* leaveInTurn(session.id)
+
+      const second = yield* start()
+      yield* succeeded(second.events, session.id)
+      yield* swept(second)
+      yield* second.sessions.wait(session.id)
+      expect(yield* counts(llm)).toEqual({ parent: 2, child: 0 })
+      expect(yield* lastRequest(llm)).toContain("and that")
     }),
   )
 })

@@ -707,6 +707,22 @@ export const compactionBeforeStep = Effect.fn("SessionHistory.compactionBeforeSt
   return row?.type === "compaction" ? row.id : undefined
 })
 
+/** openforge: where the last turn that ended did, as a sequence bound; 0 before a chat's first end. */
+export const lastTurnEnd = Effect.fn("SessionHistory.lastTurnEnd")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+) {
+  const row = yield* db
+    .select({ seq: SessionMessageTable.seq })
+    .from(SessionMessageTable)
+    .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "idle")))
+    .orderBy(desc(SessionMessageTable.seq))
+    .limit(1)
+    .get()
+    .pipe(Effect.orDie)
+  return row?.seq ?? 0
+})
+
 /** The id and text of the session's first user message. */
 export const firstUserMessage = Effect.fn("SessionHistory.firstUserMessage")(function* (
   db: DatabaseService,

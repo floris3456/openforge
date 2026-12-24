@@ -2065,6 +2065,9 @@ test.each([
       data: { sessionID: "ses_refresh", text: "Later" },
     } as OpenCodeEvent)
     const later = setup.ids().at(-1)!
+    // The service took them away too, for the read a boundary older than the loaded messages starts.
+    const sent = { id: later, type: "synthetic", text: "Later", time: { created: 42 } } as SessionMessageInfo
+    setup.server.messages = [...item.left, sent]
     older.resolve()
     await paging
     expect(setup.ids()).toEqual([...item.left.map((message) => message.id), later])
@@ -2867,9 +2870,10 @@ test("a start seen before its message was read does not mark the loaded part as 
     expect(content()).toMatchObject({ content: [{}, {}, { type: "text", text: "Hi" }] })
     setup.data.session.message.invalidate("ses_midstream")
     await setup.data.session.message.sync("ses_midstream")
-    expect(content()).toMatchObject({ content: [{}, { type: "text", text: "" }] })
+    // openforge: a read keeps what the screen had of a part it holds open.
+    expect(content()).toMatchObject({ content: [{}, { type: "text", text: "Hello" }] })
     emit("session.text.delta", { ordinal: 1, delta: "lo" })
-    expect(content()).toMatchObject({ content: [{}, { type: "text", text: "" }] })
+    expect(content()).toMatchObject({ content: [{}, { type: "text", text: "Hello" }] })
 
     emit("session.text.ended", { ordinal: 1, text: "Hello" })
     expect(content()).toMatchObject({ content: [{}, { type: "text", text: "Hello" }] })

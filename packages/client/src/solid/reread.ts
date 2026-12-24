@@ -313,17 +313,22 @@ export function replay(input: {
       }
     })
 
-  let began: SessionMessageInfo[] = []
+  // In their order, those no longer shown among them: a revert names the place of one it took from the screen already.
+  let begun: string[] = []
+  const began = () =>
+    begun.flatMap((messageID) => {
+      const row = input.shown(messageID)
+      return row ? [row] : []
+    })
   const begin = (messageID: string) => {
-    const row = input.shown(messageID)
-    if (row && !began.includes(row)) began.push(row)
+    if (!begun.includes(messageID)) begun.push(messageID)
   }
   // Until its own start, what the events say of a compaction is an earlier one's.
   const running = input.messages().find((message) => message.type === "compaction" && message.status === "running")?.id
   let started = !input.events.some((event) => event.type === "session.compaction.started" && added(event) === running)
   const compacting = () =>
     started &&
-    !began.some((message) => message.type === "compaction") &&
+    !began().some((message) => message.type === "compaction") &&
     input.messages().some((message) => message.type === "compaction" && message.status === "running")
 
   const endedAt = (time: number) =>
@@ -366,12 +371,12 @@ export function replay(input: {
     if (event.type === "session.revert.committed") {
       // A chat that lost this message already holds only what came after the revert.
       if (seq === undefined || input.seq === undefined) if (!read.has(event.data.to)) continue
-      const at = began.findIndex((message) => message.id === event.data.to)
+      const at = begun.indexOf(event.data.to)
       if (at !== -1) {
-        began = began.slice(0, at)
+        begun = begun.slice(0, at)
         continue
       }
-      began = []
+      begun = []
       input.revert(event.data.to)
       continue
     }
@@ -379,5 +384,5 @@ export function replay(input: {
     if (ofPart(event) && holds(event, held)) continue
     input.apply(event)
   }
-  return { began, held }
+  return { began: began(), held }
 }

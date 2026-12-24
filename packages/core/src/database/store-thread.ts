@@ -541,8 +541,11 @@ type Slot = { readonly number: number; readonly event?: number; reply?: Answer; 
 
 const stoppedFailure: Failure = { name: "Error", message: "The store thread stopped" }
 
+/** Where a store's thread begins when its options don't say: a test puts the release's own bundle here. */
+export const entry = { url: new URL("./store-worker.js", import.meta.url) }
+
 // Resolves once the thread has opened the store; a store it can't open fails as it does on the main thread.
-const spawn = (start: Omit<Start, "answers" | "answered">, url = new URL("./store-worker.js", import.meta.url)) =>
+const spawn = (start: Omit<Start, "answers" | "answered">, url = entry.url) =>
   Effect.tryPromise({
     try: async () => {
       const { MessageChannel, Worker } = await import("node:worker_threads")

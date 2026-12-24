@@ -12,6 +12,7 @@ import { Teardown } from "@opencode/util/teardown"
 import { pidIn } from "../fixture/pid-file"
 import { appExecutionAlias } from "../fixture/app-execution-alias"
 import { testEffect } from "../lib/effect"
+import { ends, script, started, sweep } from "../../../runner/test/fixture/process-session"
 
 const live = LayerNode.compile(CrossSpawnSpawner.node).pipe(
   Layer.provideMerge(Layer.succeed(CrossSpawnSpawner.CaptureDeadline, "300 millis")),
@@ -324,6 +325,45 @@ describe("cross-spawn spawner", () => {
       }),
       30_000,
     )
+
+    // `timeout` makes a process group of its own, in the session of the child (workspace task 0evh5178982s).
+    for (const [way, stop] of [
+      ["a signal that killed the leader", (_kill, pid) => Effect.sync(() => process.kill(pid, "SIGTERM"))],
+      ["a kill", (kill) => kill],
+      ["closing its scope", () => Effect.void],
+    ] as ReadonlyArray<
+      [string, (kill: Effect.Effect<unknown, unknown>, pid: number) => Effect.Effect<unknown, unknown>]
+    >)
+      groupTest(
+        `${way} ends what a detached child started in a group of its own, and not what has a session of its own`,
+        Effect.gen(function* () {
+          const tmp = yield* Effect.acquireRelease(
+            Effect.promise(() => tmpdir()),
+            (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+          )
+          const test = yield* Scope.Scope
+          const pids = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const handle = yield* ChildProcess.make("sh", ["-c", script(tmp.path, { ignore: true })], {
+                stdin: "ignore",
+                detached: true,
+                forceKillAfter: 200,
+              })
+              const pids = yield* Effect.promise(() => started(tmp.path))
+              yield* Scope.addFinalizer(
+                test,
+                Effect.sync(() => sweep(pids.inner, pids.apart)),
+              )
+              yield* stop(handle.kill({ forceKillAfter: 200 }), Number(handle.pid))
+              if (way !== "closing its scope") yield* Effect.exit(handle.exitCode)
+              return pids
+            }),
+          )
+          expect(yield* Effect.promise(() => ends(pids.inner))).toBe(true)
+          expect(alive(pids.apart)).toBe(true)
+        }),
+        30_000,
+      )
 
     fx.effect(
       "kills a running process",

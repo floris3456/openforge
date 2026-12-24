@@ -8,6 +8,7 @@ import { RunnerOutput } from "../src/output.js"
 import { RunnerPaths } from "../src/paths.js"
 import { RunnerProtocol } from "../src/protocol.js"
 import { RunnerServer } from "../src/server.js"
+import { ends, script, started as begun, sweep, alive as running } from "./fixture/process-session.js"
 import { alive, clock, command, folder, run, serve, served, until } from "./fixture/runner.js"
 
 const collect = (connection: RunnerClient.Connection, id: string, offset = 0, output = true) =>
@@ -112,6 +113,57 @@ describe("runner", () => {
         expect(exit.ended - exit.started).toBeGreaterThanOrEqual(200)
         expect(alive(started.command.pid)).toBe(false)
         yield* Effect.promise(() => until(() => !alive(child)))
+      }),
+    )
+    await host.rest()
+  })
+
+  // `timeout` makes a process group of its own, so a signal to the command's group alone leaves it running with all it
+  // started (workspace task 0evh5178982s).
+  for (const [way, stop] of [
+    ["a `kill` of its number from outside", (_connection, _id, pid) => Effect.sync(() => process.kill(pid, "SIGTERM"))],
+    ["its deadline", (connection, id) => connection.deadline(id, Date.now())],
+    ["the client's stop", (connection, id) => connection.signal(id, "SIGTERM")],
+    ["its removal", (connection, id) => connection.signal(id, "SIGTERM", { remove: true })],
+  ] as ReadonlyArray<
+    [string, (connection: RunnerClient.Connection, id: string, pid: number) => Effect.Effect<unknown, unknown>]
+  >)
+    for (const ignore of [false, true])
+      test(`${way} ends what a command started in a group of its own${ignore ? ", even what ignores a SIGTERM" : ""}, and not what has a session of its own`, async () => {
+        await using host = await served({ killAfter: 200 })
+        await run(
+          Effect.gen(function* () {
+            const connection = yield* RunnerClient.connect(host.runner.directory)
+            const input = command(host.path, script(host.path, { ignore }))
+            const started = yield* connection.start(input)
+            const { inner, apart } = yield* Effect.promise(() => begun(host.path))
+            yield* Effect.addFinalizer(() => Effect.sync(() => sweep(inner, apart)))
+            const watched = yield* watching(connection, input.id, 0, false)
+            yield* stop(connection, input.id, started.command.pid)
+            if (way === "its deadline") host.clock.pass()
+            exitOf(yield* Fiber.join(watched))
+            expect(yield* Effect.promise(() => ends(inner))).toBe(true)
+            expect(running(apart)).toBe(true)
+          }),
+        )
+        await host.rest()
+      })
+
+  test("a command that ends by itself leaves what it started in the background", async () => {
+    await using host = await served()
+    await run(
+      Effect.gen(function* () {
+        const connection = yield* RunnerClient.connect(host.runner.directory)
+        const input = command(
+          host.path,
+          `(${script(host.path)}) & while [ ! -e "${host.path}/inner" ]; do sleep 0.01; done; exit 3`,
+        )
+        yield* connection.start(input)
+        const watched = yield* watching(connection, input.id, 0, false)
+        const { inner, apart } = yield* Effect.promise(() => begun(host.path))
+        yield* Effect.addFinalizer(() => Effect.sync(() => sweep(inner, apart)))
+        expect(exitOf(yield* Fiber.join(watched))).toMatchObject({ status: "exited", code: 3 })
+        expect(running(inner)).toBe(true)
       }),
     )
     await host.rest()

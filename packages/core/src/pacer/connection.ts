@@ -1,7 +1,7 @@
 export * as PacerConnection from "./connection.js"
 
 import { isDeepStrictEqual } from "node:util"
-import { Clock, Context, Effect, Exit, Layer, Option, Queue, Result, Schema, Scope, Stream } from "effect"
+import { Clock, Context, DateTime, Effect, Exit, Layer, Option, Queue, Result, Schema, Scope, Stream } from "effect"
 import { makeParser } from "effect/encoding/Sse"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import type { Model } from "@opencode/schema/model"
@@ -232,6 +232,7 @@ interface Info {
   readonly parentID?: SessionID
   readonly agent?: string
   readonly title?: string
+  readonly created?: number
 }
 
 /** The chats' wakes as told to CPP: each chat's next wake by its UUID, and whether CPP takes them (undefined until it
@@ -379,9 +380,10 @@ export const layer = Layer.effect(
     // A subagent's wake by news waits while its parent's caps are full (workspace spec nested-agents, section 2).
     const caps = yield* Effect.serviceOption(SubagentCaps.Service)
 
+    const began = yield* Clock.currentTimeMillis
     const link: Link = {
       endpoint: undefined,
-      status: { state: "unset", since: yield* Clock.currentTimeMillis, refused: false },
+      status: { state: "unset", since: began, refused: false },
       contact: undefined,
       offset: 0,
       bounds: undefined,
@@ -552,6 +554,9 @@ export const layer = Layer.effect(
       byUuid.delete(chat.uuid)
     }
 
+    /** No chat CPP has was forgotten for room in this run. */
+    let allHeld = true
+
     /** The chat, held from now on and moved to the newest end. */
     const touch = (sessionID: SessionID) => {
       const found = chats.get(sessionID)
@@ -604,7 +609,9 @@ export const layer = Layer.effect(
       if (chats.size > CHATS)
         for (const held of chats.values()) {
           if (chats.size <= CHATS) break
-          if (!busy(held)) forget(held)
+          if (busy(held)) continue
+          allHeld &&= !held.on
+          forget(held)
         }
       return chat
     }
@@ -612,7 +619,7 @@ export const layer = Layer.effect(
     /**
      * The chat, for its rare events and its background jobs, unless CPP is known to have none. After a restart a chat
      * not seen yet is CPP's when CPP lists it; its list ends at the newest `LISTED`, so for any other CPP is asked
-     * once, by its view, before anything is told of it (`Chat.ask`).
+     * once, by its view, before anything is told of it (`Chat.ask`); one begun in this run is CPP's by its first step.
      */
     const known = (sessionID: SessionID) => {
       const chat = chats.get(sessionID)
@@ -873,6 +880,7 @@ export const layer = Layer.effect(
             ...(info.parentID ? { parentID: info.parentID } : {}),
             ...(info.agent ? { agent: info.agent } : {}),
             ...(info.title ? { title: info.title } : {}),
+            created: DateTime.toEpochMillis(info.time.created),
           }),
         ),
         Effect.orElseSucceed((): Info => ({})),
@@ -940,9 +948,16 @@ export const layer = Layer.effect(
 
     /** Asks CPP for a chat it didn't list, and drops what waits to be told when it has none; false when unanswered. */
     const confirm = Effect.fnUntraced(function* (chat: Chat) {
+      // A step made it CPP's meanwhile.
+      if (chat.on) {
+        chat.ask = false
+        return true
+      }
       const waiting = chat.events
       chat.read = false
-      if (!(yield* readView(chat))) return false
+      // A chat begun in this run has gone to CPP by no step yet: nothing to ask.
+      if (allHeld && chat.info?.created !== undefined && chat.info.created >= began) chat.missing = true
+      else if (!(yield* readView(chat))) return false
       chat.ask = false
       if (chat.on && !chat.missing) return true
       chat.events = chat.events.filter((event) => !waiting.includes(event))

@@ -39,6 +39,7 @@ import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionProjector } from "@opencode/core/session/projector"
+import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
@@ -897,6 +898,19 @@ const chat = (h: Harness, parentID?: SessionID) =>
   Effect.map(
     parentID ? h.sessions.create({ parentID }) : h.sessions.create({ location: h.location }),
     (info) => info.id,
+  )
+
+/** A chat from before this run of the service. */
+const older = (h: Harness, parentID?: SessionID) =>
+  chat(h, parentID).pipe(
+    Effect.tap((id) =>
+      h.database.db
+        .update(SessionTable)
+        .set({ time_created: -1 })
+        .where(eq(SessionTable.id, id))
+        .run()
+        .pipe(Effect.orDie),
+    ),
   )
 
 /** A view's fields saying CPP gives the chat `minutes` of pings without its own settings (`effective.inherited`). */
@@ -2116,6 +2130,26 @@ describe("PacerConnection chats", () => {
     }),
   )
 
+  it.effect("tells a new title of a chat of this run it holds no longer, as more than it holds followed", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const first = yield* chat(h)
+      h.cpp.views.set(PacerSessionID.make(first), chatView(PacerSessionID.make(first), h.cpp.time()))
+      yield* step(h, first)
+      yield* idle(h)
+      yield* Effect.forEach(Array.from({ length: PacerConnection.CHATS }), () =>
+        Effect.flatMap(chat(h), (id) => step(h, id)),
+      )
+      const labels = () =>
+        seen(h, `${viewPath(first)}/events`, "POST").filter((item) => (item.body as Json).type === "label").length
+      const before = labels()
+      yield* h.sessions.rename({ sessionID: first, title: "A later title" })
+      yield* until("told", () => labels() === before + 1)
+      expect(seen(h, viewPath(first))).toHaveLength(1)
+    }),
+  )
+
   it.effect("reads a chat a TUI asks for after each step once per step, at once, however often asked", () =>
     Effect.gen(function* () {
       const h = yield* harness()
@@ -3099,8 +3133,8 @@ describe("PacerConnection chats", () => {
     () =>
       Effect.gen(function* () {
         const h = yield* harness()
-        const [waiting, parent, back, foreign] = yield* Effect.forEach([0, 1, 2, 3], () => chat(h))
-        const child = yield* chat(h, parent)
+        const [waiting, parent, back, foreign] = yield* Effect.forEach([0, 1, 2, 3], () => older(h))
+        const child = yield* older(h, parent)
         // CPP's list is full of newer chats; it has these too, but the last, whose steps went to another provider.
         h.cpp.stated = Array.from({ length: PacerConnection.LISTED }, (_, index) => ({
           id: 1_000 + index,
@@ -3157,7 +3191,7 @@ describe("PacerConnection chats", () => {
   it.effect("asks again for a chat outside CPP's list when the answer came too late", () =>
     Effect.gen(function* () {
       const h = yield* harness()
-      const id = yield* chat(h)
+      const id = yield* older(h)
       h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), h.cpp.time()))
       const stop = yield* background(h, "sh_late", {
         kind: "shell",
@@ -3261,7 +3295,7 @@ describe("PacerConnection chats", () => {
         const h = yield* harness()
         const [renamed, remodelled, switched, reverted, compacted, deleted, foreign, through] = yield* Effect.forEach(
           Array.from({ length: 8 }),
-          () => chat(h),
+          () => older(h),
         )
         for (const id of [renamed, remodelled, switched, reverted, compacted, deleted])
           h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), h.cpp.time()))

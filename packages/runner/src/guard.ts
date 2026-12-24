@@ -5,7 +5,8 @@ import fs from "node:fs"
 // What an agent's command can end by a mistake in a number, such as a variable that is empty, 0 or 1 in
 // `kill -- -$pid`: -1 is every process of the user, and in a container whose first process is the user's too, 1 is the
 // container itself, with the service and all its chats (24 Dec 2026). A shell has `kill` built in and every language its
-// own, so the kernel refuses it: a filter the runner puts on itself, which every command inherits and none can take off.
+// own, so the kernel refuses it: a filter the runner puts on itself, on all its threads, which every command inherits from
+// whichever starts it and none can take off.
 // The command goes on with "Operation not permitted". A chat's own commands are signalled as before, by number, parent
 // and group, whichever runner started them. The service's own number is not refused: `openforge service stop` and an
 // update started from a chat signal it on purpose.
@@ -26,7 +27,7 @@ export const refused = (chunk: Uint8Array) => {
 }
 
 export type Native = {
-  readonly installFilter: (program: Uint8Array) => void
+  readonly installFilterOnThreads: (program: Uint8Array) => void
   readonly noNewPrivileges: () => void
 }
 
@@ -49,7 +50,7 @@ export async function install(options: {
     const filter = Seccomp.signals([1, -1, process.pid])
     try {
       // Root needs nothing else for it.
-      native.installFilter(filter)
+      native.installFilterOnThreads(filter)
     } catch {
       const raising = RAISING.find(options.has ?? ((program) => Bun.which(program) !== null))
       if (raising) {
@@ -57,7 +58,7 @@ export async function install(options: {
         return false
       }
       native.noNewPrivileges()
-      native.installFilter(filter)
+      native.installFilterOnThreads(filter)
     }
     return true
   } catch (cause) {

@@ -146,7 +146,7 @@ export const each = Effect.fn("RestartFamilies.each")(function* (
         abandonSubtrees: (options) => store.abandonSubtrees({ ...options, within: input.chats }),
       },
       jobs: {
-        ...jobs,
+        ...RestartHold.letting(db, jobs),
         // The rows found at the start that are still there: one a chat adds while the sweep runs is no leftover.
         pendingBackground:
           ids.size === 0
@@ -278,7 +278,17 @@ export const each = Effect.fn("RestartFamilies.each")(function* (
                 chats: unit,
                 rows: rows.filter((background) => unit.has(workerOf(background))),
                 shells: commands.filter((shell) => unit.has(shell.sessionID)),
-                settled: RestartHold.release(db, unit),
+                // Its commands and pictures are followed or told by then; its agents and scripts run again after.
+                settled: Effect.andThen(
+                  RestartHold.taken(
+                    db,
+                    rows.filter(
+                      ({ recovery }) =>
+                        recovery.kind !== "subagent" && recovery.kind !== "codemode" && unit.has(recovery.sessionID),
+                    ),
+                  ),
+                  RestartHold.release(db, unit),
+                ),
               }),
             ),
           ),

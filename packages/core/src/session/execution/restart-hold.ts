@@ -38,15 +38,26 @@ export const release = (db: DB, sessionIDs: Iterable<SessionSchema.ID>) =>
   })
 
 /** Forgets the work, once it runs again or its end was told. */
-export const taken = (db: DB, rows: Iterable<Job.Background>) =>
+export const taken = (db: DB, rows: Iterable<{ readonly id: string }>) =>
   Effect.sync(() => {
     for (const row of rows) work.get(db)?.delete(row.id)
   })
 
-/** The jobs with the held ones among those that run. */
+/** The jobs with the held ones among those that run and those whose end wasn't told: a report waits for the latter. */
 export const counting = (db: DB, jobs: Job.Interface): Job.Interface => ({
   ...jobs,
   runningBackground: Effect.map(jobs.runningBackground, (running) => [...running, ...(work.get(db)?.values() ?? [])]),
+  unacknowledgedBackground: Effect.map(jobs.unacknowledgedBackground, (open) => [
+    ...open,
+    ...[...(work.get(db) ?? [])].map(([id, recovery]) => ({ id, recovery })),
+  ]),
+})
+
+/** The jobs, where work that runs again is held no longer: counted on, its end would come while it still seems to run. */
+export const letting = (db: DB, jobs: Job.Interface): Job.Interface => ({
+  ...jobs,
+  start: (input) => Effect.tap(jobs.start(input), () => taken(db, [input])),
+  rehydrate: (input) => Effect.tap(jobs.rehydrate(input), () => taken(db, [input])),
 })
 
 /** `poke` for every chat but a held one that isn't running. */

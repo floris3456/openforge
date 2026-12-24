@@ -65,6 +65,8 @@ const chat = (name: string) => SessionSchema.ID.make(`ses_family_${name}`)
 const HOME = "/project"
 const STUCK = "/stuck"
 const MACHINE = "devbox:/work"
+/** A folder on a machine opens before its chat is taken up, whatever runs there. This one opens as `STUCK` does. */
+const FAR = "devbox:/stuck"
 /** How long an unreachable machine's folder takes to give up here. */
 const GIVES_UP = 60_000
 
@@ -86,8 +88,39 @@ const until = Effect.fnUntraced(function* (holds: Effect.Effect<boolean>) {
   for (let tries = 0; tries < 1_000 && !(yield* holds); tries++) yield* pause(10)
 })
 
+const answers = { count: 0 }
+/** An answer at the chat's end that says its work is done. */
+const answered = Effect.fnUntraced(function* (db: Database.Interface["db"], sessionID: SessionSchema.ID) {
+  const { id, type, ...data } = Schema.encodeSync(SessionMessage.Info)(
+    SessionMessage.Assistant.make({
+      id: SessionMessage.ID.create(),
+      type: "assistant",
+      agent: Agent.ID.make("general"),
+      model: Model.Ref.make({ id: Model.ID.make("test"), providerID: Provider.ID.make("test") }),
+      content: [SessionMessage.AssistantText.make({ type: "text", text: "[parent: done] ready" })],
+      time: { created: DateTime.makeUnsafe(1), completed: DateTime.makeUnsafe(2) },
+    }),
+  )
+  yield* db
+    .insert(SessionMessageTable)
+    .values({
+      id: SessionMessage.ID.make(id),
+      session_id: sessionID,
+      type,
+      seq: 10_000 + answers.count++,
+      time_created: 1,
+      data,
+    })
+    .run()
+    .pipe(Effect.orDie)
+})
+
 /** A restart whose chats' turns are noted with the clock's time; the folder `STUCK` opens once `open` is told to. */
-const restarted = Effect.fnUntraced(function* (options?: { readonly flags?: string }) {
+const restarted = Effect.fnUntraced(function* (options?: {
+  readonly flags?: string
+  /** Each turn ends with an answer for the chat above it. */
+  readonly answers?: boolean
+}) {
   const database = yield* Database.Service
   const bus = yield* Bus.Service
   const store = yield* SessionStore.Service
@@ -108,6 +141,7 @@ const restarted = Effect.fnUntraced(function* (options?: { readonly flags?: stri
             jobs: (yield* jobs.runningBackground).flatMap((row) => (row.kind === "shell" ? [row.shellID] : [])),
           })
           yield* inbox.promote(input.sessionID, "input")
+          if (options?.answers) yield* answered(database.db, input.sessionID)
           return SessionRunner.DrainResult.Complete()
         }).pipe(Effect.provideService(SessionInbox.Service, inbox)),
     }),
@@ -132,11 +166,12 @@ const restarted = Effect.fnUntraced(function* (options?: { readonly flags?: stri
       list: () => Effect.succeed([]),
       wait: () => Effect.never,
       result: () => Effect.never,
-      stop: () => Effect.never,
+      stop: (id: Shell.ID) => Effect.succeed(shellInfo(id)),
     } as unknown as Shell.Interface,
   )
   const opening = (directory: string): Effect.Effect<void, Location.UnavailableError> => {
-    if (directory === STUCK) return Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(open)))
+    if (directory === STUCK || directory === FAR)
+      return Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(open)))
     if (directory !== MACHINE) return Effect.void
     return Deferred.succeed(asked, undefined).pipe(
       Effect.andThen(Effect.sleep(GIVES_UP)),
@@ -435,10 +470,10 @@ describe("a restart with a folder that doesn't open", () => {
       yield* seed(lead)
       yield* seed(middle, { parent: lead })
       yield* helper(lead, middle)
-      yield* seed(stuck, { directory: STUCK, parent: middle })
+      yield* seed(stuck, { directory: FAR, parent: middle })
       yield* helper(middle, stuck)
       const jobs = yield* Job.Service
-      const { open, went, waits } = yield* restarted({ flags: "subagent_join" })
+      const { open, went, waits } = yield* restarted({ flags: "subagent_join", answers: true })
       yield* waits
       yield* TestClock.adjust("5 seconds")
       expect(yield* went(2)).toEqual([lead, middle])

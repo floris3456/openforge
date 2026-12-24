@@ -1742,18 +1742,22 @@ describe("SubagentTool", () => {
     /** What the child got: its queued and its delivered messages. */
     const received = (sessions: Session.Interface, id: Session.ID) =>
       Effect.all([sessions.inbox(id), sessions.context(id)]).pipe(Effect.map((both) => both.flat()))
-    /** CPP's answer to the requests whose path ends with `suffix` waits until released, then is a 503. */
-    const stall = (suffix: string) => {
+    /** CPP's answer to the requests whose path ends with `suffix` waits until released, then is a 503 or `then`'s. */
+    const stall = (
+      suffix: string,
+      then: (request: Parameters<typeof tasksServer.pass>[0]) => Response | Promise<Response> = () =>
+        Response.json({ error: { type: "unavailable", message: "too late" } }, { status: 503 }),
+    ) => {
       const gate = Promise.withResolvers<void>()
       tasksServer.control.answer = async (request) => {
         if (!request.path.endsWith(suffix)) return tasksServer.pass(request)
         await gate.promise
-        return Response.json({ error: { type: "unavailable", message: "too late" } }, { status: 503 })
+        return then(request)
       }
       return gate.resolve
     }
 
-    /** The assign or the start of a call on task `id` waits for CPP until PacerHttp's 10 s are over. */
+    /** The assign of a call on task `id` waits for CPP until PacerHttp's 10 s are over, its start until its own 45 s. */
     const late = Effect.fnUntraced(function* (
       h: Effect.Success<ReturnType<typeof prepare>>,
       id: string,
@@ -1766,10 +1770,28 @@ describe("SubagentTool", () => {
       yield* poll(`the ${call} request arrived`, () =>
         tasksServer.calls().some((item) => item.path === `${h.base}/tasks/${id}/${call}`),
       )
-      yield* TestClock.adjust("10 seconds")
+      yield* TestClock.adjust(call === "assign" ? "10 seconds" : "45 seconds")
       const settled = yield* Fiber.join(fiber)
       release()
       return settled
+    })
+    /** A call whose start CPP answers with `then` 30 s after it came, as while it checks the work against the rulings. */
+    const checked = Effect.fnUntraced(function* (
+      h: Effect.Success<ReturnType<typeof prepare>>,
+      id: string,
+      then: Parameters<typeof stall>[1],
+    ) {
+      const release = stall("/start", then)
+      const fiber = yield* h
+        .run({ agent: "reviewer", description: "checked", prompt: "do it", taskID: id }, "call-checked")
+        .pipe(Effect.forkChild({ startImmediately: true }))
+      yield* poll("the start request arrived", () =>
+        tasksServer.calls().some((item) => item.path === `${h.base}/tasks/${id}/start`),
+      )
+      yield* TestClock.adjust("30 seconds")
+      for (const child of yield* h.children) expect(yield* received(h.sessions, child.id)).toEqual([])
+      release()
+      return yield* Fiber.join(fiber)
     })
     /** An address where nothing listens. */
     const nowhere = Effect.promise(async () => {
@@ -1819,7 +1841,7 @@ describe("SubagentTool", () => {
               failed(
                 `setting task ${task.id} active for it`,
                 task.id,
-                "CLIProxyPacer is unreachable: no answer within 10s",
+                "CLIProxyPacer is unreachable: no answer within 45s",
               ),
             )
             // The child's session was made before the start; it got no message.
@@ -1827,6 +1849,78 @@ describe("SubagentTool", () => {
             expect(made).toHaveLength(1)
             for (const child of made) expect(yield* received(h.sessions, child.id)).toEqual([])
             expect((yield* h.read(task.id)).state).toBe("todo")
+          }),
+        ),
+    )
+
+    tasksIt.effect("a start CPP answers after 30 s is a start like any other", () =>
+      withDir((dir) =>
+        Effect.gen(function* () {
+          const h = yield* prepare(dir)
+          const task = yield* h.make("Checked for a while")
+          const settled = yield* checked(h, task.id, tasksServer.pass)
+          expect(settled.error).toBeUndefined()
+          const child = outputSessionID(settled.metadata)
+          expect(settled.content).toEqual([{ type: "text", text: completedOutput(child) }])
+          expect(yield* h.children).toEqual([{ id: child }])
+          expect(yield* h.read(task.id)).toMatchObject({ state: "active", worker: { chat: child } })
+          expect(tasksServer.calls().filter((item) => item.path === `${h.base}/tasks/${task.id}/start`)).toHaveLength(1)
+        }),
+      ),
+    )
+
+    tasksIt.effect("a start CPP holds after 30 s is told in CPP's words, and the child made gets nothing", () =>
+      withDir((dir) =>
+        Effect.gen(function* () {
+          const h = yield* prepare(dir)
+          const task = yield* h.make("Ruled out")
+          const words = "Not started: the person ruled this out (fake)."
+          const settled = yield* checked(h, task.id, () =>
+            Response.json({ text: words, error: { code: "held", message: "held" }, place: null }),
+          )
+          expect(settled.status).toBe("error")
+          expect(settled.error?.message).toBe(words)
+          const made = yield* h.children
+          expect(made).toHaveLength(1)
+          for (const child of made) expect(yield* received(h.sessions, child.id)).toEqual([])
+        }),
+      ),
+    )
+
+    tasksIt.effect(
+      "a start whose answer comes after its call ended starts nothing, and the call sent again starts one child",
+      () =>
+        withDir((dir) =>
+          Effect.gen(function* () {
+            const h = yield* prepare(dir)
+            const task = yield* h.make("Answered too late")
+            const input = { agent: "reviewer", description: "again", prompt: "do it", taskID: task.id }
+            const starts = () => tasksServer.calls().filter((item) => item.path === `${h.base}/tasks/${task.id}/start`)
+            const answered = Promise.withResolvers<void>()
+            const release = stall("/start", async (request) => {
+              const answer = await tasksServer.pass(request)
+              answered.resolve()
+              return answer
+            })
+            const fiber = yield* h.run(input, "call-stopped").pipe(Effect.forkChild({ startImmediately: true }))
+            yield* poll("the start request arrived", () => starts().length === 1)
+            // The person stops the call while it waits.
+            yield* TestClock.adjust("20 seconds")
+            yield* Fiber.interrupt(fiber)
+            const [first] = yield* h.children
+            release()
+            yield* Effect.promise(() => answered.promise)
+            expect(yield* h.read(task.id)).toMatchObject({ state: "active", worker: { chat: first!.id } })
+            expect(yield* received(h.sessions, first!.id)).toEqual([])
+
+            const settled = yield* h.run(input, "call-again")
+            const second = outputSessionID(settled.metadata)
+            expect(second).not.toBe(first!.id)
+            expect(settled.content).toEqual([{ type: "text", text: completedOutput(second) }])
+            expect(yield* h.read(task.id)).toMatchObject({ state: "active", worker: { chat: second } })
+            expect(yield* received(h.sessions, first!.id)).toEqual([])
+            expect(yield* h.children).toHaveLength(2)
+            expect(starts()).toHaveLength(2)
           }),
         ),
     )

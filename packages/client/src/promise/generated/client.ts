@@ -299,6 +299,10 @@ import type {
   ExperimentalAttentionFollowOutput,
   ExperimentalAttentionClaimInput,
   ExperimentalAttentionClaimOutput,
+  ExperimentalAttentionClipboardInput,
+  ExperimentalAttentionClipboardOutput,
+  ExperimentalAttentionClipboardReplyInput,
+  ExperimentalAttentionClipboardReplyOutput,
   ExperimentalAttentionTestInput,
   ExperimentalAttentionTestOutput,
   ExperimentalPacerStatusOutput,
@@ -2047,7 +2051,7 @@ export function make(options: ClientOptions) {
             {
               method: "GET",
               path: `/api/experimental/attention/follow`,
-              query: { desktop: input?.["desktop"] },
+              query: { desktop: input?.["desktop"], clipboard: input?.["clipboard"] },
               successStatus: 200,
               declaredStatuses: [400, 401],
               empty: false,
@@ -2060,6 +2064,30 @@ export function make(options: ClientOptions) {
               method: "POST",
               path: `/api/experimental/attention/claim`,
               body: { batch: input["batch"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        clipboard: (input: ExperimentalAttentionClipboardInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalAttentionClipboardOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/attention/clipboard`,
+              body: { terminals: input["terminals"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        clipboardReply: (input: ExperimentalAttentionClipboardReplyInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalAttentionClipboardReplyOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/attention/clipboard/reply`,
+              body: { id: input["id"], reply: input["reply"] },
               successStatus: 200,
               declaredStatuses: [400, 401],
               empty: false,

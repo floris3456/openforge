@@ -1,7 +1,7 @@
 import { PacerAttention } from "@opencode/core/pacer/attention"
 import { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
-import { Clock, Effect, Queue, Stream } from "effect"
+import { Clock, Deferred, Effect, Option, Queue, Stream } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { ServerInfo } from "../server-info"
 
@@ -14,6 +14,11 @@ const KEYED_MS = 10 * 60_000
 export const UNKEYED_MS = 3_000
 // The most occurrences it knows at once, should TUIs report very many; the oldest goes first.
 const REMEMBERED = 1_000
+
+// How long a player may take to say whether a key was pressed at its computer; one that says nothing counts as not.
+const WHERE_MS = 1_000
+// How long the one computer may take to send what its clipboard holds: a large picture over a slow line.
+const CONTENT_MS = 30_000
 
 // A test reads as one: its title is "openforge test".
 const TEST_MESSAGES: Record<Attention.TestKind, string> = {
@@ -38,11 +43,24 @@ export const makeAttention = Effect.gen(function* () {
   // Whose the notification is: a player's that shows them, else the first TUI's that can show one. A TUI in tmux
   // without its terminal's sequence can't, and must not take it from one in a terminal that can.
   const shown = createFirsts()
-  // Each player's queue, and whether it shows desktop notifications.
-  const players = new Map<Queue.Queue<string>, boolean>()
+  // Each player's queue, whether it shows desktop notifications, and the computer whose clipboard it can read.
+  const players = new Map<Queue.Queue<string>, { readonly desktop: boolean; readonly clipboard?: string }>()
+  // What players were asked about their clipboard, until they answer.
+  const asked = new Map<string, Deferred.Deferred<Attention.ClipboardReply>>()
+  const ask = (player: Queue.Queue<string>, question: "where" | "content", ms: number) =>
+    Effect.gen(function* () {
+      const id = crypto.randomUUID()
+      const reply = yield* Deferred.make<Attention.ClipboardReply>()
+      asked.set(id, reply)
+      Queue.offerUnsafe(player, frame({ type: "clipboard", id, ask: question }))
+      return yield* Deferred.await(reply).pipe(
+        Effect.timeoutOption(ms),
+        Effect.ensuring(Effect.sync(() => asked.delete(id))),
+      )
+    })
   const connected = (): Attention.Players => ({
     sound: players.size > 0,
-    desktop: Array.from(players.values()).some(Boolean),
+    desktop: Array.from(players.values()).some((player) => player.desktop),
   })
   const deliver = (event: Attention.FollowEvent) => {
     if (players.size === 0) return
@@ -113,13 +131,65 @@ export const makeAttention = Effect.gen(function* () {
         })
         return { data: connected() }
       }),
-    follow: (desktop: boolean) =>
+    clipboard: (terminals: number) =>
+      Effect.gen(function* () {
+        const readers = [...players].flatMap(([queue, player]) =>
+          player.clipboard === undefined ? [] : [{ queue, computer: player.clipboard }],
+        )
+        const replies = yield* Effect.forEach(
+          readers,
+          (reader) =>
+            ask(reader.queue, "where", WHERE_MS).pipe(
+              Effect.map((reply) =>
+                Option.isSome(reply) && reply.value.type === "where" ? [{ ...reader, ...reply.value }] : [],
+              ),
+            ),
+          { concurrency: "unbounded" },
+        )
+        const told = replies.flat()
+        const here = told.filter((reply) => reply.here)
+        // Two players of one computer are one computer.
+        const computers = [...new Set(here.map((reader) => reader.computer))]
+        const each = new Map<string, number>()
+        for (const reply of told) each.set(reply.computer, Math.max(reply.terminals, each.get(reply.computer) ?? 0))
+        const unseen = [...each.values()].reduce((sum, count) => sum + count, 0) < terminals
+        const reader = here[0]
+        if (reader === undefined || computers.length !== 1 || unseen) {
+          yield* Effect.logDebug("clipboard asked for, no single computer", {
+            players: readers.length,
+            computers,
+            unseen,
+          })
+          return {
+            data: {
+              type: "unknown" as const,
+              computers,
+              players: readers.length,
+              ...(unseen && computers.length > 0 ? { unseen: true as const } : {}),
+            },
+          }
+        }
+        const { computer } = reader
+        const reply = yield* ask(reader.queue, "content", CONTENT_MS)
+        const answer = Option.getOrUndefined(reply)
+        // Never what it holds.
+        yield* Effect.logDebug("clipboard asked for", { computer, answer: answer?.type ?? "timed_out" })
+        if (answer?.type === "content") return { data: { ...answer, computer } }
+        const why = answer === undefined ? "timed_out" : answer.type === "nothing" ? answer.why : "failed"
+        return { data: { type: "nothing" as const, computer, why } }
+      }),
+    clipboardReply: (id: string, reply: Attention.ClipboardReply) =>
+      Effect.gen(function* () {
+        const waiting = asked.get(id)
+        return { data: waiting !== undefined && (yield* Deferred.succeed(waiting, reply)) }
+      }),
+    follow: (desktop: boolean, clipboard?: string) =>
       Effect.gen(function* () {
         const info = yield* ServerInfo.Service
         const events = Stream.unwrap(
           Effect.acquireRelease(
             Queue.dropping<string>(PLAYER_BACKLOG).pipe(
-              Effect.tap((queue) => Effect.sync(() => players.set(queue, desktop))),
+              Effect.tap((queue) => Effect.sync(() => players.set(queue, { desktop, clipboard }))),
             ),
             (queue) =>
               Effect.sync(() => players.delete(queue)).pipe(Effect.andThen(Queue.shutdown(queue)), Effect.asVoid),

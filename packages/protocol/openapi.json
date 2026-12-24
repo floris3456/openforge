@@ -15614,6 +15614,15 @@
               "enum": ["true", "false"]
             },
             "required": false
+          },
+          {
+            "name": "clipboard",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false
           }
         ],
         "security": [],
@@ -15786,6 +15795,124 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Attention.ClaimPayload"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/attention/clipboard": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.attention.clipboard",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Attention.Clipboard"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "A TUI whose person pasted asks for the clipboard of the computer they sit at. The service asks each connected player that can read one whether a key was just pressed at its computer in a terminal that leads here, and only the one computer that says so for what its clipboard holds. Nothing of it is stored or logged. Experimental: may change without compatibility guarantees.",
+        "summary": "Read the person's clipboard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Attention.ClipboardAsk"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/attention/clipboard/reply": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.attention.clipboardReply",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "A player answers what the service asked it about its computer's clipboard; false when nobody waits for the answer any more. Experimental: may change without compatibility guarantees.",
+        "summary": "Answer about a clipboard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Attention.ClipboardReplyPayload"
               }
             }
           },
@@ -26484,6 +26611,152 @@
         "required": ["batch"],
         "additionalProperties": false
       },
+      "Attention.Clipboard": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["content"]
+              },
+              "computer": {
+                "type": "string"
+              },
+              "mime": {
+                "type": "string",
+                "enum": ["text/plain", "image/png"]
+              },
+              "data": {
+                "type": "string"
+              }
+            },
+            "required": ["type", "computer", "mime", "data"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["nothing"]
+              },
+              "computer": {
+                "type": "string"
+              },
+              "why": {
+                "$ref": "#/components/schemas/Attention.ClipboardFailure"
+              }
+            },
+            "required": ["type", "computer", "why"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["unknown"]
+              },
+              "computers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "players": {
+                "type": "number"
+              },
+              "unseen": {
+                "type": "boolean",
+                "enum": [true]
+              }
+            },
+            "required": ["type", "computers", "players"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Attention.ClipboardAsk": {
+        "type": "object",
+        "properties": {
+          "terminals": {
+            "type": "number"
+          }
+        },
+        "required": ["terminals"],
+        "additionalProperties": false
+      },
+      "Attention.ClipboardFailure": {
+        "type": "string",
+        "enum": ["empty", "too_large", "timed_out", "unsupported", "failed"]
+      },
+      "Attention.ClipboardReply": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["where"]
+              },
+              "here": {
+                "type": "boolean"
+              },
+              "terminals": {
+                "type": "number"
+              }
+            },
+            "required": ["type", "here", "terminals"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["content"]
+              },
+              "mime": {
+                "type": "string",
+                "enum": ["text/plain", "image/png"]
+              },
+              "data": {
+                "type": "string"
+              }
+            },
+            "required": ["type", "mime", "data"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["nothing"]
+              },
+              "why": {
+                "$ref": "#/components/schemas/Attention.ClipboardFailure"
+              }
+            },
+            "required": ["type", "why"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Attention.ClipboardReplyPayload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reply": {
+            "$ref": "#/components/schemas/Attention.ClipboardReply"
+          }
+        },
+        "required": ["id", "reply"],
+        "additionalProperties": false
+      },
       "Attention.FollowEvent": {
         "anyOf": [
           {
@@ -26516,6 +26789,24 @@
               }
             },
             "required": ["type", "occurrence"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["clipboard"]
+              },
+              "id": {
+                "type": "string"
+              },
+              "ask": {
+                "type": "string",
+                "enum": ["where", "content"]
+              }
+            },
+            "required": ["type", "id", "ask"],
             "additionalProperties": false
           }
         ]

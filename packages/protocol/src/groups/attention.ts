@@ -21,6 +21,8 @@ const BooleanFromString = Schema.Literals(["true", "false"]).pipe(
 const FollowQuery = Schema.Struct({
   /** The player also shows desktop notifications, so the TUIs leave theirs to it. */
   desktop: BooleanFromString.pipe(Schema.optional),
+  /** The player can read the clipboard of the computer it runs on: that computer's name. */
+  clipboard: Schema.String.check(Schema.isMaxLength(200)).pipe(Schema.optional),
 }).annotate({ identifier: "Attention.FollowQuery" })
 
 const TestPayload = Schema.Struct({ kind: Schema.Literals(Attention.testKinds) }).annotate({
@@ -28,6 +30,10 @@ const TestPayload = Schema.Struct({ kind: Schema.Literals(Attention.testKinds) }
 })
 
 const ClaimPayload = Schema.Struct({ batch: Schema.String }).annotate({ identifier: "Attention.ClaimPayload" })
+
+const ClipboardReplyPayload = Schema.Struct({ id: Schema.String, reply: Attention.ClipboardReply }).annotate({
+  identifier: "Attention.ClipboardReplyPayload",
+})
 
 /** Lives in the `server.experimental` group (see `groups/experimental.ts`). */
 export const AttentionEndpoints = [
@@ -59,6 +65,26 @@ export const AttentionEndpoints = [
       "claim",
       "Claim a CLIProxyPacer notification",
       "A TUI that would raise a `pacer.attention.raised` batch claims it first: the first claim answers true and that TUI raises it, every later one false. A batch no TUI claims within 2 s the service delivers to its players itself.",
+    ),
+  ),
+  HttpApiEndpoint.post("attention.clipboard", "/api/experimental/attention/clipboard", {
+    payload: Attention.ClipboardAsk,
+    success: Schema.Struct({ data: Attention.Clipboard }),
+  }).annotateMerge(
+    annotations(
+      "clipboard",
+      "Read the person's clipboard",
+      "A TUI whose person pasted asks for the clipboard of the computer they sit at. The service asks each connected player that can read one whether a key was just pressed at its computer in a terminal that leads here, and only the one computer that says so for what its clipboard holds. Nothing of it is stored or logged.",
+    ),
+  ),
+  HttpApiEndpoint.post("attention.clipboardReply", "/api/experimental/attention/clipboard/reply", {
+    payload: ClipboardReplyPayload,
+    success: Schema.Struct({ data: Schema.Boolean }),
+  }).annotateMerge(
+    annotations(
+      "clipboardReply",
+      "Answer about a clipboard",
+      "A player answers what the service asked it about its computer's clipboard; false when nobody waits for the answer any more.",
     ),
   ),
   HttpApiEndpoint.post("attention.test", "/api/experimental/attention/test", {

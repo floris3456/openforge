@@ -155,6 +155,57 @@ export const Players = Schema.Struct({
   handled: Schema.Literal(true).pipe(optional),
 }).annotate({ identifier: "Attention.Players" })
 
+/** Why a clipboard gave nothing. Never what was in it. */
+export const ClipboardFailure = Schema.Literals(["empty", "too_large", "timed_out", "unsupported", "failed"]).annotate({
+  identifier: "Attention.ClipboardFailure",
+})
+export type ClipboardFailure = typeof ClipboardFailure.Type
+
+/** What a player answers: whether a key was just pressed at its computer, then what its clipboard holds. */
+export const ClipboardReply = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("where"),
+    here: Schema.Boolean,
+    /** In how many of its terminals that lead to another machine a key was read in the last seconds. */
+    terminals: Schema.Finite,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("content"),
+    mime: Schema.Literals(["text/plain", "image/png"]),
+    /** Base64. */
+    data: Schema.String,
+  }),
+  Schema.Struct({ type: Schema.Literal("nothing"), why: ClipboardFailure }),
+]).annotate({ identifier: "Attention.ClipboardReply" })
+export type ClipboardReply = typeof ClipboardReply.Type
+
+/** What a TUI asks with: in how many terminals of its machine that come from outside a key was read in the last seconds. */
+export const ClipboardAsk = Schema.Struct({ terminals: Schema.Finite }).annotate({
+  identifier: "Attention.ClipboardAsk",
+})
+export type ClipboardAsk = typeof ClipboardAsk.Type
+
+/** What the TUI that asked for a paste gets. `computer` is the player's name for the computer it runs on. */
+export const Clipboard = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("content"),
+    computer: Schema.String,
+    mime: Schema.Literals(["text/plain", "image/png"]),
+    data: Schema.String,
+  }),
+  Schema.Struct({ type: Schema.Literal("nothing"), computer: Schema.String, why: ClipboardFailure }),
+  /** No single computer can be the one: `computers` are those that could be, none or several. */
+  Schema.Struct({
+    type: Schema.Literal("unknown"),
+    computers: Schema.Array(Schema.String),
+    /** How many connected players can read a clipboard. */
+    players: Schema.Finite,
+    /** A terminal here had a key that none of their computers accounts for: the person may sit at yet another one. */
+    unseen: Schema.Literal(true).pipe(optional),
+  }),
+]).annotate({ identifier: "Attention.Clipboard" })
+export type Clipboard = typeof Clipboard.Type
+
 /** What a service sends a player that follows it: first `following`, then every occurrence its TUIs report. */
 export const FollowEvent = Schema.Union([
   Schema.Struct({
@@ -167,6 +218,12 @@ export const FollowEvent = Schema.Union([
     occurrence: Occurrence,
     /** A test a player asked for (`openforge notify --test`). */
     test: Schema.Literal(true).pipe(optional),
+  }),
+  /** A person pasted: is the terminal at this player's computer (`where`)? Then only the one that is: its clipboard. */
+  Schema.Struct({
+    type: Schema.Literal("clipboard"),
+    id: Schema.String,
+    ask: Schema.Literals(["where", "content"]),
   }),
 ]).annotate({ identifier: "Attention.FollowEvent" })
 export type FollowEvent = typeof FollowEvent.Type

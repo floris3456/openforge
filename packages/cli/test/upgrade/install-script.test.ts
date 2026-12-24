@@ -1,18 +1,19 @@
 import { NodeServices } from "@effect/platform-node"
-import { describe, expect } from "bun:test"
-import { Effect } from "effect"
+import { describe, expect, test } from "bun:test"
+import { Duration, Effect } from "effect"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { testEffect } from "../../../core/test/lib/effect"
-import { publish, releaseServer, root } from "./fixture/fixture"
+import { Release } from "../../src/upgrade/release"
+import { pieces, publish, releaseServer, root } from "./fixture/fixture"
 
 const it = testEffect(NodeServices.layer)
 const script = path.resolve(import.meta.dir, "../../../../script/openforge/install.sh")
 
 // Runs install.sh with /bin/sh (dash on this machine) in a home of its own, without ~/.local/bin on PATH.
-const run = (home: string, base: string, args: string[] = [], env: Record<string, string> = {}) =>
+const run = (home: string, base: string, args: string[] = [], env: Record<string, string> = {}, file = script) =>
   Effect.promise(async () => {
-    const child = Bun.spawn(["/bin/sh", script, ...args], {
+    const child = Bun.spawn(["/bin/sh", file, ...args], {
       env: {
         HOME: home,
         PATH: [path.dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
@@ -150,4 +151,106 @@ describe("install.sh", () => {
       )
     }),
   )
+})
+
+// What install.sh runs beside a downloader.
+const used =
+  "awk basename chmod cut grep gzip head ln mkdir mktemp mv readlink rm sed sh sha256sum shasum tar uname".split(" ")
+
+// Both downloaders, each alone on PATH, with a script that waits 2 s for a silent server instead of 30.
+for (const tool of ["curl", "wget"] as const) {
+  const installed = Bun.which(tool, { PATH: "/usr/bin:/bin" })
+  const patient = Effect.fnUntraced(function* (home: string) {
+    const bin = path.join(home, "tools")
+    const file = path.join(home, "install.sh")
+    yield* Effect.promise(async () => {
+      await fs.mkdir(bin)
+      await Promise.all(
+        [tool, ...used].map(async (name) => {
+          const found = Bun.which(name, { PATH: "/usr/bin:/bin" })
+          if (found) await fs.symlink(found, path.join(bin, name))
+        }),
+      )
+      const text = await fs.readFile(script, "utf8")
+      await fs.writeFile(file, text.replace("\nsilence=30\n", "\nsilence=2\n"))
+    })
+    return (base: string) => run(home, base, ["0.0.2"], { PATH: bin }, file)
+  })
+  const nothing = (home: string) =>
+    Effect.promise(async () => {
+      const data = path.join(home, ".local", "share", "openforge")
+      expect(await fs.readdir(path.join(data, "releases"))).toEqual([])
+      expect(await fs.exists(path.join(home, ".local", "bin", "openforge"))).toBe(false)
+    })
+  const advice = "Check your connection, then run the installer again.\n"
+
+  describe.skipIf(!installed)(`install.sh with ${tool}`, () => {
+    it.live(
+      "ends with what to do when the server takes the connection and never answers",
+      () =>
+        Effect.gen(function* () {
+          const home = yield* root
+          const install = yield* patient(home)
+          const server = yield* releaseServer(
+            { "0.0.2": yield* Effect.promise(() => publish(home, "0.0.2")) },
+            undefined,
+            () => new Promise<Response>(() => {}),
+          )
+          const result = yield* install(server.url)
+          expect(result.code).toBe(1)
+          expect(result.stderr).toContain(`could not download ${server.url}/download/v0.0.2/release.json: `)
+          expect(result.stderr).toContain("nothing came for 2 seconds")
+          expect(result.stderr).toEndWith(advice)
+          yield* nothing(home)
+        }),
+      25_000,
+    )
+
+    it.live(
+      "ends when the archive stops halfway",
+      () =>
+        Effect.gen(function* () {
+          const home = yield* root
+          const install = yield* patient(home)
+          const server = yield* releaseServer(
+            { "0.0.2": yield* Effect.promise(() => publish(home, "0.0.2")) },
+            undefined,
+            (name, bytes) =>
+              name.endsWith(".tar.gz") ? pieces(bytes, { count: 4, wait: 100, stall: true }) : undefined,
+          )
+          const result = yield* install(server.url)
+          expect(result.code).toBe(1)
+          expect(result.stderr).toContain("could not download openforge-linux-x64.tar.gz of 0.0.2: ")
+          expect(result.stderr).toContain("nothing came for 2 seconds")
+          expect(result.stderr).toEndWith(advice)
+          yield* nothing(home)
+        }),
+      25_000,
+    )
+
+    it.live(
+      "lets a slow download that goes on take longer than that",
+      () =>
+        Effect.gen(function* () {
+          const home = yield* root
+          const install = yield* patient(home)
+          const release = yield* Effect.promise(() => publish(home, "0.0.2"))
+          const others = Array.from({ length: 100 }, (_, index) => `${"0".repeat(64)}  other-${index}.tar.gz\n`)
+          const server = yield* releaseServer(
+            { "0.0.2": { ...release, SHA256SUMS: release.SHA256SUMS + others.join("") } },
+            undefined,
+            (name, bytes) => (name === "SHA256SUMS" ? pieces(bytes, { count: 10, wait: 500 }) : undefined),
+          )
+          const result = yield* install(server.url)
+          expect(result.stderr).toBe("")
+          expect(result.code).toBe(0)
+          expect(result.stdout).toContain("openforge 0.0.2 is installed")
+        }),
+      25_000,
+    )
+  })
+}
+
+test("install.sh and the upgrade wait equally long for a silent server", async () => {
+  expect(await fs.readFile(script, "utf8")).toContain(`\nsilence=${Duration.toSeconds(Release.silence)}\n`)
 })

@@ -96,12 +96,15 @@ interface Cpp {
    * Blocker news by chat UUID (crates/cpa-server/src/memory/news.rs), with the client's own id of the chat when CPP
    * knows it: `GET /pacer/v1/news` lists the chats with news not told, a claim answers those, an ack marks them told.
    * A rule's news (kind `rule`) is answered only to a claim that says the chat works, and is never listed; any other
-   * only to a claim that doesn't.
+   * only to a claim that doesn't. A line that wakes nobody (a test's item with `quiet: true`, which CPP doesn't send)
+   * is answered to a working chat's claim with its news, and to any other beside news that wakes.
    */
   readonly news: Map<string, { readonly chat: string | null; readonly items: Json[] }>
   readonly told: Set<string>
   /** The chats (their UUIDs) out of others' wakes: their news waits, answered to a step's claim alone, never listed. */
   readonly spent: Set<string>
+  /** The list names the chats that have only quiet lines too (`quiet`); a CPP before them has no such field. */
+  quietListed: boolean
   /** The claims of news answer with this status while set. */
   claimFails: number | undefined
   /** The acks answer 500 while set. */
@@ -235,13 +238,19 @@ const fakeCpp = (now: () => number) =>
             : answer({ error: { type: "not_allowed", message: "not allowed" } }, 403)
         if (path === "/pacer/v1/sessions") return answer({ items: cpp.listed })
         const untold = (items: Json[]) => items.filter((item) => !cpp.told.has(String(item.id)))
+        const wakes = (items: Json[]) => untold(items).some((item) => item.kind !== "rule" && item.quiet !== true)
         if (path === "/pacer/v1/news")
           return answer({
             sessions: [...cpp.news]
-              .filter(
-                (entry) => !cpp.spent.has(entry[0]) && untold(entry[1].items).some((item) => item.kind !== "rule"),
-              )
+              .filter((entry) => !cpp.spent.has(entry[0]) && wakes(entry[1].items))
               .map((entry) => ({ session: entry[0], chat: entry[1].chat })),
+            ...(cpp.quietListed
+              ? {
+                  quiet: [...cpp.news]
+                    .filter((entry) => !wakes(entry[1].items) && untold(entry[1].items).some((item) => item.quiet))
+                    .map((entry) => ({ session: entry[0], chat: entry[1].chat })),
+                }
+              : {}),
           })
         const news = path.match(/^\/pacer\/v1\/sessions\/([^/]+)\/news(\/told)?$/)
         if (news && method === "POST") {
@@ -260,6 +269,7 @@ const fakeCpp = (now: () => number) =>
                 (item) =>
                   (all || (item.kind === "rule") === working) &&
                   (agents || item.agent !== true) &&
+                  (working || item.quiet !== true || wakes(items)) &&
                   (working || !cpp.spent.has(news[1])),
               ),
             })
@@ -389,6 +399,7 @@ const fakeCpp = (now: () => number) =>
         news: new Map(),
         told: new Set(),
         spent: new Set(),
+        quietListed: false,
         claimFails: undefined,
         ackFails: false,
         holds: new Set(),
@@ -5126,6 +5137,190 @@ describe("PacerConnection news", () => {
       yield* until("acked again", () => h.cpp.told.has("news-1"))
       expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_news-2"])
       expect(h.execution.woken).toHaveLength(woken)
+    }),
+  )
+
+  // Quiet lines (the workspace's task y5030vqqa60c): news that wakes nobody, as a job's line, waited for the chat's next
+  // task answer or prompt, up to half an hour. CPP names the chat as `quiet`, and its next step takes them in.
+  const quiet = (h: Harness, ...chats: Array<{ session: string; chat: string | null }>) =>
+    h.cpp.notice("quiet", { sessions: chats.map((chat) => ({ key: 1, ...chat })), at: h.cpp.time() })
+  const line = (id: string) => item(id, { kind: "job", quiet: true, summary: "Job job-1 ended" })
+  const named = Effect.fnUntraced(function* (h: Harness) {
+    yield* withSteps(h)
+    yield* online(h)
+    yield* listed(h)
+    const sessionID = yield* chat(h)
+    return { sessionID, uuid: PacerSessionID.make(sessionID) }
+  })
+  const ended = Effect.fnUntraced(function* (h: Harness, sessionID: SessionID) {
+    h.execution.active.delete(sessionID)
+    yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+    yield* taken(h)
+  })
+
+  it.effect("puts a quiet line in at a working chat's next step, and moves no call it waits in", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const { sessionID, uuid } = yield* named(h)
+      h.execution.active.add(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [line("news-1"), line("news-2")] })
+      quiet(h, { session: uuid, chat: sessionID })
+      yield* taken(h)
+      expect(claims(h, uuid)).toEqual([])
+      expect(yield* h.waking.has(sessionID)).toBe(false)
+
+      yield* h.news.between(sessionID)
+      expect(bodies(h, uuid)).toEqual([{ working: true, news: true }])
+      expect(acks(h, uuid)).toEqual([["news-1", "news-2"]])
+      expect((yield* between(h, sessionID)).map((told) => told.metadata)).toEqual([
+        {
+          source: "pacer.news",
+          ids: ["news-1", "news-2"],
+          kinds: ["job", "job"],
+          tasks: ["task-f", "task-f"],
+          between: true,
+        },
+      ])
+      // Taken: neither the step after it nor the run's end asks, and nothing wakes the chat.
+      yield* h.news.between(sessionID)
+      yield* ended(h, sessionID)
+      expect(claims(h, uuid)).toHaveLength(1)
+      expect(yield* h.sessions.inbox(sessionID)).toEqual([])
+      expect(h.execution.woken).toEqual([])
+    }),
+  )
+
+  it.effect("leaves an idle chat with a quiet line asleep, asking nothing; what starts it next brings the line", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const { sessionID, uuid } = yield* named(h)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [line("news-1")] })
+      quiet(h, { session: uuid, chat: sessionID })
+      yield* taken(h)
+      expect(claims(h, uuid)).toEqual([])
+      expect(yield* h.sessions.inbox(sessionID)).toEqual([])
+      expect(h.execution.woken).toEqual([])
+
+      h.execution.active.add(sessionID)
+      yield* h.news.between(sessionID)
+      expect(bodies(h, uuid)).toEqual([{ working: true, news: true }])
+      expect((yield* between(h, sessionID)).map((told) => told.metadata?.ids)).toEqual([["news-1"]])
+      expect(h.execution.woken).toEqual([])
+    }),
+  )
+
+  it.effect("lets a chat go to sleep with a quiet line that came after its last step, for its next turn", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const { sessionID, uuid } = yield* named(h)
+      h.execution.active.add(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [line("news-1")] })
+      quiet(h, { session: uuid, chat: sessionID })
+      yield* taken(h)
+      yield* ended(h, sessionID)
+      expect(claims(h, uuid)).toEqual([])
+      expect(yield* h.sessions.inbox(sessionID)).toEqual([])
+      expect(h.execution.woken).toEqual([])
+
+      h.execution.active.add(sessionID)
+      yield* h.news.between(sessionID)
+      expect((yield* between(h, sessionID)).map((told) => told.metadata?.ids)).toEqual([["news-1"]])
+    }),
+  )
+
+  it.effect("reads the chats with quiet lines at each connect, asking for none of them before their next step", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* withSteps(h)
+      h.cpp.quietListed = true
+      const sessionID = yield* chat(h)
+      const uuid = PacerSessionID.make(sessionID)
+      h.cpp.news.set(uuid, { chat: null, items: [line("news-1")] })
+      yield* online(h)
+      yield* listed(h)
+      yield* taken(h)
+      expect(claims(h, uuid)).toEqual([])
+      expect(h.execution.woken).toEqual([])
+      yield* h.news.between(sessionID)
+      expect(acks(h, uuid)).toEqual([["news-1"]])
+
+      // One that came while the stream was gone.
+      h.cpp.end()
+      h.cpp.news.set(uuid, { chat: null, items: [line("news-2")] })
+      yield* ahead(h, "connected again", () => seen(h, "/pacer/v1/news").length === 2 && h.cpp.streams() === 1)
+      yield* taken(h)
+      expect(claims(h, uuid)).toHaveLength(1)
+      yield* h.news.between(sessionID)
+      expect(acks(h, uuid)).toEqual([["news-1"], ["news-2"]])
+      expect(h.execution.woken).toEqual([])
+    }),
+  )
+
+  it.effect("keeps a chat's quiet line for the step after one whose claim failed, and still wakes nothing", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const { sessionID, uuid } = yield* named(h)
+      h.execution.active.add(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [line("news-1")] })
+      quiet(h, { session: uuid, chat: sessionID })
+      yield* taken(h)
+      h.cpp.claimFails = 500
+      yield* h.news.between(sessionID)
+      h.cpp.claimFails = undefined
+      expect(bodies(h, uuid)).toEqual([{ working: true, news: true }])
+      expect(yield* h.waking.has(sessionID)).toBe(false)
+      // The run's end doesn't take it for news that wakes.
+      yield* ended(h, sessionID)
+      expect(claims(h, uuid)).toHaveLength(1)
+      expect(h.execution.woken).toEqual([])
+
+      h.execution.active.add(sessionID)
+      yield* h.news.between(sessionID)
+      expect((yield* between(h, sessionID)).map((told) => told.metadata?.ids)).toEqual([["news-1"]])
+    }),
+  )
+
+  it.effect("asks once for a quiet line a task answer told first, and puts nothing in", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const { sessionID, uuid } = yield* named(h)
+      h.execution.active.add(sessionID)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [line("news-1")] })
+      quiet(h, { session: uuid, chat: sessionID })
+      yield* taken(h)
+      h.cpp.told.add("news-1")
+      yield* h.news.between(sessionID)
+      yield* h.news.between(sessionID)
+      expect(claims(h, uuid)).toHaveLength(1)
+      expect(yield* between(h, sessionID)).toEqual([])
+    }),
+  )
+
+  // What lets CPP name chats in a new way without asking which openforge it talks to.
+  it.effect("takes an event it doesn't know, and an unknown field of the chats with news, for nothing", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const { sessionID, uuid } = yield* named(h)
+      const known = yield* chat(h)
+      const other = PacerSessionID.make(known)
+      h.cpp.news.set(uuid, { chat: sessionID, items: [item("news-1")] })
+      h.cpp.news.set(other, { chat: known, items: [item("news-2")] })
+      h.cpp.notice("a_later_event", { sessions: [{ key: 1, session: uuid, chat: sessionID }], at: h.cpp.time() })
+      yield* taken(h)
+      expect(claims(h, uuid)).toEqual([])
+      expect(h.execution.woken).toEqual([])
+      yield* h.news.between(sessionID)
+      expect(claims(h, uuid)).toEqual([])
+
+      h.cpp.notice("news", {
+        sessions: [{ key: 1, session: other, chat: known, a_later_field: true }],
+        a_later_list: [{ session: uuid, chat: sessionID }],
+        at: h.cpp.time(),
+      })
+      yield* until("acked", () => acks(h, other).length === 1)
+      yield* taken(h)
+      expect(claims(h, uuid)).toEqual([])
+      expect(h.execution.woken).toEqual([known])
     }),
   )
 

@@ -74,6 +74,8 @@ export function start(
     readonly background?: boolean
     /** openforge: the child's turn is started by a wake, and waited for. */
     readonly rerun?: boolean
+    /** openforge: the child works already, and that turn settles the job; one that ended without it leaves no row. */
+    readonly joined?: boolean
     readonly stopTree?: StopTree
   },
 ) {
@@ -92,6 +94,14 @@ export function start(
       id,
     )(
       Effect.gen(function* () {
+        if (options?.joined) {
+          yield* execution.awaitIdle(id)
+          // As below: with work of its own still running the child rests, and its job goes on.
+          yield* jobs.awaitHeld(id)
+          if (options.notificationID && (yield* jobs.currentGeneration(id))?.running)
+            yield* jobs.completeBackground(options.notificationID)
+          return ""
+        }
         yield* options?.rerun
           ? execution.wake(id).pipe(Effect.andThen(execution.awaitIdle(id)))
           : execution.resume(id, { continued: options?.continued })

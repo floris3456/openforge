@@ -1258,6 +1258,20 @@ export const layer = Layer.effect(
     // pending list is still to be read, as each connect asks; both wait for the capability, whose arrival reads it.
     const newsNamed = new Map<string, PacerNews.Named>()
     let newsListed = false
+    // The chats a `quiet` notice or that list named: each this install holds is marked for its next step, and nothing is
+    // claimed or woken.
+    const quietNamed = new Map<string, PacerNews.Named>()
+    const readQuiet = yield* trigger(
+      "the quiet lines",
+      Effect.gen(function* () {
+        const named = [...quietNamed.values()]
+        quietNamed.clear()
+        for (const item of named) {
+          const sessionID = yield* PacerNews.holder(sessions, item, byUuid.get(item.session.toLowerCase()))
+          if (sessionID) yield* news.quiet(sessionID)
+        }
+      }),
+    )
     const readNews = yield* trigger(
       "the news",
       Effect.gen(function* () {
@@ -1266,6 +1280,8 @@ export const layer = Layer.effect(
           const listed = yield* get("/pacer/v1/news", PacerNews.Pending)
           newsListed = false
           for (const named of listed.sessions) newsNamed.set(named.session.toLowerCase(), named)
+          for (const named of listed.quiet ?? []) quietNamed.set(named.session.toLowerCase(), named)
+          readQuiet()
         }
         const named = [...newsNamed.values()]
         newsNamed.clear()
@@ -1483,6 +1499,10 @@ export const layer = Layer.effect(
       if (event === "news") {
         for (const named of PacerNews.notice(data)) newsNamed.set(named.session.toLowerCase(), named)
         return readNews()
+      }
+      if (event === "quiet") {
+        for (const named of PacerNews.notice(data)) quietNamed.set(named.session.toLowerCase(), named)
+        return readQuiet()
       }
       if (event === "rules") {
         for (const named of PacerNews.notice(data)) rulesNamed.set(named.session.toLowerCase(), named)

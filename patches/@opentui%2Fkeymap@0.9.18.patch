@@ -1,5 +1,5 @@
 diff --git a/src/index.js b/src/index.js
-index 70cbe36..3ba5ffb 100644
+index 70cbe36..a849980 100644
 --- a/src/index.js
 +++ b/src/index.js
 @@ -3828,17 +3828,36 @@ function createLayerService(state, notify, conditions, activation, options) {
@@ -50,7 +50,7 @@ index 70cbe36..3ba5ffb 100644
      notify.runWithStateChangeBatch(() => {
        if (!state.layers.delete(layer)) {
          return;
-@@ -4137,10 +4156,12 @@ function createLayerService(state, notify, conditions, activation, options) {
+@@ -4137,10 +4156,14 @@ function createLayerService(state, notify, conditions, activation, options) {
        }
        layer.offTargetDestroy?.();
        layer.offTargetDestroy = undefined;
@@ -59,8 +59,10 @@ index 70cbe36..3ba5ffb 100644
 -      } else if (layer.commands.length > 0 && !options.host.isDestroyed) {
 -        activation.ensureValidPendingSequence();
 +      if (!replaced) {
-+        if (state.pending?.captures.some((capture) => capture.layer === layer)) {
-+          activation.setPendingSequence(null);
++        // openforge: only its own part of a key sequence leaves with it; the other layers' goes on.
++        const captures = state.pending?.captures.filter((capture) => capture.layer !== layer) ?? [];
++        if (state.pending && captures.length < state.pending.captures.length) {
++          activation.setPendingSequence(captures.length > 0 ? { captures } : null);
 +        } else if (layer.commands.length > 0 && !options.host.isDestroyed) {
 +          activation.ensureValidPendingSequence();
 +        }

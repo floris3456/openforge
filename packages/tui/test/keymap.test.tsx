@@ -391,9 +391,10 @@ test("unmatched leader sequences do not type into the focused input", async () =
 // openforge: the program's commands change by themselves, with a title or with one command more, also while a person is
 // between the two keys of a chord.
 test.each([
-  ["the layer of its command", { command: true, sibling: false }],
-  ["another layer with keys after the leader", { command: false, sibling: true }],
-])("a chord runs its command though %s changes between its keys", async (_, changing) => {
+  ["the layer of its command changes", { command: true, sibling: false, leaves: false }],
+  ["another layer with keys after the leader changes", { command: false, sibling: true, leaves: false }],
+  ["another layer with keys after the leader leaves", { command: false, sibling: false, leaves: true }],
+])("a chord runs its command though %s between its keys", async (_, changing) => {
   const calls: string[] = []
   const [title, setTitle] = createSignal("before")
   let input!: TextareaRenderable
@@ -423,7 +424,20 @@ test.each([
         },
       ],
     }))
-    return <textarea ref={(value: TextareaRenderable) => (input = value)} focused />
+    return (
+      <>
+        <textarea ref={(value: TextareaRenderable) => (input = value)} focused />
+        <Show when={!changing.leaves || title() === "before"}>
+          <Part />
+        </Show>
+      </>
+    )
+  }
+
+  // A part of the screen with a key of its own, such as a panel.
+  function Part() {
+    Keymap.createLayer(() => ({ commands: [{ id: "part.command", bind: "<leader>v", run() {} }] }))
+    return <box />
   }
 
   const app = await testRender(

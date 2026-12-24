@@ -33,7 +33,9 @@ import { ProjectTable } from "@opencode/core/project/sql"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
-import { SessionTable } from "@opencode/core/session/sql"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
+import { SessionMessage } from "@opencode/core/session/message"
+import { SessionInboxTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionInstructions } from "@opencode/core/session/instructions"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
@@ -94,6 +96,7 @@ const toolPlugins = makeLocationNode({
     Image.node,
     InstructionDiscovery.node,
     Job.node,
+    SessionArrivals.node,
     Location.node,
     Permission.node,
     PersistentPty.node,
@@ -120,6 +123,8 @@ interface Fixture {
   readonly directory: string
   readonly assertions: Permission.AssertInput[]
   readonly processes: ChildProcess.Command[]
+  /** The notes the chat got. */
+  readonly notes: Array<{ readonly text: string; readonly metadata?: Record<string, unknown> }>
 }
 
 const graph = (fixture: Fixture, realPermissions = false) =>
@@ -175,14 +180,19 @@ const graph = (fixture: Fixture, realPermissions = false) =>
             ),
           ]),
       PersistentPty.node.replace(disabledPersistentPtyLayer),
-      Session.node.replace(Layer.mock(Session.Service, { revert })),
+      Session.node.replace(
+        Layer.mock(Session.Service, {
+          revert,
+          synthetic: (input) => Effect.sync(() => void fixture.notes.push(input) as never),
+        }),
+      ),
       Config.node.replace(Config.testLayer()),
       PacerInspect.node.replace(PacerInspect.configured({ url: () => "http://127.0.0.1:47321" })),
       Global.node.replace(tempGlobalLayer),
     ],
   )
 
-const fixture = (directory: string): Fixture => ({ directory, assertions: [], processes: [] })
+const fixture = (directory: string): Fixture => ({ directory, assertions: [], processes: [], notes: [] })
 
 const connected = (machines: Machines.Interface, name: string, system?: Parameters<typeof makeWorker>[2]) =>
   Effect.gen(function* () {
@@ -284,6 +294,68 @@ on.live("reads, writes and runs commands on a paired machine without requesting 
       expect(worker.runs).toHaveLength(1)
     }).pipe(Effect.provide(graph(fixture(tmp.path), true))),
   ),
+)
+
+// Messages reach busy agents (the workspace's spec docs/specs/messages-reach-busy-agents.md, section 3).
+on.live(
+  "a message moves a command that runs on a machine: it goes on there, and its end is told with its exit code",
+  () =>
+    withTempDir((tmp) => {
+      const tools = fixture(tmp.path)
+      return Effect.gen(function* () {
+        const database = yield* Database.Service
+        yield* database.db
+          .insert(ProjectTable)
+          .values({ id: Project.ID.global, worktree: AbsolutePath.make(tmp.path), sandboxes: [] })
+          .run()
+          .pipe(Effect.orDie)
+        yield* database.db
+          .insert(SessionTable)
+          .values({
+            id: sessionID,
+            project_id: Project.ID.global,
+            directory: tmp.path,
+            slug: "test",
+            version: "test",
+            agent: toolIdentity.agent,
+          })
+          .run()
+          .pipe(Effect.orDie)
+        // An agent that needs no approval, as in the test above.
+        const agents = yield* Agent.Service
+        yield* agents.transform((editor) => editor.update(toolIdentity.agent, () => {}))
+        const machines = yield* Machines.Service
+        const { id, worker } = yield* connected(machines, "gpu")
+        yield* (yield* machines.get(id)).files.mkdir("/work")
+        yield* database.db
+          .insert(SessionInboxTable)
+          .values({
+            id: SessionMessage.ID.create(),
+            session_id: sessionID,
+            type: "user",
+            payload: { text: "hear me" },
+            delivery: "steer",
+            enqueued_seq: 1,
+            time_created: 1,
+          })
+          .run()
+          .pipe(Effect.orDie)
+        const running = yield* Effect.forkChild(
+          executeTool(yield* Tool.Service, call("shell", { command: "train", workdir: "gpu:/work" })),
+          { startImmediately: true },
+        )
+        while (worker.runs.length === 0) yield* Effect.sleep("5 millis")
+        const answer = yield* Fiber.join(running)
+        expect(JSON.stringify(answer.content)).toContain("A message for you arrived while it ran")
+        expect(answer.metadata).toMatchObject({ status: "running" })
+
+        yield* worker.runs[0]!.print("loss 0.1\n")
+        yield* worker.runs[0]!.exit(4)
+        while (tools.notes.length === 0) yield* Effect.sleep("5 millis")
+        expect(tools.notes).toMatchObject([{ metadata: { source: "shell", state: "completed", exit: 4 } }])
+        expect(tools.notes[0]!.text).toContain("loss 0.1")
+      }).pipe(Effect.provide(graph(tools, true)))
+    }),
 )
 
 describe("EnvironmentPath", () => {

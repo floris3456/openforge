@@ -2,7 +2,7 @@ export * as ServiceRegistration from "./service-registration"
 
 import { Service, type Info } from "@opencode/client/effect/service"
 import { ServiceProcess } from "@opencode/client/service-process"
-import { unregister } from "@opencode/client/service-unregister"
+import { clear, takeBack, unregister } from "@opencode/client/service-unregister"
 import path from "node:path"
 import { Effect, FileSystem, Schedule, Schema } from "effect"
 import { HttpServer } from "effect/http"
@@ -47,10 +47,13 @@ export const register = Effect.fnUntraced(function* (options: {
       fs.rename(temp, options.file).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced("10 millis") })),
     ),
   )
+  yield* Effect.promise(() => clear(options.file)).pipe(Effect.ignoreCause)
   yield* current.pipe(
     // openforge: a client that removes the registration of the service before this one takes the file aside to read it,
     // and puts this one's back (`unregister`): one missing or cut short is gone only when it still is a second later.
     Effect.retry({ times: 4, schedule: Schedule.spaced("250 millis") }),
+    // That client may have ended before it put it back.
+    Effect.catch(() => Effect.promise(() => takeBack(options.file, info)).pipe(Effect.andThen(current))),
     Effect.catchCause((cause) =>
       Effect.logWarning("managed service registration check failed; shutting down", {
         cause,

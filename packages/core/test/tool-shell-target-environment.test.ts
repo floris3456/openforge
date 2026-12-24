@@ -18,6 +18,7 @@ import { Permission } from "@opencode/core/permission"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { Shell } from "@opencode/core/shell"
 import { ShellRunaway } from "@opencode/core/shell/runaway"
 import { ShellSelect } from "@opencode/core/shell/select"
@@ -46,6 +47,7 @@ const shellToolNode = makeLocationNode({
     Permission.node,
     Session.node,
     Job.node,
+    SessionArrivals.node,
     Location.node,
     Shell.node,
     ShellSelect.node,

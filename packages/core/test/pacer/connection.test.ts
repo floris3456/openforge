@@ -21,6 +21,7 @@ import { PacerEnv } from "@opencode/core/pacer/env"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerNews } from "@opencode/core/pacer/news"
+import { PacerNewsWaking } from "@opencode/core/pacer/news-waking"
 import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { PacerNotices } from "@opencode/core/pacer/notices"
 import { PacerAttention } from "@opencode/core/pacer/attention"
@@ -584,6 +585,8 @@ interface Harness {
   readonly opens: { count: number }
   /** The chats held with rule news, which their next step takes (`PacerNews`). */
   readonly news: PacerNews.Interface
+  /** Those of them whose news would wake them. */
+  readonly waking: PacerNewsWaking.Interface
   /** The store the automations are in (`PacerWakes` reads them). */
   readonly database: Database.Interface
 }
@@ -706,11 +709,13 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     ),
     PacerBadges.Service,
   )
+  const waking = Context.get(yield* Layer.build(PacerNewsWaking.layer), PacerNewsWaking.Service)
   const news = Context.get(
     yield* Layer.build(
       PacerNews.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            Layer.succeed(PacerNewsWaking.Service, waking),
             http,
             endpoints,
             Layer.succeed(Bus.Service, bus),
@@ -784,6 +789,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     env,
     opens,
     news,
+    waking,
   } satisfies Harness
 })
 
@@ -4792,9 +4798,12 @@ describe("PacerConnection news", () => {
       expect(claims(h, uuid)).toEqual([])
       expect(yield* h.sessions.inbox(sessionID)).toEqual([])
       expect(h.execution.woken).toEqual([])
+      // Only its being at work keeps them from waking it: a call to a subagent it waits in moves for them.
+      expect(yield* h.waking.has(sessionID)).toBe(true)
 
       // The tool under way answered: the next step claims the news with the rules, and puts them in before its request.
       yield* h.news.between(sessionID)
+      expect(yield* h.waking.has(sessionID)).toBe(false)
       expect(bodies(h, uuid)).toEqual([{ working: true, news: true }])
       expect(acks(h, uuid)).toEqual([["news-1", "news-2"]])
       expect((yield* between(h, sessionID)).map((told) => told.metadata)).toEqual([
@@ -4843,6 +4852,7 @@ describe("PacerConnection news", () => {
 
       // Something else starts the chat.
       h.execution.active.add(sessionID)
+      expect(yield* h.waking.has(sessionID)).toBe(false)
       yield* h.news.between(sessionID)
       expect(bodies(h, uuid)).toEqual([{}, { working: true, news: true }])
       expect(acks(h, uuid)).toEqual([["news-1"]])
@@ -4981,6 +4991,7 @@ describe("PacerConnection news", () => {
       notice(h, { session: uuid, chat: sessionID })
       yield* until("the person's verdict acked", () => acks(h, uuid).length === 1)
       expect(yield* admitted(h, sessionID)).toEqual(["msg_pacer_news_verdict-2"])
+      expect(yield* h.waking.has(sessionID)).toBe(false)
 
       // The verdict woke the chat: its first step has the note too.
       h.execution.active.add(sessionID)

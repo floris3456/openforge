@@ -30,6 +30,7 @@ import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
@@ -97,6 +98,7 @@ const plugins = makeLocationNode({
     Permission.node,
     Session.node,
     Job.node,
+    SessionArrivals.node,
     Shell.node,
     ShellSelect.node,
     SessionContinuity.node,
@@ -111,6 +113,7 @@ const harness = (machine?: Sandbox.Availability) =>
         Database.node,
         Bus.node,
         Job.node,
+        SessionArrivals.node,
         Session.node,
         SessionExecution.node,
         LocationServiceMap.node,

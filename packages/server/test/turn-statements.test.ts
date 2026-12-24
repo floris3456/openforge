@@ -38,7 +38,7 @@ afterAll(() => {
 // On the store thread a step answers its repeated reads once, while nothing they read from was written since
 // (`StepReads`, the lead's ruling of 20 Dec 2026 that replaced the "exact reads only" of 18 Dec): a write clears it at
 // once, and nothing carries from one step to the next.
-const TURN_STATEMENTS = 102
+const TURN_STATEMENTS = 103
 // On CLIProxyPacer's route, whose steps read more: a statement added there alone passed unnoticed in 0.0.161 (task
 // 7vj4w2mryg37). When this fails, a change added a statement to every turn on that route: take what it reads from what
 // the step has loaded already, or join it to a read the step makes. Raise the number only when neither works, with the
@@ -47,7 +47,7 @@ const TURN_STATEMENTS = 102
 // prompt's own transaction, so that a crash before the turn starts still wakes the chat. The nine other statements that
 // came with it are gone. 115 until a turn's end stopped reading the whole history to see that no summary is due (task
 // hwhy5dzpn3xr).
-const PACER_TURN_STATEMENTS = 105
+const PACER_TURN_STATEMENTS = 106
 // On the store thread (a store file), the statements sent to it, each one hop and back: a transaction's BEGIN goes with
 // its first statement, and a step's repeated reads go once, so it takes fewer than TURN_STATEMENTS.
 // Once a chat's turns are alike: what they read goes along with their events, from the third one on (`ReadAhead`), and
@@ -55,8 +55,9 @@ const PACER_TURN_STATEMENTS = 105
 // the prompt's two reads, its event, the start, the prompt's delivery with the step's history, the step's start, its
 // first token with the text's start, the text's end with the reply's, the step's end, the turn's end. Never raise it.
 const TURN_ROUND_TRIPS = 10
-// A turn that calls a tool and then answers: two steps.
-const TOOL_TURN_ROUND_TRIPS = 16
+// A turn that calls a tool and then answers: two steps. 16 while the call it counted was refused: a file that is read
+// takes one more.
+const TOOL_TURN_ROUND_TRIPS = 17
 
 /** A model that streams a few words and stops, as an OpenAI-compatible server does. */
 const fakeModel = Effect.acquireRelease(
@@ -82,7 +83,7 @@ const fakeModel = Effect.acquireRelease(
                     index: 0,
                     id: "call_1",
                     type: "function",
-                    function: { name: "read", arguments: JSON.stringify({ filePath: "notes.txt" }) },
+                    function: { name: "read", arguments: JSON.stringify({ path: "notes.txt" }) },
                   },
                 ],
               }),
@@ -92,6 +93,7 @@ const fakeModel = Effect.acquireRelease(
             ].join(""),
             { headers: { "content-type": "text/event-stream" } },
           )
+        if (last?.role === "tool") expect(JSON.stringify(last.content)).toContain("a note")
         const body = [chunk({ role: "assistant", content: "" })]
         for (let i = 0; i < 5; i++) body.push(chunk({ content: `word${i} ` }))
         body.push(chunk({}, "stop"), usage, "data: [DONE]\n\n")

@@ -39,6 +39,7 @@ import { Snapshot } from "../../snapshot.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { llmClient } from "../../effect/app-node-platform.js"
 import { AgentNotFoundError, StepFailedError } from "../error.js"
+import { LastAnswer } from "./last-answer.js"
 import { SessionRunnerRetry } from "./retry.js"
 import { SessionStep } from "./step.js"
 import { ToolOutput } from "../../tool-output.js"
@@ -137,6 +138,14 @@ const layer = Layer.effect(
         entering = false
       }
       yield* settleStaleToolCalls(sessionID)
+      if (at._tag === "Fresh" && at.continued && rest === undefined) {
+        const left = yield* LastAnswer.read(store, sessionID)
+        if (left === "length") yield* continueOutputLimit(sessionID, false)
+        if (left === "nothing") {
+          at = { _tag: "BetweenTurns" }
+          entering = false
+        }
+      }
 
       const advanceToStep = Effect.fn("SessionRunner.advanceToStep")(() =>
         Effect.uninterruptibleMask((restore) =>
@@ -311,6 +320,39 @@ const layer = Layer.effect(
         at = continuing ? { _tag: "Continue", step } : { _tag: "BetweenTurns" }
         entering = false
       }
+    })
+
+    /** Nudges the model on after an answer cut at the length limit; `true` when the answer's calls take it on anyway. */
+    const continueOutputLimit = Effect.fn("SessionRunner.continueOutputLimit")(function* (
+      sessionID: SessionSchema.ID,
+      needsContinuation: boolean,
+    ) {
+      // The current response is included. User input or any other finish breaks the streak.
+      const recent = yield* db
+        .select({
+          type: SessionMessageTable.type,
+          finish: sql<string | null>`json_extract(${SessionMessageTable.data}, '$.finish')`,
+        })
+        .from(SessionMessageTable)
+        .where(
+          and(eq(SessionMessageTable.session_id, sessionID), inArray(SessionMessageTable.type, ["user", "assistant"])),
+        )
+        .orderBy(desc(SessionMessageTable.seq))
+        .limit(3)
+        .all()
+        .pipe(Effect.orDie)
+      const exhausted =
+        recent.length === 3 && recent.every((row) => row.type === "assistant" && row.finish === "length")
+      if (exhausted)
+        return yield* new StepFailedError({
+          error: {
+            type: "output-limit",
+            message: "Response still truncated after two output token limit continuations",
+          },
+        })
+      if (needsContinuation) return true
+      yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: CONTINUE_AFTER_OUTPUT_LIMIT })
+      return false
     })
 
     const prepareContext = Effect.fn("SessionRunner.prepareContext")(function* (sessionID: SessionSchema.ID) {
@@ -557,35 +599,8 @@ const layer = Layer.effect(
             })
             if (outcome.freshAssistant) assistantMessageID = SessionMessage.ID.create()
           }),
-          OutputLimit: Effect.fn("SessionRunner.continueOutputLimit")(function* (outcome) {
-            // The current response is included. User input or any other finish breaks the streak.
-            const recent = yield* db
-              .select({
-                type: SessionMessageTable.type,
-                finish: sql<string | null>`json_extract(${SessionMessageTable.data}, '$.finish')`,
-              })
-              .from(SessionMessageTable)
-              .where(
-                and(
-                  eq(SessionMessageTable.session_id, sessionID),
-                  inArray(SessionMessageTable.type, ["user", "assistant"]),
-                ),
-              )
-              .orderBy(desc(SessionMessageTable.seq))
-              .limit(3)
-              .all()
-              .pipe(Effect.orDie)
-            const exhausted =
-              recent.length === 3 && recent.every((row) => row.type === "assistant" && row.finish === "length")
-            if (exhausted)
-              return yield* new StepFailedError({
-                error: {
-                  type: "output-limit",
-                  message: "Response still truncated after two output token limit continuations",
-                },
-              })
-            if (outcome.needsContinuation) return true
-            yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: CONTINUE_AFTER_OUTPUT_LIMIT })
+          OutputLimit: Effect.fnUntraced(function* (outcome) {
+            if (yield* continueOutputLimit(sessionID, outcome.needsContinuation)) return true
             assistantMessageID = SessionMessage.ID.create()
           }),
           Compacted: Effect.fnUntraced(function* () {

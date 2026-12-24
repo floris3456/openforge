@@ -27,11 +27,22 @@ export function start(
   jobs: Job.Interface,
   execution: SessionExecution.Interface,
   recovery: Recovery,
-  notificationID?: Job.Background["notificationID"],
-  background = true,
-  rerun = false,
+  options: {
+    readonly notificationID?: Job.Background["notificationID"]
+    readonly background?: boolean
+    readonly rerun?: boolean
+    /** The child takes up the turn an earlier process left unfinished. */
+    readonly continued?: boolean
+    /** The child works already, and that turn settles the job; one that ended without it leaves no row. */
+    readonly joined?: boolean
+  } = {},
 ) {
   const id = recovery.childSessionID
+  const { notificationID } = options
+  const joined = execution.awaitIdle(id).pipe(
+    Effect.andThen(jobs.currentGeneration(id)),
+    Effect.flatMap((job) => (job?.running && notificationID ? jobs.completeBackground(notificationID) : Effect.void)),
+  )
   return jobs.start({
     id,
     type: "subagent",
@@ -39,8 +50,13 @@ export function start(
     metadata: notificationID === undefined ? {} : undefined,
     recovery,
     notificationID,
-    background,
-    run: (rerun ? execution.wake(id).pipe(Effect.andThen(execution.awaitIdle(id))) : execution.resume(id)).pipe(
+    background: options.background ?? true,
+    run: (options.joined
+      ? joined
+      : options.rerun
+        ? execution.wake(id).pipe(Effect.andThen(execution.awaitIdle(id)))
+        : execution.resume(id, { continued: options.continued })
+    ).pipe(
       // Only an explicit caller cancel releases the child's claim. A server shutdown
       // interrupts this job but must leave the child resumable on the next start.
       Effect.onInterrupt(() =>
@@ -60,7 +76,7 @@ const make = Effect.gen(function* () {
 
   return Service.of({
     start: (recovery, options) =>
-      start(jobs, execution, recovery, undefined, options?.background ?? true, options?.rerun ?? false).pipe(
+      start(jobs, execution, recovery, { background: options?.background, rerun: options?.rerun }).pipe(
         Effect.setContext(context),
       ),
   })

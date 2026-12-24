@@ -21,6 +21,7 @@ import { VideoGenerateTool } from "../../tool/plugin/video-generate.js"
 import { VideoGeneration } from "../../video-generation.js"
 import { SessionEvent } from "../event.js"
 import { SessionExecution } from "../execution.js"
+import { SessionInbox } from "../inbox.js"
 import { SessionSchema } from "../schema.js"
 import { SessionStore } from "../store.js"
 import { ImageNotice } from "../../image/notice.js"
@@ -375,21 +376,34 @@ export const layer = (options?: Options) =>
         background: Job.Background,
         recovery: Extract<Job.Recovery, { kind: "subagent" }>,
         notices: Notices,
+        claims: ReadonlySet<SessionSchema.ID>,
         rested: boolean,
-      ): Effect.fn.Return<boolean> {
+      ): Effect.fn.Return<"resume" | "wake" | "join" | "leftover" | "none"> {
         const child = yield* store.get(recovery.childSessionID)
         if (!child || child.parentID !== recovery.parentSessionID || !(yield* store.get(recovery.parentSessionID))) {
           yield* jobs.completeBackground(background.notificationID)
-          return false
+          return "none"
         }
 
         if (background.status !== "running") {
           // Replay the settled report using the work captured with it.
           yield* deliverSubagentSafe(notices, background.notificationID, recovery, background)
-          return false
+          return "none"
         }
 
-        if (yield* execution.isActive(recovery.childSessionID)) return false
+        // openforge (task gnw179y7pvnd): a child at work before this sweep came to it keeps its job, which that turn
+        // settles. Left alone, the row stayed running after the turn and the next start ran the idle child for it.
+        if (yield* execution.isActive(recovery.childSessionID)) return "join"
+        // openforge: no turn of an unclaimed child was cut off. What waits for it starts one, as a wake does: an order is
+        // saved first, and the stop may have come before the job claimed the child. With nothing it could take its row is
+        // a leftover, and running it would ask the model with nothing to answer. A reverted child goes on below, as one
+        // that was cut off.
+        if (!claims.has(recovery.childSessionID) && !child.revert) {
+          const waiting = yield* SessionInbox.boundary(db, recovery.childSessionID, "input", true)
+          if (waiting._tag === "Promote" || waiting._tag === "Control") return "wake"
+          yield* jobs.completeBackground(background.notificationID)
+          return "leftover"
+        }
         // prepareResume publishes Execution.Failed directly on the bus outside the
         // coordinator, so the settle hook never reports an exhausted child.
         if (!(yield* prepareResume(recovery.childSessionID, rested))) {
@@ -397,16 +411,17 @@ export const layer = (options?: Options) =>
             status: "error",
             error: RESUME_EXHAUSTED.message,
           })
-          return false
+          return "none"
         }
         // Defer the start until every suspended session has counted its attempt; a fast
         // resumed child settling in Phase 1 would wake its parent past that budget.
-        return true
+        return "resume"
       })
 
       type ResumableSubagent = {
         readonly background: Job.Background
         readonly recovery: Extract<Job.Recovery, { kind: "subagent" }>
+        readonly how: "resume" | "wake" | "join"
       }
 
       return Service.of({
@@ -433,9 +448,8 @@ export const layer = (options?: Options) =>
             }
           }
           // Early notices wait for recovery's accounting, including Sessions that exhaust their budget.
-          const suspended = new Set(
-            [...(yield* store.listSuspended()), ...children].filter((sessionID) => !active.has(sessionID)),
-          )
+          const claims = new Set(yield* store.listSuspended())
+          const suspended = new Set([...claims, ...children].filter((sessionID) => !active.has(sessionID)))
           const state = { defer: true }
           const wakes = new Set<SessionSchema.ID>()
           // openforge: a stop between the wake for a note and the turn that reads it left the note alone.
@@ -487,13 +501,33 @@ export const layer = (options?: Options) =>
           // `!` commands a stop left running.
           yield* sessions.recoverShells()
           const resumable: ResumableSubagent[] = []
+          // openforge: a child has one job, so of several running rows the newest is its own.
+          const newest = new Map(
+            pending.flatMap((background) =>
+              background.status === "running" && background.recovery.kind === "subagent"
+                ? [[background.recovery.childSessionID, background.notificationID] as const]
+                : [],
+            ),
+          )
           yield* Effect.forEach(
             pending,
             Effect.fnUntraced(function* (background) {
               const recovery = background.recovery
-              if (recovery.kind !== "subagent" || !(yield* recoverable(background))) return
-              if (yield* recoverSubagent(background, recovery, notices, rested))
-                resumable.push({ background, recovery })
+              if (recovery.kind !== "subagent") return
+              if (background.status === "running" && newest.get(recovery.childSessionID) !== background.notificationID)
+                return yield* jobs.completeBackground(background.notificationID)
+              if (!(yield* recoverable(background))) {
+                // openforge: a job begun since the start took this one's place, with a row of its own.
+                if (
+                  background.status === "running" &&
+                  (yield* jobs.get(background.id))?.notificationID !== background.notificationID
+                )
+                  yield* jobs.completeBackground(background.notificationID)
+                return
+              }
+              const how = yield* recoverSubagent(background, recovery, notices, claims, rested)
+              if (how === "leftover") suspended.delete(recovery.childSessionID)
+              if (how === "resume" || how === "wake" || how === "join") resumable.push({ background, recovery, how })
             }),
             { discard: true },
           )
@@ -526,7 +560,7 @@ export const layer = (options?: Options) =>
             direct,
             Effect.fnUntraced(function* (sessionID) {
               suspended.delete(sessionID)
-              yield* execution.resume(sessionID).pipe(Effect.ignore, Effect.forkIn(scope))
+              yield* execution.resume(sessionID, { continued: true }).pipe(Effect.ignore, Effect.forkIn(scope))
             }),
             { concurrency: "unbounded", discard: true },
           )
@@ -536,8 +570,13 @@ export const layer = (options?: Options) =>
           // report, so no jobs.wait observer is needed.
           yield* Effect.forEach(
             resumable,
-            Effect.fnUntraced(function* ({ background, recovery }) {
-              yield* SubagentJob.start(jobs, execution, recovery, background.notificationID)
+            Effect.fnUntraced(function* ({ background, recovery, how }) {
+              yield* SubagentJob.start(jobs, execution, recovery, {
+                notificationID: background.notificationID,
+                continued: how === "resume",
+                rerun: how === "wake",
+                joined: how === "join",
+              })
               suspended.delete(recovery.childSessionID)
             }),
             { discard: true },

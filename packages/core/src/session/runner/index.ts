@@ -23,9 +23,10 @@ export type RunError =
 /**
  * Where a drain picks up: fresh work, which a forced drain runs a step for even with no input;
  * mid-turn at a step; or between turns after a step, so going idle still runs the idle hook.
+ * openforge: `continued` is a forced drain of the restart sweep, whose turn may have been through already.
  */
 export type Position =
-  | { readonly _tag: "Fresh"; readonly forced: boolean }
+  | { readonly _tag: "Fresh"; readonly forced: boolean; readonly continued?: boolean }
   | { readonly _tag: "Continue"; readonly step: number }
   | { readonly _tag: "BetweenTurns" }
 

@@ -13,6 +13,7 @@ import { Instance } from "../instance/service.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionEvent } from "./event.js"
 import { SessionArrivals } from "./arrivals.js"
+import { SessionHistory } from "./history.js"
 import { SessionInbox } from "./inbox.js"
 import { SubagentReport } from "./execution/subagent-report.js"
 import { SubagentOwed } from "./execution/subagent-owed.js"
@@ -29,8 +30,14 @@ export interface Interface {
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** Checks process-local ownership, including interruption cleanup and terminal settlement. */
   readonly isActive: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
-  /** Starts execution while idle or joins the active execution. */
-  readonly resume: (sessionID: SessionSchema.ID) => Effect.Effect<void, SessionRunner.RunError>
+  /**
+   * Starts execution while idle or joins the active execution. openforge: `continued` takes up a turn an earlier
+   * process left unfinished, for the restart sweep.
+   */
+  readonly resume: (
+    sessionID: SessionSchema.ID,
+    options?: { readonly continued?: boolean },
+  ) => Effect.Effect<void, SessionRunner.RunError>
   /** Registers newly recorded work. Repeated wakeups may coalesce. */
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /**
@@ -164,7 +171,7 @@ export const layer = Layer.effect(
       })
     })
     const coordinator = yield* SessionRunCoordinator.make<SessionSchema.ID, SessionRunner.RunError, InterruptReason>({
-      started: (sessionID) =>
+      started: (sessionID, continued) =>
         reportLifecycle(
           sessionID,
           Effect.gen(function* () {
@@ -174,12 +181,15 @@ export const layer = Layer.effect(
             const event = yield* bus.publish(SessionEvent.Execution.Started, { sessionID }, claimOnCommit(sessionID))
             const bound = before?.running ? before : yield* jobs.currentGeneration(sessionID)
             subagentReport.started(sessionID, {
-              startedSeq: event.durable.seq,
+              // openforge (task wxwqxz7xy7k9): a turn taken up again began where the last one ended. Its answer may be
+              // stored already, before this start.
+              startedSeq: continued ? yield* SessionHistory.lastTurnEnd(db, sessionID) : event.durable.seq,
               boundGeneration: bound?.running ? bound.generation : undefined,
             })
           }),
         ),
-      drain: (sessionID, force, promotable) => drain(sessionID, { _tag: "Fresh", forced: force }, promotable),
+      drain: (sessionID, force, promotable, continued) =>
+        drain(sessionID, { _tag: "Fresh", forced: force, ...(continued ? { continued } : {}) }, promotable),
       // One terminal observation per busy period, covering every coalesced drain.
       settled: (sessionID, exit, reason) =>
         reportLifecycle(

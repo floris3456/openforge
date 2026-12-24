@@ -301,6 +301,7 @@ describe("toSessionError", () => {
   })
 
   test("explains the stale trust store on a certificate failure", () => {
+    // openforge: the message names our command; `opencode` would restart another program.
     expect(toSessionError(certificate).message).toContain("openforge service restart")
   })
 })

@@ -788,6 +788,7 @@ it.effect("auto compaction estimates current content against the buffered prompt
         ],
         time: { created: 0 },
       })
+      // openforge: the text around the clip is counted at 2.5 characters a token, where upstream has 4 (and 20 here).
       expect(SessionCompaction.estimateContext({ ...gemini, messages: [clip] })).toBe(tokens + 31)
     }
 

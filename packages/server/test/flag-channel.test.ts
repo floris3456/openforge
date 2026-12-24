@@ -97,6 +97,7 @@ const runChannel = (channel: "dev" | "latest") =>
     })
     yield* sessions.wait(session.id)
 
+    // openforge: files stay in our store on every channel; upstream's new one (`blob_v2`) isn't filled.
     const blobs = yield* db.select({ hash: LegacyBlobTable.hash }).from(LegacyBlobTable).all().pipe(Effect.orDie)
     const rows = yield* db.select().from(SessionMessageTable).all().pipe(Effect.orDie)
     const userRow = rows.find((row) => row.id === admitted.id)

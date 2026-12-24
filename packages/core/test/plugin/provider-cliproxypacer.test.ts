@@ -817,6 +817,7 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
           expect(decisions.at(-1)).toEqual({ retry: false })
         }
         const timeout = yield* failed("claude-test-1", failing(new Cause.TimeoutError("timed out")))
+        // openforge: since v2.6.7 a time that ran out is a reason of its own, no longer a transport's code.
         expect(timeout.failure.reason).toMatchObject({ _tag: "Timeout" })
         expect(
           (yield* decided(timeout.model, Array(20).fill(timeout.failure), { wait: true })).decisions.map(
@@ -901,6 +902,7 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
         ["gpt-test-1", sse(...responsesStart)],
       ] as const) {
         const { failure, decisions } = yield* answered(id, reply)
+        // openforge: since v2.6.7 an answer that stops before its end has a name of its own; it is still tried again.
         expect(failure.reason).toMatchObject({ _tag: "Provider", problem: "incomplete-stream" })
         expect(decisions).toMatchObject([{ retry: true, attempt: 2 }])
       }

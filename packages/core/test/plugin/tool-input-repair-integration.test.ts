@@ -412,6 +412,7 @@ it.effect("leaves a field the tool doesn't have in a program's call for the refu
     ] as const) {
       const nested = yield* said(call)
       expect(nested).toContain(`- ${at}: Unknown field`)
+      // openforge: since v2.6.7 by the input the tool takes, where ours wrote out the call: a program needs just that.
       expect(nested).toContain("Expected input: { count: number;")
     }
     expect(executed).toEqual([])

@@ -643,6 +643,7 @@ describe("SubagentReport under subagent_join", () => {
       expect(body).toBe(
         [
           `<background-result kind="subagent" sessionID="${child}" state="completed" description="Child audit">`,
+          // openforge: only a reply with a header reaches the parent; several of one report keep theirs.
           "[parent: done] Turn one final",
           "",
           "[parent: done] Turn two final",

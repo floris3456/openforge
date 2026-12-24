@@ -77,6 +77,8 @@ describe("openforge's built-in Code Mode catalog", () => {
       expect(codeModeListed(catalog)).toEqual([])
       const text = CodeModeInstructions.render(CodeModeCatalog.build(catalog))
       expect(text).toContain("- search(query: string | {")
+      // openforge: since v2.6.7 a group's line has no count of its tools: a tool more or less leaves a chat's start as
+      // it was.
       expect(text).toMatch(/^- openforge \/\/ Tools for managing openforge itself/m)
       expect(text).not.toContain("tools.automation.create(")
       expect(text).not.toContain("tools.openforge.worktree_create(")
@@ -127,6 +129,7 @@ describe("a program's call with a field its tool doesn't have", () => {
       )
       const nested = yield* said("image.show({ id: 1, zoom: { x: 0, y: 0, width: 9, height: 9, scale: 2 } })")
       expect(nested).toContain("- zoom.scale: Unknown field")
+      // openforge: since v2.6.7 by the input the tool takes, where ours wrote out the call: a program needs just that.
       expect(nested).toContain("Expected input: { id?: number; zoom?: {")
       expect(yield* said("machine.list({})")).toBe('{"machines":[]}')
     }),

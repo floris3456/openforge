@@ -76,6 +76,7 @@ const insertMsg = (
   data: (typeof SessionMessageTable.$inferInsert)["data"],
 ) => db.insert(SessionMessageTable).values({ id, session_id: sessionID, seq, type, data }).run().pipe(Effect.orDie)
 
+// openforge: files stay in our store, so their sizes are read there; upstream's new one (`blob_v2`) isn't filled.
 const seedBlob = (
   db: Database.Interface["db"],
   sessionID: SessionSchema.ID,

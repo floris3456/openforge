@@ -498,6 +498,8 @@ test("with rich media, each tile opens the viewer at its file in the session's m
       "GET /api/fs/list": () => json({ location, data: [{ path: "out/demo.mp4", type: "file" }] }),
     },
   })
+  // openforge: *Transcript images* is no setting here, since an image shows as its line: with rich media the tiles are
+  // there.
   await until(app, () => tiles(app).length === 6)
   const gallery = collectSessionMedia(media.slice(1).toReversed(), { directory }, { exists: () => true }, false)
   // "+3 more" stands in for the tool's last three files, after its text.

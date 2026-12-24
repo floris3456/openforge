@@ -185,6 +185,7 @@ const graph = (fixture: Fixture, realPermissions = false) =>
       Session.node.replace(
         Layer.mock(Session.Service, {
           revert,
+          // openforge: since v2.6.7 what waits for a command's end reads its chat first; this test's chat isn't stored.
           get: (sessionID) => Effect.fail(new Session.NotFoundError({ sessionID })),
           synthetic: (input) => Effect.sync(() => void fixture.notes.push(input) as never),
         }),
@@ -1748,6 +1749,7 @@ on.effect("refuses search on a machine instead of searching this server's disk",
         const result = yield* executeTool(registry, call(name, input))
         expect(result.status).toBe("error")
         expect(result.error?.message).toBe(
+          // openforge: the refusal says what to do instead.
           "Search is not available on gpu yet: run a search command there with the shell tool.",
         )
       }

@@ -206,6 +206,8 @@ it.live("indexes a session's media and lists it by type, source, message and pag
         }
       })
 
+      // openforge: files stay in our store, which knows them by content, so a size stands where upstream has its file's
+      // id.
       const summary = (list: typeof result.all) =>
         list.data.map((asset) => [asset.id, asset.source, asset.type, asset.key, asset.path ?? asset.bytes])
       const file = (...parts: string[]) => `file:local:${path.join(directory, ...parts)}`

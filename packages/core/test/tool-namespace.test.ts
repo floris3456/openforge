@@ -64,6 +64,8 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
         "automation.create",
       ]),
     )
+    // openforge: since v2.6.7 a group's line has no count of its tools: a tool more or less leaves a chat's start as it
+    // was.
     expect(rendered).toContain("\n- openforge // ")
     expect(rendered).not.toMatch(/\bopencode\b/)
     // These tools add nothing to the system prompt, so no name of theirs can stand there.

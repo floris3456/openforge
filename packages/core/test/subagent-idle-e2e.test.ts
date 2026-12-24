@@ -810,6 +810,7 @@ describe("subagent idle reports end to end", () => {
       Effect.gen(function* () {
         const h = yield* harness({
           config: {
+            // openforge: one level of subagents by default, where upstream allows two.
             experimental: { subagent_depth: 2 },
             permissions: [{ action: "*", resource: "*", effect: "allow" }],
           },

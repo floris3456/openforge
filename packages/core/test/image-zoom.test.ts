@@ -539,6 +539,8 @@ describe("the description per model", () => {
       yield* registerToolPlugin(ImageTool.Plugin)
       const first = yield* listing(ImageTool.variant(opus))
       const second = yield* listing(ImageTool.variant(opus))
+      // openforge: since v2.6.7 a listed tool's whole description follows its signature, so that sentence no longer
+      // ends the line.
       expect(first.line).toContain(OPUS_ZOOM)
       expect(first.line).not.toContain("deepseek")
       expect(first.line).not.toContain("scaled down")

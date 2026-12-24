@@ -2650,6 +2650,8 @@ function stream() {
   }
 }
 
+// openforge: a read holds the number of its newest event, and only later ones are applied (`reread.ts`). So upstream's
+// tests of events that come twice or of reads made again have no case here; what each protected, these ask of ours.
 test.each(["text", "reasoning"] as const)(
   "a read brings a missed %s start, and its end after the read",
   async (kind) => {

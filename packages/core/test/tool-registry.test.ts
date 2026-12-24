@@ -1058,9 +1058,9 @@ describe("Tool", () => {
         })
         expect(refused.output).toMatchObject({
           error: true,
-          output: expect.stringContaining(
-            "shell did not run: it has no field `background`. Its only field is `command`.",
-          ),
+          // Since v2.5.1 a script's error also names its place in the program, so the model finds the call.
+          output:
+            "Error: shell did not run: it has no field `background`. Its only field is `command`.\n    at <program>:1:14",
         })
       }),
   )

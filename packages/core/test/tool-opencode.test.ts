@@ -314,6 +314,8 @@ it.effect("leaves a group out of Code Mode's catalog when the agent's rules deny
     const plugins = yield* Plugin.Service
     yield* OpenCodeTools.Plugin.effect(yield* PluginHost.make(plugins, "test"))
     const registry = yield* Tool.Service
+    // openforge: since v2.6.7 the registry keeps a group whose tools are all denied; what counts is that the model
+    // isn't shown it.
     const groups = (rules: Permission.Ruleset) =>
       registry
         .snapshot(Permission.Policy.fromRules(rules))

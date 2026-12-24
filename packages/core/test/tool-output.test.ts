@@ -22,6 +22,7 @@ const withStore = <A, E, R>(
   withTempDir((tmp) => {
     const layer = AppNodeBuilder.build(LayerNode.group([ToolOutput.node, FSUtil.node]), [
       Global.node.replace(Global.layerWith({ data: tmp.path })),
+      // openforge: a chat on a machine has a cut result's file there, so the output needs to know the Location.
       Location.node.replace(tempLocationLayer),
     ])
     return Effect.gen(function* () {
@@ -234,6 +235,7 @@ describe("ToolOutput", () => {
           expect(result.content).toEqual([
             {
               type: "text",
+              // openforge: since v2.6.7 a long result keeps its start and its end, where it kept only one of them.
               text: expect.stringMatching(/^one\n\n\[line 2 of 3 cut \(4 bytes\); full output saved to .+\]\n\nthree$/),
             },
             { type: "text", text: line },

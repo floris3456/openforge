@@ -1100,6 +1100,7 @@ describe("Gemini route", () => {
 
   it.effect("tells the usage so far with the first output, for an answer that breaks off", () =>
     Effect.gen(function* () {
+      // openforge: since v2.6.7 no event opens a step, so the usage so far is told beside the events.
       const told: Usage[] = []
       const body = sseEvents(
         {

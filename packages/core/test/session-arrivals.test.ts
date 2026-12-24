@@ -1131,6 +1131,8 @@ describe("the grace a call gets", () => {
       expect(answer.content).toEqual([
         {
           type: "text",
+          // openforge: since v2.6.7 a script's result comes as a <background-result>, like every other work in the
+          // background.
           text: `Script ${id} moved to the background. A message for you arrived while it ran; it follows. The script goes on: don't start it again. Its result will arrive as a <background-result> message when it ends.`,
         },
       ])

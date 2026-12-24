@@ -1845,6 +1845,7 @@ describe("SessionProjector", () => {
     }),
   )
 
+  // openforge: files stay in our store, which has no switch; upstream has a new one behind one (`media_blob`).
   it.effect("stores media once and refs it from inbox, message, and tool rows", () =>
     Effect.gen(function* () {
       const db = yield* seedSession()

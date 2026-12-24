@@ -429,6 +429,8 @@ const names = (request: LLMRequest | undefined) =>
   (request?.tools ?? []).map((tool) => tool.name).filter((name) => name !== "execute")
 const memoryNames = ["forget", "recall", "remember", "task"]
 const systemText = (request: LLMRequest | undefined) => (request?.system ?? []).map((part) => part.text).join("\n\n")
+// openforge: since v2.6.7 a group's line has no count, and a tool of its own stands among the listed ones: so whole
+// texts are compared.
 /** The catalog as the system prompt holds it, without the top-level tools named in `without`. */
 const catalogText = (catalog: CodeModeCatalog.Inventory | undefined, without: ReadonlyArray<string> = []) =>
   CodeModeInstructions.render(

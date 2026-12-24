@@ -385,6 +385,7 @@ it.effect(
       )
       expect(instructionUpdates).toHaveLength(1)
       expect(instructionUpdates?.[0]).toContain("Changed context")
+      // openforge: a small catalog is listed whole, so its one tool comes with its signature; upstream only names it.
       expect(instructionUpdates?.[0]).toContain("tools.captured.lookup(): Promise<string>")
       expect(userTexts(requests[0])).toEqual([
         "Existing durable context",

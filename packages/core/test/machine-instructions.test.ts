@@ -167,6 +167,7 @@ describe("MachineInstructions", () => {
       expect(bareInitialized.text).toBe(
         [
           "Other machines are available: box, pro.",
+          // openforge: what upstream adds here, the tools' own refusals say when it matters.
           "Name one in a path, as in box:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there.",
         ].join("\n"),
       )

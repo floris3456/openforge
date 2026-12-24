@@ -2741,6 +2741,7 @@ describe("Automation", () => {
             state: "before",
           })
         expect((yield* automations.get(deep.id)).lastOutput).toBe(
+          // openforge: one level of subagents unless an agent sets more, and the refusal says where that comes from.
           "Subagent depth limit reached (1), as the top chat's agent build sets no `subagents.depth`, so the default, 1, counts",
         )
         expect((yield* automations.get(blocked.id)).lastOutput).toBe(

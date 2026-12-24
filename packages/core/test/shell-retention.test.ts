@@ -19,6 +19,8 @@ import { location, tempLocationLayer } from "./fixture/location"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
 
+// openforge: upstream's tests of a kept command (`retain`) have no case here: our tool runner holds the 25 newest that
+// ended in each folder, and what they wrote.
 it.live("eviction makes progress past an already-removed shell", () =>
   Effect.gen(function* () {
     const shell = yield* Shell.Service

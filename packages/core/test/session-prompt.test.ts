@@ -574,6 +574,7 @@ describe("Session.prompt", () => {
     }),
   )
 
+  // openforge: files stay in our store and are kept there in every folder; upstream has a new one behind a switch.
   it.effect("stores media refs at admission", () =>
     Effect.gen(function* () {
       yield* setup

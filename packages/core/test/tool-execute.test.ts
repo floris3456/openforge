@@ -718,6 +718,7 @@ describe("execute output truncation", () => {
         Effect.provide(
           AppNodeBuilder.build(ToolOutput.node, [
             Global.node.replace(Global.layerWith({ data: tmp.path })),
+            // openforge: a chat on a machine has a cut result's file there, so the output needs to know the Location.
             Location.node.replace(tempLocationLayer),
           ]),
         ),

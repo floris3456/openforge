@@ -491,6 +491,8 @@ describe("Environments", () => {
     }),
   )
 
+  // openforge: a chat enters a folder on a machine instead of moving its working folder, and has its instructions from
+  // there.
   it.live("reads no instructions of a cold lazy sandbox a chat is inside, and does not wake it", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
@@ -621,6 +623,7 @@ describe("Environments", () => {
           yield* shell.wait(customStarted.id)
           expect(customStarted.shell).toBe("/bin/dash")
           expect(customSpawns).toHaveLength(1)
+          // openforge: the command's own shell runs it, with no `sh` around it that writes its output to a file there.
           expect(ChildProcess.isStandardCommand(customSpawns[0]) && customSpawns[0].command).toBe("/bin/dash")
           expect(customCalls).toEqual(["create", "connect"])
         }).pipe(Effect.provide(layer))
@@ -701,6 +704,7 @@ describe("Environments", () => {
         expect(sandbox.rg).toBeUndefined()
         const unavailable = yield* ToolSearch.available(sandbox).pipe(Effect.flip)
         expect(unavailable.message).toBe(
+          // openforge: the refusal says what to do instead.
           `Search is not available on ${wrkID} yet: run a search command there with the shell tool.`,
         )
         expect(calls).toEqual([])

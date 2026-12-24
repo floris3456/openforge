@@ -243,6 +243,7 @@ describe("MCP skills", () => {
           id: "call_read_mcp_resource",
           name: "execute",
           input: {
+            // openforge: its own tools stand under its name.
             code: 'return await tools.openforge.read_mcp_resource({ server: "team", uri: "skill://team:deploy/scripts/run.sh" })',
           },
         },

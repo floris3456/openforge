@@ -729,6 +729,7 @@ it.effect("does not checkpoint a rejected handoff or commit its terminal state",
       status: "paused",
       lastOutcome: "failed",
       lastOutput:
+        // openforge: a refusal names the rule and what is allowed instead; upstream says only that it was denied.
         "Cannot start subagent helper: Permission denied: subagent `helper`. The rule `subagent helper: deny` refuses it. Other subagent targets are allowed.",
       state: { first: "p1" },
       runCount: 1,

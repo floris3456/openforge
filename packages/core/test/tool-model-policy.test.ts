@@ -325,6 +325,8 @@ describe("SessionContext.select model tool policy", () => {
         },
       })
       expect(result.content?.map((part) => (part.type === "text" ? part.text : "")).join("")).toBe(
+        // openforge: a refusal names the rule and whether another try makes sense; upstream says only that it was
+        // denied.
         "Permission denied: edit `notes.txt`. The rule `* *: deny` refuses it. This agent may not use edit at all: don't retry it.",
       )
     }),

@@ -343,6 +343,8 @@ describe("CodeMode: a tool the catalog does not list", () => {
       yield* register(tools)
       const snapshot = yield* tools.snapshot()
       const instructions = CodeModeInstructions.render(CodeModeCatalog.build(snapshot.codeModeCatalog!))
+      // openforge: since v2.6.7 a group's line has no count of its tools: a tool more or less leaves a chat's start as
+      // it was.
       expect(instructions).toContain("- openforge // Tools for managing openforge itself")
       expect(instructions).not.toContain("tools.openforge.worktree_create(")
       expect(JSON.parse(yield* run(snapshot, 'return (await search("create a worktree")).items[0]'))).toEqual({
@@ -364,6 +366,8 @@ describe("CodeMode: a tool the catalog does not list", () => {
         yield* tools.snapshot(),
         'return await tools.openforge.worktree_create({ title: "trim" })',
       )
+      // openforge: since v2.6.7 a refused call names the input the tool takes, no longer the call to write: a program
+      // needs just that.
       expect(answer).toContain("Expected input: { name: string }")
     }).pipe(Effect.scoped, Effect.provide(toolNode())),
   )
@@ -415,6 +419,7 @@ describe("CodeMode: a tool the catalog does not list", () => {
       // A field of a field, and one beside another fault, are told with the signature.
       const nested = yield* said("effect({ box: { x: 1, scale: 2 } })")
       expect(nested).toContain("- box.scale: Unknown field")
+      // openforge: since v2.6.7 by the input the tool takes, where ours wrote out the call: a program needs just that.
       expect(nested).toContain("Expected input: { q?: string; box?: { x: number } }")
       expect(ran).toEqual([])
       // A schema that takes any field gets them all, and a field left undefined is no field.

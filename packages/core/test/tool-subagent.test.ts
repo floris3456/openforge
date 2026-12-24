@@ -136,6 +136,7 @@ const executionNode = makeGlobalNode({
         isActive: () => Effect.succeed(false),
         resume: complete,
         wake: (sessionID) => Effect.sync(() => void woken.push(sessionID)),
+        // openforge: since v2.6.7 a stored notice pokes its chat, where it woke it: both start the chat's run.
         poke: (sessionID) => Effect.sync(() => void woken.push(sessionID)),
         interrupt: () => Effect.succeed(false),
         awaitIdle: (sessionID) => complete(sessionID).pipe(Effect.exit, Effect.asVoid),

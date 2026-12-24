@@ -907,6 +907,7 @@ describe("SessionRestart background recovery", () => {
       return started
     }).pipe(Effect.scoped, Effect.provide(host.service()))
 
+  // openforge: nothing is released (`retain` went): our tool runner forgets ended commands by their number.
   it.live("stops a dead worker's Code Mode shells", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service

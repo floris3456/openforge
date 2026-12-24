@@ -134,6 +134,7 @@ test.each(["started", "cancelled", "failed"])(
   },
 )
 
+// openforge: upstream's test of a summary's end that comes twice has no case here: events are applied once, by number.
 // openforge (workspace task g68n6rva4atw): who writes the summary, on which model and after what, belongs to the running
 // message; each new try drops the text of the one before.
 test("a running compaction holds its writer, its model and its text, and a new try starts the text again", () => {

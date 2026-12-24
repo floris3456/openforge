@@ -26,6 +26,8 @@ export function MarkedPicture(props: {
   readonly rows: number
   readonly view: View
   readonly strokes: readonly Stroke[]
+  /** Pixels left clear on every side, where the cells' own ground shows; the view is then that of the room inside. */
+  readonly edge?: number
   readonly clock: Clock
   /** Called with each picture sent to the terminal, its pixels' size: tests count them. */
   readonly onSend?: (size: Size) => void
@@ -87,7 +89,7 @@ export function MarkedPicture(props: {
     if (!decoded || current.columns <= 0 || current.rows <= 0) return
     if (decoded === "unreadable") return decoded
     try {
-      return { rgba: framed(decoded, picture(), view(), current), room: current }
+      return { rgba: framed(decoded, picture(), view(), current, props.edge ?? 0), room: current }
     } catch {
       return "unreadable" as const
     }
@@ -187,9 +189,10 @@ export function MarkedPicture(props: {
   )
 }
 
-/** The room's RGBA pixels: the part of the picture the view shows, at its scale, transparent around it. */
-function framed(image: NativeImage, picture: Size, view: View, room: Size) {
-  const rgba = new Uint8Array(room.width * room.height * 4)
+/** The room's RGBA pixels: the part of the picture the view shows, at its scale, transparent around it and in `edge`. */
+function framed(image: NativeImage, picture: Size, view: View, whole: Size, edge: number) {
+  const rgba = new Uint8Array(whole.width * whole.height * 4)
+  const room = { width: whole.width - 2 * edge, height: whole.height - 2 * edge }
   // The picture's part in the room, in its own pixels and in the room's.
   const from = { x: Math.max(0, -view.left / view.scale), y: Math.max(0, -view.top / view.scale) }
   const to = {
@@ -218,6 +221,9 @@ function framed(image: NativeImage, picture: Size, view: View, room: Size) {
   sized.copyTo(own, { stride: width * 4, format: "rgba8" })
   sized.dispose()
   for (let row = 0; row < height; row++)
-    rgba.set(own.subarray(row * width * 4, (row + 1) * width * 4), ((top + row) * room.width + left) * 4)
+    rgba.set(
+      own.subarray(row * width * 4, (row + 1) * width * 4),
+      ((edge + top + row) * whole.width + edge + left) * 4,
+    )
   return rgba
 }

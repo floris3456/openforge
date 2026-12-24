@@ -54,6 +54,14 @@ export function viewOf(picture: Size, room: Size, zoom: number, place: { x: numb
 
 export type View = ReturnType<typeof viewOf>
 
+/** The view in which the picture fills the room, what is wider or higher cut off on both sides alike. */
+export function coverOf(picture: Size, room: Size): View {
+  const scale = Math.max(room.width / picture.width, room.height / picture.height)
+  const width = picture.width * scale
+  const height = picture.height * scale
+  return { scale, left: (room.width - width) / 2, top: (room.height - height) / 2, width, height }
+}
+
 /**
  * The view's place after zooming to `zoom` around the room's pixel `at` (the wheel's pointer): the picture's point under
  * it stays there, as far as the picture's ends allow; centred where it fits (the dashboard's).

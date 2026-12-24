@@ -14,7 +14,7 @@ import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
-import { BESIDE_WIDTH, reviewLayout, rowFrom } from "./layout"
+import { BAR, reviewLayout, rowFrom } from "./layout"
 import {
   cellPoint,
   dragBox,
@@ -37,7 +37,7 @@ import {
 import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
 import { openReview } from "./open"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
-import { ago, Comment, Count, cut, Header, KeysLine, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
+import { ago, Comment, Count, countWords, cut, Header, KeysLine, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
 import { useReview } from "./store"
 import { decisionView, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
 
@@ -87,9 +87,6 @@ type Draft =
   | Outline
   | { readonly kind: "grid"; readonly pane: "result" | "compare"; readonly box: Box }
   | { readonly kind: "lines"; readonly pane: Pane; readonly from: number; readonly to: number; readonly keys: boolean }
-
-/** The small copy's longest side, in pixels. */
-const SMALL_COPY = 320
 
 const WORD = { picture: "picture", text: "text", decision: "decision" } as const
 
@@ -321,13 +318,7 @@ export function DialogReview(props: {
   // What the layout is reckoned from: the round as it was when it came on show. An item, a note or an answer that comes
   // while he looks moves nothing; only another window size or another round reckons anew. What was read ahead gives way
   // once to what CPP says now.
-  type Basis = {
-    readonly key: string
-    readonly current: boolean
-    readonly items: readonly PacerReviewItem[]
-    readonly notes: readonly Note[]
-    readonly notice?: string
-  }
+  type Basis = { readonly key: string; readonly current: boolean; readonly count: number; readonly notice?: string }
   const basis = createMemo<Basis | undefined>((was) => {
     const shown = round()
     if (!shown) return
@@ -335,21 +326,14 @@ export function DialogReview(props: {
     const kept = was?.key === key && (was.current || !current())
     if (kept && (was.notice !== undefined || shown.notice === undefined)) return was
     if (kept) return { ...was, notice: shown.notice }
-    return { key, current: current(), items: items(), notes: shown.notes.filter((note) => !isComment(note)), notice: shown.notice }
+    return { key, current: current(), count: items().length, notice: shown.notice }
   })
-  /** F shows one pane large; in a narrow window, where one shows at a time anyway, it goes to the comparison. */
-  const large = () => single() === "result" || (single() === "compare" && dimensions().width >= BESIDE_WIDTH)
-  const layout = createMemo(() => {
-    const from = basis()
-    return reviewLayout(dimensions().width, dimensions().height, {
-      notice: from?.notice,
-      items: from?.items,
-      cell: terminal.cell(),
-      words: (one, pane) => untrack(() => wordsFor(one, pane, from?.notes)),
-      single: large(),
-      empty: empty(),
-    })
-  })
+  const layout = createMemo(() =>
+    reviewLayout(dimensions().width, dimensions().height, {
+      notice: basis()?.notice,
+      count: empty() ? undefined : (basis()?.count ?? 0),
+    }),
+  )
   /** The first item in view of the row of small pictures: it moves with the item on show, not with items that come. */
   const row = createMemo<{ key?: string; index: number; places: number; first: number }>(
     (was) => {
@@ -374,15 +358,6 @@ export function DialogReview(props: {
   })
   const visible = (pane: Pane) => (draft() ? [] : marks().filter((one) => one.note.pane === pane))
 
-  /** The copy an item's small picture is drawn from: the large one where its place is larger than the small copy. */
-  const copyKey = (one: PacerReviewItem, at: number) => {
-    const { width, height, places } = layout().bar.row
-    const cell = terminal.cell()
-    const small = Math.max(width * cell.width, height * cell.height) <= SMALL_COPY
-    const far = at < row().first - places || at >= row().first + 2 * places
-    return small || far ? `${one.file!.sha256}:320` : one.file!.sha256
-  }
-
   // Pictures are read once shown: the item on show and the next; every picture's small copy for the strip.
   // Each is asked for once, whichever items share it: every answer is new bytes, which all of them would decode again.
   const asked = new Set<string>()
@@ -401,10 +376,8 @@ export function DialogReview(props: {
       const picture = file.mime.startsWith("image/") && file.mime !== "image/svg+xml"
       ask(file.sha256, file.sha256, picture ? "2560" : undefined)
     })
-    items().forEach((one, at) => {
-      if (one.kind !== "picture" || !one.file) return
-      const key = copyKey(one, at)
-      ask(key, one.file.sha256, key === one.file.sha256 ? "2560" : "320")
+    items().forEach((one) => {
+      if (one.kind === "picture" && one.file) ask(`${one.file.sha256}:320`, one.file.sha256, "320")
     })
   })
 
@@ -1317,9 +1290,8 @@ export function DialogReview(props: {
 
   onCleanup(() => textarea?.blur())
 
-  // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item. The layout leaves
-  // room for `all` the round came with, so that hiding the agents' notes (A) moves nothing, nor one that comes later.
-  function wordsFor(shown: PacerReviewItem, pane: "result" | "compare", all?: readonly Note[]): Words {
+  // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item.
+  function wordsFor(shown: PacerReviewItem, pane: "result" | "compare"): Words {
     const file = pane === "compare" ? shown.compare : shown.file
     const size = file?.width && file.height ? ` ${file.width}×${file.height}` : file?.lines ? ` ${file.lines} lines` : ""
     if (pane === "compare")
@@ -1328,9 +1300,7 @@ export function DialogReview(props: {
         ...(shown.compare && single() !== "compare" ? { key: "F" } : {}),
         lines: shown.compareComment ? [shown.compareComment] : [],
       }
-    const onWhole = (all ?? notes()).filter(
-      (note) => note.item === shown.n && !placed(note) && (all || agents() || !note.by),
-    )
+    const onWhole = notes().filter((note) => note.item === shown.n && !placed(note) && (agents() || !note.by))
     return {
       title: `${shown.kind === "text" ? "Text" : "Result"} · ${shown.name}${size}`,
       ...(shown.compare ? { key: "F" } : {}),
@@ -1432,17 +1402,18 @@ export function DialogReview(props: {
     if (why === "taken") return "Its lead took it back before you judged it."
     return "It ended without a verdict."
   }
-  const commentTitle = () => {
-    if (closed()) return "Closed round"
-    if (empty()) return "Comment"
-    if (over() && !comments[item()?.n ?? 0]?.text) return "Comment on the whole review"
+  // The box is narrow: what Enter does stands in the line of keys too.
+  const commentTitles = () => {
+    if (closed()) return ["Closed round"]
+    if (empty()) return ["Comment"]
+    if (over() && !comments[item()?.n ?? 0]?.text) return ["Comment on the whole review"]
     if (ending() || field() === "whole") {
       const one = why()
-      if (one) return `Why is ${WORD[one.kind]} ${one.n} denied? Enter again sends it without words.`
-      return `Comment on the whole review: ${endWords()}`
+      if (one) return [`Why is ${WORD[one.kind]} ${one.n} denied? Enter sends it anyway.`, `Why is ${WORD[one.kind]} ${one.n} denied?`]
+      return [`Comment on the whole review: ${endWords()}`, `The whole review: ${endWords()}`, endWords()]
     }
     const shown = item()
-    return shown ? `Comment on ${WORD[shown.kind]} ${shown.n}` : "Comment"
+    return [shown ? `Comment on ${WORD[shown.kind]} ${shown.n}` : "Comment"]
   }
   const commentText = () => {
     if (closed()) return closedWords()
@@ -1478,7 +1449,12 @@ export function DialogReview(props: {
       return [
         {
           keys: ["Enter"],
-          words: field() === "whole" ? endWords().replace(/^Enter /, "") : "keep",
+          words:
+            field() !== "whole"
+              ? "keep"
+              : why()
+                ? "send it without words"
+                : endWords().replace(/^Enter /, ""),
           run: submitField,
         },
         { keys: ["Esc"], words: "leave the field", run: leave },
@@ -1571,17 +1547,15 @@ export function DialogReview(props: {
       item: one,
       verdict: answers[one.n]?.verdict,
       notes: notes().filter((note) => note.item === one.n && note.by === undefined).length,
-      thumb: one.kind === "picture" && one.file ? (files[copyKey(one, at)] ?? files[`${one.file.sha256}:320`]) : undefined,
+      thumb: one.kind === "picture" && one.file ? files[`${one.file.sha256}:320`] : undefined,
     }))
 
   const about = () => {
     const shown = round()
     const one = item()
-    const sent = shown ? `sent${shown.by ? ` by ${shown.by}` : ""}, ${ago(shown.opened, now())}` : ""
-    const judged = one?.judged
-      ? ` · ${one.judged.answer === "pass" ? "Passed" : one.judged.answer === "deny" ? "Denied" : "Dismissed"} by ${one.judged.by}`
-      : ""
-    return `${sent}${judged}`
+    if (one?.judged)
+      return `${one.judged.answer === "pass" ? "Passed" : one.judged.answer === "deny" ? "Denied" : "Dismissed"} by ${one.judged.by}`
+    return shown ? `sent${shown.by ? ` by ${shown.by}` : ""}, ${ago(shown.opened, now())}` : ""
   }
 
   const paneMarks = (pane: Pane) =>
@@ -1836,14 +1810,10 @@ export function DialogReview(props: {
                   </Show>
                 </Show>
               </box>
-              <Show when={layout().gap > 0}>
-                <box height={layout().gap} flexShrink={0} />
-              </Show>
-              {/* Its parts keep their places in the tree wherever the layout puts them: a comment being typed stays whole. */}
-              <box height={layout().bar.rows} flexShrink={0}>
+              <box height={BAR} flexShrink={0}>
                 <StripLine
-                  width={layout().bar.line}
-                  whole={layout().width}
+                  place={layout().bar.row}
+                  whole={layout().width - layout().bar.row.left}
                   name={item()?.name ?? ""}
                   about={about()}
                   refusal={refusal()}
@@ -1853,29 +1823,28 @@ export function DialogReview(props: {
                   after={hidden().after}
                   colourOf={colourOf}
                 />
-                <Strip
-                  row={layout().bar.row}
-                  first={row().first}
-                  index={index()}
-                  tiles={tiles()}
-                  ahead={drawn() || !isPicture(item()?.file)}
-                  clock={store.clock}
-                  colourOf={colourOf}
-                  sign={sign}
-                  onItem={showItem}
-                />
                 <Show when={!empty()}>
                   <Count
                     place={layout().bar.count}
-                    n={item()?.n ?? 0}
                     at={Math.min(index() + 1, items().length)}
                     of={items().length}
-                    answered={ended() ?? answered()}
+                    words={ended() ? [ended()!] : countWords(items(), answered(), layout().bar.count.width)}
+                  />
+                  <Strip
+                    place={layout().bar.row}
+                    first={row().first}
+                    index={index()}
+                    tiles={tiles()}
+                    ahead={drawn() || !isPicture(item()?.file)}
+                    clock={store.clock}
+                    colourOf={colourOf}
+                    sign={sign}
+                    onItem={showItem}
                   />
                 </Show>
                 <Comment
                   place={layout().bar.comment}
-                  title={commentTitle()}
+                  titles={commentTitles()}
                   warn={why() !== undefined || closed() !== undefined}
                   cap={over() ? (moved() ? "Enter" : undefined) : "C"}
                   text={commentText()}

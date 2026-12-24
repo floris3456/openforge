@@ -3,8 +3,8 @@ import { TextAttributes, type Clock, type RGBA, type TextareaRenderable } from "
 import { createMemo, For, Index, Match, Show, Switch } from "solid-js"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
-import type { Bar } from "./layout"
-import { viewOf } from "./marks"
+import { BAR, figuresWidth, TILE, type Bar } from "./layout"
+import { coverOf } from "./marks"
 import { MarkedPicture } from "./picture"
 import { wrap } from "./words"
 
@@ -120,64 +120,78 @@ export function Header(props: {
   )
 }
 
-// Figures three rows tall, as the dashboard's large count.
+// Figures three rows tall, as the dashboard's large count: its first number bold, the round's in thin lines.
 // prettier-ignore
-const FIGURES: Record<string, readonly [string, string, string]> = {
+const BOLD: Record<string, readonly [string, string, string]> = {
   "0": ["█▀█", "█ █", "▀▀▀"], "1": ["▀█ ", " █ ", "▀▀▀"], "2": ["▀▀█", "█▀▀", "▀▀▀"], "3": ["▀▀█", " ▀█", "▀▀▀"],
   "4": ["█ █", "▀▀█", "  ▀"], "5": ["█▀▀", "▀▀█", "▀▀▀"], "6": ["█▀▀", "█▀█", "▀▀▀"], "7": ["▀▀█", "  █", "  ▀"],
-  "8": ["█▀█", "█▀█", "▀▀▀"], "9": ["█▀█", "▀▀█", "▀▀▀"], "/": ["  ╱", " ╱ ", "╱  "],
+  "8": ["█▀█", "█▀█", "▀▀▀"], "9": ["█▀█", "▀▀█", "▀▀▀"],
+}
+// prettier-ignore
+const THIN: Record<string, readonly [string, string, string]> = {
+  "0": ["┌─┐", "│ │", "└─┘"], "1": ["╶┐ ", " │ ", "╶┴╴"], "2": ["╶─┐", "┌─┘", "└─╴"], "3": ["╶─┐", "╶─┤", "╶─┘"],
+  "4": ["╷ ╷", "└─┤", "  ╵"], "5": ["┌─╴", "└─┐", "╶─┘"], "6": ["┌─╴", "├─┐", "└─┘"], "7": ["╶─┐", "  │", "  ╵"],
+  "8": ["┌─┐", "├─┤", "└─┘"], "9": ["┌─┐", "└─┤", "╶─┘"],
+}
+const STROKE = ["  ╱", " ╱ ", "╱  "]
+
+/** "2 / 12" in three rows of figures. */
+export function figures(at: number, of: number) {
+  const number = (n: number, digits: typeof BOLD, row: number) =>
+    [...String(n)].map((digit) => digits[digit]![row]).join(" ")
+  return [0, 1, 2].map((row) => `${number(at, BOLD, row)}${STROKE[row]}${number(of, THIN, row)}`)
 }
 
-/** `text` (digits and "/") in figures three rows tall, a column between them. */
-export function figures(text: string) {
-  return [0, 1, 2].map((row) =>
-    [...text].map((char) => FIGURES[char]?.[row] ?? "   ").join(" "),
-  )
+/**
+ * The words under the count, as the dashboard's: how many are answered and to go, before the first answer what the round
+ * holds. Two lines of `width` columns at most, each part whole; where the kinds need more, how many are to go.
+ */
+export function countWords(items: readonly PacerReviewItem[], answered: number, width: number) {
+  const left = items.length - answered
+  const parts =
+    answered > 0
+      ? [`${answered} answered`, ...(left > 0 ? [`${left} to go`] : [])]
+      : (["picture", "decision", "text"] as const).flatMap((kind) => {
+          const count = items.filter((item) => item.kind === kind).length
+          return count > 0 ? [`${count} ${kind}${count === 1 ? "" : "s"}`] : []
+        })
+  const lines = parts.reduce<string[]>((lines, part) => {
+    const last = lines.at(-1)
+    if (last === undefined || `${last} · ${part}`.length > width) return [...lines, part]
+    return [...lines.slice(0, -1), `${last} · ${part}`]
+  }, [])
+  return lines.length <= 2 ? lines : [`${left} to go`]
 }
 
-// The item on show by the board's number, as the strip and the comment box name it, with its place among the round's
-// items beside: "item 5 · 2 of 4" (the owner, reviewing the live test: one numbering everywhere).
-// A round that ended has nothing to answer: `answered` is then how it did.
-const countLines = (n: number, at: number, of: number, answered: number | string) => [
-  `item ${n} · ${at} of ${of}`,
-  typeof answered === "string" ? answered : `${answered} answered · ${of - answered} to go`,
-]
-
+/** The place of the item on show among the round's, large, and how far the round is. */
 export function Count(props: {
-  readonly n: number
   readonly at: number
   readonly of: number
-  readonly answered: number | string
+  readonly words: readonly string[]
   readonly place: Bar["count"]
 }) {
   const theme = useTheme().surface("dialog")
-  const rows = () => figures(String(props.n))
+  // Items that came while he looks can make it wider than its columns, which move for nothing: it is small then.
+  const rows = () =>
+    figuresWidth(props.at, props.of) > props.place.width
+      ? ["", `${props.at} / ${props.of}`, ""]
+      : figures(props.at, props.of)
   return (
-    <box
-      position="absolute"
-      left={props.place.left}
-      top={props.place.top}
-      flexDirection={props.place.flat ? "row" : "column"}
-      gap={props.place.flat ? 1 : 0}
-    >
-      <box flexShrink={0} width={props.place.figure}>
-        <Index each={rows()}>
-          {(row) => (
-            <text fg={theme.text.base} wrapMode="none" selectable={false}>
-              {row()}
-            </text>
-          )}
-        </Index>
-      </box>
-      <box flexShrink={0}>
-        <Index each={countLines(props.n, props.at, props.of, props.answered)}>
-          {(line) => (
-            <text fg={theme.text.muted} wrapMode="none">
-              {line()}
-            </text>
-          )}
-        </Index>
-      </box>
+    <box position="absolute" left={props.place.left} top={0} width={props.place.width} alignItems="center">
+      <Index each={rows()}>
+        {(row) => (
+          <text fg={theme.text.base} wrapMode="none" height={1} selectable={false}>
+            {row()}
+          </text>
+        )}
+      </Index>
+      <Index each={props.words}>
+        {(line) => (
+          <text fg={theme.text.base} wrapMode="none" height={1}>
+            {line()}
+          </text>
+        )}
+      </Index>
     </box>
   )
 }
@@ -211,12 +225,16 @@ export const droppedWords = (width: number) => {
   const words = "Outline dropped. Ctrl+Z brings it back."
   return words.length <= width ? words : cut("Dropped. Ctrl+Z undoes it.", width)
 }
+/** The columns the shortest words of both need. */
+const SAID_LEAST = 26
 
-/** The line over the small pictures: the item's name and who sent it; in its place a refusal, or what was dropped or
- *  ended. At its end how many small pictures there are before and after those in view. */
+/**
+ * The line over the small pictures: the item's name and who answered it, else who sent it, and at its end what there is
+ * before and after those in view. In their place a refusal, or what was dropped or ended.
+ */
 export function StripLine(props: {
-  readonly width: number
-  /** The bar's columns, which a refusal too long for the line takes: over the comment's title, until the next move. */
+  readonly place: Bar["row"]
+  /** The columns up to the bar's end, which words too long for the line take: over the comment's title, until the next move. */
   readonly whole: number
   readonly name: string
   readonly about: string
@@ -228,16 +246,29 @@ export function StripLine(props: {
   readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
 }) {
   const theme = useTheme().surface("dialog")
-  const more = () => [props.before ? `‹ ${props.before}` : "", props.after ? `${props.after} ›` : ""].filter(Boolean).join("  ")
-  const over = () => (props.refusal?.length ?? 0) > props.width
-  const width = () => (over() ? props.whole : props.width)
+  const over = () =>
+    props.refusal === undefined
+      ? (props.dropped || props.ended !== undefined) && props.place.width < SAID_LEAST
+      : props.refusal.length > props.place.width
+  const width = () => (over() ? props.whole : props.place.width)
+  const said = () => props.refusal !== undefined || props.dropped || props.ended !== undefined
+  // Their numbers give way to the item's words, the arrows don't.
+  const more = () => {
+    if (said()) return ""
+    const signs = (before: string, after: string) =>
+      [props.before ? before : "", props.after ? after : ""].filter(Boolean).join(" ")
+    const whole = signs(`‹ ${props.before}`, `${props.after} ›`)
+    return props.name.length + props.about.length + whole.length + 4 <= width() ? whole : signs("‹", "›")
+  }
   const room = () => width() - (more() ? more().length + 2 : 0)
   return (
     <box
+      position="absolute"
+      left={props.place.left}
+      top={0}
       flexDirection="row"
       width={width()}
       height={1}
-      flexShrink={0}
       zIndex={1}
       backgroundColor={over() ? theme.background.base : undefined}
     >
@@ -258,13 +289,13 @@ export function StripLine(props: {
         </Match>
         <Match when={props.dropped}>
           <text fg={theme.text.feedback.info.base} wrapMode="none" height={1} flexGrow={1}>
-            {droppedWords(room() - 1)}
+            {droppedWords(room())}
           </text>
         </Match>
         <Match when={props.ended}>
           {(ended) => (
             <text fg={props.colourOf(ended().verdict)} wrapMode="none" height={1} flexGrow={1}>
-              {endedWords(ended(), room() - 1)}
+              {endedWords(ended(), room())}
             </text>
           )}
         </Match>
@@ -277,12 +308,14 @@ export function StripLine(props: {
 }
 
 /**
- * The round's items as small pictures, in one row of places of one size, each picture fitted into its place. As the row
- * moves on, a picture keeps its pixels in the terminal and only its cells go elsewhere; with `ahead`, those as many places
- * before and after the row are there too, unseen, so that none comes in empty.
+ * The round's items as small pictures, in one row of places of one size, each filled by its picture. The number, the
+ * answer and the notes' count stand on it as on the dashboard. The one on show has a bright edge: every picture leaves a
+ * few pixels clear, where the ground of its cells shows, so a step sends none of them again. As the row moves on, a
+ * picture keeps its pixels in the terminal and only its cells go elsewhere; with `ahead`, those as many places before and
+ * after the row are there too, unseen, so that none comes in empty.
  */
 export function Strip(props: {
-  readonly row: Bar["row"]
+  readonly place: Bar["row"]
   /** The first item in view, and the one on show. */
   readonly first: number
   readonly index: number
@@ -295,19 +328,25 @@ export function Strip(props: {
 }) {
   const theme = useTheme().surface("dialog")
   const terminal = useImageTerminal()
-  const inner = () => ({ columns: props.row.width - 2, rows: props.row.height - 2 })
+  const edge = () => Math.max(2, Math.round(terminal.cell().width * 0.3))
   const room = () => ({
-    width: inner().columns * terminal.cell().width,
-    height: inner().rows * terminal.cell().height,
+    width: TILE.width * terminal.cell().width - 2 * edge(),
+    height: TILE.height * terminal.cell().height - 2 * edge(),
   })
   const numbers = createMemo(() => {
-    const beside = props.ahead ? props.row.places : 0
+    const beside = props.ahead ? props.place.places : 0
     return props.tiles
-      .slice(Math.max(0, props.first - beside), props.first + props.row.places + beside)
+      .slice(Math.max(0, props.first - beside), props.first + props.place.places + beside)
       .map((tile) => tile.item.n)
   })
   return (
-    <box position="absolute" left={0} top={1} width={props.row.columns} height={props.row.height}>
+    <box
+      position="absolute"
+      left={props.place.left}
+      top={1}
+      width={Math.max(0, props.place.places * (TILE.width + 1) - 1)}
+      height={TILE.height}
+    >
       <For each={numbers()}>
         {(n) => {
           // Each item keeps a drawing of its own, and what it had last until it goes: in 0.0.167 a place went from a
@@ -316,42 +355,92 @@ export function Strip(props: {
           const file = () => tile()!.item.file
           const place = () => tile()!.at - props.first
           const size = () => ({ width: file()?.width ?? 1, height: file()?.height ?? 1 })
+          const lit = () => tile()!.at === props.index
+          const drawn = () =>
+            tile()!.item.kind === "picture" && tile()!.thumb instanceof Uint8Array && file()?.width !== undefined
           return (
             <box
               position="absolute"
-              left={place() * (props.row.width + 1)}
+              left={place() * (TILE.width + 1)}
               top={0}
-              visible={place() >= 0 && place() < props.row.places}
-              width={props.row.width}
-              height={props.row.height}
-              border
-              borderColor={tile()!.at === props.index ? theme.text.base : theme.border.base}
-              titleColor={tile()!.at === props.index ? theme.text.base : theme.text.muted}
-              title={`${n}${props.sign(tile()!.verdict)}${tile()!.notes ? ` ✎${tile()!.notes}` : ""}`}
-              titleAlignment="left"
+              visible={place() >= 0 && place() < props.place.places}
+              width={TILE.width}
+              height={TILE.height}
+              backgroundColor={
+                lit() ? theme.text.base : drawn() ? theme.background.base : theme.background.raised.high
+              }
               onMouseUp={() => props.onItem(tile()!.at)}
             >
               <Show
-                when={tile()!.item.kind === "picture" && tile()!.thumb instanceof Uint8Array && file()?.width}
+                when={drawn()}
                 fallback={
-                  <text fg={theme.text.muted} wrapMode="none" selectable={false}>
+                  <text
+                    position="absolute"
+                    left={1}
+                    top={0}
+                    fg={lit() ? theme.background.base : theme.text.muted}
+                    wrapMode="none"
+                    selectable={false}
+                  >
                     {tile()!.item.kind === "decision" ? "?" : tile()!.item.kind === "text" ? "¶" : "…"}
                     {"\n"}
-                    {wrap(tile()!.item.name, inner().columns)
-                      .slice(0, inner().rows - 1)
-                      .join("\n")}
+                    {cut(tile()!.item.name, TILE.width - 2)}
                   </text>
                 }
               >
                 <MarkedPicture
                   bytes={tile()!.thumb as Uint8Array}
                   picture={size()}
-                  columns={inner().columns}
-                  rows={inner().rows}
-                  view={viewOf(size(), room(), 1, { x: 0.5, y: 0.5 })}
+                  columns={TILE.width}
+                  rows={TILE.height}
+                  view={coverOf(size(), room())}
                   strokes={NONE}
+                  edge={edge()}
                   clock={props.clock}
                 />
+              </Show>
+              <text
+                position="absolute"
+                left={0}
+                top={TILE.height - 1}
+                zIndex={1}
+                fg={lit() ? theme.background.base : theme.text.base}
+                bg={lit() ? theme.text.base : theme.background.base}
+                attributes={TextAttributes.BOLD}
+                wrapMode="none"
+                selectable={false}
+              >
+                {` ${n} `}
+              </text>
+              <Show when={tile()!.verdict}>
+                <text
+                  position="absolute"
+                  right={0}
+                  top={TILE.height - 1}
+                  zIndex={1}
+                  fg={theme.background.base}
+                  bg={props.colourOf(tile()!.verdict)}
+                  attributes={TextAttributes.BOLD}
+                  wrapMode="none"
+                  selectable={false}
+                >
+                  {` ${props.sign(tile()!.verdict)} `}
+                </text>
+              </Show>
+              <Show when={tile()!.notes > 0}>
+                <text
+                  position="absolute"
+                  right={0}
+                  top={0}
+                  zIndex={1}
+                  fg={theme.background.base}
+                  bg={theme.text.formfield.selected}
+                  attributes={TextAttributes.BOLD}
+                  wrapMode="none"
+                  selectable={false}
+                >
+                  {` ${tile()!.notes} `}
+                </text>
               </Show>
             </box>
           )
@@ -361,9 +450,13 @@ export function Strip(props: {
   )
 }
 
+/** The lines of a comment its box shows. */
+const LINES = BAR - 3
+
 export function Comment(props: {
   readonly place: Bar["comment"]
-  readonly title: string
+  /** The first of these that fits, else the last one cut. */
+  readonly titles: readonly string[]
   readonly warn: boolean
   /** The key that opens it; none when nothing does. */
   readonly cap?: string
@@ -374,19 +467,30 @@ export function Comment(props: {
   readonly onTextarea: (textarea: TextareaRenderable) => void
 }) {
   const theme = useTheme().surface("dialog")
+  const cap = () => (props.open || !props.cap ? "" : ` ${props.cap} `)
+  const title = () => {
+    const room = props.place.width - (cap() ? cap().length + 1 : 0)
+    return props.titles.find((one) => one.length <= room) ?? cut(props.titles.at(-1) ?? "", room)
+  }
+  const text = () => {
+    const room = props.place.width - 2
+    const lines = wrap(props.text || props.placeholder, room, "break")
+    if (lines.length <= LINES) return lines.join("\n")
+    return [...lines.slice(0, LINES - 1), cut(lines.slice(LINES - 1).join(" "), room)].join("\n")
+  }
   return (
-    <box position="absolute" left={props.place.left} top={props.place.top} width={props.place.width}>
-      <text wrapMode="none" height={1} marginLeft={props.place.indent}>
+    <box position="absolute" left={props.place.left} top={0} width={props.place.width}>
+      <text wrapMode="none" height={1}>
         <span style={{ fg: props.warn ? theme.text.feedback.warning.base : theme.text.base, attributes: TextAttributes.BOLD }}>
-          {cut(props.title, props.place.width - props.place.indent - (props.cap?.length ?? 0) - 4)}
+          {title()}
         </span>
-        <Show when={!props.open && props.cap}>
+        <Show when={cap()}>
           {" "}
-          <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}>{` ${props.cap} `}</span>
+          <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}>{cap()}</span>
         </Show>
       </text>
       <box
-        height={props.place.height}
+        height={BAR - 1}
         border
         borderColor={props.open ? theme.text.formfield.focused : theme.border.base}
         onMouseUp={() => props.onOpen()}
@@ -394,14 +498,14 @@ export function Comment(props: {
         <Show
           when={props.open}
           fallback={
-            <text fg={props.text ? theme.text.base : theme.text.muted} wrapMode="word">
-              {props.text || props.placeholder}
+            <text fg={props.text ? theme.text.base : theme.text.muted} wrapMode="none">
+              {text()}
             </text>
           }
         >
           <textarea
             ref={props.onTextarea}
-            height={props.place.height - 2}
+            height={LINES}
             wrapMode="word"
             textColor={theme.text.formfield.base}
             focusedTextColor={theme.text.formfield.base}

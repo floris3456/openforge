@@ -31,8 +31,8 @@ const answer = (url: URL) => {
   return undefined
 }
 
-// Stops the first save of the tabs in its middle, with their lock taken, until `resume`.
-function heldSave() {
+// Stops the first save of `file` in its middle, with its lock taken, until `resume`.
+function heldSave(file = "tabs.json") {
   const begun = Promise.withResolvers<void>()
   const gate = Promise.withResolvers<void>()
   const withLock = Flock.withLock
@@ -40,7 +40,7 @@ function heldSave() {
     withLock(
       key,
       async () => {
-        if (path.basename(key) === "tabs.json") {
+        if (path.basename(key) === file) {
           begun.resolve()
           await gate.promise
         }
@@ -83,6 +83,25 @@ test.each(["person", "signal"] as const)(
     expect(await locks(state.path)).toEqual([])
   },
 )
+
+// Every window takes the lock of the stashed prompts as it opens, and all of this computer's windows share it.
+test("a window closed while it holds the lock of the stashed prompts leaves none", async () => {
+  await using state = await tmpdir()
+  const save = heldSave("prompt-stash.jsonl")
+  await using app = await createAppFixture({
+    state: state.path,
+    args: { sessionID: session.id },
+    fetch: answer,
+    closeLimit: 20_000,
+  })
+  await save.begun
+  const closed = app.close("person")
+  await app.renderer.closed.catch(() => undefined)
+  expect(await Promise.race([closed.then(() => "over"), Bun.sleep(200).then(() => "waiting")])).toBe("waiting")
+  save.resume()
+  await closed
+  expect(await readdir(path.join(state.path, "locks"))).toEqual([])
+})
 
 test("a window closes after its limit though its save never ends, and says so in the log", async () => {
   await using state = await tmpdir()

@@ -3,7 +3,8 @@ import fs from "node:fs"
 import path from "node:path"
 import { Effect, Stream } from "effect"
 import { RunnerClient } from "../src/client.js"
-import { command, run, served } from "./fixture/runner.js"
+import { RunnerMemory } from "../src/memory.js"
+import { command, folder, run, served } from "./fixture/runner.js"
 
 // The kernel ends a command for memory with SIGKILL and tells nobody. Its count of such ends does: the test's own, which
 // the command raises as the kernel would.
@@ -49,10 +50,38 @@ async function runs(
 }
 
 describe.skipIf(process.platform !== "linux")("a command the system ended for memory", () => {
-  test("says so on a line of its own, by its group's count and by the machine's where a group has none", async () => {
-    expect(await runs("printf part; rise; kill -9 $$")).toEqual({ output: `part\n${SURE}\n`, signal: "SIGKILL" })
+  test("says so for certain only by the count of a group of its own", async () => {
+    await using dir = await folder()
+    const count = (group: string, ended: number) => {
+      fs.mkdirSync(path.join(dir.path, group), { recursive: true })
+      fs.writeFileSync(path.join(dir.path, group, "memory.events"), `oom_kill ${ended}\n`)
+    }
+    const process = (name: string, group: string) => {
+      fs.mkdirSync(path.join(dir.path, name), { recursive: true })
+      fs.writeFileSync(path.join(dir.path, name, "cgroup"), `0::${group}\n`)
+    }
+    process("self", "/runner")
+    process("7", "/runner")
+    process("8", "/runner/job")
+    count("runner", 1)
+    count("runner/job", 1)
+    const where = { process: dir.path, groups: dir.path, machine: path.join(dir.path, "none") }
+    const shared = RunnerMemory.before(7, where)
+    const own = RunnerMemory.before(8, where)
+    count("runner", 2)
+    const killed = { code: null, signal: "SIGKILL" }
+    expect(RunnerMemory.note(shared, killed)).toBe(LIKELY)
+    // Something else of the runner's group was ended.
+    expect(RunnerMemory.note(own, killed)).toBeUndefined()
+    count("runner/job", 2)
+    expect(RunnerMemory.note(own, killed)).toBe(SURE)
+    expect(RunnerMemory.note(own, { code: 137, signal: null })).toBe(LIKELY)
+  })
+
+  test("says probably, on a line of its own, by the count it shares with others or by the machine's", async () => {
+    expect(await runs("printf part; rise; kill -9 $$")).toEqual({ output: `part\n${LIKELY}\n`, signal: "SIGKILL" })
     expect(await runs("echo whole; rise; kill -9 $$", { group: false })).toEqual({
-      output: `whole\n${SURE}\n`,
+      output: `whole\n${LIKELY}\n`,
       signal: "SIGKILL",
     })
   })

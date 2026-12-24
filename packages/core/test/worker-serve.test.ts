@@ -193,10 +193,10 @@ describe("worker", () => {
       expect(await start(["sh", "-c", "cat /proc/$$/oom_score_adj"])).toBe(`${Math.max(500, own)}\n`)
       expect(await start(["sh", "-c", "kill -9 $$"])).toBe("")
       expect(await start(["sh", "-c", `echo "oom_kill 2" > ${machine}; printf part; kill -9 $$`])).toBe(
-        "part\n[the system ended this command because memory ran out; the same command will probably end the same way here]\n",
+        "part\n[the system probably ended this command because memory ran out; the same command will probably end the same way here]\n",
       )
       expect(await start(["env", "sh", "-c", `echo "oom_kill 3" > ${machine}; kill -9 $$`])).toBe(
-        "[the system ended this command because memory ran out; the same command will probably end the same way here]\n",
+        "[the system probably ended this command because memory ran out; the same command will probably end the same way here]\n",
       )
     },
   )

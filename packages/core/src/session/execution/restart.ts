@@ -47,6 +47,7 @@ import { ToolOutput } from "../../tool-output.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 import { SubagentJob } from "../subagent-job.js"
 import { SessionOpenQuestions } from "../open-questions.js"
+import { RestartFamilies } from "./restart-families.js"
 import { RestartLost } from "./restart-lost.js"
 import { RestartNote } from "./restart-note.js"
 import { SessionStopTree } from "../stop-tree.js"
@@ -817,6 +818,8 @@ export const layer = (options?: Options) =>
          */
         readonly settled?: ReadonlySet<string>
       }) {
+        const session = yield* store.get(input.sessionID)
+        if (!session || !(yield* RestartFamilies.mayRun(runner, session))) return
         if (!(yield* fullCodemode(input.sessionID))) return
         const shell = yield* shellOf(input.sessionID)
         if (!shell) return
@@ -909,7 +912,8 @@ export const layer = (options?: Options) =>
           yield* discardCodeModeRun(session, sessionID, call.runID, call)
           yield* failCodeModeCall(sessionID, call)
         }
-        const shell = yield* shellOf(sessionID)
+        const shell =
+          session && (yield* RestartFamilies.mayRun(runner, session)) ? yield* shellOf(sessionID) : undefined
         if (shell)
           yield* Effect.forEach(
             yield* commandsOf(shell, sessionID),
@@ -1043,11 +1047,10 @@ export const layer = (options?: Options) =>
         readonly how?: "resume" | "wake" | "join"
       }
 
-      return Service.of({
-        resumeSuspendedSessions: Effect.gen(function* () {
-          if (Option.isSome(phones)) yield* phones.value.clearLeft
-          const rested = yield* continuity.rested
-          yield* transferWakeOnRestart()
+      // openforge: every family of chats goes through this by itself (`RestartFamilies`), with its own part of the lists.
+      const recoverFamily = (family: RestartFamilies.Family, rested: boolean) =>
+        Effect.gen(function* () {
+          const { store, jobs, ringing } = family
           const active = yield* execution.active
           const allPending = yield* jobs.pendingBackground
           // Cancelled unsettled subagent children stop for good: their claim and doorbell are abandoned
@@ -1272,7 +1275,7 @@ export const layer = (options?: Options) =>
               // A durable agent() child never writes a JobTable row for itself. A crash between its
               // admission or report acknowledgment and claim leaves it ringing without a claim, so
               // its doorbell is the only row naming it in the dead sweep.
-              for (const sessionID of yield* SessionDoorbell.listRinging(db, { includeMuted: true })) {
+              for (const sessionID of yield* ringing({ includeMuted: true })) {
                 if (keptAgentIDs.has(sessionID) || candidate.has(sessionID)) continue
                 const session = yield* store.get(sessionID)
                 if (session) candidate.set(sessionID, session)
@@ -1454,7 +1457,7 @@ export const layer = (options?: Options) =>
               { discard: true },
             )
             // `!` commands a stop left running.
-            yield* sessions.recoverShells()
+            yield* family.recoverShells
             // Sessions whose script job did not resume but which may still own retained Code Mode shells.
             const settledCodeModeSessions = new Set(codeModeSessions)
             // A session that is not suspended can still own retained Code Mode shells after its script job ended. A
@@ -1477,6 +1480,7 @@ export const layer = (options?: Options) =>
                 ),
               { discard: true },
             )
+            yield* family.settled
             // Every script and child is classified and every shell is settled: a resumed script may now wait on its
             // agent() children. Start the deepest children first (recovery appends them after the parent that kept them),
             // so a kept child's call is settled before its parent's wait resumes that child.
@@ -1645,13 +1649,12 @@ export const layer = (options?: Options) =>
             )
             // Questions left open for the person, shown again; one answered meanwhile reaches its chat now, its attempt
             // already counted.
-            if (Option.isSome(openQuestions)) yield* openQuestions.value.restore
-            if (rested) yield* continuity.settleRested
+            if (Option.isSome(openQuestions)) yield* openQuestions.value.restore(family.has)
           })
           // Phase 4: only after Phases 1-3 complete normally, every doorbell left ringing without
           // a claim gets its drain after clearing stale bells whose work is already gone.
           state.defer = false
-          yield* SessionDoorbell.listRinging(db).pipe(
+          yield* ringing().pipe(
             Effect.flatMap((ringing) =>
               Effect.forEach(
                 ringing.filter((sessionID) => !unaccounted.has(sessionID)),
@@ -1666,6 +1669,26 @@ export const layer = (options?: Options) =>
             ),
             Effect.ignoreCause,
           )
+        })
+
+      return Service.of({
+        resumeSuspendedSessions: Effect.gen(function* () {
+          if (Option.isSome(phones)) yield* phones.value.clearLeft
+          const rested = yield* continuity.rested
+          yield* transferWakeOnRestart()
+          const recovery = RestartFamilies.each(
+            {
+              db,
+              store,
+              jobs,
+              instances,
+              runner,
+              shells: sessions.recoverShells(),
+              asked: Option.isSome(openQuestions) ? openQuestions.value.asked : Effect.succeed([]),
+            },
+            (family) => recoverFamily(family, rested),
+          )
+          yield* rested ? RestartFamilies.settling(recovery, continuity.settleRested) : recovery
         }),
       })
     }),

@@ -295,31 +295,31 @@ export const make = Effect.fn("Session.make")(function* () {
   })
   // `!` commands an earlier service started and could not report: each is reported once it ends, as it would have been.
   const recoverShells = Effect.fn("Session.recoverShells")(function* () {
-    let after: string | undefined
-    while (true) {
-      const page = yield* kv.scan({ prefix: SessionShell.PREFIX, after })
-      yield* Effect.forEach(
-        page.entries,
-        Effect.fnUntraced(
-          function* (entry) {
-            const pending = SessionShell.decode(entry.value)
-            if (pending._tag === "None") return yield* kv.remove(entry.key)
-            const session = yield* store.get(pending.value.sessionID)
-            if (!session) return yield* kv.remove(entry.key)
-            const started = yield* SessionShell.resume({ session, shell: pending.value.shell }).pipe(
-              Effect.provideService(Instance.Service, instances),
-            )
-            // One that finished while no service ran is admitted now; a running one when it ends.
-            if (started.info.status === "running") yield* report(pending.value, started).pipe(Effect.forkIn(scope))
-            else yield* report(pending.value, started)
-          },
-          Effect.catch((error) => Effect.logWarning("cannot follow a `!` command after the restart", { error })),
-        ),
-        { discard: true },
-      )
-      if (page.next === undefined) return
-      after = page.next
+    const found: { readonly sessionID: SessionSchema.ID; readonly recover: Effect.Effect<void> }[] = []
+    for (const entry of yield* KV.scanAll(kv, SessionShell.PREFIX)) {
+      const pending = SessionShell.decode(entry.value)
+      if (pending._tag === "None") {
+        yield* kv.remove(entry.key)
+        continue
+      }
+      const session = yield* store.get(pending.value.sessionID)
+      if (!session) {
+        yield* kv.remove(entry.key)
+        continue
+      }
+      found.push({
+        sessionID: session.id,
+        recover: Effect.gen(function* () {
+          const started = yield* SessionShell.resume({ session, shell: pending.value.shell }).pipe(
+            Effect.provideService(Instance.Service, instances),
+          )
+          // One that finished while no service ran is admitted now; a running one when it ends.
+          if (started.info.status === "running") yield* report(pending.value, started).pipe(Effect.forkIn(scope))
+          else yield* report(pending.value, started)
+        }).pipe(Effect.catch((error) => Effect.logWarning("cannot follow a `!` command after the restart", { error }))),
+      })
     }
+    return found
   })
   const skill = Effect.fn("Session.skill")(function* (
     sessionID: SessionSchema.ID,

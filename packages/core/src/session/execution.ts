@@ -18,6 +18,7 @@ import { SessionEvent } from "./event.js"
 import { SessionArrivals } from "./arrivals.js"
 import { SessionHistory } from "./history.js"
 import { SessionInbox } from "./inbox.js"
+import { RestartHold } from "./execution/restart-hold.js"
 import { SubagentReport } from "./execution/subagent-report.js"
 import { SubagentOwed } from "./execution/subagent-owed.js"
 import { SubagentProject } from "./execution/subagent-project.js"
@@ -203,13 +204,13 @@ export const layer = Layer.effect(
       coordinator?: SessionRunCoordinator.Coordinator<SessionSchema.ID, SessionRunner.RunError, InterruptReason>
     } = {}
     const poke = (sessionID: SessionSchema.ID) =>
-      Effect.suspend(() => (holder.coordinator ? holder.coordinator.poke(sessionID) : Effect.void))
+      Effect.suspend(() => (holder.coordinator ? RestartHold.heeding(db, holder.coordinator)(sessionID) : Effect.void))
     const background = CodeModeJob.make(jobs, SessionSynthetic.make(store, inbox, poke), scope, arrivals)
     // openforge: the chats whose parent, or a chat above it, stops them now.
     const stops = new Set<SessionSchema.ID>()
     const subagentReport = SubagentReport.make({
       store,
-      jobs,
+      jobs: RestartHold.counting(db, jobs),
       inbox,
       poke,
       ring: (sessionID) => SessionDoorbell.ring(db, sessionID),
@@ -448,12 +449,12 @@ export const layer = Layer.effect(
           if (!interrupted) stops.delete(sessionID)
           // An interrupted execution starts the successor when it settles. Otherwise the Session
           // was idle, settling or already stopping: poke it so the ring is heard.
-          if (resumable) yield* coordinator.poke(sessionID)
+          if (resumable) yield* poke(sessionID)
           return interrupted
         }),
       resume: coordinator.run,
-      wake: coordinator.wake,
-      poke: coordinator.poke,
+      wake: (sessionID) => SessionDoorbell.ring(db, sessionID).pipe(Effect.andThen(poke(sessionID))),
+      poke,
       awaitIdle: coordinator.awaitIdle,
       silenceIdle,
       recheckSubagent: (sessionID, options) =>

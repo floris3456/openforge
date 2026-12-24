@@ -42,6 +42,7 @@ import { SessionMessage } from "@opencode/core/session/message"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
+import { Workspace } from "@opencode/core/workspace"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { globalProjectNode } from "../lib/project"
@@ -649,6 +650,8 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
       ]),
       [
         Project.node.replace(globalProjectNode),
+        // Its look each minute would run for every minute a test sets its clock ahead.
+        Workspace.node.replace(Workspace.configured({ pollInterval: null })),
         SessionExecution.node.replace(
           Layer.succeed(
             SessionExecution.Service,

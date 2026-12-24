@@ -1,5 +1,8 @@
 import { describe, expect } from "bun:test"
 import { Effect } from "effect"
+import fs from "fs"
+import os from "os"
+import path from "path"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
@@ -38,7 +41,10 @@ const it = testEffect(
   ),
 )
 
-const local = Location.Ref.make({ directory: AbsolutePath.make("/project") })
+// A subagent starts only where its parent's folder exists.
+const local = Location.Ref.make({
+  directory: AbsolutePath.make(fs.mkdtempSync(path.join(os.tmpdir(), "session-snooze-"))),
+})
 const later = Date.now() + 3_600_000
 const place = { memory: { task: "t1" } }
 

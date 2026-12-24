@@ -467,7 +467,9 @@ const layer = (options: Options) =>
       // Commands still running in a runner of this or an earlier release, from before this service started. A folder
       // with no runner, or one closing because nothing runs in it, holds no commands; any other failure is reported.
       const found = new Map<string, Continuity.Runner>()
+      const trying = yield* Deferred.make<void>()
       yield* Effect.promise(() => readdir(RunnerPaths.root(global.state)).catch(() => [] as string[])).pipe(
+        Effect.tap((names) => (names.length === 0 ? Effect.void : Deferred.succeed(trying, undefined))),
         Effect.flatMap((names) =>
           Effect.forEach(
             names,
@@ -497,13 +499,13 @@ const layer = (options: Options) =>
         Effect.ensuring(Deferred.succeed(adopted, undefined)),
         Effect.forkIn(scope, { startImmediately: true }),
       )
-      // One wait for all who ask: a restart asks for every chat it takes up, one after the other.
+      // One wait for all who ask: a restart asks for every chat it takes up, one after the other. With no runner to try
+      // there is no timer, which would keep a Durable Object from hibernating.
       const tried = yield* Deferred.make<void>()
-      yield* Deferred.await(adopted).pipe(
-        Effect.timeoutOption("5 seconds"),
-        Effect.andThen(Deferred.succeed(tried, undefined)),
-        Effect.forkIn(scope, { startImmediately: true }),
-      )
+      yield* Effect.raceFirst(
+        Deferred.await(adopted),
+        Deferred.await(trying).pipe(Effect.andThen(Effect.sleep("5 seconds"))),
+      ).pipe(Effect.andThen(Deferred.succeed(tried, undefined)), Effect.forkIn(scope, { startImmediately: true }))
 
       // Finished commands of an earlier service, known only from their exit file.
       const fromDisk = Effect.fnUntraced(function* (id: Shell.ID) {

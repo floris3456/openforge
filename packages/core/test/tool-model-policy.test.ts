@@ -324,7 +324,9 @@ describe("SessionContext.select model tool policy", () => {
           input: { code: 'try { await Bun.write("notes.txt", "x") } catch (error) { return error.message }' },
         },
       })
-      expect(result.content?.map((part) => (part.type === "text" ? part.text : "")).join("")).toBe("Permission denied: edit")
+      expect(result.content?.map((part) => (part.type === "text" ? part.text : "")).join("")).toBe(
+        "Permission denied: edit `notes.txt`. The rule `* *: deny` refuses it. This agent may not use edit at all: don't retry it.",
+      )
     }),
   )
 })

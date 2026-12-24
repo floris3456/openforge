@@ -136,7 +136,7 @@ const executionNode = makeGlobalNode({
         isActive: () => Effect.succeed(false),
         resume: complete,
         wake: (sessionID) => Effect.sync(() => void woken.push(sessionID)),
-        poke: () => Effect.void,
+        poke: (sessionID) => Effect.sync(() => void woken.push(sessionID)),
         interrupt: () => Effect.succeed(false),
         awaitIdle: (sessionID) => complete(sessionID).pipe(Effect.exit, Effect.asVoid),
       })

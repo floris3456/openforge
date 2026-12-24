@@ -2,6 +2,7 @@ import { $ } from "bun"
 import { expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
+import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
 import { Location } from "@opencode/core/location"
@@ -316,7 +317,13 @@ it.effect("leaves a group out of Code Mode's catalog when the agent's rules deny
     const groups = (rules: Permission.Ruleset) =>
       registry
         .snapshot(Permission.Policy.fromRules(rules))
-        .pipe(Effect.map((snapshot) => (snapshot.codeModeCatalog?.tools ?? []).map((group) => group.name)))
+        .pipe(
+          Effect.map((snapshot) =>
+            CodeModeCatalog.build(snapshot.codeModeCatalog ?? { tools: [] }).blocks.flatMap((block) =>
+              block._tag === "namespace" ? [block.path.join(".")] : [],
+            ),
+          ),
+        )
     expect(yield* groups([])).toContain("openforge")
     expect(yield* groups([{ action: "openforge_*", resource: "*", effect: "deny" }])).not.toContain("openforge")
   }),

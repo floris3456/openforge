@@ -104,6 +104,7 @@ const other = Model.Ref.make({ id: Model.ID.make("claude-test-1"), providerID: P
 const cppDown = "CPP is down: the active instance could not be reached from here"
 const transport = (fields: { readonly operation: "request" | "read"; readonly code?: string }) =>
   new AIError({ reason: new AIError.Network({ message: "transport", transport: "http", ...fields }) })
+const timedOut = new AIError({ reason: new AIError.Timeout({ message: "timed out", operation: "request" }) })
 
 // pair_health.rs's answer for a model whose accounts the pair's network rule blocks: before its code, and since.
 const blockedBefore =
@@ -152,7 +153,7 @@ describe("PacerAnswers.outage", () => {
   })
 
   test("is not a timeout, a cut stream, CPP's other 503s, a 429, or another provider's failure", () => {
-    expect(PacerAnswers.outage(chat, transport({ operation: "request", code: "Timeout" }))).toBe(false)
+    expect(PacerAnswers.outage(chat, timedOut)).toBe(false)
     expect(PacerAnswers.outage(chat, transport({ operation: "read", code: "ECONNRESET" }))).toBe(false)
     expect(
       PacerAnswers.outage(
@@ -377,7 +378,7 @@ describe("PacerAnswers.repeatable", () => {
       ),
     ).toBe(false)
     expect(PacerAnswers.repeatable(chat, transport({ operation: "request", code: "ECONNREFUSED" }))).toBe(false)
-    expect(PacerAnswers.repeatable(chat, transport({ operation: "request", code: "Timeout" }))).toBe(false)
+    expect(PacerAnswers.repeatable(chat, timedOut)).toBe(false)
     expect(PacerAnswers.repeatable(chat, transport({ operation: "read", code: "ECONNRESET" }))).toBe(false)
     expect(
       PacerAnswers.repeatable(chat, answer(429, { error: { code: "model_cooldown", message: "cooling down" } })),

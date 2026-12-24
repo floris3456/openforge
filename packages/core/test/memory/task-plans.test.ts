@@ -218,7 +218,8 @@ const execution = Layer.effect(
       isActive: coordinator.isActive,
       resume: coordinator.run,
       wake: coordinator.wake,
-      poke: coordinator.poke,
+      // The in-memory doorbell never hears the database ring, so a poke rings it.
+      poke: coordinator.wake,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
     })

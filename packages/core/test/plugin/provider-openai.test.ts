@@ -37,6 +37,7 @@ import { PluginTestLayer } from "./fixture"
 import { languageModel } from "../../../ai/test/lib/model"
 
 const it = testEffect(PluginTestLayer)
+const price = (value: number) => Money.USDPerMillionTokens.make(value)
 
 const addPlugin = Effect.fn(function* () {
   const plugin = yield* Plugin.Service
@@ -536,6 +537,8 @@ describe("OpenAIPlugin", () => {
           models: [
             Model.Info.make({
               ...Model.Info.default(gateway.providerID, gateway.id),
+              // openforge: OpenCode's free models are left out unless a home asks for them.
+              cost: [{ input: price(1), output: price(1), cache: { read: price(0), write: price(0) } }],
               variants: [{ id: Model.VariantID.make("persistent"), settings: { reasoningEffort: "disabled" } }],
             }),
           ],

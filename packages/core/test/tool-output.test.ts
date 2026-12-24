@@ -134,6 +134,7 @@ describe("ToolOutput", () => {
     withTempDir((tmp) => {
       const layer = AppNodeBuilder.build(LayerNode.group([ToolOutput.node, FSUtil.node]), [
         Global.node.replace(Global.layerWith({ data: tmp.path })),
+        Location.node.replace(tempLocationLayer),
       ])
       return Effect.gen(function* () {
         const output = yield* ToolOutput.Service
@@ -231,8 +232,10 @@ describe("ToolOutput", () => {
             content: [{ type: "text", text: "one\ntwo\nthree" }, { type: "text", text: line }, file],
           })
           expect(result.content).toEqual([
-            { type: "text", text: "one\ntwo" },
-            { type: "text", text: expect.stringMatching(/^\[showing lines 1-2 of 3; full output saved to /) },
+            {
+              type: "text",
+              text: expect.stringMatching(/^one\n\n\[line 2 of 3 cut \(4 bytes\); full output saved to .+\]\n\nthree$/),
+            },
             { type: "text", text: line },
             file,
           ])

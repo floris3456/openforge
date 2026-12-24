@@ -1646,7 +1646,14 @@ describe("Code Mode scripts across a graceful restart", () => {
         yield* Effect.promise(() => writeFile(signal, ""))
         yield* Deferred.await(childResumed)
         expect(yield* shellCall).toMatchObject({
-          state: { status: "completed", content: [{ type: "text", text: expect.stringContaining("shell-done") }] },
+          state: {
+            status: "completed",
+            // openforge: the first part says that the shell is a Code Mode tool there.
+            content: [
+              { type: "text", text: expect.stringContaining("<tool-repair>") },
+              { type: "text", text: expect.stringContaining("shell-done") },
+            ],
+          },
         })
         yield* Deferred.succeed(childRelease, undefined)
         yield* waitFor(() => Effect.map(codeModeNotices(resumed, session.id), (notices) => notices.length > 0))
@@ -1749,7 +1756,7 @@ describe("Code Mode scripts across a graceful restart", () => {
         yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(Effect.provide(next))
         yield* Context.get(two, SessionRestart.Service).resumeSuspendedSessions
 
-        yield* waitFor(() => codeModeNotices(resumed, session.id).pipe(Effect.map((notices) => notices.length >= 2)))
+        yield* waitFor(() => codeModeNotices(resumed, session.id).pipe(Effect.map((notices) => notices.length > 0)))
         const notices = yield* codeModeNotices(resumed, session.id)
         expect(notices).toMatchObject(
           expect.arrayContaining([
@@ -1771,9 +1778,13 @@ describe("Code Mode scripts across a graceful restart", () => {
           .get()
           .pipe(Effect.orDie)
         expect(claimB?.suspended).toBeNull()
-        // The run with no snapshot was reported interrupted, and its child never resumed.
+        // openforge: the call with no snapshot says itself that it was interrupted, without a notice, and its child never
+        // resumed.
         expect(childTurns.get("B")).toBe(1)
-        expect(yield* codeModeNotices(resumed, session.id)).toHaveLength(2)
+        expect((yield* toolParts(resumed, session.id)).find((part) => part.id === "call-execute-b")).toMatchObject({
+          state: { status: "error", error: { message: "Interrupted by server restart." } },
+        })
+        expect(yield* codeModeNotices(resumed, session.id)).toHaveLength(1)
       }),
     30_000,
   )
@@ -1890,6 +1901,16 @@ describe("Code Mode scripts across a graceful restart", () => {
     () =>
       Effect.gen(function* () {
         const built = yield* world
+        // openforge: one level of subagents by default, and `general` starts none of its own.
+        yield* Effect.promise(() =>
+          writeFile(
+            path.join(built.project, "opencode.json"),
+            JSON.stringify({
+              experimental: { subagent_depth: 2 },
+              agents: { general: { permissions: [{ action: "subagent", resource: "*", effect: "allow" }] } },
+            }),
+          ),
+        )
         const grandchildStarted = yield* Deferred.make<void>()
         const grandchildResumed = yield* Deferred.make<void>()
         const grandchildGate = yield* Deferred.make<void>()

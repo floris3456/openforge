@@ -748,7 +748,8 @@ describe("goal plugin", () => {
 
       const context = yield* sessions.context(session.id)
       expect(context[0]).toMatchObject({ type: "compaction", reason: "auto", status: "completed" })
-      expect(context.some((message) => message.type === "user" && message.text === "stop")).toBe(false)
+      // openforge: no request had carried it when the chat compacted, so it stays out of the summary and goes as itself.
+      expect(context.some((message) => message.type === "user" && message.text === "stop")).toBe(true)
       expect(context.some((message) => message.type === "synthetic" && message.metadata?.reminder === true)).toBe(true)
       const review = (yield* llm.requests()).find(isReview)
       expect(Message.text(review!.messages.at(-1)!)).toContain('["stop","What changed?"]')

@@ -32,7 +32,6 @@ import { SessionRunner } from "@opencode/core/session/runner/index"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStopTree } from "@opencode/core/session/stop-tree"
-import { SubagentCompletion } from "@opencode/core/session/subagent-completion"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -644,9 +643,9 @@ describe("SubagentReport under subagent_join", () => {
       expect(body).toBe(
         [
           `<background-result kind="subagent" sessionID="${child}" state="completed" description="Child audit">`,
-          "Turn one final",
+          "[parent: done] Turn one final",
           "",
-          "Turn two final",
+          "[parent: done] Turn two final",
           "</background-result>",
         ].join("\n"),
       )
@@ -906,7 +905,7 @@ describe("SubagentReport under subagent_join", () => {
   )
 
   it.effect(
-    "a reused subagent's later report starts after the previous report's cursor and NO_TEXT is used when empty",
+    "a reused subagent's later report starts after the previous report's cursor, and an empty run sends none",
     () =>
       Effect.gen(function* () {
         const database = yield* Database.Service
@@ -937,14 +936,13 @@ describe("SubagentReport under subagent_join", () => {
         expect(text(reports[1])).toContain("Second answer")
         expect(text(reports[1])).not.toContain("First answer")
 
-        // An empty run with a report marker still produces NO_TEXT.
+        // openforge: an empty run has no header, so it tells its parent nothing (spec replies-to-parent).
         const emptyChild = sessionID("ses_join_empty_child")
         yield* seedSessions(database, [emptyChild], { parent_id: parent, agent: "explore", title: "Empty" })
         yield* SubagentJob.start(jobs, execution, recoveryFor(parent, emptyChild, "Empty"), { stopTree })
         yield* execution.awaitIdle(emptyChild)
         reports = yield* SessionInbox.list(database.db, parent)
-        expect(reports).toHaveLength(3)
-        expect(text(reports[2])).toContain(SubagentCompletion.NO_TEXT)
+        expect(reports).toHaveLength(2)
       }),
   )
 

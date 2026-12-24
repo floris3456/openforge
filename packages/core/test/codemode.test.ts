@@ -364,7 +364,7 @@ describe("CodeMode: a tool the catalog does not list", () => {
         yield* tools.snapshot(),
         'return await tools.openforge.worktree_create({ title: "trim" })',
       )
-      expect(answer).toContain("Expected input: {\n  name: string,\n}")
+      expect(answer).toContain("Expected input: { name: string }")
     }).pipe(Effect.scoped, Effect.provide(toolNode())),
   )
 
@@ -415,7 +415,7 @@ describe("CodeMode: a tool the catalog does not list", () => {
       // A field of a field, and one beside another fault, are told with the signature.
       const nested = yield* said("effect({ box: { x: 1, scale: 2 } })")
       expect(nested).toContain("- box.scale: Unknown field")
-      expect(nested).toContain("Call it as tools.fields.effect(")
+      expect(nested).toContain("Expected input: { q?: string; box?: { x: number } }")
       expect(ran).toEqual([])
       // A schema that takes any field gets them all, and a field left undefined is no field.
       expect(yield* said('open({ q: "a", path: "/x.png" })')).toBe("ran 1")

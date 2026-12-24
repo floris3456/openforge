@@ -12,7 +12,8 @@ import path from "node:path"
 // A service that is absent, down, slow or answers what isn't understood lets the command run as without one, and the
 // runner warns once. One that goes once it has a command's job (a restart) keeps that job for its client a while: the
 // runner connects again and takes it back (`resume`, `resumed`), so a waiting command waits on and a running one's end is
-// still told.
+// still told. The service may also have a line written to a running command's output (`say`), as when a process of it was
+// ended and the command goes on. The ask says that this runner takes one: an earlier one would drop the service for it.
 
 /** What the service is asked, beside the socket it is asked through. */
 export type Ask = {
@@ -196,6 +197,7 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
         ...(ask.agent ? { agent: ask.agent } : {}),
         lock: "auto",
         place: "later",
+        say: true,
       },
     })
 
@@ -245,6 +247,7 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
         open()
         return
       }
+      if (answer.op === "say") return command.notice(`[admission: ${answer.why}]`)
       if (answer.op === "stop") {
         command.notice(`[stopped by admission (exit ${answer.code}): ${answer.why}]`)
         if (!opened.done) return open(answer.code)
@@ -285,6 +288,7 @@ type Answer =
   | { op: "wait"; job: number; why: string; ahead: number; moves_to?: string }
   | { op: "moved"; job: number; place: string }
   | { op: "stop"; job: number; code: number; why: string }
+  | { op: "say"; job: number; why: string }
   | { op: "start"; job: number }
   | { op: "refused"; job: number; code: number; why: string }
   | { op: "placed"; job: number }
@@ -312,6 +316,7 @@ function parse(line: string): Answer | undefined {
     return { op: "wait", job, why: text("why"), ahead: number("ahead") ?? 0, moves_to: text("moves_to") || undefined }
   if (record.op === "start" || record.op === "placed" || record.op === "ended" || record.op === "resumed")
     return { op: record.op, job }
+  if (record.op === "say") return { op: "say", job, why: text("why") }
   if (record.op === "moved") return { op: "moved", job, place: text("place") }
   // The GPU phases are a command's own asking, which a runner's command doesn't do.
   if (record.op === "gpu_wait" || record.op === "gpu_go") return { op: "ignored" }

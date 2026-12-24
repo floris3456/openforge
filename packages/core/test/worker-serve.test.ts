@@ -300,6 +300,7 @@ describe("worker", () => {
           project: "proj-a",
           lock: "auto",
           place: "later",
+          say: true,
         },
       },
       { op: "place", job: 1, pid: started.pid },

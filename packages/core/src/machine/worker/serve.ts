@@ -381,6 +381,11 @@ export const make = (
       if (code === undefined) entry.memory = RunnerMemory.before(entry.pid, options.memory)
       gate?.end(code === undefined ? "\n" : `${code}\n`)
     }
+    // A line of its own, also after output that ends none.
+    const say = (line: string) => {
+      const begun = (entry.chunks.at(-1)?.data.at(-1) ?? 10) !== 10
+      output(entry, "stderr", new TextEncoder().encode(`${begun ? "\n" : ""}${line}\n`))
+    }
     if (!parked) entry.memory = RunnerMemory.before(entry.pid, options.memory)
     else if (!asked) open()
     const admitted =
@@ -390,7 +395,7 @@ export const make = (
         {
           pid: spawned.pid,
           open,
-          notice: (line) => output(entry, "stderr", new TextEncoder().encode(`${line}\n`)),
+          notice: say,
           stop: (code) => {
             if (entry.ended) return
             entry.stopped = code
@@ -402,10 +407,7 @@ export const make = (
     let exit: Ended | undefined
     let note: string | undefined
     const finish = (ended: Ended) => {
-      if (note && !entry.ended) {
-        const line = (entry.chunks.at(-1)?.data.at(-1) ?? 10) === 10
-        output(entry, "stderr", new TextEncoder().encode(`${line ? "" : "\n"}${note}\n`))
-      }
+      if (note && !entry.ended) say(note)
       end(entry, ended)
     }
     const settle = () => {

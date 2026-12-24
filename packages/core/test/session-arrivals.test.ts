@@ -587,9 +587,10 @@ describe("a call to a subagent", () => {
     summary: "Item 3 was denied",
     text: "The board's news for this chat (CLIProxyPacer, not the person):\n- Item 3 was denied.",
   })
-  for (const [name, before] of [
-    ["named during the call", false],
-    ["marked before the call began", true],
+  for (const [name, when] of [
+    ["named as the call begins", "first"],
+    ["named a minute into the call", "later"],
+    ["marked before the call began", "before"],
   ] as const)
     it.effect(`the board's news moves it: ${name}`, () =>
       Effect.gen(function* () {
@@ -604,7 +605,7 @@ describe("a call to a subagent", () => {
           build: [
             () => {
               // The step under way has taken what there was by now.
-              if (before) Effect.runSync(named)
+              if (when === "before") Effect.runSync(named)
               return helperCall("call_sub")
             },
           ],
@@ -613,7 +614,13 @@ describe("a call to a subagent", () => {
         yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate" })
         yield* real(() => seen.count("reviewer") === 1)
         expect(its.claims).toEqual([])
-        if (!before) yield* named
+        if (when === "later") {
+          // By then the call is watched and has found nothing: only hearing of the news moves it.
+          yield* minute
+          expect(yield* moved(app)).toEqual([])
+          expect(seen.count("build")).toBe(1)
+        }
+        if (when !== "before") yield* named
         yield* advance(() => seen.count("build") >= 2)
         expect(seen.text("build", 1)).toContain(NEWS)
         expect(seen.text("build", 1).indexOf("Item 3 was denied")).toBeGreaterThan(seen.text("build", 1).indexOf(NEWS))

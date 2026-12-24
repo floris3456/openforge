@@ -1,4 +1,3 @@
-import { stringWidth } from "../util/string-width"
 import { firstWords } from "./notes"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version): the words over a pane's top
@@ -49,27 +48,4 @@ export function textColumns(width: number, lines: number) {
   const labels = width >= 90 ? 34 : width >= 60 ? 24 : 0
   // Between the number and the line its note's bar and a space.
   return { gutter, labels, text: Math.max(1, width - gutter - 2 - labels) }
-}
-
-/** The rows a text's lines take wrapped in a pane `width` columns wide; no further counted than past `most`. */
-export function textRows(lines: readonly string[], width: number, most: number) {
-  const room = textColumns(width, lines.length).text
-  let rows = 0
-  for (const line of lines) {
-    if (rows > most) break
-    rows++
-    let used = -1
-    for (const word of line.split(" ")) {
-      const long = stringWidth(word)
-      if (used + 1 + long <= room) {
-        used += 1 + long
-        continue
-      }
-      // On a row of its own, a word longer than one over as many as it needs.
-      if (used >= 0) rows++
-      rows += Math.max(0, Math.ceil(long / room) - 1)
-      used = long % room || Math.min(long, room)
-    }
-  }
-  return rows
 }

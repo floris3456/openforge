@@ -1,4 +1,4 @@
-import type { PacerReviewFile, PacerReviewItem } from "@opencode/client"
+import type { PacerReviewItem } from "@opencode/client"
 import { stringWidth } from "../util/string-width"
 import type { Size } from "./marks"
 import { wordsSize, wrap, type Words } from "./words"

@@ -158,9 +158,9 @@ export function Count(props: {
       left={props.place.left}
       top={props.place.top}
       flexDirection={props.place.flat ? "row" : "column"}
-      gap={props.place.flat ? 2 : 0}
+      gap={props.place.flat ? 1 : 0}
     >
-      <box flexShrink={0}>
+      <box flexShrink={0} width={props.place.figure}>
         <Index each={rows()}>
           {(row) => (
             <text fg={theme.text.base} wrapMode="none" selectable={false}>

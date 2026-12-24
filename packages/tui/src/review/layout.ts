@@ -75,8 +75,11 @@ export interface Bar {
   readonly line: number
   /** The row of small pictures: the size of each place, how many stand in view, and the columns they take. */
   readonly row: { readonly height: number; readonly width: number; readonly places: number; readonly columns: number }
-  /** The large count, right of the row or under it; `flat` has its words beside the figures, not under them. */
-  readonly count: { readonly left: number; readonly top: number; readonly flat: boolean }
+  /**
+   * The large count, right of the row or under it; `flat` has its words beside the figures, not under them. `figure` is
+   * the room of the round's longest number, so that the words stay where they are from item 9 to 10.
+   */
+  readonly count: { readonly left: number; readonly top: number; readonly flat: boolean; readonly figure: number }
   /**
    * The comment: its box's columns and rows, under a line for its title. In a low bar that line is the row's too: the
    * title stands `indent` columns further right than the box, so that the row's words have room.
@@ -223,12 +226,12 @@ function barIn(room: Size, least: number, items: readonly PacerReviewItem[], cel
   if (way === "over")
     return {
       ...bar,
-      count: { left, top: 1, flat: true },
+      count: { left, top: 1, flat: true, figure },
       comment: { left, top: 1 + COUNT_LINE, width: room.width - left, height: under - COUNT_LINE - 1, indent: 0 },
     }
   if (way === "under") {
     // A column in, as the frames over it are drawn: its figures would look cut at the edge.
-    const counted = { left: 1, top: 2 + height, flat: true }
+    const counted = { left: 1, top: 2 + height, flat: true, figure }
     const beside = 1 + figure + 1 + count + 1
     // Few items: the box right of them over the bar's whole height, the count under them.
     if (room.width - Math.max(left, beside) >= least) {
@@ -242,7 +245,7 @@ function barIn(room: Size, least: number, items: readonly PacerReviewItem[], cel
     if (left + count <= room.width)
       return {
         ...bar,
-        count: { left, top: 1, flat: false },
+        count: { left, top: 1, flat: false, figure },
         comment: { left: 0, top: 1 + height, width: room.width, height: under - height - 1, indent: 0 },
       }
     return {
@@ -257,7 +260,7 @@ function barIn(room: Size, least: number, items: readonly PacerReviewItem[], cel
   return {
     ...bar,
     line,
-    count: { left, top: 1, flat: false },
+    count: { left, top: 1, flat: false, figure },
     comment: { left: room.width - wide, top: 0, width: wide, height: under, indent: line + 1 - (room.width - wide) },
   }
 }

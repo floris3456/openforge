@@ -95,12 +95,12 @@ describe("the review screen's room", () => {
     expect(1 + layout.panel + layout.bar.rows + 1).toBe(47)
     // Three of the four places the row has, the count right of them, the comment below over the whole width.
     expect(layout.bar.row).toEqual({ height: 11, width: 30, places: 3, columns: 92 })
-    expect(layout.bar.count).toEqual({ left: 93, top: 1, flat: false })
+    expect(layout.bar.count).toEqual({ left: 93, top: 1, flat: false, figure: 8 })
     expect(layout.bar.comment).toEqual({ left: 0, top: 12, width: 125, height: 8, indent: 0 })
     // With more, the four places take the whole width and the count stands under them, beside the comment.
     const many = laid(127, 48, roundOf(...times(12, { compare: true }))).bar
     expect(many.row).toEqual({ height: 11, width: 30, places: 4, columns: 123 })
-    expect(many.count).toEqual({ left: 1, top: 13, flat: true })
+    expect(many.count).toEqual({ left: 1, top: 13, flat: true, figure: 8 })
     expect(many.comment).toMatchObject({ top: 12, height: 8 })
     // With one, the box stands right of it over the bar's whole height, the count under it.
     const one = laid(127, 48, roundOf({ compare: true })).bar

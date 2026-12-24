@@ -9,7 +9,10 @@ import { Product } from "@opencode/schema/product"
 // macOS or a systemd user unit on Linux, started at login and again whenever it stops. The service runs the stable
 // link `~/.local/bin/openforge`, so it follows the release `<data>/current` points at.
 
-/** How often an installed player checks whether `<data>/current` still points at the release it runs from. */
+/**
+ * How often an installed player checks whether `<data>/current` still points at the release it runs from.
+ * OPENFORGE_PLAYER_CHECK_MS shortens it for tests.
+ */
 export const UPGRADE_CHECK_MS = 60_000
 /** How long a started player gets before `--install` checks that it runs. */
 export const SETTLE_MS = 2_000

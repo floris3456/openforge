@@ -501,6 +501,73 @@ describe("switch", () => {
     }),
   )
 
+  describe("an automatic update without a running service", () => {
+    // Stopped on purpose, or ended in a crash that left its registration.
+    for (const how of ["stopped", "crashed"] as const)
+      it.live(`checks the new release and leaves no service, one that ${how} before`, () =>
+        Effect.gen(function* () {
+          const test = yield* installed("0.1.0", { version: "0.1.1" })
+          if (how === "stopped") yield* Service.stop({ file: test.switching.service.file }).pipe(test.provide)
+          else yield* Effect.promise(() => fake(test.url, "/fake/die").catch(() => undefined))
+          yield* Effect.promise(() => fs.rm(history(test.directory), { force: true }))
+          const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1", automatic: true }).pipe(
+            test.provide,
+          )
+          expect(result).toEqual({ type: "switched", from: "0.1.0", to: "0.1.1" })
+          // Never resumed: no chat goes on meanwhile.
+          expect(yield* test.happened).toEqual(["0.1.1 started paused", "0.1.1 stopped"])
+          expect(yield* ReleaseLayout.current(test.switching.layout).pipe(test.provide)).toBe("0.1.1")
+          expect(yield* reported(test.switching)).toBeUndefined()
+          const log = yield* Effect.promise(() => fs.readFile(test.switching.log, "utf8"))
+          expect(log).toContain("switched; no service runs, as before")
+        }),
+      )
+
+    it.live("goes back to the old release when the new one fails, and starts none either", () =>
+      Effect.gen(function* () {
+        const test = yield* installed("0.1.0", { version: "0.1.1", serve: "crash" })
+        yield* Service.stop({ file: test.switching.service.file }).pipe(test.provide)
+        yield* Effect.promise(() => fs.rm(history(test.directory), { force: true }))
+        const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1", automatic: true }).pipe(
+          test.provide,
+        )
+        expect(result).toMatchObject({ type: "rolled-back", from: "0.1.0", to: "0.1.1", restored: true })
+        expect(yield* test.happened).toEqual([])
+        expect(yield* ReleaseLayout.current(test.switching.layout).pipe(test.provide)).toBe("0.1.0")
+        expect(yield* reported(test.switching)).toBeUndefined()
+        expect(migrations(test.switching.database)).toEqual(["m-0.1.0"])
+        expect(Object.keys(yield* ReleaseLayout.bad(test.switching.layout).pipe(test.provide))).toEqual(["0.1.1"])
+      }),
+    )
+
+    it.live("two at once try a release that fails once, and by hand it is tried again", () =>
+      Effect.gen(function* () {
+        const test = yield* installed("0.1.0", { version: "0.1.1", serve: "wrong-version" })
+        yield* Service.stop({ file: test.switching.service.file }).pipe(test.provide)
+        yield* Effect.promise(() => fs.rm(history(test.directory), { force: true }))
+        const input = { from: "0.1.0", to: "0.1.1", automatic: true }
+        const both = yield* Effect.all(
+          [1, 2].map(() => ReleaseSwitch.run(test.switching, input).pipe(test.provide, Effect.result)),
+          { concurrency: "unbounded" },
+        )
+        expect(both.map((result) => result._tag).toSorted()).toEqual(["Failure", "Success"])
+        const starts = Effect.map(test.happened, (lines) => lines.filter((line) => line.includes("started")).length)
+        expect(yield* starts).toBe(1)
+        yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+        expect(yield* starts).toBe(3)
+      }),
+    )
+
+    it.live("by hand it starts the service, as before", () =>
+      Effect.gen(function* () {
+        const test = yield* installed("0.1.0", { version: "0.1.1" })
+        yield* Service.stop({ file: test.switching.service.file }).pipe(test.provide)
+        yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+        expect((yield* reported(test.switching))?.version).toBe("0.1.1")
+      }),
+    )
+  })
+
   it.live("switches a service from before 0.1.0 once no chat runs on it, as those releases did", () =>
     Effect.gen(function* () {
       const test = yield* installed("0.0.1", { version: "0.1.0" })

@@ -1,11 +1,15 @@
 import { EOL } from "node:os"
+import path from "node:path"
 import { Service } from "@opencode/client/effect/service"
 import { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
 import { Effect, FileSystem, Option, Schema } from "effect"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
+import { ReleaseLayout } from "../../upgrade/layout"
+import { Updater } from "../../upgrade/updater"
 import { ServiceConfig } from "../../services/service-config"
+import { errorMessage } from "../../util/error"
 import { Install } from "../../notify/install"
 import { Global } from "@opencode/util/global"
 import { OomRank } from "@opencode/util/oom-rank"
@@ -78,6 +82,7 @@ export default Runtime.handler(
       })
     }
 
+    const { Handover } = yield* Effect.promise(() => import("../../notify/handover"))
     const { Desktop } = yield* Effect.promise(() => import("../../notify/desktop"))
     const { Player } = yield* Effect.promise(() => import("../../notify/player"))
     const { Speaker } = yield* Effect.promise(() => import("../../notify/speaker"))
@@ -85,6 +90,8 @@ export default Runtime.handler(
     const { SOUND_FILES } = yield* Effect.promise(() => import("@opencode/tui/attention"))
     const log = (line: string) => process.stdout.write(`${clock()} ${line}${EOL}`)
     const debug = input.verbose ? log : () => {}
+    // A stand-in says nothing of its own: the player it stands in for does.
+    const say = input.standIn ? debug : log
     const desktop = input.desktop ? Desktop.notifier() : undefined
     if (desktop !== undefined && "error" in desktop) log(`Desktop notifications are off: ${desktop.error}.`)
     const show = desktop !== undefined && "show" in desktop ? desktop.show : undefined
@@ -94,6 +101,16 @@ export default Runtime.handler(
     })
     const route = target !== undefined ? { target } : via !== undefined ? { via: Relay.via(via) } : undefined
     const label = target ?? via ?? "this machine"
+    const global = yield* Global.Service
+    const installRoute: Install.Route =
+      target !== undefined
+        ? { type: "ssh", target }
+        : via !== undefined
+          ? { type: "via", command: Relay.via(via) }
+          : { type: "local" }
+    const handover = Handover.file(global, installRoute)
+    // The release this player restarts on, once it is installed.
+    const restarting = { on: undefined as string | undefined }
     // Custom sound files the relay sent along; on this machine they are read from disk.
     const files = new Map<string, Uint8Array | Error>()
     const player = Player.create({
@@ -116,36 +133,59 @@ export default Runtime.handler(
       debug,
     })
     const events = {
-      say: log,
+      say,
       debug,
-      following: (url: string, version: string) =>
-        log(
+      following: (url: string, version: string) => {
+        if (input.standIn) void Handover.follows(handover)
+        // Not the player that waits for its stand-in, whose service may restart meanwhile as well.
+        if (input.installed && restarting.on === undefined) void Handover.end(handover)
+        say(
           `Following the ${Product.name} ${version} service at ${url}${route === undefined ? "" : ` on ${label}`}: ${show === undefined ? "its sounds play" : "its sounds play and its notifications show"} here.`,
-        ),
+        )
+      },
       occurrence: (occurrence: Attention.Occurrence, isTest: boolean) => player.receive(occurrence, isTest),
     }
-    if (route !== undefined) log(`Connecting to ${label}...`)
-    const global = yield* Global.Service
+    if (route !== undefined) say(`Connecting to ${label}...`)
+    const updater = yield* Updater.Service
+    const update = { running: false }
+    if (input.installed) {
+      const { AutoUpdateDriver } = yield* Effect.promise(() => import("../../upgrade/auto-update"))
+      yield* AutoUpdateDriver.withoutService({
+        say: log,
+        updating: (running) => (update.running = running),
+      }).pipe(Effect.ignore, Effect.forkScoped)
+    }
+    const restart = new AbortController()
+    if (input.standIn) void Handover.ended(handover).then(() => restart.abort())
     yield* Effect.promise((outer) => {
-      const restart = new AbortController()
       const signal = AbortSignal.any([outer, restart.signal])
-      // Run by the service --install wrote: when <data>/current points at another release, end, so the service starts
-      // the stable link's new release.
+      // Run by the service --install wrote: when <data>/current points at another release, restart on it, but not
+      // while its own update still finishes: that runs beside it, and the service may end both.
       const watch = input.installed
-        ? setInterval(() => {
-            void Install.upgraded(global.data, process.execPath).then((version) => {
-              if (version === undefined || restart.signal.aborted) return
-              log(`${Product.name} ${version} is installed; restarting`)
-              restart.abort()
-            })
-          }, Install.UPGRADE_CHECK_MS)
+        ? setInterval(
+            () => {
+              if (update.running || restarting.on !== undefined) return
+              void Install.upgraded(global.data, process.execPath).then(async (version) => {
+                // A switch still under way may go back to the release it left.
+                if (version === undefined || (await run(updater.switching()))) return
+                if (update.running || restarting.on !== undefined) return
+                restarting.on = version
+                log(`${Product.name} ${version} is installed; restarting`)
+                await Handover.begin(handover, Handover.standIn()).catch((error: unknown) =>
+                  log(`Nobody follows while this restarts: ${errorMessage(error)}.`),
+                )
+                restart.abort()
+              })
+            },
+            Number(process.env.OPENFORGE_PLAYER_CHECK_MS) || Install.UPGRADE_CHECK_MS,
+          )
         : undefined
       // Ctrl+C: release the sound device at once.
       outer.addEventListener(
         "abort",
         () => {
           speaker.dispose()
-          log("Stopped.")
+          say("Stopped.")
         },
         { once: true },
       )
@@ -165,8 +205,18 @@ export default Runtime.handler(
               },
               signal,
             )
-      return follow.finally(() => clearInterval(watch))
+      return follow
+        .finally(() => clearInterval(watch))
+        .then(() => (restart.signal.aborted && !outer.aborted ? Bun.sleep(Handover.LINGER_MS) : undefined))
     }).pipe(Effect.ensuring(Effect.sync(() => speaker.dispose())))
+    const execve = process.execve?.bind(process)
+    if (!input.installed || !restart.signal.aborted || execve === undefined) return
+    // The same process to the service that keeps it running, so nothing waits before it is there again. Should it fail,
+    // this one ends and that service starts the new release.
+    const binary = path.join(ReleaseLayout.at(global.data).current, Product.binary)
+    yield* Effect.try(() => execve(binary, [binary, ...process.argv.slice(2)], process.env)).pipe(
+      Effect.catch((error) => Effect.sync(() => log(`Could not restart in place: ${errorMessage(error)}.`))),
+    )
   }),
 )
 

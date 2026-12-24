@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { RunnerClient } from "../src/client.js"
 import { RunnerGuard } from "../src/guard.js"
 import { RunnerPaths } from "../src/paths.js"
-import { alive, command, run, served, until } from "./fixture/runner.js"
+import { alive, command, folder, run, served, until } from "./fixture/runner.js"
 
 // The filter that keeps a command's signals from the first process, from everyone at once and from the runner. Here it
 // spares processes of the test's own instead: what 1 and -1 do is tried in a container that may end
@@ -21,7 +21,7 @@ describe("the runner's filter", () => {
     let privileges = !needs
     return {
       calls,
-      installFilter: () => {
+      installFilterOnThreads: () => {
         calls.push("filter")
         if (!privileges) throw new Error("Permission denied")
       },
@@ -55,7 +55,7 @@ describe("the runner's filter", () => {
     expect(await RunnerGuard.install({ warn, native: sudo, first: me, has })).toBe(false)
     expect(sudo.calls).toEqual(["filter"])
     const none = {
-      installFilter: () => {
+      installFilterOnThreads: () => {
         throw new Error("Function not implemented")
       },
       noNewPrivileges: () => {},
@@ -76,10 +76,10 @@ describe("the runner's filter", () => {
       try {
         const script = [
           `kill ${spared.pid} || echo "refused $?"`,
-          `kill -KILL -- -${spared.pid} || echo "refused $?"`,
+          `kill -s KILL -- -${spared.pid} || echo "refused $?"`,
           `"${process.execPath}" -e 'try { process.kill(${spared.pid}) } catch (error) { console.log(error.code) }'`,
           `kill -0 ${spared.pid} && echo "there"`,
-          `kill ${own[0]!.pid} && kill -KILL -- -${own[1]!.pid} && echo sent`,
+          `kill ${own[0]!.pid} && kill -s KILL -- -${own[1]!.pid} && echo sent`,
           `sleep 60 & kill $! && echo "a child"`,
         ].join("\n")
         const ran = Bun.spawnSync(
@@ -122,4 +122,41 @@ test("a command whose signal was refused is told so once, at its end; any other'
     )
     expect(fs.readFileSync(input.output, "utf8")).toBe(output)
   }
+})
+
+linux("a command comes with the filter whichever way and from whichever thread it is started", async () => {
+  const spared = Bun.spawn(["sleep", "60"], { stdio: ["ignore", "ignore", "ignore"] })
+  try {
+    const ran = Bun.spawnSync([process.execPath, path.join(import.meta.dir, "fixture/ways.ts"), String(spared.pid)], {
+      stdio: ["ignore", "pipe", "inherit"],
+    })
+    expect(JSON.parse(ran.stdout.toString())).toEqual({
+      "Bun.spawn": 1,
+      "Bun.spawnSync": 1,
+      "node:child_process": 1,
+      "a thread from before": 1,
+      "a thread from after": 1,
+    })
+    expect(alive(spared.pid)).toBe(true)
+  } finally {
+    spared.kill("SIGKILL")
+  }
+})
+
+linux("a real runner's command has every filter the runner has", async () => {
+  await using directory = await folder()
+  const serve = [process.execPath, path.join(import.meta.dir, "fixture", "serve.ts")]
+  const input = command(directory.path, "grep Seccomp_filters /proc/self/status")
+  await run(
+    Effect.gen(function* () {
+      const runner = path.join(directory.path, "runner")
+      const connection = yield* RunnerClient.connectOrStart(runner, RunnerClient.launch([...serve, runner], runner))
+      yield* connection.start(input)
+      yield* Effect.promise(() => until(() => fs.existsSync(RunnerPaths.exit(input.output))))
+      const status = fs.readFileSync(`/proc/${connection.pid}/status`, "utf8")
+      expect(fs.readFileSync(input.output, "utf8").trim()).toBe(/^Seccomp_filters.*$/m.exec(status)![0])
+      process.kill(connection.pid, "SIGTERM")
+      yield* connection.closed
+    }),
+  )
 })

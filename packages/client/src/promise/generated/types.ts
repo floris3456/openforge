@@ -523,6 +523,16 @@ export type PacerReviewKnown = {
   }>
 }
 
+export type PacerReviewRefs = {
+  items: Array<{
+    id: string
+    title: string
+    state: string
+    parent?: { id: string; title: string }
+    project?: { id: string; name: string }
+  }>
+}
+
 export type PacerReviewWaiting = {
   items: Array<{
     task: { id: string; title: string; parent?: { id: string; title: string } }
@@ -1362,6 +1372,7 @@ export type PacerIdentity = {
 
 export type PacerReviewItem = {
   n: number
+  place?: number
   kind: "picture" | "text" | "decision"
   name: string
   comment?: string
@@ -3029,6 +3040,7 @@ export type PacerReviewRound = {
   notice?: string
   comment?: string
   verdict?: "pass" | "deny"
+  lead?: true
   closed?: { why?: string; task?: string; round?: number }
   decided?: number
   items: Array<PacerReviewItem>
@@ -3566,6 +3578,7 @@ export type PacerReview = {
   project: { id: string; name: string }
   goal?: { id: string; title: string }
   rounds: Array<PacerReviewRound>
+  opens?: number
   waiting?: Array<{ task: string; title: string; round: number; items: Array<number> }>
   summary?: string
 }
@@ -5964,6 +5977,10 @@ export type ExperimentalPacerChatIdentityOutput = { data: PacerIdentityLinked }[
 export type ExperimentalPacerReviewKnownInput = { readonly sessionID: string; readonly ids: ReadonlyArray<string> }
 
 export type ExperimentalPacerReviewKnownOutput = { data: PacerReviewKnown }["data"]
+
+export type ExperimentalPacerReviewRefsInput = { readonly sessionID: string; readonly ids: ReadonlyArray<string> }
+
+export type ExperimentalPacerReviewRefsOutput = { data: PacerReviewRefs }["data"]
 
 export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string }
 

@@ -325,6 +325,8 @@ import type {
   ExperimentalPacerChatIdentityOutput,
   ExperimentalPacerReviewKnownInput,
   ExperimentalPacerReviewKnownOutput,
+  ExperimentalPacerReviewRefsInput,
+  ExperimentalPacerReviewRefsOutput,
   ExperimentalPacerReviewWaitingInput,
   ExperimentalPacerReviewWaitingOutput,
   ExperimentalPacerReviewGetInput,
@@ -2261,6 +2263,18 @@ export function make(options: ClientOptions) {
               {
                 method: "POST",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/known`,
+                body: { ids: input["ids"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          refs: (input: ExperimentalPacerReviewRefsInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewRefsOutput }>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/refs`,
                 body: { ids: input["ids"] },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 404, 503],

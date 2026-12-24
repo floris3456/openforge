@@ -132,6 +132,7 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("pacer.chat.identities", (ctx) => pacer.identities(ctx.params.sessionID))
         .handle("pacer.chat.identity", (ctx) => pacer.link(ctx.params.sessionID, ctx.payload))
         .handle("pacer.review.known", (ctx) => pacer.review.known(ctx.params.sessionID, ctx.payload.ids))
+        .handle("pacer.review.refs", (ctx) => pacer.review.refs(ctx.params.sessionID, ctx.payload.ids))
         .handle("pacer.review.waiting", (ctx) => pacer.review.waiting(ctx.params.sessionID))
         .handle("pacer.review.get", (ctx) => pacer.review.read(ctx.params.sessionID, ctx.params.task))
         .handle("pacer.review.mark", (ctx) =>

@@ -139,6 +139,22 @@ export function paintChunks<Chunk extends { text: string }, Range extends FindRa
   })
 }
 
+/** The text offset shown at a cell of the renderable after wrapping, `row` and `column` from its top left; none beside the text. */
+export function offsetAt(info: LineInfo, text: string, row: number, column: number) {
+  const line = info.lineSources[row]
+  if (line === undefined || column < 0 || column >= info.lineWidthCols[row]!) return
+  const lines = text.split("\n")
+  const start = lines.slice(0, line).reduce((total, one) => total + one.length + 1, 0)
+  const wanted = info.lineStartCols[row]! - info.lineStartCols[info.lineSources.indexOf(line)]! + column
+  let at = 0
+  let width = 0
+  for (const letter of lines[line] ?? "") {
+    width += stringWidth(letter)
+    if (width > wanted) return start + at
+    at += letter.length
+  }
+}
+
 /** Visual row, from the renderable's top, that shows the text offset after wrapping. */
 export function offsetRow(info: LineInfo, text: string, offset: number) {
   const lines = text.slice(0, offset).split("\n")

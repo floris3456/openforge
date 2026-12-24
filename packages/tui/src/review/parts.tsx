@@ -137,17 +137,17 @@ export function figures(text: string) {
 
 // The item on show by the board's number, as the strip and the comment box name it, with its place among the round's
 // items beside: "item 5 · 2 of 4" (the owner, reviewing the live test: one numbering everywhere).
-// `answered` is left out for a closed round, which has nothing to answer.
-const countLines = (n: number, at: number, of: number, answered: number | undefined) => [
+// A round that ended has nothing to answer: `answered` is then how it did.
+const countLines = (n: number, at: number, of: number, answered: number | string) => [
   `item ${n} · ${at} of ${of}`,
-  answered === undefined ? "closed" : `${answered} answered · ${of - answered} to go`,
+  typeof answered === "string" ? answered : `${answered} answered · ${of - answered} to go`,
 ]
 
 export function Count(props: {
   readonly n: number
   readonly at: number
   readonly of: number
-  readonly answered: number | undefined
+  readonly answered: number | string
   readonly place: Bar["count"]
 }) {
   const theme = useTheme().surface("dialog")

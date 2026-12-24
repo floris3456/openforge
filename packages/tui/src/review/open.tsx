@@ -8,6 +8,10 @@ export function openReview(
     readonly sessionID: string
     readonly task: string
     readonly round?: number
+    /** The item to open on, by the number people and agents know it by. */
+    readonly item?: number
+    /** Opened by a link in the chat: a review that isn't in this chat's list stands alone. */
+    readonly linked?: boolean
     readonly list?: readonly string[]
   },
 ) {

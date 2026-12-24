@@ -10,6 +10,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import type { ShellCreateBefore } from "@opencode/plugin/effect/shell"
 import type { Agent } from "./agent.js"
+import { EnvironmentHost } from "./environment/host.js"
 import { Environment } from "./environment/index.js"
 import { FileRetention } from "./file-retention.js"
 import { Location } from "./location.js"
@@ -167,13 +168,19 @@ function recent(name: string) {
 }
 
 const cleanupLayer = Layer.effectDiscard(
-  cleanup().pipe(Effect.repeat(Schedule.spaced(Duration.hours(1))), Effect.forkScoped),
+  Effect.gen(function* () {
+    // Runtimes without a local execution plane (such as workerd) have no host output directory and must not hold an
+    // idle periodic timer open.
+    const host = yield* EnvironmentHost.Service
+    if (!host.available) return
+    yield* cleanup().pipe(Effect.repeat(Schedule.spaced(Duration.hours(1))), Effect.forkScoped)
+  }),
 )
 
 const cleanupNode = makeGlobalNode({
   name: "shell-output-cleanup",
   layer: cleanupLayer,
-  deps: [FSUtil.node, Global.node],
+  deps: [EnvironmentHost.node, FSUtil.node, Global.node],
 })
 
 const layer = () =>

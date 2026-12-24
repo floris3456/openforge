@@ -1,13 +1,19 @@
 import { describe, expect } from "bun:test"
 import path from "path"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
+import { TestClock } from "effect/testing"
+import { Config } from "@opencode/core/config"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { EnvironmentHost } from "@opencode/core/environment/host"
+import { Location } from "@opencode/core/location"
 import { Shell } from "@opencode/core/shell"
 import { Identifier } from "@opencode/schema/identifier"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { PersistentPty } from "@opencode/core/persistent-pty"
+import { tempGlobalLayer } from "./fixture/global"
+import { tempLocationLayer } from "./fixture/location"
 import { disabledPersistentPtyLayer } from "./fixture/persistent-pty"
 import { withTempDir } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
@@ -25,6 +31,39 @@ const withStore = <A, E, R>(body: (fs: FSUtil.Interface, root: string) => Effect
   })
 
 describe("Shell cleanup", () => {
+  it.effect("skips the periodic shell-output-cleanup timer when no local execution plane exists (workerd)", () =>
+    Effect.gen(function* () {
+      let reads = 0
+      const spyFs = Layer.effect(
+        FSUtil.Service,
+        Effect.map(FSUtil.Service, (base) =>
+          FSUtil.Service.of({
+            ...base,
+            readDirectoryEntries: (dir) =>
+              Effect.sync(() => {
+                reads++
+              }).pipe(Effect.andThen(base.readDirectoryEntries(dir))),
+          }),
+        ),
+      )
+      const layer = AppNodeBuilder.build(Shell.node, [
+        EnvironmentHost.node.replace(EnvironmentHost.unavailableLayer),
+        Location.node.replace(tempLocationLayer),
+        Global.node.replace(tempGlobalLayer),
+        Config.node.replace(Config.testLayer()),
+        FSUtil.node.replace(
+          Layer.provide(spyFs, AppNodeBuilder.build(FSUtil.node, [Global.node.replace(tempGlobalLayer)])),
+        ),
+      ])
+
+      yield* Effect.gen(function* () {
+        yield* Shell.Service
+        yield* TestClock.adjust("2 hours")
+        expect(reads).toBe(0)
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
   it.live("goes by the time in a command's id, so young files aren't looked at one by one", () =>
     withStore((fs, root) =>
       Effect.gen(function* () {

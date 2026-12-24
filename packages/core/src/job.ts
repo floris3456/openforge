@@ -80,8 +80,8 @@ export type Info = {
   error?: string
   metadata?: Record<string, unknown>
   notificationID?: SessionMessage.ID
-  /** openforge: a message for the chat that waited for it moved it to the background (`SessionArrivals`). */
-  movedBy?: "message"
+  /** openforge: what arrived for the chat that waited for it and moved it to the background (`SessionArrivals`). */
+  movedBy?: "message" | "news"
 }
 
 type Active = {

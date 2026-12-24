@@ -17,21 +17,13 @@ const session = {
 const BUSY = "Busy with websearch, which can't move to the background. Read when it ends."
 const HOUR = 3_600_000
 
-const open = (options: {
-  tool: string
-  metadata: Record<string, unknown>
-  delivery: string
-  sent: number
-  on: boolean
-}) =>
+const open = (options: { tool: string; metadata: Record<string, unknown>; delivery: string; sent: number }) =>
   createAppFixture({
     width: 112,
     height: 34,
     config: { animations: false, tabs: { enabled: false } },
     args: { sessionID: session.id },
     fetch: (url) => {
-      if (url.pathname === "/api/experimental/flag")
-        return json({ location: { directory }, data: { message_moves: options.on } })
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
       if (url.pathname === `/api/session/${session.id}/permission`) return json({ data: [] })
@@ -76,7 +68,7 @@ const open = (options: {
     },
   })
 
-const search = { tool: "websearch", metadata: {}, delivery: "steer", sent: 4, on: true }
+const search = { tool: "websearch", metadata: {}, delivery: "steer", sent: 4 }
 
 test("names the call a waiting message waits for", async () => {
   await using setup = await open(search)
@@ -87,7 +79,6 @@ for (const [name, change] of [
   // A message from an hour ahead stands for one whose call still has its grace.
   ["the call has its grace", { sent: Date.now() + HOUR }],
   ["the call moves", { tool: "shell", metadata: { shellID: "sh_1" } }],
-  ["the flag is off", { on: false }],
 ] as const)
   test(`says nothing while ${name}`, async () => {
     await using setup = await open({ ...search, ...change })

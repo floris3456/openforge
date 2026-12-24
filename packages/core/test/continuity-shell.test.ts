@@ -10,6 +10,7 @@ import { LLMClient } from "@opencode/ai/route"
 import { TestLLM } from "@opencode/ai/testing"
 import { RunnerClient } from "@opencode/runner/client"
 import { RunnerPaths } from "@opencode/runner/paths"
+import { RunnerServer } from "@opencode/runner/server"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -49,6 +50,7 @@ import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { Form } from "@opencode/core/form"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { App } from "@opencode/core/app"
+import { service as admission, start as turn, type Asked } from "../../runner/test/fixture/admission"
 import { record, succeeded, transcript } from "./fixture/continuity"
 import { offlineModels } from "./fixture/models"
 import { alive, eventually, machine } from "./fixture/runner"
@@ -143,7 +145,7 @@ const start = (
     readonly paused?: boolean
     readonly separate?: boolean
     readonly version?: string
-    readonly flags?: string
+    readonly launch?: ShellRunner.Options["launch"]
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -157,7 +159,9 @@ const start = (
         LayerNodePlatform.llmClient.replace(ServiceClient.llm(Layer.succeed(LLMClient.Service, llm))),
         SessionContinuity.node.replace(SessionContinuity.configured({ paused: options.paused })),
         ShellRunner.node.replace(
-          ShellRunner.configured({ launch: options.separate ? host.launchSeparate : host.launch }),
+          ShellRunner.configured({
+            launch: options.launch ?? (options.separate ? host.launchSeparate : host.launch),
+          }),
         ),
         App.node.replace(App.configured({ version: options.version ?? "test" })),
         // The machine's folders: the runner's, and the shell files it keeps.
@@ -165,7 +169,7 @@ const start = (
         PluginSupervisor.node.replace(plugins),
         offlineModels,
         fixedModel,
-      ]).pipe(Layer.provide(Layer.succeed(Flag.Overrides, options.flags))),
+      ]),
       scope,
     )
     const events = yield* record(Context.get(context, Bus.Service)).pipe(Scope.provide(scope))
@@ -459,7 +463,6 @@ describe("a message during a foreground command across a stop", () => {
       Effect.gen(function* () {
         const llm = yield* TestLLM.Test
         const host = yield* machine
-        // As a release without the move, so the stop always comes before one.
         const first = yield* start(host)
         const chat = yield* setup(host, first)
         yield* llm.push(
@@ -474,7 +477,7 @@ describe("a message during a foreground command across a stop", () => {
         expect(yield* first.continuity.pause()).toMatchObject({ paused: true })
         yield* first.stop
 
-        const second = yield* start(host, { paused: true, version: "next", flags: "message_moves" })
+        const second = yield* start(host, { paused: true, version: "next" })
         yield* second.continuity.resume
         yield* second.recovered
         yield* succeeded(second.events, chat.session.id)
@@ -499,7 +502,7 @@ describe("a message during a foreground command across a stop", () => {
       Effect.gen(function* () {
         const llm = yield* TestLLM.Test
         const host = yield* machine
-        const first = yield* start(host, { flags: "message_moves" })
+        const first = yield* start(host)
         const chat = yield* setup(host, first)
         yield* llm.push(
           TestLLM.toolCall("call_shell", "shell", { command: `${chat.command.command}; exit 3` }),
@@ -511,7 +514,7 @@ describe("a message during a foreground command across a stop", () => {
         yield* succeeded(first.events, chat.session.id)
         yield* first.stop
 
-        const second = yield* start(host, { flags: "message_moves" })
+        const second = yield* start(host)
         yield* second.recovered
         chat.command.release()
         yield* second.events.waitFor(
@@ -528,6 +531,80 @@ describe("a message during a foreground command across a stop", () => {
     { timeout: 30_000 },
   )
 })
+
+// Section 5 there: nothing is lost, a command's place in the line of an admission service included.
+it.live(
+  "a message moves a command that waits for its turn: it keeps its place, also when the service that gives it restarts",
+  () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLM.Test
+      const host = yield* machine
+      const socket = path.join(host.tmp, "admission.sock")
+      const asked: Asked[] = []
+      const before = yield* Effect.promise(() =>
+        admission(socket, {
+          onAsk: (item) => {
+            asked.push(item)
+            item.reply({ op: "wait", job: 7, why: "cores", ahead: 3 })
+          },
+        }),
+      )
+      const generation = yield* start(host, {
+        launch: (directory) =>
+          Effect.promise(() =>
+            RunnerServer.serve({
+              directory,
+              version: path.basename(directory),
+              grace: 200,
+              admission: { answer: 30_000, placed: 30_000, back: 30_000 },
+            }).then((runner) => void host.runners.push(runner)),
+          ),
+      })
+      const folder = path.join(host.project, "admitted")
+      fs.mkdirSync(folder)
+      fs.writeFileSync(path.join(folder, "opencode.json"), JSON.stringify({ admission: { socket } }))
+      const chat = yield* setup(host, generation, folder)
+      const limit = 4_000
+      yield* llm.push(
+        TestLLM.toolCall("call_shell", "shell", { command: `${chat.command.command}; exit 3`, timeout: limit }),
+        TestLLM.text("heard it", "t1"),
+        TestLLM.text("read the end", "t2"),
+      )
+      const began = Date.now()
+      yield* generation.sessions.prompt({ sessionID: chat.session.id, text: "run it" })
+      yield* eventually(() => asked.length === 1, "the command's ask")
+      yield* generation.sessions.prompt({ sessionID: chat.session.id, text: "hear me" })
+      yield* succeeded(generation.events, chat.session.id)
+      expect(JSON.stringify((yield* llm.requests())[1])).toContain("A message for you arrived while it ran")
+
+      // Past its limit too, which said how long to wait for it in the foreground.
+      yield* Effect.sleep(Math.max(0, began + limit + 500 - Date.now()))
+      expect(chat.command.runs()).toBe(0)
+      expect(before.heard.map((request) => request.op)).toEqual(["ask"])
+
+      const back: Array<(value: object) => void> = []
+      yield* Effect.promise(() => before.stop())
+      const after = yield* Effect.promise(() =>
+        admission(socket, { onAsk: () => {}, onResume: (_job, reply) => back.push(reply) > 0 }),
+      )
+      yield* Effect.addFinalizer(() => Effect.promise(() => after.stop()))
+      yield* eventually(() => back.length === 1, "the command taking its job back")
+      expect(chat.command.runs()).toBe(0)
+      back[0]!(turn(7))
+      yield* eventually(() => chat.command.runs() === 1, "the command's start")
+      chat.command.release()
+      yield* succeededTimes(generation, chat.session.id, 2)
+      const requests = (yield* llm.requests()).map((request) => JSON.stringify(request))
+      expect(requests).toHaveLength(3)
+      expect(requests[2]!.split("Exit code: 3")).toHaveLength(2)
+      expect(after.heard.filter((request) => request.op !== "closed")).toMatchObject([
+        { op: "resume", job: 7 },
+        { op: "place", job: 7 },
+        { op: "end", job: 7, exit: 3 },
+      ])
+    }),
+  { timeout: 30_000 },
+)
 
 describe("a `!` command across a stop", () => {
   for (const finished of [false, true])

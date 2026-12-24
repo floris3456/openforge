@@ -131,9 +131,9 @@ export const make = Effect.fnUntraced(function* (
           )
           yield* jobs.completeBackground(notificationID)
         }).pipe(Effect.interruptible, Effect.forkIn(scope))
-        const moved = Option.isSome(blocked) && blocked.value?.info.movedBy === "message"
+        const moved = Option.isSome(blocked) ? blocked.value?.info.movedBy : undefined
         const text = moved
-          ? `Script ${id} moved to the background. ${SessionArrivals.MOVED} The script goes on: don't start it again. Its result will reach you as a message when it ends.`
+          ? `Script ${id} moved to the background. ${SessionArrivals.MOVED[moved]} The script goes on: don't start it again. Its result will reach you as a message when it ends.`
           : `Script ${id} is still running; its result will arrive in this session.`
         return {
           content: [{ type: "text" as const, text }],

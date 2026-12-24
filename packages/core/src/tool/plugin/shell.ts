@@ -193,12 +193,12 @@ const toolResult = (output: Output, timeout?: number) => {
 const wallTimeSeconds = (time: ShellSchema.Time, end: number) => Math.max(0, end - time.started) / 1_000
 
 // `file` names the output file as the chat does (`ShellResult.named`).
-const backgroundText = (info: ShellSchema.Info, file: string, timeout?: number, message = false) =>
+const backgroundText = (info: ShellSchema.Info, file: string, timeout?: number, moved?: Job.Info["movedBy"]) =>
   [
     `Command moved to the background (shell ID: ${info.id}).`,
-    ...(message
+    ...(moved
       ? [
-          `${SessionArrivals.MOVED} The command goes on: don't start it again. Its output and exit code will reach you as a message when it ends.`,
+          `${SessionArrivals.MOVED[moved]} The command goes on: don't start it again. Its output and exit code will reach you as a message when it ends.`,
         ]
       : []),
     ...(info.pid === undefined
@@ -219,9 +219,9 @@ const backgroundResult = (
   machine: string | undefined,
   now: number,
   timeout?: number,
-  message = false,
+  moved?: Job.Info["movedBy"],
 ) => ({
-  output: backgroundText(info, ShellResult.named(info, machine), timeout, message),
+  output: backgroundText(info, ShellResult.named(info, machine), timeout, moved),
   wallTimeSeconds: wallTimeSeconds(info.time, now),
   shellID: info.id,
   outputPath: ShellResult.file(info, machine),
@@ -757,7 +757,7 @@ export const Plugin = {
                       location.machine,
                       yield* Clock.currentTimeMillis,
                       elapsed,
-                      elapsed === undefined && result.info.movedBy === "message",
+                      elapsed === undefined ? result.info.movedBy : undefined,
                     )
                   }
                   if (result?.info.status === "error")

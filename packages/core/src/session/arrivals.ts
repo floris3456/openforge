@@ -1,12 +1,11 @@
 export * as SessionArrivals from "./arrivals.js"
 
 import { and, eq } from "drizzle-orm"
-import { Context, Effect, Layer, Option, Queue, Stream } from "effect"
+import { Clock, Context, Effect, Layer, Queue, Stream } from "effect"
 import { SessionArrival } from "@opencode/schema/session-arrival"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
-import { Flag } from "../flag.js"
 import { Job } from "../job.js"
 import { PacerNewsWaking } from "../pacer/news-waking.js"
 import { SessionEvent } from "./event.js"
@@ -20,15 +19,11 @@ import { SessionStore } from "./store.js"
 // the time limit and the person's key make (`Job.backgroundAll`). `Job` holds its registry while it moves them, and a
 // job settles in the same registry, so a call that ended first isn't moved and a moved one reports its end later.
 //
-// A call to a subagent always does so, and for board news that would wake the chat too (workspace task 8akz9ekpk2a9): the
-// lead of a team must hear at once, whatever it waits for. Commands and scripts do so only with the flag
-// `message_moves`, and for messages alone.
+// Board news that would wake the chat does the same for its calls to subagents alone (workspace task 8akz9ekpk2a9): the
+// lead of a team must hear it at once, while a command goes on waiting for it.
 
 export interface Interface {
-  /**
-   * Runs a foreground call's wait for its job of `type`; what counts for the chat, waiting already or new, moves it. A
-   * type other than a subagent's waits undisturbed while `message_moves` is off.
-   */
+  /** Runs a foreground call's wait for its job of `type`; what counts for the chat, waiting already or new, moves it. */
   readonly during: <A, E, R>(
     sessionID: SessionSchema.ID,
     type: string,
@@ -46,11 +41,8 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Se
 /** The type of the job a call to a subagent waits for (`SubagentJob`). */
 const SUBAGENT = "subagent"
 
-/** What needs the owner's yes, everything but a call to a subagent: the flag of the Location the call runs in. */
-const enabled = Effect.gen(function* () {
-  const flags = yield* Effect.serviceOption(Flag.Service)
-  return Option.isSome(flags) && (yield* flags.value.enabled("message_moves"))
-})
+/** Something that waits for the chat: what it makes of its calls, and when it came if that is known. */
+type Waiting = { readonly id: string; readonly by: NonNullable<Job.Info["movedBy"]>; readonly came?: number }
 
 export const layer = Layer.effect(
   Service,
@@ -61,33 +53,35 @@ export const layer = Layer.effect(
     const store = yield* SessionStore.Service
     const news = yield* PacerNewsWaking.Service
 
-    const waiting = (sessionID: SessionSchema.ID, counting: typeof counts) =>
-      db
-        .select({ type: SessionInboxTable.type, payload: SessionInboxTable.payload })
+    /** What waits for the chat that moves its call of `type`. */
+    const waiting = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, type: string) {
+      const rows = yield* db
+        .select({
+          id: SessionInboxTable.id,
+          type: SessionInboxTable.type,
+          payload: SessionInboxTable.payload,
+          came: SessionInboxTable.time_created,
+        })
         .from(SessionInboxTable)
         .where(and(eq(SessionInboxTable.session_id, sessionID), eq(SessionInboxTable.delivery, "steer")))
         .all()
-        .pipe(
-          Effect.orDie,
-          Effect.map((rows) =>
-            rows.some((row) => counting(row.type, "metadata" in row.payload ? row.payload.metadata : undefined)),
-          ),
-        )
+        .pipe(Effect.orDie)
+      const marked = type === SUBAGENT && (yield* news.has(sessionID))
+      return [
+        ...rows.flatMap((row): Waiting[] => {
+          const metadata = "metadata" in row.payload ? row.payload.metadata : undefined
+          if (counts(row.type, metadata)) return [{ id: row.id, by: "message", came: row.came }]
+          return type === SUBAGENT && isNews(metadata) ? [{ id: row.id, by: "news", came: row.came }] : []
+        }),
+        ...(marked ? [{ id: "news", by: "news" } satisfies Waiting] : []),
+      ]
+    })
 
-    /** Whether something waits that moves the chat's calls to subagents. */
-    const heard = (sessionID: SessionSchema.ID) =>
-      Effect.flatMap(news.has(sessionID), (marked) =>
-        marked
-          ? Effect.succeed(true)
-          : waiting(sessionID, (type, metadata) => counts(type, metadata) || isNews(metadata)),
-      )
-
-    /** Moves the chat's calls of `type`, or all of them without one, once `found` says that something waits. */
-    const watch = Effect.fnUntraced(function* (
-      sessionID: SessionSchema.ID,
-      found: Effect.Effect<boolean>,
-      type?: string,
-    ) {
+    /** Moves the chat's calls once something has waited for the grace beside this one, of `type`. */
+    const watch = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, type: string) {
+      const began = yield* Clock.currentTimeMillis
+      // Nothing moves a call before its grace is over, so one that ends within it, as most do, is never watched.
+      yield* Effect.sleep(SessionArrival.GRACE)
       const changed = yield* Queue.sliding<void>(1)
       // Listening before what waits is read, so what comes in between is seen by one or the other.
       yield* news.marked.pipe(
@@ -101,19 +95,32 @@ export const layer = Layer.effect(
           Stream.runForEach(() => Queue.offer(changed, undefined)),
           Effect.forkScoped({ startImmediately: true }),
         )
+      // Since when each of what waits has: what was there at the first look since it came or the call began, the rest
+      // since it was seen, as a queued message that is sent on now came long ago.
+      let since: ReadonlyMap<string, number> | undefined
       while (true) {
-        if (!(yield* found)) {
-          yield* Queue.take(changed)
-          continue
+        const found = yield* waiting(sessionID, type)
+        const now = yield* Clock.currentTimeMillis
+        const known: ReadonlyMap<string, number> = new Map(
+          found.map((item) => [
+            item.id,
+            since ? (since.get(item.id) ?? now) : Math.min(now, Math.max(began, item.came ?? began)),
+          ]),
+        )
+        since = known
+        const left = (item: Waiting) => known.get(item.id)! + SessionArrival.GRACE - now
+        const due = found.filter((item) => left(item) <= 0)
+        if (due.length > 0) {
+          const by = due.some((item) => item.by === "message") ? "message" : "news"
+          // The first moved call ends its wait, and with it this watch: the others are moved to the end all the same.
+          yield* jobs
+            .backgroundAll({ sessionID, reason: by, ...(by === "news" ? { type: SUBAGENT } : {}) })
+            .pipe(Effect.uninterruptible)
+          return yield* Effect.never
         }
-        yield* Effect.sleep(SessionArrival.GRACE)
-        // Taken back or put in the queue meanwhile: nothing to move for.
-        if (!(yield* found)) continue
-        // The first moved call ends its wait, and with it this watch: the others are moved to the end all the same.
-        yield* jobs
-          .backgroundAll({ sessionID, reason: "message", ...(type ? { type } : {}) })
-          .pipe(Effect.uninterruptible)
-        return yield* Effect.never
+        yield* found.length === 0
+          ? Queue.take(changed)
+          : Effect.raceFirst(Effect.sleep(Math.min(...found.map(left))), Queue.take(changed))
       }
     }, Effect.scoped)
 
@@ -128,14 +135,8 @@ export const layer = Layer.effect(
       )
 
     return Service.of({
-      during: (sessionID, type, wait) =>
-        type === SUBAGENT
-          ? Effect.raceFirst(wait, watch(sessionID, heard(sessionID), SUBAGENT))
-          : Effect.flatMap(enabled, (on) =>
-              on ? Effect.raceFirst(wait, watch(sessionID, waiting(sessionID, counts))) : wait,
-            ),
+      during: (sessionID, type, wait) => Effect.raceFirst(wait, watch(sessionID, type)),
       holding: Effect.fn("SessionArrivals.holding")(function* (sessionID) {
-        if (!(yield* enabled)) return undefined
         const before = new Set((yield* staying(sessionID)).map((call) => call.id))
         if (before.size === 0) return undefined
         yield* Effect.sleep(SessionArrival.GRACE)
@@ -167,7 +168,9 @@ export function counts(type: string, metadata: Readonly<Record<string, unknown>>
 /** Board news CPP gave to wake the chat, which had begun to work by then. */
 const isNews = (metadata: Readonly<Record<string, unknown>> | undefined) => metadata?.source === PacerNewsWaking.SOURCE
 
-/** What a moved command's or script's own answer tells the agent, before which work it is. */
-export const MOVED = "A message for you arrived while it ran; it follows."
-/** The same of a moved call to a subagent. News is checked again when it is told, and left out when it holds no more. */
-export const HEARD = "Something for you arrived while it ran: it follows, unless it no longer holds."
+/** What a moved call's own answer tells the agent, before which work it is. */
+export const MOVED = {
+  message: "A message for you arrived while it ran; it follows.",
+  // News is checked again when it is told, and left out when it holds no more.
+  news: "News for you arrived while it ran: it follows, unless it no longer holds.",
+} as const satisfies Record<NonNullable<Job.Info["movedBy"]>, string>

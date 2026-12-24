@@ -62,6 +62,7 @@ import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { advance, trackSleeps } from "./lib/clock"
+import { TestDatabase } from "./lib/database"
 import { testEffect } from "./lib/effect"
 import { noToolCalls, registerToolPlugin } from "./lib/tool"
 
@@ -213,9 +214,11 @@ const board = () => {
 
 const it = testEffect(Layer.mergeAll(TestLLM.testLayer(), tempGlobalLayer))
 
+/** The SQL each service in memory has sent. */
+const statements: string[] = []
+
 /** A service and a chat in a folder of its own. In a project, where a reply's header decides what reaches the parent. */
 const setup = (
-  flags = "message_moves",
   options: {
     readonly board?: ReturnType<typeof board>
     /** A service that starts again on its store, in the folder of the one before it. */
@@ -234,8 +237,12 @@ const setup = (
         offlineModels,
         fixedModel,
         ...(options.board ? [options.board.replacement] : []),
-        ...(options.service ? [Database.node.replace(Database.configured({ path: options.service.database }))] : []),
-      ]).pipe(Layer.provide(Layer.succeed(Flag.Overrides, flags))),
+        Database.node.replace(
+          options.service
+            ? Database.configured({ path: options.service.database })
+            : Layer.suspend(() => TestDatabase.recording(statements)),
+        ),
+      ]),
       options.service?.scope ?? (yield* Effect.scope),
     )
     const dir = options.service ? { path: options.service.directory } : yield* tmpdirScoped()
@@ -380,7 +387,7 @@ describe("a message during a foreground call", () => {
       yield* advance(() => seen.count() === 2)
       yield* succeeded(app, 1)
       expect(seen.text(1)).toContain(
-        "Something for you arrived while it ran: it follows, unless it no longer holds. The subagent goes on: don't start it again.",
+        "A message for you arrived while it ran; it follows. The subagent goes on: don't start it again.",
       )
       expect(seen.text(1)).toContain("one more thing")
 
@@ -452,28 +459,6 @@ describe("a message during a foreground call", () => {
         expect(seen.text(4)).toContain("read it")
       }),
   )
-
-  it.effect("does nothing while the flag is off: the message waits for the command, as before", () =>
-    Effect.gen(function* () {
-      const app = yield* setup("-message_moves")
-      const command = gated(app.dir, 0)
-      const seen = requests(app)
-      yield* seen.serve([
-        TestLLM.toolCall("call_shell", "shell", { command: command.command, timeout: LIMIT }),
-        TestLLM.text("read both", "p2"),
-      ])
-      yield* app.sessions.prompt({ sessionID: app.session.id, text: "run it" })
-      yield* advance(command.started)
-      yield* app.sessions.prompt({ sessionID: app.session.id, text: "use the other branch" })
-      yield* TestClock.adjust("1 minute")
-      expect(seen.count()).toBe(1)
-      command.release()
-      yield* succeeded(app, 1)
-      expect(seen.text(1)).toContain(quoted("before\nafter\n"))
-      expect(seen.text(1)).not.toContain("moved to the background")
-      expect(seen.text(1)).toContain("use the other branch")
-    }),
-  )
 })
 
 type Said = TestLLM.Response | (() => TestLLM.Response)
@@ -519,11 +504,12 @@ const minute = Effect.gen(function* () {
   }
   yield* settle
 })
-const HEARD = quoted(SessionArrivals.HEARD)
+const MESSAGE = quoted(SessionArrivals.MOVED.message)
+const NEWS = quoted(SessionArrivals.MOVED.news)
 
 // Workspace task 8akz9ekpk2a9: on 23 Dec 2026 a lead sat 24 minutes in a call to its helper while its planner's go
-// waited. Such a call moves without the flag, which is off in all of these.
-describe("a call to a subagent, with the flag off", () => {
+// waited.
+describe("a call to a subagent", () => {
   for (const [name, header] of [
     ["with a header", "[parent: done] "],
     ["without one", ""],
@@ -532,7 +518,7 @@ describe("a call to a subagent, with the flag off", () => {
       `each lead hears its own message at once; the helper's answer ${name} wakes the sleeping lead, once`,
       () =>
         Effect.gen(function* () {
-          const app = yield* setup("-message_moves")
+          const app = yield* setup()
           const release = yield* Deferred.make<void>()
           const ids: { lead?: Session.ID; helper?: Session.ID } = {}
           const seen = yield* team(app, {
@@ -563,15 +549,17 @@ describe("a call to a subagent, with the flag off", () => {
           yield* settle
           expect(seen.count("build")).toBe(1)
           yield* advance(() => seen.count("build") >= 2)
-          expect(seen.text("build", 1)).toContain(HEARD)
-          expect(seen.text("build", 1).indexOf("mind the costs")).toBeGreaterThan(seen.text("build", 1).indexOf(HEARD))
+          expect(seen.text("build", 1)).toContain(MESSAGE)
+          expect(seen.text("build", 1).indexOf("mind the costs")).toBeGreaterThan(
+            seen.text("build", 1).indexOf(MESSAGE),
+          )
           expect(seen.text("build", 1)).not.toContain("still works")
 
           // The planner's word to its lead moves the lead's.
           yield* advance(() => seen.count("reviewer") >= 3)
-          expect(seen.text("reviewer", 2)).toContain(HEARD)
+          expect(seen.text("reviewer", 2)).toContain(MESSAGE)
           expect(seen.text("reviewer", 2).indexOf("builds are open")).toBeGreaterThan(
-            seen.text("reviewer", 2).indexOf(HEARD),
+            seen.text("reviewer", 2).indexOf(MESSAGE),
           )
           expect((yield* app.jobs.get(ids.helper))?.status).toBe("running")
           yield* app.sessions.wait(ids.lead)
@@ -606,7 +594,7 @@ describe("a call to a subagent, with the flag off", () => {
     it.effect(`the board's news moves it: ${name}`, () =>
       Effect.gen(function* () {
         const its = board()
-        const app = yield* setup("-message_moves", { board: its })
+        const app = yield* setup({ board: its })
         const release = yield* Deferred.make<void>()
         const named = Effect.suspend(() => {
           its.items.push(news("news-1"))
@@ -627,8 +615,8 @@ describe("a call to a subagent, with the flag off", () => {
         expect(its.claims).toEqual([])
         if (!before) yield* named
         yield* advance(() => seen.count("build") >= 2)
-        expect(seen.text("build", 1)).toContain(HEARD)
-        expect(seen.text("build", 1).indexOf("Item 3 was denied")).toBeGreaterThan(seen.text("build", 1).indexOf(HEARD))
+        expect(seen.text("build", 1)).toContain(NEWS)
+        expect(seen.text("build", 1).indexOf("Item 3 was denied")).toBeGreaterThan(seen.text("build", 1).indexOf(NEWS))
         expect(its.claims).toEqual([{ working: true, news: true }])
         expect(its.told).toEqual(["news-1"])
 
@@ -642,13 +630,13 @@ describe("a call to a subagent, with the flag off", () => {
 
   it.effect("the board's news an older server had claimed at once moves it too", () =>
     Effect.gen(function* () {
-      const app = yield* setup("-message_moves")
+      const app = yield* setup()
       const seen = yield* team(app, { build: [helperCall("call_sub")], reviewer: [TestLLM.hangAfter()] })
       yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate" })
       yield* real(() => seen.count("reviewer") === 1)
       yield* PacerNews.admit(app.sessions, app.session.id, [news("news-1")])
       yield* advance(() => seen.count("build") >= 2)
-      expect(seen.text("build", 1)).toContain(HEARD)
+      expect(seen.text("build", 1)).toContain(NEWS)
       expect(seen.text("build", 1)).toContain("Item 3 was denied")
     }),
   )
@@ -656,7 +644,7 @@ describe("a call to a subagent, with the flag off", () => {
   it.effect("news held back, a scheduled prompt, a silent note and a command's end move nothing", () =>
     Effect.gen(function* () {
       const its = board()
-      const app = yield* setup("-message_moves", { board: its })
+      const app = yield* setup({ board: its })
       const release = yield* Deferred.make<void>()
       const seen = yield* team(app, {
         build: [helperCall("call_sub")],
@@ -704,7 +692,7 @@ describe("a call to a subagent, with the flag off", () => {
       `a helper that ends while its idle lead is compacted by hand: its answer ${name} comes once, after it`,
       () =>
         Effect.gen(function* () {
-          const app = yield* setup("-message_moves")
+          const app = yield* setup()
           const release = yield* Deferred.make<void>()
           const summary = yield* Deferred.make<void>()
           const seen = yield* team(app, {
@@ -720,7 +708,7 @@ describe("a call to a subagent, with the flag off", () => {
           yield* real(() => seen.count("reviewer") === 1)
           yield* app.sessions.prompt({ sessionID: app.session.id, text: "one more thing" })
           yield* advance(() => seen.count("build") === 2)
-          expect(seen.text("build", 1)).toContain(HEARD)
+          expect(seen.text("build", 1)).toContain(MESSAGE)
           yield* app.sessions.wait(app.session.id)
 
           yield* app.sessions.compact({ sessionID: app.session.id })
@@ -755,7 +743,7 @@ describe("a call to a subagent, with the flag off", () => {
       const dir = (yield* tmpdirScoped()).path
       const service = { database: path.join(dir, "store.sqlite"), directory: dir }
       const first = yield* Scope.make()
-      const app = yield* setup("-message_moves", { service: { ...service, scope: first } })
+      const app = yield* setup({ service: { ...service, scope: first } })
       const seen = yield* team(app, {
         build: [helperCall("call_sub"), TestLLM.text("on the message", "p2")],
         reviewer: [TestLLM.hangAfter(), TestLLM.text("the plain answer", "c2")],
@@ -764,11 +752,11 @@ describe("a call to a subagent, with the flag off", () => {
       yield* real(() => seen.count("reviewer") === 1)
       yield* app.sessions.prompt({ sessionID: app.session.id, text: "one more thing" })
       yield* advance(() => seen.count("build") >= 2)
-      expect(seen.text("build", 1)).toContain(HEARD)
+      expect(seen.text("build", 1)).toContain(MESSAGE)
       yield* succeeded(app, 1)
       yield* Scope.close(first, Exit.void)
 
-      const again = yield* setup("-message_moves", { service: { ...service, scope: yield* Effect.scope } })
+      const again = yield* setup({ service: { ...service, scope: yield* Effect.scope } })
       yield* again.restart.resumeSuspendedSessions
       yield* real(() => seen.count("build") === 3)
       expect(seen.text("build", 2)).toContain("the plain answer")
@@ -780,34 +768,56 @@ describe("a call to a subagent, with the flag off", () => {
     }),
   )
 
-  it.effect("beside a command it moves alone, and the step waits for the command", () =>
+  /** A step with a call to a subagent and one to a command, both at work. */
+  const beside = Effect.gen(function* () {
+    const its = board()
+    const app = yield* setup({ board: its })
+    const command = gated(app.dir, 0)
+    const seen = yield* team(app, {
+      build: [
+        TestLLM.toolCalls(
+          LLMEvent.toolCall({
+            id: "call_sub",
+            name: "subagent",
+            input: { agent: "reviewer", description: "review", prompt: "check it" },
+          }),
+          LLMEvent.toolCall({ id: "call_shell", name: "shell", input: { command: command.command, timeout: LIMIT } }),
+        ),
+      ],
+      reviewer: [TestLLM.hangAfter()],
+    })
+    yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate and run" })
+    yield* advance(() => command.started() && seen.count("reviewer") === 1)
+    return { ...app, its, command, seen }
+  })
+
+  it.effect("beside a command: a message moves both, and the agent goes on at once", () =>
     Effect.gen(function* () {
-      const app = yield* setup("-message_moves")
-      const command = gated(app.dir, 0)
-      const seen = yield* team(app, {
-        build: [
-          TestLLM.toolCalls(
-            LLMEvent.toolCall({
-              id: "call_sub",
-              name: "subagent",
-              input: { agent: "reviewer", description: "review", prompt: "check it" },
-            }),
-            LLMEvent.toolCall({ id: "call_shell", name: "shell", input: { command: command.command, timeout: LIMIT } }),
-          ),
-        ],
-        reviewer: [TestLLM.hangAfter()],
-      })
-      yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate and run" })
-      yield* advance(() => command.started() && seen.count("reviewer") === 1)
+      const app = yield* beside
       yield* app.sessions.prompt({ sessionID: app.session.id, text: "one more thing" })
+      yield* advance(() => app.seen.count("build") === 2)
+      expect(app.seen.text("build", 1).split(MESSAGE)).toHaveLength(3)
+      expect(app.seen.text("build", 1)).toContain("one more thing")
+      expect(yield* moved(app)).toHaveLength(2)
+      app.command.release()
+      yield* real(() => app.seen.count("build") === 3)
+      expect(app.seen.text("build", 2)).toContain(quoted("before\nafter\n"))
+    }),
+  )
+
+  it.effect("beside a command: the board's news moves it alone, and the step waits for the command", () =>
+    Effect.gen(function* () {
+      const app = yield* beside
+      app.its.items.push(news("news-1"))
+      yield* app.news.defer(app.session.id, true)
       yield* minute
       expect(yield* moved(app)).toEqual([yield* child(app, app.session.id)])
-      expect(seen.count("build")).toBe(1)
-      command.release()
-      yield* real(() => seen.count("build") === 2)
-      expect(seen.text("build", 1)).toContain(HEARD)
-      expect(seen.text("build", 1)).toContain(quoted("before\nafter\n"))
-      expect(seen.text("build", 1)).toContain("one more thing")
+      expect(app.seen.count("build")).toBe(1)
+      app.command.release()
+      yield* real(() => app.seen.count("build") === 2)
+      expect(app.seen.text("build", 1).split(NEWS)).toHaveLength(2)
+      expect(app.seen.text("build", 1)).toContain(quoted("before\nafter\n"))
+      expect(app.seen.text("build", 1)).toContain("Item 3 was denied")
     }),
   )
 })
@@ -817,7 +827,6 @@ const GRACE = `${SessionArrival.GRACE} millis` as const
 /** Calls that wait for jobs the test ends, their watch on the test's clock with its sleeps counted. */
 const waits = Effect.gen(function* () {
   const app = yield* setup()
-  const flags = yield* Layer.build(Flag.testLayer([], { overrides: "message_moves" }))
   const sleeps = yield* trackSleeps
   const sessionID = app.session.id
   const call = Effect.fnUntraced(function* (id: string, chat = sessionID) {
@@ -831,11 +840,7 @@ const waits = Effect.gen(function* () {
     })
     const waiting = yield* app.arrivals
       .during(chat, "shell", app.jobs.block({ id, sessionID: chat }))
-      .pipe(
-        Effect.provide(flags),
-        Effect.provideService(Clock.Clock, sleeps.clock),
-        Effect.forkScoped({ startImmediately: true }),
-      )
+      .pipe(Effect.provideService(Clock.Clock, sleeps.clock), Effect.forkScoped({ startImmediately: true }))
     return { release: Deferred.succeed(release, `end of ${id}`), result: Fiber.join(waiting), waiting }
   })
   const send = (delivery: SessionInbox.Delivery = "steer", chat = sessionID) => {
@@ -848,7 +853,7 @@ const waits = Effect.gen(function* () {
       })
       .pipe(Effect.as({ id, sessionID: chat }), Effect.orDie)
   }
-  /** Until `count` watches have begun the grace of their call. */
+  /** Until `count` calls stand in a grace: their own first two seconds, or those after something came. */
   const inGrace = (count = 1) => real(() => sleeps.pending() === count)
   return { ...app, sessionID, call, send, inGrace, sleeps }
 })
@@ -926,7 +931,7 @@ describe("the grace a call gets", () => {
       const elsewhere = yield* app.call("elsewhere", other.id)
       yield* app.send()
       yield* app.send()
-      yield* app.inGrace(2)
+      yield* app.inGrace(3)
       yield* TestClock.adjust(GRACE)
       expect((yield* one.result)?.type).toBe("backgrounded")
       expect((yield* two.result)?.type).toBe("backgrounded")
@@ -934,6 +939,60 @@ describe("the grace a call gets", () => {
       yield* TestClock.adjust(GRACE)
       expect(elsewhere.waiting.pollUnsafe()).toBeUndefined()
       expect((yield* app.jobs.pendingBackground).map((row) => row.id).toSorted()).toEqual(["one", "two"])
+    }),
+  )
+
+  it.effect("a call that ends in its first two seconds isn't watched: it reads no inbox", () =>
+    Effect.gen(function* () {
+      const app = yield* waits
+      yield* app.send()
+      const call = yield* app.call("call")
+      yield* app.inGrace()
+      statements.length = 0
+      yield* TestClock.adjust(`${SessionArrival.GRACE - 1} millis`)
+      yield* settle
+      yield* call.release
+      expect((yield* call.result)?.type).toBe("finished")
+      expect(statements.filter((text) => text.includes("session_inbox"))).toEqual([])
+    }),
+  )
+
+  it.effect("a message in the first two seconds of a call moves it two seconds after the message", () =>
+    Effect.gen(function* () {
+      const app = yield* waits
+      const call = yield* app.call("call")
+      yield* app.inGrace()
+      yield* TestClock.adjust("1500 millis")
+      yield* app.send()
+      yield* TestClock.adjust("500 millis")
+      yield* real(() => app.sleeps.total() === 2)
+      yield* TestClock.adjust("1499 millis")
+      yield* settle
+      expect(call.waiting.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust("1 millis")
+      expect((yield* call.result)?.type).toBe("backgrounded")
+    }),
+  )
+
+  it.effect("one that comes as another is taken back has two seconds of its own", () =>
+    Effect.gen(function* () {
+      const app = yield* waits
+      const call = yield* app.call("call")
+      yield* app.inGrace()
+      yield* TestClock.adjust(GRACE)
+      yield* real(() => app.sleeps.pending() === 0)
+      const first = yield* app.send()
+      yield* app.inGrace()
+      yield* TestClock.adjust("1500 millis")
+      yield* app.inbox.cancel(first)
+      const before = app.sleeps.total()
+      yield* app.send()
+      yield* real(() => app.sleeps.total() > before && app.sleeps.pending() === 1)
+      yield* TestClock.adjust("1999 millis")
+      yield* settle
+      expect(call.waiting.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust("1 millis")
+      expect((yield* call.result)?.type).toBe("backgrounded")
     }),
   )
 
@@ -981,11 +1040,18 @@ describe("the grace a call gets", () => {
       const app = yield* waits
       const call = yield* app.call("call")
       const item = yield* app.send("queue")
+      yield* app.inGrace()
+      yield* TestClock.adjust("1 hour")
+      yield* real(() => app.sleeps.pending() === 0)
       yield* settle
-      expect(app.sleeps.total()).toBe(0)
+      expect(app.sleeps.total()).toBe(1)
+      // It counts from when it is sent on, not from when it was written.
       yield* app.inbox.steer(item)
       yield* app.inGrace()
-      yield* TestClock.adjust(GRACE)
+      yield* TestClock.adjust(`${SessionArrival.GRACE - 1} millis`)
+      yield* settle
+      expect(call.waiting.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust("1 millis")
       expect((yield* call.result)?.type).toBe("backgrounded")
     }),
   )
@@ -995,7 +1061,7 @@ describe("the grace a call gets", () => {
       const app = yield* waits
       const flags = yield* Layer.build(
         Layer.merge(
-          Flag.testLayer([], { overrides: "full_codemode,message_moves" }),
+          Flag.testLayer([], { overrides: "full_codemode" }),
           Layer.mock(ToolOutput.Service, { truncate: (result) => Effect.succeed(result) }),
         ),
       )

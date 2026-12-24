@@ -262,7 +262,7 @@ export function Session(props: {
   // openforge (workspace spec `docs/specs/messages-reach-busy-agents.md`): the calls of the step under way that can't
   // move to the background, which a waiting message waits for.
   const stayingCalls = createMemo((): StayingCalls | undefined => {
-    if (pendingDeliveries().size === 0 || !data.location.flag("message_moves", location())) return
+    if (pendingDeliveries().size === 0) return
     const latest = messages().findLast((message) => message.type === "assistant")
     if (latest?.type !== "assistant" || latest.time.completed) return
     const calls = latest.content.flatMap((part) =>

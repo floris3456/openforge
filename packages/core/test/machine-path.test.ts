@@ -218,7 +218,6 @@ const UNPAIRED =
 
 const on = testEffect(Layer.succeed(Flag.Overrides, "machines"))
 const off = testEffect(Layer.succeed(Flag.Overrides, "-machines"))
-const moving = testEffect(Layer.succeed(Flag.Overrides, "machines,message_moves"))
 
 on.live("reads, writes and runs commands on a paired machine without requesting approval under default rules", () =>
   withTempDir((tmp) =>
@@ -298,7 +297,7 @@ on.live("reads, writes and runs commands on a paired machine without requesting 
 )
 
 // Messages reach busy agents (the workspace's spec docs/specs/messages-reach-busy-agents.md, section 3).
-moving.live(
+on.live(
   "a message moves a command that runs on a machine: it goes on there, and its end is told with its exit code",
   () =>
     withTempDir((tmp) => {

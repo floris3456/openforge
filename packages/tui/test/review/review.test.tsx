@@ -1127,6 +1127,26 @@ describe("the room of a round of pictures", () => {
       }
     })
 
+  // 0.0.167 ended with "undefined is not an object (evaluating 'item.file.width')" on such a step.
+  test("where a picture stood a decision, a text or a picture of unknown size can stand after a step, and the screen lives", async () => {
+    const kinds = [0, 3, 1, 5, 4, 6, 0]
+    const { setup, fake } = await pictures(40, {}, (at) => SHAPES[kinds[at % kinds.length]!]!)
+    await using _ = setup
+    fake.review.reviews[OTHER] = review({
+      task: { id: OTHER, title: "Spec for approval", state: "review" },
+      rounds: [{ ...review().rounds[0]!, items: [review().rounds[0]!.items[1]!], notes: [] }],
+    })
+    for (const n of [...Array.from({ length: 39 }, (_, at) => at + 2), ...Array.from({ length: 39 }, (_, at) => 39 - at)]) {
+      setup.app.mockInput.pressArrow(n > 1 && setup.app.captureCharFrame().includes(`item ${n - 1} · `) ? "right" : "left")
+      expect(await setup.frame((frame) => frame.includes(`item ${n} · ${n} of 40`))).toContain("Comment on")
+    }
+    // From a picture to a review of a decision alone, and back.
+    setup.app.mockInput.pressArrow("down")
+    await setup.frame((frame) => frame.includes("Spec for approval") && frame.includes("item 2 · 1 of 1"))
+    setup.app.mockInput.pressArrow("up")
+    await setup.frame((frame) => frame.includes("item 1 · 1 of 40") && frame.includes("Result · view-1.png"))
+  })
+
   test("a click on the last place in view moves the row by one, on the first one back; a held key ends at the last item", async () => {
     const { setup } = await pictures(12)
     await using _ = setup

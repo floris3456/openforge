@@ -1536,8 +1536,11 @@ export function DialogReview(props: {
   )
 
   const PaneOf = (paneProps: { side: "result" | "compare"; width: number }) => {
-    const shown = () => item()!
+    // The item and its picture as they were last, while the pane is still on the screen but goes: the item on show may
+    // have become a decision or a text by then, or none, and a drawing that asks it for its picture ends the program.
+    const shown = createMemo((was: PacerReviewItem | undefined) => item() ?? was) as () => PacerReviewItem
     const file = () => fileOf(paneProps.side)
+    const picture = createMemo((was: PacerReviewFile | undefined) => (isPicture(file()) ? file() : was))
     const bytes = () => {
       const current = file()
       return current ? files[current.sha256] : undefined
@@ -1582,7 +1585,7 @@ export function DialogReview(props: {
           }
         >
           <PicturePane
-            file={file()!}
+            file={picture()!}
             bytes={bytes()}
             columns={paneProps.width}
             rows={layout().inner.height}

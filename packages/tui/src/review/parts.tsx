@@ -310,6 +310,8 @@ export function Strip(props: {
     <box position="absolute" left={0} top={1} width={props.row.columns} height={props.row.height}>
       <For each={numbers()}>
         {(n) => {
+          // Each item keeps a drawing of its own, and what it had last until it goes: in 0.0.167 a place went from a
+          // picture to a decision under its drawing, which asked for the size of no picture and ended the program.
           const tile = createMemo((was: Tile | undefined) => props.tiles.find((one) => one.item.n === n) ?? was)
           const file = () => tile()!.item.file
           const place = () => tile()!.at - props.first

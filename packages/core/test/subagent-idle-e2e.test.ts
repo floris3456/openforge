@@ -502,16 +502,21 @@ describe("Code Mode session jobs", () => {
         if (!request) return yield* Effect.die(new Error("the chat asked no model"))
         return request.tools.map((tool) => tool.name)
       })
-      const chat = yield* h.sessions.create({ location: h.location, agent: toolIdentity.agent })
-      // Without Code Mode every tool is in the request itself.
-      yield* h.sessions.setPermissions({
-        sessionID: chat.id,
-        permissions: [{ action: "execute", resource: "*", effect: "deny" }],
+      const create = Effect.fnUntraced(function* () {
+        const chat = yield* h.sessions.create({ location: h.location, agent: toolIdentity.agent })
+        // Without Code Mode every tool is in the request itself.
+        yield* h.sessions.setPermissions({
+          sessionID: chat.id,
+          permissions: [{ action: "execute", resource: "*", effect: "deny" }],
+        })
+        return chat.id
       })
-      expect(yield* tools(chat.id)).toEqual(["shell"])
+      expect(yield* tools(yield* create())).toEqual(["shell"])
 
-      yield* h.sessions.create({ parentID: chat.id, agent: Agent.ID.make("reviewer") })
-      expect(yield* tools(chat.id)).toEqual(["shell", "subagent"])
+      // Another chat: one that began keeps the tools its first request had.
+      const lead = yield* create()
+      yield* h.sessions.create({ parentID: lead, agent: Agent.ID.make("reviewer") })
+      expect(yield* tools(lead)).toEqual(["shell", "subagent"])
     }),
   )
 

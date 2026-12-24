@@ -355,6 +355,27 @@ describe("DatabaseMigration", () => {
     )
   })
 
+  // openforge: an index over such a column is rewritten at every step of every turn. Its rows are few and small, so a
+  // question over them needs no index.
+  test("keeps the columns every turn writes out of the sessions' indexes", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* DatabaseMigration.apply(db, { legacyCredentials: false })
+        const indexes = yield* db.all<{ name: string; sql: string }>(
+          sql`SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'session_v2' AND sql IS NOT NULL`,
+        )
+        expect(indexes.map((index) => index.name).sort()).toEqual([
+          "session_v2_parent_idx",
+          "session_v2_project_idx",
+          "session_v2_time_suspended_idx",
+          "session_v2_workspace_idx",
+        ])
+        expect(indexes.filter((index) => /time_updated|doorbell|cost|tokens_/.test(index.sql))).toEqual([])
+      }),
+    )
+  })
+
   test("rejects a non-empty database without a session table", async () => {
     await expect(
       run(

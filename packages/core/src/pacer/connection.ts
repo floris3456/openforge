@@ -1417,6 +1417,8 @@ export const layer = Layer.effect(
       Effect.map((page) => page.data),
       Effect.orElseSucceed(() => []),
     )
+    /** This install's newest sessions were all checked for a compaction on this connection. */
+    let newestAsked = false
     const askAll = yield* trigger(
       "the chats CLIProxyPacer asks to compact",
       Effect.gen(function* () {
@@ -1430,10 +1432,12 @@ export const layer = Layer.effect(
         // A full list leaves out the oldest active chats, the ones nearest to cold: every chat CPP has is checked.
         if (listed.full) for (const chat of chats.values()) if (chat.on) asked.add(chat)
         // After a restart few chats are held: the newest sessions are checked too, those CPP lists, or all past a full
-        // list.
-        for (const info of yield* newest)
-          if ((listed.full && !chats.get(info.id)?.missing) || link.active.has(PacerSessionID.make(info.id)))
-            asked.add(touch(info.id))
+        // list, once a connection: those CPP has are held from then on.
+        if (!newestAsked)
+          for (const info of yield* newest)
+            if ((listed.full && !chats.get(info.id)?.missing) || link.active.has(PacerSessionID.make(info.id)))
+              asked.add(touch(info.id))
+        newestAsked ||= listed.full
         for (const chat of asked) {
           chat.compact = "check"
           chat.read = true
@@ -1552,6 +1556,7 @@ export const layer = Layer.effect(
         // The first time the catalog reads itself, on the endpoint's change; after a reconnect it is read again.
         if (!first) capabilities()
         attentionOff = false
+        newestAsked = false
         readAttention()
         // The change stream replays nothing: the chats with news are listed at each connect.
         newsListed = true

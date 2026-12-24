@@ -570,6 +570,8 @@ interface Harness {
   readonly published: Array<{ readonly type: string; readonly data: unknown }>
   /** Every `Session.get` since the harness started: the session store's reads. */
   readonly lookups: { count: number }
+  /** How many times the connection listed the sessions. */
+  readonly lists: { count: number }
   readonly connect: (key?: string) => Effect.Effect<void>
   /** The connection's state as compaction reads it (`PacerStatus`). */
   readonly shared: PacerStatus.Interface
@@ -597,6 +599,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
   const models = yield* SubscriptionRef.make<PacerModels.Catalog | undefined>(catalog(0))
   const refreshes: Harness["refreshes"] = { count: 0 }
   const lookups = { count: 0 }
+  const lists = { count: 0 }
   const execution = { active: new Set<SessionID>(), woken: [] as SessionID[] }
   const endpoints = Layer.succeed(
     PacerEndpoint.Service,
@@ -660,6 +663,11 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
       Effect.suspend(() => {
         lookups.count++
         return sessions.get(sessionID)
+      }),
+    list: (input) =>
+      Effect.suspend(() => {
+        lists.count++
+        return sessions.list(input)
       }),
   })
   // Over the store uncounted: its lookups are the notices', not the connection's.
@@ -767,6 +775,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     execution,
     published,
     lookups,
+    lists,
     connect: (key = "test-key") =>
       SubscriptionRef.set(endpoint, PacerEndpoint.resolve({ baseURL: `${cpp.origin}/v1`, apiKey: key }, undefined)),
     shared,
@@ -1736,6 +1745,8 @@ describe("PacerConnection notices", () => {
           yield* idle(h)
           yield* settle
         }
+        // The sessions were looked through for the short list and the first full one, not for the second.
+        expect(h.lists.count).toBe(2)
         // One CPP doesn't know is asked for once, and never compacted.
         expect(seen(h, viewPath(foreign))).toHaveLength(1)
         expect(h.execution.woken).not.toContain(foreign)

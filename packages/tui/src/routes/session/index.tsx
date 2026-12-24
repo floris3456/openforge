@@ -1146,11 +1146,15 @@ export function Session(props: {
   const findCurrent = () => findList()[findIndex()]
   // The match a reveal is waiting for, and where a part last rendered the current match.
   let findSeek: FindMatch | undefined
+  // openforge: the match last asked for. A new query can lose its match and get it back as the parts recount, all before
+  // the effect below runs again, which then sees no change.
+  let findRevealed: FindMatch | undefined
   let findSpot: { match: FindMatch; pattern: RegExp; row: () => number | undefined } | undefined
 
   // Every row mounts, so each part counts what it shows, even when no source has a match.
   const revealFind = (match: FindMatch | undefined) => {
     findSeek = match
+    findRevealed = match
     setFoundMessage(match?.messageID)
     // A summary that unfolds for its match has rows only after the next layout.
     if (findActivePattern()) ensureAllRows(() => match && afterLayout(() => locateFind(match)))
@@ -1200,8 +1204,8 @@ export function Session(props: {
   createEffect(
     on(
       findCurrent,
-      (match, previous) => {
-        if (!sameFindMatch(match, previous) && !sameFindMatch(match, findSeek)) revealFind(match)
+      (match) => {
+        if (!sameFindMatch(match, findRevealed)) revealFind(match)
       },
       { defer: true },
     ),
@@ -1209,6 +1213,7 @@ export function Session(props: {
   // The prompt refocuses itself once it is visible again.
   const closeFind = () => {
     findSeek = undefined
+    findRevealed = undefined
     const found = foundMessage()
     batch(() => {
       setFoundMessage(undefined)

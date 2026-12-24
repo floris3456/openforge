@@ -1027,6 +1027,8 @@ describe("SessionRestart background recovery", () => {
       )
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
 
+      // openforge: our tool runner says how the command ended; upstream's shell daemon, whose signals its test reads,
+      // isn't taken.
       expect(yield* Context.get(shells, Shell.Service).wait(command!.id)).toMatchObject({ signal: "SIGTERM" })
     }),
   )

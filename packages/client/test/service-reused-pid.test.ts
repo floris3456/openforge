@@ -24,7 +24,7 @@ const clients = [
 ]
 
 const strangers: Bun.Subprocess[] = []
-const servers: Bun.Server<undefined>[] = []
+const servers: { stop(now?: boolean): unknown }[] = []
 afterEach(async () => {
   for (const child of strangers.splice(0)) {
     child.kill("SIGKILL")
@@ -45,12 +45,21 @@ function stranger() {
 const untouched = { code: null, signal: null }
 const end = (child: Bun.Subprocess) => ({ code: child.exitCode, signal: child.signalCode })
 
-/** The address of a server that answers so; without an answer, one nothing listens at any more. */
-async function address(answer?: () => Response | Promise<Response>) {
-  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => answer?.() ?? new Response() })
-  if (answer) servers.push(server)
-  else await server.stop(true)
-  return server.url.toString()
+/** The address of a server that answers so; without an answer, one that hangs up on everybody. It keeps its port, which
+ *  another test's server could get otherwise, and answer on. */
+function address(answer?: () => Response | Promise<Response>) {
+  if (answer) {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: answer })
+    servers.push(server)
+    return server.url.toString()
+  }
+  const mute = Bun.listen({
+    port: 0,
+    hostname: "127.0.0.1",
+    socket: { open: (socket) => void socket.terminate(), data: () => {} },
+  })
+  servers.push(mute)
+  return `http://127.0.0.1:${mute.port}/`
 }
 
 const refusal = (pid: number, file: string) =>
@@ -79,7 +88,7 @@ describe.skipIf(!linux).each(clients)("a registration that names its process's s
     await using fixture = await serviceFixture()
     const other = stranger()
     // Its address even answers with the PID, as a service in another container does.
-    const url = await address(() => Response.json({ version: "test", pid: other.pid }))
+    const url = address(() => Response.json({ version: "test", pid: other.pid }))
     const started = wrote(await ServiceProcess.startOf(other.pid))
     const text = JSON.stringify({ id: "ended", version: "test", url, pid: other.pid, started })
     await writeFile(fixture.registration, text)
@@ -118,7 +127,7 @@ describe.skipIf(!linux)("what can be told of a service that gives no answer", ()
     const own = started((await ServiceProcess.startOf(process.pid))!)
     await writeFile(
       fixture.registration,
-      JSON.stringify({ id: "mute", version: "test", url: await address(), pid, started: own }),
+      JSON.stringify({ id: "mute", version: "test", url: address(), pid, started: own }),
     )
     return run(EffectService.look({ file: fixture.registration }).pipe(Effect.provide(NodeFileSystem.layer)))
   }
@@ -231,7 +240,7 @@ describe.each(clients)("a registration of openforge 0.0.163 or another system ($
   test.each(answers)("gets no signal to a younger process that has its PID: $at", async ({ answer }) => {
     await using fixture = await serviceFixture()
     const other = stranger()
-    const text = JSON.stringify({ id: "ended", version: "test", url: await address(answer), pid: other.pid })
+    const text = JSON.stringify({ id: "ended", version: "test", url: address(answer), pid: other.pid })
     await writeFile(fixture.registration, text)
     await fixture.date(-10)
 
@@ -279,7 +288,7 @@ describe.each(clients)("a registration of openforge 0.0.163 or another system ($
   ])("has ensure say at once that its PID is another's when $why", async ({ version, answer }) => {
     await using fixture = await serviceFixture()
     const other = stranger()
-    const registration = { id: "ended", version, url: await address(answer), pid: other.pid }
+    const registration = { id: "ended", version, url: address(answer), pid: other.pid }
     await writeFile(fixture.registration, JSON.stringify(registration))
     await fixture.date(-10)
 
@@ -311,7 +320,7 @@ describe.each(clients)("a registered PID ($name client)", ({ stop }) => {
 
   test.each([1, 0, -1, 1.5, "12", null])("of %p gets no signal", async (pid) => {
     await using fixture = await serviceFixture()
-    await writeFile(fixture.registration, JSON.stringify({ url: await address(), pid }))
+    await writeFile(fixture.registration, JSON.stringify({ url: address(), pid }))
     // None is let through: a signal to 0 or -1 would end this test run, or everything of its user's.
     const kill = spyOn(process, "kill").mockImplementation(() => true)
     try {

@@ -452,7 +452,9 @@ describe("a persistent command across a stop", () => {
 
       expect(chat.command.runs()).toBe(1)
       const text = yield* transcript(second.sessions, chat.session.id)
-      expect(text.split(`<background-result kind="shell" id="${info.id}"`).length - 1).toBe(1)
+      // The transcript is JSON, its quotes escaped.
+      const told = JSON.stringify(`<background-result kind="shell" id="${info.id}"`).slice(1, -1)
+      expect(text.split(told).length - 1).toBe(1)
       expect(text).toContain("it ended")
     }),
   )

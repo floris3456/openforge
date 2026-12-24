@@ -1,5 +1,5 @@
 import type { PacerReviewRefs } from "@opencode/client"
-import type { Renderable } from "@opentui/core"
+import { TextBuffer, TextBufferView, type Renderable, type TextRenderable } from "@opentui/core"
 import { stringWidth } from "../util/string-width"
 import type { Mention } from "./ids"
 
@@ -71,6 +71,37 @@ export function namesOf(
   written.set(shown, { source, id: mention.id })
   if (written.size > KEPT) written.delete(written.keys().next().value!)
   return shown
+}
+
+/** A review's names that take the place of what was written: whole, and as `namesOf` cuts them. */
+export type LateNames = { readonly whole: string; readonly cut: string }
+
+/**
+ * What a text shows, of its `parts` in order: names that come late stand whole wherever `node`, which shows the text as
+ * it was, keeps its lines with them, and cut elsewhere. Without a node, which can't be measured then, all are cut.
+ */
+export function fitNames(node: TextRenderable | undefined, parts: readonly (string | LateNames)[]): string[] {
+  const late = [...new Set(parts.flatMap((part) => (typeof part === "string" ? [] : [part.whole])))]
+  const shown = (whole: readonly string[]) =>
+    parts.map((part) => (typeof part === "string" ? part : whole.includes(part.whole) ? part.whole : part.cut))
+  if (late.length === 0) return shown([])
+  if (!node || node.isDestroyed) return shown([])
+  // Not laid out yet: nobody has seen it as written.
+  if (node.width <= 0 || node.height <= 0) return shown(late)
+  const buffer = TextBuffer.create(node.ctx.widthMethod, node.ctx.nativeScene)
+  const view = TextBufferView.create(buffer)
+  view.setWrapMode(node.wrapMode)
+  view.setWrapWidth(node.width)
+  const fits = (whole: readonly string[]) => {
+    buffer.setText(shown(whole).join(""))
+    return view.getVirtualLineCount() <= node.height
+  }
+  const whole = fits(late)
+    ? late
+    : late.reduce<readonly string[]>((kept, names) => (fits([...kept, names]) ? [...kept, names] : kept), [])
+  view.destroy()
+  buffer.destroy()
+  return shown(whole)
 }
 
 /**

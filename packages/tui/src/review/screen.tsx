@@ -347,6 +347,7 @@ export function DialogReview(props: {
       cell: terminal.cell(),
       words: (one, pane) => untrack(() => wordsFor(one, pane, from?.notes)),
       single: large(),
+      empty: empty(),
     })
   })
   /** The first item in view of the row of small pictures: it moves with the item on show, not with items that come. */
@@ -1457,6 +1458,10 @@ export function DialogReview(props: {
       ? [{ keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) }]
       : []
 
+  /** ← and →, where there are items. */
+  const itemKeys = (): Key[] =>
+    items().length > 0 ? [{ keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) }] : []
+
   // The line of keys: what each key does now, those of the drawing while one is drawn.
   const keys = (): Key[] => {
     const current = draft()
@@ -1518,7 +1523,7 @@ export function DialogReview(props: {
       : []
     if (over())
       return [
-        { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
+        ...itemKeys(),
         ...reviewKeys(),
         ...whole,
         ...(moved() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
@@ -1527,12 +1532,12 @@ export function DialogReview(props: {
           : []),
         ...(picture || shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
         ...(scrolling ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
-        { keys: ["T"], words: texts() ? "hide texts" : "show texts", run: showTexts },
+        ...(empty() ? [] : [{ keys: ["T"], words: texts() ? "hide texts" : "show texts", run: showTexts }]),
         esc,
       ]
     return [
       ...(endable() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
-      { keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) },
+      ...itemKeys(),
       ...reviewKeys(),
       ...whole,
       ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0

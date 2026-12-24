@@ -1,11 +1,17 @@
-import { TextAttributes, TextRenderable, type MarkdownInlineHook, type MarkdownRenderable } from "@opentui/core"
+import {
+  TextAttributes,
+  TextRenderable,
+  type MarkdownInlineHook,
+  type MarkdownInlineSpan,
+  type MarkdownRenderable,
+} from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { createEffect, createMemo, on, untrack } from "solid-js"
 import { useRoute } from "../context/route"
 import { useDialog } from "../ui/dialog"
 import { plainClick } from "../ui/link"
 import { mentions, type Mention } from "./ids"
-import { holdHeight, namesOf } from "./names"
+import { fitNames, holdHeight, namesOf, type LateNames } from "./names"
 import { openReview } from "./open"
 import { useReview, type Review } from "./store"
 
@@ -118,24 +124,26 @@ export function useTaskLinks() {
       const sessionID = chat()
       if (!sessionID || !review.on()) return spans
       const style = context.syntaxStyle.mergeStyles("markup.link.url")
-      return spans.flatMap((span) => {
+      const output = spans.flatMap((span): Drawing[] => {
         if (span.link || span.target) return [span]
         const text = span.code ? span.text.replace(/^`+\s?|\s?`+$/g, "") : span.text
         const all = mentions(text)
         // A code span links only when it is exactly one, so a command around a task stays copyable.
         const whole = all.length === 1 && all[0]!.end - all[0]!.start === text.length
         if (all.length === 0 || (span.code && !whole)) return [span]
-        const link = (mention: Mention, source: string, plain: string) => {
+        const link = (mention: Mention, source: string, plain: string): Drawing => {
           const task = found(review, sessionID, mention)
           drawn.set(keyOf(mention), { mention, linked: !!task })
           if (!task) {
             if (mention.named && !renderable.streaming) names.raw(source)
             return { ...span, text: plain }
           }
+          // Raw Markdown shows the source.
+          const shown = mention.named && context.conceal ? names.of(task, mention, source, context.source) : plain
           return {
             ...span,
-            // Raw Markdown shows the source.
-            text: mention.named && context.conceal ? names.of(task, mention, source) : plain,
+            text: plain,
+            ...(typeof shown === "string" ? { text: shown } : { late: { ...shown, source } }),
             fg: style.fg ?? span.fg,
             attributes: (span.attributes ?? 0) | TextAttributes.UNDERLINE,
             target: targetOf(mention),
@@ -149,6 +157,22 @@ export function useTaskLinks() {
           if (!mention) return part ? [{ ...span, text: part }] : []
           return [link(mention, part, part)]
         })
+      })
+      if (!output.some((span) => span.late)) return output
+      // The block that shows this text still has it as it was before these names; a table's cell is no text of its own.
+      const before = output.map((span) => span.text).join("")
+      const block = context.tableCell
+        ? undefined
+        : renderable.blocks.find(
+            ({ renderable: node }) => node instanceof TextRenderable && node.plainText === before,
+          )?.renderable
+      const shown = fitNames(
+        block as TextRenderable | undefined,
+        output.map((span) => span.late ?? span.text),
+      )
+      return output.map(({ late, ...span }, index) => {
+        if (late) names.keep(late.source, shown[index]!, context.source)
+        return { ...span, text: shown[index]! }
       })
     }
 
@@ -168,18 +192,28 @@ export function useTaskLinks() {
 /** A mention as last drawn: whether it was a link, so that one that became one draws again. */
 type Drawn = { readonly mention: Mention; readonly linked: boolean }
 
-/** The names one text shows, each kept as first shown; one that stood there as written takes no more room than that. */
+/** A span as it is drawn; `late`: its text stands there as written, and these names of it take its place now. */
+type Drawing = MarkdownInlineSpan & { readonly late?: LateNames & { readonly source: string } }
+
+/**
+ * The names one text shows, each kept as first shown. For one that stood there as written `of` gives the whole names and
+ * the cut ones; the caller, who knows the room there is, says with `keep` which it shows. `block` is the part of the
+ * text it stands in: another one may have less room.
+ */
 function shownNames() {
   const kept = new Map<string, string>()
   const raw = new Set<string>()
+  const placed = (source: string, block: string) => `${source}\n${block}`
   return {
     raw: (source: string) => void raw.add(source),
-    of(task: Parameters<typeof namesOf>[0], mention: Mention, source: string) {
-      const held = kept.get(source)
+    keep: (source: string, names: string, block = "") => void kept.set(placed(source, block), names),
+    of(task: Parameters<typeof namesOf>[0], mention: Mention, source: string, block = ""): string | LateNames {
+      const held = kept.get(source) ?? kept.get(placed(source, block))
       if (held !== undefined) return held
-      const names = namesOf(task, mention, source, raw.has(source))
-      kept.set(source, names)
-      return names
+      const whole = namesOf(task, mention, source)
+      if (raw.has(source)) return { whole, cut: namesOf(task, mention, source, true) }
+      kept.set(source, whole)
+      return whole
     },
   }
 }
@@ -195,9 +229,9 @@ export interface TextLink {
 /**
  * The reviews a person's own message names, which is drawn as plain text: task ids, references, and the lines the
  * dashboard's copy key gives. Those lines name everything themselves, so they are drawn as one line from the start and
- * stand as pasted only when they lead nowhere.
+ * stand as pasted only when they lead nowhere. `node` is the text that shows the message, once it is there.
  */
-export function useTextLinks(text: () => string) {
+export function useTextLinks(text: () => string, node: () => TextRenderable | undefined) {
   const review = useReview()
   const { chat, open } = useOpen()
   const all = createMemo(() => (review?.on() ? mentions(text(), { pasted: true }) : []))
@@ -207,7 +241,7 @@ export function useTextLinks(text: () => string) {
     const sessionID = chat()
     if (!review || !sessionID || all().length === 0) return []
     review.version()
-    return all().flatMap((mention): TextLink[] => {
+    const named = all().flatMap((mention): (Omit<TextLink, "shown"> & { readonly shown: string | LateNames })[] => {
       const { start, end } = mention
       const source = text().slice(start, end)
       const task = untrack(() => found(review, sessionID, mention))
@@ -224,6 +258,16 @@ export function useTextLinks(text: () => string) {
       if (task === undefined && lines) return [{ start, end, shown: names.of(lines, mention, source) }]
       if (mention.named) names.raw(source)
       return []
+    })
+    const cuts = [0, ...named.flatMap((link) => [link.start, link.end]), text().length]
+    const shown = fitNames(
+      node(),
+      cuts.slice(1).map((end, index) => (index % 2 ? named[(index - 1) / 2]!.shown : text().slice(cuts[index], end))),
+    )
+    return named.map((link, index) => {
+      const words = shown[index * 2 + 1]!
+      if (typeof link.shown !== "string") names.keep(text().slice(link.start, link.end), words)
+      return { ...link, shown: words }
     })
   })
   return { links, open }

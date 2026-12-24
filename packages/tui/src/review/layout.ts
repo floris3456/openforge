@@ -100,6 +100,8 @@ export type LayoutInput = {
   readonly cell?: Size
   /** The words over an item's pane. */
   readonly words?: (item: PacerReviewItem, pane: "result" | "compare") => Words | undefined
+  /** Nothing is handed in: there is no row and no count, and the comment box has the bar to itself. */
+  readonly empty?: boolean
   /** One pane over the whole width and every row (F). */
   readonly single?: boolean
   /** How large a share of the pictures the panel suits; `SUITS` unless told. */
@@ -152,6 +154,12 @@ export function reviewLayout(width: number, height: number, input: LayoutInput =
   const suited = needs[Math.max(0, Math.ceil(needs.length * (input.suits ?? SUITS)) - 1)]
   const panel = suited === undefined || input.single ? most : Math.min(most, Math.max(least, suited + 2))
   const spare = panel < most
+  const bar = barIn(
+    { width: columns, height: BAR + (spare ? gap + most - panel : 0) },
+    width >= 160 ? 52 : beside ? 40 : 28,
+    items,
+    cell,
+  )
   return {
     small,
     width: columns,
@@ -161,12 +169,9 @@ export function reviewLayout(width: number, height: number, input: LayoutInput =
     inner: { width: inner, height: panel - 2 },
     words,
     gap: spare ? 0 : gap,
-    bar: barIn(
-      { width: columns, height: BAR + (spare ? gap + most - panel : 0) },
-      width >= 160 ? 52 : beside ? 40 : 28,
-      items,
-      cell,
-    ),
+    bar: input.empty
+      ? { ...bar, line: columns, comment: { left: 0, top: 1, width: columns, height: bar.rows - 2, indent: 0 } }
+      : bar,
     ...(said ? { notice: said } : {}),
   }
 }

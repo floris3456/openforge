@@ -326,7 +326,10 @@ export function FindText(props: { part: FindPart; fg: TextRenderable["fg"] }) {
     const match = ctx.find.current()
     return match?.messageID === props.part.messageID && match.partID === props.part.partID ? match.occurrence : -1
   })
-  const reviews = useTextLinks(() => props.part.text)
+  const reviews = useTextLinks(
+    () => props.part.text,
+    () => node,
+  )
   const ranges = createMemo(() => findRanges(props.part.text, ctx.find.pattern()))
   const links = createMemo(() => urlRanges(props.part.text))
   // Pieces of the text in order, each with what is shown for it. A review with a match in it is shown as written, so

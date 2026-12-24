@@ -412,7 +412,7 @@ it.effect("leaves a field the tool doesn't have in a program's call for the refu
     ] as const) {
       const nested = yield* said(call)
       expect(nested).toContain(`- ${at}: Unknown field`)
-      expect(nested).toContain("Call it as tools.example.crop(")
+      expect(nested).toContain("Expected input: { count: number;")
     }
     expect(executed).toEqual([])
 

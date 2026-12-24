@@ -2567,7 +2567,8 @@ describe("ShellTool", () => {
     }),
   )
 
-  it.live("caps a foreground shell timeout at 10 minutes", () =>
+  // Upstream caps it at 10 minutes; here a message moves a command that runs long, and agents wait long on purpose.
+  it.live("takes a foreground shell timeout past 10 minutes as it is", () =>
     withTempDir((tmp) => {
       reset()
       return withSession(tmp.path, (registry) =>
@@ -2578,7 +2579,7 @@ describe("ShellTool", () => {
             Effect.sync(() => void timeouts.push(event.timeout)),
           )
           yield* executeTool(registry, call({ command: "echo ok", timeout: 3_600_000 }))
-          expect(timeouts).toEqual([600_000])
+          expect(timeouts).toEqual([3_600_000])
         }),
       )
     }),

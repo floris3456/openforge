@@ -136,7 +136,7 @@ describe("InstructionBuiltIns on a machine", () => {
       const context = yield* InstructionBuiltIns.Service
       const text = (yield* readInitial(yield* context.load())).text
       expect(text).toContain(
-        "  Prefer /root/.local/share/openforge-worker/tmp over generic system temporary directories such as /tmp (create it when it is missing); it is on box, where your shell and file tools both reach it.",
+        "Prefer /root/.local/share/openforge-worker/tmp over generic system temporary directories such as /tmp (create it when it is missing); it is on box, where your shell and file tools both reach it.",
       )
       expect(text).not.toContain(`Prefer ${temporary} `)
     }),

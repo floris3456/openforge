@@ -127,7 +127,7 @@ describe("a program's call with a field its tool doesn't have", () => {
       )
       const nested = yield* said("image.show({ id: 1, zoom: { x: 0, y: 0, width: 9, height: 9, scale: 2 } })")
       expect(nested).toContain("- zoom.scale: Unknown field")
-      expect(nested).toContain("Call it as tools.image.show(")
+      expect(nested).toContain("Expected input: { id?: number; zoom?: {")
       expect(yield* said("machine.list({})")).toBe('{"machines":[]}')
     }),
   )

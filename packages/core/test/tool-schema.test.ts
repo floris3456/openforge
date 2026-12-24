@@ -467,8 +467,11 @@ test("Code Mode input errors name the expected input", async () => {
   expect((await failure(true)).message).toContain("\n\nExpected input: { command: string; workdir?: string }\n\n")
   // A direct call's tool definition already shows the model the schema.
   expect((await failure(false)).message).not.toContain("Expected input:")
-  // Unknown keys are still ignored, as in plain JavaScript.
-  expect(await Effect.runPromise(decode(tool, { command: "ls", timeout: 5 }, true))).toEqual({ command: "ls" })
+  // A program's unknown field is refused, so that the call never does something else than it says.
+  expect((await Effect.runPromise(Effect.flip(decode(tool, { command: "ls", timeout: 5 }, true)))).message).toBe(
+    "closed did not run: it has no field `timeout`. Its fields are `command` and `workdir`.",
+  )
+  expect(await Effect.runPromise(decode(tool, { command: "ls", timeout: 5 }, false))).toEqual({ command: "ls" })
 })
 
 test("raw JSON schemas resolve draft-07 definitions", async () => {

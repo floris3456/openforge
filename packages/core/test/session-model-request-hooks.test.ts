@@ -1,4 +1,5 @@
-import { describe, expect } from "bun:test"
+import path from "node:path"
+import { describe, expect, test } from "bun:test"
 import { AssistantMessage, Message, ReasoningPart, SystemPart, TextPart, ToolDefinition } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { Agent } from "@opencode/schema/agent"
@@ -424,6 +425,17 @@ describe("SessionModelRequest Code Mode parallel guidance", () => {
         }),
     ),
     execute: () => Effect.die("unused tool execution"),
+  })
+
+  test("every system prompt names openforge and holds our line on parallel calls", async () => {
+    const folder = path.join(import.meta.dir, "../src/plugin/system-prompt")
+    const files = await Array.fromAsync(new Bun.Glob("*.txt").scan({ cwd: folder }))
+    for (const file of files) {
+      const text = await Bun.file(path.join(folder, file)).text()
+      expect([file, text.includes("OpenCode")]).toEqual([file, false])
+      if (text.startsWith("You are an AI agent running in"))
+        expect([file, text.includes(SessionSystemPrompt.PARALLEL_TOOLS_LINE)]).toEqual([file, true])
+    }
   })
 
   it.effect("replaces only the parallel line when full_codemode is on and execute is offered", () =>

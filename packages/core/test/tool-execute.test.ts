@@ -23,7 +23,7 @@ import type { Info } from "@opencode/schema/tool"
 import { Cause, Context, Deferred, Effect, Fiber, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { codeModeServices } from "./fixture/codemode"
-import { location } from "./fixture/location"
+import { location, tempLocationLayer } from "./fixture/location"
 import { tmpdir, withTempDir } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
 import { permissionService } from "./lib/permission"
@@ -716,7 +716,10 @@ describe("execute output truncation", () => {
         yield* body(text, result.metadata)
       }).pipe(
         Effect.provide(
-          AppNodeBuilder.build(ToolOutput.node, [Global.node.replace(Global.layerWith({ data: tmp.path }))]),
+          AppNodeBuilder.build(ToolOutput.node, [
+            Global.node.replace(Global.layerWith({ data: tmp.path })),
+            Location.node.replace(tempLocationLayer),
+          ]),
         ),
       ),
     )

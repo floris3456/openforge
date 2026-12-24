@@ -64,6 +64,16 @@ const setup = Effect.gen(function* () {
   return { root, child, run }
 })
 
+const depth = (subagent_depth: number) =>
+  Effect.flatMap(Config.Test, (config) =>
+    config.setEntries([
+      new Document({
+        type: "document",
+        info: new Info({ experimental: new ConfigExperimental.Info({ subagent_depth }) }),
+      }),
+    ]),
+  )
+
 describe("cross-session tools", () => {
   it.effect("create delivers its prompt with the calling session as the origin", () =>
     Effect.gen(function* () {
@@ -107,6 +117,7 @@ describe("cross-session tools", () => {
   it.effect("prompt from a subagent reaches its parent and another top-level session", () =>
     Effect.gen(function* () {
       const { root, child, run } = yield* setup
+      yield* depth(2)
       const parent = yield* root()
       const other = yield* root()
       const subagent = yield* child(parent.id)
@@ -121,22 +132,17 @@ describe("cross-session tools", () => {
   it.effect("refuses a subagent caller at the subagent depth limit", () =>
     Effect.gen(function* () {
       const { root, child, run } = yield* setup
-      const config = yield* Config.Test
       const subagent = yield* child((yield* root()).id)
       const nested = yield* child(subagent.id)
       const create = (id: Session.ID) => run(id, `tools.opencode.session.create({})`)
+      // openforge: one level by default.
+      expect(yield* create(subagent.id)).toContain(
+        "Subagent depth limit reached (1), so this session can't reach other sessions.",
+      )
+      yield* depth(2)
       expect(JSON.parse(yield* create(subagent.id))).toMatchObject({ directory: ref.directory })
       expect(yield* create(nested.id)).toContain(
         "Subagent depth limit reached (2), so this session can't reach other sessions.",
-      )
-      yield* config.setEntries([
-        new Document({
-          type: "document",
-          info: new Info({ experimental: new ConfigExperimental.Info({ subagent_depth: 1 }) }),
-        }),
-      ])
-      expect(yield* create(subagent.id)).toContain(
-        "Subagent depth limit reached (1), so this session can't reach other sessions.",
       )
     }),
   )

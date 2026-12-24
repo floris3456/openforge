@@ -7,6 +7,8 @@ import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
+import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
+import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -61,7 +63,6 @@ import { initRepo } from "../fixture/git"
 import { promptLocationNode } from "../fixture/prompt-location"
 import { it } from "../lib/effect"
 import { permissionLayer } from "../lib/permission"
-import { codeModeListings } from "../lib/tool"
 import { catalogOf, codeModeList, endpointAt, key, pacerToolsNode, poll, primeTools, startProxied } from "./fixture"
 import { languageModel } from "../../../ai/test/lib/model"
 
@@ -239,7 +240,8 @@ const layerAt = (
         isActive: coordinator.isActive,
         resume: coordinator.run,
         wake: coordinator.wake,
-        poke: coordinator.poke,
+        // The in-memory doorbell never hears the database ring, so a poke rings it.
+        poke: coordinator.wake,
         interrupt: (sessionID) => coordinator.interrupt(sessionID),
         awaitIdle: coordinator.awaitIdle,
       })
@@ -332,7 +334,7 @@ const firstRequest = (directory: string) =>
     return {
       git: location.vcs?.type === "git",
       request: requests[started],
-      task: catalog && codeModeListings(catalog).find((entry) => entry.path === "task")?.line,
+      catalog,
     }
   }).pipe(Effect.provide(layerAt(directory)), Effect.scoped)
 
@@ -426,13 +428,12 @@ const board = (project: string) =>
 const names = (request: LLMRequest | undefined) =>
   (request?.tools ?? []).map((tool) => tool.name).filter((name) => name !== "execute")
 const memoryNames = ["forget", "recall", "remember", "task"]
-/** The Code Mode catalog the request's system prompt holds, from its heading to its last line. */
-const catalogText = (request: LLMRequest | undefined) => {
-  const system = (request?.system ?? []).map((part) => part.text).join("\n\n")
-  return /# Code Mode\n[\s\S]*?## Code Mode tools \(call only inside `execute`\)\n\n(?:- [^\n]*(?:\n(?!\n)[^\n]*)*)/.exec(
-    system,
-  )?.[0]
-}
+const systemText = (request: LLMRequest | undefined) => (request?.system ?? []).map((part) => part.text).join("\n\n")
+/** The catalog as the system prompt holds it, without the top-level tools named in `without`. */
+const catalogText = (catalog: CodeModeCatalog.Inventory | undefined, without: ReadonlyArray<string> = []) =>
+  CodeModeInstructions.render(
+    CodeModeCatalog.build({ tools: (catalog?.tools ?? []).filter((entry) => !without.includes(entry.name)) }),
+  )
 
 describe("a chat in no project", () => {
   it.live("gets no memory tools where they are direct; its other tools are a git chat's, byte for byte", () =>
@@ -446,7 +447,8 @@ describe("a chat in no project", () => {
       expect(names(inGit.request).toSorted()).toEqual(["echo", ...memoryNames])
       expect(names(outsideGit.request)).toEqual(["echo"])
       expect(outsideGit.request?.tools).toEqual(inGit.request?.tools.filter((tool) => !memoryNames.includes(tool.name)))
-      expect(catalogText(outsideGit.request)).toBe(catalogText(inGit.request))
+      expect(systemText(inGit.request)).toContain(catalogText(inGit.catalog))
+      expect(systemText(outsideGit.request)).toContain(catalogText(inGit.catalog))
     }),
   )
 
@@ -462,12 +464,13 @@ describe("a chat in no project", () => {
       expect(names(inGit.request).toSorted()).toEqual(["echo", "forget", "recall", "remember"])
       expect(names(outsideGit.request)).toEqual(["echo"])
       expect(outsideGit.request?.tools).toEqual(inGit.request?.tools.filter((tool) => !memoryNames.includes(tool.name)))
-      const listed = catalogText(inGit.request)
-      expect(inGit.task).toBeDefined()
-      expect(listed).toContain(`\n- task (1 tool)\n${inGit.task}`)
+      const listed = catalogText(inGit.catalog)
+      expect(listed).toContain("- tools.task(")
       expect(listed).toContain("weather")
+      expect(systemText(inGit.request)).toContain(listed)
       // Its catalog is the git chat's without `task`'s lines.
-      expect(catalogText(outsideGit.request)).toBe(listed?.replace(`\n- task (1 tool)\n${inGit.task}`, ""))
+      expect(systemText(outsideGit.request)).toContain(catalogText(inGit.catalog, ["task"]))
+      expect(systemText(outsideGit.request)).not.toContain("tools.task(")
     }),
   )
 })

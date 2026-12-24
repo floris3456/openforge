@@ -1646,7 +1646,14 @@ describe("Code Mode scripts across a graceful restart", () => {
         yield* Effect.promise(() => writeFile(signal, ""))
         yield* Deferred.await(childResumed)
         expect(yield* shellCall).toMatchObject({
-          state: { status: "completed", content: [{ type: "text", text: expect.stringContaining("shell-done") }] },
+          state: {
+            status: "completed",
+            // openforge: the first part says that the shell is a Code Mode tool there.
+            content: [
+              { type: "text", text: expect.stringContaining("<tool-repair>") },
+              { type: "text", text: expect.stringContaining("shell-done") },
+            ],
+          },
         })
         yield* Deferred.succeed(childRelease, undefined)
         yield* waitFor(() => Effect.map(codeModeNotices(resumed, session.id), (notices) => notices.length > 0))

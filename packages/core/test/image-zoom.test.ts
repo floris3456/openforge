@@ -544,8 +544,8 @@ describe("the description per model", () => {
       expect(first.line).not.toContain("scaled down")
       expect(second.line).toBe(first.line)
       expect(second.tools.codeModeCatalog).toBe(first.tools.codeModeCatalog)
-      // The tool's first line, which the catalog shows, stays.
-      expect(first.line).toEndWith(
+      // The description's first sentence stays: it is all the catalog says of a tool it doesn't list with its signature.
+      expect(first.line).toContain(
         "// See this chat's images again, zoom into them, or list them; each result says the scale it is shown at.",
       )
       const switched = yield* listing(ImageTool.variant(deepseek))

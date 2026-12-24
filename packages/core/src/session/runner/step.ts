@@ -21,12 +21,14 @@ import { SessionSchema } from "../schema.js"
 import { legacyNames, toSessionError } from "../to-session-error.js"
 import { SessionThinkingRoute } from "../thinking-route.js"
 import { SessionUsage } from "../usage.js"
+import type { TokenUsage } from "@opencode/schema/token-usage"
 import { SessionRunnerModel } from "./model.js"
 import { createStreamEventPublisher } from "./publish-stream-event.js"
 import { SessionRunnerRetry } from "./retry.js"
 
 export type Outcome = Data.TaggedEnum<{
-  Completed: { readonly needsContinuation: boolean }
+  /** `tokens`: what the step used, when the provider told. */
+  Completed: { readonly needsContinuation: boolean; readonly tokens?: TokenUsage.Info }
   Retry: {
     readonly error: SessionError.Error
     readonly decision: SessionRunnerRetry.Decision
@@ -637,7 +639,10 @@ export const make = Effect.gen(function* () {
         const needsContinuation = !endsTurn && !input.lastStep && (record.needsContinuation || resume !== undefined)
         if (record.finish?.finish === "length") return Outcome.OutputLimit({ needsContinuation })
         if (!resume && record.finish?.finish === "stop" && !record.hasVisibleOutput) return Outcome.EmptyResponse()
-        return Outcome.Completed({ needsContinuation })
+        return Outcome.Completed({
+          needsContinuation,
+          ...(record.finish?.usage ? { tokens: SessionUsage.tokens(record.finish.usage) } : {}),
+        })
       }),
     )
   }, Effect.scoped)

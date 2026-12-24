@@ -731,6 +731,8 @@ const layer = Layer.effect(
             if (!outcome.needsContinuation)
               yield* compaction.precompute(
                 store.context(sessionID).pipe(Effect.map((messages) => ({ ...loaded, messages }))),
+                undefined,
+                { tokens: outcome.tokens, limit: loaded.model.limit },
               )
             return outcome.needsContinuation
           }),

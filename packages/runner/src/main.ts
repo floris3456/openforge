@@ -1,6 +1,7 @@
 export * as RunnerMain from "./main.js"
 
 import { OomRank } from "@opencode/util/oom-rank"
+import { RunnerGuard } from "./guard.js"
 import { RunnerLock } from "./lock.js"
 import { RunnerServer } from "./server.js"
 
@@ -10,7 +11,9 @@ import { RunnerServer } from "./server.js"
  */
 export async function main(options: RunnerServer.Options) {
   OomRank.takeBack()
-  const runner = await RunnerServer.serve(options).catch((cause: unknown) => {
+  const log = options.log ?? RunnerServer.log
+  const guarded = await RunnerGuard.install({ warn: log })
+  const runner = await RunnerServer.serve({ ...options, guarded, log }).catch((cause: unknown) => {
     if (cause instanceof RunnerServer.LockedError) return undefined
     throw cause
   })

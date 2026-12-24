@@ -96,6 +96,8 @@ export function start(
       Effect.gen(function* () {
         if (options?.joined) {
           yield* execution.awaitIdle(id)
+          // As below: with work of its own still running the child rests, and its job goes on.
+          yield* jobs.awaitHeld(id)
           if (options.notificationID && (yield* jobs.currentGeneration(id))?.running)
             yield* jobs.completeBackground(options.notificationID)
           return ""

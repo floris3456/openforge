@@ -1005,10 +1005,14 @@ export const layer = (options?: Options) =>
         // its execution claim. Keep it out of suspended/resume and rehydrate it as held below, but
         // only while subagent_join is enabled for the child so flag-off restarts keep old recovery.
         if (!suspendedClaims.has(recovery.childSessionID) && (yield* subagentJoinFor(child))) return "held" as const
-        // openforge: no turn of an unclaimed child was cut off. What waits for it starts one, as a wake does; with
-        // nothing waiting its row is a leftover, and running it would ask the model with nothing to answer.
-        if (!suspendedClaims.has(recovery.childSessionID)) {
-          if (yield* SessionDoorbell.peek(db, recovery.childSessionID)) return "wake" as const
+        // openforge: no turn of an unclaimed child was cut off. What waits for it starts one, as a wake does, also with
+        // its doorbell silent: an order is saved without a ring, and the stop may have come before the job claimed the
+        // child. With nothing it could take its row is a leftover, and running it would ask the model with nothing to
+        // answer. A reverted child goes on below, as one that was cut off.
+        if (!suspendedClaims.has(recovery.childSessionID) && !child.revert) {
+          const waiting = yield* SessionInbox.boundary(db, recovery.childSessionID, "input", true)
+          if (SessionInbox.drainable(waiting) || (yield* SessionDoorbell.peek(db, recovery.childSessionID)))
+            return "wake" as const
           yield* jobs.completeBackground(background.notificationID)
           return "none" as const
         }

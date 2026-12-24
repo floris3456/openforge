@@ -21,6 +21,7 @@ import { hostEnvironmentLayer } from "./fixture/environment"
 import { alive, eventually, machine } from "./fixture/runner"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
+import { ends, script, started, sweep } from "../../runner/test/fixture/process-session"
 
 const gated = (release: string, before: string, after: string) =>
   `printf %s ${before}; while [ ! -e ${release} ]; do sleep 0.02; done; printf %s ${after}`
@@ -366,6 +367,25 @@ describe("Shell through the tool runner", () => {
           expect(yield* shell.result(info).pipe(Effect.flip)).toBeInstanceOf(Shell.RunnerStoppedError)
         }).pipe(Effect.scoped, Effect.provide(host.service({ separate: true })))
       }),
+  )
+
+  it.live("a command whose runner is gone ends with what it started in a group of its own", () =>
+    Effect.gen(function* () {
+      const host = yield* machine
+      yield* Effect.gen(function* () {
+        const shell = yield* Shell.Service
+        const info = yield* shell.create({ shell: "/bin/sh", command: script(host.tmp), cwd: host.tmp, timeout: 0 })
+        const { inner, apart } = yield* Effect.promise(() => started(host.tmp))
+        yield* Effect.addFinalizer(() => Effect.sync(() => sweep(inner, apart)))
+        const waiting = yield* shell.wait(info.id).pipe(Effect.flip, Effect.forkScoped)
+        const runner = yield* RunnerClient.connect(RunnerPaths.directory(host.state, "test")).pipe(Effect.scoped)
+        expect(runner.pid).not.toBe(process.pid)
+        process.kill(runner.pid, "SIGKILL")
+        expect(yield* Fiber.join(waiting)).toBeInstanceOf(Shell.RunnerStoppedError)
+        expect(yield* Effect.promise(() => ends(inner))).toBe(true)
+        expect(alive(apart)).toBe(true)
+      }).pipe(Effect.scoped, Effect.provide(host.service({ separate: true })))
+    }),
   )
 
   // A runner whose start the test holds: it goes on once `gate` is done, and `launched` says that it began.

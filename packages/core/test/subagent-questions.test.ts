@@ -28,6 +28,7 @@ import { SessionStore } from "@opencode/core/session/store"
 import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { Tool } from "@opencode/core/tool"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
+import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -70,7 +71,7 @@ const questionTool = makeLocationNode({
       )
     }),
   ),
-  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node],
+  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node, MemoryQuestionCheck.node],
 })
 
 const it = testEffect(
@@ -97,6 +98,9 @@ const it = testEffect(
           ask: answer,
           askUntil: answer,
         }),
+      ),
+      MemoryQuestionCheck.node.replace(
+        Layer.mock(MemoryQuestionCheck.Service, { check: () => Effect.succeed(undefined) }),
       ),
       SessionOpenQuestions.node.replace(
         Layer.mock(SessionOpenQuestions.Service, { arrived: () => Effect.never, withdraw: () => Effect.void }),

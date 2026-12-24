@@ -41,6 +41,7 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { MemoryHeld } from "@opencode/core/memory/held"
 import { MemoryOrders } from "@opencode/core/memory/orders"
+import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { Snapshot } from "@opencode/core/snapshot"
@@ -218,6 +219,7 @@ const plugins = makeLocationNode({
     PluginHooks.node,
     SessionContinuity.node,
     SessionOpenQuestions.node,
+    MemoryQuestionCheck.node,
   ],
 })
 

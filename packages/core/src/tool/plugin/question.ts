@@ -6,6 +6,7 @@ import { Effect, Schema } from "effect"
 import { CodeModeTool } from "../../codemode/tool.js"
 import { Config } from "../../config.js"
 import { Form } from "../../form.js"
+import { MemoryQuestionCheck } from "../../memory/question-check.js"
 import { Permission } from "../../permission.js"
 import { SessionOpenQuestions } from "../../session/open-questions.js"
 import { Question } from "@opencode/schema/question"
@@ -57,6 +58,7 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const config = yield* Config.Service
     const open = yield* SessionOpenQuestions.Service
+    const checks = yield* MemoryQuestionCheck.Service
 
     // openforge: with `question.wait: background` (the default), the question stops holding the chat when one of its
     // subagents or background commands ends; it stays open, and its answer reaches the chat as a message. A new
@@ -104,12 +106,26 @@ export const Plugin = {
                 Effect.mapError((error) => new ToolFailure({ message: "Permission denied: question", error })),
                 Effect.andThen(CodeModeTool.Parent),
                 Effect.andThen((parent) =>
-                  ask(context, parent, [
-                    toField(input.questions[0], 0),
-                    ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
-                  ]).pipe(Effect.orDie),
+                  Effect.gen(function* () {
+                    // openforge: before `ask`, which withdraws the chat's open question: that one stays when this one
+                    // is given back.
+                    const text = yield* checks.check(context.sessionID, input.questions)
+                    // A script reads only a call's output, so there it comes as the call's error.
+                    if (text !== undefined && parent !== undefined) return yield* new ToolFailure({ message: text })
+                    if (text !== undefined) return { status: "returned" as const, text }
+                    return yield* ask(context, parent, [
+                      toField(input.questions[0], 0),
+                      ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
+                    ]).pipe(Effect.orDie)
+                  }),
                 ),
                 Effect.flatMap((state): Effect.Effect<Tool.Result<typeof Output>, ToolFailure> => {
+                  if (state.status === "returned")
+                    return Effect.succeed({
+                      output: { answers: [] },
+                      content: state.text,
+                      metadata: { returned: true },
+                    })
                   if (state.status === "open")
                     return Effect.succeed({
                       output: { answers: [] },

@@ -86,6 +86,7 @@ import { waitUntil } from "./lib/eventually"
 import { permissionLayer } from "./lib/permission"
 import { Expected } from "./lib/session-message"
 import { toolIdentity, executeTool, noToolCalls, registerToolPlugin, toolDefinitions } from "./lib/tool"
+import { alive, ends, script, started, sweep } from "../../runner/test/fixture/process-session"
 
 const sessionID = Session.ID.make("ses_shell_tool_test")
 const sessionModel = Model.Ref.make({ id: Model.ID.make("test"), providerID: Provider.ID.make("test") })
@@ -3866,6 +3867,31 @@ describe("ShellTool", () => {
               expect(signalGroup(pid, 0)).toBe(false)
               // The result says so.
               expect(settled.content?.[0]).toMatchObject({ text: expect.stringContaining(`kill ${pid}`) })
+            }),
+          )
+        }),
+      { timeout: 30_000 },
+    )
+
+    // Agents put `timeout` before nearly every long command, and it makes a process group of its own.
+    it.live(
+      "kill of the reported PID ends what `timeout` started in a background command",
+      () =>
+        withTempDir((tmp) => {
+          reset()
+          return withSession(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              const settled = yield* executeTool(
+                registry,
+                call({ command: script(tmp.path), background: true }, "call-kill-timeout"),
+              )
+              const pid = settled.metadata?.pid
+              if (typeof pid !== "number") throw new Error("the command has no number")
+              const { inner, apart } = yield* Effect.promise(() => started(tmp.path))
+              yield* Effect.addFinalizer(() => Effect.sync(() => sweep(inner, apart)))
+              process.kill(pid, "SIGTERM")
+              expect(yield* Effect.promise(() => ends(inner))).toBe(true)
+              expect(alive(apart)).toBe(true)
             }),
           )
         }),

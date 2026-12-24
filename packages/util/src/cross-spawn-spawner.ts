@@ -32,6 +32,7 @@ import * as NodeChildProcess from "node:child_process"
 import { PassThrough } from "node:stream"
 import launch from "cross-spawn"
 import { OomRank } from "./oom-rank.js"
+import { ProcessSession } from "./process-session.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 import { filesystem, path } from "./effect/app-node-platform.js"
 import { Teardown } from "./teardown.js"
@@ -43,7 +44,13 @@ export const RELEASE_FORCE_KILL_AFTER = "3 seconds"
 // crash) would orphan them, so a synchronous exit hook kills whatever is left.
 const groups = new Set<number>()
 let hooked = false
-const killGroups = () =>
+// openforge: a command, a child that says when it is to be killed (`forceKillAfter`), is ended with all it started, the
+// groups of their own in its session included (`ProcessSession`). Finding those takes some 10 ms, so what the service
+// starts for itself, such as a search, is ended by its group.
+const sessions = new WeakMap<NodeChildProcess.ChildProcess, ProcessSession.Held>()
+const running = new Set<ProcessSession.Held>()
+const killGroups = () => {
+  running.forEach((held) => ProcessSession.signal(held, "SIGKILL"))
   groups.forEach((pid) => {
     try {
       globalThis.process.kill(-pid, "SIGKILL")
@@ -51,6 +58,7 @@ const killGroups = () =>
       // Already gone.
     }
   })
+}
 
 const unwrap = (value: string | Redacted.Redacted<string>): string =>
   Redacted.isRedacted(value) ? Redacted.value(value) : value
@@ -413,6 +421,11 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
       })
       proc.on("exit", (...args) => {
         groups.delete(proc.pid!)
+        const held = sessions.get(proc)
+        if (held) {
+          ProcessSession.ended(held)
+          running.delete(held)
+        }
         exit = args
         Deferred.doneUnsafe(exited, Exit.succeed(args))
       })
@@ -428,6 +441,11 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
           if (!hooked) globalThis.process.once("exit", killGroups)
           hooked = true
           groups.add(proc.pid!)
+          if (command.options.forceKillAfter !== undefined) {
+            const held = ProcessSession.hold(proc.pid!)
+            sessions.set(proc, held)
+            running.add(held)
+          }
         }
         settle = Teardown.track(
           `child ${proc.pid} running: ${[command.command, ...command.args].join(" ").slice(0, 200)}`,
@@ -493,7 +511,9 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
 
     return Effect.try({
       try: () => {
-        globalThis.process.kill(-proc.pid!, signal)
+        const held = sessions.get(proc)
+        if (!held) return void globalThis.process.kill(-proc.pid!, signal)
+        if (!ProcessSession.signal(held, signal)) throw new Error("Nothing of the command is left")
       },
       catch: (err) => toPlatformError("kill", toError(err), command),
     })
@@ -526,11 +546,20 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
         Effect.asVoid,
       )
     const attempt = terminate(opts?.killSignal ?? "SIGTERM")
-    if (opts?.forceKillAfter === undefined) return attempt
-    return Effect.timeoutOrElse(attempt, {
-      duration: opts.forceKillAfter,
-      orElse: () => terminate("SIGKILL"),
+    const after = opts?.forceKillAfter
+    if (after === undefined) return attempt
+    // openforge: what outlives the child itself is killed as late as the child would have been.
+    const rest = Effect.sync(() => {
+      const held = sessions.get(proc)
+      if (held) ProcessSession.kill(held, Duration.toMillis(after))
     })
+    return Effect.timeoutOrElse(
+      Effect.tap(attempt, () => rest),
+      {
+        duration: after,
+        orElse: () => terminate("SIGKILL"),
+      },
+    )
   }
 
   const source = (handle: ChildProcessHandle, from: ChildProcess.PipeFromOption | undefined) => {
@@ -585,7 +614,16 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
                   if (code === 0) return
                   // openforge: a leader killed from outside takes its group with it, instead of leaving the rest of a
                   // pipeline running orphaned.
-                  if (Predicate.isNull(code)) return yield* Effect.ignore(killGroup(command, proc, signal ?? "SIGTERM"))
+                  if (Predicate.isNull(code)) {
+                    yield* Effect.ignore(killGroup(command, proc, signal ?? "SIGTERM"))
+                    const held = sessions.get(proc)
+                    if (held && signal === "SIGTERM")
+                      ProcessSession.kill(
+                        held,
+                        Duration.toMillis(command.options.forceKillAfter ?? RELEASE_FORCE_KILL_AFTER),
+                      )
+                    return
+                  }
                   if (command.options.forceKillAfter === undefined) {
                     return yield* Effect.ignore(killGroup(command, proc, command.options.killSignal ?? "SIGTERM"))
                   }

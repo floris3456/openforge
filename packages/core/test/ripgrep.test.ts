@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
+import { HttpClient, HttpClientResponse } from "effect/http"
 import path from "path"
 import { Context, Effect, Layer } from "effect"
+import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -311,6 +313,54 @@ describe("RipgrepBinary.pinned", () => {
       const ripgrep = Context.get(context, RipgrepBinary.Service)
       expect(yield* ripgrep.filepath).toBe(path.join(elsewhere, name))
       expect(yield* ripgrep.pinned!).toBe(path.join(bin, name))
+    }),
+  )
+})
+
+describe("RipgrepBinary.build", () => {
+  // Workspace task 3qzcrk2j99w5: a machine of another system is brought the search program built for it.
+  it.live("asks for another system's build once, checks it, and fails for a system there is none for", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const asked: string[] = []
+      const context = yield* Layer.buildWithMemoMap(
+        AppNodeBuilder.build(RipgrepBinary.node, [
+          Global.node.replace(
+            Global.layerWith({
+              data: tmp.path,
+              cache: tmp.path,
+              config: tmp.path,
+              state: tmp.path,
+              tmp: tmp.path,
+              bin: path.join(tmp.path, "bin"),
+              log: tmp.path,
+              repos: tmp.path,
+            }),
+          ),
+          httpClient.replace(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.sync(() => {
+                  asked.push(request.url.split("/").at(-1)!)
+                  return HttpClientResponse.fromWeb(request, new Response("not ripgrep"))
+                }),
+              ),
+            ),
+          ),
+        ]),
+        Layer.makeMemoMapUnsafe(),
+        yield* Effect.scope,
+      )
+      const ripgrep = Context.get(context, RipgrepBinary.Service)
+      const mac = ripgrep.build!({ os: "darwin", arch: "arm64" }).pipe(Effect.flip)
+      expect((yield* mac).message).toContain("failed SHA-256 verification")
+      yield* mac
+      expect(asked).toEqual(["ripgrep-15.1.0-aarch64-apple-darwin.tar.gz"])
+      expect((yield* ripgrep.build!({ os: "FreeBSD", arch: "x64" }).pipe(Effect.flip)).message).toContain(
+        "unsupported platform",
+      )
+      expect(asked).toHaveLength(1)
     }),
   )
 })

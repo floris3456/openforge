@@ -13,8 +13,7 @@ import { Machines } from "./machines.js"
 import { MachineServerAccess } from "./server-access.js"
 
 // An online and an offline machine are one entry, so a connection that drops and returns appends nothing; a call on an
-// offline machine says so. Only a machine that needs someone to act, one not yet joined or refused, is listed apart:
-// one reached by a command needs no join, so it is usable while its link reconnects.
+// offline machine says so. Only a machine whose worker was refused, which needs someone to act, is listed apart.
 const Entry = Schema.Struct({ name: Schema.String, availability: Schema.Literals(["usable", "needs-you"]) })
 type Entry = typeof Entry.Type
 
@@ -116,14 +115,16 @@ export const layer = Layer.effect(
     return Service.of({
       load: Effect.fn("MachineInstructions.load")(function* () {
         const entries = (yield* machines.list())
+          // openforge: a chat is told of the machines that have worked, whether or not they are up now. One that never
+          // answered since it was added is none it can use; who asks for the list sees it, with the reason.
+          .filter((machine) => {
+            const id = Environment.ID.make(machine.id)
+            return commands.get(id) === undefined ? machine.status.type !== "unpaired" : commands.answered(id)
+          })
           .map(
             (machine): Entry => ({
               name: machine.id,
-              availability:
-                machine.status.type === "incompatible" ||
-                (machine.status.type === "unpaired" && commands.get(Environment.ID.make(machine.id)) === undefined)
-                  ? "needs-you"
-                  : "usable",
+              availability: machine.status.type === "incompatible" ? "needs-you" : "usable",
             }),
           )
           .filter((entry) => entry.name !== own)

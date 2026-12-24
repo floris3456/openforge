@@ -8,6 +8,8 @@ import { SessionContinuity } from "@opencode/core/continuity"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { Automation } from "@opencode/core/automation"
+import { MachineCommand } from "@opencode/core/machine/command"
+import { Machines } from "@opencode/core/machine/machines"
 import { MediaKeeper } from "@opencode/core/media/keeper"
 import { SessionSearchBuild } from "@opencode/core/session/search-build"
 import { InstallationEvent } from "@opencode/schema/installation-event"
@@ -164,6 +166,20 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       continuity.awaitOpen.pipe(Effect.andThen(Context.get(context, AutoUpdate.Service).run)),
       applicationScope,
     )
+    // openforge: machines not known to have answered are tried, as a chat is told of one only once it has. A service that
+    // stays does it; one that runs for a command would leave its tries half done.
+    if (lifecycle) {
+      const enabled = yield* machinesEnabled.pipe(Effect.provide(context))
+      yield* Effect.forkIn(
+        continuity.awaitOpen.pipe(
+          Effect.andThen(Context.get(context, Machines.Service).list()),
+          // The list first: reading the flag loads the configuration's folder, which an idle service has not done.
+          Effect.flatMap((list) => (list.length === 0 ? Effect.succeed(false) : enabled)),
+          Effect.flatMap((on) => (on ? Context.get(context, MachineCommand.Service).meet : Effect.void)),
+        ),
+        applicationScope,
+      )
+    }
     const boundAddress = bound.server.address()
     if (boundAddress && typeof boundAddress !== "string") {
       const gateway = Context.get(context, BrowserTunnelGateway.Service)

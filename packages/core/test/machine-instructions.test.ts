@@ -64,6 +64,7 @@ const layer = (
   machine?: string,
   skipped?: () => MachineServerAccess.Skipped | undefined,
   entries?: (config: string) => Entry[],
+  answered: (name: string) => boolean = () => true,
 ) =>
   AppNodeBuilder.build(MachineInstructions.node, [
     flag(overrides, skipped, entries),
@@ -74,6 +75,7 @@ const layer = (
         service: "test",
         get: (id) => (commanded.includes(id) ? ["ssh", id] : undefined),
         state: () => undefined,
+        answered,
         send: () => false,
         socket: () => {
           throw new Error("no machine socket in this test")
@@ -177,20 +179,16 @@ describe("MachineInstructions", () => {
       const machines = yield* Machines.Service
       const pro = yield* machines.add("pro")
       const id = yield* machines.add("gpu")
+      // openforge: neither has joined, so neither has ever answered, and a chat isn't told of them.
       const waiting = yield* load.pipe(Effect.flatMap(readInitial))
-      expect(waiting.text).toBe(
-        "These machines can't be used until someone acts on that machine or this server: gpu, pro.",
-      )
+      expect(waiting.text).toBe("")
       const invite = yield* machines.invite(id, { reach: [{ type: "url", url: "https://home.example" }] })
       yield* machines.join({ secret: Option.getOrThrow(Join.decode(invite)).secret, key: randomBytes(32) })
-      // The first usable machine restates the list, so the session learns how to name one in a path.
-      const initialized = yield* readUpdate(yield* load, waiting)
+      const initialized = yield* load.pipe(Effect.flatMap(readInitial))
       expect(initialized.text).toBe(
         [
-          "The available machines have changed. This list supersedes the previous available machines list.",
           "Other machines are available: gpu.",
           "Name one in a path, as in gpu:/work/file, for the read, write, edit and patch tools, and as the shell tool's workdir to run a command there.",
-          "These machines can't be used until someone acts on that machine or this server: pro.",
         ].join("\n"),
       )
       const unchanged = { values: initialized.values, text: "", changed: false }
@@ -218,6 +216,40 @@ describe("MachineInstructions", () => {
       ),
     ),
   )
+
+  // A Mac stood in every chat's list for weeks and had never worked (workspace task 3qzcrk2j99w5).
+  it.effect("names a machine from its first answer on: not before, and still while it is down", () => {
+    let list = [machine("box"), machine("mac")]
+    const worked = new Set(["box"])
+    return Effect.gen(function* () {
+      const initialized = yield* load.pipe(Effect.flatMap(readInitial))
+      expect(initialized.values).toEqual({ "core/machines/v2": [usable("box")] })
+
+      worked.add("mac")
+      const told = yield* readUpdate(yield* load, initialized)
+      expect(told.text).toBe("New machines are available in addition to those previously listed:\nmac")
+      list = [
+        Machines.Info.make({ id: Environment.ID.make("box"), status: { type: "online", os: "linux", arch: "x64" } }),
+        Machines.Info.make({ id: Environment.ID.make("mac"), status: { type: "unpaired" } }),
+      ]
+      expect((yield* readUpdate(yield* load, told)).changed).toBe(false)
+      // A chat begun while it is down starts as one begun while it is up.
+      expect((yield* load.pipe(Effect.flatMap(readInitial))).values).toEqual(told.values)
+    }).pipe(
+      Effect.provide(
+        layer(
+          "machines",
+          () => list,
+          ["box", "mac"],
+          undefined,
+          undefined,
+          undefined,
+          (name) => worked.has(name),
+        ),
+      ),
+    )
+  })
+
   // A chat on a machine works there as if openforge ran there (spec remote-machines, section 3).
   it.effect("leaves out the machine a chat is on, which is not another machine to it", () =>
     Effect.gen(function* () {

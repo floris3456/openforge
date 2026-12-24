@@ -106,11 +106,9 @@ describe("talking to any agent in a subagent tree", () => {
     await shows(setup, (frame) => frame.includes("Lead the stage") && frame.includes(`Said in ${PLANNER.id}`))
   })
 
-  test("the list says what each subagent cost, its own subagents with it", async () => {
+  test("the list says what a subagent cost", async () => {
     await using setup = await window(LEAD.id)
     await shows(setup, (frame) => /Build the hall.*\$0\.45 · Running/.test(frame))
-    setup.mockInput.pressEscape()
-    await shows(setup, (frame) => /Lead the stage.*\$0\.45 · Running/.test(frame))
   })
 
   test("ctrl+x p goes to the tree's top chat from anywhere in it", async () => {

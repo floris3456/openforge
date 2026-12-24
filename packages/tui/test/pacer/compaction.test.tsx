@@ -282,6 +282,8 @@ async function chat(messages: readonly unknown[], width = 120, height = 40) {
       if (url.pathname === "/api/model") return json({ location: { directory }, data: [listed] })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
       if (url.pathname === `/api/session/${child.id}`) return json({ data: child })
+      if (url.pathname === "/api/session" && url.searchParams.get("parentID") === session.id)
+        return json({ data: [child], cursor: {} })
       if (url.pathname === `/api/session/${session.id}/message`)
         return json({ data: messages.toReversed(), cursor: {} })
       if (

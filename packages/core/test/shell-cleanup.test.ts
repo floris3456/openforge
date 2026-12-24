@@ -3,6 +3,7 @@ import path from "path"
 import { Effect } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Shell } from "@opencode/core/shell"
+import { Identifier } from "@opencode/schema/identifier"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
@@ -24,6 +25,28 @@ const withStore = <A, E, R>(body: (fs: FSUtil.Interface, root: string) => Effect
   })
 
 describe("Shell cleanup", () => {
+  it.live("goes by the time in a command's id, so young files aren't looked at one by one", () =>
+    withStore((fs, root) =>
+      Effect.gen(function* () {
+        const day = 24 * 60 * 60 * 1_000
+        const file = (age: number) =>
+          path.join(root, Shell.DIRECTORY, "first", `sh_${Identifier.create(false, Date.now() - age)}.exit`)
+        const [old, young] = [file(8 * day), file(6 * day)]
+        yield* fs.ensureDir(path.dirname(old))
+        for (const name of [old, young]) {
+          yield* fs.writeFileString(name, "{}")
+          // Older than its id says, so only the id can keep it.
+          yield* fs.utimes(name, new Date(), new Date(Date.now() - 9 * day))
+        }
+
+        yield* Shell.cleanup()
+
+        expect(yield* fs.exists(old)).toBe(false)
+        expect(yield* fs.exists(young)).toBe(true)
+      }),
+    ),
+  )
+
   it.live("removes expired output files across projects", () =>
     withStore((fs, root) =>
       Effect.gen(function* () {

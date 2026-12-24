@@ -22,6 +22,9 @@ export const DIRECTORY = "shell"
 const STOPPED = "the tool runner stopped unexpectedly"
 // Recent exited commands stay observable in memory per Location, including their file-backed output.
 const EXITED_LIMIT = 25
+// Of the ones before those, the files stay for this many per Location: a call taken up after a restart may not have read
+// its result yet, and a chat may read the path it was given. `require` knows such a command again by its exit file.
+const FILES_LIMIT = 2_000
 // A runner is up within a tenth of a second; one that took this long is logged, as every command waits for it.
 const SLOW_START = 5_000
 // A live view never falls further behind than one page; it skips ahead instead.
@@ -101,7 +104,7 @@ export interface Interface {
     readonly sandboxNote?: string
     readonly control: Control
   }) => Effect.Effect<(ended: Ended) => Effect.Effect<void>>
-  /** Also commands of an earlier service: adopted from a runner, or from their exit file once it has gone. */
+  /** Also commands of an earlier service or forgotten since: adopted from a runner, or from their exit file. */
   readonly get: (id: Shell.ID) => Effect.Effect<Shell.Info, NotFoundError>
   readonly wait: (id: Shell.ID) => Effect.Effect<Shell.Info, NotFoundError | RunnerStoppedError>
   readonly output: (id: Shell.ID, input?: Shell.OutputInput) => Effect.Effect<Shell.Output, NotFoundError>
@@ -141,6 +144,8 @@ export type Options = {
    * inside this process, and its commands end with it.
    */
   readonly launch?: (directory: string) => Effect.Effect<RunnerClient.Launched | void, RunnerClient.RunnerError>
+  /** How many forgotten commands per Location keep their files; 2,000 when unset. */
+  readonly files?: number
 }
 
 /** Starts runners as `command <folder>`, detached from this process. */
@@ -194,6 +199,8 @@ const layer = (options: Options) =>
       const entries = new Map<Shell.ID, Entry>()
       const listed = new Map<Shell.ID, Listed>()
       const exited = new Map<string, Shell.ID[]>()
+      /** Output files of forgotten commands per Location, oldest first. */
+      const forgotten = new Map<string, Map<Shell.ID, string>>()
       const remotes = new Map<string, Remote>()
       let starting: Deferred.Deferred<Remote, RunnerClient.RunnerError> | undefined
       const adopted = yield* Deferred.make<void>()
@@ -259,7 +266,13 @@ const layer = (options: Options) =>
 
       const evict = Effect.fnUntraced(function* (entry: Entry) {
         yield* forget(entry)
-        yield* discard(entry.info.file)
+        const files = forgotten.get(entry.key) ?? new Map<Shell.ID, string>()
+        forgotten.set(entry.key, files.set(entry.info.id, entry.info.file))
+        for (const [id, file] of files) {
+          if (files.size <= (options.files ?? FILES_LIMIT)) break
+          files.delete(id)
+          yield* discard(file)
+        }
         yield* bus.publish(Shell.Event.Deleted, { id: entry.info.id }, { location: entry.location })
       })
 
@@ -315,6 +328,7 @@ const layer = (options: Options) =>
             removed: false,
           }
           entries.set(input.info.id, entry)
+          forgotten.get(entry.key)?.delete(input.info.id)
           if (input.exit) yield* finish(entry, input.exit, false)
           return entry
         })
@@ -507,11 +521,17 @@ const layer = (options: Options) =>
         Deferred.await(trying).pipe(Effect.andThen(Effect.sleep("5 seconds"))),
       ).pipe(Effect.andThen(Deferred.succeed(tried, undefined)), Effect.forkIn(scope, { startImmediately: true }))
 
-      // Finished commands of an earlier service, known only from their exit file.
+      // Finished commands of an earlier service, or forgotten since, known only from their exit file.
       const fromDisk = Effect.fnUntraced(function* (id: Shell.ID) {
-        const projects = yield* Effect.promise(() => readdir(shells).catch(() => [] as string[]))
-        for (const project of projects) {
-          const exit = yield* readExit(path.join(shells, project, `${id}.out`))
+        const known = [...forgotten.values()].flatMap((files) => files.get(id) ?? [])
+        const files =
+          known.length > 0
+            ? known
+            : (yield* Effect.promise(() => readdir(shells).catch(() => [] as string[]))).map((project) =>
+                path.join(shells, project, `${id}.out`),
+              )
+        for (const file of files) {
+          const exit = yield* readExit(file)
           if (!exit) continue
           const decoded = decodeMeta(exit.meta)
           if (decoded._tag === "None") return undefined

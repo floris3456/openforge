@@ -137,7 +137,7 @@ export const cleanup = Effect.fn("Shell.cleanup")(function* () {
       fs.readDirectoryEntries(path.join(directory, project.name)).pipe(
         Effect.map((entries) =>
           entries.flatMap((entry) =>
-            entry.type === "File" && /^sh_[0-9a-f]{12}.*\.(out|exit|tmp)$/.test(entry.name)
+            entry.type === "File" && /^sh_[0-9a-f]{12}.*\.(out|exit|tmp)$/.test(entry.name) && !recent(entry.name)
               ? [path.join(directory, project.name, entry.name)]
               : [],
           ),
@@ -158,6 +158,13 @@ export const cleanup = Effect.fn("Shell.cleanup")(function* () {
   )
   yield* FileRetention.cleanup(fs, [...files.flat(), ...notes], RETENTION)
 })
+
+/** Whether the time in a command's id is within the retention, so its files needn't be looked at one by one. */
+function recent(name: string) {
+  const wrap = 2 ** 36
+  const created = Number(BigInt(`0x${name.slice(3, 15)}`) >> 12n)
+  return (((Date.now() - created) % wrap) + wrap) % wrap < Duration.toMillis(RETENTION)
+}
 
 const cleanupLayer = Layer.effectDiscard(
   cleanup().pipe(Effect.repeat(Schedule.spaced(Duration.hours(1))), Effect.forkScoped),

@@ -907,7 +907,7 @@ describe("SessionRestart background recovery", () => {
       return started
     }).pipe(Effect.scoped, Effect.provide(host.service()))
 
-  // openforge: nothing is released (`retain` went): our tool runner forgets ended commands by their number.
+  // openforge: nothing is released: our tool runner holds no command back (`shell-retention`).
   it.live("stops a dead worker's Code Mode shells", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
@@ -941,6 +941,45 @@ describe("SessionRestart background recovery", () => {
         expect(yield* Context.get(shells, Shell.Service).wait(info.id)).toMatchObject({ signal: "SIGTERM" })
       expect(yield* store.listSuspended()).toEqual([])
       expect((yield* jobs.pendingBackground).map((item) => item.id)).toEqual([])
+    }),
+  )
+
+  // openforge: upstream's own test takes a dead worker here; ours stops what one left whatever the flag, as nobody waits.
+  it.live("keeps Code Mode shells with full_codemode off", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const store = yield* SessionStore.Service
+      const bus = yield* Bus.Service
+      const host = yield* machine
+      const sessionID = Session.ID.make("ses_codemode_flag_off")
+      yield* seedSessions(database, [sessionID], { time_suspended: Date.now() })
+      const execute = yield* seedToolCall(bus, sessionID, "call-execute", "execute")
+      yield* bus.publish(SessionEvent.Tool.Success, {
+        sessionID,
+        assistantMessageID: execute.assistantMessageID,
+        id: execute.callID,
+        content: [{ type: "text", text: "done" }],
+        executed: false,
+      })
+      const [command] = yield* leftRunning(host, { sessionID, callID: execute.callID })
+
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const shells = yield* Layer.buildWithScope(host.service(), scope)
+      const context = yield* buildExecution(
+        scope,
+        ({ sessionID }) => SessionInbox.promote(database.db, bus, sessionID, "steer").pipe(Effect.asVoid),
+        undefined,
+        undefined,
+        shells,
+        undefined,
+        { flagOverrides: "-full_codemode" },
+      )
+      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
+      yield* Context.get(context, SessionExecution.Service).awaitIdle(sessionID)
+
+      expect(yield* store.listSuspended()).toEqual([])
+      expect(yield* Context.get(shells, Shell.Service).get(command!.id)).toMatchObject({ status: "running" })
     }),
   )
 

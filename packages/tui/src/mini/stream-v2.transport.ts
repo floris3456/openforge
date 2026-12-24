@@ -1,3 +1,4 @@
+import * as SessionTurn from "@opencode/util/session-turn"
 import type {
   EventSubscribeOutput,
   FormInfo,
@@ -171,7 +172,7 @@ type State = {
   activeCompaction?: string
   sessionCost?: number
   fallbackCost?: number
-  lastUsage?: { tokens: number; percent?: number }
+  lastUsage?: { tokens: number; percent?: number; cacheHitPercent?: number }
 }
 
 export function formatUnknownError(error: unknown): string {
@@ -1430,6 +1431,9 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
           usage: {
             tokens: state.lastUsage?.tokens ?? 0,
             ...(state.lastUsage?.percent !== undefined ? { percent: state.lastUsage.percent } : {}),
+            ...(state.lastUsage?.cacheHitPercent !== undefined
+              ? { cacheHitPercent: state.lastUsage.cacheHitPercent }
+              : {}),
             ...(state.sessionCost !== undefined ? { cost: state.sessionCost } : {}),
           },
         })
@@ -1443,6 +1447,8 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
         event.data.tokens.reasoning +
         event.data.tokens.cache.read +
         event.data.tokens.cache.write
+      const cacheHitPercent =
+        event.data.tokens.cache.read > 0 ? SessionTurn.cacheHitPercent(event.data.tokens) : undefined
       const limit = state.stepModel ? input.contextLimit?.(state.stepModel) : undefined
       state.stepModel = undefined
       if (!showTools()) flushQuietText(event.data.assistantMessageID)
@@ -1451,6 +1457,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
           ? {
               tokens: total,
               percent: limit ? Math.round((total / limit) * 100) : undefined,
+              cacheHitPercent,
             }
           : undefined
       if (stepUsage) state.lastUsage = stepUsage
@@ -1465,6 +1472,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
             ? {
                 tokens: stepUsage?.tokens ?? 0,
                 ...(stepUsage?.percent !== undefined ? { percent: stepUsage.percent } : {}),
+                ...(stepUsage?.cacheHitPercent !== undefined ? { cacheHitPercent: stepUsage.cacheHitPercent } : {}),
                 ...(nextCost !== undefined && nextCost > 0 ? { cost: nextCost } : {}),
               }
             : undefined,

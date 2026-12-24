@@ -21,7 +21,7 @@ const session = (id: string, extra: Partial<SessionInfo> = {}): SessionInfo => (
 
 const PLANNER = session("ses_planner", { title: "Plan the scene", agent: "planner" })
 const LEAD = session("ses_lead", { title: "Lead the stage", parentID: PLANNER.id, agent: "lead" })
-const WORKER = session("ses_worker", { title: "Build the hall", parentID: LEAD.id, agent: "worker" })
+const WORKER = session("ses_worker", { title: "Build the hall", parentID: LEAD.id, agent: "worker", cost: 0.45 })
 const SESSIONS = [PLANNER, LEAD, WORKER]
 
 /** Each chat's one message, which shows which chat is on screen. */
@@ -104,6 +104,13 @@ describe("talking to any agent in a subagent tree", () => {
     setup.mockInput.pressBackspace()
     setup.mockInput.pressKey("a", { ctrl: true })
     await shows(setup, (frame) => frame.includes("Lead the stage") && frame.includes(`Said in ${PLANNER.id}`))
+  })
+
+  test("the list says what each subagent cost, its own subagents with it", async () => {
+    await using setup = await window(LEAD.id)
+    await shows(setup, (frame) => /Build the hall.*\$0\.45 · Running/.test(frame))
+    setup.mockInput.pressEscape()
+    await shows(setup, (frame) => /Lead the stage.*\$0\.45 · Running/.test(frame))
   })
 
   test("ctrl+x p goes to the tree's top chat from anywhere in it", async () => {

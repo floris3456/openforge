@@ -404,8 +404,7 @@ test("prompt footer counts running image and video jobs", async () => {
   }
 })
 
-// openforge: the owner wants neither the cache hit rate nor the subagents' share of the cost in the footer.
-test("prompt footer shows the whole cost, without cache hit % or a subagents' share", async () => {
+test("prompt footer shows warm cache hit % and subagent cost breakdown", async () => {
   const color = RGBA.fromInts(200, 200, 200)
   const subdued = RGBA.fromInts(100, 100, 100)
   const context = {
@@ -445,8 +444,9 @@ test("prompt footer shows the whole cost, without cache hit % or a subagents' sh
     await app.renderOnce()
     const frame = app.captureCharFrame()
     expect(frame).toContain("$1.45")
-    expect(frame).not.toContain("% cache")
-    expect(frame).not.toContain(" sub")
+    expect(frame).toContain("99.5% cache")
+    expect(frame).toContain("$0.45 sub")
+    expect(frame).not.toContain("+$0.45 sub")
   } finally {
     app.renderer.destroy()
   }

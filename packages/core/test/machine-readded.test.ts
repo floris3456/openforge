@@ -50,7 +50,13 @@ const setup = Effect.gen(function* () {
       yield* Effect.addFinalizer(() => TestMachine.stopDaemons(sockets))
       return {
         home,
-        command: ["env", `HOME=${home}`, `OPENFORGE_WORKER_DIR=${sockets}`, `PATH=${process.env.PATH}`, "SHELL=/bin/sh"],
+        command: [
+          "env",
+          `HOME=${home}`,
+          `OPENFORGE_WORKER_DIR=${sockets}`,
+          `PATH=${process.env.PATH}`,
+          "SHELL=/bin/sh",
+        ],
       }
     })
   const services = AppNodeBuilder.build(
@@ -65,7 +71,16 @@ const setup = Effect.gen(function* () {
     ]),
     [
       Global.node.replace(
-        Global.layerWith({ data, cache: data, config: data, state: data, tmp: data, bin: data, log: data, repos: data }),
+        Global.layerWith({
+          data,
+          cache: data,
+          config: data,
+          state: data,
+          tmp: data,
+          bin: data,
+          log: data,
+          repos: data,
+        }),
       ),
       Watcher.node.replace(Watcher.configured({ enabled: true })),
       offlineModels,
@@ -217,11 +232,18 @@ describe("a machine removed and added again under its name", () => {
             Effect.gen(function* () {
               const commands = yield* Shell.Service
               const info = yield* commands.create(
-                { command: `echo $$ > '${running}.part'; mv '${running}.part' '${running}'; exec sleep 300`, cwd: directory, environment },
+                {
+                  command: `echo $$ > '${running}.part'; mv '${running}.part' '${running}'; exec sleep 300`,
+                  cwd: directory,
+                  environment,
+                },
                 () => Effect.void,
               )
               const result = yield* commands.result(info).pipe(Effect.forkChild({ startImmediately: true }))
-              yield* until("the command", Effect.sync(() => existsSync(running)))
+              yield* until(
+                "the command",
+                Effect.sync(() => existsSync(running)),
+              )
               yield* remove
               const ended = yield* Fiber.join(result).pipe(Effect.timeout("20 seconds"))
               expect(ended.info.status).toBe("killed")
@@ -232,7 +254,10 @@ describe("a machine removed and added again under its name", () => {
           expect(alive(pid)).toBe(true)
           yield* add(first.command)
           yield* at(directory, shell("true"))
-          yield* until("the command's end", Effect.sync(() => !alive(pid)))
+          yield* until(
+            "the command's end",
+            Effect.sync(() => !alive(pid)),
+          )
         }).pipe(Effect.provide(services))
       }),
     120_000,

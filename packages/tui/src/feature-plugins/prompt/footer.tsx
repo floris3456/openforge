@@ -36,19 +36,25 @@ export function PromptFooter(props: {
   const subagents = createMemo(() => label(counts().subagents, "subagent"))
   const shells = createMemo(() => label(counts().shells, "shell"))
   const status = createMemo(() => {
-    if (!props.sessionID) return []
+    if (!props.sessionID) return { core: [] as string[], extras: [] as string[] }
     const session = props.context.data.session.get(props.sessionID)
-    if (!session) return []
+    if (!session) return { core: [] as string[], extras: [] as string[] }
     const usage = contextUsage(
       props.context.data.session.message.list(props.sessionID),
       props.context.data.location.model.list(session.location),
       session.revert?.messageID,
     )
-    const cost = props.context.data.session.cost(props.sessionID)
-    return [
+    const totalCost = props.context.data.session.cost(props.sessionID)
+    const subagentCost = session.parentID ? 0 : Math.max(0, totalCost - (session.cost ?? 0))
+    const core = [
       usage ? formatContextUsage(usage.tokens, usage.percent) : undefined,
-      cost > 0 ? money.format(cost) : undefined,
+      totalCost > 0 ? money.format(totalCost) : undefined,
     ].filter((item): item is string => Boolean(item))
+    const extras = [
+      usage?.cacheHitPercent !== undefined && !usage.coldStart ? `${usage.cacheHitPercent}% cache` : undefined,
+      subagentCost > 0 ? `${money.format(subagentCost)} sub` : undefined,
+    ].filter((item): item is string => Boolean(item))
+    return { core, extras }
   })
   const live = createMemo(() =>
     [scripts(), images(), videos(), subagents(), shells()].filter((item): item is string => Boolean(item)),
@@ -70,11 +76,13 @@ export function PromptFooter(props: {
   const layout = createMemo(() => {
     const hints = props.hints !== false
     const command = hints ? shortcut("command.palette.show") : undefined
-    if (status().length === 0 && !cache())
-      return { usage: false, cache: false, shortcuts: hints && dimensions().width >= 44 }
+    const items = status()
+    if (items.core.length === 0 && items.extras.length === 0 && !cache())
+      return { usage: [] as string[], cache: false, shortcuts: hints && dimensions().width >= 44 }
     return promptFooterLayout({
       width: Math.max(0, dimensions().width - 8),
-      usage: status(),
+      core: items.core,
+      extras: items.extras,
       cache: cache()?.text,
       shortcuts: command ? [`${command} commands`] : [],
     })
@@ -84,10 +92,12 @@ export function PromptFooter(props: {
     <Switch>
       <Match when={props.mode === "normal"}>
         <Switch>
-          <Match when={goal() || live().length > 0 || status().length > 0 || cache()}>
+          <Match
+            when={goal() || live().length > 0 || status().core.length > 0 || status().extras.length > 0 || cache()}
+          >
             <box
               flexDirection="row"
-              flexShrink={props.showDetails && (layout().usage || layout().cache) ? 0 : 1}
+              flexShrink={props.showDetails && (layout().usage.length > 0 || layout().cache) ? 0 : 1}
               minWidth={0}
             >
               <Show when={live().length > 0}>
@@ -116,10 +126,10 @@ export function PromptFooter(props: {
                 </Show>
                 <GoalStatus context={props.context} sessionID={props.sessionID ?? ""} goal={goal} />
               </Show>
-              <Show when={props.showDetails && layout().usage}>
+              <Show when={props.showDetails && layout().usage.length > 0}>
                 <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
                   <Show when={live().length > 0 || goal()}> · </Show>
-                  {status().join(" · ")}
+                  {layout().usage.join(" · ")}
                 </text>
               </Show>
               <Show when={props.showDetails && layout().cache && cache()}>
@@ -127,7 +137,7 @@ export function PromptFooter(props: {
                   <PacerCacheItem
                     sessionID={props.sessionID}
                     item={item()}
-                    separated={Boolean(live().length > 0 || goal() || (layout().usage && status().length > 0))}
+                    separated={Boolean(live().length > 0 || goal() || layout().usage.length > 0)}
                   />
                 )}
               </Show>
@@ -189,19 +199,30 @@ export default Plugin.define({
   },
 })
 
-function promptFooterLayout(input: { width: number; usage: string[]; cache?: string; shortcuts: string[] }) {
-  const usage = input.usage.join(" · ")
+function promptFooterLayout(input: {
+  width: number
+  core: string[]
+  extras: string[]
+  cache?: string
+  shortcuts: string[]
+}) {
   const shortcuts = input.shortcuts.join(" · ")
   const available = Math.max(0, input.width - Math.min(28, Math.floor(input.width / 2)))
-  // In a narrow window the shortcuts go first, then the usage; CLIProxyPacer's cache item goes last.
+  // In a narrow window the extras go first (the subagents' share, then the cache's), then the shortcuts, whose room the
+  // extras may take, then the usage; CLIProxyPacer's cache item goes last.
   const cache = input.cache ?? ""
   const fits = (...parts: string[]) => stringWidth(parts.filter(Boolean).join(" · ")) <= available
-  if (usage && shortcuts && fits(usage, cache, shortcuts)) {
-    return { usage: true, cache: Boolean(cache), shortcuts: true }
-  }
-  if (usage && fits(usage, cache)) return { usage: true, cache: Boolean(cache), shortcuts: false }
-  if (!usage && shortcuts && fits(cache, shortcuts)) return { usage: false, cache: Boolean(cache), shortcuts: true }
-  return { usage: false, cache: Boolean(cache) && fits(cache), shortcuts: false }
+  const candidates = Array.from({ length: input.extras.length + 1 }, (_, shed) => [
+    ...input.core,
+    ...input.extras.slice(0, input.extras.length - shed),
+  ]).filter((items) => items.length > 0)
+  const beside = shortcuts ? candidates.find((items) => fits(...items, cache, shortcuts)) : undefined
+  if (beside) return { usage: beside, cache: Boolean(cache), shortcuts: true }
+  const alone = candidates.find((items) => fits(...items, cache))
+  if (alone) return { usage: alone, cache: Boolean(cache), shortcuts: false }
+  if (candidates.length === 0 && shortcuts && fits(cache, shortcuts))
+    return { usage: [], cache: Boolean(cache), shortcuts: true }
+  return { usage: [], cache: Boolean(cache) && fits(cache), shortcuts: false }
 }
 
 function label(count: number, noun: string) {

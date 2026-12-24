@@ -37,18 +37,45 @@ describe("util.session", () => {
     })
     const pointed = [model({ context: 1_000_000, output: 64_000, compact: 500_000 })]
     const at = contextUsage([step(500_000)], pointed)
-    expect(at).toEqual({ tokens: 500_000, percent: 100 })
+    // Since 2.6.7 the usage also says what came from the cache, which isn't this test's subject.
+    expect(at).toMatchObject({ tokens: 500_000, percent: 100 })
     expect(formatContextUsage(500_000, at?.percent)).toBe("500.0K (100%)")
-    expect(contextUsage([step(250_000)], pointed)).toEqual({ tokens: 250_000, percent: 50 })
+    expect(contextUsage([step(250_000)], pointed)).toMatchObject({ tokens: 250_000, percent: 50 })
     // Without a point, as before: the model's context window.
-    expect(contextUsage([step(500_000)], [model({ context: 1_000_000, output: 64_000 })])).toEqual({
+    expect(contextUsage([step(500_000)], [model({ context: 1_000_000, output: 64_000 })])).toMatchObject({
       tokens: 500_000,
       percent: 50,
     })
-    expect(contextUsage([step(500_000)], [model({ context: 0, output: 0 })])).toEqual({
+    expect(contextUsage([step(500_000)], [model({ context: 0, output: 0 })])).toMatchObject({
       tokens: 500_000,
       percent: undefined,
     })
+  })
+})
+
+test("contextUsage says what share of the prompt came from the cache, and that a first one had none", () => {
+  const step = (cache: { read: number; write: number }): SessionMessageInfo => ({
+    id: "msg_step",
+    type: "assistant",
+    agent: "build",
+    model: { id: "claude-test", providerID: "cliproxypacer" },
+    content: [],
+    tokens: { input: 100, output: 50, reasoning: 0, cache },
+    time: { created: 0 },
+  })
+  expect(contextUsage([step({ read: 900, write: 0 })], [])).toEqual({
+    tokens: 1050,
+    percent: undefined,
+    promptTokens: 1000,
+    cacheRead: 900,
+    cacheHitPercent: 90,
+    coldStart: false,
+  })
+  expect(contextUsage([step({ read: 0, write: 900 })], [])).toMatchObject({ cacheHitPercent: 0, coldStart: true })
+  // A model without a cache has no share to show.
+  expect(contextUsage([step({ read: 0, write: 0 })], [])).toMatchObject({
+    cacheHitPercent: undefined,
+    coldStart: false,
   })
 })
 

@@ -297,6 +297,38 @@ describe("a narrow window", () => {
   })
 })
 
+describe("the cache's share of a prompt and the subagents' share of the cost", () => {
+  test.each([
+    [110, "1.2K · $1.68 · 95% cache · $0.45 sub · warm 23:41", true],
+    [96, "1.2K · $1.68 · 95% cache · warm 23:41", true],
+    [84, "1.2K · $1.68 · warm 23:41", true],
+    [75, "1.2K · $1.68 · 95% cache · warm 23:41", false],
+    [66, "1.2K · $1.68 · warm 23:41", false],
+  ])("at %i columns: %s, shortcuts %p", async (width, shown, shortcuts) => {
+    const fake = pacerFake()
+    fake.status = status("on")
+    fake.chats[CHAT] = chat()
+    const answer = { ...step("msg_1", { created: NOW - 60_000 }) } as Record<string, unknown>
+    answer.tokens = { input: 61, output: 0, reasoning: 0, cache: { read: 1159, write: 0 } }
+    await using setup = await renderPacer({
+      fake,
+      width,
+      height: 3,
+      sessions: {
+        [CHAT]: { providerID: "cliproxypacer", cost: 1.23, messages: [answer as unknown as SessionMessageInfo] },
+        [OTHER]: { providerID: "cliproxypacer", parentID: CHAT, cost: 0.45 },
+      },
+      content: () => <Toolbar sessionID={CHAT} />,
+    })
+    await until(() => setup.pacer.view(CHAT) !== undefined)
+    await setup.app.waitForFrame((frame) => frame.includes("warm 23:41"))
+    const text = line(setup)
+    expect(text).toContain(shown)
+    expect(text.includes(" sub")).toBe(shown.includes(" sub"))
+    expect(text.includes("ctrl+p commands")).toBe(shortcuts)
+  })
+})
+
 describe("the countdown changes only its digits", () => {
   test("over a minute boundary and over 10:00 → 9:59, on every frame drawn", async () => {
     await using setup = await toolbar({ view: chat({ coldAt: NOW + 10 * 60_000 + 2_000 }) })

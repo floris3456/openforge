@@ -27,6 +27,8 @@ interface SubagentEntry {
   jobs: string[]
 }
 
+const subagentTabMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
+
 // The list's height in rows.
 const ROWS = 5
 
@@ -309,9 +311,12 @@ export function SubagentsTab(props: { sessionID: string }) {
               const active = createMemo(() => index() === store.selected)
               const wait = useRetryWait(() => data.session.retry(entry.sessionID))
               const status = createMemo(() => {
-                if (entry.status !== "running") return ""
+                const cost = data.session.cost(entry.sessionID)
+                const parts = cost > 0 ? [subagentTabMoney.format(cost)] : []
                 // A child waiting on a retry says so, so it does not look like one that never started.
-                return wait() ?? (data.session.compactingSince(entry.sessionID) ? "Compacting" : "Running")
+                if (entry.status === "running")
+                  parts.push(wait() ?? (data.session.compactingSince(entry.sessionID) ? "Compacting" : "Running"))
+                return parts.join(" · ")
               })
               const background = () =>
                 active() ? theme.background.action.primary.focused : theme.background.action.primary.base

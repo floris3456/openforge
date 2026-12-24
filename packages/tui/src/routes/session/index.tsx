@@ -4071,6 +4071,11 @@ function WebTool(props: ToolProps & { web: NonNullable<ReturnType<typeof webTool
   )
 }
 
+const subagentMoney = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+})
+
 function Subagent(props: ToolProps) {
   const { navigate } = useRoute()
   const data = useData()
@@ -4087,6 +4092,11 @@ function Subagent(props: ToolProps) {
   const isRunning = createMemo(() => {
     const id = sessionID()
     return props.part.state.status === "running" || Boolean(id && data.session.status(id) === "running")
+  })
+  const costLabel = createMemo(() => {
+    const id = sessionID()
+    const cost = id ? data.session.cost(id) : 0
+    return cost > 0 ? subagentMoney.format(cost) : undefined
   })
   // A child waiting on a retry shows it, so it does not look like one that never started.
   const wait = useRetryWait(() => {
@@ -4148,6 +4158,7 @@ function Subagent(props: ToolProps) {
       {`${continuation() ? "Continue subagent" : `${Locale.titlecase(stringValue(props.input.agent) ?? stringValue(props.input.subagent_type) ?? "General")} Subagent`} — `}
       <span style={{ fg: descriptionColour() }}>{description() ?? "Subagent"}</span>
       {model() ? ` · ${model()}` : ""}
+      {costLabel() ? ` · ${costLabel()}` : ""}
     </InlineTool>
   )
 }

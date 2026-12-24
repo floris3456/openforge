@@ -712,6 +712,26 @@ describe("V2 mini transport", () => {
       type: "stream.patch",
       patch: { usage: { tokens: 0, percent: undefined, cost: 0.1234 } },
     })
+
+    events.push({
+      id: "evt_cached",
+      created: 4,
+      type: "session.step.ended",
+      durable: durable("ses_1", 4),
+      data: {
+        sessionID: "ses_1",
+        assistantMessageID: "msg_cached",
+        finish: "stop",
+        cost: 0,
+        tokens: { input: 100, output: 0, reasoning: 0, cache: { read: 900, write: 0 } },
+      },
+    })
+    while (!ui.events.some((event) => event.type === "stream.patch" && event.patch.usage?.cacheHitPercent))
+      await Bun.sleep(0)
+    expect(ui.events).toContainEqual({
+      type: "stream.patch",
+      patch: { usage: { tokens: 1_000, percent: undefined, cacheHitPercent: 90, cost: 0.1234 } },
+    })
     await transport.close()
   })
 

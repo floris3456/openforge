@@ -2659,7 +2659,7 @@ function stream() {
 }
 
 // openforge: a read holds the number of its newest event, and only later ones are applied (`reread.ts`). So upstream's
-// tests of events that come twice or of reads made again have no case here; what each protected, these ask of ours.
+// tests of events that come twice or of reads counted have no case here; what each protected, these ask of ours.
 test.each(["text", "reasoning"] as const)(
   "a read brings a missed %s start, and its end after the read",
   async (kind) => {
@@ -3293,7 +3293,8 @@ test("a start seen before its message was read does not mark the loaded part as 
     emit("session.text.ended", { text: "Hello" })
     expect(content()).toMatchObject({ content: [{}, { type: "text", text: "Hello" }] })
 
-    // openforge: a reload holds the open part empty. What came of it stays, and goes on while this client follows it.
+    // openforge: this reload is older than the open part's text. What came of it stays, and goes on while this client
+    // follows it.
     emit("session.text.started", { ordinal: 1 })
     emit("session.text.delta", { ordinal: 1, delta: "Go" })
     expect(content()).toMatchObject({ content: [{}, {}, { type: "text", text: "Go" }] })

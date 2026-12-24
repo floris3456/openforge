@@ -22,6 +22,7 @@ import { SessionStore } from "./session/store.js"
 import { Project } from "./project.js"
 import { Config } from "./config.js"
 import { ToolOutput } from "./tool-output.js"
+import { ShellFiles } from "./shell/files.js"
 import { ShellInProcess } from "./shell/in-process.js"
 import { ShellPipe } from "./shell/pipe.js"
 import { ShellResult } from "./shell/result.js"
@@ -40,6 +41,9 @@ export type Info = Shell.Info
 export const Event = Shell.Event
 
 export const RETENTION = Duration.days(7)
+// All commands' files together. Measured in the busiest hour of a home with dozens of agents (24 Dec 2026): 50 commands a
+// minute, 4 KB each, one in ten with its path given; a week of nothing but such hours takes about 600 MB.
+const SPACE = 2 * 1024 ** 3
 const SPAN_COMMAND_LIMIT = 200
 export const DIRECTORY = ShellRunner.DIRECTORY
 
@@ -118,13 +122,19 @@ export interface Interface {
   // Stops a running command (SIGTERM, then SIGKILL) without forgetting it: it stays observable, file included. Returns
   // at once; `wait` observes the exit. Ignored once the command has ended.
   readonly stop: (id: Shell.ID) => Effect.Effect<Shell.Info, ShellRunner.NotFoundError>
+  // The chat was told all the command printed and not where its file is (`ShellRunner`).
+  readonly told: (id: Shell.ID) => Effect.Effect<void>
   // How the commands of an agent are confined here, worked out once per change of the config or the agent.
   readonly confinement: (agent: Agent.ID) => Effect.Effect<ShellWrap.Confinement>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Shell") {}
 
-export const cleanup = Effect.fn("Shell.cleanup")(function* () {
+/** Removes old output files; `keep` are those of commands still known. */
+export const cleanup = Effect.fn("Shell.cleanup")(function* (options?: {
+  readonly keep?: ReadonlySet<string>
+  readonly space?: number
+}) {
   const fs = yield* FSUtil.Service
   const global = yield* Global.Service
   const directory = path.join(global.data, DIRECTORY)
@@ -138,7 +148,7 @@ export const cleanup = Effect.fn("Shell.cleanup")(function* () {
       fs.readDirectoryEntries(path.join(directory, project.name)).pipe(
         Effect.map((entries) =>
           entries.flatMap((entry) =>
-            entry.type === "File" && /^sh_[0-9a-f]{12}.*\.(out|exit|tmp)$/.test(entry.name) && !recent(entry.name)
+            entry.type === "File" && /^sh_[0-9a-f]{12}.*\.(out|exit|tmp)$/.test(entry.name)
               ? [path.join(directory, project.name, entry.name)]
               : [],
           ),
@@ -157,15 +167,17 @@ export const cleanup = Effect.fn("Shell.cleanup")(function* () {
     ),
     Effect.orElseSucceed(() => []),
   )
-  yield* FileRetention.cleanup(fs, [...files.flat(), ...notes], RETENTION)
+  yield* FileRetention.cleanup(fs, notes, RETENTION)
+  const began = performance.now()
+  const left = yield* Effect.promise(() =>
+    ShellFiles.clean(files.flat(), {
+      keep: options?.keep ?? new Set(),
+      retention: Duration.toMillis(RETENTION),
+      space: options?.space ?? SPACE,
+    }),
+  )
+  yield* Effect.logDebug("cleaned up shell output files", { ...left, ms: Math.round(performance.now() - began) })
 })
-
-/** Whether the time in a command's id is within the retention, so its files needn't be looked at one by one. */
-function recent(name: string) {
-  const wrap = 2 ** 36
-  const created = Number(BigInt(`0x${name.slice(3, 15)}`) >> 12n)
-  return (((Date.now() - created) % wrap) + wrap) % wrap < Duration.toMillis(RETENTION)
-}
 
 const cleanupLayer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -173,14 +185,19 @@ const cleanupLayer = Layer.effectDiscard(
     // idle periodic timer open.
     const host = yield* EnvironmentHost.Service
     if (!host.available) return
-    yield* cleanup().pipe(Effect.repeat(Schedule.spaced(Duration.hours(1))), Effect.forkScoped)
+    const runner = yield* ShellRunner.Service
+    yield* runner.files.pipe(
+      Effect.flatMap((keep) => cleanup({ keep })),
+      Effect.repeat(Schedule.spaced(Duration.hours(1))),
+      Effect.forkScoped,
+    )
   }),
 )
 
 const cleanupNode = makeGlobalNode({
   name: "shell-output-cleanup",
   layer: cleanupLayer,
-  deps: [EnvironmentHost.node, FSUtil.node, Global.node],
+  deps: [EnvironmentHost.node, FSUtil.node, Global.node, ShellRunner.node],
 })
 
 const layer = () =>
@@ -460,6 +477,7 @@ const layer = () =>
         watch: runner.watch,
         remove: runner.remove,
         stop: runner.stop,
+        told: runner.told,
         confinement: wrap.confinement,
       })
     }),

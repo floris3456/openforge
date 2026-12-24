@@ -145,6 +145,14 @@ describe("the review screen's room", () => {
       expect(panel(1, ...mixed)).toBe(38)
       expect(panel(0.7, ...mixed)).toBe(38)
       expect(panel(undefined, upright, upright, wide)).toBe(38)
+      // Decided on 24 Dec 2026: with as many wide as upright ones the wide decide, as the row then has its large places.
+      for (const [wides, uprights, rows] of [
+        [6, 6, 24],
+        [1, 1, 24],
+        [3, 2, 24],
+        [2, 3, 38],
+      ] as const)
+        expect(panel(undefined, ...times(uprights, upright), ...times(wides, wide))).toBe(rows)
       // What isn't a picture has no say beside pictures; one whose size isn't known has none either.
       expect(panel(undefined, wide, { kind: "decision" }, { kind: "text" }, { kind: "text" })).toBe(24)
       const unknown = roundOf(wide, upright, upright).map((item, at) =>
@@ -231,10 +239,10 @@ describe("the review screen's room", () => {
                 bottom: bar.count.top + high,
               }
               const boxes = [tiles, { ...comment, top: comment.top + 1 }, counted]
-              // The comment's title and the strip's words on one line, or each on its own.
+              // The comment's title and the strip's words on one line, three columns apart, or each on its own.
               holds(
                 "the strip's words on the comment's title",
-                comment.top > 0 || bar.line < comment.left + bar.comment.indent,
+                comment.top > 0 || bar.line + 3 <= comment.left + bar.comment.indent,
               )
               for (const box of boxes)
                 holds("outside the bar", box.left >= 0 && box.right <= layout.width && box.bottom <= bar.rows)

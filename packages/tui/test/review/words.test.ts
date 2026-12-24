@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { decisionLines, wordsLines, wordsLonger, wordsRoom, wordsSize, wordsWhole } from "../../src/review/words"
+import { decisionView, wordsLines, wordsLonger, wordsRoom, wordsSize, wordsWhole } from "../../src/review/words"
 
 // The words over a review's pane: a few lines, and all of them once opened, so that none is out of reach.
 
@@ -52,15 +52,51 @@ describe("the words over a pane", () => {
       }
   })
 
-  test("a decision shows its words whole where the pane has the rows, else short, and says when it scrolls", () => {
-    const item = { name: "Which?", question: "Which light should stand?", options: ["Left", "Right"], comment: LONG }
-    const pane = { width: 78, rows: 40, most: 4, open: false }
-    expect(decisionLines(item, pane)).toMatchObject({ longer: false, over: false })
-    const low = decisionLines(item, { ...pane, rows: 13, most: 1 })
-    expect(low).toMatchObject({ longer: true, over: false })
-    expect(low.lines).toHaveLength(1)
-    const open = decisionLines(item, { ...pane, rows: 13, most: 1, open: true })
-    expect(open).toMatchObject({ longer: true, over: true })
-    expect(bare(open.lines.join(""))).toBe(bare(LONG))
+  test("a decision keeps every option in sight, and what its rows don't hold of the words scrolls to the end above them", () => {
+    const four = ["The tyre in section", "The car from above", "The wheel alone", "None of them"]
+    const item = { name: "Which?", question: "Which light should stand for a low tyre?", options: four, comment: LONG }
+    const text = (view: ReturnType<typeof decisionView>, kind: string) =>
+      view.rows.filter((row) => row.kind === kind).map((row) => row.text)
+    const roomy = decisionView(item, { width: 78, rows: 40, from: 0 })
+    expect(roomy.last).toBe(0)
+    expect(bare(text(roomy, "words").join(""))).toBe(bare(LONG))
+    // An empty row on top, before the words and before each option.
+    expect(text(roomy, "gap")).toHaveLength(6)
+    for (const rows of [10, 11, 13, 16]) {
+      const read: string[] = []
+      const { last, page } = decisionView(item, { width: 78, rows, from: 0 })
+      expect(last).toBeGreaterThan(0)
+      for (let from = 0; ; from = Math.min(last, from + page)) {
+        const view = decisionView(item, { width: 78, rows, from })
+        expect(view.rows).toHaveLength(rows)
+        expect(view.rows.flatMap((row) => row.option ?? [])).toEqual([1, 2, 3, 4])
+        expect(text(view, "question")).toEqual([item.question])
+        expect(text(view, "more")).toEqual([
+          from === last ? expect.stringMatching(/^↑ \d+ lines? above$/) : expect.stringMatching(/^↓ \d+ more lines?$/),
+        ])
+        for (const [at, line] of text(view, "words").entries()) read[from + at] = line
+        if (from === last) break
+      }
+      expect(bare(read.join(""))).toBe(bare(LONG))
+    }
+  })
+
+  test("a decision whose question and options alone are longer than its pane scrolls as a whole, and says so", () => {
+    const item = {
+      name: "Which?",
+      question: "Which? ".repeat(30).trim(),
+      options: Array(4).fill("An option. ".repeat(12)),
+      comment: LONG,
+    }
+    const seen = new Set<number>()
+    const { last, page } = decisionView(item, { width: 78, rows: 13, from: 0 })
+    for (let from = 0; ; from = Math.min(last, from + page)) {
+      const view = decisionView(item, { width: 78, rows: 13, from })
+      expect(view.rows).toHaveLength(13)
+      expect(view.rows.at(-1)!.kind).toBe("more")
+      for (const row of view.rows) if (row.option) seen.add(row.option)
+      if (from === last) break
+    }
+    expect([...seen]).toEqual([1, 2, 3, 4])
   })
 })

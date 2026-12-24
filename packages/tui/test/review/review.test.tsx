@@ -273,7 +273,7 @@ describe("the review screen", () => {
     expect(label).toBeGreaterThan(words)
     // Who sent it, how many small pictures there are after those in view, and then the comment, none under another.
     const sent = rows.find((row) => row.includes("after.png  sent by"))!
-    expect(sent).toMatch(/sent by floris.s lead, 2 h ago\s+1 › Comment on picture 1/)
+    expect(sent).toMatch(/sent by floris.s lead, 2 h ago\s+1 ›\s{3,}Comment on picture 1/)
   })
 
   test("at 80 × 24, not zoomed, the picture fits wholly below the agent's words, cut to one line", async () => {
@@ -1347,7 +1347,11 @@ describe("the room of a round of pictures", () => {
       await setup.settle()
       const sent = transmitted(images!.sent).length
       setup.app.mockInput.pressKey("w")
-      expect(placesOf(await setup.frame((frame) => whole(frame) && frame.includes(" W  short text")))).toEqual(still)
+      const opened = await setup.frame((frame) => whole(frame) && frame.includes(" W  short text"))
+      expect(placesOf(opened)).toEqual(still)
+      // Its ground is as wide as the pane: no strip of the picture shows beside a line of it.
+      for (let row = 4; row <= rowOf(opened, "the needle last"); row++)
+        expect(opened.split("\n")[row]!.slice(2, 63)).not.toMatch(/\u{10EEEE}/u)
       setup.app.mockInput.pressKey("w")
       const row = rowOf(await setup.frame(short), "more lines")
       await setup.app.mockMouse.click(4, row)
@@ -1400,24 +1404,56 @@ describe("the room of a round of pictures", () => {
     expect(up).not.toContain("zoom 1.")
   })
 
-  test("the words of a text and of a decision open the same way, and every option can be reached", async () => {
-    const other = [{}, SHAPES[5]!, SHAPES[3]!]
-    const { setup } = await pictures(3, { width: 80, height: 24 }, (at) => ({ ...other[at]!, comment: LONG }))
+  test("the words of a text open the same way; a decision's scroll above its options, which stay in sight", async () => {
+    const options = ["The tyre in section", "The car from above", "The wheel alone", "None of them"]
+    const other = [{}, SHAPES[5]!, { ...SHAPES[3]!, options }]
+    const { setup, fake } = await pictures(3, { width: 80, height: 24 }, (at) => ({ ...other[at]!, comment: LONG }))
     await using _ = setup
-    for (const n of [2, 3]) {
-      setup.app.mockInput.pressArrow("right")
-      const before = await setup.frame((frame) => frame.includes(`item ${n} · `) && /↓ \d+ more lines/.test(frame))
-      expect(before).toContain(" W  whole text")
-      setup.app.mockInput.pressKey("w")
-      const opened = await setup.frame((frame) => frame.includes("short text") && frame.includes("needle last"))
-      expect(placesOf(opened)).toEqual(placesOf(before))
-      if (n === 3) {
-        for (let page = 0; page < 3; page++) setup.app.mockInput.pressKey(" ")
-        await setup.frame((frame) => frame.includes("2. Small"))
+    const more = (n: number) => (frame: string) => frame.includes(`item ${n} · `) && /↓ \d+ more lines?/.test(frame)
+    setup.app.mockInput.pressArrow("right")
+    const text = await setup.frame(more(2))
+    setup.app.mockInput.pressKey("w")
+    const opened = await setup.frame((frame) => frame.includes("short text") && frame.includes("needle last"))
+    expect(placesOf(opened)).toEqual(placesOf(text))
+    setup.app.mockInput.pressKey("w")
+    await setup.frame((frame) => frame.includes("whole text"))
+    setup.app.mockInput.pressArrow("right")
+    const start = await setup.frame(more(3))
+    expect(start).toContain(" W  more text")
+    const optionRows = (frame: string) => options.map((option) => rowOf(frame, option))
+    expect(optionRows(start).every((row) => row > 0 && row < placesOf(start).panel)).toBe(true)
+    // By W, by Space and by the wheel; the options stay where they are.
+    for (const [on, back] of [
+      [() => setup.app.mockInput.pressKey("w"), () => setup.app.mockInput.pressKey("w")],
+      [() => setup.app.mockInput.pressKey(" "), () => setup.app.mockMouse.scroll(8, 6, "up")],
+    ] as const) {
+      let frame = start
+      for (let page = 0; page < 9 && !frame.includes("needle last"); page++) {
+        const before = frame
+        await on()
+        frame = await setup.frame((frame) => frame !== before && frame.includes("item 3 · "))
+        expect(optionRows(frame)).toEqual(optionRows(start))
       }
-      setup.app.mockInput.pressKey("w")
-      await setup.frame((frame) => frame.includes("whole text"))
+      expect(frame).toMatch(/↑ \d+ lines? above/)
+      await back()
+      await setup.frame(more(3))
+      for (let row = 0; row < 12; row++) await setup.app.mockMouse.scroll(8, 6, "up")
+      await setup.frame((frame) => more(3)(frame) && frame.includes("The warning light now reads"))
     }
+    // An option is still taken by a click on it.
+    await setup.app.mockMouse.click(8, optionRows(start)[1]!)
+    await until(() => writes(fake).some(([, path]) => path.endsWith("/items/3")), 5_000)
+    expect(writes(fake).at(-1)?.[2]).toMatchObject({ verdict: "pass", choice: 2 })
+  })
+
+  test("a decision whose words all show offers no more of them", async () => {
+    const comment =
+      "The warning light now reads at a glance, and nothing else is lit on the whole of the dashboard. ".repeat(3)
+    const { setup } = await pictures(2, { width: 80, height: 24 }, (at) => (at ? { ...SHAPES[3]!, comment } : {}))
+    await using _ = setup
+    setup.app.mockInput.pressArrow("right")
+    const frame = await setup.frame((frame) => frame.includes("○ 1. Large") && frame.includes(" items"))
+    expect(frame).not.toMatch(/more (lines?|text)|whole text| Space /)
   })
 
   test("two pictures side by side start on one row under the longer words", async () => {

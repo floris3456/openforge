@@ -92,7 +92,7 @@ describe("the sequences", () => {
     const sequences = transmit(42, { width: 64, height: 64, deflated }, 8, 4)
     const parsed = sequences.map((sequence) => apc.exec(sequence)!)
     expect(parsed.every(Boolean)).toBe(true)
-    const chunks = parsed.slice(0, -1)
+    const chunks = parsed.slice(1, -1)
     expect(chunks.length).toBe(Math.ceil(Buffer.from(deflated).toString("base64").length / 4096))
     expect(chunks.length).toBeGreaterThan(1)
     expect(chunks[0]![1]).toBe("a=t,q=2,f=32,o=z,s=64,v=64,i=42,m=1")
@@ -108,9 +108,52 @@ describe("the sequences", () => {
 
   test("a small image goes in one chunk", () => {
     const sequences = transmit(7, { width: 1, height: 1, deflated: deflateSync(new Uint8Array(4)) }, 1, 1)
-    expect(sequences).toHaveLength(2)
-    expect(apc.exec(sequences[0]!)![1]).toBe("a=t,q=2,f=32,o=z,s=1,v=1,i=7,m=0")
+    expect(sequences).toHaveLength(3)
+    expect(apc.exec(sequences[1]!)![1]).toBe("a=t,q=2,f=32,o=z,s=1,v=1,i=7,m=0")
   })
+
+  // Seen on 24 Dec 2026: a TUI restarted while a large image went out, and the first small one of the next stayed empty.
+  test("an image arrives whole after one that was cut off anywhere", () => {
+    const noise = (size: number) => ({
+      width: size,
+      height: size,
+      deflated: deflateSync(crypto.getRandomValues(new Uint8Array(size * size * 4))),
+    })
+    const cut = transmit(1, noise(64), 8, 4)
+    const next = noise(40)
+    for (let pieces = 0; pieces <= cut.length; pieces++) {
+      const shown = received([...cut.slice(0, pieces), ...transmit(2, next, 4, 2)])
+      expect(shown.get(2)).toEqual(Buffer.from(next.deflated))
+      expect(shown.has(1)).toBe(pieces >= cut.length - 1)
+    }
+  })
+
+  /**
+   * The images a terminal has after these sequences. As in Ghostty 1.4's `graphics_exec.zig` and kitty's `graphics.c`,
+   * what comes while a transfer is open is its next piece, whatever its keys say, and one that doesn't unpack is dropped.
+   */
+  function received(sequences: readonly string[]) {
+    const images = new Map<number, Buffer>()
+    let open: { readonly id: number; readonly data: string[] } | undefined
+    for (const sequence of sequences) {
+      const [, keys, data = ""] = apc.exec(sequence)!
+      const command = new Map(keys!.split(",").map((pair) => pair.split("=") as [string, string]))
+      if ((command.get("a") ?? "t") !== "t") continue
+      open ??= { id: Number(command.get("i") ?? 0), data: [] }
+      open.data.push(data)
+      if (command.get("m") === "1") continue
+      const { id, data: pieces } = open
+      open = undefined
+      const deflated = Buffer.from(pieces.join(""), "base64")
+      try {
+        inflateSync(deflated)
+      } catch {
+        continue
+      }
+      images.set(id, deflated)
+    }
+    return images
+  }
 
   test("an image that goes is deleted with its data", () => {
     expect(remove(42)).toBe("\x1b_Ga=d,d=I,q=2,i=42\x1b\\")

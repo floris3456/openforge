@@ -15,7 +15,7 @@ import { cellOf, shapePoints, toRoom, viewOf, type Point, type Rgb, type Shape, 
 import { firstWords } from "./notes"
 import { MarkedPicture } from "./picture"
 import {
-  decisionLines,
+  decisionView,
   textColumns,
   textLines,
   wordsLines,
@@ -23,6 +23,7 @@ import {
   wordsRoom,
   wordsSize,
   wordsWhole,
+  type DecisionRow,
   type Words,
 } from "./words"
 
@@ -376,6 +377,7 @@ export function WordsOver(props: {
       position="absolute"
       left={0}
       top={0}
+      width={longer() && props.opened.open ? props.width : undefined}
       zIndex={3}
       backgroundColor={theme.background.base}
       paddingRight={1}
@@ -574,49 +576,52 @@ export function DecisionPane(props: {
   readonly item: PacerReviewItem
   readonly columns: number
   readonly rows: number
-  /** Lines of the agent's words at most, where the decision is longer than the pane. */
-  readonly most: number
+  /** Its words where they are longer than the pane: how far down they are, and a click on them shows the next ones. */
   readonly opened: Opened
-  readonly onScroll: (scroll: ScrollBoxRenderable) => void
   readonly chosen: number | undefined
   /** An option clicked: the option taken, as its number key takes it. */
   readonly onChoose: (option: number) => void
 }) {
   const theme = useTheme().surface("dialog")
-  const words = createMemo(() =>
-    decisionLines(props.item, { width: props.columns, rows: props.rows, most: props.most, open: props.opened.open }),
+  const view = createMemo(() =>
+    decisionView(props.item, {
+      width: props.columns,
+      rows: props.rows,
+      from: props.opened.from,
+      chosen: props.chosen,
+    }),
   )
+  const colour = (row: DecisionRow) =>
+    row.kind === "words" || row.kind === "more"
+      ? theme.text.muted
+      : row.kind === "option" && row.option === props.chosen
+        ? theme.text.feedback.success.base
+        : theme.text.base
   return (
-    <scrollbox
-      ref={props.onScroll}
+    <box
       width={props.columns}
       height={props.rows}
-      scrollbarOptions={{ visible: false }}
-      contentOptions={{ gap: 1, paddingLeft: 1, paddingRight: 1, paddingTop: 1 }}
+      flexShrink={0}
+      paddingLeft={1}
+      onMouseScroll={(event: MouseEvent) => props.opened.scroll(event.scroll?.direction === "up" ? -1 : 1)}
     >
-      <text fg={theme.text.base} attributes={TextAttributes.BOLD} wrapMode="word">
-        {props.item.question ?? props.item.name}
-      </text>
-      <Show when={words().lines.length > 0}>
-        <box flexShrink={0} {...(words().longer ? onWords({ ...props.opened, open: false }) : {})}>
-          <text fg={theme.text.muted} wrapMode="none" selectable={false}>
-            {words().lines.join("\n")}
-          </text>
-        </box>
-      </Show>
-      <For each={props.item.options ?? []}>
-        {(option, at) => (
+      <Index each={view().rows}>
+        {(row) => (
           <text
-            fg={props.chosen === at() + 1 ? theme.text.feedback.success.base : theme.text.base}
-            wrapMode="word"
-            onMouseUp={() => props.onChoose(at() + 1)}
+            fg={colour(row())}
+            attributes={row().kind === "question" ? TextAttributes.BOLD : undefined}
+            wrapMode="none"
+            selectable={false}
+            onMouseUp={() => {
+              const { kind, option } = row()
+              if (option !== undefined) return props.onChoose(option)
+              if (view().last > 0 && (kind === "words" || kind === "more")) props.opened.toggle()
+            }}
           >
-            {props.chosen === at() + 1 ? "● " : "○ "}
-            {at() + 1}. {option}
-            {at() === 0 ? "  (recommended)" : ""}
+            {row().text || " "}
           </text>
         )}
-      </For>
-    </scrollbox>
+      </Index>
+    </box>
   )
 }

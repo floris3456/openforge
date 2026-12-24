@@ -51,7 +51,7 @@ import {
   type Key,
 } from "./parts"
 import { useReview } from "./store"
-import { decisionLines, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
+import { decisionView, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed
 // on 2026-12-19): the person's review of a task's round over the whole window, in the theme's colours, laid out and
@@ -1143,11 +1143,17 @@ export function DialogReview(props: {
     setTexts((value) => !value)
     openWords(false)
   }
+  /** W and a click on words that go on: opens them or closes them; a decision's, which keep its options in sight, turn a page. */
+  function readOn() {
+    const shown = decision()
+    if (!shown) return openWords(!opened())
+    setDown((from) => (from >= shown.last ? 0 : Math.min(shown.last, from + shown.page)))
+  }
   const scrollWords = (by: number) => setDown((from) => Math.max(0, Math.min(furthest(), from + by)))
 
   function scrollText(by: number) {
-    if (furthest() > 0) return scrollWords(by * Math.max(1, layout().inner.height - 3))
-    const scroll = scrolls.get(item()?.kind === "text" || item()?.kind === "decision" ? "text" : "compare")
+    if (furthest() > 0) return scrollWords(by * (decision()?.page ?? Math.max(1, layout().inner.height - 3)))
+    const scroll = scrolls.get(item()?.kind === "text" ? "text" : "compare")
     scroll?.scrollBy({ x: 0, y: by * Math.max(1, layout().inner.height - 2) })
   }
 
@@ -1194,7 +1200,7 @@ export function DialogReview(props: {
       command("shift+tab", "Notes back", () => cycle(-1)),
       command("f", "Full screen", togglePane),
       command("t", "Texts over the pictures", showTexts),
-      command("w", "Whole text", () => longer() && openWords(!opened())),
+      command("w", "Whole text", () => longer() && readOn()),
       command("a", "Agents' notes", () => setAgents((value) => !value)),
       command("+", "Zoom in", () => zoomBy(ZOOM_STEP)),
       command("=", "Zoom in", () => zoomBy(ZOOM_STEP)),
@@ -1475,12 +1481,11 @@ export function DialogReview(props: {
         { keys: ["Esc"], words: "leave it", run: escape },
       ]
     const picture = shown?.kind === "picture"
-    // A decision scrolls where even its shortened words leave it longer than the panel.
     const text = shown?.kind === "text"
-    const scrolling = text || furthest() > 0 || decision()?.over
+    const scrolling = text || furthest() > 0
     // Near the front, as the line has no room for all of them: F and C stand on the screen itself too.
     const whole: Key[] = longer()
-      ? [{ keys: ["W"], words: opened() ? "short text" : "whole text", run: () => openWords(!opened()) }]
+      ? [{ keys: ["W"], words: decision() ? "more text" : opened() ? "short text" : "whole text", run: readOn }]
       : []
     if (closed())
       return [
@@ -1585,22 +1590,22 @@ export function DialogReview(props: {
   const PANES = ["result", "compare"] as const
   const decision = () => {
     const shown = item()
-    const { inner, words } = layout()
-    if (shown?.kind === "decision")
-      return decisionLines(shown, { width: inner.width, rows: inner.height, most: words, open: opened() })
+    const { inner } = layout()
+    if (shown?.kind === "decision") return decisionView(shown, { width: inner.width, rows: inner.height, from: down() })
   }
   /** Whether the item on show has words longer than the lines they have. */
-  const longer = createMemo(
-    () =>
-      decision()?.longer ??
-      PANES.some((pane) => {
-        const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
-        return words !== undefined && wordsLonger(words, panes()[pane], layout().words)
-      }),
-  )
+  const longer = createMemo(() => {
+    const decided = decision()
+    if (decided) return decided.last > 0
+    return PANES.some((pane) => {
+      const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
+      return words !== undefined && wordsLonger(words, panes()[pane], layout().words)
+    })
+  })
   /** How far down the opened words go: the longer ones of two panes. */
   const furthest = createMemo(() => {
-    if (!opened() || item()?.kind === "decision") return 0
+    if (item()?.kind === "decision") return decision()!.last
+    if (!opened()) return 0
     return Math.max(
       0,
       ...PANES.map((pane) => {
@@ -1616,7 +1621,7 @@ export function DialogReview(props: {
     get from() {
       return down()
     },
-    toggle: () => openWords(!opened()),
+    toggle: () => readOn(),
     scroll: scrollWords,
   }
 
@@ -1639,9 +1644,7 @@ export function DialogReview(props: {
             item={shown()}
             columns={paneProps.width}
             rows={layout().inner.height}
-            most={layout().words}
             opened={wordsOpened}
-            onScroll={(scroll) => scrolls.set("text", scroll)}
             chosen={answers[shown().n]?.verdict === "pass" ? (answers[shown().n]?.choice ?? 1) : undefined}
             onChoose={(option) => answer("pass", option)}
           />

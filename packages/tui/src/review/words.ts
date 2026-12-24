@@ -84,24 +84,61 @@ export function textColumns(width: number, lines: number) {
   return { gutter, labels, text: Math.max(1, width - gutter - 2 - labels) }
 }
 
+/** A row of a decision's pane: its question, the agent's words, how many more of those there are, or an option. */
+export type DecisionRow = {
+  readonly kind: "question" | "words" | "more" | "option" | "gap"
+  readonly text: string
+  /** The option's place, from 1. */
+  readonly option?: number
+}
+
 /**
- * A decision in a pane: its question, the agent's words and its options, an empty row before each. Where they need more
- * than `rows`, its words are shortened to `most` lines unless `open`; `over` when even so not all of it shows at once.
+ * A decision in a pane of `rows`: an empty row, the question, the agent's words and the options, each apart where the
+ * rows allow it. Where they don't, the options stand close and stay in sight, and the words over them scroll, `from`
+ * lines down as far as there are any (`last`), saying how many are left. Only a question and options that leave the
+ * words fewer than two rows scroll as a whole.
  */
-export function decisionLines(
+export function decisionView(
   item: {
     readonly question?: string
     readonly name: string
     readonly comment?: string
     readonly options?: readonly string[]
   },
-  pane: { readonly width: number; readonly rows: number; readonly most: number; readonly open: boolean },
-) {
+  pane: { readonly width: number; readonly rows: number; readonly from: number; readonly chosen?: number },
+): { readonly rows: readonly DecisionRow[]; readonly last: number; readonly page: number } {
   const width = Math.max(8, pane.width - 2)
-  const all = item.comment ? wrap(item.comment, width, "break") : []
-  const others = [item.question ?? item.name, ...(item.options ?? []).map((option) => `○ 1. ${option}  (recommended)`)]
-  const rest = others.reduce((sum, part) => sum + 1 + wrap(part, width, "break").length, 0) + (all.length > 0 ? 1 : 0)
-  const longer = all.length > pane.most && rest + all.length > pane.rows
-  const lines = longer && !pane.open ? shortened(all, width, pane.most) : all
-  return { lines, longer, over: rest + lines.length > pane.rows }
+  const gap: DecisionRow = { kind: "gap", text: "" }
+  const question = wrap(item.question ?? item.name, width, "break").map(
+    (text): DecisionRow => ({ kind: "question", text }),
+  )
+  const words = item.comment
+    ? wrap(item.comment, width, "break").map((text): DecisionRow => ({ kind: "words", text }))
+    : []
+  const options = (item.options ?? []).map((option, at) =>
+    wrap(
+      `${pane.chosen === at + 1 ? "●" : "○"} ${at + 1}. ${option}${at === 0 ? "  (recommended)" : ""}`,
+      width,
+      "break",
+    ).map((text): DecisionRow => ({ kind: "option", text, option: at + 1 })),
+  )
+  const all = (words: readonly DecisionRow[], apart: boolean) => [
+    ...[gap, ...question],
+    ...(words.length > 0 ? [gap, ...words] : []),
+    ...options.flatMap((option, at) => (apart || at === 0 ? [gap, ...option] : option)),
+  ]
+  const whole = [all(words, true), all(words, false)].find((rows) => rows.length <= pane.rows)
+  if (whole) return { rows: whole, last: 0, page: 1 }
+  /** As many of the lines as `room` has, from `from` on, the last row then saying what is left. */
+  const scrolled = (lines: readonly DecisionRow[], room: number) => {
+    const page = Math.max(1, room - 1)
+    const last = lines.length - page
+    const at = Math.max(0, Math.min(last, pane.from))
+    const text = last - at > 0 ? `↓ ${counted(last - at, " more")}` : `↑ ${counted(at)} above`
+    return { rows: [...lines.slice(at, at + page), { kind: "more" as const, text }], last, page }
+  }
+  const room = pane.rows - all([], false).length - 1
+  if (words.length === 0 || room < 2) return scrolled(all(words, false), pane.rows)
+  const shown = scrolled(words, room)
+  return { ...shown, rows: all(shown.rows, false) }
 }

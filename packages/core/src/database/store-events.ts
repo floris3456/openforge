@@ -124,6 +124,7 @@ export const load = async (
         return EventCommit.run(db, {
           definition,
           event,
+          encoded: call.data as Record<string, unknown>,
           aggregateID: call.aggregateID,
           persist: call.persist,
           projectors: list,

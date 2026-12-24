@@ -33,6 +33,8 @@ export const run = <E, R>(
   args: {
     readonly definition: Event.Definition
     readonly event: Event.Payload
+    /** The event's data as its schema encodes it, where that is known already. */
+    readonly encoded?: Record<string, unknown>
     readonly aggregateID: string
     readonly input?: Input
     readonly persist: boolean
@@ -69,7 +71,8 @@ export const run = <E, R>(
           .get()
           .pipe(Effect.orDie)
     const latest = row?.seq ?? -1
-    const encode = () => Schema.encodeUnknownSync(definition.data)(event.data) as Record<string, unknown>
+    const encode = () =>
+      args.encoded ?? (Schema.encodeUnknownSync(definition.data)(event.data) as Record<string, unknown>)
     if (input?.strictOwner && row?.ownerID && row.ownerID !== input.ownerID) {
       yield* Effect.die(
         new InvalidDurableEventError({

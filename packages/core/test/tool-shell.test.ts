@@ -1805,6 +1805,23 @@ describe("ShellTool", () => {
     }),
   )
 
+  // A POSIX shell without a PATH has a default one of its own.
+  if (!isWindows)
+    productionIt.live("finds the system's commands where a chat's own variables have no PATH", () =>
+      withTempDir((tmp) => {
+        reset()
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const sessions = yield* Session.Service
+            yield* sessions.environment({ sessionID, variables: { MINE: "1" } })
+            const settled = yield* executeTool(registry, call({ command: 'sleep 0 && printf %s "found-$MINE"' }))
+
+            expect(settled.content?.[0]).toEqual({ type: "text", text: "found-1" })
+          }),
+        )
+      }),
+    )
+
   productionIt.live(
     "preserves an outer AI_AGENT marker in agent shell commands",
     () =>

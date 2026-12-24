@@ -701,13 +701,11 @@ export const Plugin = {
                         invocation.env.OPENCODE_SESSION_ID = context.sessionID
                         Object.assign(invocation.env, cpp?.env)
                         // Appended, so an rg already on the user's PATH still wins, as it does for the search tools.
-                        if (rg) {
-                          const key =
-                            Object.keys(invocation.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH"
-                          invocation.env[key] = [invocation.env[key], path.dirname(rg)]
-                            .filter(Boolean)
-                            .join(path.delimiter)
-                        }
+                        // A chat whose own variables have no PATH keeps the shell's default one, which a PATH of rg's
+                        // folder alone would replace: no other command would be found.
+                        const key = Object.keys(invocation.env).find((name) => name.toUpperCase() === "PATH")
+                        if (rg && key !== undefined && invocation.env[key])
+                          invocation.env[key] += path.delimiter + path.dirname(rg)
                         // Asking for permission can take a while; a stop then ends the call before any command starts.
                         const prepared = yield* restore(
                           Effect.raceFirst(

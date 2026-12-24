@@ -9,7 +9,9 @@ import path from "node:path"
 import type { Writable } from "node:stream"
 import { RunnerAdmission } from "@opencode/runner/admission"
 import { RunnerLock } from "@opencode/runner/lock"
+import { RunnerMemory } from "@opencode/runner/memory"
 import { RunnerOutput } from "@opencode/runner/output"
+import { OomRank } from "@opencode/util/oom-rank"
 import { ShellTools } from "../../shell/tools.js"
 import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
 import { MachinePlacePath } from "../place-path.js"
@@ -75,6 +77,8 @@ interface Process {
   /** openforge: when it ended. */
   endedAt?: number
   released: boolean
+  /** openforge: the kernel's count of processes ended for memory as a parked command began to run (`RunnerMemory`). */
+  memory?: RunnerMemory.Before
   /** openforge: the exit code an admission service that stopped it gave (`x-admission`); it ends with this code. */
   stopped?: number
   /** openforge: the copy of its output on this machine (`x-output`), until it has ended. */
@@ -122,6 +126,8 @@ export const make = (
     readonly log?: (line: string) => void
     /** How long an admission service gets to answer (`RunnerAdmission.TIMEOUTS` by default). */
     readonly admission?: Partial<RunnerAdmission.Timeouts>
+    /** openforge: where the kernel's count of processes ended for memory is read (`RunnerMemory`). */
+    readonly memory?: Partial<RunnerMemory.Where>
     /** openforge: the machine's name in the service, which every process it starts gets in OPENFORGE_MACHINE. */
     readonly machine?: string
     /** openforge: where it keeps the process tools its commands get (`ShellTools`). */
@@ -336,13 +342,15 @@ export const make = (
     if (existing) return emit({ type: "started", id: message.id, pid: existing.pid })
     const failed = (cause: unknown) =>
       emit({ type: "failed", id: message.id, request: "start", message: messageOf(cause) })
-    const argv = asked ? RunnerAdmission.gated(message.argv) : message.argv
+    // A shell's script is parked at no cost, so on Linux it runs nothing before it has its rank (`OomRank`).
+    const parked = asked || (process.platform === "linux" && RunnerAdmission.scripted(message.argv) !== undefined)
+    const argv = parked ? RunnerAdmission.gated(message.argv) : message.argv
     const spawned = attempt(() =>
       spawn(argv[0] ?? "", argv.slice(1), {
         cwd: message.cwd,
         env: withTools({ ...process.env, ...named, ...message.env }),
         detached: process.platform !== "win32",
-        stdio: [message.stdin ? "pipe" : "ignore", "pipe", "pipe", ...(asked ? ["pipe" as const] : [])],
+        stdio: [message.stdin ? "pipe" : "ignore", "pipe", "pipe", ...(parked ? ["pipe" as const] : [])],
       }),
     )
     if (spawned instanceof Error) return failed(spawned)
@@ -350,6 +358,7 @@ export const make = (
       if (spawned.pid === undefined) return failed(error)
     })
     if (spawned.pid === undefined) return
+    OomRank.raise(spawned.pid)
     const entry: Process = {
       id: message.id,
       pid: spawned.pid,
@@ -367,13 +376,19 @@ export const make = (
     // The parked process's gate (`RunnerAdmission.gated`): written once, then closed.
     const gate = spawned.stdio[3] as Writable | null | undefined
     gate?.on("error", () => {})
+    const open = (code?: number) => {
+      if (code === undefined) entry.memory = RunnerMemory.before(entry.pid, options.memory)
+      gate?.end(code === undefined ? "\n" : `${code}\n`)
+    }
+    if (!parked) entry.memory = RunnerMemory.before(entry.pid, options.memory)
+    else if (!asked) open()
     const admitted =
       asked &&
       admission(
         { ...asked, cwd: message.cwd },
         {
           pid: spawned.pid,
-          open: (code) => gate?.end(code === undefined ? "\n" : `${code}\n`),
+          open,
           notice: (line) => output(entry, "stderr", new TextEncoder().encode(`${line}\n`)),
           stop: (code) => {
             if (entry.ended) return
@@ -382,16 +397,24 @@ export const make = (
           },
         },
       )
-    let open = 2
+    let pipes = 2
     let exit: Ended | undefined
+    let note: string | undefined
+    const finish = (ended: Ended) => {
+      if (note && !entry.ended) {
+        const line = (entry.chunks.at(-1)?.data.at(-1) ?? 10) === 10
+        output(entry, "stderr", new TextEncoder().encode(`${line ? "" : "\n"}${note}\n`))
+      }
+      end(entry, ended)
+    }
     const settle = () => {
-      if (exit && open === 0) end(entry, exit)
+      if (exit && pipes === 0) finish(exit)
     }
     for (const stream of ["stdout", "stderr"] as const) {
       const pipe = spawned[stream]
       pipe?.on("data", (data: Buffer) => output(entry, stream, new Uint8Array(data)))
       pipe?.once("close", () => {
-        open--
+        pipes--
         settle()
       })
     }
@@ -405,6 +428,8 @@ export const make = (
           : code === null
             ? { code: null, signal: name ?? "SIGKILL" }
             : { code }
+      if (!entry.signalled && entry.stopped === undefined)
+        note = RunnerMemory.note(entry.memory, { code, signal: name })
       admitted?.end(code === null ? { code: null, signal: name ?? "SIGKILL" } : { code, signal: null })
       gate?.destroy()
       settle()
@@ -412,7 +437,7 @@ export const make = (
       setTimeout(() => {
         spawned.stdout?.destroy()
         spawned.stderr?.destroy()
-        if (exit) end(entry, exit)
+        if (exit) finish(exit)
       }, DRAIN).unref()
     })
   }

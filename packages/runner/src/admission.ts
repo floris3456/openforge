@@ -61,6 +61,13 @@ const WRAPPER = ["/bin/dash", "/bin/sh"].find((shell) => fs.existsSync(shell)) ?
  * more. Only what the shell runs at its own start comes before the gate (`BASH_ENV`, zsh's `.zshenv`).
  */
 export function gated(argv: ReadonlyArray<string>): [string, ...string[]] {
+  const script = scripted(argv)
+  if (script !== undefined) return [argv[0]!, ...argv.slice(1, script), GATE + argv[script], ...argv.slice(script + 1)]
+  return [WRAPPER, "-c", `${GATE}exec "$@"`, "sh", ...argv]
+}
+
+/** Where a POSIX shell's argv holds its `-c` script, which can be parked at no cost. */
+export function scripted(argv: ReadonlyArray<string>) {
   const script = argv.indexOf("-c") + 1
   // Only options before `-c` (`+o nomatch` included), so the script is the shell's, not an argument's.
   const options = argv.slice(1, Math.max(1, script - 1))
@@ -69,8 +76,7 @@ export function gated(argv: ReadonlyArray<string>): [string, ...string[]] {
     script < argv.length &&
     POSIX_SHELLS.has(path.basename(argv[0] ?? "")) &&
     options.every((option, index) => /^[-+]/.test(option) || /^[-+]o$/.test(options[index - 1] ?? ""))
-  if (inShell) return [argv[0]!, ...argv.slice(1, script), GATE + argv[script], ...argv.slice(script + 1)]
-  return [WRAPPER, "-c", `${GATE}exec "$@"`, "sh", ...argv]
+  return inShell ? script : undefined
 }
 
 export type Command = {

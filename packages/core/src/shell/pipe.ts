@@ -23,6 +23,8 @@ export type Watched = {
 
 // A part that writes on after its reader has gone.
 const SIGPIPE = 141
+// A part ended by SIGKILL: by the system when memory ran out, or by a `kill -9` or a `timeout -k`. Which, nobody knows here.
+const SIGKILL = 137
 const NAME_LIMIT = 60
 
 /** The last pipe of `command`, when `program` is a shell that knows how its parts ended and one of them is worth a word. */
@@ -66,7 +68,7 @@ export function note(watched: Watched, written: string, printed: number) {
   const failed = watched.parts.findIndex((name, index) => name && codes[index] !== 0 && codes[index] !== SIGPIPE)
   return failed === -1
     ? undefined
-    : `Exit code: 0, but \`${watched.parts[failed]}\` in the pipe ended with ${codes[failed]}.`
+    : `Exit code: 0, but \`${watched.parts[failed]}\` in the pipe ended with ${codes[failed]}${codes[failed] === SIGKILL ? " (SIGKILL, as when memory runs out)" : ""}.`
 }
 
 /** Its words before the first redirect, undefined when what runs is only known to the shell. */

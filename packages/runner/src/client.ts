@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
 import { Cause, Deferred, Duration, Effect, Exit, Queue, Schedule, Schema, Scope, Stream } from "effect"
+import { OomRank } from "@opencode/util/oom-rank"
 import { RunnerLock } from "./lock.js"
 import { RunnerPaths } from "./paths.js"
 import { RunnerProtocol } from "./protocol.js"
@@ -346,10 +347,15 @@ const unlocked = (directory: string) =>
     Effect.as(undefined),
   )
 
+// The first line is `OomRank.takeBack` in the shell's own words.
+const LAUNCH = `{ read -r __rank </proc/self/oom_score_adj && [ "$__rank" = ${OomRank.COMMAND} ] && echo 0 >/proc/self/oom_score_adj; } 2>/dev/null
+"$@" </dev/null >/dev/null 2>>"$RUNNER_LOG" & wait "$!"`
+
 /**
  * Starts the runner `argv` (`openforge runner <directory>`) detached, so it belongs to neither this process nor its
  * group and outlives it. Its stderr goes to the folder's log. The shell that starts it waits for it and ends as it did,
- * so that its end is known here; `release` ends that shell, and the runner goes on without a parent.
+ * so that its end is known here; `release` ends that shell, and the runner goes on without a parent. Started from a
+ * command, both give up its rank (`OomRank`).
  */
 export const launch = (
   argv: ReadonlyArray<string>,
@@ -363,7 +369,7 @@ export const launch = (
       if (sizeOf(log) > LOG_LIMIT) fs.rmSync(log, { force: true })
       const from = sizeOf(log)
       const ended = Deferred.makeUnsafe<Ended>()
-      const child = spawn("/bin/sh", ["-c", '"$@" </dev/null >/dev/null 2>>"$RUNNER_LOG" & wait "$!"', "sh", ...argv], {
+      const child = spawn("/bin/sh", ["-c", LAUNCH, "sh", ...argv], {
         detached: true,
         stdio: "ignore",
         env: { ...env, RUNNER_LOG: log },

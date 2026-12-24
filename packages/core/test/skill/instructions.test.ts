@@ -208,6 +208,30 @@ describe("SkillInstructions", () => {
     }).pipe(Effect.provide(layer(() => skills)))
   })
 
+  it.effect("names as many of the skills an MCP server took away as its budget holds, and counts the rest", () => {
+    let skills = served("many", 1_000)
+    return Effect.gen(function* () {
+      const instructions = yield* SkillInstructions.Service
+      const load = instructions.load(PermissionPolicy.fromRules([]))
+      const start = yield* load.pipe(Effect.flatMap(readInitial))
+      for (const left of [500, 1]) {
+        skills = served("many", left)
+        const { text } = yield* load.pipe(Effect.flatMap((context) => readUpdate(context, start)))
+        expect(text).toStartWith(
+          `The following skill IDs are no longer available and must not be used: many:skill-${String(left).padStart(3, "0")}, `,
+        )
+        const named = text.match(/many:skill-\d+/g)?.length ?? 0
+        expect(named).toBeGreaterThan(100)
+        expect(text).toEndWith(`, ${1_000 - left - named} more of MCP server many (load "many:" for those there are).`)
+        expect(text.length / 4).toBeLessThan(1_050)
+      }
+      // A few are all named.
+      skills = served("many", 997)
+      const few = yield* load.pipe(Effect.flatMap((context) => readUpdate(context, start)))
+      expect(few.text).toEndWith("must not be used: many:skill-997, many:skill-998, many:skill-999.")
+    }).pipe(Effect.provide(layer(() => skills)))
+  })
+
   it.effect("cuts an MCP server's description that is longer than the standard allows", () =>
     Effect.gen(function* () {
       const instructions = yield* SkillInstructions.Service

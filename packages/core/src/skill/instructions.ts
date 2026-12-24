@@ -21,14 +21,25 @@ type Summary = typeof Summary.Type
 // in the stored summary, so a chat recorded before keeps its values.
 //
 // Whoever runs an MCP server decides how many skills it lists, so each server's lines get a budget here, in tokens, at
-// the chat's start and in every later update. Past it, one line says how many more there are and the id that lists them.
+// the chat's start and in every later update, and so do the IDs it takes away. Past it, one line says how many more
+// there are and the ID that lists them.
 const SERVER_BUDGET = 1_000
 // The longest description the agent skills standard allows; a server's longer one is cut.
 const SERVER_DESCRIPTION = 1_024
 
-const line = (skill: Summary) => {
-  const description = skill.description.replace(/\s+/g, " ").trim()
-  return `- ${skill.id}: ${skill.server === undefined || description.length <= SERVER_DESCRIPTION ? description : `${description.slice(0, SERVER_DESCRIPTION).trimEnd()}…`}`
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim()
+const line = (skill: Summary) => `- ${skill.id}: ${oneLine(skill.description)}`
+const cost = (text: string) => (text.length + 1) / Token.CHARS_PER_TOKEN
+
+/** A skill as its server lists it, with no longer a description than the standard allows. */
+const served = (skill: Summary, server: string): Summary => {
+  const description = oneLine(skill.description)
+  return {
+    ...skill,
+    server,
+    description:
+      description.length <= SERVER_DESCRIPTION ? description : `${description.slice(0, SERVER_DESCRIPTION).trimEnd()}…`,
+  }
 }
 
 const entries = (skills: ReadonlyArray<Summary>) => {
@@ -38,7 +49,7 @@ const entries = (skills: ReadonlyArray<Summary>) => {
     if (skill.server === undefined) return [text]
     const server = servers.get(skill.server) ?? { spent: 0, more: 0 }
     servers.set(skill.server, server)
-    server.spent += (text.length + 1) / Token.CHARS_PER_TOKEN
+    server.spent += cost(text)
     if (server.spent <= SERVER_BUDGET) return [text]
     server.more++
     return []
@@ -74,19 +85,28 @@ const changes = Instructions.listUpdate<Summary>({
   },
 })
 
-// A server that lists no skill any more is named once, however many it had.
+// The IDs a server took away have its budget too, the rest counted; one that lists none any more is named once.
 const update = (previous: ReadonlyArray<Summary>, current: ReadonlyArray<Summary>) => {
+  const listed = new Set(current.map((skill) => skill.id))
   const left = new Set(current.map((skill) => skill.server))
-  const gone = Array.from(Map.groupBy(previous, (skill) => skill.server)).flatMap(([server, skills]) =>
-    server === undefined || left.has(server) || skills.length === 1 ? [] : [{ server, skills }],
+  const removed = Map.groupBy(
+    previous.filter((skill) => skill.server !== undefined && !listed.has(skill.id)),
+    (skill) => skill.server,
   )
-  return changes(
-    [
-      ...previous.filter((skill) => !gone.some((item) => item.server === skill.server)),
-      ...gone.map((item) => ({ ...item.skills[0], id: Skill.ID.make(`every skill of MCP server ${item.server}`) })),
-    ],
-    current,
-  )
+  const unnamed = new Set<Skill.ID>()
+  const counted = Array.from(removed).flatMap(([server, skills]) => {
+    if (server === undefined) return []
+    const whole = !left.has(server) && skills.length > 1
+    let spent = 0
+    const more = skills.filter((skill) => whole || (spent += cost(`${skill.id},`)) > SERVER_BUDGET)
+    if (more.length === 0) return []
+    more.forEach((skill) => unnamed.add(skill.id))
+    const words = whole
+      ? `every skill of MCP server ${server}`
+      : `${more.length} more of MCP server ${server} (load "${Skill.serverList(server)}" for those there are)`
+    return [{ ...more[0], id: Skill.ID.make(words) }]
+  })
+  return changes([...previous.filter((skill) => !unnamed.has(skill.id)), ...counted], current)
 }
 
 /** The skills of the MCP server a `Skill.serverList` ID names. */
@@ -106,7 +126,7 @@ export const listedBy = Effect.fn("SkillInstructions.listedBy")(function* (
 export const ofServer = (server: string, skills: ReadonlyArray<Skill.Info>) =>
   [
     `The skills of MCP server ${server}; load one with the skill tool by its id:`,
-    ...summaries(skills).map((skill) => line({ ...skill, server })),
+    ...summaries(skills).map((skill) => line(served(skill, server))),
   ].join("\n")
 
 const summaries = (skills: ReadonlyArray<Skill.Info>) =>
@@ -138,7 +158,7 @@ const layer = Layer.effect(
             Skill.isUri(path)
               ? skills
                   .origin(skill.id)
-                  .pipe(Effect.map((origin): Summary => (origin ? { ...skill, server: origin.server } : skill)))
+                  .pipe(Effect.map((origin): Summary => (origin ? served(skill, origin.server) : skill)))
               : Effect.succeed<Summary>(skill),
         )
         return Instructions.make<ReadonlyArray<Summary>>({

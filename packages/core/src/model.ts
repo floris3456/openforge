@@ -284,11 +284,12 @@ const layer = Layer.effect(
             ]
           }),
         )
-        // openforge: OpenCode's free models only where the home opted in (the `free_models` flag).
+        // openforge: OpenCode's free models only where the home opted in (the `free_models` flag). A voice model starts
+        // only with a key or a sign-in of the home's, and names no price in OpenCode Console's config.
         if (!free)
           for (const providerID of [Provider.ID.opencode, Provider.ID.make("opencode-go")])
             byProvider.get(providerID)?.forEach((model, id, models) => {
-              if (!model.cost.some((cost) => cost.input > 0)) models.delete(id)
+              if (model.type !== "realtime" && !model.cost.some((cost) => cost.input > 0)) models.delete(id)
             })
         // A model's speeds ("gpt-5.5-fast") are offered only while the model is: whatever disabled or removed the
         // model, such as a workspace's settings, did not name its speeds.

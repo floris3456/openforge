@@ -100,6 +100,7 @@ export default Runtime.handler(
     const { Desktop } = yield* Effect.promise(() => import("../../notify/desktop"))
     const { PlayerClipboard } = yield* Effect.promise(() => import("../../notify/clipboard"))
     const { Keys } = yield* Effect.promise(() => import("../../notify/keys"))
+    const { DesktopSession } = yield* Effect.promise(() => import("../../notify/session"))
     const { Player } = yield* Effect.promise(() => import("../../notify/player"))
     const { Speaker } = yield* Effect.promise(() => import("../../notify/speaker"))
     // The TUI's own built-in sounds, from this install.
@@ -164,7 +165,15 @@ export default Runtime.handler(
         )
       },
       occurrence: (occurrence: Attention.Occurrence, isTest: boolean) => player.receive(occurrence, isTest),
-      ...(pastes ? { clipboard: PlayerClipboard.create({ route, keys }) } : {}),
+      ...(pastes
+        ? {
+            clipboard: PlayerClipboard.create({
+              route,
+              keys,
+              desktop: () => DesktopSession.refresh(input.installed || input.standIn),
+            }),
+          }
+        : {}),
     }
     if (route !== undefined) say(`Connecting to ${label}...`)
     const updater = yield* Updater.Service

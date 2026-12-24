@@ -20,6 +20,8 @@ const READ_MS = 10_000
 /** After this computer said the key was pressed here, it may be asked for the content this long. */
 const ANSWERED_MS = 5_000
 
+type Host = Pick<HostClipboardService, "read"> & Partial<Pick<HostClipboardService, "dispose">>
+
 /** What the person runs here to reach that machine: ssh, the program of `--via`, or openforge itself, also in tmux. */
 export function programs(route: Relay.Route | undefined) {
   if (route === undefined) return [Product.binary, "tmux"]
@@ -32,17 +34,17 @@ export function create(input: {
   /** Who watches this computer's terminals for keys. */
   readonly keys?: Terminals.Keys
   readonly pressed?: () => Promise<Terminals.Pressed>
-  readonly host?: () => Pick<HostClipboardService, "read">
+  readonly host?: () => Host
+  /** Called before the clipboard is read: brings up to date where this computer's desktop is. */
+  readonly desktop?: () => Promise<void>
 }): Follow.ClipboardOf {
   const names = programs(input.route)
   const pressed = input.pressed ?? (() => Terminals.pressedHere(names, input.keys))
   const state = {
-    host: undefined as Pick<HostClipboardService, "read"> | undefined,
     /** When this computer last said yes, until its clipboard was read for it. */
     yes: undefined as number | undefined,
   }
-  const host = () =>
-    (state.host ??= (input.host ?? (() => createHostClipboard({ maxReadBytes: LIMIT_BYTES, timeoutMs: READ_MS })))())
+  const host = input.host ?? (() => createHostClipboard({ maxReadBytes: LIMIT_BYTES, timeoutMs: READ_MS }))
   return {
     computer: input.computer ?? hostname(),
     async asked({ ask }) {
@@ -55,12 +57,15 @@ export function create(input: {
       state.yes = undefined
       if (yes === undefined || performance.now() - yes > ANSWERED_MS)
         return { type: "where", here: false, terminals: 0 }
-      return read(host())
+      await input.desktop?.()
+      // One for each paste: the desktop may be another than at the last.
+      const clipboard = host()
+      return read(clipboard).finally(() => void clipboard.dispose?.())
     },
   }
 }
 
-async function read(host: Pick<HostClipboardService, "read">): Promise<Attention.ClipboardReply> {
+async function read(host: Host): Promise<Attention.ClipboardReply> {
   const result = await host
     .read({ preferredTypes: ["image/png", "text/plain"], selection: "clipboard" })
     .catch(() => undefined)

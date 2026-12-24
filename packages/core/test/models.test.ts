@@ -2104,6 +2104,20 @@ describe("ModelsDev Service", () => {
     }),
   )
 
+  it.effect("every reader of one catalog gets the same list, so what is prepared from it is prepared once", () =>
+    Effect.gen(function* () {
+      const cache = makeCache()
+      writeCache(cache, fixture, 0)
+      const state = yield* Ref.make<MockState>(initialState)
+      yield* Effect.gen(function* () {
+        const svc = yield* ModelsDev.Service
+        for (const speeds of [false, true])
+          for (const promotions of [false, true])
+            expect(yield* svc.get(speeds, promotions)).toBe(yield* svc.get(speeds, promotions))
+      }).pipe(Effect.provide(buildLayer(state, cache)))
+    }),
+  )
+
   it.effect("models alike in their variants, capabilities or prices have one object for them", () =>
     Effect.gen(function* () {
       const catalog = JSON.stringify({

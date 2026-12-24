@@ -104,11 +104,12 @@ export const node = makeLocationNode({
 })
 
 /** The first `most` characters, never half of one. */
-function first(text: string, most: number) {
+export function first(text: string, most: number) {
   return text.length <= most ? text : Array.from(text).slice(0, most).join("")
 }
 
-function why(exit: Exit.Failure<unknown, { readonly _tag: string }>) {
+/** What went wrong, by its name alone. */
+export function why(exit: Exit.Failure<unknown, { readonly _tag: string }>) {
   const error = Exit.findErrorOption(exit)
   return error._tag === "Some" ? error.value._tag : "unexpected"
 }

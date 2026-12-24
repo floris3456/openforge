@@ -63,6 +63,7 @@ import {
   toolPlace,
   withoutPlaceMark,
   type ExecuteCall,
+  questionsReturned,
 } from "../../util/tool-display"
 import { DialogExecute } from "./dialog-execute"
 import { SessionArrival } from "@opencode/schema/session-arrival"
@@ -4584,8 +4585,20 @@ function Question(props: ToolProps) {
           </box>
         </BlockTool>
       </Match>
-      <Match when={true}>
+      {/* openforge: it never reached the person, who must not think that he missed it. */}
+      <Match when={props.metadata.returned === true}>
         <InlineTool icon="→" pending="Asking questions…" complete={count()} part={props.part}>
+          {questionsReturned(count())}
+        </InlineTool>
+      </Match>
+      <Match when={true}>
+        {/* openforge: "Asked" only once it was: until it is on the screen it may still be given back. */}
+        <InlineTool
+          icon="→"
+          pending="Asking questions…"
+          complete={props.part.state.status !== "running" && count()}
+          part={props.part}
+        >
           Asked {count()} question{count() !== 1 ? "s" : ""}
         </InlineTool>
       </Match>

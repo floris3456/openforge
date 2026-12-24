@@ -1,4 +1,4 @@
-import { CliRenderEvents, InputRenderable, RGBA, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
+import { InputRenderable, RGBA, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
 import { Keymap, type KeymapCommand } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { entries, filter, flatMap, groupBy, pipe } from "remeda"
@@ -22,6 +22,7 @@ import {
 } from "./dialog"
 import { Locale } from "../util/locale"
 import { stringWidth } from "../util/string-width"
+import { afterLayout } from "../util/after-layout"
 import { getScrollAcceleration } from "../util/scroll"
 import { useConfig, useCursorStyle, useNewDesigns } from "../config"
 import { moveSelection, reconcileSelection } from "./select-controller"
@@ -178,14 +179,12 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   let pendingScroll: (() => void) | undefined
 
   function scrollAfterLayout(center: boolean, value: T) {
-    if (pendingScroll) renderer.off(CliRenderEvents.FRAME, pendingScroll)
-    pendingScroll = () => {
+    pendingScroll?.()
+    pendingScroll = afterLayout(renderer, () => {
       pendingScroll = undefined
       if (!isDeepEqual(selected()?.value, value)) return
       scrollToSelection(center)
-    }
-    renderer.once(CliRenderEvents.FRAME, pendingScroll)
-    renderer.requestRender()
+    })
   }
 
   createEffect(
@@ -449,8 +448,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     ),
   )
   onCleanup(() => {
-    if (!pendingScroll) return
-    renderer.off(CliRenderEvents.FRAME, pendingScroll)
+    pendingScroll?.()
     pendingScroll = undefined
   })
 

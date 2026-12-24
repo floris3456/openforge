@@ -48,6 +48,7 @@ import { CallID, durablePhases, Tool } from "@opencode/core/tool"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { Form } from "@opencode/core/form"
+import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { App } from "@opencode/core/app"
 import { languageModel } from "../../ai/test/lib/model"
@@ -93,6 +94,7 @@ const plugins = makeLocationNode({
     Permission.node,
     Session.node,
     SessionOpenQuestions.node,
+    MemoryQuestionCheck.node,
     Job.node,
     SessionArrivals.node,
     RipgrepBinary.node,

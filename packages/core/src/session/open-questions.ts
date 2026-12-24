@@ -31,8 +31,10 @@ export interface Interface {
   readonly follow: (forms: Form.Interface, open: Form.Open<unknown>) => Effect.Effect<void>
   /** Withdraws the chat's open questions: they leave the screen, and the chat is told. */
   readonly withdraw: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  /** The chats with a question an earlier process left open. */
+  readonly asked: Effect.Effect<ReadonlyArray<SessionSchema.ID>>
   /** Shows the open questions an earlier process left again and follows them; delivers those answered meanwhile. */
-  readonly restore: Effect.Effect<void>
+  readonly restore: (of: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>) => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionOpenQuestions") {}
@@ -176,9 +178,13 @@ export const layer = Layer.effect(
         { discard: true },
       ).pipe(Effect.uninterruptible)
 
-    const restore: Interface["restore"] = Effect.gen(function* () {
+    const asked: Interface["asked"] = Effect.map(continuity.requests.opened, (requests) => [
+      ...new Set(requests.map((request) => request.sessionID)),
+    ])
+
+    const restore: Interface["restore"] = Effect.fn("SessionOpenQuestions.restore")(function* (of) {
       yield* Effect.forEach(
-        yield* continuity.requests.opened,
+        yield* Effect.filter(yield* continuity.requests.opened, (request) => of(request.sessionID)),
         (request) =>
           show(request).pipe(
             Effect.flatMap((shown) => (shown === "shown" ? Effect.void : continuity.requests.remove(request.id))),
@@ -190,7 +196,7 @@ export const layer = Layer.effect(
       )
     })
 
-    return Service.of({ arrived, follow, withdraw, restore })
+    return Service.of({ arrived, follow, withdraw, asked, restore })
   }),
 )
 

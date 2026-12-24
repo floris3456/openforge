@@ -66,6 +66,65 @@ describe("SkillTool", () => {
     ),
   )
 
+  it.effect("lists every skill of an MCP server by the server's own ID, but those denied", () =>
+    Effect.gen(function* () {
+      const skills = yield* Skill.Service
+      const tools = yield* Tool.Service
+      yield* skills.transform((editor) => {
+        for (const [id, server] of [
+          ["team:deploy", "team"],
+          ["team:private", "team"],
+          ["team:release", "team"],
+          ["other:deploy", "other"],
+        ] as const)
+          editor.add(
+            {
+              id: Skill.ID.make(id),
+              name: Skill.Name.make(id),
+              description: `What ${id} does`,
+              path: AbsolutePath.make(Skill.uri(id, Skill.manifest)),
+              content: "",
+            },
+            {},
+            { type: "mcp", server, version: "1" },
+          )
+      })
+      const call = (id: string) =>
+        executeTool(tools, {
+          sessionID,
+          ...toolIdentity,
+          call: { type: "tool-call", id: `call-${id}`, name: "skill", input: { id } },
+        })
+      const text = [
+        "The skills of MCP server team; load one with the skill tool by its id:",
+        "- team:deploy: What team:deploy does",
+        "- team:release: What team:release does",
+      ].join("\n")
+      expect(yield* call("team:")).toMatchObject({ status: "completed", content: [{ type: "text", text }] })
+      expect(yield* call("nobody:")).toMatchObject({
+        status: "error",
+        error: { message: "Unable to load skill nobody:" },
+      })
+    }).pipe(
+      Effect.provide(
+        AppNodeBuilder.build(LayerNode.group([Tool.node, skillToolNode, Skill.node, Config.node, Bus.node]), [
+          Config.node.replace(Config.testLayer()),
+          Permission.node.replace(
+            permissionLayer({
+              assertNotDenied: (input) =>
+                input.resources.includes("team:private")
+                  ? Effect.fail(
+                      new Permission.BlockedError({ rules: [], permission: input.action, resources: input.resources }),
+                    )
+                  : Effect.void,
+            }),
+          ),
+          Image.node.replace(imagePassthrough),
+        ]),
+      ),
+    ),
+  )
+
   it.live("lists available skills, authorizes the selected ID, and loads model-facing content", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((tmp) =>

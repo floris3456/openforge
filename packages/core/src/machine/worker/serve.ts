@@ -12,6 +12,7 @@ import { RunnerLock } from "@opencode/runner/lock"
 import { RunnerMemory } from "@opencode/runner/memory"
 import { RunnerOutput } from "@opencode/runner/output"
 import { OomRank } from "@opencode/util/oom-rank"
+import { ProcessSession } from "@opencode/util/process-session"
 import { FolderID } from "../../filesystem/folder-id.js"
 import { ShellTools } from "../../shell/tools.js"
 import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
@@ -40,7 +41,7 @@ export const IDLE_EXIT = 60_000
 export const ENDED_KEPT = 60 * 60 * 1000
 /** How long a process whose leader exited may still hold its pipes before they are closed, as in the tool runner. */
 const DRAIN = 1_000
-/** openforge: how long a group a killed leader left gets between SIGTERM and SIGKILL, as in the tool runner. */
+/** openforge: how long what a killed leader left gets between SIGTERM and SIGKILL, as in the tool runner. */
 const KILL_AFTER = 3_000
 /** How long a watch gathers changes before sending them. */
 const WATCH_BATCH = 50
@@ -86,8 +87,10 @@ interface Process {
   copy?: RunnerOutput.Writer
   /** openforge: it was started with a copy (`x-output`), so a later service may still ask how it ended. */
   readonly copied?: boolean
-  /** openforge: the daemon has signalled its group, so a leader that dies of it needs no signal passed on. */
-  signalled?: boolean
+  /** openforge: all it started, but what took a session of its own; none for a terminal. */
+  readonly session?: ProcessSession.Held
+  /** openforge: what the daemon signalled it with, so a leader that dies of it needs no signal passed on. */
+  signalled?: string
 }
 
 /** One link's end, as the daemon's socket or a test's pipe gives it. */
@@ -112,7 +115,7 @@ export interface Interface {
 
 /**
  * The worker's side of the wire protocol, whatever carries it: files as the local environment does them, processes
- * spawned as the tool runner spawns them (own process group, merged output with offsets), terminals through the TUI's
+ * spawned as the tool runner spawns them (own session, merged output with offsets), terminals through the TUI's
  * PTY module, watches as the watcher's native subscriptions. `changed` is told whenever `idle` may have changed.
  */
 export const make = (
@@ -135,6 +138,8 @@ export const make = (
     readonly tools?: string
     /** openforge: how long an ended process is kept with no link; `ENDED_KEPT` by default. */
     readonly kept?: number
+    /** openforge: how long what a command started gets between SIGTERM and SIGKILL; `KILL_AFTER` by default. */
+    readonly killAfter?: number
   } = {},
 ): Interface => {
   const withTools = ShellTools.make(
@@ -266,13 +271,9 @@ export const make = (
   const signal = (entry: Process, name: string) => {
     if (entry.ended) return
     if (entry.terminal) return entry.terminal.kill(name)
-    entry.signalled = true
-    // Its own process group, so a shell's children get the signal too, as in the tool runner.
-    try {
-      process.kill(-entry.pid, name as NodeJS.Signals)
-    } catch {
-      entry.child?.kill(name as NodeJS.Signals)
-    }
+    entry.signalled = name
+    // openforge: all it started gets the signal too, as in the tool runner.
+    if (!entry.session || !ProcessSession.signal(entry.session, name)) entry.child?.kill(name as NodeJS.Signals)
   }
 
   // The copy is written as the tool runner writes a command's output file, at most `RunnerOutput.LIMIT` bytes, and put
@@ -366,6 +367,7 @@ export const make = (
       id: message.id,
       pid: spawned.pid,
       child: spawned,
+      ...(process.platform === "win32" ? {} : { session: ProcessSession.hold(spawned.pid) }),
       chunks: [],
       kept: 0,
       bytes: 0,
@@ -422,9 +424,14 @@ export const make = (
       })
     }
     spawned.once("exit", (code, name) => {
-      // openforge: a leader killed from outside (`kill <pid>`, the PID the shell tool reports) takes its group with
-      // it, as in the tool runner: the rest of a pipeline would otherwise run on, orphaned under the machine's init.
-      if (name !== null && !entry.signalled && process.platform !== "win32") spread(entry.pid, name)
+      if (entry.session) {
+        ProcessSession.ended(entry.session)
+        // openforge: a leader killed from outside (`kill <pid>`, the PID the shell tool reports) takes all it started
+        // with it, as in the tool runner: the rest of a pipeline would otherwise run on, orphaned under the machine's
+        // init. What outlives the daemon's own SIGTERM gets its SIGKILL here: once the leader is gone, the home sends none.
+        if (name !== null && !entry.signalled) ProcessSession.signal(entry.session, name)
+        if ((entry.signalled ?? name) === "SIGTERM") ProcessSession.kill(entry.session, options.killAfter ?? KILL_AFTER)
+      }
       exit =
         entry.stopped !== undefined
           ? { code: entry.stopped }
@@ -812,6 +819,8 @@ export const make = (
       while (running.some((process) => !process.ended) && Date.now() < deadline)
         await new Promise((resolve) => setTimeout(resolve, 50))
       running.forEach((process) => signal(process, "SIGKILL"))
+      // openforge: what outlived its leader, too.
+      running.forEach((process) => process.session && ProcessSession.signal(process.session, "SIGKILL"))
     },
   }
 }
@@ -1018,13 +1027,6 @@ const attempt = <A>(run: () => A): A | Error => {
   } catch (error) {
     return error instanceof Error ? error : new Error(String(error))
   }
-}
-
-// openforge: sends `name` on to the group `pgid`, then after a SIGTERM a SIGKILL to whatever still runs `KILL_AFTER`
-// later. A group that is gone has nothing left to signal.
-const spread = (pgid: number, name: NodeJS.Signals) => {
-  attempt(() => process.kill(-pgid, name))
-  if (name === "SIGTERM") setTimeout(() => attempt(() => process.kill(-pgid, "SIGKILL")), KILL_AFTER).unref()
 }
 
 const stringEnv = (env: NodeJS.ProcessEnv) =>

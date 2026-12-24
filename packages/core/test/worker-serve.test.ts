@@ -17,6 +17,7 @@ import { Link } from "../src/machine/link"
 import { environmentConformance } from "./lib/environment-conformance"
 import { tmpdir } from "./fixture/tmpdir"
 import { service, start } from "../../runner/test/fixture/admission"
+import { alive, ends, script, started as begun, sweep } from "../../runner/test/fixture/process-session"
 
 type Message = MachineExtension.FromWorkerAny | Hello
 
@@ -493,6 +494,34 @@ describe("worker", () => {
       }
     },
   )
+
+  // `timeout` makes a process group of its own, so a signal to the command's group alone leaves it running with all it
+  // started (workspace task 0evh5178982s). The home's service sends the same for a stop and at a command's own limit.
+  for (const way of ["a `kill` of its number from outside", "the home's stop"])
+    for (const ignore of [false, true])
+      test.skipIf(process.platform === "win32")(
+        `${way} ends what a command started in a group of its own${ignore ? ", even what ignores a SIGTERM" : ""}, and not what has a session of its own`,
+        async () => {
+          await using tmp = await tmpdir()
+          const worker = WorkerServe.make({ killAfter: 200 })
+          const wire = link()
+          const served = worker.connect(wire.end)
+          const run = id()
+          const argv = ["sh", "-c", script(tmp.path, { ignore })]
+          served.receive({ type: "start", id: run, argv, cwd: os.tmpdir(), env: {}, stdin: false })
+          const started = await wire.until(is("started", (message) => message.id === run))
+          const { inner, apart } = await begun(tmp.path)
+          try {
+            if (way === "the home's stop") served.receive({ type: "kill", id: run, signal: "SIGTERM" })
+            else process.kill(started.pid, "SIGTERM")
+            await wire.until(is("exit", (message) => message.id === run))
+            expect(await ends(inner)).toBe(true)
+            expect(alive(apart)).toBe(true)
+          } finally {
+            sweep(inner, apart, started.pid)
+          }
+        },
+      )
 
   test("runs a terminal", async () => {
     const worker = WorkerServe.make()

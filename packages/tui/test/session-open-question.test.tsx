@@ -120,3 +120,46 @@ test("a question whose call returned without an answer stays on screen while the
   )
   expect(answered).toContain("Asked 1 question")
 })
+
+// A question that states what he can't refuse goes back to its agent, before he sees it (the workspace's task
+// jrgxfc1hcpgm): the transcript says so, never that he was asked, or that an answer is missing.
+for (const [what, state, line] of [
+  [
+    "given back to its agent",
+    {
+      status: "completed",
+      metadata: { returned: true },
+      content: [{ type: "text", text: "This states a condition." }],
+    },
+    "Question given back to the agent, nothing for you to answer",
+  ],
+  ["still being checked", { status: "running", metadata: {}, content: [] }, "Asking questions…"],
+] as const)
+  test(`a question ${what} doesn't read as one he was asked`, async () => {
+    await using home = await tmpdir()
+    const input = { questions: [{ question: "May I land it? Done scenes stay.", header: "Land", options: [] }] }
+    const asked = {
+      ...messages[1],
+      content: [
+        { type: "tool", id: "call_question", name: "question", time: { created: 2 }, state: { ...state, input } },
+      ],
+    } as unknown as SessionMessageInfo
+    await using setup = await createAppFixture({
+      width: 100,
+      height: 40,
+      state: home.path,
+      config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide" } },
+      args: { sessionID: session.id },
+      fetch: (url) => {
+        if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+        if (url.pathname === `/api/session/${session.id}/message`)
+          return json({ data: [asked, messages[0]], cursor: {} })
+        if (["form", "inbox", "permission"].some((kind) => url.pathname === `/api/session/${session.id}/${kind}`))
+          return json({ data: [] })
+        return undefined
+      },
+    })
+    const shown = await waitForHighlightedFrame(setup, (frame) => frame.includes(line))
+    expect(shown).not.toContain("Asked 1 question")
+    expect(shown).not.toContain("no answer")
+  })

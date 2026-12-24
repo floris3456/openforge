@@ -121,6 +121,8 @@ export interface Interface {
   readonly abandonSubtrees: (input: {
     readonly marker?: string
     readonly keep?: ReadonlySet<Session.ID>
+    /** openforge: only the subtrees whose top is one of these. */
+    readonly within?: ReadonlySet<Session.ID>
   }) => Effect.Effect<ReadonlyArray<Session.ID>>
   /**
    * Durably counts one more resume of an orphaned claim, returning the new
@@ -359,6 +361,9 @@ const layer = Layer.effect(
                       )`
               // One JSON parameter, so a large `keep` never meets SQLite's bind-variable limit.
               const keep = JSON.stringify([...(input.keep ?? [])])
+              const within = input.within
+                ? sql`AND EXISTS (SELECT 1 FROM json_each(${JSON.stringify([...input.within])}) AS w WHERE w.value = s.id)`
+                : sql``
               // Every Code Mode worker (agent() or agents.start() child) not in `keep` is dead after a
               // restart, idle or not: its script and handle died with the previous process, so nothing
               // under it may revive it.
@@ -366,6 +371,7 @@ const layer = Layer.effect(
                 WITH RECURSIVE dead_tree(id) AS (
                   SELECT s.id FROM ${SessionTable} AS s
                   WHERE NOT EXISTS (SELECT 1 FROM json_each(${keep}) AS k WHERE k.value = s.id)
+                    ${within}
                     AND ((s.parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${SessionTable} AS p WHERE p.id = s.parent_id))
                       ${markerRoot})
                   UNION

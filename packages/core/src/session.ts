@@ -313,8 +313,10 @@ export interface Interface {
   readonly shell: (
     input: Parameters<Session.Handle["shell"]>[0] & { sessionID: SessionSchema.ID },
   ) => ReturnType<Session.Handle["shell"]>
-  /** Reports the `!` commands an earlier service started and could not report, each once it ends. */
-  readonly recoverShells: () => Effect.Effect<void>
+  /** The `!` commands an earlier service started and could not report; `recover` reports one once it ends. */
+  readonly recoverShells: () => Effect.Effect<
+    ReadonlyArray<{ readonly sessionID: SessionSchema.ID; readonly recover: Effect.Effect<void> }>
+  >
   readonly skill: (
     input: Parameters<Session.Handle["skill"]>[0] & { sessionID: SessionSchema.ID },
   ) => ReturnType<Session.Handle["skill"]>

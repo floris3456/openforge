@@ -2232,11 +2232,13 @@ describe("SessionRestart background recovery", () => {
       const bus = yield* Bus.Service
       const parent = Session.ID.make("ses_failed_sweep_parent")
       const child = Session.ID.make("ses_failed_sweep_child")
-      const root = Session.ID.make("ses_failed_sweep_root")
+      const cut = Session.ID.make("ses_failed_sweep_cut")
+      const other = Session.ID.make("ses_failed_sweep_other")
       yield* seedSessions(database, [parent])
       yield* seedSessions(database, [child], { parent_id: parent })
-      yield* seedSessions(database, [root], { time_suspended: Date.now() })
-      yield* seedCutStep(database, root)
+      yield* seedSessions(database, [cut], { parent_id: parent, time_suspended: Date.now() })
+      yield* seedSessions(database, [other], { time_suspended: Date.now() })
+      yield* seedCutStep(database, cut)
       yield* jobs.start({
         id: child,
         type: "subagent",
@@ -2252,7 +2254,7 @@ describe("SessionRestart background recovery", () => {
       })
       yield* jobs.wait({ id: child })
 
-      // The completed report is admitted before recovery publishes the unrelated root's restart notice.
+      // The completed report is admitted before recovery publishes the restart notice of the parent's other child.
       const failure = new Error("failed to project restart notice")
       yield* bus.project(SessionEvent.Synthetic, () => Effect.die(failure))
       const scope = yield* Scope.fork(yield* Effect.scope)
@@ -2262,7 +2264,9 @@ describe("SessionRestart background recovery", () => {
       expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBe(failure)
       expect(yield* jobs.pendingBackground).toEqual([])
       yield* Context.get(context, SessionExecution.Service).awaitIdle(parent)
-      expect(drained).toEqual([])
+      yield* Context.get(context, SessionExecution.Service).awaitIdle(other)
+      // openforge: a chat of another family goes on all the same (`RestartFamilies`).
+      expect(drained).toEqual([other])
       expect(yield* doorbell(database, parent)).toBe(true)
     }),
   )

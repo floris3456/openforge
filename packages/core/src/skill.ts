@@ -89,6 +89,9 @@ export const available = (skills: ReadonlyArray<Info>, policy: PermissionPolicy.
 
 export const uri = (id: string, file?: string) => (file ? `skill://${id}/${file}` : `skill://${id}`)
 
+/** openforge: the ID the skill tool lists every skill of an MCP server for. No skill has it, as none has an empty name. */
+export const serverList = (server: string) => `${server}:`
+
 export const isUri = (value: string) => value.startsWith("skill://")
 
 /** Where a skill's files live: a folder on disk, or only in the registry under `skill://<id>/`. */
@@ -230,6 +233,8 @@ export interface Interface extends State.Transformable<Editor> {
    * Approving saves the exact version, so a changed skill is asked about again.
    */
   readonly approval: (id: ID) => Effect.Effect<{ resources: string[]; save: string[] }>
+  /** openforge: where a skill not on this machine comes from. */
+  readonly origin: (id: ID) => Effect.Effect<Origin | undefined>
   /** The body as the model is given it: `content`, led by where the skill came from when that isn't this machine. */
   readonly instructions: (id: ID) => Effect.Effect<string, LoadError>
 }
@@ -333,6 +338,7 @@ const layer = Layer.effect(
         const versioned = `${id}@${origin.version}`
         return { resources: [id, versioned], save: [versioned] }
       }),
+      origin: (id) => Effect.sync(() => state.get().entries.get(id)?.origin),
       instructions: Effect.fn("Skill.instructions")(function* (id) {
         const body = yield* content(id)
         const origin = state.get().entries.get(id)?.origin

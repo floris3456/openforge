@@ -181,6 +181,7 @@ export const toolMetadata = Schema.decodeUnknownSync(
     files: optional(Schema.Array(Schema.Unknown)),
     loaded: optional(Schema.Array(Schema.Unknown)),
     answers: optional(Schema.Array(Schema.Unknown)),
+    returned: optional(Schema.Boolean),
     diagnostics: optional(Schema.Record(Schema.String, Schema.Array(Schema.Unknown))),
   }).pipe(Schema.catchDecoding(() => Effect.succeed(Option.some({})))),
 )
@@ -2980,6 +2981,9 @@ ToolRegistry.register({
       if (count === 0) return ""
 
       if (completed()) return i18n.t("ui.question.subtitle.answered", { count })
+
+      // openforge: it never reached the person, who must not think that he missed it.
+      if (toolMetadata(props.metadata).returned) return i18n.t("ui.question.subtitle.returned")
 
       return `${count} ${i18n.plural("ui.common.question", count)}`
     })

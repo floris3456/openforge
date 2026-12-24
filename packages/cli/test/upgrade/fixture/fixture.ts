@@ -256,10 +256,30 @@ export async function publish(
   } satisfies Record<string, string | Uint8Array>
 }
 
+/** An answer of `bytes` in pieces, `wait` ms before each after the first; with `stall`, it stops halfway and stays open. */
+export function pieces(bytes: Uint8Array<ArrayBuffer>, options: { count: number; wait: number; stall?: boolean }) {
+  const size = Math.ceil(bytes.length / options.count)
+  return new Response(
+    new ReadableStream({
+      async start(controller) {
+        for (let index = 0; index < options.count; index++) {
+          if (options.stall && index >= options.count / 2) return
+          if (index) await Bun.sleep(options.wait)
+          controller.enqueue(bytes.slice(index * size, (index + 1) * size))
+        }
+        controller.close()
+      },
+    }),
+    { headers: { "content-length": String(bytes.length) } },
+  )
+}
+
 /** A local stand-in for GitHub Releases: `<url>/download/v<version>/<asset>` and `<url>/latest/download/<asset>`. */
 export const releaseServer = Effect.fnUntraced(function* (
   releases: Record<string, Record<string, string | Uint8Array>>,
   latest?: string,
+  /** Answers in the server's place: never, in part or slowly. */
+  instead?: (name: string, bytes: Uint8Array<ArrayBuffer>) => Response | Promise<Response> | undefined,
 ) {
   const requests: string[] = []
   const state = { latest }
@@ -268,6 +288,8 @@ export const releaseServer = Effect.fnUntraced(function* (
       Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
+        // Bun closes a silent connection after 10 s by itself; a stalled one stays open.
+        idleTimeout: 0,
         fetch(request) {
           const pathname = new URL(request.url).pathname
           requests.push(pathname)
@@ -278,7 +300,8 @@ export const releaseServer = Effect.fnUntraced(function* (
           const name = match?.at(-1)
           const body = version && name ? releases[version]?.[name] : undefined
           if (body === undefined) return new Response("not found", { status: 404 })
-          return new Response(typeof body === "string" ? body : new Blob([new Uint8Array(body)]))
+          const bytes = typeof body === "string" ? new TextEncoder().encode(body) : new Uint8Array(body)
+          return instead?.(name!, bytes) ?? new Response(bytes)
         },
       }),
     ),

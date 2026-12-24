@@ -511,6 +511,82 @@ describe("V2 mini transport", () => {
     await transport.close()
   })
 
+  const lists = [
+    '<earlier-user-messages>\n<message n="1">Is it ready?</message>\n<gap from="2" to="3">see the summary</gap>\n</earlier-user-messages>',
+    '<earlier-agent-messages>\nSent by others:\n<message n="1" from="agent">Draw the map.</message>\n</earlier-agent-messages>',
+  ]
+  const yours = "Your earlier messages\n1. Is it ready?\n2–3: see the summary"
+  const theirs = "Earlier messages from others\n1. agent: Draw the map."
+
+  for (const [name, kept, shown] of [
+    ["both lists", lists, `${yours}\n\n${theirs}`],
+    ["the person's list", lists.slice(0, 1), yours],
+    ["the list of others", lists.slice(1), theirs],
+  ] as const)
+    test(`shows ${name} after a stored summary as plain lines`, async () => {
+      const events = feed()
+      events.push(connected())
+      const ui = footer()
+      const transport = await createSessionTransport({
+        sdk: sdk({
+          streams: [events],
+          messages: { ses_1: [compaction("completed", ["## Transport", ...kept].join("\n\n"))] },
+        }),
+        sessionID: "ses_1",
+        thinking: false,
+        replay: true,
+        footer: ui.api,
+      })
+
+      expect(ui.commits).toMatchObject([
+        { text: "Compaction", compaction: true },
+        { kind: "assistant", text: "## Transport", phase: "progress" },
+        { kind: "assistant", text: "", phase: "final" },
+        { kind: "system", text: shown, messageID: "msg_compaction", partID: "compaction:earlier" },
+      ])
+      await transport.close()
+    })
+
+  test("shows the lists after a summary that was written live, which streamed without them", async () => {
+    const events = feed()
+    events.push(connected())
+    const ui = footer()
+    const transport = await createSessionTransport({
+      sdk: sdk({
+        streams: [events],
+        active: () => ({ ses_1: { type: "running" } }),
+        messages: { ses_1: [compaction("running", "")] },
+      }),
+      sessionID: "ses_1",
+      thinking: false,
+      footer: ui.api,
+    })
+    events.push({
+      id: "evt_compaction_delta",
+      created: 2,
+      type: "session.compaction.delta",
+      data: { sessionID: "ses_1", text: "Trans" },
+    })
+    events.push({
+      id: "evt_compaction_ended",
+      created: 3,
+      type: "session.compaction.ended",
+      durable: durable("ses_1", 3),
+      data: { sessionID: "ses_1", reason: "auto", text: ["Transport", ...lists].join("\n\n") },
+    })
+
+    while (!ui.commits.some((commit) => commit.kind === "system" && commit.partID === "compaction:earlier"))
+      await Bun.sleep(0)
+    expect(ui.commits).toMatchObject([
+      { text: "Compaction", compaction: true },
+      { text: "Trans", phase: "progress" },
+      { text: "port", phase: "progress" },
+      { text: "", phase: "final" },
+      { kind: "system", text: `${yours}\n\n${theirs}` },
+    ])
+    await transport.close()
+  })
+
   test("shows an active compaction boundary before live summary output without history replay", async () => {
     const events = feed()
     events.push(connected())

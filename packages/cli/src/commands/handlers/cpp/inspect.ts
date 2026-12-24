@@ -4,6 +4,7 @@ import { Service } from "@opencode/client/effect/service"
 import { Product } from "@opencode/schema/product"
 import { ServerConnection } from "../../../services/server-connection"
 import { Server, Standalone } from "../../commands"
+import { chat } from "../../../util/chat"
 import { errorMessage } from "../../../util/error"
 import { machine, on, variable } from "../../../util/here"
 
@@ -11,14 +12,12 @@ import { machine, on, variable } from "../../../util/here"
 // the service, which adds the install's client key; `openforge cpp rule`'s posts (workspace spec standing-rules.md,
 // section 6) and `task`'s and `goal`'s (the spec's change of 2026-12-12) are the writes. Inside a chat the shell tool
 // gives the service's address and a
-// token of this start of the service (core's `PacerInspect`, whose names these are); elsewhere the CLI signs in with
+// token of this start of the service (core's `PacerInspect`; `chat` reads them); elsewhere the CLI signs in with
 // the service's password as every command does, and starts the service when it is not running. A server named with
 // --server is the one it uses, in a chat too, and one that doesn't answer fails before the call. Every call names where
 // it comes from (the spec's change of 2026-12-12, "the rights to other projects belong to the project"): the chat it
 // runs in, else its folder, whose project the service names to CLIProxyPacer, which judges the call by that project's
 // rights to other projects.
-export const URL_VARIABLE = "OPENFORGE_CPP_URL"
-export const TOKEN_VARIABLE = "OPENFORGE_CPP_TOKEN"
 
 export const NO_NETWORK =
   "This command's sandbox has no network, so openforge's service can't be reached: run it with the network on."
@@ -77,7 +76,7 @@ export const write = Effect.fn("cli.cpp.write")(function* (
  * the service refuses one it can't open in a line that names it.
  */
 export const from = Effect.fnUntraced(function* (way: Way) {
-  const session = process.env.OPENCODE_SESSION_ID
+  const session = chat()?.session
   if (session && way.token) return { session }
   // The token opens the inspection routes alone, and only a shell of its own service has it.
   if (!way.server) return { directory: on(variable()) }
@@ -152,11 +151,13 @@ export interface Way {
 export const connect = Effect.fn("cli.cpp.connect")(function* () {
   const named = Option.getOrUndefined(Option.flatten(yield* Effect.serviceOption(Server)))
   const standalone = Option.getOrElse(yield* Effect.serviceOption(Standalone), () => false)
-  const url = process.env[URL_VARIABLE]
-  const token = process.env[TOKEN_VARIABLE]
-  const own: Way | undefined =
-    url && token ? { url, headers: { authorization: `Bearer ${token}` }, token: true } : undefined
-  if (named === undefined && (own || process.env.OPENCODE_SESSION_ID)) {
+  const inside = chat()
+  const own: Way | undefined = inside?.service && {
+    url: inside.service.url,
+    headers: { authorization: `Bearer ${inside.service.token}` },
+    token: true,
+  }
+  if (named === undefined && inside) {
     // A chat's command must not start a service of its own, and one without the token (the shell tool sets
     // OPENCODE_SESSION_ID on every one) may not read the service's password.
     if (standalone) return NO_STANDALONE

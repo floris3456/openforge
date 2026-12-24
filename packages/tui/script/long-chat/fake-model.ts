@@ -57,17 +57,22 @@ Bun.serve({
     const lines = Number(/\[lines (\d+)\]/.exec(prompt)?.[1] ?? (fast ? 280 : 0))
     const done = messages.slice(lastUser + 1).filter((message) => message.role === "tool").length
     const shell = body.tools?.map((tool) => tool.function?.name ?? "").find((name) => name.includes("shell"))
+    // A model openforge doesn't know gets the shell inside `execute` alone.
+    const script = body.tools?.some((tool) => tool.function?.name === "execute")
+    const command = lines
+      ? `echo step ${done + 1}; yes '${words.join(" ")}' | head -n ${lines}`
+      : `echo step ${done + 1}`
     const call =
-      shell && done + 1 < steps
-        ? {
-            name: shell,
-            arguments: JSON.stringify({
-              command: lines
-                ? `echo step ${done + 1}; yes '${words.join(" ")}' | head -n ${lines}`
-                : `echo step ${done + 1}`,
-            }),
-          }
-        : undefined
+      done + 1 >= steps
+        ? undefined
+        : shell
+          ? { name: shell, arguments: JSON.stringify({ command }) }
+          : script
+            ? {
+                name: "execute",
+                arguments: JSON.stringify({ code: `return await tools.shell(${JSON.stringify({ command })})` }),
+              }
+            : undefined
     const n = ++count
     console.log(
       JSON.stringify({

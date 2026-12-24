@@ -410,6 +410,8 @@ describe("what a reference opens", () => {
     openReview(setup.dialog, { sessionID: CHAT, task: AWAY, round: 1, item: 2, linked: true })
     await drawnUntil(() => plain().includes("round-1-item-2.md"))
     expect(plain()).toContain("Round 1, denied")
+    expect(plain()).toMatch(/item 2 · 2 of 2/)
+    expect(plain()).not.toContain("closed")
     expect(plain()).toContain("Higher, please.")
     expect(plain()).not.toContain("Pass P")
     const reads = fake.calls.length
@@ -419,6 +421,27 @@ describe("what a reference opens", () => {
     expect(fake.calls.slice(reads).filter((call) => call.method !== "GET")).toEqual([])
     expect(plain()).toContain("Round 1, denied")
     expect(plain()).toContain("round-1-item-2.md")
+  })
+
+  test("a task with nothing handed in yet says so, and offers no answer and no comment, which would be kept nowhere", async () => {
+    const { setup, fake, plain, drawnUntil } = await mounted(() => <text>BELOW</text>)
+    await using _ = setup
+    fake.review.reviews[AWAY] = reviewOf(AWAY, "Draw the kerb", "TheorySnap", [], {
+      task: { id: AWAY, title: "Draw the kerb", state: "todo" },
+    })
+    openReview(setup.dialog, { sessionID: CHAT, task: AWAY, linked: true })
+    await drawnUntil(() => plain().includes("Nothing handed in for review."))
+    expect(plain()).toContain("In todo")
+    expect(plain()).toContain("There is nothing to comment on yet.")
+    for (const words of ["Pass P", "to go", "0 of 0", "What you think"]) expect(plain()).not.toContain(words)
+    expect(plain()).not.toMatch(/ C +comment/)
+    const reads = fake.calls.length
+    for (const key of ["c", "h", "i", "p", "d"]) setup.app.mockInput.pressKey(key)
+    setup.app.mockInput.pressEnter()
+    await setup.settle()
+    expect(setup.app.renderer.currentFocusedEditor).toBeNull()
+    expect(fake.calls.slice(reads).filter((call) => call.method !== "GET")).toEqual([])
+    expect(plain()).toContain("Nothing handed in for review.")
   })
 
   test("a round its lead is to judge first says so, and he can answer it", async () => {

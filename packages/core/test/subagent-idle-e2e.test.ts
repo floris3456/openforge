@@ -1,6 +1,7 @@
 import { SessionContinuity } from "@opencode/core/continuity"
 import { describe, expect } from "bun:test"
 import { MemoryHeld } from "@opencode/core/memory/held"
+import { MemoryOrders } from "@opencode/core/memory/orders"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
@@ -90,6 +91,7 @@ const pluginSupervisor = makeLocationNode({
     SubagentJob.node,
     MemoryTask.node,
     MemoryHeld.node,
+    MemoryOrders.node,
     PacerModels.node,
     SubagentEnded.node,
     SubagentCaps.node,

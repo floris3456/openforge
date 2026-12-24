@@ -41,6 +41,7 @@ import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { MemoryHeld } from "@opencode/core/memory/held"
+import { MemoryOrders } from "@opencode/core/memory/orders"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { Snapshot } from "@opencode/core/snapshot"
@@ -194,6 +195,7 @@ const plugins = makeLocationNode({
     SubagentJob.node,
     MemoryTask.node,
     MemoryHeld.node,
+    MemoryOrders.node,
     PacerModels.node,
     SubagentEnded.node,
     SubagentCaps.node,
@@ -415,7 +417,8 @@ const diesAtStepEnd = Effect.gen(function* () {
 })
 
 /** Has the restart sweep run once more, to the end: whatever a start wakes is awake by then. */
-const swept = (generation: Generation) => Context.get(generation.context, SessionRestart.Service).resumeSuspendedSessions
+const swept = (generation: Generation) =>
+  Context.get(generation.context, SessionRestart.Service).resumeSuspendedSessions
 
 const lastRequest = (llm: TestLLM.TestInterface) =>
   llm.requests().pipe(Effect.map((requests) => JSON.stringify(requests.at(-1)?.messages)))

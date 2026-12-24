@@ -6,7 +6,11 @@ import { optional } from "./schema.js"
 
 // openforge's automatic updates (spec auto-update): with Settings › Updates "Automatic updates" on, the background
 // service checks for a new release when it starts and every 15 minutes, and switches to it as `openforge upgrade`
-// does. The setting is the `update` key of the service's global config: on is `auto`, off anything else.
+// does. The setting is the `update` key of the service's global config: on is `auto`, off anything else. Where no service
+// runs, another long-running openforge of that install does the same.
+
+/** How often a new release is looked for, in milliseconds. */
+export const INTERVAL_MS = 15 * 60_000
 
 /** An automatic update that failed and was rolled back; that release is not tried again on its own. */
 export interface Failure extends Schema.Schema.Type<typeof Failure> {}

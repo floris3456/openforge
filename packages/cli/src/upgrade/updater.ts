@@ -1,6 +1,6 @@
 // openforge's self-upgrade: one install method (GitHub releases, see ./release.ts), checked once at startup and
-// on `/update` or `openforge upgrade`. With automatic updates on, the background service also checks every 15 minutes
-// (./auto-update.ts).
+// on `/update` or `openforge upgrade`. With automatic updates on, the background service also checks every 15 minutes,
+// or, where none runs, another long-running openforge (./auto-update.ts).
 
 import { headers, type Endpoint } from "@opencode/client/effect/service"
 import { OpenCode, type UpgradeOutcome, type UpgradeState } from "@opencode/client/promise"
@@ -26,6 +26,8 @@ export type Policy = "disable" | "notify" | "auto"
 
 // Several processes may install the same release at once; one downloads, the others wait and find it installed.
 const installLock = { key: "openforge-release-install", timeout: Duration.minutes(15) }
+// Whose turn it is to look for a release where no service runs; `file` in the lock folder is as old as the last look.
+const lookLock = { key: "openforge-release-look", file: "release-looked-for" }
 
 export type UpgradeInput = {
   /** A version to switch to, kept or downloaded; the latest release when omitted. */
@@ -34,8 +36,8 @@ export type UpgradeInput = {
   readonly restoreDatabase?: boolean
   readonly notify?: (state: UpgradeState) => void
   /**
-   * Started by the background service's automatic update (spec auto-update): the upgrade log says so, and any failure
-   * marks `target` as bad, so that it is not tried again on its own.
+   * Started by an automatic update (spec auto-update): the upgrade log says so, a service that didn't run stays stopped,
+   * and any failure marks `target` as bad, so that it is not tried again on its own.
    */
   readonly automatic?: boolean
 }
@@ -54,6 +56,11 @@ export interface Interface {
   readonly unavailable: () => Effect.Effect<string | undefined>
   /** The latest release when it is newer than the one in use and did not fail before; one request for release.json. */
   readonly newer: () => Effect.Effect<string | undefined, UpgradeError>
+  /**
+   * Takes the turn to look for a release: whether no process of this install took it within `every`. With several of
+   * them, one looks and the others take over once it is gone.
+   */
+  readonly turn: (every: Duration.Duration) => Effect.Effect<boolean>
   /** Installs a release and switches to it while chats run, whatever the policy. */
   readonly upgrade: (input?: UpgradeInput) => Effect.Effect<UpgradeOutcome, UpgradeError>
   /** Returns once no process is switching releases, so the service in use is the one the switch left. */
@@ -241,8 +248,7 @@ export const make = Effect.fn("upgrade.updater.make")(function* (options: Option
         reason: `${Product.name} ${to} failed to start before and was rolled back (${bad.reason}; log: ${bad.log}); run "${Product.binary} upgrade ${to}" to try it again`,
       })
     const switching = yield* target()
-    if (input.automatic)
-      yield* ReleaseSwitch.note(switching, { from, to }, "automatic update, started by the background service")
+    if (input.automatic) yield* ReleaseSwitch.note(switching, { from, to }, "automatic update")
     const restore = yield* database(switching, { from, to, restore: input.restoreDatabase ?? false })
     // Every step from here on is in the upgrade log; a failed one leaves `from` in use.
     const failed = (reason: string) =>
@@ -312,6 +318,24 @@ export const make = Effect.fn("upgrade.updater.make")(function* (options: Option
     return latest.version
   })
 
+  const turn = Effect.fnUntraced(function* (every: Duration.Duration) {
+    const file = path.join(layout.locks, lookLock.file)
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* flock.acquire(lookLock.key, layout.locks)
+        const looked = yield* fs.stat(file).pipe(
+          Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
+          Effect.orElseSucceed(() => undefined),
+        )
+        const ago = looked === undefined ? undefined : Date.now() - looked
+        // A look in the future is a clock that was set back.
+        if (ago !== undefined && ago >= 0 && ago < Duration.toMillis(every)) return false
+        yield* fs.writeFileString(file, "")
+        return true
+      }),
+    ).pipe(Effect.orElseSucceed(() => false))
+  })
+
   const startup = (notify: (state: UpgradeState) => void) =>
     Effect.gen(function* () {
       if (options.local || options.disabled) return
@@ -334,6 +358,7 @@ export const make = Effect.fn("upgrade.updater.make")(function* (options: Option
     policy: () => readPolicy().pipe(Effect.provide(context)),
     unavailable: () => unavailable().pipe(Effect.provide(context)),
     newer: () => newer().pipe(Effect.provide(context)),
+    turn: (every) => turn(every).pipe(Effect.provide(context)),
     upgrade: (input) =>
       running
         .withPermits(1)(upgrade(input))

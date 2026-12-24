@@ -64,24 +64,73 @@ describe("Shell cleanup", () => {
     }),
   )
 
-  it.live("goes by the time in a command's id, so young files aren't looked at one by one", () =>
+  /** A command's output of `size` bytes and its exit file, last changed `age` days ago. */
+  const command = (fs: FSUtil.Interface, root: string, project: string, age: number, size = 100) =>
+    Effect.gen(function* () {
+      const at = new Date(Date.now() - age * 24 * 60 * 60 * 1_000)
+      const output = path.join(root, Shell.DIRECTORY, project, `sh_${Identifier.create(false, at.getTime())}.out`)
+      const exit = output.replace(/out$/, "exit")
+      yield* fs.ensureDir(path.dirname(output))
+      yield* fs.writeFileString(output, "x".repeat(size))
+      yield* fs.writeFileString(exit, "{}")
+      for (const file of [output, exit]) yield* fs.utimes(file, at, at)
+      return { output, exit }
+    })
+  const stay = (fs: FSUtil.Interface, commands: ReadonlyArray<{ output: string; exit: string }>) =>
+    Effect.forEach(commands, (item) => Effect.all([fs.exists(item.output), fs.exists(item.exit)])).pipe(
+      Effect.map((found) => found.map(([output, exit]) => (output === exit ? output : "one of two"))),
+    )
+
+  it.live("past the space for all of them, the oldest commands go first, across projects", () =>
     withStore((fs, root) =>
       Effect.gen(function* () {
-        const day = 24 * 60 * 60 * 1_000
-        const file = (age: number) =>
-          path.join(root, Shell.DIRECTORY, "first", `sh_${Identifier.create(false, Date.now() - age)}.exit`)
-        const [old, young] = [file(8 * day), file(6 * day)]
-        yield* fs.ensureDir(path.dirname(old))
-        for (const name of [old, young]) {
-          yield* fs.writeFileString(name, "{}")
-          // Older than its id says, so only the id can keep it.
-          yield* fs.utimes(name, new Date(), new Date(Date.now() - 9 * day))
-        }
+        const commands = [
+          yield* command(fs, root, "first", 4, 1024 ** 2),
+          yield* command(fs, root, "second", 3, 1024 ** 2),
+          yield* command(fs, root, "first", 2, 1024 ** 2),
+          yield* command(fs, root, "second", 1, 1024 ** 2),
+        ]
+        yield* Shell.cleanup({ space: 5 * 1024 ** 2 })
+        expect(yield* stay(fs, commands)).toEqual([true, true, true, true])
+        yield* Shell.cleanup({ space: 2.5 * 1024 ** 2 })
+        expect(yield* stay(fs, commands)).toEqual([false, false, true, true])
+      }),
+    ),
+  )
 
-        yield* Shell.cleanup()
+  it.live("a large output still being written takes no space from the others", () =>
+    withStore((fs, root) =>
+      Effect.gen(function* () {
+        const large = yield* command(fs, root, "first", 0, 4 * 1024 ** 2)
+        const small = [yield* command(fs, root, "first", 3), yield* command(fs, root, "second", 2)]
+        yield* Shell.cleanup({ keep: new Set([large.output]), space: 1024 ** 2 })
+        expect(yield* stay(fs, [large, ...small])).toEqual([true, true, true])
+      }),
+    ),
+  )
 
-        expect(yield* fs.exists(old)).toBe(false)
-        expect(yield* fs.exists(young)).toBe(true)
+  it.live("large outputs go before small ones, also when they are newer, and only as many as it takes", () =>
+    withStore((fs, root) =>
+      Effect.gen(function* () {
+        const small = [yield* command(fs, root, "first", 5), yield* command(fs, root, "second", 4)]
+        const large = [
+          yield* command(fs, root, "first", 2, 2 * 1024 ** 2),
+          yield* command(fs, root, "second", 1, 2 * 1024 ** 2),
+        ]
+        yield* Shell.cleanup({ space: 3 * 1024 ** 2 })
+        expect(yield* stay(fs, [...small, ...large])).toEqual([true, true, false, true])
+        yield* Shell.cleanup({ space: 1024 ** 2 })
+        expect(yield* stay(fs, [...small, ...large])).toEqual([true, true, false, false])
+      }),
+    ),
+  )
+
+  it.live("a command still known keeps its files, whatever its age and the space", () =>
+    withStore((fs, root) =>
+      Effect.gen(function* () {
+        const commands = [yield* command(fs, root, "first", 9), yield* command(fs, root, "first", 8)]
+        yield* Shell.cleanup({ keep: new Set([commands[0]!.output]), space: 0 })
+        expect(yield* stay(fs, commands)).toEqual([true, false])
       }),
     ),
   )

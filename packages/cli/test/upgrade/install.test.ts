@@ -261,6 +261,48 @@ describe("kept releases", () => {
     }),
   )
 
+  it.live("keeps a marked release with its database copy, beside the newest three, until the mark is taken off", () =>
+    Effect.gen(function* () {
+      const directory = yield* root
+      const layout = ReleaseLayout.at(paths(directory).data)
+      const install = (versions: string[]) =>
+        Effect.promise(() =>
+          Promise.all(versions.map((version) => fakeBinary(ReleaseLayout.binary(layout, version), version))),
+        )
+      const prune = (inUse: string) => ReleaseLayout.prune(layout, [inUse]).pipe(Effect.provide(layer(directory)))
+      const setKept = (version: string, keep: boolean) =>
+        ReleaseLayout.setKept(layout, version, keep).pipe(Effect.provide(layer(directory)))
+      const copy = path.join(ReleaseLayout.folder(layout, "0.0.2"), "opencode.db")
+      yield* install(["0.0.1", "0.0.2", "0.0.3"])
+      yield* Effect.promise(() => fs.writeFile(copy, "copy"))
+      expect(yield* setKept("v0.0.2", true)).toBe("0.0.2")
+      yield* setKept("0.0.2", true)
+
+      yield* install(["0.0.4", "0.0.5", "0.0.6"])
+      expect(yield* prune("0.0.6")).toEqual(["0.0.3", "0.0.1"])
+      expect(yield* Effect.promise(() => fs.readFile(copy, "utf8"))).toBe("copy")
+      yield* ReleaseLayout.verify(ReleaseLayout.binary(layout, "0.0.2"), "0.0.2").pipe(Effect.provide(layer(directory)))
+
+      yield* setKept("0.0.2", false)
+      yield* setKept("0.0.2", false)
+      expect(yield* prune("0.0.6")).toEqual(["0.0.2"])
+      expect((yield* leftovers(directory)).toSorted()).toEqual(["0.0.4", "0.0.5", "0.0.6"])
+    }),
+  )
+
+  it.live("marks no release that is not installed", () =>
+    Effect.gen(function* () {
+      const directory = yield* root
+      const layout = ReleaseLayout.at(paths(directory).data)
+      yield* Effect.promise(() => fakeBinary(ReleaseLayout.binary(layout, "0.0.1"), "0.0.1"))
+      const refused = (version: string) =>
+        failure(ReleaseLayout.setKept(layout, version, true)).pipe(Effect.provide(layer(directory)))
+      expect(yield* refused("0.0.2")).toBe("openforge 0.0.2 is not installed; installed: 0.0.1")
+      expect(yield* refused("../0.0.1")).toBe("not a version: ../0.0.1")
+      expect(yield* leftovers(directory)).toEqual(["0.0.1"])
+    }),
+  )
+
   it.live("points current at a release with a relative link", () =>
     Effect.gen(function* () {
       const directory = yield* root

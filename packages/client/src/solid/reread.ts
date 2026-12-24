@@ -177,7 +177,10 @@ const keyOf = (event: PartEvent) => {
 /** What is written of a part so far: its text, or a call's input before the call. */
 const textOf = (part: Part) =>
   part.type !== "tool" ? part.text : part.state.status === "streaming" ? part.state.input : undefined
-/** Whether a part read from the service is still being written: it holds a part's text only once that is whole. */
+/**
+ * Whether nothing is written yet of a part read from the service. A thought, a call's input and a summary are read empty
+ * until they are whole; a text is read as far as it is written, so the last one of a message may go on ({@link Held}).
+ */
 const open = (part: Part) => textOf(part) === "" && !(part.type === "reasoning" && part.time?.completed)
 
 function eachPart(messages: readonly SessionMessageInfo[], visit: (key: string, part: Part) => void) {
@@ -220,6 +223,11 @@ export interface Held {
   /** Of the messages that weren't complete: the parts it held, those whose text was whole, and the calls made. */
   readonly parts: ReadonlySet<string>
   readonly whole: ReadonlySet<string>
+  /**
+   * The last text of each and the thoughts without an end, which may still be written: a text's deltas say what of them
+   * it lacks, and the end is all of it.
+   */
+  readonly growing: ReadonlySet<string>
   readonly called: ReadonlySet<string>
   readonly messages: ReadonlySet<string>
   /** The messages it held complete. */
@@ -236,6 +244,8 @@ function holds(event: PartEvent, held: Held) {
   const key = keyOf(event)
   if (event.type.endsWith(".started")) return held.parts.has(key)
   if (event.type === "session.tool.called") return held.called.has(key)
+  if (event.type.endsWith(".ended") || (event.type === "session.text.delta" && event.data.offset !== undefined))
+    return held.whole.has(key) && !held.growing.has(key)
   return /\.(delta|ended)$/.test(event.type) && held.whole.has(key)
 }
 
@@ -288,26 +298,43 @@ export function replay(input: {
   const read = new Set(input.messages().map((message) => message.id))
   const parts = new Set<string>()
   const whole = new Set<string>()
+  const growing = new Map<string, string>()
   const called = new Set<string>()
   eachPart(
     input.messages().filter((message) => message.type === "assistant" && !message.time.completed),
     (key, part) => {
       parts.add(key)
       if (!open(part)) whole.add(key)
+      if (part.type === "text") growing.set(key.slice(0, key.indexOf(" ")), key)
+      if (part.type === "reasoning" && !part.time?.completed) growing.set(key, key)
       if (part.type === "tool" && part.state.status !== "streaming") called.add(key)
     },
   )
   const complete = new Set(
     input.messages().flatMap((message) => (message.type === "assistant" && message.time.completed ? [message.id] : [])),
   )
-  const held: Held = { seq: input.seq, messages: read, parts, whole, called, complete }
+  const held: Held = {
+    seq: input.seq,
+    messages: read,
+    parts,
+    whole,
+    growing: new Set(growing.values()),
+    called,
+    complete,
+  }
   if (input.streamed.size > 0)
     input.edit((messages) => {
       eachPart(messages, (key, part) => {
         const had = input.streamed.get(key)
         if (had === undefined || !parts.has(key)) return
         if (typeof had !== "string") {
-          if (part.type === "tool" && part.state.status === "running") part.state.metadata = had
+          // The service's own is as new or newer; an older one reads none.
+          if (
+            part.type === "tool" &&
+            part.state.status === "running" &&
+            Object.keys(part.state.metadata ?? {}).length === 0
+          )
+            part.state.metadata = had
         } else if (whole.has(key)) return
         else if (part.type !== "tool") part.text = had
         else if (part.state.status === "streaming") part.state.input = had

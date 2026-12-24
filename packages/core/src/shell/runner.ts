@@ -22,9 +22,10 @@ export const DIRECTORY = "shell"
 const STOPPED = "the tool runner stopped unexpectedly"
 // Recent exited commands stay observable in memory per Location, including their file-backed output.
 const EXITED_LIMIT = 25
-// Of the ones before those, the files stay for this many per Location: a call taken up after a restart may not have read
-// its result yet, and a chat may read the path it was given. `require` knows such a command again by its exit file.
-const FILES_LIMIT = 2_000
+// The files of the ones before those stay for the hourly cleanup (`ShellFiles`): a chat may read the path it was given, and
+// a call taken up after a restart may not have read its result yet. `require` knows such a command again by its exit
+// file. Only of those a chat was told in full (`told`) no more than this many per Location stay.
+const TOLD_LIMIT = 2_000
 // A runner is up within a tenth of a second; one that took this long is logged, as every command waits for it.
 const SLOW_START = 5_000
 // A live view never falls further behind than one page; it skips ahead instead.
@@ -121,6 +122,13 @@ export interface Interface {
   readonly sandboxNote: (id: Shell.ID) => Effect.Effect<string | undefined, NotFoundError>
   /** Why a killed command has no exit of its own, when its host said: a machine's worker that lost it, for example. */
   readonly killed: (id: Shell.ID) => Effect.Effect<string | undefined, NotFoundError>
+  /**
+   * A chat was told all this command printed and not where its file is, so the file needn't stay as long. Said of a
+   * command only when it is certain: one that nobody says it of keeps its file.
+   */
+  readonly told: (id: Shell.ID) => Effect.Effect<void>
+  /** The output files of the commands known here, which the cleanup leaves alone; asked once every runner was tried. */
+  readonly files: Effect.Effect<ReadonlySet<string>>
   /** Locations with a running command. */
   readonly running: Effect.Effect<ReadonlyArray<Location.Ref>>
   /**
@@ -144,8 +152,8 @@ export type Options = {
    * inside this process, and its commands end with it.
    */
   readonly launch?: (directory: string) => Effect.Effect<RunnerClient.Launched | void, RunnerClient.RunnerError>
-  /** How many forgotten commands per Location keep their files; 2,000 when unset. */
-  readonly files?: number
+  /** How many forgotten commands per Location that were told in full keep their files; 2,000 when unset. */
+  readonly told?: number
 }
 
 /** Starts runners as `command <folder>`, detached from this process. */
@@ -164,6 +172,7 @@ type Entry = {
   remote: Remote | undefined
   exit: RunnerProtocol.Exit | undefined
   removed: boolean
+  told: boolean
 }
 
 /** An ended command a runner listed, known once something asks for it. */
@@ -199,7 +208,7 @@ const layer = (options: Options) =>
       const entries = new Map<Shell.ID, Entry>()
       const listed = new Map<Shell.ID, Listed>()
       const exited = new Map<string, Shell.ID[]>()
-      /** Output files of forgotten commands per Location, oldest first. */
+      /** Output files of forgotten commands that were told in full, per Location, oldest first. */
       const forgotten = new Map<string, Map<Shell.ID, string>>()
       const remotes = new Map<string, Remote>()
       let starting: Deferred.Deferred<Remote, RunnerClient.RunnerError> | undefined
@@ -266,12 +275,14 @@ const layer = (options: Options) =>
 
       const evict = Effect.fnUntraced(function* (entry: Entry) {
         yield* forget(entry)
-        const files = forgotten.get(entry.key) ?? new Map<Shell.ID, string>()
-        forgotten.set(entry.key, files.set(entry.info.id, entry.info.file))
-        for (const [id, file] of files) {
-          if (files.size <= (options.files ?? FILES_LIMIT)) break
-          files.delete(id)
-          yield* discard(file)
+        if (entry.told) {
+          const files = forgotten.get(entry.key) ?? new Map<Shell.ID, string>()
+          forgotten.set(entry.key, files.set(entry.info.id, entry.info.file))
+          for (const [id, file] of files) {
+            if (files.size <= (options.told ?? TOLD_LIMIT)) break
+            files.delete(id)
+            yield* discard(file)
+          }
         }
         yield* bus.publish(Shell.Event.Deleted, { id: entry.info.id }, { location: entry.location })
       })
@@ -326,9 +337,9 @@ const layer = (options: Options) =>
             remote: undefined,
             exit: undefined,
             removed: false,
+            told: forgotten.get(key(input.location))?.delete(input.info.id) ?? false,
           }
           entries.set(input.info.id, entry)
-          forgotten.get(entry.key)?.delete(input.info.id)
           if (input.exit) yield* finish(entry, input.exit, false)
           return entry
         })
@@ -787,6 +798,15 @@ const layer = (options: Options) =>
           const exit = (yield* require(id)).exit
           return exit?.status === "killed" ? exit.error : undefined
         }),
+        told: (id) =>
+          Effect.sync(() => {
+            const entry = entries.get(id)
+            if (entry) entry.told = true
+          }),
+        files: Effect.map(
+          Deferred.await(adopted),
+          () => new Set([...entries.values()].map((entry) => entry.info.file)),
+        ),
         running: Effect.sync(() =>
           [...entries.values()].flatMap((entry) => (!entry.exit && !entry.removed ? [entry.location] : [])),
         ),

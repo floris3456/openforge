@@ -923,6 +923,10 @@ export const Plugin = {
               context.codemode === true && flags.current().codemode_shell_timeout.enabled,
             ),
           })
+        // A command that ended in the call and whose output fits is told in full. Every other result names the file: cut
+        // output, a command in the background, a stopped one.
+        if (settled.model.status === "completed" && !settled.model.truncated && Schema.is(Shell.ID)(data.shellID))
+          yield* shell.told(data.shellID)
         return toolResult(settled.model, timeout.value, settled.structured)
       }).pipe(
         // Shell spans, including the job that waits for a backgrounded command, name the call that started them.

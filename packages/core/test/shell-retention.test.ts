@@ -93,18 +93,23 @@ it.live("keeps up to 25 exited shells and evicts only the oldest past them", () 
   ),
 )
 
-it.live("the files of forgotten commands go too, the oldest first, past their own limit", () =>
-  withRunner(
-    Effect.gen(function* () {
-      const shell = yield* Shell.Service
-      const infos = yield* Effect.forEach(Array.from({ length: 30 }), () => complete("printf hello"))
-      // 5 were forgotten, and the files of 3 of them stay.
-      const kept = yield* Effect.promise(() => Promise.all(infos.map((info) => Bun.file(info.file).exists())))
-      expect(kept).toEqual(infos.map((_, index) => index >= 2))
-      expect(yield* shell.get(infos[0]!.id).pipe(Effect.flip)).toBeInstanceOf(Shell.NotFoundError)
-    }),
-    { files: 3 },
-  ),
+it.live(
+  "the files of forgotten commands told in full go past a limit of their own, the oldest first; the others stay",
+  () =>
+    withRunner(
+      Effect.gen(function* () {
+        const shell = yield* Shell.Service
+        const infos = yield* Effect.forEach(Array.from({ length: 35 }), (_, index) =>
+          complete("printf hello").pipe(Effect.tap((info) => (index % 2 === 0 ? shell.told(info.id) : Effect.void))),
+        )
+        // 10 were forgotten, 5 of them told in full, and the files of 3 of those stay.
+        const kept = yield* Effect.promise(() => Promise.all(infos.map((info) => Bun.file(info.file).exists())))
+        expect(kept).toEqual(infos.map((_, index) => index !== 0 && index !== 2))
+        expect(yield* shell.get(infos[0]!.id).pipe(Effect.flip)).toBeInstanceOf(Shell.NotFoundError)
+        expect((yield* shell.result(infos[1]!)).capture?.output).toBe("hello")
+      }),
+      { told: 3 },
+    ),
 )
 
 it.live("eviction makes progress past an already-removed shell", () =>

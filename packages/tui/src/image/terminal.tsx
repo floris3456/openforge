@@ -7,9 +7,9 @@ import { imageIDs, passthrough, remove, transmit, type ImageNumber, type Pixels 
 
 // openforge (spec image-view): where the TUI's images go. Inside tmux, when the terminal attached to it draws Kitty
 // graphics through Unicode placeholders, images go to it through the renderer's own ordered output, so a frame is never
-// cut by them. They go again whenever the terminal may have lost them: a resize (a client of another size attached) and
-// a focus change (a client attached, or the window or pane switched back). Then tmux is asked again, so the images follow
-// the client attached now: its terminal and its cell size. A TUI that can't ask tmux (no TMUX, as through `docker exec`
+// cut by them. They go again whenever the terminal may have lost them: a resize (a client of another size attached), a
+// focus change (a client attached, or the window or pane switched back) and tmux's word on the terminal's theme (below).
+// Then tmux is asked again, so the images follow the client attached now: its terminal and its cell size. A TUI that can't ask tmux (no TMUX, as through `docker exec`
 // or ssh from a tmux pane) asks the terminal behind it instead, through tmux's passthrough (../tmux-passthrough), at
 // once and then on the same events. Everywhere else OpenTUI draws images itself.
 //
@@ -21,6 +21,11 @@ import { imageIDs, passthrough, remove, transmit, type ImageNumber, type Pixels 
 // input_add_request in input.c). Three other ways did harm (workspace task d930g1095e70): asked whether it has an image,
 // the terminal's answer is typed by tmux into the active pane, which may be another program's; an image sent twice
 // blinks, as its first piece takes the old one away; and no fixed wait was long enough on a busy machine.
+
+// A client that attaches changes neither size nor focus when it has the session's size and tmux's focus-events are off.
+// But tmux asks its terminal for its name, then its colours, and tells every pane whether they are light or dark once
+// that is known anew (tmux 3.6 and later, window_pane_send_theme_update in window.c; OpenTUI turns these reports on). An
+// older tmux tells nothing: there the first key asks, which nobody can press unattached.
 
 export type Cell = { readonly width: number; readonly height: number }
 
@@ -214,7 +219,11 @@ export function createImageTerminal(input: {
 
   const resend = async () => {
     left = Math.max(left, ASKS)
-    const next = await (through ? through.ask() : input.ask?.())
+    learn(await (through ? through.ask() : input.ask?.()))
+  }
+
+  /** Takes what is known of the client now, and sends the images again. */
+  const learn = (next: TmuxClient | undefined) => {
     const before = { placeholders: placeholders(), cell: cell() }
     batch(() => {
       if (next) setClient(next)
@@ -227,6 +236,23 @@ export function createImageTerminal(input: {
     shown.forEach((entry) => show(entry.number, entry.image))
   }
 
+  /** Whether a key has asked since anything else did: a client whose terminal has no name is asked for once. */
+  let keyed = false
+  const event = () => {
+    keyed = false
+    changed()
+  }
+  const onTheme = (sequence: string) => {
+    if (!THEME.test(sequence)) return false
+    through?.doubt()
+    event()
+    return false
+  }
+  const onKey = () => {
+    if (through || keyed || client()?.termtype !== "") return
+    keyed = true
+    changed()
+  }
   const changed = () => {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
@@ -239,8 +265,11 @@ export function createImageTerminal(input: {
     input.renderer.setFrameCallback(hold)
     input.renderer.on("frame", onFrame)
     input.renderer.prependInputHandler(onAnswer)
-    input.renderer.on("resize", changed)
-    input.renderer.on("focus", changed)
+    input.renderer.prependInputHandler(onTheme)
+    input.renderer.on("resize", event)
+    input.renderer.on("focus", event)
+    input.renderer.keyInput.on("keypress", onKey)
+    input.renderer.keyInput.on("paste", onKey)
   }
 
   // Without tmux's answer, once OpenTUI knows it runs inside tmux (from TERM, or from tmux's own answer to XTVERSION,
@@ -252,6 +281,7 @@ export function createImageTerminal(input: {
       renderer: input.renderer,
       send: (sequence) => send(() => [sequence]),
       again: changed,
+      late: learn,
       limitMs: input.passthroughMs,
     })
     watch()
@@ -278,11 +308,14 @@ export function createImageTerminal(input: {
       if (timer) clearTimeout(timer)
       through?.dispose()
       input.renderer.off("capabilities", enter)
-      input.renderer.off("resize", changed)
-      input.renderer.off("focus", changed)
+      input.renderer.off("resize", event)
+      input.renderer.off("focus", event)
+      input.renderer.keyInput.off("keypress", onKey)
+      input.renderer.keyInput.off("paste", onKey)
       input.renderer.off("frame", onFrame)
       input.renderer.removeFrameCallback(hold)
       input.renderer.removeInputHandler(onAnswer)
+      input.renderer.removeInputHandler(onTheme)
     },
   }
 }
@@ -339,6 +372,9 @@ const AHEAD = 65_536
 const HOLD_MS = 500
 /** The longest an image waits for a frame that has begun to be out. */
 const DRAW_MS = 200
+
+/** tmux's word that the terminal's colours are dark (1) or light (2). */
+const THEME = /^\x1b\[\?997;[12]n$/
 
 /** The question whose answer shows that the terminal has read everything before it: the last colour of its palette. */
 const READ_ANSWER = "\x1b]4;255;"

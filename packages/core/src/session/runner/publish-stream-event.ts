@@ -231,13 +231,14 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   const fragments = (
     name: string,
     ended: (id: string, value: string, ordinal: number, native?: SessionMessage.Native) => Effect.Effect<void>,
-    delta?: (id: string, value: string, ordinal: number) => Effect.Effect<void>,
+    delta?: (id: string, value: string, ordinal: number, offset: number) => Effect.Effect<void>,
     single = false,
   ) => {
     type Fragment = {
       readonly ordinal: number
       readonly values: string[]
       pending: string
+      published: number
       timer?: Fiber.Fiber<void>
       native?: SessionMessage.Native
     }
@@ -248,7 +249,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
         if (chunks.has(id)) return Effect.die(new Error(`Duplicate ${name} start: ${id}`))
         if (single && chunks.size > 0) return Effect.die(new Error(`${name} start before end: ${id}`))
         const ordinal = nextOrdinal++
-        chunks.set(id, { ordinal, values: [], pending: "", native })
+        chunks.set(id, { ordinal, values: [], pending: "", published: 0, native })
         return Effect.succeed(ordinal)
       })
     const publishDelta = Effect.fnUntraced(function* (id: string) {
@@ -259,7 +260,9 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       const value = current.pending
       // New chunks can arrive while the timer is publishing this batch.
       current.pending = ""
-      yield* delta(id, value, current.ordinal)
+      const offset = current.published
+      current.published += value.length
+      yield* delta(id, value, current.ordinal, offset)
       return undefined
     }, Effect.uninterruptible)
     const append = Effect.fnUntraced(function* (id: string, value: string, native?: SessionMessage.Native) {
@@ -319,7 +322,9 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   const contentFragments = (
     name: string,
     events: typeof SessionEvent.Text | typeof SessionEvent.Reasoning,
-    published?: (value: string) => void,
+    // openforge: what a read shows of it meanwhile. It has a delta before any client does and gives way to the stored
+    // text before the end is told, so a read never holds less than a client was sent.
+    live?: { readonly append: (value: string) => void; readonly clear: () => void },
   ) =>
     fragments(
       name,
@@ -334,6 +339,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
           const at = input.reached?.()
           const before = came && at !== undefined && SessionThinkingRoute.already(input.lateThinking, came, at)
           const reached = before ? at : undefined
+          live?.clear()
           yield* bus.publish(events.Ended, {
             sessionID: input.sessionID,
             assistantMessageID: yield* currentAssistantMessageID(),
@@ -346,19 +352,23 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
               : { since: Math.min(open.since, reached ?? open.since) }),
           })
         }),
-      (_id, value, ordinal) =>
+      (_id, value, ordinal, offset) =>
         Effect.gen(function* () {
+          live?.append(value)
           yield* bus.publish(events.Delta, {
             sessionID: input.sessionID,
             assistantMessageID: yield* currentAssistantMessageID(),
             ordinal,
+            ...(live ? { offset } : {}),
             delta: value,
           })
-          published?.(value)
         }),
       true,
     )
-  const text = contentFragments("text", SessionEvent.Text, (value) => LiveText.append(assistantMessageID, value))
+  const text = contentFragments("text", SessionEvent.Text, {
+    append: (value) => LiveText.append(assistantMessageID, value),
+    clear: () => LiveText.clear(assistantMessageID),
+  })
   const reasoning = contentFragments("reasoning", SessionEvent.Reasoning)
   const toolInput = fragments("tool input", (id, value) =>
     Effect.gen(function* () {
@@ -570,7 +580,6 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       case "text-end":
         if (event.text !== undefined && event.text.trim() !== "") hasText = true
         yield* text.end(event.id, native(event.native), event.text)
-        LiveText.clear(assistantMessageID)
         yield* partEnd()
         return
       case "reasoning-start":

@@ -634,7 +634,7 @@ test.each([80, 120])("completes custom Markdown and ordinary fences in a session
               agent: session.agent,
               model: session.model,
               time: { created: 2 },
-              content: [],
+              content: [{ type: "text", text: initial }],
             },
             {
               id: "msg_compaction",
@@ -656,20 +656,6 @@ test.each([80, 120])("completes custom Markdown and ordinary fences in a session
       return undefined
     },
   })
-  await waitForHighlightedFrame(setup, (frame) => frame.includes("y\u00b2"))
-  setup.events.emit({
-    id: "evt_markdown_text_started",
-    created: 3,
-    type: "session.text.started",
-    durable: { aggregateID: session.id, seq: 1, version: 1 },
-    data: { sessionID: session.id, assistantMessageID: "msg_markdown", ordinal: 0 },
-  })
-  setup.events.emit({
-    id: "evt_markdown_text",
-    created: 3,
-    type: "session.text.delta",
-    data: { sessionID: session.id, assistantMessageID: "msg_markdown", ordinal: 0, delta: initial },
-  })
   const streaming = await waitForHighlightedFrame(
     setup,
     (frame) =>
@@ -688,7 +674,7 @@ test.each([80, 120])("completes custom Markdown and ordinary fences in a session
     id: "evt_markdown_text_ended",
     created: 3,
     type: "session.text.ended",
-    durable: { aggregateID: session.id, seq: 2, version: 1 },
+    durable: { aggregateID: session.id, seq: 1, version: 1 },
     data: {
       sessionID: session.id,
       assistantMessageID: "msg_markdown",
@@ -700,7 +686,7 @@ test.each([80, 120])("completes custom Markdown and ordinary fences in a session
     id: "evt_markdown_step_ended",
     created: 4,
     type: "session.step.ended",
-    durable: { aggregateID: session.id, seq: 3, version: 1 },
+    durable: { aggregateID: session.id, seq: 2, version: 1 },
     data: {
       sessionID: session.id,
       assistantMessageID: "msg_markdown",

@@ -16,9 +16,13 @@
 // release, so the chats continue there. When the copy can't be restored, nothing starts and `current` stays: the old
 // release must not run on a database the new one has changed (see `left`), and the new one failed. A service from before 0.0.2 cannot pause; the switch then waits until no chat
 // is running, as those releases did.
+//
+// An automatic update that finds no service leaves none: the new release's starts paused for the checks of step 5 and is
+// stopped again instead of resumed. After a failure the old release isn't started either.
 
 import { Service, type Endpoint, type ServiceContender } from "@opencode/client/effect/service"
 import { ServiceEnvironment } from "@opencode/client/service-environment"
+import { ServiceProcess } from "@opencode/client/service-process"
 import { ServiceRecord } from "@opencode/client/service-record"
 import {
   ClientError,
@@ -33,7 +37,7 @@ import {
 import { Product } from "@opencode/schema/product"
 import { EffectFlock } from "@opencode/util/effect-flock"
 import { Logging } from "@opencode/util/observability/logging"
-import { Clock, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, Schedule } from "effect"
+import { Clock, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, Schedule, Schema } from "effect"
 import path from "node:path"
 import { errorMessage } from "../util/error"
 import { UpgradeError } from "./release"
@@ -203,6 +207,9 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
       if (current === input.to) return { type: "unchanged" as const, version: input.to }
       if (current !== input.from)
         return yield* fail(`${Product.name} changed from ${input.from} to ${current ?? "nothing"} meanwhile`)
+      // Another process tried it while this one waited or downloaded.
+      const failed = input.automatic ? (yield* ReleaseLayout.bad(target.layout))[input.to] : undefined
+      if (failed?.automatic) return yield* fail(failed.reason)
       if (!(yield* fs.exists(ReleaseLayout.binary(target.layout, input.to))))
         return yield* fail(`${Product.name} ${input.to} is not installed`)
 
@@ -225,6 +232,7 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
           const held = yield* interruptible(hold(target, input.to, input.onWaiting ?? (() => {}), log))
           if (held.type === "busy") return held
           const old = "endpoint" in held ? held.endpoint : undefined
+          const none = input.automatic === true && held.type === "none" && !(yield* registeredRuns(target))
           yield* log("stopping the background service")
           const waited = yield* time
           const stopping = yield* time
@@ -274,12 +282,16 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
             const starting = yield* time
             const started = yield* start(target, input.to)
             yield* log(`the service of ${input.to} passed its checks in ${yield* starting}`)
-            yield* resume(started)
+            if (!none) return yield* resume(started)
+            yield* log("no service ran before this update, so none does after it")
+            yield* Service.stop(
+              Service.withChanges(target.service, { reason: "the automatic update found no service running" }),
+            )
           }).pipe(Effect.exit)
           if (Exit.isSuccess(switched)) {
             ServiceEnvironment.forget(target.service.file)
-            yield* log(`switched; the service reports ${input.to}`)
-            yield* log(`no service answered for ${yield* waited}`)
+            yield* log(none ? "switched; no service runs, as before" : `switched; the service reports ${input.to}`)
+            if (!none) yield* log(`no service answered for ${yield* waited}`)
             const folding = yield* time
             const folded = yield* fold.pipe(Effect.exit)
             yield* log(
@@ -345,11 +357,13 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
           if (!existed) yield* ReleaseDatabase.remove(target.database)
           yield* ReleaseLayout.point(target.layout, input.from)
           // The chats that rested on the old release continue there.
-          const restarted = yield* start(target, input.from).pipe(Effect.flatMap(resume), Effect.exit)
+          const restarted = none
+            ? Exit.void
+            : yield* start(target, input.from).pipe(Effect.flatMap(resume), Effect.exit)
           if (Exit.isSuccess(restarted)) ServiceEnvironment.forget(target.service.file)
           yield* log(
             Exit.isSuccess(restarted)
-              ? `rolled back; the service reports ${input.from}`
+              ? `rolled back; ${none ? "no service runs, as before" : `the service reports ${input.from}`}`
               : `rolled back, but ${input.from} did not start either: ${failureMessage(restarted)}`,
           )
           return {
@@ -363,6 +377,16 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
       )
     }),
   ).pipe(Effect.tapError((error) => log(`failed: ${error.message}`)))
+})
+
+const decodeRegistration = Schema.decodeUnknownOption(Schema.fromJsonString(Service.Info))
+
+/** Whether the registered service's process runs, also one that failed to start and so has nothing to pause. */
+const registeredRuns = Effect.fnUntraced(function* (target: Target) {
+  const fs = yield* FileSystem.FileSystem
+  const text = yield* fs.readFileString(target.service.file).pipe(Effect.orElseSucceed(() => ""))
+  const info = Option.getOrUndefined(decodeRegistration(text))
+  return info !== undefined && (yield* Effect.promise(() => ServiceProcess.lives(target.service.file, info)))
 })
 
 /**

@@ -22,6 +22,7 @@ function fixture(limitMs = 1000) {
     renderer,
     send: (sequence) => sent.push(sequence),
     again: () => woken.push(sent.length),
+    late: () => {},
     limitMs,
   })
   /** Input as OpenTUI hands it to its handlers: whether one took it. */
@@ -178,7 +179,12 @@ describe("in OpenTUI's input", () => {
     setRendererCapabilities(setup.renderer, { multiplexer: "tmux", terminal: { name: "tmux", version: "3.8" } })
     const keys: string[] = []
     setup.renderer.keyInput.on("keypress", (key: { sequence: string }) => keys.push(key.sequence))
-    const passthrough = createTmuxPassthrough({ renderer: setup.renderer, send: () => {}, again: () => {} })
+    const passthrough = createTmuxPassthrough({
+      renderer: setup.renderer,
+      send: () => {},
+      again: () => {},
+      late: () => {},
+    })
     const answer = passthrough.ask()
     setup.renderer.stdin.emit("data", Buffer.from(GHOSTTY.join(""), "latin1"))
     expect(await answer).toEqual({
@@ -199,6 +205,7 @@ describe("in OpenTUI's input", () => {
       renderer: setup.renderer,
       send: () => {},
       again: () => woken++,
+      late: () => {},
     })
     setup.renderer.emit("resize", 100, 30)
     // tmux sends a wheel to the pane under the pointer, active or not.

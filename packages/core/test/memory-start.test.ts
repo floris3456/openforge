@@ -51,7 +51,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { eq } from "drizzle-orm"
-import { Context, Effect, Fiber, Layer, Schema, SubscriptionRef } from "effect"
+import { Context, Effect, Fiber, Layer, Logger, Schema, SubscriptionRef } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { PacerHttp } from "@opencode/core/pacer/http"
@@ -179,6 +179,8 @@ const echo = makeLocationNode({
 const memoryTools = pacerToolsNode("test/memory-start-pacer-tools")
 /** The test's database, counting its lookups (`select`). */
 const lookups = { count: 0 }
+/** While set, the look-up of the prompts memory was asked for answers only then, whatever interrupts it: a stuck store. */
+const stuck = { until: undefined as Promise<void> | undefined }
 const counting = Layer.effect(
   Database.Service,
   Effect.map(Database.Service, ({ db }) => ({
@@ -186,6 +188,13 @@ const counting = Layer.effect(
       get: (target, key) => {
         if (key === "select") lookups.count++
         const value: unknown = target[key as keyof typeof target]
+        const held = stuck.until
+        if (key === "select" && held)
+          return (columns: { readonly id?: unknown }) => {
+            if (columns?.id !== MemoryPromptTable.message_id) return target.select(columns as never)
+            const all = () => Effect.uninterruptible(Effect.promise(() => held).pipe(Effect.as([])))
+            return { from: () => ({ where: () => ({ all }) }) }
+          }
         return typeof value === "function" ? value.bind(target) : value
       },
     }),
@@ -665,20 +674,30 @@ describe("MemoryStart through the runner", () => {
     }),
   )
 
-  it.effect("waits at most 2 seconds for the server, then the chat goes on with the one line", () =>
-    Effect.gen(function* () {
-      const h = yield* setup()
-      // Only the start hangs; released however the test ends, so no other test of the file's one server waits on it.
-      const hung = Promise.withResolvers<Response>()
-      yield* Effect.addFinalizer(() => Effect.sync(() => hung.resolve(new Response(null, { status: 503 }))))
-      server.control.answer = (request) => (request.path.endsWith("/start") ? hung.promise : server.pass(request))
-      const run = yield* h.prompt("zebra?").pipe(Effect.forkChild({ startImmediately: true }))
-      yield* until("the start request arrived", () => h.starts().length === 1)
-      expect(h.requests()).toHaveLength(0)
-      yield* TestClock.adjust("2 seconds")
-      yield* Fiber.join(run)
-      expect(userTexts(h.requests()[0])).toEqual(["zebra?", sent(unavailable)])
-    }),
+  it.effect(
+    "waits at most 2 seconds for the server, then the chat goes on without the block, which its next step gets",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* setup()
+        // Only the start hangs; released however the test ends, so no other test of the file's one server waits on it.
+        const hung = Promise.withResolvers<Response>()
+        yield* Effect.addFinalizer(() => Effect.sync(() => hung.resolve(new Response(null, { status: 503 }))))
+        server.control.answer = (request) => {
+          if (!request.path.endsWith("/start")) return server.pass(request)
+          return h.starts().length === 1 ? hung.promise : server.pass(request)
+        }
+        yield* h.llm.push(TestLLM.toolCall("call-1", "echo", { text: "one" }), TestLLM.text("done", "text-done"))
+        const run = yield* h.prompt("zebra?").pipe(Effect.forkChild({ startImmediately: true }))
+        yield* until("the start request arrived", () => h.starts().length === 1)
+        expect(h.requests()).toHaveLength(0)
+        yield* TestClock.adjust("2 seconds")
+        yield* Fiber.join(run)
+        const [first, second] = h.requests()
+        expect(userTexts(first)).toEqual(["zebra?"])
+        expect(userTexts(second)).toEqual(["zebra?", sent(fakeBlock("build", []))])
+        // Put in at the end: what the first request sent stays as it was.
+        expect(JSON.stringify(second?.messages.slice(0, first?.messages.length))).toBe(JSON.stringify(first?.messages))
+      }),
   )
 
   it.live("puts nothing at all in when the server has no memory, or no CLIProxyPacer is set up", () =>
@@ -1261,16 +1280,18 @@ describe("MemoryPrompt through the runner", () => {
   ].join("\n")
   /** The prompt's notices in the chat, in order: their line, their text and what their metadata names. */
   const notices = (h: Effect.Success<ReturnType<typeof near>>) =>
-    h.session.messages({ sessionID: h.sessionID, order: "asc" }).pipe(
-      Effect.map((messages) =>
-        messages.flatMap((message) =>
-          message.type === "synthetic" &&
-          (message.metadata?.memoryPrompt !== undefined || message.metadata?.boardNews !== undefined)
-            ? [{ description: message.description, text: message.text, metadata: message.metadata }]
-            : [],
+    h.session
+      .messages({ sessionID: h.sessionID, order: "asc" })
+      .pipe(
+        Effect.map((messages) =>
+          messages.flatMap((message) =>
+            message.type === "synthetic" &&
+            (message.metadata?.memoryPrompt !== undefined || message.metadata?.boardNews !== undefined)
+              ? [{ description: message.description, text: message.text, metadata: message.metadata }]
+              : [],
+          ),
         ),
-      ),
-    )
+      )
   /** CPP's answer to a prompt with the board's news added: with its parts apart, or as one before them. */
   const withNews = (parts: boolean) => (request: Received) =>
     request.path.endsWith("/prompt")
@@ -1387,6 +1408,157 @@ describe("MemoryPrompt through the runner", () => {
 // rule CPP named a working chat with waits for the step under way, then goes in before the next request, at the chat's
 // end, as one message, so each request starts with the bytes of the one before. News that wakes keeps to the turn's
 // end (spec blocker-tasks.md, 4.4).
+describe("what memory adds to a prompt's wait: 2 seconds in all, from when it came in", () => {
+  const embedding = startFakeEmbedding()
+  const waited = startProxied({ embedding: embedding.url })
+  afterAll(() => waited.stop().then(() => embedding.stop()))
+  /** A chat with its start block and an entry close to "release", past its first prompt, and a server that hangs at will. */
+  const ready = Effect.gen(function* () {
+    const h = yield* setup({ served: waited, catalog: catalogOf(true, { plans: false }) })
+    yield* h.write({ kind: "verified", text: "Releases ship through the train.", basis: "b", scope: "global" })
+    yield* h.prompt("zebra lint")
+    expect(h.prompts()).toHaveLength(1)
+    const hung = Promise.withResolvers<Response>()
+    yield* Effect.addFinalizer(() => Effect.sync(() => hung.resolve(new Response(null, { status: 503 }))))
+    const hang = (path: string) => {
+      waited.control.answer = (request) => (request.path.endsWith(path) ? hung.promise : waited.pass(request))
+    }
+    /** A prompt that came in and that nothing runs yet. */
+    const admit = (text: string) => h.session.prompt({ sessionID: h.sessionID, text, resume: false })
+    const run = h.session.resume(h.sessionID).pipe(Effect.forkChild({ startImmediately: true }))
+    return { h, hang, admit, run }
+  })
+  const close = (request: LLMRequest | undefined) =>
+    userTexts(request).filter((text) => text.startsWith("<system-reminder>\nMemory close to the prompt"))
+
+  it.effect("several prompts with a slow memory server share them", () =>
+    Effect.gen(function* () {
+      const { h, hang, admit, run } = yield* ready
+      hang("/prompt")
+      for (const text of ["how do we release", "and the release tag?", "and after a release?"]) yield* admit(text)
+      const running = yield* run
+      yield* until("the first prompt's call arrived", () => h.prompts().length === 2)
+      yield* TestClock.adjust("2 seconds")
+      yield* until("the model is asked", () => h.requests().length === 2)
+      yield* Fiber.join(running)
+      expect(h.prompts()).toHaveLength(2)
+      expect(close(h.requests()[1])).toEqual([])
+    }),
+  )
+
+  it.effect("a service that starts late leaves only the rest of them", () =>
+    Effect.gen(function* () {
+      const { h, hang, admit, run } = yield* ready
+      hang("/prompt")
+      yield* admit("how do we release")
+      yield* TestClock.adjust("1500 millis")
+      const running = yield* run
+      yield* until("the prompt's call arrived", () => h.prompts().length === 2)
+      yield* TestClock.adjust("499 millis")
+      expect(h.requests()).toHaveLength(1)
+      yield* TestClock.adjust("1 millis")
+      yield* until("the model is asked", () => h.requests().length === 2)
+      yield* Fiber.join(running)
+    }),
+  )
+
+  it.effect("a service that was held up longer goes on at once, and memory isn't asked", () =>
+    Effect.gen(function* () {
+      const { h, hang, admit, run } = yield* ready
+      hang("/prompt")
+      yield* admit("how do we release")
+      yield* TestClock.adjust("13 seconds")
+      const running = yield* run
+      yield* until("the model is asked", () => h.requests().length === 2)
+      yield* Fiber.join(running)
+      expect(h.prompts()).toHaveLength(1)
+    }),
+  )
+
+  it.effect("a look-up in a stuck store counts too, though nothing can interrupt it", () =>
+    Effect.gen(function* () {
+      const { h, admit, run } = yield* ready
+      const open = Promise.withResolvers<void>()
+      const free = Effect.sync(() => {
+        stuck.until = undefined
+        open.resolve()
+      })
+      yield* Effect.addFinalizer(() => free)
+      stuck.until = open.promise
+      yield* admit("how do we release")
+      const running = yield* run
+      yield* settle
+      expect(h.requests()).toHaveLength(1)
+      yield* TestClock.adjust("2 seconds")
+      yield* until("the model is asked", () => h.requests().length === 2)
+      yield* free
+      yield* Fiber.join(running)
+      // What comes back too late goes nowhere.
+      yield* settle
+      expect(h.prompts()).toHaveLength(1)
+    }),
+  )
+
+  it.effect("the board's news shares them, and comes at the next step", () =>
+    Effect.gen(function* () {
+      const { h, hang, admit, run } = yield* ready
+      const news = yield* PacerNews.Service
+      yield* news.hold(h.sessionID)
+      hang("/news")
+      yield* admit("how do we release")
+      yield* TestClock.adjust("1 second")
+      const claims = () => waited.received.filter((item) => item.path.endsWith("/news")).length
+      const running = yield* run
+      yield* until("the news is claimed", () => claims() === 1)
+      yield* TestClock.adjust("1 second")
+      yield* until("the model is asked", () => h.requests().length === 2)
+      yield* Fiber.join(running)
+      waited.control.answer = undefined
+      yield* h.prompt("zebra?")
+      expect(claims()).toBe(2)
+    }),
+  )
+
+  it.effect("a prompt that comes while the chat is at work counts from when the chat can take it", () =>
+    Effect.gen(function* () {
+      const { h, admit, run } = yield* ready
+      const open = Promise.withResolvers<void>()
+      yield* Effect.addFinalizer(() => Effect.sync(() => open.resolve()))
+      gate.open = open.promise
+      const before = gate.running
+      yield* h.llm.push(TestLLM.toolCall("call-1", "echo", { text: "wait" }), TestLLM.text("done", "text-done"))
+      yield* admit("zebra?")
+      const running = yield* run
+      yield* until("the long call runs", () => gate.running > before)
+      yield* admit("how do we release")
+      yield* TestClock.adjust("5 minutes")
+      open.resolve()
+      yield* Fiber.join(running)
+      expect(close(h.requests().at(-1))).toHaveLength(1)
+    }),
+  )
+
+  it.effect("over a second stands in the log, with the chat and how long", () =>
+    Effect.gen(function* () {
+      const { h, hang, admit } = yield* ready
+      const runner = yield* SessionRunner.Service
+      hang("/prompt")
+      const lines: unknown[] = []
+      const logger = Logger.make(({ message }) => void lines.push(message))
+      yield* admit("how do we release")
+      // The runner itself: a run through the session logs where the service does.
+      const running = yield* runner
+        .drain({ sessionID: h.sessionID, at: { _tag: "Fresh", forced: false } })
+        .pipe(Effect.provide(Logger.layer([logger])), Effect.forkChild({ startImmediately: true }))
+      yield* until("the prompt's call arrived", () => h.prompts().length === 2)
+      yield* TestClock.adjust("2 seconds")
+      yield* Fiber.join(running)
+      const said = lines.filter((line) => JSON.stringify(line).includes("memory held up a step"))
+      expect(said).toEqual([["memory held up a step", { sessionID: h.sessionID, ms: 2_000, cut: true }]])
+    }),
+  )
+})
+
 describe("Board news between steps through the runner", () => {
   const rule = [
     "The board's news for this chat (CLIProxyPacer, not the person):",
@@ -1770,25 +1942,25 @@ describe("MemoryStart after a compaction: the summary", () => {
     }),
   )
 
-  it.effect("waits at most 5 seconds for the summary; a timeout or an error give the block without the line", () =>
+  it.effect("a prompt waits at most 2 seconds for the summary; an error gives the block without the line", () =>
     Effect.gen(function* () {
       const forward = (request: Received) => summarized.pass(request)
       const withSummary = (request: { path: string; body: unknown }) =>
         request.path.endsWith("/start") && (request.body as Started).summary !== undefined
-      const { h } = yield* compacted()
+      const { h, close } = yield* compacted()
       const hung = Promise.withResolvers<Response>()
       yield* Effect.addFinalizer(() => Effect.sync(() => hung.resolve(new Response(null, { status: 503 }))))
       summarized.control.answer = (request) => (withSummary(request) ? hung.promise : forward(request))
       const run = yield* h.prompt("what now?").pipe(Effect.forkChild({ startImmediately: true }))
       yield* until("the start with the summary arrived", () => h.starts().length === 2)
       yield* TestClock.adjust("2 seconds")
-      expect(h.starts()).toHaveLength(2)
-      yield* TestClock.adjust("3 seconds")
       yield* Fiber.join(run)
-      // Asked again without the summary: the block as without one.
-      expect(bodies(h).map((body) => body.summary !== undefined)).toEqual([false, true, false])
-      expect((yield* h.blocks())[1]).toBe(closeTo([]))
-      expect((yield* h.lines())[1]).toBe("Memory")
+      expect(yield* h.blocks()).toHaveLength(1)
+      // The next prompt brings the block after all, with its summary's entries.
+      summarized.control.answer = undefined
+      yield* h.prompt("and now?")
+      expect(bodies(h).map((body) => body.summary !== undefined)).toEqual([false, true, true])
+      expect((yield* h.blocks())[1]).toBe(closeTo([close]))
 
       const { h: k } = yield* compacted()
       summarized.control.answer = (request) =>
@@ -2020,31 +2192,33 @@ describe("MemoryFollowed through the runner", () => {
       }),
   )
 
-  it.live("a chat that never searched is looked up once; then its steps and the person's messages look nothing up", () =>
-    Effect.gen(function* () {
-      // Memory that keeps recall logs and serves no tools: the chat gets no block and has no recall, so no search.
-      const quiet = (recalls: boolean) => {
-        const catalog = catalogOf(true, { prompt: false, plans: false, tools: false })
-        return { ...catalog, pacer: { ...catalog.pacer!, memory: { ...catalog.pacer!.memory!, recalls } } }
-      }
-      const lookedUp = (recalls: boolean) =>
-        Effect.gen(function* () {
-          const h = yield* setup({ catalog: quiet(recalls) })
-          yield* h.llm.push(TestLLM.text("Hello.", "hello"))
-          yield* h.prompt("hello?")
-          yield* Effect.sleep("30 millis")
-          lookups.count = 0
-          yield* h.llm.push(step("Looking.", ["echo", { text: "one" }]), TestLLM.text("Done.", "done"))
-          yield* h.prompt("zebra?")
-          yield* h.llm.push(TestLLM.text("Ok.", "ok"))
-          yield* h.prompt("Thanks.")
-          yield* Effect.sleep("30 millis")
-          expect(h.afters()).toEqual([])
-          return lookups.count
-        })
-      // With recall logs on, what followed adds no lookup to the chat's own: 0.0.102 made up to seven a step.
-      expect(yield* lookedUp(true)).toBe(yield* lookedUp(false))
-    }),
+  it.live(
+    "a chat that never searched is looked up once; then its steps and the person's messages look nothing up",
+    () =>
+      Effect.gen(function* () {
+        // Memory that keeps recall logs and serves no tools: the chat gets no block and has no recall, so no search.
+        const quiet = (recalls: boolean) => {
+          const catalog = catalogOf(true, { prompt: false, plans: false, tools: false })
+          return { ...catalog, pacer: { ...catalog.pacer!, memory: { ...catalog.pacer!.memory!, recalls } } }
+        }
+        const lookedUp = (recalls: boolean) =>
+          Effect.gen(function* () {
+            const h = yield* setup({ catalog: quiet(recalls) })
+            yield* h.llm.push(TestLLM.text("Hello.", "hello"))
+            yield* h.prompt("hello?")
+            yield* Effect.sleep("30 millis")
+            lookups.count = 0
+            yield* h.llm.push(step("Looking.", ["echo", { text: "one" }]), TestLLM.text("Done.", "done"))
+            yield* h.prompt("zebra?")
+            yield* h.llm.push(TestLLM.text("Ok.", "ok"))
+            yield* h.prompt("Thanks.")
+            yield* Effect.sleep("30 millis")
+            expect(h.afters()).toEqual([])
+            return lookups.count
+          })
+        // With recall logs on, what followed adds no lookup to the chat's own: 0.0.102 made up to seven a step.
+        expect(yield* lookedUp(true)).toBe(yield* lookedUp(false))
+      }),
   )
 
   it.live("sends nothing while capabilities do not say recalls", () =>

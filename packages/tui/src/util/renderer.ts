@@ -1,11 +1,26 @@
-import { RendererControlState, type CliRenderer } from "@opentui/core"
+import { NativeError, NativeStatus, RendererControlState, type CliRenderer } from "@opentui/core"
 
 type TitleRenderer = Pick<CliRenderer, "isDestroyed" | "controlState" | "setTerminalTitle">
+
+/** The title last asked for, by its renderer. */
+const titles = new WeakMap<object, string>()
+
+const TITLE_RETRY_MS = 100
 
 // OpenTUI rejects terminal control from suspend() until resume() completes, e.g. while $EDITOR runs.
 export function setTerminalTitle(renderer: TitleRenderer, title: string) {
   if (renderer.isDestroyed || renderer.controlState === RendererControlState.EXPLICIT_SUSPENDED) return
-  renderer.setTerminalTitle(title.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " "))
+  titles.set(renderer, title)
+  try {
+    renderer.setTerminalTitle(title.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " "))
+  } catch (error) {
+    if (!(error instanceof NativeError) || error.status !== NativeStatus.OutputBackpressure) throw error
+    // openforge: a terminal that takes its output slowly gets the title once there is room; it ends no session.
+    const again = () => {
+      if (titles.get(renderer) === title) setTerminalTitle(renderer, title)
+    }
+    setTimeout(again, TITLE_RETRY_MS)
+  }
 }
 
 export function destroyRenderer(renderer: TitleRenderer & Pick<CliRenderer, "destroy">) {

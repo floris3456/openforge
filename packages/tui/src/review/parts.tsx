@@ -1,6 +1,6 @@
 import type { PacerReviewAnswer, PacerReviewItem } from "@opencode/client"
 import { TextAttributes, type Clock, type RGBA, type TextareaRenderable } from "@opentui/core"
-import { createMemo, For, Index, Show } from "solid-js"
+import { createMemo, For, Index, Match, Show, Switch } from "solid-js"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { TILE } from "./layout"
@@ -198,14 +198,21 @@ export function endedWords(ended: Ended, width: number) {
     : cut(`${word}. Ctrl+Z undoes it.`, width)
 }
 
+/** What is said of an outline an answer or a move dropped. */
+export const droppedWords = (width: number) => {
+  const words = "Outline dropped. Ctrl+Z brings it back."
+  return words.length <= width ? words : cut("Dropped. Ctrl+Z undoes it.", width)
+}
+
 export function Strip(props: {
   readonly width: number
   readonly index: number
   readonly tiles: readonly Tile[]
-  /** The line over the tiles: the item's name and who sent it; in its place what was just ended, or a refusal. */
+  /** The line over the tiles: the item's name and who sent it; in its place a refusal, or what was dropped or ended. */
   readonly name: string
   readonly about: string
   readonly refusal?: string
+  readonly dropped: boolean
   readonly ended?: Ended
   readonly clock: Clock
   readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
@@ -226,32 +233,34 @@ export function Strip(props: {
   })
   return (
     <box flexGrow={1} minWidth={0}>
-      <Show
-        when={props.refusal}
+      <Switch
         fallback={
-          <Show
-            when={props.ended}
-            fallback={
-              <text wrapMode="none" height={1}>
-                <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{cut(props.name, props.width)}</span>
-                <span style={{ fg: theme.text.muted }}>{`  ${cut(props.about, props.width - props.name.length - 2)}`}</span>
-              </text>
-            }
-          >
-            {(ended) => (
-              <text fg={props.colourOf(ended().verdict)} wrapMode="none" height={1}>
-                {endedWords(ended(), props.width - 1)}
-              </text>
-            )}
-          </Show>
+          <text wrapMode="none" height={1}>
+            <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{cut(props.name, props.width)}</span>
+            <span style={{ fg: theme.text.muted }}>{`  ${cut(props.about, props.width - props.name.length - 2)}`}</span>
+          </text>
         }
       >
-        {(refusal) => (
-          <text fg={theme.text.feedback.error.base} wrapMode="none" height={1}>
-            {cut(refusal(), props.width)}
+        <Match when={props.refusal}>
+          {(refusal) => (
+            <text fg={theme.text.feedback.error.base} wrapMode="none" height={1}>
+              {cut(refusal(), props.width)}
+            </text>
+          )}
+        </Match>
+        <Match when={props.dropped}>
+          <text fg={theme.text.feedback.info.base} wrapMode="none" height={1}>
+            {droppedWords(props.width - 1)}
           </text>
-        )}
-      </Show>
+        </Match>
+        <Match when={props.ended}>
+          {(ended) => (
+            <text fg={props.colourOf(ended().verdict)} wrapMode="none" height={1}>
+              {endedWords(ended(), props.width - 1)}
+            </text>
+          )}
+        </Match>
+      </Switch>
       <box flexDirection="row" height={TILE.height} gap={1}>
         <text fg={theme.text.muted} width={1} wrapMode="none">
           {shown().before ? "‹" : " "}

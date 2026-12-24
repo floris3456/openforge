@@ -602,6 +602,335 @@ describe("what a round says to the person", () => {
   })
 })
 
+// Workspace task d930g1095e70, his words of 24 Dec 2026: "I can't pass anything, or move to a new item". A click on the
+// picture had begun an outline, and until Esc no answer and no arrow did anything.
+describe("whatever is in hand, an answer and a move do what they say", () => {
+  const THREE = [
+    [36, 18],
+    [50, 18],
+    [43, 26],
+  ] as const
+  type Setup = Awaited<ReturnType<typeof screen>>["setup"]
+  const outline = async (setup: Setup, points: readonly (readonly [number, number])[]) => {
+    for (const [column, row] of points) await setup.app.mockMouse.click(...cell(column, row))
+    await setup.frame((frame) => frame.includes("Backspace  a point back"))
+  }
+  /** A click on the first of `words` on the screen. */
+  const press = async (setup: Setup, words: string) => {
+    const rows = setup.app.captureCharFrame().split("\n")
+    const row = rows.findIndex((line) => line.includes(words))
+    expect(row, words).toBeGreaterThan(-1)
+    await setup.app.mockMouse.click(columnOf(rows[row]!, words) + 1, row)
+  }
+  const tile = async (setup: Setup, n: number) => {
+    const rows = setup.app.captureCharFrame().split("\n")
+    const row = rows.findIndex((line) => new RegExp(`─${n}[✓✕–]?─`).test(line))
+    await setup.app.mockMouse.click(columnOf(rows[row]!, rows[row]!.match(new RegExp(`─${n}[✓✕–]?─`))![0]) + 2, row + 2)
+  }
+  const answers = (fake: ReturnType<typeof pacerFake>) =>
+    writes(fake).flatMap(([, path, body]) =>
+      path.includes("/items/") ? [[Number(path.split("/").at(-1)), (body as { verdict: string | null }).verdict]] : [],
+    )
+  const typing = (setup: Setup) => until(() => setup.app.renderer.currentFocusedEditor !== null, 5_000, "the box open")
+  const DROPPED = "Outline dropped. Ctrl+Z brings it back."
+  const toEnd = async (setup: Setup, last = "d") => {
+    for (const [key, next] of [
+      ["p", "Which size should the counter be?"],
+      ["2", "The counter is drawn."],
+      [last, "Comment on the whole review"],
+    ] as const) {
+      setup.app.mockInput.pressKey(key)
+      await setup.frame((frame) => frame.includes(next))
+    }
+    await typing(setup)
+  }
+
+  for (const points of [1, 2, 3])
+    for (const [key, verdict] of [
+      ["p", "pass"],
+      ["d", "deny"],
+      ["x", "dismiss"],
+    ] as const)
+      test(`${key.toUpperCase()} with an outline of ${points} points drawn answers the item and keeps no note`, async () => {
+        const { setup, fake } = await opened()
+        await using _ = setup
+        await outline(setup, THREE.slice(0, points))
+        setup.app.mockInput.pressKey(key)
+        const frame = await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+        await until(() => writes(fake).length > 0, 5_000)
+        expect(answers(fake)).toEqual([[1, verdict]])
+        expect(noteWrites(fake)).toEqual([])
+        expect(frame.includes(DROPPED)).toBe(points === 3)
+      })
+
+  test("so do the header's buttons, the arrows and the small pictures", async () => {
+    for (const [act, shows] of [
+      [(setup: Setup) => press(setup, " Pass P "), "Which size should the counter be?"],
+      [(setup: Setup) => press(setup, " Deny D "), "Which size should the counter be?"],
+      [async (setup: Setup) => setup.app.mockInput.pressArrow("right"), "Which size should the counter be?"],
+      [(setup: Setup) => tile(setup, 3), "The counter is drawn."],
+      [async (setup: Setup) => setup.app.mockInput.pressArrow("down"), "Review 2 of 2"],
+    ] as const) {
+      const { setup, fake } = await screen()
+      await using _ = setup
+      fake.review.reviews[OTHER] = review({ task: { id: OTHER, title: "Spec for approval", state: "review" } })
+      openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+      await setup.frame((frame) => frame.includes("1 Main · make this bold"))
+      await outline(setup, THREE)
+      await act(setup)
+      await setup.frame((frame) => frame.includes(shows) && frame.includes(DROPPED))
+      expect(noteWrites(fake)).toEqual([])
+    }
+  })
+
+  test("an arrow with nowhere to go drops the outline too, so the screen is as before", async () => {
+    const { setup } = await opened()
+    await using _ = setup
+    await outline(setup, THREE.slice(0, 1))
+    setup.app.mockInput.pressArrow("left")
+    const frame = await setup.frame((frame) => frame.includes("Click  outline"))
+    expect(frame).toContain("Result · after.png")
+    expect(frame).not.toContain(DROPPED)
+  })
+
+  test("Ctrl+Z brings a dropped outline back on its item with the answer taken back, and Enter keeps it then", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    await outline(setup, THREE)
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes(DROPPED))
+    setup.app.mockInput.pressKey("z", { ctrl: true })
+    const back = await setup.frame((frame) => frame.includes("Backspace  a point back"))
+    expect(back).toContain("Result · after.png")
+    expect(back).toContain("0 answered")
+    expect(back).not.toContain(DROPPED)
+    await until(() => answers(fake).length === 2, 5_000)
+    expect(answers(fake)).toEqual([
+      [1, "pass"],
+      [1, null],
+    ])
+    setup.app.mockInput.pressEnter()
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    expect((noteWrites(fake)[0]![2] as { points: unknown }).points).toEqual([
+      [718, 421],
+      [993, 421],
+      [856, 751],
+    ])
+  })
+
+  test("Ctrl+Z after a move brings the outline back too; on another review it first shows the one it was on", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    fake.review.reviews[OTHER] = review({ task: { id: OTHER, title: "Spec for approval", state: "review" } })
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    await setup.frame((frame) => frame.includes("1 Main · make this bold"))
+    await outline(setup, THREE)
+    setup.app.mockInput.pressArrow("right")
+    await setup.frame((frame) => frame.includes(DROPPED))
+    // Said until the next move, answer or drawing.
+    setup.app.mockInput.pressArrow("right")
+    await setup.frame((frame) => frame.includes("The counter is drawn.") && !frame.includes(DROPPED))
+    setup.app.mockInput.pressKey("z", { ctrl: true })
+    await setup.frame((frame) => frame.includes("Result · after.png") && frame.includes("Backspace  a point back"))
+    setup.app.mockInput.pressArrow("down")
+    await setup.frame((frame) => frame.includes("Review 2 of 2") && frame.includes(DROPPED))
+    setup.app.mockInput.pressKey("z", { ctrl: true })
+    await setup.frame((frame) => frame.includes("Review 1 of 2") && frame.includes(DROPPED))
+    setup.app.mockInput.pressKey("z", { ctrl: true })
+    await setup.frame((frame) => frame.includes("Backspace  a point back"))
+    expect(writes(fake)).toEqual([])
+  })
+
+  test("Ctrl+Z while an outline is drawn takes its last point back, not the answer before it", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+    setup.app.mockInput.pressArrow("left")
+    await setup.frame((frame) => frame.includes("make this bold"))
+    await outline(setup, [...THREE, [36, 26]])
+    setup.app.mockInput.pressKey("z", { ctrl: true })
+    await Bun.sleep(20)
+    setup.app.mockInput.pressEnter()
+    await until(() => noteWrites(fake).length === 1, 5_000)
+    expect((noteWrites(fake)[0]![2] as { points: unknown[] }).points).toHaveLength(3)
+    expect(answers(fake)).toEqual([[1, "pass"]])
+  })
+
+  test("the last item answered over an outline: Ctrl+Z in the end's box takes typed words first, then brings it back", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    const first = review().rounds[0]!
+    fake.review.reviews[TASK] = review({ rounds: [{ ...first, items: first.items.slice(0, 1) }] })
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    await setup.frame((frame) => frame.includes("1 Main · make this bold"))
+    await outline(setup, THREE)
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Comment on the whole review") && frame.includes(DROPPED))
+    await typing(setup)
+    await setup.app.mockInput.typeText("w")
+    await setup.frame((frame) => /│w\s/.test(frame))
+    setup.app.mockInput.pressKey("z", { ctrl: true })
+    await setup.frame((frame) => !/│w\s/.test(frame))
+    expect(answers(fake)).toEqual([[1, "pass"]])
+    setup.app.mockInput.pressKey("z", { ctrl: true })
+    const back = await setup.frame((frame) => frame.includes("Backspace  a point back"))
+    expect(back).toContain("0 answered · 1 to go")
+    expect(back).toContain("Comment on picture 1")
+  })
+
+  test("N's grid keeps its digits and arrows, and P answers there", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressKey("n")
+    await setup.frame((frame) => frame.includes("1–9  narrow"))
+    setup.app.mockInput.pressKey("5")
+    setup.app.mockInput.pressArrow("right")
+    await Bun.sleep(20)
+    expect(setup.app.captureCharFrame()).toContain("1–9  narrow")
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+    await until(() => writes(fake).length > 0, 5_000)
+    expect(writes(fake)).toEqual([["PUT", `${TASK}/items/1`, { verdict: "pass" }]])
+  })
+
+  test("a text's lines by keys keep their arrows, and D answers there", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    await tile(setup, 3)
+    await setup.frame((frame) => frame.includes("The counter is drawn."))
+    setup.app.mockInput.pressKey("n")
+    await setup.frame((frame) => frame.includes("Shift ↓  stretch"))
+    setup.app.mockInput.pressArrow("down")
+    await Bun.sleep(20)
+    expect(setup.app.captureCharFrame()).toContain("Shift ↓  stretch")
+    setup.app.mockInput.pressKey("d")
+    await until(() => writes(fake).length > 0, 5_000)
+    expect(writes(fake)).toEqual([["PUT", `${TASK}/items/3`, { verdict: "deny" }]])
+  })
+
+  test("a box just drawn stays selected, and P answers the item with the box kept", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await setup.frame((frame) => frame.includes("Del  remove"))
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+    await until(() => writes(fake).length === 2, 5_000)
+    expect(noteWrites(fake)).toHaveLength(1)
+    expect(answers(fake)).toEqual([[1, "pass"]])
+  })
+
+  test("in the end's box Deny and Pass change the item on show: the end's line says the new outcome, the words stay", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    await toEnd(setup)
+    await setup.app.mockInput.typeText("good pd x")
+    expect(answers(fake)).toHaveLength(3)
+    await setup.frame((frame) => frame.includes("Enter  denies it (1 of 3 denied)"))
+    await press(setup, " Pass P ")
+    await setup.frame((frame) => frame.includes("Enter  passes it") && frame.includes("good pd x"))
+    await typing(setup)
+    await press(setup, " Deny D ")
+    await setup.frame((frame) => frame.includes("Enter  denies it") && frame.includes("good pd x"))
+    await typing(setup)
+    await press(setup, " Pass P ")
+    await setup.frame((frame) => frame.includes("Enter  passes it"))
+    await typing(setup)
+    setup.app.mockInput.pressEnter()
+    await until(() => writes(fake).some(([, path]) => path.endsWith("/verdict")), 5_000)
+    expect(writes(fake).at(-1)).toEqual(["POST", `${TASK}/verdict`, { verdict: "pass", comment: "good pd x" }])
+  })
+
+  test("in the end's box a small picture shows its item with its own comment; Enter then asks for the end again", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    await toEnd(setup)
+    await setup.app.mockInput.typeText("nearly")
+    await tile(setup, 1)
+    await setup.frame(
+      (frame) =>
+        frame.includes("Result · after.png") &&
+        frame.includes("Comment on picture 1") &&
+        frame.includes("Enter  end the review"),
+    )
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Enter  denies it") && frame.includes("nearly"))
+    // Kept by CLIProxyPacer as typed too: closing the screen here loses nothing.
+    expect(writes(fake).at(-1)).toEqual(["PUT", `${TASK}/comment`, { text: "nearly" }])
+  })
+
+  test("✕ with words typed closes the screen and keeps them, for the item and for the whole review", async () => {
+    for (const whole of [false, true]) {
+      const { setup, fake } = await opened()
+      await using _ = setup
+      if (whole) await toEnd(setup)
+      if (!whole) {
+        setup.app.mockInput.pressKey("c")
+        await typing(setup)
+      }
+      await setup.app.mockInput.typeText("too dark")
+      await press(setup, " ✕ ")
+      await setup.frame((frame) => !frame.includes("to go"))
+      await until(() => (writes(fake).at(-1)?.[2] as { text?: string } | undefined)?.text === "too dark", 5_000)
+      if (whole) expect(writes(fake).at(-1)).toEqual(["PUT", `${TASK}/comment`, { text: "too dark" }])
+      if (!whole) expect(noteWrites(fake)).toHaveLength(1)
+    }
+  })
+
+  test("in an item's comment Pass keeps the words and answers the item", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressKey("c")
+    await typing(setup)
+    await setup.app.mockInput.typeText("too dark")
+    await press(setup, " Pass P ")
+    await setup.frame((frame) => frame.includes("Which size should the counter be?"))
+    await until(() => writes(fake).length === 2, 5_000)
+    expect(noteWrites(fake)[0]![2]).toEqual({ item: 1, pane: "item", text: "too dark" })
+    expect(answers(fake)).toEqual([[1, "pass"]])
+  })
+
+  test("the pointer passing over the picture leaves a comment open: the letters typed next stay words", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressKey("c")
+    await typing(setup)
+    await setup.app.mockInput.typeText("too ")
+    await setup.app.mockMouse.moveTo(...cell(20, 20))
+    await setup.app.mockMouse.moveTo(...cell(24, 22))
+    await setup.app.mockInput.typeText("pale")
+    await setup.frame((frame) => frame.includes("too pale"))
+    expect(writes(fake)).toEqual([])
+  })
+
+  test("a refusal goes with the next answer that is taken, on the last item too", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    const first = review().rounds[0]!
+    fake.review.reviews[TASK] = review({ rounds: [{ ...first, items: first.items.slice(0, 1) }] })
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    await setup.frame((frame) => frame.includes("1 Main · make this bold"))
+    fake.review.refuse = "CLIProxyPacer is restarting."
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Not saved: CLIProxyPacer is restarting."))
+    fake.review.refuse = undefined
+    await press(setup, " Pass P ")
+    await setup.frame((frame) => frame.includes("1 answered") && !frame.includes("Not saved"))
+  })
+
+  test("the keys named under an open field can be clicked, as every other", async () => {
+    const { setup, fake } = await opened()
+    await using _ = setup
+    setup.app.mockInput.pressKey("c")
+    await typing(setup)
+    await setup.app.mockInput.typeText("kept")
+    await press(setup, " Esc  leave the field")
+    await setup.frame((frame) => frame.includes("Click  outline"))
+    await until(() => noteWrites(fake).length === 1, 5_000)
+  })
+})
+
 describe("notes on a picture", () => {
   // Hand-worked: inside tmux a cell is 10 × 21 px, the room 610 × 756 px, the picture shown at 0.5083 from row 174.7 px;
   // outside it this terminal tells no cell, so 9 × 20 px, the room 549 × 720 px, at 0.4575 from row 177 px.

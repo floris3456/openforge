@@ -18,6 +18,7 @@ import { SessionEvent } from "@opencode/schema/session-event"
 import { Bus } from "../bus.js"
 import { Pty } from "@opencode/schema/pty"
 import { Global } from "@opencode/util/global"
+import { OomRank } from "@opencode/util/oom-rank"
 import { ShellSelect } from "../shell/select.js"
 import {
   makeDaemonTransport,
@@ -279,6 +280,8 @@ const makeLayer = (options: Options = {}, host?: Host) =>
           true,
         )
         if (response.type !== "created") return yield* unexpected(response)
+        // Its own process, not the daemon that keeps all of them, which lives on as the service does.
+        if (!host && response.process.pid) OomRank.raise(response.process.pid)
         const terminal = toInfo(response.process)
         yield* bus.publish(Added, { sessionID, terminal })
         return terminal
@@ -512,6 +515,7 @@ const makeLayer = (options: Options = {}, host?: Host) =>
           )
           .pipe(Effect.mapError(pipeError))
         if (response.type !== "created") return yield* unexpectedPipe(response)
+        if (!host && response.process.pid) OomRank.raise(response.process.pid)
         return toPipeInfo(response.process)
       })
 

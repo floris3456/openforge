@@ -204,7 +204,8 @@ describeHg("Mercurial initialization", () => {
             return body
           },
           catch: (cause) => cause,
-        }).pipe(Effect.retry(Schedule.spaced("10 millis")), Effect.timeout("2 seconds"))
+          // Three starts of hg, one after the other, each up to 0.8 s on a busy machine.
+        }).pipe(Effect.retry(Schedule.spaced("10 millis")), Effect.timeout("10 seconds"))
         expect(info).toMatchObject({ data: { provider: "hg" } })
         url.pathname = "/api/vcs/diff"
         url.searchParams.set("mode", "working")

@@ -173,6 +173,34 @@ describe("worker", () => {
     expect(stream("stderr")).toBe("two")
   })
 
+  // openforge: when memory runs out the kernel ends the command first, never the worker with every other one.
+  test.skipIf(process.platform !== "linux")(
+    "a command ranks above the worker, and says when the system ended it for memory",
+    async () => {
+      await using dir = await tmpdir()
+      const machine = path.join(dir.path, "vmstat")
+      await fs.writeFile(machine, "oom_kill 1\n")
+      const worker = WorkerServe.make({ memory: { groups: dir.path, machine } })
+      const wire = link()
+      const served = worker.connect(wire.end)
+      const start = async (argv: string[]) => {
+        const run = id()
+        served.receive({ type: "start", id: run, argv, cwd: os.tmpdir(), env: {}, stdin: false })
+        await wire.until(is("exit", (message) => message.id === run))
+        return text(wire.messages, run)
+      }
+      const own = Number(fsSync.readFileSync("/proc/self/oom_score_adj", "utf8"))
+      expect(await start(["sh", "-c", "cat /proc/$$/oom_score_adj"])).toBe(`${Math.max(500, own)}\n`)
+      expect(await start(["sh", "-c", "kill -9 $$"])).toBe("")
+      expect(await start(["sh", "-c", `echo "oom_kill 2" > ${machine}; printf part; kill -9 $$`])).toBe(
+        "part\n[the system probably ended this command because memory ran out; the same command will probably end the same way here]\n",
+      )
+      expect(await start(["env", "sh", "-c", `echo "oom_kill 3" > ${machine}; kill -9 $$`])).toBe(
+        "[the system probably ended this command because memory ran out; the same command will probably end the same way here]\n",
+      )
+    },
+  )
+
   test("writes a copy of a command's output where x-output says, and removes week-old copies there", async () => {
     await using tmp = await tmpdir()
     const folder = path.join(tmp.path, "shell")

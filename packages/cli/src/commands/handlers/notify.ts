@@ -8,6 +8,7 @@ import { Runtime } from "../../framework/runtime"
 import { ServiceConfig } from "../../services/service-config"
 import { Install } from "../../notify/install"
 import { Global } from "@opencode/util/global"
+import { OomRank } from "@opencode/util/oom-rank"
 
 // `openforge notify [<ssh-target>]`: plays the notification sounds of one service's chats on this machine, and with
 // --desktop shows its notifications here. The service is never started: notify waits for one.
@@ -28,6 +29,7 @@ export default Runtime.handler(
     if (input.relay && (target !== undefined || via !== undefined))
       return yield* Effect.fail(new Error("--relay follows this machine's service; it takes no ssh target or --via"))
     if (input.install || input.uninstall) return yield* service(input, target, via)
+    OomRank.takeBack()
 
     const { Follow } = yield* Effect.promise(() => import("../../notify/follow"))
     const { Relay } = yield* Effect.promise(() => import("../../notify/relay"))

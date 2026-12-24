@@ -7,6 +7,7 @@ import { Cause, Deferred, Effect, Exit, PlatformError, Redacted, Scope, Stream }
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { OomRank } from "@opencode/util/oom-rank"
 import { Teardown } from "@opencode/util/teardown"
 import { pidIn } from "../fixture/pid-file"
 import { appExecutionAlias } from "../fixture/app-execution-alias"
@@ -554,4 +555,29 @@ describe("cross-spawn spawner", () => {
       }),
     )
   })
+})
+
+describe("the rank of what a service starts", () => {
+  const rank = ChildProcess.make("sh", ["-c", "read _; cat /proc/$$/oom_score_adj"], {
+    stdin: Stream.make(new Uint8Array([10])),
+  })
+  const ranked = Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    return Number(yield* decodeByteStream((yield* spawner.spawn(rank)).stdout))
+  })
+
+  if (process.platform === "linux")
+    fx.effect(
+      "is above its own once the process says so, and only then",
+      Effect.gen(function* () {
+        const own = Number(yield* Effect.promise(() => fs.readFile("/proc/self/oom_score_adj", "utf8")))
+        expect(yield* ranked).toBe(own)
+        yield* Effect.acquireRelease(
+          Effect.sync(() => OomRank.raiseChildren()),
+          () => Effect.sync(() => OomRank.raiseChildren(false)),
+        )
+        expect(yield* ranked).toBe(Math.max(own, OomRank.COMMAND))
+        expect(Number(yield* Effect.promise(() => fs.readFile("/proc/self/oom_score_adj", "utf8")))).toBe(own)
+      }),
+    )
 })

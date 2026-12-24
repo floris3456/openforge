@@ -65,6 +65,13 @@ describe("ShellPipe.note", () => {
     expect(ShellPipe.note(watched, written, 5)).toBeUndefined()
   })
 
+  test("says of a part that ended by SIGKILL that memory may have run out", () => {
+    const watched = ShellPipe.watch("npm test | tail -5", "bash")!
+    expect(ShellPipe.note(watched, "137 0 ", 5)).toBe(
+      "Exit code: 0, but `npm test` in the pipe ended with 137 (SIGKILL, as when memory runs out).",
+    )
+  })
+
   test("a head that got all its lines may have ended the command itself", () => {
     const cut = ShellPipe.watch("npm test | head -5", "bash")!
     expect(ShellPipe.note(cut, "1 0 ", 5)).toBeUndefined()

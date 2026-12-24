@@ -34,7 +34,7 @@ export const RequestsQuery = Schema.Struct({
   after: Schema.optional(
     Schema.String.annotate({
       description:
-        "A request this list answered before: only the requests CLIProxyPacer stored after it, to keep a held list current. The answer names it as `after` when the read could start there; otherwise it is the first page. Not with `cursor`.",
+        "A request this list answered before: only that one, the requests above it and those CLIProxyPacer stored since, to keep a held list current. The answer names it as `after` when the read could start there; otherwise it is the first page. Not with `cursor`.",
     }),
   ),
 }).annotate({ identifier: "Pacer.RequestsQuery" })

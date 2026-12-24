@@ -827,8 +827,9 @@ export const Requests = Schema.Struct({
   /** Pass it back for the next, older page; absent on the last one. */
   cursor: Schema.String.pipe(optional),
   /**
-   * openforge: the request asked for as `after`, when the read could start there: the items are then the requests
-   * CLIProxyPacer stored after it, newest first, a page at most. Absent, the items are a first page.
+   * openforge: the request asked for as `after`, when the read could start there: the items are then that request,
+   * those above it and those CLIProxyPacer stored since, newest first, a page at most. Absent, the items are a first
+   * page.
    */
   after: Schema.String.pipe(optional),
   /** When the page was read. */

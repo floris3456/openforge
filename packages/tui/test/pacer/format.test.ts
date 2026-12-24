@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { PacerAccount, PacerRequest, PacerWindow } from "@opencode/client"
 import { promptless } from "@opencode/schema/pacer"
-import { mergeFirst } from "../../src/context/pacer"
+import { mergeAfter, mergeFirst } from "../../src/context/pacer"
 import {
   cacheLabel,
   cacheText,
@@ -1719,6 +1719,29 @@ describe("holding rows", () => {
     expect(merged.cursor).toBe("req_5")
     // A first page that is the whole list replaces it.
     expect(mergeFirst(held, { items: [request(0)], asOf: NOW }).items).toHaveLength(1)
+  })
+
+  test("a first page with none of the held rows replaces them: what came between wasn't read", () => {
+    const held = { items: [request(5), request(6)], cursor: "req_6" }
+    const fresh = { items: [request(0), request(1)], cursor: "req_1", asOf: NOW }
+    expect(mergeFirst(held, fresh)).toEqual(fresh)
+  })
+
+  test("what came since ends where the held page or the answer ends, whichever is newer, with that one's cursor", () => {
+    const ids = (page: { items: readonly { id: string }[] }) => page.items.map((item) => item.id)
+    const held = { items: [request(2), request(3), request(5), request(6)], cursor: "req_6" }
+    // Request 4 ended late: it goes between. Request 9 did too, and is on the next older page.
+    const late = mergeAfter(held, { items: [request(1), request(4), request(9)], asOf: NOW })
+    expect(ids(late)).toEqual(["req_1", "req_2", "req_3", "req_4", "req_5", "req_6"])
+    expect(late.cursor).toBe("req_6")
+    // The answer has more than it gives: below its last row some weren't given.
+    const cut = mergeAfter(held, { items: [request(1), request(4)], cursor: "req_4", asOf: NOW })
+    expect(ids(cut)).toEqual(["req_1", "req_2", "req_3", "req_4"])
+    expect(cut.cursor).toBe("req_4")
+    // The whole list held: every row that came is in it.
+    const all = mergeAfter({ items: held.items }, { items: [request(9)], asOf: NOW })
+    expect(ids(all)).toEqual(["req_2", "req_3", "req_5", "req_6", "req_9"])
+    expect(all.cursor).toBeUndefined()
   })
 
   test("a first page read again keeps every web tool call held beyond it (spec cliproxypacer-step-2, section 4)", () => {

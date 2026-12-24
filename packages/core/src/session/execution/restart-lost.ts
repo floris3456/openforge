@@ -2,7 +2,6 @@ export * as RestartLost from "./restart-lost.js"
 
 import { Cause, Effect } from "effect"
 import type { Bus } from "../../bus.js"
-import { CodeModeAgents } from "../../codemode/agents.js"
 import type { Job } from "../../job.js"
 import { SessionEvent } from "../event.js"
 import { SessionInbox } from "../inbox.js"
@@ -12,22 +11,26 @@ import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 import { SubagentOwed } from "./subagent-owed.js"
 
-// openforge (workspace task 6nv41bave6g4): who hears of background work that ended with a restart. Its chat was promised
-// to be resumed by it. One that goes on anyway reads its notice then. For chats asleep, one in each family is told: the
-// first above them that goes on, or else the top one, which is woken. It decides what goes on; waking every chat would
-// send each one's whole context to its provider again at once. Only jobs this restart found decide, never a notice that
-// waits already.
+// openforge (workspace task 6nv41bave6g4): who hears of background work that ended with a restart. Every chat is promised
+// to be resumed by its own. One that goes on anyway reads its notice then. For chats asleep, one in each family is told:
+// the first above them that goes on, or else the top one, which is woken. It decides what goes on; waking every chat
+// would send each one's whole context to its provider again at once. A top chat is woken for work of its own too: nobody
+// above it could decide, and a command that ends by itself wakes it as well. Upstream lets it sleep (#49378), as its lost
+// command may be one nobody waited for. Only jobs this restart found decide, never a notice that waits already.
 
 type Recovery = Exclude<Job.Recovery, { kind: "subagent" }>
 
-interface Item {
+export interface Item {
   readonly background: Job.Background
   readonly recovery: Recovery
 }
 
 export interface Interface {
-  /** The chat to tell of work `owner` lost, itself when nobody is above it; none when it goes on or is gone. */
+  /** The chat to tell of work `owner` lost: itself when nobody above it can be; none when it goes on or is gone. */
   readonly told: (owner: SessionSchema.ID) => Effect.Effect<SessionSchema.ID | undefined>
+  /** Whether `chat` is woken for what it is told: not one the person stopped, archived or is taking a change back in. */
+  readonly wakes: (chat: SessionSchema.ID) => Effect.Effect<boolean>
+  readonly wake: (chat: SessionSchema.ID) => void
   /** Work whose owner has its notice and sleeps on: `deliver` tells `chat` and only then takes its row. */
   readonly add: (chat: SessionSchema.ID, item: Item) => void
   /** Leaves each chat to tell one message for all its subagents. */
@@ -42,27 +45,29 @@ export const make = (deps: {
   readonly store: Pick<SessionStore.Interface, "get">
   readonly bus: Pick<Bus.Interface, "publish">
   readonly jobs: Pick<Job.Interface, "completeBackground" | "deleteBackgroundRow">
-  /** Whether a turn of the chat runs or is resumed by this restart. */
-  readonly goesOn: (sessionID: SessionSchema.ID) => boolean
-  readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  /** The chats whose turn runs or is resumed by this restart. */
+  readonly goesOn: ReadonlySet<SessionSchema.ID>
+  /** The chats the restart wakes at its end. */
+  readonly wakes: Set<SessionSchema.ID>
+  readonly wakeable: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
 }): Interface => {
   const lost = new Map<SessionSchema.ID, Item[]>()
-  // The restart releases an agent() child of a script instead of resuming it.
-  const goesOn = (session: SessionSchema.Info) =>
-    deps.goesOn(session.id) && CodeModeAgents.sessionMarker(session.id, session.metadata) === undefined
+
+  const wakes: Interface["wakes"] = (chat) => (deps.goesOn.has(chat) ? Effect.succeed(false) : deps.wakeable(chat))
 
   const told: Interface["told"] = Effect.fnUntraced(function* (owner) {
     let session = yield* deps.store.get(owner)
-    if (!session || goesOn(session)) return undefined
-    const seen = new Set([owner])
-    while (session.parentID && !seen.has(session.parentID)) {
+    if (!session || deps.goesOn.has(owner)) return undefined
+    const seen = new Set<SessionSchema.ID>()
+    while (true) {
+      if (deps.goesOn.has(session.id)) return session.id
+      if (deps.wakes.has(session.id) && (yield* deps.wakeable(session.id))) return session.id
+      seen.add(session.id)
+      if (!session.parentID || seen.has(session.parentID)) return session.id
       const parent: SessionSchema.Info | undefined = yield* deps.store.get(session.parentID)
-      if (!parent) break
-      if (goesOn(parent)) return parent.id
-      seen.add(parent.id)
+      if (!parent) return session.id
       session = parent
     }
-    return session.id
   })
 
   const tell = Effect.fnUntraced(function* (chat: SessionSchema.ID, items: ReadonlyArray<Item>) {
@@ -72,7 +77,7 @@ export const make = (deps: {
     const lines = yield* Effect.forEach(owners, ([id, items]) =>
       Effect.map(deps.store.get(id), (owner) => describe(chat, id, owner, items)),
     )
-    const woken = !deps.goesOn(chat)
+    const woken = yield* wakes(chat)
     // In one transaction: a stop before it finds the rows again, one after it the message, marked as one that wakes.
     yield* deps.bus.publish(
       SessionEvent.InboxEnqueued,
@@ -97,11 +102,13 @@ export const make = (deps: {
           }),
       },
     )
-    if (woken) yield* deps.wake(chat)
+    if (woken) deps.wakes.add(chat)
   })
 
   return {
     told,
+    wakes,
+    wake: (chat) => void deps.wakes.add(chat),
     add: (chat, item) => void lost.set(chat, [...(lost.get(chat) ?? []), item]),
     deliver: Effect.suspend(() =>
       Effect.forEach(

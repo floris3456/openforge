@@ -196,11 +196,16 @@ export function Count(props: {
   )
 }
 
-/** An item as the strip shows it: its number, its answer, its notes, and a picture's small copy. */
+/** An answer as the strip shows it: ✓, ✕, –, or on a decision the option's digit. */
+export type Mark = { readonly verdict: PacerReviewAnswer; readonly sign: string }
+
+/** An item as the strip shows it: its number, its answers, its notes, and a picture's small copy. */
 export type Tile = {
   readonly at: number
   readonly item: PacerReviewItem
-  readonly verdict: PacerReviewAnswer | null | undefined
+  readonly answer: Mark | undefined
+  /** What its reviewer answered, an agent. */
+  readonly judged: Mark | undefined
   readonly notes: number
   readonly thumb: Uint8Array | "failed" | undefined
 }
@@ -308,11 +313,11 @@ export function StripLine(props: {
 }
 
 /**
- * The round's items as small pictures, in one row of places of one size, each filled by its picture. The number, the
- * answer and the notes' count stand on it as on the dashboard. The one on show has a bright edge: every picture leaves a
- * few pixels clear, where the ground of its cells shows, so a step sends none of them again. As the row moves on, a
- * picture keeps its pixels in the terminal and only its cells go elsewhere; with `ahead`, those as many places before and
- * after the row are there too, unseen, so that none comes in empty.
+ * The round's items as small pictures, in one row of places of one size, each filled by its picture. The number, his
+ * answer and its reviewer's, softer, and the notes' count stand on it as on the dashboard. The one on show has a bright
+ * edge: every picture leaves a few pixels clear, where the ground of its cells shows, so a step sends none of them again.
+ * As the row moves on, a picture keeps its pixels in the terminal and only its cells go elsewhere; with `ahead`, those as
+ * many places before and after the row are there too, unseen, so that none comes in empty.
  */
 export function Strip(props: {
   readonly place: Bar["row"]
@@ -323,7 +328,6 @@ export function Strip(props: {
   readonly ahead: boolean
   readonly clock: Clock
   readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
-  readonly sign: (verdict: PacerReviewAnswer | null | undefined) => string
   readonly onItem: (at: number) => void
 }) {
   const theme = useTheme().surface("dialog")
@@ -356,6 +360,9 @@ export function Strip(props: {
           const place = () => tile()!.at - props.first
           const size = () => ({ width: file()?.width ?? 1, height: file()?.height ?? 1 })
           const lit = () => tile()!.at === props.index
+          /** Whether his answer and its reviewer's stand side by side, as far as the number leaves the columns. */
+          const both = () =>
+            tile()!.answer !== undefined && tile()!.judged !== undefined && String(n).length + 6 <= TILE.width
           const drawn = () =>
             tile()!.item.kind === "picture" && tile()!.thumb instanceof Uint8Array && file()?.width !== undefined
           return (
@@ -412,21 +419,33 @@ export function Strip(props: {
               >
                 {` ${n} `}
               </text>
-              <Show when={tile()!.verdict}>
-                <text
-                  position="absolute"
-                  right={0}
-                  top={TILE.height - 1}
-                  zIndex={1}
-                  fg={theme.background.base}
-                  bg={props.colourOf(tile()!.verdict)}
-                  attributes={TextAttributes.BOLD}
-                  wrapMode="none"
-                  selectable={false}
-                >
-                  {` ${props.sign(tile()!.verdict)} `}
-                </text>
-              </Show>
+              <box position="absolute" right={0} top={TILE.height - 1} zIndex={1} flexDirection="row">
+                <Show when={tile()!.answer}>
+                  {(mark) => (
+                    <text
+                      fg={theme.background.base}
+                      bg={props.colourOf(mark().verdict)}
+                      attributes={TextAttributes.BOLD}
+                      wrapMode="none"
+                      selectable={false}
+                    >
+                      {both() ? ` ${mark().sign}` : ` ${mark().sign} `}
+                    </text>
+                  )}
+                </Show>
+                <Show when={!tile()!.answer || both() ? tile()!.judged : undefined}>
+                  {(mark) => (
+                    <text
+                      fg={props.colourOf(mark().verdict)}
+                      bg={theme.background.raised.high}
+                      wrapMode="none"
+                      selectable={false}
+                    >
+                      {both() ? ` ${mark().sign}` : ` ${mark().sign} `}
+                    </text>
+                  )}
+                </Show>
+              </box>
               <Show when={tile()!.notes > 0}>
                 <text
                   position="absolute"

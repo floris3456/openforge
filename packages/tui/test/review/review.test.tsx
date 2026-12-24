@@ -1206,6 +1206,27 @@ describe("the room of a round of pictures", () => {
     expect(frame).toContain("2 to go")
   })
 
+  test("the signs of a round its reviewer went over: his softer, both once the person answered, a decision's option", async () => {
+    const by = "Item reviewer, a job"
+    const { setup, frame } = await pictures(4, {}, (at) =>
+      at === 0
+        ? { judged: { answer: "deny", by } }
+        : at === 1
+          ? { verdict: "pass", judged: { answer: "deny", by } }
+          : at === 2
+            ? { ...SHAPES[3]!, verdict: "pass", choice: 2 }
+            : {},
+    )
+    await using _ = setup
+    expect(barOf(frame).bar[0]).toContain("view-1.png  Denied by Item reviewer, a job")
+    expect([1, 2, 3, 4].map((n) => barOf(frame).signs(n)?.answer)).toEqual(["✕", "✓ ✕", "2", undefined])
+    // His own stands on its colour, the reviewer's is written in it.
+    const row = setup.app.captureSpans().lines[barOf(frame).panel + 1 + 3]!
+    const of = (text: string) => row.spans.filter((span) => span.text.includes(text)).map((span) => span.fg.toInts().join() + "/" + span.bg.toInts().join())
+    expect(new Set(of("✕")).size).toBe(1)
+    expect(of("✓")[0]).not.toBe(of("✕")[0])
+  })
+
   test("before the first answer the count's words say what the round holds", async () => {
     const { setup, frame } = await pictures(3, {}, (at) => (at === 0 ? {} : SHAPES[3]!))
     await using _ = setup

@@ -1541,12 +1541,18 @@ export function DialogReview(props: {
     return `${number ?? ""}${note.by ? ` ${note.by}` : ""} · ${note.text.trim() || "(no words)"}`
   }
 
+  const markOf = (one: PacerReviewItem, verdict: PacerReviewAnswer | null | undefined, choice?: number) =>
+    verdict ? { verdict, sign: one.kind === "decision" && verdict === "pass" ? String(choice ?? 1) : sign(verdict) } : undefined
+
   const tiles = () =>
     items().map((one, at) => ({
       at,
       item: one,
-      verdict: answers[one.n]?.verdict,
-      notes: notes().filter((note) => note.item === one.n && note.by === undefined).length,
+      answer: markOf(one, answers[one.n]?.verdict, answers[one.n]?.choice),
+      judged: markOf(one, one.judged?.answer, one.judged?.choice),
+      notes: notes().filter(
+        (note) => note.item === one.n && (agents() || !note.by) && (placed(note) || note.text.trim() !== ""),
+      ).length,
       thumb: one.kind === "picture" && one.file ? files[`${one.file.sha256}:320`] : undefined,
     }))
 
@@ -1838,7 +1844,6 @@ export function DialogReview(props: {
                     ahead={drawn() || !isPicture(item()?.file)}
                     clock={store.clock}
                     colourOf={colourOf}
-                    sign={sign}
                     onItem={showItem}
                   />
                 </Show>

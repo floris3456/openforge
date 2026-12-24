@@ -23,19 +23,19 @@ export function barOf(frame: string) {
     bar,
     places,
     frames: places.map(({ n: _, ...place }) => place),
-    comment: Math.max(...bar.map((row) => row.indexOf("┌"))),
+    comment: Math.max(...bar.map((row) => row.lastIndexOf("┌"))),
     /** Whether the count says `at` of `of` in figures, all of them and nothing else. */
     counts: (at: number, of: number) => {
       const whole = figures(at, of)
       const left = Math.min(...count.map((row) => row.search(/\S/)))
       return count.every((row, line) => row.slice(left).trimEnd() === whole[line]!.trimEnd()) && left > 1
     },
-    /** What stands on the place of item `n`: its answer and its notes' count. */
+    /** What stands on the place of item `n`: his answer, else its reviewer's, or both; and its notes' count. */
     signs: (n: number) => {
       const left = places.find((place) => place.n === n)?.left
       if (left === undefined) return undefined
       const row = (at: number) => bar[at]!.slice(left, left + TILE.width)
-      return { answer: row(3).match(/ ([✓✕–]) $/)?.[1], notes: row(1).match(/ (\d+) $/)?.[1] }
+      return { answer: row(3).match(/ ([✓✕–\d]|[✓✕–\d] [✓✕–]) ?$/)?.[1], notes: row(1).match(/ (\d+) $/)?.[1] }
     },
   }
 }

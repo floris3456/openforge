@@ -18,6 +18,70 @@ test("scrolling up inside a long turn shows its older steps, though no prompt is
   expect(app.notes()[0]!.index).toBeLessThan(65)
 })
 
+test("a tab left at its end is there again after its chat went on unseen, and its older messages load", async () => {
+  await using app = await window({ chats: { ses_a: 60, ses_b: 30 }, tabs: ["ses_a", "ses_b"] })
+  await app.shows("ses_a note 59")
+  app.press("n")
+  await app.shows("ses_b note 29")
+  await app.arrive("ses_a", 450)
+  // The kept chat was cut back: the window asked for the newest messages alone.
+  await within(
+    () => app.reads("ses_a").some((read) => read.includes("limit=200") && !read.includes("cursor")),
+    5_000,
+    () => `never trimmed: ${app.reads("ses_a").join(" ")}`,
+  )
+  app.press("p")
+  await app.shows("ses_a note 509")
+  expect(app.setup.captureCharFrame()).not.toContain("Jump to latest")
+
+  app.setup.mockInput.pressKey("HOME")
+  await app.shows("ses_a note 0 ")
+})
+
+test("a tab left scrolled up is at its place again after its chat went on unseen", async () => {
+  await using app = await window({ chats: { ses_a: 60, ses_b: 30 }, tabs: ["ses_a", "ses_b"] })
+  await app.shows("ses_a note 59")
+  await app.pageUp("ses_a", 3)
+  const place = app.notes()
+  app.press("n")
+  await app.shows("ses_b note 29")
+  await app.arrive("ses_a", 450)
+  await Bun.sleep(200)
+  // Nothing was cut from it: its place lies further up than the newest messages.
+  expect(app.reads("ses_a").filter((read) => read.includes("limit=200"))).toEqual([])
+  app.press("p")
+  await app.at(place)
+  // Older messages are still above it, down to the first.
+  await app.pageUp("ses_a", 1)
+  expect(app.notes()[0]!.index).toBeLessThan(place[0]!.index)
+})
+
+test("an answer and a command under way when a kept chat is cut back are there whole on going back", async () => {
+  await using app = await window({ chats: { ses_a: 60, ses_b: 30 }, tabs: ["ses_a", "ses_b"] })
+  await app.shows("ses_a note 59")
+  app.press("n")
+  await app.shows("ses_b note 29")
+  const cuts = () => app.reads("ses_a").filter((read) => read.includes("limit=200") && !read.includes("cursor")).length
+  // The window holds the newest 20 of the 60; the step under way is the one that takes it past 400.
+  await app.arrive("ses_a", 380)
+  expect(cuts()).toBe(0)
+  const under = app.begin("ses_a")
+  under.send("session.text.started", { ordinal: 0 })
+  under.send("session.text.delta", { ordinal: 0, delta: "first half" })
+  under.send("session.tool.input.started", { id: "call_1", name: "shell" })
+  under.send("session.tool.called", { id: "call_1", input: { command: "sleep 987" }, executed: false })
+  await within(
+    () => cuts() > 0,
+    5_000,
+    () => `never trimmed: ${app.reads("ses_a").join(" ")}`,
+  )
+  await Bun.sleep(100)
+  under.send("session.text.delta", { ordinal: 0, delta: " second half" })
+  app.press("p")
+  await app.shows("first half second half")
+  await app.shows("sleep 987")
+})
+
 test("a chat that was let go comes back at the place it was left, though its newest page doesn't hold it", async () => {
   const helpers = ["ses_h1", "ses_h2", "ses_h3", "ses_h4", "ses_h5"]
   await using app = await window({

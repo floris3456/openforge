@@ -2,6 +2,7 @@
 // the chat. A window open on a long chat for days kept every message that arrived, and the work that walks them grew
 // with the chat until streaming stuttered.
 import type { SessionMessageInfo } from "@opencode/client"
+import type { Data } from "@opencode/client/solid"
 import { createEffect, type Accessor } from "solid-js"
 import { useData } from "../../context/data"
 import { rowBoundaryMessageID, type SessionRow } from "./rows"
@@ -35,6 +36,32 @@ export function createTranscriptBound(input: {
       .trim(sessionID, keep, { when: () => input.sessionID() === sessionID && input.atBottom() })
       .catch(() => undefined)
       .finally(() => (trimming = false))
+  })
+}
+
+/**
+ * The same for the chats a window keeps but doesn't show, such as its open tabs: while they work unseen they stay as
+ * small as the one shown. A chat left scrolled up (`atEnd` says no) keeps everything, so going back finds its place.
+ */
+export function createKeptBounds(input: {
+  message: Pick<Data["session"]["message"], "list" | "trim">
+  /** The kept chats that aren't shown. */
+  sessions: Accessor<readonly string[]>
+  atEnd: (sessionID: string) => boolean
+  keep?: number
+}) {
+  const keep = input.keep ?? TRANSCRIPT_KEEP
+  const trimming = new Set<string>()
+  createEffect(() => {
+    for (const sessionID of input.sessions()) {
+      const held = input.message.list(sessionID).length
+      if (trimming.has(sessionID) || held <= keep * 2 || !input.atEnd(sessionID)) continue
+      trimming.add(sessionID)
+      void input.message
+        .trim(sessionID, keep, { when: () => input.sessions().includes(sessionID) && input.atEnd(sessionID) })
+        .catch(() => undefined)
+        .finally(() => trimming.delete(sessionID))
+    }
   })
 }
 

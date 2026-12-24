@@ -16,6 +16,7 @@ import { newSessionLocation } from "../config/new-session-location"
 import { createSessionRetention } from "@opencode/client/solid"
 import { createProgramStatus, type PendingSession } from "./program-status"
 import { anchorKey, type AnchorTarget } from "../routes/session/anchors"
+import { createKeptBounds } from "../routes/session/window"
 import {
   closeSessionTab,
   cycleSessionTab,
@@ -143,6 +144,14 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
         route.data.type === "session" && route.data.sessionID !== "dummy" ? route.data.sessionID : undefined,
       keep: () => (enabled() ? state().tabs.map((tab) => tab.sessionID) : []),
       limit: 3,
+    })
+    createKeptBounds({
+      message: data.session.message,
+      sessions: () =>
+        data.session.message
+          .loaded()
+          .filter((sessionID) => route.data.type !== "session" || sessionID !== route.data.sessionID),
+      atEnd: (sessionID) => !scrollAnchors.has(sessionID),
     })
     const newTab = createMemo((open = false) => {
       if (route.data.type === "home") return true

@@ -473,6 +473,39 @@ test("tabs reopened one right after another all come back, in their places", asy
   }
 })
 
+// A person's next key can come before the write of the last one has ended.
+test("a tab reopened before its closing is written comes back", async () => {
+  const setup = await renderSessionTabs("second", { persisted: ["first", "second", "third"] })
+  const open = () => setup.tabs.tabs().map((tab) => tab.sessionID)
+
+  try {
+    await wait(() => open().length === 3)
+    setup.tabs.close()
+    setup.tabs.reopen()
+    expect(open()).toEqual(["first", "second", "third"])
+    await setup.flush()
+    expect(open()).toEqual(["first", "second", "third"])
+    expect(setup.tabs.current()).toBe("second")
+  } finally {
+    await setup.destroy()
+  }
+})
+
+test("each close before the last one is written closes the tab shown", async () => {
+  const setup = await renderSessionTabs("second", { persisted: ["first", "second", "third", "fourth", "fifth"] })
+  const open = () => setup.tabs.tabs().map((tab) => tab.sessionID)
+
+  try {
+    await wait(() => open().length === 5)
+    for (let n = 0; n < 3; n++) setup.tabs.close()
+    await setup.flush()
+    expect(open()).toEqual(["first", "fifth"])
+    expect(open()).toContain(setup.tabs.current()!)
+  } finally {
+    await setup.destroy()
+  }
+})
+
 test("keeps scroll anchors for open session tabs", async () => {
   const setup = await renderSessionTabs("first")
 
@@ -989,7 +1022,9 @@ test("tracks a temporary new session tab across close and creation", async () =>
     setup.route.navigate({ type: "home" })
     await wait(() => setup.tabs.newTab())
     setup.route.navigate({ type: "session", sessionID: "third" })
-    expect(setup.tabs.newTab()).toBe(true)
+    // openforge: the chat's own tab is there at once, so the temporary one needn't stand in for it. Never both, never none.
+    const own = setup.tabs.tabs().some((tab) => tab.sessionID === "third")
+    expect(setup.tabs.newTab()).toBe(!own)
     await wait(() => setup.tabs.current() === "third" && setup.tabs.tabs().some((tab) => tab.sessionID === "third"))
 
     expect(setup.tabs.newTab()).toBe(false)

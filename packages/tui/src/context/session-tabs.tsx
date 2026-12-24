@@ -79,6 +79,8 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
         cwd: {},
       },
       key: "sessionID",
+      // openforge: closing goes on to the next tab, and reopening looks for what is closed, by the tabs as they are now.
+      immediate: true,
     })
     const fallback = empty()
     const [promptPulses, setPromptPulses] = createSignal<Record<string, number>>({})

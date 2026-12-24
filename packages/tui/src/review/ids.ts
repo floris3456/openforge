@@ -77,9 +77,15 @@ export function pasted(text: string): Mention[] {
   }))
 }
 
-/** Everything in `text` that names a review, in order; with `pasted`, the dashboard's copied lines too. */
-export function mentions(text: string, options: { readonly pasted?: boolean } = {}): Mention[] {
-  const named: Mention[] = options.pasted ? pasted(text) : []
+/**
+ * Everything in `text` that names a review, in order; with `pasted`, the dashboard's copied lines too. With `references`
+ * false only task ids: a reference is then nothing at all, the id in it included, and copied lines are plain text.
+ */
+export function mentions(
+  text: string,
+  options: { readonly pasted?: boolean; readonly references?: boolean } = {},
+): Mention[] {
+  const named: Mention[] = options.pasted && options.references !== false ? pasted(text) : []
   if (text.includes("review:"))
     for (const match of text.matchAll(LINK)) {
       const start = match.index
@@ -94,7 +100,7 @@ export function mentions(text: string, options: { readonly pasted?: boolean } = 
     }
   const plain = taskMentions(text)
   if (named.length === 0) return plain
-  return [...named, ...plain.filter((one) => !named.some((held) => one.start < held.end && held.start < one.end))].sort(
-    (a, b) => a.start - b.start,
-  )
+  const free = plain.filter((one) => !named.some((held) => one.start < held.end && held.start < one.end))
+  if (options.references === false) return free
+  return [...named, ...free].sort((a, b) => a.start - b.start)
 }

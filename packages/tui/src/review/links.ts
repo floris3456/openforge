@@ -18,9 +18,10 @@ import { useReview, type Review } from "./store"
 // openforge (the workspace's specs `docs/specs/review-in-openforge.md`, section 2, and
 // `docs/specs/links-to-review-items.md`): a task id, or a task and its round, in a chat's text becomes a link to that
 // task's review once CLIProxyPacer says the word is a task; until then, and for a word that is none, it stays plain. A
-// reference (`review:<project>/<task>/…`) is shown by its names, of any project the person can see. Applied after the
-// chat links (`ui/session-link.ts`), whose hook it runs first. While CPP serves reviews the hook runs on every block (a
-// task id has no prefix to filter on); without it the Markdown is left exactly as the chat links set it.
+// reference (`review:<project>/<task>/…`) is shown by its names, of any project the person can see, while the service's
+// flag `review_links` is on, and stays as written without it. Applied after the chat links (`ui/session-link.ts`), whose
+// hook it runs first. While CPP serves reviews the hook runs on every block (a task id has no prefix to filter on);
+// without it the Markdown is left exactly as the chat links set it.
 
 const TARGET = "task:"
 
@@ -41,6 +42,7 @@ const keyOf = (mention: Mention) => `${mention.named ? "ref" : "word"} ${mention
 
 /** The shown chat, and how a link opens over it. */
 function useOpen() {
+  const review = useReview()
   const route = useRoute()
   const dialog = useDialog()
   const chat = () => (route.data.type === "session" ? route.data.sessionID : undefined)
@@ -50,7 +52,7 @@ function useOpen() {
       const to = taskTarget(target)
       const sessionID = chat()
       if (!to || !sessionID) return false
-      openReview(dialog, { sessionID, task: to.id, round: to.round, item: to.item, linked: true })
+      openReview(dialog, { sessionID, task: to.id, round: to.round, item: to.item, linked: review?.references() })
       return true
     },
   }
@@ -66,13 +68,15 @@ export function useTaskLinks() {
     readonly filter: readonly string[] | undefined
   }>()
 
-  // CPP's review offered or taken away after the Markdown was drawn: its blocks are read again with or without links.
+  // CPP's review offered or taken away after the Markdown was drawn, or references switched on or off: its blocks are
+  // read again with or without links.
   createEffect(
     on(
-      () => review?.on(),
-      (offered) => {
+      [() => review?.on(), () => review?.references()],
+      ([offered]) => {
         shown.forEach((one) => {
           if (one.renderable.isDestroyed) return void shown.delete(one)
+          one.drawn.clear()
           one.renderable.inlineHookFilter = offered ? undefined : one.filter
           one.renderable.rerunInlineHook(() => true)
         })
@@ -127,7 +131,7 @@ export function useTaskLinks() {
       const output = spans.flatMap((span): Drawing[] => {
         if (span.link || span.target) return [span]
         const text = span.code ? span.text.replace(/^`+\s?|\s?`+$/g, "") : span.text
-        const all = mentions(text)
+        const all = mentions(text, { references: review.references() })
         // A code span links only when it is exactly one, so a command around a task stays copyable.
         const whole = all.length === 1 && all[0]!.end - all[0]!.start === text.length
         if (all.length === 0 || (span.code && !whole)) return [span]
@@ -163,9 +167,8 @@ export function useTaskLinks() {
       const before = output.map((span) => span.text).join("")
       const block = context.tableCell
         ? undefined
-        : renderable.blocks.find(
-            ({ renderable: node }) => node instanceof TextRenderable && node.plainText === before,
-          )?.renderable
+        : renderable.blocks.find(({ renderable: node }) => node instanceof TextRenderable && node.plainText === before)
+            ?.renderable
       const shown = fitNames(
         block as TextRenderable | undefined,
         output.map((span) => span.late ?? span.text),
@@ -234,7 +237,9 @@ export interface TextLink {
 export function useTextLinks(text: () => string, node: () => TextRenderable | undefined) {
   const review = useReview()
   const { chat, open } = useOpen()
-  const all = createMemo(() => (review?.on() ? mentions(text(), { pasted: true }) : []))
+  const all = createMemo(() =>
+    review?.on() ? mentions(text(), { pasted: true, references: review.references() }) : [],
+  )
   let names = shownNames()
   createEffect(on(text, () => (names = shownNames()), { defer: true }))
   const links = createMemo((): readonly TextLink[] => {

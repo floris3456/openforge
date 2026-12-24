@@ -289,7 +289,7 @@ export const SettingsUpdate = Schema.Struct({
   keepUserMessages: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.SettingsUpdate" })
 
-/** What the connected CPP offers that the TUI's commands follow, from its capabilities as last read. */
+/** What the TUI's commands and links follow: what the connected CPP offers, from its capabilities as last read, and a flag. */
 export interface Features extends Schema.Schema.Type<typeof Features> {}
 export const Features = Schema.Struct({
   /**
@@ -307,6 +307,11 @@ export const Features = Schema.Struct({
    * links and the sidebar's Review section show only then.
    */
   review: Schema.Boolean,
+  /**
+   * References to reviews as links (the workspace's spec `docs/specs/links-to-review-items.md`), which the service's flag
+   * `review_links` turns on: without it they stay as written, and task ids alone are links.
+   */
+  reviewLinks: Schema.Boolean,
 }).annotate({ identifier: "Pacer.Features" })
 
 // The person's review in the TUI (the workspace's spec `docs/specs/review-in-openforge.md`): a task's review as the

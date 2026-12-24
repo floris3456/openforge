@@ -508,7 +508,7 @@ export type PacerPromptItem = {
 
 export type PacerSummaryWriter = "cliproxypacer" | "openforge"
 
-export type PacerFeatures = { identities: boolean; badges: boolean; review: boolean }
+export type PacerFeatures = { identities: boolean; badges: boolean; review: boolean; reviewLinks: boolean }
 
 export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; since: number; current: boolean }
 
@@ -3449,6 +3449,7 @@ export type ConfigEntry =
           compaction_jobs?: boolean
           sqlite_fts?: boolean
           session_move?: boolean
+          review_links?: boolean
           browser_stream_tunnel?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean

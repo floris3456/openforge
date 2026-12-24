@@ -34,6 +34,7 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
   const data = useData()
   const event = useEvent()
   const on = () => input.pacer.review()
+  const references = () => on() && input.pacer.reviewLinks()
   /** By word: the task, or `null` for a word that is none, with when it was learnt. */
   const [known, setKnown] = createStore<Record<string, { task: KnownTask | null; at: number }>>({})
   /** By task: what a reference names, of any project he can see, or `null` for nothing. */
@@ -161,6 +162,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
 
   return {
     on,
+    /** Whether references to reviews are links; task ids are while {@link on}. */
+    references,
     /** The time on the TUI's clock. */
     now: () => input.clock.now(),
     /** The TUI's clock, for what waits on time. */
@@ -181,7 +184,7 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     },
     /** The task a reference names, of any project he can see, as {@link task} gives a word's. */
     ref(sessionID: string, id: string): NamedTask | null | undefined {
-      if (!on()) return null
+      if (!references()) return null
       const held = named[id]
       if (held && (held.task !== null || input.clock.now() - held.at < UNKNOWN_MS)) return held.task
       if (inFlight.refs.has(id)) return held?.task

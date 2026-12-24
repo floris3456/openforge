@@ -35,6 +35,8 @@ export const registry = {
     "Build an SQLite full-text index of session titles and message text in the background, and enable the opencode.session.search and opencode.session.read tools. The index covers every session in the database and starts while any loaded location enables it; SQLite keeps it current from then on, also after this is turned off.",
   session_move:
     "Let `openforge session move <id> --to <service>` move a session to another openforge service, archiving the original here once that service holds it, with where it went.",
+  review_links:
+    "Show a reference to a review that an agent writes, review:<project>/<task>/round-2/item-3, and the lines the dashboard's copy key gives as a link with their names, which opens that round and item. Off by default in every build; opt in with OPENCODE_FLAGS=review_links or experimental.review_links: true. Task ids are links either way.",
   browser_stream_tunnel:
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
 } as const satisfies Record<string, string>
@@ -43,8 +45,9 @@ export type Key = keyof typeof registry
 /** Flags the server reports to clients at `GET /api/experimental/flag`, so they can adapt their UI. */
 export const ui: readonly Key[] = ["full_codemode", "session_move"]
 
-// openforge: free models stay off unless a home names them (task: free models off by default).
-export const optInOnly: ReadonlySet<Key> = new Set(["todo", "free_models"])
+// openforge: free models stay off unless a home names them (task: free models off by default), and references to reviews
+// until the owner has passed their page (the workspace's spec `docs/specs/links-to-review-items.md`).
+export const optInOnly: ReadonlySet<Key> = new Set(["todo", "free_models", "review_links"])
 
 /** openforge: flags our release builds turn on by default too (remote machines, spec remote-machines). */
 export const onInReleases: ReadonlySet<Key> = new Set(["machines"])

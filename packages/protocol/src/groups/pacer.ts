@@ -879,7 +879,7 @@ export const PacerEndpoints = [
     annotations(
       "features",
       "Get what CLIProxyPacer offers the TUI's commands",
-      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then). All false before they are read, and without CPP. Never waits on CPP.",
+      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review. These are false before they are read, and without CPP. `reviewLinks`, whether the service's flag `review_links` turns references to reviews into links. Never waits on CPP.",
     ),
   ),
   HttpApiEndpoint.post("pacer.badges", "/api/experimental/pacer/badges", {

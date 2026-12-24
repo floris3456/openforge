@@ -766,6 +766,11 @@ function createPacer(input: { clock: Clock }) {
      */
     review: () => state() !== "unset" && store.features?.review === true,
     /**
+     * References to reviews are links (the workspace's spec `docs/specs/links-to-review-items.md`), by the service's flag
+     * `review_links`; without it task ids alone are.
+     */
+    reviewLinks: () => state() !== "unset" && store.features?.reviewLinks === true,
+    /**
      * The chat's agent's badge (the workspace's spec `docs/specs/agent-badges.md`, section 3, item 3): undefined for a
      * chat without an identity, while it isn't known yet (it is asked for), and while CPP doesn't say `memory.badges`.
      */

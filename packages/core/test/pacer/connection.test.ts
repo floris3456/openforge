@@ -1698,45 +1698,47 @@ describe("PacerConnection notices", () => {
       }),
   )
 
-  it.effect("checks chats this run has not seen on a compact notice for many: the listed ones, or all past a full list", () =>
-    Effect.gen(function* () {
-      const h = yield* harness()
-      const now = h.cpp.time()
-      const plan = {
-        cold: false,
-        size_tokens: 80_000,
-        threshold: 70_000,
-        compact_at: now + 30_000,
-        compact_reason: "before-cold",
-      }
-      const [listed, left, foreign] = yield* Effect.forEach([0, 1, 2], () =>
-        Effect.map(h.sessions.create({ location: h.location, model: cppModel }), (info) => info.id),
-      )
-      for (const id of [listed, left])
-        h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), now, { warming: plan }))
-      yield* online(h)
-      const others = Array.from({ length: PacerConnection.LISTED }, (_, index) => ({
-        id: `00000000-0000-5000-8000-${String(index).padStart(12, "0")}`,
-        session_id: 100 + index,
-        warm: true,
-      }))
-      h.cpp.listed = [{ id: PacerSessionID.make(listed), session_id: 7, warm: true }, ...others.slice(0, 2)]
-      h.cpp.notice("compact", { sessions: [], many: true, at: 1 })
-      yield* until("the listed one compacted", () => h.execution.woken.includes(listed))
-      yield* idle(h)
-      expect(seen(h, viewPath(left))).toEqual([])
-
-      h.cpp.listed = others
-      for (const at of [2, 3]) {
-        h.cpp.notice("compact", { sessions: [], many: true, at })
-        yield* until("the one left out compacted", () => h.execution.woken.includes(left))
+  it.effect(
+    "checks chats this run has not seen on a compact notice for many: the listed ones, or all past a full list",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        const now = h.cpp.time()
+        const plan = {
+          cold: false,
+          size_tokens: 80_000,
+          threshold: 70_000,
+          compact_at: now + 30_000,
+          compact_reason: "before-cold",
+        }
+        const [listed, left, foreign] = yield* Effect.forEach([0, 1, 2], () =>
+          Effect.map(h.sessions.create({ location: h.location, model: cppModel }), (info) => info.id),
+        )
+        for (const id of [listed, left])
+          h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), now, { warming: plan }))
+        yield* online(h)
+        const others = Array.from({ length: PacerConnection.LISTED }, (_, index) => ({
+          id: `00000000-0000-5000-8000-${String(index).padStart(12, "0")}`,
+          session_id: 100 + index,
+          warm: true,
+        }))
+        h.cpp.listed = [{ id: PacerSessionID.make(listed), session_id: 7, warm: true }, ...others.slice(0, 2)]
+        h.cpp.notice("compact", { sessions: [], many: true, at: 1 })
+        yield* until("the listed one compacted", () => h.execution.woken.includes(listed))
         yield* idle(h)
-        yield* settle
-      }
-      // One CPP doesn't know is asked for once, and never compacted.
-      expect(seen(h, viewPath(foreign))).toHaveLength(1)
-      expect(h.execution.woken).not.toContain(foreign)
-    }),
+        expect(seen(h, viewPath(left))).toEqual([])
+
+        h.cpp.listed = others
+        for (const at of [2, 3]) {
+          h.cpp.notice("compact", { sessions: [], many: true, at })
+          yield* until("the one left out compacted", () => h.execution.woken.includes(left))
+          yield* idle(h)
+          yield* settle
+        }
+        // One CPP doesn't know is asked for once, and never compacted.
+        expect(seen(h, viewPath(foreign))).toHaveLength(1)
+        expect(h.execution.woken).not.toContain(foreign)
+      }),
   )
 
   it.effect("drops compacts at as openforge compacts the chat, at once, and reads its view again when asked", () =>
@@ -3166,113 +3168,117 @@ describe("PacerConnection chats", () => {
 
   // 24 Dec 2026, 00:21 CET: a worker with commands running was compacted through CPP, which ended its activity; it was
   // told again only at the next renewal, up to 20 minutes on, and that one never came: openforge restarted before it.
-  it.effect("tells a chat's work again at once after what ends its activity on CPP: a compaction, a change, a revert", () =>
-    Effect.gen(function* () {
-      const h = yield* harness()
-      yield* online(h)
-      const [id, idler] = yield* Effect.forEach([0, 1], () => chat(h))
-      const assistantMessageID = yield* step(h, id)
-      yield* step(h, idler)
-      const calls = tools(h, id, assistantMessageID)
-      yield* calls.call("dev", "shell", { command: "bun run dev", background: true })
-      const stop = yield* background(h, "sh_dev", {
-        kind: "shell",
-        sessionID: id,
-        shellID: "sh_dev",
-        command: "bun run dev",
-      })
-      yield* calls.done("dev")
-      const events = (sessionID: SessionID) =>
-        seen(h, `${viewPath(sessionID)}/events`, "POST").map((item) => (item.body as Json).type)
-      yield* until("active", () => events(id).length === 1)
-      const compaction = (sessionID: SessionID, model: typeof cppModel) =>
-        Effect.gen(function* () {
-          yield* h.bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto" })
-          yield* h.bus.publish(SessionEvent.Compaction.Ended, { sessionID, reason: "auto", model, text: "summary" })
+  it.effect(
+    "tells a chat's work again at once after what ends its activity on CPP: a compaction, a change, a revert",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* online(h)
+        const [id, idler] = yield* Effect.forEach([0, 1], () => chat(h))
+        const assistantMessageID = yield* step(h, id)
+        yield* step(h, idler)
+        const calls = tools(h, id, assistantMessageID)
+        yield* calls.call("dev", "shell", { command: "bun run dev", background: true })
+        const stop = yield* background(h, "sh_dev", {
+          kind: "shell",
+          sessionID: id,
+          shellID: "sh_dev",
+          command: "bun run dev",
         })
-      // One through CPP is not told: CPP saw it, and ended the activity with it.
-      yield* compaction(id, cppModel)
-      yield* until("told after the compaction", () => events(id).length === 2)
-      yield* compaction(id, otherModel)
-      yield* until("told after the one told", () => events(id).length === 4)
-      yield* h.sessions.switchAgent({ sessionID: id, agent: Agent.ID.make("plan") })
-      yield* until("told after another agent", () => events(id).length === 6)
-      yield* h.sessions.switchModel({ sessionID: id, model: { ...cppModel, id: Model.ID.make("model-c") } })
-      yield* until("told after another model", () => events(id).length === 8)
-      yield* h.bus.publish(SessionEvent.RevertEvent.Staged, {
-        sessionID: id,
-        revert: { messageID: SessionMessage.ID.create() },
-      })
-      yield* until("told after a revert", () => events(id).length === 10)
-      yield* compaction(idler, cppModel)
-      yield* idle(h)
-      yield* settle
-      expect(events(id)).toEqual([
-        "active",
-        "active",
-        ...["compacted", "agent_switched", "model_changed", "reverted"].flatMap((type) => [type, "active"]),
-      ])
-      // A chat without work has none to tell.
-      expect(events(idler)).toEqual([])
-      yield* stop
-    }),
+        yield* calls.done("dev")
+        const events = (sessionID: SessionID) =>
+          seen(h, `${viewPath(sessionID)}/events`, "POST").map((item) => (item.body as Json).type)
+        yield* until("active", () => events(id).length === 1)
+        const compaction = (sessionID: SessionID, model: typeof cppModel) =>
+          Effect.gen(function* () {
+            yield* h.bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto" })
+            yield* h.bus.publish(SessionEvent.Compaction.Ended, { sessionID, reason: "auto", model, text: "summary" })
+          })
+        // One through CPP is not told: CPP saw it, and ended the activity with it.
+        yield* compaction(id, cppModel)
+        yield* until("told after the compaction", () => events(id).length === 2)
+        yield* compaction(id, otherModel)
+        yield* until("told after the one told", () => events(id).length === 4)
+        yield* h.sessions.switchAgent({ sessionID: id, agent: Agent.ID.make("plan") })
+        yield* until("told after another agent", () => events(id).length === 6)
+        yield* h.sessions.switchModel({ sessionID: id, model: { ...cppModel, id: Model.ID.make("model-c") } })
+        yield* until("told after another model", () => events(id).length === 8)
+        yield* h.bus.publish(SessionEvent.RevertEvent.Staged, {
+          sessionID: id,
+          revert: { messageID: SessionMessage.ID.create() },
+        })
+        yield* until("told after a revert", () => events(id).length === 10)
+        yield* compaction(idler, cppModel)
+        yield* idle(h)
+        yield* settle
+        expect(events(id)).toEqual([
+          "active",
+          "active",
+          ...["compacted", "agent_switched", "model_changed", "reverted"].flatMap((type) => [type, "active"]),
+        ])
+        // A chat without work has none to tell.
+        expect(events(idler)).toEqual([])
+        yield* stop
+      }),
   )
 
-  it.effect("tells CPP the changes of a chat its list left out after a restart, and none of a chat it doesn't know", () =>
-    Effect.gen(function* () {
-      const h = yield* harness()
-      const [renamed, remodelled, switched, reverted, compacted, deleted, foreign] = yield* Effect.forEach(
-        Array.from({ length: 7 }),
-        () => chat(h),
-      )
-      for (const id of [renamed, remodelled, switched, reverted, compacted, deleted])
-        h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), h.cpp.time()))
-      yield* online(h)
-      const revert = { messageID: SessionMessage.ID.create() }
-      yield* h.sessions.rename({ sessionID: renamed, title: "A synthetic title" })
-      yield* h.sessions.switchModel({ sessionID: remodelled, model: otherModel })
-      yield* h.sessions.switchAgent({ sessionID: switched, agent: Agent.ID.make("plan") })
-      yield* h.bus.publish(SessionEvent.RevertEvent.Staged, { sessionID: reverted, revert })
-      yield* h.bus.publish(SessionEvent.Compaction.Started, { sessionID: compacted, reason: "manual" })
-      yield* h.bus.publish(SessionEvent.Compaction.Ended, {
-        sessionID: compacted,
-        reason: "manual",
-        model: otherModel,
-        text: "summary",
-      })
-      yield* h.sessions.remove(deleted)
-      yield* h.sessions.rename({ sessionID: foreign, title: "Another title" })
-      yield* h.sessions.switchModel({ sessionID: foreign, model: otherModel })
-      yield* h.sessions.switchAgent({ sessionID: foreign, agent: Agent.ID.make("plan") })
-      const types = (id: SessionID) =>
-        seen(h, `${viewPath(id)}/events`, "POST")
-          .map((item) => (item.body as Json).type)
-          .filter((type) => type !== "label" || id === renamed || id === foreign)
-      yield* until("all told", () =>
-        [renamed, remodelled, switched, reverted, compacted, deleted].every((id) => types(id).length === 1),
-      )
-      yield* idle(h)
-      yield* settle
-      expect([renamed, remodelled, switched, reverted, compacted, deleted].map((id) => types(id))).toEqual([
-        ["label"],
-        ["model_changed"],
-        ["agent_switched"],
-        ["reverted"],
-        ["compacted"],
-        ["closed"],
-      ])
-      expect(types(foreign)).toEqual([])
-      expect(seen(h, viewPath(foreign))).toHaveLength(1)
-      // Its first step through CPP makes it known: its label is told then, and its next change.
-      yield* step(h, foreign)
-      yield* until("labelled", () => types(foreign).length === 1)
-      yield* h.sessions.switchModel({ sessionID: foreign, model: cppModel })
-      yield* h.sessions.switchModel({ sessionID: foreign, model: otherModel })
-      yield* until("its model told", () => types(foreign).length > 1)
-      yield* idle(h)
-      expect(types(foreign)[0]).toBe("label")
-      expect(new Set(types(foreign).slice(1))).toEqual(new Set(["model_changed"]))
-    }),
+  it.effect(
+    "tells CPP the changes of a chat its list left out after a restart, and none of a chat it doesn't know",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        const [renamed, remodelled, switched, reverted, compacted, deleted, foreign] = yield* Effect.forEach(
+          Array.from({ length: 7 }),
+          () => chat(h),
+        )
+        for (const id of [renamed, remodelled, switched, reverted, compacted, deleted])
+          h.cpp.views.set(PacerSessionID.make(id), chatView(PacerSessionID.make(id), h.cpp.time()))
+        yield* online(h)
+        const revert = { messageID: SessionMessage.ID.create() }
+        yield* h.sessions.rename({ sessionID: renamed, title: "A synthetic title" })
+        yield* h.sessions.switchModel({ sessionID: remodelled, model: otherModel })
+        yield* h.sessions.switchAgent({ sessionID: switched, agent: Agent.ID.make("plan") })
+        yield* h.bus.publish(SessionEvent.RevertEvent.Staged, { sessionID: reverted, revert })
+        yield* h.bus.publish(SessionEvent.Compaction.Started, { sessionID: compacted, reason: "manual" })
+        yield* h.bus.publish(SessionEvent.Compaction.Ended, {
+          sessionID: compacted,
+          reason: "manual",
+          model: otherModel,
+          text: "summary",
+        })
+        yield* h.sessions.remove(deleted)
+        yield* h.sessions.rename({ sessionID: foreign, title: "Another title" })
+        yield* h.sessions.switchModel({ sessionID: foreign, model: otherModel })
+        yield* h.sessions.switchAgent({ sessionID: foreign, agent: Agent.ID.make("plan") })
+        const types = (id: SessionID) =>
+          seen(h, `${viewPath(id)}/events`, "POST")
+            .map((item) => (item.body as Json).type)
+            .filter((type) => type !== "label" || id === renamed || id === foreign)
+        yield* until("all told", () =>
+          [renamed, remodelled, switched, reverted, compacted, deleted].every((id) => types(id).length === 1),
+        )
+        yield* idle(h)
+        yield* settle
+        expect([renamed, remodelled, switched, reverted, compacted, deleted].map((id) => types(id))).toEqual([
+          ["label"],
+          ["model_changed"],
+          ["agent_switched"],
+          ["reverted"],
+          ["compacted"],
+          ["closed"],
+        ])
+        expect(types(foreign)).toEqual([])
+        expect(seen(h, viewPath(foreign))).toHaveLength(1)
+        // Its first step through CPP makes it known: its label is told then, and its next change.
+        yield* step(h, foreign)
+        yield* until("labelled", () => types(foreign).length === 1)
+        yield* h.sessions.switchModel({ sessionID: foreign, model: cppModel })
+        yield* h.sessions.switchModel({ sessionID: foreign, model: otherModel })
+        yield* until("its model told", () => types(foreign).length > 1)
+        yield* idle(h)
+        expect(types(foreign)[0]).toBe("label")
+        expect(new Set(types(foreign).slice(1))).toEqual(new Set(["model_changed"]))
+      }),
   )
 
   it.effect("tells no inactive for a chat closed with work: CPP ends its activity with its pings", () =>

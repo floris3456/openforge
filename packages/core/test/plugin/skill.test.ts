@@ -2,6 +2,7 @@ import { describe, expect } from "bun:test"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Config } from "@opencode/core/config"
 import { Document, Info } from "@opencode/schema/config"
+import { Product } from "@opencode/schema/product"
 import { Effect, Layer, Stream } from "effect"
 import { SkillPlugin } from "@opencode/core/plugin/skill"
 import { Skill } from "@opencode/core/skill"
@@ -52,8 +53,11 @@ describe("SkillPlugin.Plugin", () => {
           description: expect.stringContaining("opencode issue"),
         }),
       )
-      expect(report?.content).toContain("- opencode version: 1.2.3")
+      expect(report?.content).toContain("- openforge version: 1.2.3")
       expect(report?.content).toContain("- install/channel: beta")
+      // A bug of ours is reported where our releases are, not to upstream.
+      const repositories = Array.from(report!.content.matchAll(/--repo (\S+)/g), (match) => match[1])
+      expect(new Set(repositories)).toEqual(new Set([Product.repository]))
     }),
   )
 

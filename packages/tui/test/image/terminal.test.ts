@@ -27,10 +27,13 @@ function fixture(
     /** Whether OpenTUI knows it runs inside tmux; so whenever tmux's client is given. */
     multiplexer?: "tmux" | "none"
     passthroughMs?: number
+    /** The terminal's answer to the question whether it has read everything: at once, unless the test gives it. */
+    read?: "never" | "given"
   } = {},
 ) {
   const client = "client" in input ? input.client : ghostty
   const handlers: ((sequence: string) => boolean)[] = []
+  const frames: (() => Promise<void>)[] = []
   const renderer = Object.assign(new EventEmitter(), {
     capabilities: {
       ansi256: input.ansi256 ?? true,
@@ -39,6 +42,8 @@ function fixture(
     resolution: null as { width: number; height: number } | null,
     terminalWidth: 100,
     terminalHeight: 30,
+    setFrameCallback: (callback: () => Promise<void>) => frames.push(callback),
+    removeFrameCallback: (callback: () => Promise<void>) => frames.splice(frames.indexOf(callback), 1),
     prependInputHandler: (handler: (sequence: string) => boolean) => handlers.unshift(handler),
     removeInputHandler: (handler: (sequence: string) => boolean) => handlers.splice(handlers.indexOf(handler), 1),
     keyInput: new EventEmitter(),
@@ -46,7 +51,9 @@ function fixture(
   const written: string[] = []
   const output: ImageOutput = {
     write: (bytes) => {
-      written.push(Buffer.from(bytes).toString("latin1"))
+      const sequence = Buffer.from(bytes).toString("latin1")
+      written.push(sequence)
+      if (sequence === READ && !input.read) queueMicrotask(() => answer([READ_BY_NOW]))
       return true
     },
     idle: async () => {},
@@ -58,16 +65,23 @@ function fixture(
     ask: input.ask,
     settleMs: 1,
     passthroughMs: input.passthroughMs ?? 60_000,
+    readMs: input.read === "never" ? 1 : 60_000,
   })
   // The settle delay, then every write it led to.
   const settle = async () => {
     await Bun.sleep(5)
     await terminal.drained()
   }
-  /** Input coming back from the terminal, as OpenTUI hands it to its handlers. */
-  const answer = (sequences: readonly string[]) => sequences.forEach((sequence) => handlers.some((h) => h(sequence)))
-  return { renderer, written, terminal, output, settle, answer }
+  /** Input coming back from the terminal, as OpenTUI hands it to its handlers: which of it one of them took. */
+  const answer = (sequences: readonly string[]) => sequences.map((sequence) => handlers.some((h) => h(sequence)))
+  /** What the renderer does before it draws a frame: it waits for its callbacks. */
+  const before = () => Promise.all(frames.map((frame) => frame()))
+  return { renderer, written, terminal, output, settle, answer, before }
 }
+
+/** The question whether the terminal has read everything, not wrapped, so that tmux itself passes it on; its answer. */
+const READ = "\x1b]4;255;?\x1b\\"
+const READ_BY_NOW = "\x1b]4;255;rgb:eeee/eeee/eeee\x1b\\"
 
 /** The answers of Ghostty 1.4 with 19×42 cells, as tmux hands them to the pane. */
 const GHOSTTY = ["\x1b_Gi=7254017;OK\x1b\\", "\x1b[6;42;19t", "\x1bP>|ghostty 1.4.0-arch1.1\x1b\\"]
@@ -130,6 +144,187 @@ describe("sending", () => {
     await settle()
     expect(idles).toBe(2)
     expect(written).toEqual(expected(imageID(number, "index")))
+  })
+
+  test("a large image leaves room in the output for what the renderer writes meanwhile, such as a title", async () => {
+    const { terminal, output, settle } = fixture()
+    const pixels = {
+      width: 300,
+      height: 300,
+      deflated: deflateSync(crypto.getRandomValues(new Uint8Array(65_536 * 5))),
+    }
+    let waiting = 0
+    let most = 0
+    Object.assign(output, {
+      write: (bytes: Uint8Array) => {
+        waiting += bytes.length
+        most = Math.max(most, waiting)
+        return true
+      },
+      idle: async () => {
+        waiting = 0
+      },
+    })
+    terminal.show(number, { pixels, columns: 30, rows: 15 })
+    await settle()
+    expect(most).toBeGreaterThan(50_000)
+    expect(most).toBeLessThanOrEqual(65_536)
+  })
+
+  // tmux drops what it reads until it has drawn a frame: a picture of many pieces lost one, and its place stayed empty.
+  test("after a frame no piece goes before the terminal has read everything, however long it takes", async () => {
+    const { terminal, renderer, written, output, answer, settle } = fixture({ read: "given" })
+    const pixels = { width: 60, height: 60, deflated: deflateSync(crypto.getRandomValues(new Uint8Array(60 * 60 * 4))) }
+    const id = imageID(number, "index")
+    const pieces = transmit(id, pixels, 6, 3).map(passthrough)
+    expect(pieces.length).toBeGreaterThan(4)
+    const write = output.write
+    Object.assign(output, {
+      write: (bytes: Uint8Array) => {
+        write(bytes)
+        // Another frame after the third piece.
+        if (written.length === 4) renderer.emit("frame")
+        return true
+      },
+    })
+    renderer.emit("frame")
+    terminal.show(number, { pixels, columns: 6, rows: 3 })
+    await Bun.sleep(100)
+    expect(written).toEqual([READ])
+    expect(answer([READ_BY_NOW])).toEqual([true])
+    await Bun.sleep(100)
+    expect(written).toEqual([READ, ...pieces.slice(0, 3), READ])
+    answer([READ_BY_NOW])
+    await settle()
+    expect(written).toEqual([READ, ...pieces.slice(0, 3), READ, ...pieces.slice(3)])
+  })
+
+  test("a tmux that never answers is asked three times, then a quiet gap is enough until the client changes", async () => {
+    const { terminal, renderer, written, settle } = fixture({ read: "never" })
+    const id = imageID(number, "index")
+    for (const asked of [3, 0, 0]) {
+      written.length = 0
+      renderer.emit("frame")
+      terminal.show(number, image)
+      await settle()
+      expect(written).toEqual([...Array(asked).fill(READ), ...expected(id)])
+    }
+    renderer.emit("focus")
+    await settle()
+    written.length = 0
+    renderer.emit("frame")
+    terminal.show(number, image)
+    await settle()
+    expect(written).toEqual([READ, READ, READ, ...expected(id)])
+  })
+
+  // OpenTUI tells of a frame a moment after its bytes went out: pieces written in between came right behind its end.
+  test("from a frame's begin until it is out no piece goes, nor when it begins between two images", async () => {
+    const { terminal, renderer, written, before, settle } = fixture()
+    await before()
+    terminal.show(number, image)
+    await Bun.sleep(50)
+    expect(written).toEqual([])
+    renderer.emit("frame")
+    await settle()
+    expect(written).toEqual([READ, ...expected(imageID(number, "index"))])
+    written.length = 0
+
+    // The frame waited for the first image; the second, shown meanwhile, goes out before it, too.
+    const other = { index: 40, high: 9 }
+    terminal.show(number, image)
+    await Bun.sleep(0)
+    const begun = before()
+    terminal.show(other, image)
+    await begun
+    const early = written.length
+    await Bun.sleep(50)
+    expect(written.length).toBe(early)
+    renderer.emit("frame")
+    await settle()
+    const [first, second] = [number, other].map((one) => expected(imageID(one, "index")))
+    expect([
+      [...first!, ...second!],
+      [...first!, READ, ...second!],
+    ]).toContainEqual(written)
+  })
+
+  test("a frame that turns out to have nothing to draw doesn't hold an image up for long", async () => {
+    const { terminal, written, before, settle } = fixture()
+    await before()
+    terminal.show(number, image)
+    await settle()
+    expect(written).toEqual([READ, ...expected(imageID(number, "index"))])
+  })
+
+  // A frame's end makes tmux drop the pieces that follow it: it comes before an image or after it, not within.
+  test("a frame waits for the images going out and for those that wait for the terminal, but not for long", async () => {
+    const { terminal, renderer, output, before } = fixture()
+    const pixels = { width: 60, height: 60, deflated: deflateSync(crypto.getRandomValues(new Uint8Array(60 * 60 * 4))) }
+    const pieces = transmit(imageID(number, "index"), pixels, 6, 3).length
+    let written = 0
+    let stuck = false
+    const write = output.write
+    Object.assign(output, {
+      write: (bytes: Uint8Array) => {
+        written++
+        return !stuck && write(bytes)
+      },
+      idle: () => Bun.sleep(stuck ? 60_000 : 2),
+    })
+    terminal.show(number, { pixels, columns: 6, rows: 3 })
+    while (written === 0) await Bun.sleep(0)
+    await before()
+    expect(written).toBe(pieces)
+
+    renderer.emit("frame")
+    terminal.show(number, { pixels, columns: 6, rows: 3 })
+    await Bun.sleep(0)
+    await before()
+    // The question, then all of its pieces.
+    expect(written).toBe(2 * pieces + 1)
+    renderer.emit("frame")
+    terminal.show(number, image)
+    await terminal.drained()
+
+    stuck = true
+    const soFar = written
+    terminal.show(number, { pixels, columns: 6, rows: 3 })
+    while (written === soFar) await Bun.sleep(0)
+    const from = performance.now()
+    await before()
+    expect(performance.now() - from).toBeLessThan(2_000)
+  })
+
+  test("an image goes once; one replaced or gone before its turn doesn't go at all, as under a drag", async () => {
+    const { terminal, written, settle } = fixture()
+    for (let at = 0; at < 6; at++) terminal.show(number, image)
+    await settle()
+    expect(written).toEqual(expected(imageID(number, "index")))
+    written.length = 0
+    terminal.show(number, image)
+    terminal.hide(number)
+    await settle()
+    expect(written).toEqual([passthrough(remove(imageID(number, "index")))])
+  })
+
+  // tmux types a terminal's answers into the pane active when they come. Asked for each image, they came into the
+  // person's other pane, also with focus events, as he had left openforge's meanwhile (workspace task d930g1095e70).
+  test.each([
+    ["with focus events, while its pane has focus", { client: ghostty }, ["focus"]],
+    ["without focus events, TMUX set, after a key", { client: ghostty }, ["keypress"]],
+    ["without focus events and without TMUX, after a key", { client: undefined, multiplexer: "tmux" }, ["keypress"]],
+  ] as const)("no image asks the terminal for an answer: %s", async (_, given, events) => {
+    const { terminal, renderer, written, settle, answer } = fixture(given)
+    if (!given.client) answer(GHOSTTY)
+    await settle()
+    for (const event of events) (event === "focus" ? renderer : renderer.keyInput).emit(event, {})
+    await settle()
+    written.length = 0
+    terminal.show(number, image)
+    await settle()
+    expect(written.length).toBeGreaterThan(0)
+    expect(written.filter((sequence) => !/[_,]q=2,/.test(sequence))).toEqual([])
   })
 
   test("an image that goes is deleted from the terminal, and not sent again", async () => {
